@@ -77,6 +77,7 @@ export function useComposerMenuItems({
   sideChatAvailable,
   sideChatDisabledReason,
   freshSessionAvailable,
+  parkAvailable,
   compactSlashCommandAvailable,
   slashCommandAtPromptStart,
   selectedProvider,
@@ -98,6 +99,7 @@ export function useComposerMenuItems({
   readonly sideChatAvailable: boolean;
   readonly sideChatDisabledReason: string | null;
   readonly freshSessionAvailable: boolean;
+  readonly parkAvailable: boolean;
   readonly compactSlashCommandAvailable: boolean;
   readonly slashCommandAtPromptStart: boolean;
   readonly selectedProvider: ProviderDriverKind;
@@ -291,6 +293,17 @@ export function useComposerMenuItems({
                 command: "btw",
                 label: "/btw",
                 description: sideChatDisabledReason ?? gt`Same as /side`,
+              },
+            ] as const)
+          : []),
+        ...(parkAvailable
+          ? ([
+              {
+                id: "slash:park",
+                type: "slash-command",
+                command: "park",
+                label: "/park",
+                description: gt`Set text aside in this thread's Parked list; nothing is sent`,
               },
             ] as const)
           : []),
