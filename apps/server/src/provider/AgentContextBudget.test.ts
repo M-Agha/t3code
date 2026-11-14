@@ -24,6 +24,7 @@ import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as CloudManagedEndpointRuntime from "../cloud/ManagedEndpointRuntime.ts";
 import * as ServerConfig from "../config.ts";
+import * as ThreadDecisions from "../decisions/ThreadDecisions.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as EnvironmentThemeService from "../environmentTheme.ts";
@@ -262,6 +263,8 @@ const layerRepos = Layer.mergeAll(
   SourceControlRepositoryService.layer,
   IssueTrackerConnections.layer,
   TextGeneration.layer,
+  // Fork (Parked items): t3_park's handler (FORK.md, "Parked items").
+  ThreadDecisions.layer,
 ).pipe(Layer.provideMerge(layerSourceControl));
 
 const layerProjectsAndGit = Layer.mergeAll(

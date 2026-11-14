@@ -52,4 +52,9 @@ describe("summarizeT3ToolCalls", () => {
       failedCount: 0,
     });
   });
+  it("counts the items t3_park parked (fork)", () => {
+    expect(summarizeT3ToolCalls("tracker-park", [completed({ text: "x" })]).label).toBe(
+      "Parked 1 item",
+    );
+  });
 });
