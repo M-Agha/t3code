@@ -157,7 +157,7 @@ describe("DesktopAppIdentity", () => {
     ),
   );
 
-  it.effect.each([{ stage: "Beta", environment: {} }])(
+  it.effect.each([{ stage: "Fork", environment: {} }])(
     "uses a valid native User-Agent product name for $stage",
     ({ stage, environment }) => {
       const calls: ElectronAppCalls = {
