@@ -59,6 +59,7 @@ import {
   FileDiff,
   Files,
   Globe2,
+  MessageCircleQuestionIcon,
   MessagesSquare,
   Plus,
   TerminalSquare,
@@ -192,6 +193,8 @@ export interface RightPanelTabsProps {
   onAddSubagents?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
+  /** Absent outside a thread. */
+  onAddDecisions?: (() => void) | undefined;
   browserAvailable: boolean;
   terminalAvailable: boolean;
   diffAvailable: boolean;
@@ -386,6 +389,8 @@ function RightPanelEmptyState(props: {
   onAddSubagents?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
+  /** Absent outside a thread. */
+  onAddDecisions?: (() => void) | undefined;
   browserAvailable: boolean;
   terminalAvailable: boolean;
   diffAvailable: boolean;
@@ -485,6 +490,19 @@ function RightPanelEmptyState(props: {
             disabledReason:
               props.sideChatDisabledReason ?? messages(SURFACE_UNAVAILABLE_HINTS.sideChat),
             onClick: props.onAddSideChat,
+          },
+        ]
+      : []),
+    ...(props.onAddDecisions
+      ? [
+          {
+            label: "Decisions",
+            description: "Questions agents asked in this thread, and what you decided.",
+            icon: MessageCircleQuestionIcon,
+            shortcut: "Q",
+            available: true,
+            disabledReason: "",
+            onClick: props.onAddDecisions,
           },
         ]
       : []),
@@ -687,6 +705,8 @@ function surfaceTitle(
     case "issue":
       // A git host numbers its issues; a tracker with keys of its own, such as Linear, names them.
       return /^\d+$/.test(surface.key) ? `#${surface.key}` : surface.key;
+    case "decisions":
+      return "Decisions";
     case "device":
       return surface.title ?? surface.target?.name ?? resolve(msg("Device"));
     case "thread":
@@ -803,6 +823,8 @@ function SurfaceIcon({
       );
     case "issue":
       return <IssueSurfaceIcon surface={surface} environmentId={environmentId} />;
+    case "decisions":
+      return <MessageCircleQuestionIcon className="size-3 shrink-0" />;
     case "thread":
       return <SideChatTabIcon environmentId={environmentId} threadId={surface.threadId} />;
     case "linked-thread":
@@ -1454,6 +1476,18 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           },
         ]
       : []),
+    ...(props.onAddDecisions
+      ? [
+          {
+            label: "Decisions",
+            icon: MessageCircleQuestionIcon,
+            shortcut: "Q",
+            available: true,
+            disabledReason: "",
+            onClick: props.onAddDecisions,
+          },
+        ]
+      : []),
   ] as const;
   const canAddSurface = addSurfaceActions.some((action) => action.available);
 
@@ -1995,6 +2029,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddDevice={props.onAddDevice}
             onAddSubagents={props.onAddSubagents}
             onAddSideChat={props.onAddSideChat}
+            onAddDecisions={props.onAddDecisions}
             browserAvailable={props.browserAvailable}
             terminalAvailable={props.terminalAvailable}
             diffAvailable={props.diffAvailable}

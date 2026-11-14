@@ -375,6 +375,8 @@ export default defineConfig({
       "apps/mobile-nitro/Modules/T3Highlights/lexer/Vendor/**",
       "apps/mobile-nitro/Modules/T3Highlights/lexer/generated/**",
       "*.icon/**",
+      // Fork-only: a verbatim copy whose drift test compares it byte for byte with its source.
+      "packages/shared/src/sessionKit/reply.ts",
     ],
     sortPackageJson: {},
     overrides: [
@@ -405,6 +407,8 @@ export default defineConfig({
       "apps/mobile/uniwind-types.d.ts",
       // These re-export nitrogen output, which exists only after a native prepare.
       "apps/mobile-nitro/Modules/**/*.nitro.ts",
+      // Fork-only: a verbatim copy of session-kit's parser, kept in its source's style.
+      "packages/shared/src/sessionKit/reply.ts",
     ],
     plugins: [
       "eslint",
