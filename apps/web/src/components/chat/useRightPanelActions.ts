@@ -196,6 +196,11 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     useRightPanelStore.getState().open(activeThreadRef, "subagents");
   };
   const addSubagentsSurfaceStable = useStableCallback(addSubagentsSurface);
+  const addDecisionsSurface = () => {
+    if (!activeThreadRef) return;
+    useRightPanelStore.getState().open(activeThreadRef, "decisions");
+  };
+  const addDecisionsSurfaceStable = useStableCallback(addDecisionsSurface);
   const addDeviceSurface = () => {
     if (!activeThreadRef) return;
     if (needsDeviceSetup(readLoadedDeviceState(activeThreadRef.environmentId), serverSettings)) {
@@ -377,6 +382,12 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     },
     "threadPanel.toggle": () => toggleThreadPanel(),
     "diff.toggle": () => onToggleDiff(),
+    "decisions.toggle": () => {
+      if (!activeThreadRef) return false;
+      const { open, close } = useRightPanelStore.getState();
+      if (activeRightPanelSurface?.kind === "decisions") return close(activeThreadRef);
+      open(activeThreadRef, "decisions");
+    },
   } satisfies ChatShortcutCommands;
 
   return {
@@ -388,6 +399,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     addPullRequestSurfaceStable,
     addPullRequestsSurfaceStable,
     addSubagentsSurfaceStable,
+    addDecisionsSurfaceStable,
     closePreviewPanelStable,
     copyRightPanelFilePathStable,
     createBrowserSurface,
