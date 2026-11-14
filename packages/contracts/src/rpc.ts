@@ -502,6 +502,12 @@ import {
   HomeWidgetListResult,
 } from "./homeWidget.ts";
 import {
+  ThreadDecisionReopenInput,
+  ThreadDecisionsError,
+  ThreadDecisionsSnapshot,
+  ThreadDecisionsSubscribeInput,
+} from "./threadDecisions.ts";
+import {
   SecretRequestAnswerInput,
   SecretRequestError,
   SecretStorePastedInput,
@@ -729,6 +735,8 @@ export const WS_METHODS = {
   guestShareCreate: "guestShare.create",
   scheduledTasksListWebhookDeliveries: "scheduledTasks.listWebhookDeliveries",
   scheduledTasksGetWebhookDelivery: "scheduledTasks.getWebhookDelivery",
+  threadDecisionsSubscribe: "threadDecisions.subscribe",
+  threadDecisionsReopen: "threadDecisions.reopen",
 
   cloudGetRelayClientStatus: "cloud.getRelayClientStatus",
   cloudInstallRelayClient: "cloud.installRelayClient",
@@ -2665,6 +2673,19 @@ const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe
   stream: true,
 });
 
+const WsThreadDecisionsSubscribeRpc = Rpc.make(WS_METHODS.threadDecisionsSubscribe, {
+  payload: ThreadDecisionsSubscribeInput,
+  success: ThreadDecisionsSnapshot,
+  error: Schema.Union([ThreadDecisionsError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsThreadDecisionsReopenRpc = Rpc.make(WS_METHODS.threadDecisionsReopen, {
+  payload: ThreadDecisionReopenInput,
+  success: Schema.Void,
+  error: Schema.Union([ThreadDecisionsError, EnvironmentAuthorizationError]),
+});
+
 const WsScheduledTasksUpsertRpc = Rpc.make(WS_METHODS.scheduledTasksUpsert, {
   payload: ScheduledTaskUpsertInput,
   success: ScheduledTaskMutationResult,
@@ -2890,6 +2911,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsAgentFeedbackAnswerRequestRpc,
   WsScheduledTasksListWebhookDeliveriesRpc,
   WsScheduledTasksGetWebhookDeliveryRpc,
+  WsThreadDecisionsSubscribeRpc,
+  WsThreadDecisionsReopenRpc,
   WsServerReportClientActivityRpc,
   WsCloudGetRelayClientStatusRpc,
   WsCloudInstallRelayClientRpc,
