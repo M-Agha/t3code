@@ -114,6 +114,7 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
+import { composerParkRefusal } from "./composerParkRefusal.ts";
 import { openAttachment } from "../files/openAttachment.ts";
 import { AttachButton, AttachmentStrip, CompactAttachments } from "./AttachmentStrip.tsx";
 import {
@@ -704,6 +705,15 @@ export function Composer(props: {
       props.onSend === undefined &&
       queuedEdit === null &&
       approvals.length === 0;
+    const parkRefusal = composerParkRefusal({
+      text,
+      queuedEdit: queuedEdit !== null,
+      answersApproval: approvals.length > 0,
+    });
+    if (parkRefusal !== null) {
+      void showAlert(...parkRefusal);
+      return;
+    }
     if (queuedEdit !== null && parseSideChatCommand(text)) {
       void showAlert(
         "Queued message not updated",
