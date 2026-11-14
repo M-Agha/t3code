@@ -185,6 +185,8 @@
       "includeEntryExports": true,
       // The HTML render generator bundles these entries by path.
       "entry": ["src/htmlRender/{bootstrap,escape,filePreviewScroll,nativeOpenImage}.js!"],
+      // Fork-only: a verbatim copy of session-kit's parser keeps every export of its source.
+      "ignoreIssues": { "src/sessionKit/reply.ts": ["exports", "types"] },
     },
     "packages/effect-acp": {
       "includeEntryExports": true,
