@@ -3,7 +3,11 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { describe, expect, it } from "vite-plus/test";
 import type { ComposerThreadDraftState } from "../../composerDraftStore";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
-import { composerDraftContentChanged, multipleModelSendBlock } from "./composerSend.logic";
+import {
+  composerDraftContentChanged,
+  composerParkDecision,
+  multipleModelSendBlock,
+} from "./composerSend.logic";
 
 const local = EnvironmentId.make("local");
 const localThread = threadContextRecord(scopeThreadRef(local, ThreadId.make("a")), "Local");
@@ -94,5 +98,41 @@ describe("multipleModelSendBlock", () => {
     { selectionCount: 0 },
   ])("needs a new Git thread with a branch and models (%o)", (override) => {
     expect(multipleModelSendBlock({ ...ready, ...override })).toBe("needs-new-git-thread");
+  });
+});
+
+describe("composerParkDecision", () => {
+  const send = {
+    prompt: "/park fix the flaky test",
+    directAnnotation: false,
+    editingQueuedRun: false,
+    parkInFlight: false,
+    hasNonPromptContent: false,
+    threadStarted: true,
+  };
+
+  it("parks the command's items", () => {
+    expect(composerParkDecision(send)).toEqual({
+      kind: "park",
+      command: { parks: [{ kind: "todo", text: "fix the flaky test" }], placeholders: 0 },
+    });
+  });
+
+  it.each([
+    ["a message that only mentions it", { prompt: "please /park this" }],
+    ["a direct annotation", { directAnnotation: true }],
+  ])("passes on %s", (_name, change) => {
+    expect(composerParkDecision({ ...send, ...change })).toEqual({ kind: "pass" });
+  });
+
+  it.each([
+    ["while editing a queued message", { editingQueuedRun: true }],
+    ["while a park is in flight", { parkInFlight: true }],
+    ["with attachments or context", { hasNonPromptContent: true }],
+    ["before the thread started", { threadStarted: false }],
+    ["when every item is a placeholder", { prompt: "/park tbd" }],
+    ["when an item is too long", { prompt: `/park ${"x".repeat(4_001)}` }],
+  ])("refuses %s", (_name, change) => {
+    expect(composerParkDecision({ ...send, ...change }).kind).toBe("refuse");
   });
 });
