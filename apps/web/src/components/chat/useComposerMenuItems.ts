@@ -87,6 +87,7 @@ export function useComposerMenuItems({
   freshSessionAvailable,
   forkAvailable,
   secretAvailable,
+  parkAvailable,
   compactSlashCommandAvailable,
   slashCommandAtPromptStart,
   selectedProvider,
@@ -110,6 +111,7 @@ export function useComposerMenuItems({
   readonly freshSessionAvailable: boolean;
   readonly forkAvailable: boolean;
   readonly secretAvailable: boolean;
+  readonly parkAvailable: boolean;
   readonly compactSlashCommandAvailable: boolean;
   readonly slashCommandAtPromptStart: boolean;
   readonly selectedProvider: ProviderDriverKind;
@@ -327,6 +329,17 @@ export function useComposerMenuItems({
                 command: "fork",
                 label: "/fork",
                 description: messages(FORK_COMMAND_DESCRIPTION),
+              },
+            ] as const)
+          : []),
+        ...(parkAvailable
+          ? ([
+              {
+                id: "slash:park",
+                type: "slash-command",
+                command: "park",
+                label: "/park",
+                description: gt`Set text aside in this thread's Parked list; nothing is sent`,
               },
             ] as const)
           : []),
