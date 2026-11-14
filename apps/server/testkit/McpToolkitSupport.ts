@@ -24,6 +24,7 @@ import * as PendingUploadOwners from "../src/assets/PendingUploadOwners.ts";
 import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
 import * as CheckpointStore from "../src/checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../src/config.ts";
+import * as ThreadDecisions from "../src/decisions/ThreadDecisions.ts";
 import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
 import * as GitWorkflow from "../src/git/GitWorkflowService.ts";
 import * as CommandReceiptStore from "../src/orchestration-v2/CommandReceiptStore.ts";
@@ -147,6 +148,8 @@ const layerWorkspaceServices = Layer.mergeAll(
   SourceControlRepositoryService.layer,
   TextGeneration.layer,
   Layer.fresh(TaskFolders.layer),
+  // Fork (Parked items): the thread toolkit's t3_park (FORK.md, "Parked items").
+  ThreadDecisions.layer,
 ).pipe(Layer.provideMerge(layerProjectAndGit));
 
 const layerProjectOrchestration = Layer.mergeAll(

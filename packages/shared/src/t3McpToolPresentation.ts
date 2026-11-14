@@ -97,7 +97,9 @@ export type T3McpToolSummaryAction =
   | "html-render"
   | "send-to-user"
   | "feedback"
-  | "tool-search";
+  | "tool-search"
+  // Fork: t3_park (FORK.md, "Parked items").
+  | "tracker-park";
 
 export interface T3McpToolDefinition {
   readonly displayName: string;
@@ -488,6 +490,8 @@ const T3_MCP_TOOL_DEFINITIONS = {
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
   t3_feedback: tool(["Write", "Writing", "Wrote", "T3 feedback"], "feedback"),
   tool_search: tool(["Search", "Searching", "Searched", "T3 tools"], "tool-search"),
+  // Fork: an agent's park (FORK.md, "Parked items").
+  t3_park: tool(["Park", "Parking", "Parked", "an item"], "tracker-park"),
 } satisfies Record<string, T3McpToolDefinition>;
 
 /** Every T3 MCP tool with row and summary copy; the server type-checks its toolkits against it. */
