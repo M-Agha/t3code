@@ -64,7 +64,11 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
       ] as const;
       const secretScopes = [AuthSettingsWriteScope, AuthProvidersManageScope] as const;
       // Fork: the thread decisions mutations use the target's grant (FORK.md, "Questions and decisions").
-      const forkGuardedMethods = [WS_METHODS.threadDecisionsReopen] as const;
+      const forkGuardedMethods = [
+        WS_METHODS.threadDecisionsReopen,
+        WS_METHODS.threadDecisionsPark,
+        WS_METHODS.threadDecisionsUpdateParked,
+      ] as const;
 
       return Story.make({
         name: "permissions-static-and-multi-scope",

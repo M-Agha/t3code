@@ -35,6 +35,7 @@ import { McpSchema, McpServer } from "effect/ai";
 import * as McpToolkitSupport from "../../../testkit/McpToolkitSupport.ts";
 import * as AssetSigner from "../../assets/AssetSigner.ts";
 import * as ServerConfig from "../../config.ts";
+import * as ThreadDecisions from "../../decisions/ThreadDecisions.ts";
 import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as EffectWorker from "../../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
@@ -58,6 +59,7 @@ import * as ToolFailures from "../ToolFailures.ts";
 import * as AttachmentHandlers from "./attachment/handlers.ts";
 import { McpAttachmentInput } from "./attachment/input.ts";
 import * as EnvironmentHandlers from "./environment/handlers.ts";
+import { CHILD_PARK_REFUSAL } from "./thread/handlers.ts";
 
 const environmentId = EnvironmentId.make("mcp-core-environment");
 const threadId = ThreadId.make("mcp-core-thread");
@@ -248,6 +250,64 @@ it.effect("checks capability through the production registration", () =>
       layerThreadServer({ seedThreads: [McpToolAccessTestkit.liveThreadShell(threadId)] }),
     ),
   ),
+);
+
+it.effect(
+  "t3_park parks for the main thread and refuses a delegated child or a placeholder",
+  () => {
+    const child = ThreadId.make("mcp-core-child");
+    return Effect.gen(function* () {
+      const server = yield* McpServer.McpServer;
+      const park = (caller: ThreadId, text: string) =>
+        server.callTool({ name: "t3_park", arguments: { kind: "later", text } }).pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, {
+            ...scope,
+            thread: {
+              threadId: caller,
+              providerSessionId: "mcp-core-session",
+              providerInstanceId: ProviderInstanceId.make("codex"),
+            },
+          }),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+      expect(declaredFailure(yield* park(child, "follow up on the CI cache"))).toMatchObject({
+        code: "invalid_request",
+        message: CHILD_PARK_REFUSAL,
+      });
+      expect(declaredFailure(yield* park(threadId, "TBD"))).toMatchObject({
+        code: "invalid_request",
+        message: ThreadDecisions.PLACEHOLDER_PARK_MESSAGE,
+      });
+      expect((yield* park(threadId, "Migrate CI to the new runner")).isError).not.toBe(true);
+      const { parked } = yield* (yield* ThreadDecisions.ThreadDecisions).snapshot(threadId);
+      expect(parked.map((item) => [item.kind, item.text, item.parkedBy])).toEqual([
+        ["later", "Migrate CI to the new runner", "agent"],
+      ]);
+    }).pipe(
+      Effect.provide(
+        McpHttpServer.layerThreadToolkit.pipe(
+          Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+          Layer.provideMerge(
+            layerCoreSupport({
+              seedThreads: [
+                McpToolAccessTestkit.liveThreadShell(threadId),
+                {
+                  ...McpToolAccessTestkit.liveThreadShell(child, {
+                    activeRunId: RunId.make("run:child"),
+                  }),
+                  lineage: {
+                    rootThreadId: threadId,
+                    parentThreadId: threadId,
+                    relationshipToParent: "subagent",
+                  },
+                },
+              ],
+            }),
+          ),
+        ),
+      ),
+    );
+  },
 );
 
 it("bounds public command rejections and redacts internal dispatch causes", () => {
