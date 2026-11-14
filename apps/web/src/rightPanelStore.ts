@@ -31,6 +31,7 @@ const RIGHT_PANEL_KINDS = [
   "pull-request",
   "pull-requests",
   "issue",
+  "decisions",
   "thread",
   "linked-thread",
   "workflow-run",
@@ -108,6 +109,7 @@ export type RightPanelSurface =
       key: string;
       url?: string;
     }
+  | { id: "decisions"; kind: "decisions" }
   /**
    * A thread of the panel's environment shown beside it: a side chat or a subagent. Which one is
    * the thread's own lineage, so the surface only names it.
@@ -350,6 +352,8 @@ const singletonSurface = (
       return { id: "files", kind };
     case "pull-requests":
       return { id: "pull-requests", kind };
+    case "decisions":
+      return { id: "decisions", kind };
     case "device":
       return { id: "device", kind };
   }
