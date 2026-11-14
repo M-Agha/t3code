@@ -1206,6 +1206,30 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    // Fork: t3_park (FORK.md, "Parked items").
+    case "tracker-park": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Parked ${{ count }} item`,
+                other: part`Parked ${{ count }} items`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to park ${{ count }} item`,
+                other: part`Tried to park ${{ count }} items`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "thread-list": {
       const count = selected.length;
       label = done

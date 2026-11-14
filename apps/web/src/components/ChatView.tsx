@@ -428,6 +428,8 @@ import {
   threadDecisionsBannerItem,
   useThreadDecisions,
 } from "./chat/ThreadDecisions";
+import { useDecisionsPanelTab } from "./chat/decisionsPanelTabStore";
+import type { ParkCommand } from "@t3tools/shared/sessionKit/parks";
 import { modelFallbackBannerItem } from "./chat/ComposerUsageLimits";
 import { ComposerSurface } from "./chat/ComposerSurface";
 import { hasAvailableCompactionProvider } from "./chat/compaction.logic";
@@ -2374,14 +2376,42 @@ export default function ChatView(props: ChatViewProps) {
     }
   };
   const sendAppMessageStable = useStableCallback(sendAppMessage);
-  const sendDecisionMessage = (text: string) => {
-    void sendAppMessage(text).catch((error: unknown) => {
-      toastManager.add({
-        type: "error",
-        title: "Could not send the answer",
-        description: error instanceof Error ? error.message : String(error),
-      });
+  const sendDecisionMessage = (text: string) =>
+    sendAppMessage(text).then(
+      () => true,
+      (error: unknown) => {
+        toastManager.add({
+          type: "error",
+          title: gt("Could not send the message"),
+          description: error instanceof Error ? error.message : String(error),
+        });
+        return false;
+      },
+    );
+  const parkThreadItems = useAtomCommand(serverEnvironment.parkThreadItems, {
+    reportFailure: true,
+  });
+  const parkFromComposer = async (parks: ParkCommand["parks"]) => {
+    if (activeThreadRef === null) return false;
+    if (parks.length === 0) {
+      useDecisionsPanelTab.getState().setTab("parked");
+      useRightPanelStore.getState().open(activeThreadRef, "decisions");
+      return true;
+    }
+    const result = await parkThreadItems({
+      environmentId: activeThreadRef.environmentId,
+      input: { threadId: activeThreadRef.threadId, items: parks },
     });
+    if (result._tag !== "Success") return false;
+    toastManager.add({
+      type: "success",
+      title: gt`${plural(
+        { count: parks.length },
+        { one: "Parked", other: gtPart`Parked ${{ count: parks.length }} items` },
+      )}`,
+      description: gt`In this thread's Parked tab.`,
+    });
+    return true;
   };
   const insertDecisionText = (text: string) => {
     if (composerRef.current?.insertTextAtEnd(text, { ensureLeadingBoundary: true }) !== true) {
@@ -2399,6 +2429,7 @@ export default function ChatView(props: ChatViewProps) {
     send: useStableCallback(sendDecisionMessage),
     insert: useStableCallback(insertDecisionText),
   };
+  const parkFromComposerStable = useStableCallback(parkFromComposer);
   const threadDecisions = useThreadDecisions(isServerThread ? activeThreadRef : null);
   const queuedRunsControlRef = useRef<QueuedRunsControlHandle>(null);
   const steerNextQueuedMessage = (repeat = false) =>
@@ -3756,6 +3787,7 @@ export default function ChatView(props: ChatViewProps) {
     acknowledgeActiveThreadWoke,
     onSideChat: sideChat.available ? sendSideChatStable : undefined,
     sideChatDisabledReason,
+    onPark: parkFromComposerStable,
     handleNewThreadInActiveProject,
     persistThreadSettingsForNextTurn,
     linkCheckoutPullRequest,
@@ -4603,6 +4635,7 @@ export default function ChatView(props: ChatViewProps) {
                                 sideChatAvailable={sideChat.available}
                                 sideChatDisabledReason={sideChatDisabledReason}
                                 onForkLatest={onForkLatest}
+                                parkAvailable={isServerThread}
                                 onFreshSession={
                                   freshSessionCommandAvailable ? armFreshSessionStable : undefined
                                 }
