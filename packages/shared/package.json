@@ -16,6 +16,10 @@
       "types": "./src/markdownFileIcon.ts",
       "import": "./src/markdownFileIcon.ts"
     },
+    "./sessionKit/decisions": {
+      "types": "./src/sessionKit/decisions.ts",
+      "import": "./src/sessionKit/decisions.ts"
+    },
     "./png": {
       "types": "./src/png.ts",
       "import": "./src/png.ts"

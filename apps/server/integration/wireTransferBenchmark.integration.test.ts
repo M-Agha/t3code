@@ -104,6 +104,7 @@ import * as CheckpointDiffQuery from "../src/checkpointing/CheckpointDiffQuery.t
 import * as NpmRelease from "../src/cloud/npmRelease.ts";
 import * as ServerSelfUpdate from "../src/cloud/selfUpdate.ts";
 import * as ServerConfigModule from "../src/config.ts";
+import * as ThreadDecisions from "../src/decisions/ThreadDecisions.ts";
 import * as DeviceService from "../src/device/DeviceService.ts";
 import * as ProcessDiagnostics from "../src/diagnostics/ProcessDiagnostics.ts";
 import * as ProcessResourceMonitor from "../src/diagnostics/ProcessResourceMonitor.ts";
@@ -1345,6 +1346,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(PeerThreadRelay.PeerThreadRelay)({}),
         Layer.mock(PeerClientPairing.PeerClientPairing)({}),
         Layer.mock(ThreadHandoff.ThreadHandoff)({}),
+        Layer.mock(ThreadDecisions.ThreadDecisions)({}),
         Layer.mock(PortScanner.PortDiscovery)({ trackAgent: () => () => undefined }),
         Layer.mock(PreviewManager.PreviewManager)({}),
         Layer.mock(ProcessDiagnostics.ProcessDiagnostics)({}),
