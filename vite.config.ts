@@ -292,8 +292,9 @@ export const lintIgnorePatterns = [
   "apps/mobile/uniwind-types.d.ts",
   // These re-export nitrogen output, which exists only after a native prepare.
   "apps/mobile-nitro/Modules/**/*.nitro.ts",
-  // Fork-only: a verbatim copy of session-kit's parser, kept in its source's style.
+  // Fork-only: verbatim copies of session-kit's parser and judge, kept in their source's style.
   "packages/shared/src/sessionKit/reply.ts",
+  "packages/shared/src/sessionKit/judge.ts",
 ];
 
 // Registered always so a disable comment for intentional English counts as used.
@@ -418,8 +419,9 @@ export default defineConfig({
       "apps/mobile-nitro/Modules/T3Highlights/lexer/Vendor/**",
       "apps/mobile-nitro/Modules/T3Highlights/lexer/generated/**",
       "*.icon/**",
-      // Fork-only: a verbatim copy whose drift test compares it byte for byte with its source.
+      // Fork-only: verbatim copies whose drift test compares them byte for byte with their sources.
       "packages/shared/src/sessionKit/reply.ts",
+      "packages/shared/src/sessionKit/judge.ts",
     ],
     sortPackageJson: {},
     overrides: [
