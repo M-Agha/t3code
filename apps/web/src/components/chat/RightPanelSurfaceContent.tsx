@@ -414,7 +414,14 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
     case "subagents":
       return <ThreadSubagentsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />;
     case "decisions":
-      return <ThreadDecisionsPanel threadRef={threadRef} actions={props.decisionActions} />;
+      return (
+        // Per thread, so Select mode and its selection never carry over to another thread.
+        <ThreadDecisionsPanel
+          key={scopedThreadKey(threadRef)}
+          threadRef={threadRef}
+          actions={props.decisionActions}
+        />
+      );
     case "thread":
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
       return (
