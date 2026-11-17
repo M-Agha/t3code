@@ -1167,6 +1167,14 @@ const SETTINGS_SEARCH_ITEMS = [
       msg("generated thread titles source control content default provider"),
     ],
   },
+  // Fork-only.
+  {
+    id: "decision-judge-model",
+    title: msg("Decision judge"),
+    to: "/settings/threads",
+    scope: "environment",
+    searchTerms: [msg("decision questions answers close judge model effort replies")],
+  },
   {
     id: "prompt-suggestions",
     title: msg("Suggest next prompt"),

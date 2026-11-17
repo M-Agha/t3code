@@ -19,6 +19,7 @@ import * as PendingUploadOwners from "../src/assets/PendingUploadOwners.ts";
 import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
 import * as CheckpointStore from "../src/checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../src/config.ts";
+import * as DecisionJudge from "../src/decisions/DecisionJudge.ts";
 import * as ThreadDecisions from "../src/decisions/ThreadDecisions.ts";
 import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
 import * as GitWorkflow from "../src/git/GitWorkflowService.ts";
@@ -143,8 +144,11 @@ const layerWorkspaceServices = Layer.mergeAll(
   SourceControlRepositoryService.layer,
   TextGeneration.layer,
   Layer.fresh(TaskFolders.layer),
-  // Fork (Parked items): the thread toolkit's t3_park (FORK.md, "Parked items").
-  ThreadDecisions.layer,
+  // Fork: ThreadDecisions for t3_park, with its decision judge (FORK.md, "Parked items"). The
+  // judge's TextGeneration is the one above: layers memoize by reference.
+  ThreadDecisions.layer.pipe(
+    Layer.provide(DecisionJudge.layer.pipe(Layer.provide(TextGeneration.layer))),
+  ),
 ).pipe(Layer.provideMerge(layerProjectAndGit));
 
 const layerProjectOrchestration = Layer.mergeAll(
