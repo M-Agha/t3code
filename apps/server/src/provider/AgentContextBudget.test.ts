@@ -22,6 +22,7 @@ import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as CloudManagedEndpointRuntime from "../cloud/ManagedEndpointRuntime.ts";
 import * as ServerConfig from "../config.ts";
+import * as DecisionJudge from "../decisions/DecisionJudge.ts";
 import * as ThreadDecisions from "../decisions/ThreadDecisions.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -261,8 +262,11 @@ const layerRepos = Layer.mergeAll(
   SourceControlRepositoryService.layer,
   IssueTrackerConnections.layer,
   TextGeneration.layer,
-  // Fork (Parked items): t3_park's handler (FORK.md, "Parked items").
-  ThreadDecisions.layer,
+  // Fork: ThreadDecisions for t3_park, with its decision judge (FORK.md, "Parked items"). The
+  // judge's TextGeneration is the one above: layers memoize by reference.
+  ThreadDecisions.layer.pipe(
+    Layer.provide(DecisionJudge.layer.pipe(Layer.provide(TextGeneration.layer))),
+  ),
 ).pipe(Layer.provideMerge(layerSourceControl));
 
 const layerProjectsAndGit = Layer.mergeAll(
