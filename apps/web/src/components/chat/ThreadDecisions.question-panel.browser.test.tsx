@@ -534,13 +534,9 @@ it("Veto puts its line in the draft, the row then shows it with Remove, and a se
   await expect.element(decisionsTab).toBeVisible();
 });
 
-it("Reopen waits for its toast's Undo; undone, it never reaches the server", async () => {
-  const reopened: unknown[] = [];
-  using _reopen = answerRpc(WS_METHODS.threadDecisionsReopen, (input: never) => {
-    reopened.push(input);
-    return Effect.void;
-  });
-  await using _app = await openThread(threadWithHistory("thread-decision-reopen", 1), undefined, {
+/** Q3 answered, on the Tracker's Decisions tab, with the page's clock faked from here on. */
+const openAnsweredQ3 = async () => {
+  const app = await openThread(threadWithHistory("thread-decision-reopen", 1), undefined, {
     questions: [
       open("Q4", "yes", "a"),
       {
@@ -554,26 +550,107 @@ it("Reopen waits for its toast's Undo; undone, it never reaches the server", asy
   await openTracker();
   await page.getByRole("button", { name: "Decisions", exact: true }).click();
   await expect.element(page.getByText("Pick was: yes")).toBeVisible();
+  return app;
+};
 
-  // The page's clock, faked from here, so the 5 s hold passes on demand.
+const recordReopens = (reopened: unknown[]) =>
+  answerRpc(WS_METHODS.threadDecisionsReopen, (input: never) => {
+    reopened.push(input);
+    return Effect.void;
+  });
+
+it("Reopen waits for its toast's Undo; undone, it never reaches the server", async () => {
+  const reopened: unknown[] = [];
+  using _reopen = recordReopens(reopened);
+  await using _app = await openAnsweredQ3();
+  // The page's clock, faked from here, so the 8 s hold passes on demand.
   using _timers = fakeTimers();
   await option("Reopen Q3").click();
   await expect.element(page.getByText("Reopening Q3")).toBeVisible();
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect.element(page.getByText("Reopening Q3")).not.toBeInTheDocument();
-  vi.advanceTimersByTime(10_000);
+  await vi.advanceTimersByTimeAsync(20_000);
   expect(reopened).toEqual([]);
+});
 
+it("a Reopen again while the undone toast still fades stays held when that toast goes", async () => {
+  const reopened: unknown[] = [];
+  using _reopen = recordReopens(reopened);
+  await using _app = await openAnsweredQ3();
+  using _timers = fakeTimers();
+  await option("Reopen Q3").click();
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await option("Reopen Q3").click();
+  await vi.waitFor(() => expect(page.getByText("Reopening Q3").elements()).toHaveLength(1), {
+    timeout: 5_000,
+  });
+  expect(reopened).toEqual([]);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.element(page.getByText("Reopening Q3")).not.toBeInTheDocument();
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(reopened).toEqual([]);
+});
+
+it("Reopen's toast ✕ cancels like Undo; it never sends the reopen", async () => {
+  const reopened: unknown[] = [];
+  using _reopen = recordReopens(reopened);
+  await using _app = await openAnsweredQ3();
+  using _timers = fakeTimers();
   await option("Reopen Q3").click();
   await expect.element(page.getByText("Reopening Q3")).toBeVisible();
-  vi.advanceTimersByTime(4_000);
+  await page.getByRole("button", { name: "Dismiss notification" }).click();
+  await expect.element(page.getByText("Reopening Q3")).not.toBeInTheDocument();
+  await vi.advanceTimersByTimeAsync(20_000);
   expect(reopened).toEqual([]);
-  vi.advanceTimersByTime(1_000);
-  await vi.waitFor(() => expect(reopened).toHaveLength(1));
+});
+
+it("a pointer on Reopen's toast holds its countdown, which sends the reopen once it runs out", async () => {
+  const reopened: unknown[] = [];
+  using _reopen = recordReopens(reopened);
+  await using _app = await openAnsweredQ3();
+  using _timers = fakeTimers();
+  await option("Reopen Q3").click();
+  await expect.element(page.getByText("Reopening Q3")).toBeVisible();
+  // A pointer resting on the toast (on its Undo, say) holds the countdown.
+  await userEvent.hover(page.getByText("Reopening Q3"));
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(reopened).toEqual([]);
+  await userEvent.unhover(page.getByText("Reopening Q3"));
+  await vi.advanceTimersByTimeAsync(7_000);
+  expect(reopened).toEqual([]);
+  await vi.advanceTimersByTimeAsync(1_500);
+  await vi.waitFor(() => expect(reopened).toHaveLength(1), { timeout: 5_000 });
   expect(reopened[0]).toMatchObject({ label: "Q3" });
   // Sent and answered: the row waits for the snapshot that moves Q3 back to Questions.
   await vi.advanceTimersByTimeAsync(1_000);
   await expect.element(option("Reopen Q3")).toBeDisabled();
+});
+
+it("a reopen still held when the page goes away is sent", async () => {
+  const reopened: unknown[] = [];
+  using _reopen = answerRpc(WS_METHODS.threadDecisionsReopen, (input: never) => {
+    reopened.push(input);
+    return Effect.void;
+  });
+  await using _app = await openThread(threadWithHistory("thread-decision-pagehide", 1), undefined, {
+    questions: [
+      open("Q4", "yes", "a"),
+      {
+        ...open("Q3", "yes", "b"),
+        state: "answered",
+        answerText: "Q3: yes",
+        resolvedAt: "2026-01-01T00:01:00.000Z",
+      },
+    ],
+  });
+  await openTracker();
+  await page.getByRole("button", { name: "Decisions", exact: true }).click();
+  using _timers = fakeTimers();
+  await option("Reopen Q3").click();
+  await expect.element(page.getByText("Reopening Q3")).toBeVisible();
+  window.dispatchEvent(new Event("pagehide"));
+  await vi.waitFor(() => expect(reopened).toHaveLength(1));
+  expect(reopened[0]).toMatchObject({ label: "Q3" });
 });
 
 it("a send T3 refuses leaves the draft as it was, with T3's reason alone", async () => {
