@@ -4092,6 +4092,9 @@ const layerWsRpc = (
           [WS_METHODS.threadDecisionsPark]: (input) =>
             threadDecisions.park({ ...input, parkedBy: "user" }),
           [WS_METHODS.threadDecisionsUpdateParked]: (input) => threadDecisions.updateParked(input),
+          [WS_METHODS.threadDecisionsLinkArtifact]: (input) => threadDecisions.linkArtifact(input),
+          [WS_METHODS.threadDecisionsUnlinkArtifact]: (input) =>
+            threadDecisions.unlinkArtifact(input),
           [WS_METHODS.scheduledTasksSetEnabled]: (input) =>
             Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
               Effect.andThen(scheduledTasks.setEnabled(input)),
