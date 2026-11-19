@@ -193,6 +193,16 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     useRightPanelStore.getState().open(activeThreadRef, "decisions");
   };
   const addDecisionsSurfaceStable = useStableCallback(addDecisionsSurface);
+  const addParkedSurface = () => {
+    if (!activeThreadRef) return;
+    useRightPanelStore.getState().open(activeThreadRef, "parked");
+  };
+  const addParkedSurfaceStable = useStableCallback(addParkedSurface);
+  const addArtifactsSurface = () => {
+    if (!activeThreadRef) return;
+    useRightPanelStore.getState().open(activeThreadRef, "artifacts");
+  };
+  const addArtifactsSurfaceStable = useStableCallback(addArtifactsSurface);
   const addDeviceSurface = () => {
     if (!activeThreadRef) return;
     if (needsDeviceSetup(readLoadedDeviceState(activeThreadRef.environmentId), serverSettings)) {
@@ -389,6 +399,8 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     addPullRequestsSurfaceStable,
     addSubagentsSurfaceStable,
     addDecisionsSurfaceStable,
+    addParkedSurfaceStable,
+    addArtifactsSurfaceStable,
     closePreviewPanelStable,
     copyRightPanelFilePathStable,
     createBrowserSurface,
