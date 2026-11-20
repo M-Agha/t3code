@@ -21,6 +21,7 @@ import {
   isVideoAttachment,
 } from "../../types";
 import { EnvironmentContextChip } from "../EnvironmentContextChip";
+import { ParkedContextChip } from "../ParkedContextChip";
 import { ThreadContextChip } from "../ThreadContextChip";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
 import { fileToolResultGridClassName, fileToolResultLineNumberClassName } from "./FileToolResult";
@@ -434,6 +435,17 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
       render: (record, context) =>
         record.kind === "environment" ? (
           <EnvironmentContextChip record={record} copyMarkdown={context.copyMarkdown} />
+        ) : (
+          <UnavailableUserMessageContextChip {...context} />
+        ),
+    },
+    // Fork (Parked).
+    {
+      kind: "parked",
+      canRender: (record) => record.kind === "parked",
+      render: (record, context) =>
+        record.kind === "parked" ? (
+          <ParkedContextChip record={record} copyMarkdown={context.copyMarkdown} />
         ) : (
           <UnavailableUserMessageContextChip {...context} />
         ),
