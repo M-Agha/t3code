@@ -541,15 +541,16 @@ export function useComposerSend(input: ComposerSendInput) {
     // `/park` is T3's own: it never reaches the provider, and it parks while a run is busy too.
     const parkDecision = composerParkDecision(
       {
-      prompt: promptAtSend,
-      directAnnotation: directAnnotation !== undefined,
-      editingQueuedRun: queuedRunEdit.isEditing,
-      parkInFlight: parkInFlightRef.current,
-      // An image still compressing is not in the draft yet; upstream's /usage guard counts it too.
-      hasNonPromptContent:
-        draftHasNonPromptContent(composerDraftTarget) ||
-        countPreparingComposerImages(composerTargetKey(composerDraftTarget)) > 0,
-      threadStarted: isServerThread,
+        prompt: promptAtSend,
+        directAnnotation: directAnnotation !== undefined,
+        editingQueuedRun: queuedRunEdit.isEditing,
+        parkInFlight: parkInFlightRef.current,
+        // An image still compressing is not in the draft yet; upstream's /usage guard counts it too.
+        hasNonPromptContent:
+          draftHasNonPromptContent(composerDraftTarget) ||
+          countPreparingComposerImages(composerTargetKey(composerDraftTarget)) > 0,
+        threadStarted: isServerThread,
+        sideChat: activeThread?.lineage.sideChat === true,
       },
       m,
     );
@@ -570,21 +571,19 @@ export function useComposerSend(input: ComposerSendInput) {
         parkInFlightRef.current = false;
       });
       if (!parked) return;
+      // No `type`: the info icon is a fixed blue no theme sets (FORK.md, Colours).
       if (placeholders > 0) {
-        toastManager.add(
-          stackedThreadToast({
-            type: "info",
-            title: m(
-              msg`${plural(
-                { count: placeholders },
-                {
-                  one: "Left out a placeholder item",
-                  other: part`Left out ${{ count: placeholders }} placeholder items`,
-                },
-              )}`,
-            ),
-          }),
-        );
+        toastManager.add({
+          title: m(
+            msg`${plural(
+              { count: placeholders },
+              {
+                one: "Left out a placeholder item",
+                other: part`Left out ${{ count: placeholders }} placeholder items`,
+              },
+            )}`,
+          ),
+        });
       }
       // Clear only what was parked; the user may have edited the draft or left meanwhile.
       if (
