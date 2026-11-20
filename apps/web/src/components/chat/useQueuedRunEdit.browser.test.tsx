@@ -21,7 +21,11 @@ import { toastManager } from "../ui/toast";
 import { act, render } from "../../../test/render";
 import { useComposerDraftStore, useComposerThreadDraft } from "../../composerDraftStore";
 import { formatInlineContextReference } from "../../lib/composerContextReferences";
-import { threadContextReference } from "../../lib/composerContextRecords";
+import {
+  parkedContextRecord,
+  parkedContextReference,
+  threadContextReference,
+} from "../../lib/composerContextRecords";
 import { deriveComposerSendState } from "../ChatView.logic";
 import { ComposerPrimaryActions } from "./ComposerPrimaryActions";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry";
@@ -254,6 +258,7 @@ const savedContent = (prompt: string) => ({
   previewAnnotations: [],
   threadContexts: [],
   environmentContexts: [],
+  parkedContexts: [],
 });
 
 const promptOf = (ref: ScopedThreadRef) =>
@@ -494,6 +499,18 @@ describe("useQueuedRunEdit", () => {
     },
   );
 
+  // Fork (Parked): the stash holds no parked record, so an edit carrying a parked chip stays put.
+  it("keeps an edit with a parked chip out of the stash", async () => {
+    const { hook } = setup();
+    const parked = parkedContextRecord({ id: 7, text: "Add a doctor check" }, THREAD_A.threadId);
+    const messageId = MessageId.make("message-parked");
+    const text = `do ${formatInlineContextReference(parkedContextReference(parked))} now`;
+    const messages = [{ id: messageId, text, context: { version: 1, records: [parked] } }];
+    await using _screen = await render(view(THREAD_A, "queued", hook, messages));
+    await act(() => requireHook(hook).beginEdit({ runId: RUN, messageId, text, attachments: [] }));
+    expect(requireHook(hook).canMoveEditToStash).toBe(false);
+  });
+
   it("saves only the thread mentions and attachments still in the edited message", async () => {
     const { hook } = setup();
     mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
@@ -584,6 +601,37 @@ describe("useQueuedRunEdit", () => {
             attachments: [keptFile],
             context: { version: 1, records: [keptFileRecord, kept] },
           }),
+        }),
+      }),
+    );
+  });
+
+  // Fork (Parked): the edit draft owns the message's parked chips, as it owns thread mentions.
+  it("opens an edit with its parked chip, and saves without it once the chip is removed", async () => {
+    const { hook } = setup();
+    mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
+    const parked = parkedContextRecord({ id: 7, text: "Add a doctor check" }, THREAD_A.threadId);
+    const messageId = MessageId.make("message-1");
+    const text = `do ${formatInlineContextReference(parkedContextReference(parked))} now`;
+    const messages = [{ id: messageId, text, context: { version: 1, records: [parked] } }];
+    await using _screen = await render(view(THREAD_A, "queued", hook, messages));
+    await act(() => requireHook(hook).beginEdit({ runId: RUN, messageId, text, attachments: [] }));
+    const target = requireHook(hook).draftTarget;
+    expect(useComposerDraftStore.getState().getComposerDraft(target)?.parkedContexts).toEqual([
+      parked,
+    ]);
+
+    await act(() => useComposerDraftStore.getState().setParkedContexts(target, []));
+    const draft = useComposerDraftStore.getState().getComposerDraft(target);
+    expect(draft?.prompt).toBe("do now");
+    await requireHook(hook).saveEdit(
+      { ...savedContent(draft?.prompt ?? ""), parkedContexts: draft?.parkedContexts ?? [] },
+      () => {},
+    );
+    expect(mocks.editQueuedRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({
+          edit: expect.objectContaining({ context: { version: 1, records: [] } }),
         }),
       }),
     );
