@@ -2,6 +2,7 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { describe, expect, it } from "vite-plus/test";
 import type { ComposerThreadDraftState } from "../../composerDraftStore";
+import { parkedContextRecord } from "../../lib/composerContextRecords";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import {
   composerDraftContentChanged,
@@ -42,6 +43,7 @@ it("detects draft edits during upload preparation without treating upload metada
     reviewComments: [],
     threadContexts: [],
     environmentContexts: [],
+    parkedContexts: [],
     replyTo: null,
     modelSelectionByProvider: {},
     activeProvider: null,
@@ -66,6 +68,9 @@ it("detects draft edits during upload preparation without treating upload metada
       images: [{ ...image, file: new File(["after"], "a.png", { type: "image/png" }) }],
     }),
   ).toBe(true);
+  // Fork (Parked): a chip removed while an image held the send must not go out with it.
+  const parked = parkedContextRecord({ id: 7, text: "Add a doctor check" }, ThreadId.make("a"));
+  expect(composerDraftContentChanged(draft, { ...draft, parkedContexts: [parked] })).toBe(true);
 });
 
 describe("multipleModelSendBlock", () => {
@@ -114,7 +119,7 @@ describe("composerParkDecision", () => {
   it("parks the command's items", () => {
     expect(composerParkDecision(send)).toEqual({
       kind: "park",
-      command: { parks: [{ kind: "todo", text: "fix the flaky test" }], placeholders: 0 },
+      command: { parks: [{ kind: "me", text: "fix the flaky test" }], placeholders: 0 },
     });
   });
 
