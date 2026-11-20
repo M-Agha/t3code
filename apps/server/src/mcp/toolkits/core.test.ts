@@ -245,9 +245,10 @@ it.effect("checks capability through the production registration", () =>
 );
 
 it.effect(
-  "t3_park parks for the main thread and refuses a delegated child or a placeholder",
+  "t3_park parks for the main thread and refuses a delegated child, a side chat or a placeholder",
   () => {
     const child = ThreadId.make("mcp-core-child");
+    const sideChat = ThreadId.make("mcp-core-side-chat");
     return Effect.gen(function* () {
       const server = yield* McpServer.McpServer;
       const park = (caller: ThreadId, text: string) =>
@@ -265,6 +266,11 @@ it.effect(
       expect(declaredFailure(yield* park(child, "follow up on the CI cache"))).toMatchObject({
         code: "invalid_request",
         message: CHILD_PARK_REFUSAL,
+      });
+      // ThreadDecisions.park's side chat rule, passed on: t3_park has none of its own.
+      expect(declaredFailure(yield* park(sideChat, "follow up on the CI cache"))).toMatchObject({
+        code: "invalid_request",
+        message: ThreadDecisions.SIDE_CHAT_PARK_MESSAGE,
       });
       expect(declaredFailure(yield* park(threadId, "TBD"))).toMatchObject({
         code: "invalid_request",
@@ -292,6 +298,17 @@ it.effect(
                     rootThreadId: threadId,
                     parentThreadId: threadId,
                     relationshipToParent: "subagent",
+                  },
+                },
+                {
+                  ...McpToolAccessTestkit.liveThreadShell(sideChat, {
+                    activeRunId: RunId.make("run:sideChat"),
+                  }),
+                  lineage: {
+                    rootThreadId: threadId,
+                    parentThreadId: threadId,
+                    relationshipToParent: "fork",
+                    sideChat: true,
                   },
                 },
               ],
