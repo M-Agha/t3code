@@ -20,6 +20,7 @@ import {
 import type {
   ComposerContextRecord,
   EnvironmentContextRecord,
+  ParkedContextRecord,
   ResponseContextRecord,
   OrchestrationMessageContext,
   ThreadContextRecord,
@@ -122,6 +123,7 @@ interface QueuedRunEditContent {
   readonly previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
   readonly threadContexts: ReadonlyArray<ThreadContextRecord>;
   readonly environmentContexts: ReadonlyArray<EnvironmentContextRecord>;
+  readonly parkedContexts: ReadonlyArray<ParkedContextRecord>;
   readonly replyTo?: ResponseContextRecord | null;
 }
 
@@ -133,6 +135,7 @@ const isOwnedByEditDraft = (
   switch (asKnownContextRecord(record)?.kind) {
     case "thread":
     case "environment":
+    case "parked":
     case "terminal":
     case "review-comment":
     case "preview-annotation":
@@ -209,6 +212,7 @@ async function submitQueuedRunEdit(input: {
         previewAnnotations: content.previewAnnotations,
         threadContexts: content.threadContexts,
         environmentContexts: content.environmentContexts,
+        parkedContexts: content.parkedContexts,
         replyTo: content.replyTo ?? null,
         attachments: newAttachments.map((attachment, index) => ({
           attachment,
@@ -322,7 +326,9 @@ export function useQueuedRunEdit(input: {
     !holdsLossyAnnotation &&
     (editing.context?.records ?? []).every(
       (record) =>
-        isOwnedByEditDraft(record, editing.originalReplyContextId) || "attachmentId" in record,
+        // Fork (Parked): the stash holds no parked record, so a parked chip keeps the edit here.
+        (record.kind !== "parked" && isOwnedByEditDraft(record, editing.originalReplyContextId)) ||
+        "attachmentId" in record,
     );
   const editingAttachments =
     editing === null
@@ -396,6 +402,7 @@ export function useQueuedRunEdit(input: {
         });
       store.setThreadContexts(target, hydrated.threadContexts);
       store.setEnvironmentContexts(target, hydrated.environmentContexts);
+      store.setParkedContexts(target, hydrated.parkedContexts);
       store.setTerminalContexts(target, hydrated.terminalContexts);
       store.setReviewComments(target, hydrated.reviewComments);
       store.setPreviewAnnotations(target, hydrated.previewAnnotations);

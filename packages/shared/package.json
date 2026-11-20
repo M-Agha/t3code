@@ -8,6 +8,7 @@
     "./formatBytes": "./src/formatBytes.ts",
     "./messageTimestamp": "./src/messageTimestamp.ts",
     "./markdownFileIcon": "./src/markdownFileIcon.ts",
+    "./parkedReferences": "./src/parkedReferences.ts",
     "./sessionKit/artifacts": "./src/sessionKit/artifacts.ts",
     "./sessionKit/parks": "./src/sessionKit/parks.ts",
     "./sessionKit/decisions": "./src/sessionKit/decisions.ts",
