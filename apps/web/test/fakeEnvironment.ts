@@ -4,6 +4,7 @@
 import {
   AuthStandardClientScopes,
   EnvironmentId,
+  EventId,
   ExecutionEnvironmentDescriptor,
   MessageId,
   NodeId,
@@ -732,6 +733,8 @@ export function dispatchedCommands(): ReadonlyArray<OrchestrationV2Command> {
   return dispatched;
 }
 
+type ThreadEvent = Extract<OrchestrationV2ThreadStreamItem, { readonly kind: "event" }>["event"];
+
 /** Answers one RPC method with `handler` until disposed. */
 export function answerRpc(method: string, handler: (input: never) => unknown): Disposable {
   const previous = handlers[method];
@@ -742,4 +745,41 @@ export function answerRpc(method: string, handler: (input: never) => unknown): D
       else delete handlers[method];
     },
   };
+}
+
+/**
+ * Answers one streaming RPC method with `first` until disposed; `push` sends each live subscription
+ * the next value, as the server's later pushes.
+ */
+export function answerStreamRpc<A>(method: string, first: A) {
+  const queues = new Set<Queue.Queue<A>>();
+  const answer = answerRpc(method, () =>
+    subscribe([first], (queue) => {
+      queues.add(queue);
+      return () => queues.delete(queue);
+    }),
+  );
+  return {
+    push: async (value: A) => {
+      for (const queue of queues) await Effect.runPromise(Queue.offer(queue, value));
+    },
+    [Symbol.dispose]: () => answer[Symbol.dispose](),
+  };
+}
+
+/** Delivers one domain event, such as a run or turn-item update, to the thread's subscription. */
+export async function emitThreadEvent(
+  threadId: ThreadId,
+  event: Pick<ThreadEvent, "type" | "payload">,
+): Promise<void> {
+  const queue = threadSubscribers.get(threadId);
+  if (!queue) throw new Error(`No live subscription for ${threadId}`);
+  sequence += 1;
+  await Effect.runPromise(
+    Queue.offer(queue, {
+      kind: "event",
+      sequence,
+      event: { ...event, id: EventId.make(`event-${sequence}`), threadId, occurredAt: AT },
+    } as OrchestrationV2ThreadStreamItem),
+  );
 }
