@@ -23,6 +23,7 @@ import {
 } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { formatAssistantCitationHref } from "@t3tools/shared/assistantCitations";
+import { parkKind } from "@t3tools/shared/sessionKit/parks";
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -282,8 +283,9 @@ it.effect(
       });
       expect((yield* park(threadId, "Migrate CI to the new runner")).isError).not.toBe(true);
       const { parked } = yield* (yield* ThreadDecisions.ThreadDecisions).snapshot(threadId);
-      expect(parked.map((item) => [item.kind, item.text, item.parkedBy])).toEqual([
-        ["later", "Migrate CI to the new runner", "agent"],
+      expect(parked.map((item) => [parkKind(item.kind), item.text, item.parkedBy])).toEqual([
+        // `later` is an older name for `me`, still accepted.
+        ["me", "Migrate CI to the new runner", "agent"],
       ]);
     }).pipe(
       Effect.provide(
