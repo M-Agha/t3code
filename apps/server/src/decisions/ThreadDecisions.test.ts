@@ -1,8 +1,9 @@
-import { EventId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, EventId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { TextGenerationError } from "@t3tools/contracts/git";
-import type {
-  OrchestrationV2Run,
-  OrchestrationV2StoredEvent,
+import {
+  isDelegatedAppThread,
+  type OrchestrationV2Run,
+  type OrchestrationV2StoredEvent,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
@@ -1540,6 +1541,46 @@ it.effect("parks, edits, moves and resolves a thread's items", () =>
       }),
     );
     assert.strictEqual((yield* parked()).open, 2);
+  }).pipe(Effect.provide(withDecisions)),
+);
+
+// park reads isDelegatedAppThread in SQL, from the stored payload: they must agree on every shape.
+it.effect("refuses to park exactly the threads isDelegatedAppThread names", () =>
+  Effect.gen(function* () {
+    const decisions = yield* ThreadDecisions.ThreadDecisions;
+    const root = ThreadId.make("thread-root");
+    const lineage = (relationshipToParent: "fork" | "subagent" | null) => ({
+      parentThreadId: relationshipToParent === null ? null : root,
+      relationshipToParent,
+      rootThreadId: root,
+    });
+    const delegatedFrom = {
+      environmentId: EnvironmentId.make("linked"),
+      threadId: root,
+      title: "Parent",
+    };
+    const shapes: ReadonlyArray<Parameters<typeof isDelegatedAppThread>[0]> = [
+      { lineage: lineage(null) },
+      // As an MCP-launched thread stores it.
+      { lineage: lineage(null), delegatedFrom: null },
+      { lineage: lineage("fork") },
+      { lineage: lineage("subagent") },
+      { lineage: lineage(null), delegatedFrom },
+      { lineage: lineage("fork"), delegatedFrom },
+    ];
+    const park = (id: ThreadId) =>
+      decisions
+        .park({ threadId: id, parkedBy: "user", items: [{ kind: "me", text: "real" }] })
+        .pipe(Effect.match({ onFailure: (error) => error.message, onSuccess: () => null }));
+    for (const [index, shape] of shapes.entries()) {
+      const id = ThreadId.make(`thread-shape-${index}`);
+      yield* seed(null, id, shape);
+      assert.equal(
+        yield* park(id),
+        isDelegatedAppThread(shape) ? ThreadDecisions.SUBAGENT_PARK_MESSAGE : null,
+        JSON.stringify(shape),
+      );
+    }
   }).pipe(Effect.provide(withDecisions)),
 );
 
