@@ -35,7 +35,15 @@ export type ThreadUnseenCompletionInput = Pick<EnvironmentThreadShell, "latestRu
 
 export type ThreadListRowStatusInput = ThreadListStatusInput & ThreadUnseenCompletionInput;
 
-export function hasUnseenCompletion(thread: ThreadUnseenCompletionInput): boolean {
+// Fork (Mark unread from here): the timeline's latest run carries only these fields.
+export function hasUnseenCompletion(
+  thread: Pick<ThreadUnseenCompletionInput, "lastVisitedAt"> & {
+    readonly latestRun: Pick<
+      NonNullable<ThreadUnseenCompletionInput["latestRun"]>,
+      "status" | "completedAt"
+    > | null;
+  },
+): boolean {
   const completedAt = thread.latestRun?.completedAt;
   if (!completedAt) return false;
   if (thread.latestRun?.status === "interrupted" || thread.latestRun?.status === "cancelled") {
