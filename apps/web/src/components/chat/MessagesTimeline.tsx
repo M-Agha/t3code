@@ -172,6 +172,8 @@ import {
   type TimelineListOpening,
   type TimelineViewport,
 } from "./timelineViewport";
+import { NewMessagesDivider, useUnreadDivider } from "./UnreadFromHere";
+import type { UnreadMarker } from "./unreadFromHere.logic";
 import { useThreadFindPositionReader } from "./useThreadFindPositionReader";
 import { ThreadActivityAnnouncer } from "./ThreadActivityAnnouncer";
 import { useStableHandoffRuns, useIncrementalTimelineRows, useStableRows } from "./useTimelineRows";
@@ -384,6 +386,10 @@ interface MessagesTimelineProps {
   activeFindMatch?: ThreadFindMatch | null;
   findNavigationId?: number;
   turnNavigationRef?: Ref<TimelineTurnNavigation>;
+  /** Fork (Mark unread from here): the open thread's watermark at open; see useUnreadMarker. */
+  unreadMarker?: UnreadMarker | null;
+  /** Fork (Mark unread from here): the open thread shell's source.latestRunQuiet. */
+  latestRunQuiet?: boolean;
 }
 
 export interface TimelineTurnNavigation {
@@ -497,6 +503,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   emptyPlaceholderInset,
   topFadeEnabled = false,
   historyControls,
+  unreadMarker,
+  latestRunQuiet = false,
 }: MessagesTimelineProps) {
   const m = useMessages();
   const windowsHost = useAtomValue(
@@ -1764,6 +1772,21 @@ const ConversationTimeline = memo(function ConversationTimeline({
             return [deferredWork.cursor];
           })
           .join("\n") || null;
+  // Fork (Mark unread from here): the "New" divider, and the opening's jump to it.
+  const unreadDividerRowId = useUnreadDivider({
+    identity: listIdentityKey,
+    marker: unreadMarker,
+    entries: timelineEntries,
+    rows,
+    syncing,
+    hasMoreHistory: historyControls?.hasMoreHistory ?? false,
+    latestRun,
+    latestRunQuiet,
+    listReady: findListReady && !restoringThreadPosition,
+    listRef,
+    viewportRef,
+    viewportElement: timelineViewportElement,
+  });
 
   useThreadFindNavigation({
     // Find reveals its match only after the opening restore settles; both
@@ -1832,6 +1855,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
           data-timeline-root="true"
         >
           <AudioPreviewUnmountContext value={onAudioUnmount}>
+            {/* Fork (Mark unread from here). */}
+            {item.id === unreadDividerRowId ? <NewMessagesDivider /> : null}
             <TimelineRowContent row={item} />
           </AudioPreviewUnmountContext>
         </div>
@@ -1844,6 +1869,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     sharedState,
     gapRowsKey,
     gapLoading: gapSeamsByRow.size > 0 && historyLoading,
+    unreadDividerRowId, // Fork (Mark unread from here): rows redraw when the divider moves.
   };
   const timelineListFooter = (
     <TimelineListFooter
