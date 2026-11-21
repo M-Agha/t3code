@@ -42,7 +42,15 @@ export type ThreadListRowStatusInput = ThreadListStatusInput &
   ThreadUnseenCompletionInput &
   Parameters<typeof hasUnseenPermissionDenial>[0];
 
-export function hasUnseenCompletion(thread: ThreadUnseenCompletionInput): boolean {
+// Fork (Mark unread from here): the timeline's latest run carries only these fields.
+export function hasUnseenCompletion(
+  thread: Pick<ThreadUnseenCompletionInput, "lastVisitedAt" | "source"> & {
+    readonly latestRun: Pick<
+      NonNullable<ThreadUnseenCompletionInput["latestRun"]>,
+      "status" | "completedAt"
+    > | null;
+  },
+): boolean {
   // A scheduled check that said nothing has no result to mark Done, but the one before it may.
   const completedAtMs =
     thread.source?.latestRunQuiet === true

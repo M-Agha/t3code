@@ -6459,6 +6459,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       markUnreadVisitedAt = DateTime.subtract(latestResultAt, { milliseconds: 1 });
+      // Fork (Mark unread from here): from a message's time, clamped to the latest result's end so
+      // a later or future time marks from that result.
+      if (command.from !== undefined) {
+        const from = DateTime.make(command.from);
+        if (Option.isNone(from)) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: `Thread ${command.threadId} unread time ${command.from} is not a valid timestamp.`,
+          });
+        }
+        markUnreadVisitedAt = DateTime.subtract(DateTime.min(from.value, latestResultAt), {
+          milliseconds: 1,
+        });
+      }
     }
     const updatedThread: OrchestrationV2AppThread = (() => {
       switch (command.type) {
