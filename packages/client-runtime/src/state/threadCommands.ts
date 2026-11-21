@@ -504,7 +504,7 @@ export function createThreadEnvironmentAtoms<R, E>(
       commands.setModelSelection,
       ThreadShellUpdates.setModelSelection,
     ),
-    markUnread: early(commands.markUnread, () => ThreadShellUpdates.markUnread),
+    markUnread: early(commands.markUnread, ThreadShellUpdates.markUnread),
     setGroup: early(commands.setGroup, ThreadShellUpdates.setGroup),
     archive: early(commands.archive, () => ThreadShellUpdates.archive),
     delete: early(commands.delete, ThreadShellUpdates.remove),
