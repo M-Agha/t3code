@@ -60,6 +60,8 @@ const state = vi.hoisted(() => ({
   answer: vi.fn(),
   feedback: vi.fn(),
   updateSettings: vi.fn(),
+  // Fork (Parked): the queued message's save.
+  startSave: vi.fn(() => () => true),
   question: {
     id: "language",
     header: "Language",
@@ -143,7 +145,7 @@ vi.mock("./queued-run-edit", async () => ({
   useQueuedRunEdit: () => null,
   getQueuedRunEdit: () => state.queuedEdit,
   keptQueuedEditAttachments: () => [],
-  startQueuedRunEditSave: () => () => true,
+  startQueuedRunEditSave: state.startSave,
   resolveQueuedEditPayload: () => ({ attachments: [] }),
 }));
 vi.mock("./preferences", async () => {
@@ -886,5 +888,28 @@ describe("mobile handoff preview and submission", () => {
       }),
     );
     expect(state.clearDraft).toHaveBeenCalledTimes(1);
+  });
+
+  // Fork (Parked): an edited queued message goes to the provider as it stands.
+  it("refuses to save a queued message edited to /park", async () => {
+    state.grantedEnvironments.add("secondary");
+    state.queuedEdit = {
+      runId: RunId.make("run"),
+      messageId: MessageId.make("queued"),
+      originalText: "fix the flaky test",
+      existingAttachments: [],
+    };
+    state.draft = { ...state.draft, text: "/park fix the flaky test" };
+    expect(await useThreadComposerState(NO_SIDE_CHATS).onSendMessage()).toBeNull();
+    expect(Alert.alert).toHaveBeenCalledWith(
+      "Queued message not updated",
+      "A queued message can't be parked.",
+    );
+    expect(state.startSave).not.toHaveBeenCalled();
+    // The same edit without /park is saved.
+    state.editQueuedRun.mockResolvedValue({ _tag: "Success" });
+    state.draft = { ...state.draft, text: "fix the flaky test" };
+    await useThreadComposerState(NO_SIDE_CHATS).onSendMessage();
+    expect(state.startSave).toHaveBeenCalledOnce();
   });
 });
