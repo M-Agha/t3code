@@ -581,6 +581,14 @@ export function useThreadComposerState(input: {
       );
       return;
     }
+    // Fork (Parked): a queued message is sent to the provider as it stands, and `/park` must never be.
+    if (readParkCommand(text) !== null) {
+      Dialog.alert(
+        resolve(msg("Queued message not updated")),
+        resolve(msg("A queued message can't be parked.")),
+      );
+      return;
+    }
     // A queued message stays in its thread, so saving `/side` would send it to main.
     if (parseSideChatCommand(text)) {
       Dialog.alert(
