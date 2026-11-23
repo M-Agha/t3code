@@ -55,6 +55,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { FilesystemBrowseResult } from "@t3tools/contracts/filesystem";
 import { type DesktopWslState, PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t3tools/contracts/ipc";
+import { threadParks } from "@t3tools/contracts/orchestrationV2";
 import type { Project } from "@t3tools/contracts/project";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
@@ -1907,8 +1908,8 @@ function OpenCommandPaletteDialog(props: {
         useRightPanelStore.getState().open(threadRef, "decisions");
       },
     });
-    // A side chat never parks (ThreadDecisions.park), so it has no Parked tab to open.
-    if (activeThread.lineage.sideChat !== true) {
+    // A thread that never parks (ThreadDecisions.park) has no Parked tab to open.
+    if (threadParks(activeThread)) {
       actionItems.push({
         kind: "action",
         value: "action:open-thread-parked",

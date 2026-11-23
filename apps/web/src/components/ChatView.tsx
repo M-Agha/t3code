@@ -100,6 +100,7 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   missingWorkspacePath,
   WORKSPACE_MISSING_ERROR_CODE,
+  threadParks,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -3641,9 +3642,8 @@ export default function ChatView(props: ChatViewProps) {
     activeThread?.lineage.sideChat !== true &&
     !isSubagentThread &&
     serverConfig?.environment.capabilities.sideChats === true;
-  // A side chat or a subagent never parks (ThreadDecisions.park refuses both).
-  const parkOffered =
-    isServerThread && activeThread?.lineage.sideChat !== true && !isSubagentThread;
+  // ThreadDecisions.park refuses every thread threadParks rules out.
+  const parkOffered = isServerThread && activeThread != null && threadParks(activeThread);
   const sideChat = useSideChat({
     threadRef: sideChatsOffered && isServerThread ? activeThreadRef : null,
     readSettings: () => ({
