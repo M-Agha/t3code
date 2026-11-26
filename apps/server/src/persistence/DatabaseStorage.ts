@@ -24,6 +24,7 @@ import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenanc
 import * as ServerSettings from "../serverSettings.ts";
 import * as DatabaseMaintenance from "./DatabaseMaintenance.ts";
 import { WAL_SIZE_LIMIT_BYTES } from "./Sqlite.ts";
+import { sweepDeletedThreads } from "../decisions/sweepDeletedThreads.ts";
 import { forkParked } from "../serverActivation.ts";
 
 // Without a backlog, new writes soon reuse free pages, so return only a few each minute.
@@ -215,6 +216,8 @@ const make = Effect.gen(function* () {
       sliceStarted = yield* Clock.monotonicTimeNanos;
     });
     const events = yield* maintenance.pruneEventStore(betweenPages);
+    // Fork (Tracker): a deleted thread's Tracker, Parked and Artifacts rows go with its conversation.
+    yield* sweepDeletedThreads;
     const { databaseBytes, reclaimableBytes } = yield* readPages;
     const steps = yield* Effect.scoped(
       Effect.gen(function* () {
