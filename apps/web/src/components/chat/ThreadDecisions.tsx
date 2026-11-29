@@ -9,6 +9,7 @@ import {
   type ThreadDecisionsSnapshot,
   type ThreadParkedItem,
   type ThreadDecisionsReadBack,
+  type ThreadPinnedMessage,
 } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -46,6 +47,7 @@ import { formatInlineContextReference } from "~/lib/composerContextReferences";
 import { readThreadShell } from "~/state/entities";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { m } from "~/i18n/messages";
+import { useRelativeTimeState } from "~/hooks/useRelativeTimeState";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import ChatMarkdown from "~/components/ChatMarkdown";
 import { RelativeTime } from "~/components/RelativeTime";
@@ -67,6 +69,7 @@ import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 import type { ChatComposerHandle, ChatComposerProps } from "./ChatComposer";
 import { OptionRadio } from "./ComposerPendingUserInputPanel";
 import { useDecisionsPanelTab } from "./decisionsPanelTabStore";
+import { usePinnedJumpStore } from "./pinnedJumpStore";
 import {
   acceptsPick,
   answerLines,
@@ -95,6 +98,7 @@ import {
   vetoInDraft,
   withoutLine,
 } from "./threadDecisions.logic";
+import { markdownPlainText } from "./timelineMinimapItems";
 
 /** How the decision buttons reach the thread: an ordinary message, or a line added to the composer. */
 export interface ThreadDecisionActions {
@@ -626,7 +630,7 @@ interface FocusTarget {
  * brings Accept back), so a keyboard user can go on to the next row. Rows carry `data-tracker-row`,
  * controls `data-tracker-control`.
  */
-const FocusAfterContext = createContext<(target: FocusTarget) => void>(() => {});
+const FocusAfterContext = createContext<(target: FocusTarget) => () => void>(() => () => {});
 
 function useFocusAfter(panelRef: RefObject<HTMLElement | null>) {
   const pending = useRef<FocusTarget | null>(null);
@@ -652,8 +656,12 @@ function useFocusAfter(panelRef: RefObject<HTMLElement | null>) {
       }
     }
   });
+  // Returns its cancel, for an action that fails and so leaves the control in place.
   return (target: FocusTarget) => {
     pending.current = target;
+    return () => {
+      if (pending.current === target) pending.current = null;
+    };
   };
 }
 
@@ -1826,6 +1834,143 @@ function TabLabel(props: { readonly name: string; readonly count: number }) {
   );
 }
 
+// Fork (Pinned messages, MAIN-144). FORK.md, "Pinned messages".
+
+/** Pins or unpins a message, saying so in a toast when that fails; resolves whether it went through. */
+export function useSetPinned() {
+  const setPinned = useAtomCommand(serverEnvironment.setThreadMessagePinned);
+  return async (threadRef: ScopedThreadRef, messageId: MessageId, pinned: boolean) => {
+    const result = await setPinned({
+      environmentId: threadRef.environmentId,
+      input: { threadId: threadRef.threadId, messageId, pinned },
+    });
+    if (result._tag === "Success") return true;
+    toastManager.add({
+      type: "error",
+      title: pinned ? "Could not pin this message" : "Could not unpin this message",
+      description:
+        thrownErrorMessage(squashAtomCommandFailure(result), m) ?? "Nothing was changed.",
+    });
+    return false;
+  };
+}
+
+/** A pinned message's line as the chat renders it, without markup; the raw line when that leaves nothing. */
+const pinnedLine = (pin: Pick<ThreadPinnedMessage, "firstLine">) =>
+  markdownPlainText(pin.firstLine) || pin.firstLine;
+
+const AUTHOR = { user: "You", assistant: "Agent" } as const;
+const AUTHOR_NAME = { user: "you", assistant: "the agent" } as const;
+
+/** The Pinned tab: the thread's pinned messages in chat order, each a jump to its message. */
+function PinnedTab(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly snapshot: ThreadDecisionsSnapshot | null;
+  /** Whoever may operate the thread may unpin (the Tracker's `actions.canOperate`). */
+  readonly canUnpin: boolean;
+}) {
+  const { threadRef } = props;
+  const pinned = props.snapshot?.pinned ?? [];
+  const setPinned = useSetPinned();
+  const showReply = useShowReply(threadRef);
+  const focusAfter = useContext(FocusAfterContext);
+  const startJump = usePinnedJumpStore((state) => state.start);
+  const show = (pin: ThreadPinnedMessage) => {
+    const quote = pinnedLine(pin).trim();
+    if (pin.role === "assistant" && quote !== "") {
+      showReply(pin.messageId, quote);
+      return;
+    }
+    startJump(scopedThreadKey(threadRef), pin.messageId);
+  };
+  const unpin = (pin: ThreadPinnedMessage) => {
+    // The row leaves with the snapshot: the next row (else the one before) takes focus, or the tab.
+    const next = neighbourOf(
+      pinned.map((row) => row.messageId),
+      pin.messageId,
+    );
+    const cancelFocus = focusAfter(
+      next === null ? { row: "tabs", controls: ["pinned"] } : { row: next, controls: ["show"] },
+    );
+    void setPinned(threadRef, pin.messageId, false).then((done) => {
+      // The row stays, so focus must not move on some later render.
+      if (!done) cancelFocus();
+    });
+  };
+  if (pinned.length === 0) {
+    return (
+      <p className="px-4 pt-4 text-xs text-muted-foreground">
+        Pin a message from its actions in the chat, yours or the agent's, to keep it here.
+      </p>
+    );
+  }
+  return (
+    <ScrollArea className="min-h-0 flex-1">
+      <ul aria-label="Pinned messages">
+        {pinned.map((pin) => (
+          <PinnedRow
+            key={pin.messageId}
+            pin={pin}
+            canUnpin={props.canUnpin}
+            onShow={() => show(pin)}
+            onUnpin={() => unpin(pin)}
+          />
+        ))}
+      </ul>
+    </ScrollArea>
+  );
+}
+
+function PinnedRow(props: {
+  readonly pin: ThreadPinnedMessage;
+  readonly canUnpin: boolean;
+  readonly onShow: () => void;
+  readonly onUnpin: () => void;
+}) {
+  const { pin } = props;
+  const line = pinnedLine(pin);
+  const relative = useRelativeTimeState(pin.createdAt);
+  const time = relative.status === "relative" ? relative.label : "";
+  return (
+    <li
+      className="flex items-start gap-1 border-b border-border ps-2 pe-3 py-1.5"
+      data-tracker-row={pin.messageId}
+    >
+      <button
+        type="button"
+        data-tracker-control="show"
+        className="flex min-w-0 flex-1 flex-col gap-0.5 rounded-md px-2 py-1 text-start hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+        aria-label={`Show in the chat: ${line || "a message with no text"}, by ${AUTHOR_NAME[pin.role]}${time === "" ? "" : `, ${time}`}`}
+        onClick={props.onShow}
+      >
+        <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <span className="font-medium text-foreground/80">{AUTHOR[pin.role]}</span>
+          {time === "" ? null : (
+            <>
+              <Dot />
+              <span>{time}</span>
+            </>
+          )}
+        </span>
+        <span className="truncate text-sm">
+          {line || <span className="text-muted-foreground">No text</span>}
+        </span>
+      </button>
+      {props.canUnpin ? (
+        <Button
+          size="xs"
+          variant="ghost"
+          className="mt-1 shrink-0"
+          aria-label={`Unpin: ${line || "a message with no text"}`}
+          onClick={props.onUnpin}
+        >
+          Unpin
+        </Button>
+      ) : null}
+    </li>
+  );
+}
+
 const tabName = (name: string, count: number) => (count > 0 ? `${name}, ${count}` : name);
 
 export function ThreadDecisionsPanel(props: {
@@ -1845,6 +1990,7 @@ export function ThreadDecisionsPanel(props: {
   const counts = {
     questions: actions.questionsHeld ? 0 : (snapshot?.openCount ?? 0),
     decisions: choicesToReview(snapshot, actions.draft),
+    pinned: snapshot?.pinned.length ?? 0,
   };
   // Select mode ends once the draft or the snapshot leaves nothing to select, or the questions are held.
   if (
@@ -1857,14 +2003,14 @@ export function ThreadDecisionsPanel(props: {
   return (
     <FocusAfterContext value={focusAfter}>
       <div ref={panelRef} className="flex h-full min-h-0 flex-col" data-thread-decisions-panel>
-        <div className="flex shrink-0 items-center px-3 pt-3 pb-2">
+        <div className="flex shrink-0 items-center px-3 pt-3 pb-2" data-tracker-row="tabs">
           <ToggleGroup
             aria-label="Tracker view"
             variant="segmented"
             value={[tab]}
             onValueChange={(value) => {
               const next = value[0];
-              if (next === "questions" || next === "decisions") {
+              if (next === "questions" || next === "decisions" || next === "pinned") {
                 setTab(next);
                 setSelecting(false);
               }
@@ -1889,6 +2035,15 @@ export function ThreadDecisionsPanel(props: {
             >
               <TabLabel name="Decisions" count={counts.decisions} />
             </Toggle>
+            {/* Fork (Pinned messages). */}
+            <Toggle
+              variant="segmented-bordered"
+              value="pinned"
+              data-tracker-control="pinned"
+              aria-label={tabName("Pinned", counts.pinned)}
+            >
+              <TabLabel name="Pinned" count={counts.pinned} />
+            </Toggle>
           </ToggleGroup>
         </div>
         {tab === "questions" ? (
@@ -1900,13 +2055,22 @@ export function ThreadDecisionsPanel(props: {
             onSelecting={setSelecting}
             readBackFocusRef={readBackFocusRef}
           />
-        ) : (
+        ) : tab === "decisions" ? (
           <DecisionsTab
             threadRef={props.threadRef}
             snapshot={snapshot}
             actions={actions}
             reopen={reopen}
           />
+        ) : (
+          <>
+            <StatusBar>{plural(counts.pinned, "pinned message")}</StatusBar>
+            <PinnedTab
+              threadRef={props.threadRef}
+              snapshot={snapshot}
+              canUnpin={actions.canOperate}
+            />
+          </>
         )}
         {tab === "questions" && selecting ? null : (
           <DraftBar snapshot={snapshot} actions={actions} />
