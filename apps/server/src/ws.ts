@@ -3217,6 +3217,7 @@ export const layerWsRpc = (
         [WS_METHODS.threadDecisionsLinkArtifact]: (input) => threadDecisions.linkArtifact(input),
         [WS_METHODS.threadDecisionsUnlinkArtifact]: (input) =>
           threadDecisions.unlinkArtifact(input),
+        [WS_METHODS.threadDecisionsSetPinned]: (input) => threadDecisions.setPinned(input),
         [WS_METHODS.scheduledTasksSetEnabled]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
             Effect.andThen(scheduledTasks.setEnabled(input)),
