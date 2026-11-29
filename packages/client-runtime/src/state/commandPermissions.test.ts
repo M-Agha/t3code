@@ -240,6 +240,7 @@ describe("command permissions", () => {
     WS_METHODS.threadDecisionsUpdateParked,
     WS_METHODS.threadDecisionsLinkArtifact,
     WS_METHODS.threadDecisionsUnlinkArtifact,
+    WS_METHODS.threadDecisionsSetPinned,
     ORCHESTRATION_V2_WS_METHODS.stopWorkflow,
     WS_METHODS.workflowsAnswer,
     WS_METHODS.workflowsResume,

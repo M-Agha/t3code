@@ -14,11 +14,21 @@ import {
   type ThreadParkedItem,
   type ThreadParkedKindWord,
   type ThreadParkedUpdateInput,
+  type ThreadPinInput,
+  type ThreadPinnedMessage,
   THREAD_ARTIFACTS_LIMIT,
   THREAD_DECIDED_WITHOUT_ASKING_LIMIT,
   THREAD_PARKED_RESOLVED_LIMIT,
 } from "@t3tools/contracts";
-import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import {
+  collectComposerContextReferences,
+  isAttachmentOnlyBootstrapPrompt,
+  replaceComposerContextReferences,
+} from "@t3tools/shared/composerContextReferences";
+import {
+  assistantCitationsToPlainText,
+  splitsSurrogatePair,
+} from "@t3tools/shared/assistantCitations";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { artifactLinksIn, parseArtifactLink } from "@t3tools/shared/sessionKit/artifacts";
@@ -67,6 +77,34 @@ const ANSWER_TEXT_LIMIT = 300;
 const answerPreview = (message: string, label: string) => {
   const part = answerPart(message, label);
   return part.length > ANSWER_TEXT_LIMIT ? `${part.slice(0, ANSWER_TEXT_LIMIT - 1)}…` : part;
+};
+
+// A pinned message's row in the Tracker shows its first line, cut to this; the message is in the thread.
+const PINNED_LINE_LIMIT = 200;
+
+// A markdown code fence's own line (```ts, ~~~): it renders as no text.
+const FENCE_LINE = /^(`{3,}|~{3,})[^`]*$/;
+
+/**
+ * A message's first line with text, read as the timeline's minimap reads a message
+ * (`resolveTimelineMinimapPreview`): context chips as their labels, then a quote of the agent as its
+ * quoted text (before any cut, which would leave half a citation link). The client renders the line's
+ * markdown as the minimap does (`markdownPlainText`).
+ */
+const firstLineOf = (text: string) => {
+  const shown = isAttachmentOnlyBootstrapPrompt(text)
+    ? ""
+    : assistantCitationsToPlainText(
+        replaceComposerContextReferences(text, (reference) => reference.label),
+      );
+  const line =
+    shown
+      .split("\n")
+      .map((candidate) => candidate.trim())
+      .find((candidate) => candidate !== "" && !FENCE_LINE.test(candidate)) ?? "";
+  if (line.length <= PINNED_LINE_LIMIT) return line;
+  const end = PINNED_LINE_LIMIT - (splitsSurrogatePair(line, PINNED_LINE_LIMIT - 1) ? 2 : 1);
+  return `${line.slice(0, end)}…`;
 };
 
 interface MessageRow {
@@ -351,6 +389,11 @@ export class ThreadDecisions extends Context.Service<
     readonly unlinkArtifact: (
       input: ThreadArtifactUnlinkInput,
     ) => Effect.Effect<void, ThreadDecisionsError>;
+    /**
+     * Pins or unpins one of the thread's messages (MAIN-144); pinning one already pinned, or unpinning
+     * one that is not, changes nothing. Refuses a message not in this thread's transcript.
+     */
+    readonly setPinned: (input: ThreadPinInput) => Effect.Effect<void, ThreadDecisionsError>;
   }
 >()("t3/decisions/ThreadDecisions") {}
 
@@ -563,7 +606,12 @@ export const layer = Layer.effect(
         WHERE thread_id = ${threadId} AND message_id IN (${rewoundMessages(threadId)})
         RETURNING message_id
       `;
-      return gone.length > 0 || reopened.length > 0 || undecided.length > 0;
+      const unpinned = yield* sql`
+        DELETE FROM fork_thread_pinned_messages
+        WHERE thread_id = ${threadId} AND message_id IN (${rewoundMessages(threadId)})
+        RETURNING message_id
+      `;
+      return gone.length > 0 || reopened.length > 0 || undecided.length > 0 || unpinned.length > 0;
     }, sql.withTransaction);
 
     // Rows in order, in one transaction: the questions a run's reply asks, the closing found for each user
@@ -1371,6 +1419,25 @@ export const layer = Layer.effect(
               WHERE sync.thread_id = question.thread_id AND sync.read_back_at IS NOT NULL
             )
         `;
+        // In transcript order. A rewound message's pin is left out here, as setPinned refuses one, before
+        // pruneRewound deletes it at the next sync; the inner join drops one whose message the projection
+        // no longer holds.
+        const pinned = yield* sql<{
+          readonly messageId: string;
+          readonly role: ThreadPinnedMessage["role"];
+          readonly text: string | null;
+          readonly createdAt: string;
+        }>`
+          SELECT message.message_id AS "messageId", message.role,
+            json_extract(message.payload_json, '$.text') AS text,
+            message.created_at AS "createdAt"
+          FROM fork_thread_pinned_messages AS pin
+          JOIN orchestration_v2_projection_messages AS message
+            ON message.message_id = pin.message_id AND message.thread_id = pin.thread_id
+          LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = message.run_id
+          WHERE pin.thread_id = ${threadId} AND ${inTranscript()}
+          ORDER BY message.created_at, message.message_id
+        `;
         return {
           threadId,
           questions: questions.map((row): ThreadDecisionQuestion => ({
@@ -1412,6 +1479,12 @@ export const layer = Layer.effect(
             lastTypedRead === undefined ? null : MessageId.make(lastTypedRead.messageId),
           readBackCount: readBack?.count ?? 0,
           readBack: readBacks.get(threadId)?.progress ?? null,
+          pinned: pinned.map((row): ThreadPinnedMessage => ({
+            messageId: MessageId.make(row.messageId),
+            role: row.role,
+            firstLine: firstLineOf(row.text ?? ""),
+            createdAt: row.createdAt,
+          })),
         };
       },
       NodeSqliteClient.readOnly,
@@ -1932,6 +2005,48 @@ export const layer = Layer.effect(
       yield* PubSub.publish(changes, input.threadId);
     });
 
+    // No thread lock: the read and the write are one transaction, so a pin either lands before a rewind marks
+    // its run (and that rewind's pruneRewound removes it) or reads the rewound run and is refused.
+    const setPinned = Effect.fn("ThreadDecisions.setPinned")(function* (input: ThreadPinInput) {
+      const now = DateTime.formatIso(yield* DateTime.now);
+      const outcome = yield* Effect.gen(function* () {
+        if (!input.pinned) {
+          const removed = yield* sql`
+            DELETE FROM fork_thread_pinned_messages
+            WHERE thread_id = ${input.threadId} AND message_id = ${input.messageId}
+            RETURNING message_id
+          `;
+          return removed.length > 0 ? "changed" : "unchanged";
+        }
+        const [found] = yield* sql`
+          SELECT 1
+          FROM orchestration_v2_projection_messages AS message
+          JOIN orchestration_v2_projection_threads AS thread
+            ON thread.thread_id = message.thread_id AND thread.deleted_at IS NULL
+          LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = message.run_id
+          WHERE message.message_id = ${input.messageId} AND message.thread_id = ${input.threadId}
+            AND message.role IN ('user', 'assistant') AND ${inTranscript()}
+        `;
+        if (found === undefined) return "notFound";
+        const added = yield* sql`
+          INSERT INTO fork_thread_pinned_messages (thread_id, message_id, pinned_at)
+          VALUES (${input.threadId}, ${input.messageId}, ${now})
+          ON CONFLICT DO NOTHING
+          RETURNING message_id
+        `;
+        return added.length > 0 ? "changed" : "unchanged";
+      }).pipe(
+        sql.withTransaction,
+        Effect.mapError(fail(input.pinned ? "Could not pin this message." : "Could not unpin it.")),
+      );
+      if (outcome === "notFound") {
+        return yield* new ThreadDecisionsError({
+          message: "This message is not in this thread's chat, so it cannot be pinned.",
+        });
+      }
+      if (outcome === "changed") yield* PubSub.publish(changes, input.threadId);
+    });
+
     return ThreadDecisions.of({
       sync,
       snapshot,
@@ -1945,6 +2060,7 @@ export const layer = Layer.effect(
       updateParked,
       linkArtifact,
       unlinkArtifact,
+      setPinned,
     });
   }),
 );
