@@ -66,7 +66,7 @@ reasons are the ones they accepted.
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
 upstream release the fork sits on (`git merge-base fork/main upstream/main`). Today that is
-`v0.1.14-nightly.20261127.5345`, whose last upstream migration is 119.
+`v0.1.14-nightly.20261128.5399`, whose last upstream migration is 119.
 
 ### Questions and decisions
 
@@ -615,7 +615,10 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
     spaces the user wrote stay), as prompt-history recall already does, since the item may be another
     thread's, resolved or edited since, and a chip without its record reaches the agent as
     `unavailable`. A pasted chip the draft already holds stays single. Add to draft attaches
-    it again (Sol S5, Opus O1). A cut and paste of a chip within one draft drops it too; undo or Add to
+    it again (Sol S5, Opus O1). Since 5399 upstream moves a queued message being edited to the stash
+    only when the stash can hold all of it (`canMoveEditToStash`, `useQueuedRunEdit.ts`); a parked
+    record counts as one it cannot hold, so that edit stays where it is (its case beside upstream's in
+    `useQueuedRunEdit.browser.test.tsx`). A cut and paste of a chip within one draft drops it too; undo or Add to
     draft brings it back. A paste into a fenced code block keeps them verbatim: since 5332 upstream's
     `collectComposerContextReferences` skips a reference inside a closed fence, so it is literal text,
     never context, and marks nothing sent. The owner chose upstream's way here (Q1, 2026-11-27); the
@@ -1466,8 +1469,9 @@ it fails instead. The steps below are what the script encodes and what stays a p
      strip pasted chips through it. On mobile: `composerContextClipboard.ts`'s import and
      `ComposerEditor.tsx`'s plain-text fallback strip parked chips, `ComposerEditor.tsx`'s
      `pasteContext` ignores a paste of parked chips alone, `ComposerContextSheet.tsx` shows one's words
-     before its unknown-kind branch, and `apps/mobile/vite.config.ts` lists
-     `ComposerContextSheet.test.tsx` among its React tests. `t3_park`'s `kind` in
+     before its unknown-kind branch, and `apps/mobile/vite.config.ts` lists its case,
+     `ComposerContextSheet.parked.test.tsx`, among its React tests (since 5399 upstream has its own
+     `ComposerContextSheet.test.tsx`, with other mocks, so the fork's case sits beside it). `t3_park`'s `kind` in
      `thread/tools.ts` takes `ThreadParkedKindWord`. In tests: `apps/web/test/fakeEnvironment.ts` has
      `answerStreamRpc` (a subscription the test pushes snapshots into), `runningRun` and the
      `userItem` export (upstream dropped both as unused in 5305; the Tracker's hold case uses them),
@@ -1652,16 +1656,18 @@ uninstall`, then reopen it.
 - `apps/server/src/cloud/pinnedRuntime.test.ts` "removes a runtime only its own entry names when its
   real directory in a symlinked home …" fails on this Mac on the plain
   `v0.1.12-nightly.20261121.5024`, `…5038`, `…5124`, `…5191`, `v0.1.12-nightly.20261124.5209`,
-  `v0.1.13-nightly.20261125.5258`, `v0.1.14-nightly.20261127.5332` and `…5345` tags too (it returns
+  `v0.1.13-nightly.20261125.5258`, `v0.1.14-nightly.20261127.5332`, `…5345` and `…5399` tags too (it returns
   no removed runtime), so `check:changed` fails on it whenever the fork changes `pinnedRuntime.ts`.
 - `apps/server/src/environmentTheme.test.ts` "publishes themes when a linked theme directory's
   original grandparent is restored between probes" fails on this Mac on the plain
   `v0.1.12-nightly.20261124.5191`, `v0.1.12-nightly.20261124.5209`,
-  `v0.1.13-nightly.20261125.5258`, `v0.1.14-nightly.20261127.5332` and `…5345` tags; "publishes later edits after a linked theme directory's
+  `v0.1.13-nightly.20261125.5258`, `v0.1.14-nightly.20261127.5332`, `…5345` and `…5399` tags; "publishes later edits after a linked theme directory's
   grandparent is restored" fails beside it on `…5191` and `…5209`.
 - `apps/server/src/provider/AntigravityInstallation.test.ts` "explains that the linux-arm64 runtime
   needs 4 KiB pages when it aborts on a 16 KiB kernel" failed once in the 5332 full suite (its
-  phase was `cancelled`, not `failed`) and passed three runs alone; the fork does not touch it.
+  phase was `cancelled`, not `failed`) and passed three runs alone; the fork does not touch it. On
+  2026-11-29 it passed in the 5399 baseline and the first two 5399 verify runs, then failed the same
+  way in the third and in every run alone, on the plain `v0.1.14-nightly.20261128.5399` tag too.
 - Run tests by hand from a shell T3 Code started (an agent's terminal) with
   `env -u T3CODE_PORT -u T3CODE_HOST`: with the service's values inherited, every web browser test
   that renders `AppRoot` over the fake environment hangs to its 15 s timeout (checked on the plain
