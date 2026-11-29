@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-export type DecisionsPanelTab = "questions" | "decisions";
+export type DecisionsPanelTab = "questions" | "decisions" | "pinned";
 
 // One tab for every thread's Tracker, so the command palette and the question panel can open a given one.
 // Not persisted: a reload starts on Questions.

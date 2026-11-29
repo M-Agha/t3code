@@ -2244,6 +2244,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:thread-decisions:unlink-artifact",
       tag: WS_METHODS.threadDecisionsUnlinkArtifact,
     }),
+    setThreadMessagePinned: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:thread-decisions:set-pinned",
+      tag: WS_METHODS.threadDecisionsSetPinned,
+    }),
     createGuestShare: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:guest-share:create",
       tag: WS_METHODS.guestShareCreate,
