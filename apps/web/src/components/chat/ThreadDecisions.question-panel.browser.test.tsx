@@ -91,6 +91,7 @@ const snapshotFor = (
     lastTypedMessageRead: null,
     readBackCount: 0,
     readBack: null,
+    pinned: [],
   };
 };
 

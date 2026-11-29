@@ -62,6 +62,7 @@ reasons are the ones they accepted.
 | `(fork) tooltips: the fork's buttons and chips use upstream's shared tooltip, as upstream's own do`   | Tooltips                      |
 | `(fork) decisions: the Tracker follows the transcript when an edit rewinds later messages`            | Questions and decisions       |
 | `(fork) timeline: a thread opened at the New divider stays there through re-measures`                 | Mark unread from here         |
+| `(fork) tracker: pin any message, and a Pinned tab that lists them and jumps to each`                 | Pinned messages               |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -389,7 +390,8 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   by a two-model council.) _Rejected:_ a two-line list (tall, three buttons per row); chips with
   popovers (hide the question); one banner per question; real radios with arrow-key selection (the
   native panel uses buttons too).
-- **Tracker:** the right-panel surface with the Questions and Decisions tabs. Parked and Artifacts
+- **Tracker:** the right-panel surface with the Questions, Decisions and Pinned tabs (Pinned: its own
+  section, "Pinned messages"). Parked and Artifacts
   are right-panel surfaces of their own beside it (kinds and ids `parked` and `artifacts`,
   per-thread singletons like it; MAIN-57, MAIN-58, 2026-11-19), each with its count on its strip
   tab and in the tab's accessible name (open parked items; every artifact row): `surfaceCounts` on
@@ -1123,8 +1125,9 @@ rule asks (reuse upstream's way of doing a thing; S1 of the 5332 upgrade review,
 unread from here (`UnreadFromHere.tsx`, beside the timestamp upstream switched in
 `AssistantMessageMeta`), Parked's chip (`ParkedContextChip.tsx`, as `EnvironmentContextChip.tsx`),
 an Artifacts row's Open in browser and Copy link (`ThreadArtifacts.tsx`), a Parked row's Add to
-draft (`ThreadParked.tsx`), and in `ThreadDecisions.tsx` the question panel's Open Tracker and a
-reply heading's Show in the chat. The fork's seams in upstream files add no tooltip.
+draft (`ThreadParked.tsx`), in `ThreadDecisions.tsx` the question panel's Open Tracker and a
+reply heading's Show in the chat, and a message's Pin (`ThreadPinned.tsx`). The fork's seams in
+upstream files add no tooltip.
 
 - Each keeps its text, accessible name, side (top) and delay (the shared one's `OPEN_DELAY_MS`,
   equal to Base UI's default, which none of them changed). What differs is the shared tooltip's own behaviour, the
@@ -1149,6 +1152,98 @@ reply heading's Show in the chat. The fork's seams in upstream files add no tool
   `SharedTooltipTrigger` or its `label` prop, or goes back to a tooltip per trigger, follow it in
   the files above. If it stops mounting the provider at the root, the triggers fall back to Base
   UI tooltips by themselves, with no fork change.
+
+### Pinned messages
+
+The owner's parked note asked for a "pin messages panel"; they approved this design as described
+(Q93, "yes as described", MAIN-144, 2026-11-29).
+
+- **Pin:** a Pin / Unpin button (`PinMessageButton`) with a message's own actions, the user's and
+  the agent's, web and desktop (mobile untouched, rule 5): an agent message's after Mark unread from
+  here (`AssistantMessageMeta`), a user message's after Copy prompt link (`UserTimelineRow`'s
+  actions, and `AutomationMessageRow`'s for a scheduled task's prompt). Focus stays on it as its
+  label flips. Shown, like Mark unread from here, only to whoever may operate the thread
+  (`canOperateThread`; `threadDecisions.setPinned` needs the same scope), not while the message
+  streams, and not before the thread's snapshot arrives (until then whether it is pinned is
+  unknown). It reads the snapshot through the Tracker's `useThreadDecisions` (one subscription per
+  thread, shared by every row). A refused Pin or Unpin says so in a toast (`useSetPinned`).
+- **Storage:** fork migration 009 (`009_ThreadPinnedMessages.ts`). A pin holds the message id alone;
+  its first line, author and time are read from the projected message with the snapshot, so every
+  device on the server sees the same pins, and a pin lasts as long as its message is in the thread's
+  history: compacting the conversation's context leaves the projected messages.
+  `threadDecisions.setPinned` (`ThreadPinInput`) and the snapshot's `pinned` (in chat order; `[]`
+  from a server that predates it, and a client from before ignores the field) ride the channel the
+  Tracker already holds. Pinning a pinned message, or unpinning one that is not, changes nothing and
+  is not refused; `setPinned` says what a pin is refused for. The deleted-thread sweep drops a
+  soft-deleted thread's pins, as it drops Parked's and Artifacts' rows.
+- **After an edit (rewind):** the snapshot lists no rewound message's pin (`inTranscript`'s rule,
+  Questions and decisions, "After an edit"), `setPinned` refuses one, and `pruneRewound` deletes
+  them (`rewoundMessages`) in the transaction and publish the rest of the prune has. `setPinned`
+  takes no thread lock: its read and write are one transaction, so a pin lands before a rewind marks
+  its run (and that rewind's prune removes it) or reads the rewound run and is refused.
+- **The tab:** Pinned (`PinnedTab` in `ThreadDecisions.tsx`), after Questions and Decisions, its
+  count in the tab. A status line, then one row per pin in chat order (`PinnedRow`): who wrote it,
+  its age, and its first line with text, read as the minimap reads a message: on the server
+  (`firstLineOf`, cut to `PINNED_LINE_LIMIT`) chips as their labels, a quote of the agent as its
+  quoted text, and code fence lines skipped; on the client its markdown as plain text
+  (`markdownPlainText`). The row is one button that names the line, author and age, with Unpin
+  beside it. Unpin moves focus to the next row, else the one before, else the Pinned tab (the
+  Tracker's `useFocusAfter`, cancelled when the Unpin fails; the tab bar is
+  `data-tracker-row="tabs"`). With no pins it says how to pin. The draft bar stays under it, as under
+  Decisions.
+- **The jump:** an agent message goes through the Tracker's Show in the chat (`useShowReply`, T3's
+  citation reveal), quoting the start of its first line as plain text, so the reveal pages history
+  back to it, opens a fold that holds it and highlights the line. That reveal takes only agent
+  messages (`resolveCitationPhase` fails a user message: "The citation does not refer to an
+  assistant response"), so a pin of yours, or an agent message with no text to quote, goes through
+  `usePinnedJump`, which the open thread's `MessagesTimeline` runs (the Tracker starts it through
+  `pinnedJumpStore.ts`): as Find's paging (`useThreadFindNavigation`) does, it asks
+  `historyControls.onLoadEarlier(messageId)` once per loaded page and waits for that page until the
+  message is loaded, then scrolls to its row (or the fold that holds it, `rowHoldingEntry`) as the
+  minimap does (`scrollToRowIndex`, which the minimap's `onSelect` now calls too), and once history
+  has run out or failed to load it says the message is not in the chat. _Known limit:_ an agent's
+  first line that occurs twice in its reply still scrolls there but shows T3's "The quoted text has
+  changed", as Show in the chat does.
+- _Rejected:_ no pinning; a separate side panel (a right-panel surface of its own, as Parked and
+  Artifacts are); a channel of its own (the snapshot already reaches every client); extending
+  upstream's citation reveal to user messages (it reveals and highlights a quote in an agent's
+  markdown and refuses a user message on purpose); hiding rewound pins at read time alone (a rewind
+  that changed only pins would publish nothing, so open clients would keep them); a permission atom
+  on Pin (`canOperateThread` and the Tracker's `canOperate` already say the same).
+- **Where:** `apps/web/src/components/chat/ThreadPinned.tsx` (the button, the jump),
+  `apps/web/src/components/chat/pinnedJumpStore.ts`, the tab in
+  `apps/web/src/components/chat/ThreadDecisions.tsx` and
+  `apps/web/src/components/chat/decisionsPanelTabStore.ts`; `setPinned`, the snapshot's `pinned`
+  and `pruneRewound` in `apps/server/src/decisions/ThreadDecisions.ts`,
+  `apps/server/src/decisions/sweepDeletedThreads.ts`,
+  `apps/server/src/persistence/ForkMigrations.ts` with
+  `apps/server/src/persistence/ForkMigrations/009_ThreadPinnedMessages.ts`, and
+  `packages/contracts/src/threadDecisions.ts`.
+- **Seams in upstream files:** the RPC method beside the fork's others in
+  `packages/contracts/src/rpc.ts`, `packages/contracts/src/clientRpcPermissions.ts`,
+  `apps/server/src/observability/RpcInstrumentation.ts`, `apps/server/src/ws.ts`,
+  `packages/client-runtime/src/state/server.ts` (`setThreadMessagePinned`) and
+  `packages/client-runtime/src/state/commandPermissions.test.ts`;
+  `apps/web/src/components/chat/TimelineAssistantRows.tsx` (the button after Mark unread's),
+  `apps/web/src/components/chat/TimelineUserMessageRow.tsx` (two places, after Copy prompt link)
+  and `apps/web/src/components/chat/MessagesTimeline.tsx` (`scrollToRowIndex`, taken out of the
+  minimap's `onSelect`, and the `usePinnedJump` call before `useThreadFindNavigation`). Tests that
+  build a snapshot carry `pinned: []`.
+- **Tests:** `apps/server/src/decisions/ThreadDecisions.test.ts` "pins and unpins a thread's
+  messages, …", "reads a pin's first line as the minimap reads a message, …", "refuses to pin a
+  message of another thread, …", "drops a rewound message's pin at the next sync, …" and the sweep
+  case; `apps/server/src/persistence/ForkMigrations.test.ts` "009 adds the pins table …";
+  `apps/web/src/components/chat/ThreadPinned.browser.test.tsx` (the tab's rows and names, both jumps
+  and the history paging, Unpin's focus and its failure, and Pin and Unpin in the timeline). Not
+  covered: ChatView itself.
+- **Conflict guidance:** if upstream moves a message's actions, put Pin with them. If upstream ships
+  its own pinning or bookmarks, stop and ask the owner (step 4). If upstream's citation reveal starts
+  taking user messages, send every pin through it and drop `usePinnedJump`. If upstream reworks the
+  minimap's scroll, keep `scrollToRowIndex` the minimap's scroll. `usePinnedJump`'s paging copies
+  Find's (`useThreadFindNavigation`'s page requests): if upstream changes that loop's cursor or stop
+  conditions, change the copy to match. `firstLineOf` follows `resolveTimelineMinimapPreview`'s
+  steps before markdown: if upstream adds one, add it there. If upstream changes how a rewind
+  marks what it removes, `pruneRewound` follows `inTranscript`.
 
 ## Rules a rebase must keep
 
@@ -1175,6 +1270,9 @@ reply heading's Show in the chat. The fork's seams in upstream files add no tool
      above never ran anywhere, so the number was free: this Mac's ledger has no migration above 7
      (checked read-only 2026-11-26); the work Mac's is unverified. A ledger that recorded the old
      008 would skip this one, and every snapshot would fail on `settled_by`.
+   - 009 (`ThreadPinnedMessages`, MAIN-144) creates `fork_thread_pinned_messages` ("Pinned
+     messages"). This Mac's ledger was at 8 (checked read-only 2026-11-29) and no `origin` branch had
+     a 009; the work Mac's is unverified.
    - A new value in a TEXT state column needs no migration: `dismissed` (Questions and decisions,
      Dismissing) went into `fork_thread_decision_questions.state`, which has no CHECK.
    - _Rejected:_ new orchestration event types, since official builds reject unknown events on
@@ -1376,6 +1474,10 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/web/src/components/chat/TimelineAssistantRows.tsx`,
        `apps/web/src/components/chat/MessagesTimeline.tsx`,
        `apps/web/src/components/chat/useTimelineFollow.ts`, and `apps/web/src/components/ChatView.tsx`.
+     - Pinned messages (its section): the RPC files above, and
+       `apps/web/src/components/chat/TimelineAssistantRows.tsx`,
+       `apps/web/src/components/chat/TimelineUserMessageRow.tsx` and
+       `apps/web/src/components/chat/MessagesTimeline.tsx`.
      - Tooling: `vite.config.ts` and `knip.jsonc` (rule 4's exemptions; `knip.jsonc` also lists the
        upgrade workflow as an entry of `evals`), and `AGENTS.md` (the pointer to this file).
    - Seams the fork added to upstream files: `ComposerBannerStack.tsx`'s optional `content` on a

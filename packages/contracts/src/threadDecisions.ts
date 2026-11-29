@@ -160,6 +160,21 @@ export const ThreadDecisionsReadBack = Schema.Struct({
 });
 export type ThreadDecisionsReadBack = typeof ThreadDecisionsReadBack.Type;
 
+/**
+ * A message pinned in its thread (MAIN-144): the Tracker's Pinned tab lists it until it is unpinned or
+ * a rewind takes it out of the transcript.
+ */
+export const ThreadPinnedMessage = Schema.Struct({
+  messageId: MessageId,
+  /** Who wrote it: the person (`user`) or the agent (`assistant`). */
+  role: Schema.Literals(["user", "assistant"]),
+  /** The message's first line with text, cut to a preview; the whole message is in the thread. */
+  firstLine: Schema.String,
+  /** When the message was written. */
+  createdAt: IsoDateTime,
+});
+export type ThreadPinnedMessage = typeof ThreadPinnedMessage.Type;
+
 export const ThreadDecisionsSnapshot = Schema.Struct({
   threadId: ThreadId,
   /** Newest asking reply first; labels ascending within a reply. */
@@ -192,6 +207,10 @@ export const ThreadDecisionsSnapshot = Schema.Struct({
   readBack: Schema.NullOr(ThreadDecisionsReadBack).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(null)),
   ),
+  /** Pinned messages in transcript order; empty from a server that predates pins. */
+  pinned: ForwardCompatibleArray(ThreadPinnedMessage).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed([])),
+  ),
 });
 export type ThreadDecisionsSnapshot = typeof ThreadDecisionsSnapshot.Type;
 
@@ -219,6 +238,14 @@ export const ENDED_RUN_STATUSES: ReadonlySet<string> = new Set([
   "cancelled",
   "rolled_back",
 ]);
+
+/** Pins (`pinned: true`) or unpins one of the thread's messages; either is a no-op when already so. */
+export const ThreadPinInput = Schema.Struct({
+  threadId: ThreadId,
+  messageId: MessageId,
+  pinned: Schema.Boolean,
+});
+export type ThreadPinInput = typeof ThreadPinInput.Type;
 
 export const ThreadParkInput = Schema.Struct({
   threadId: ThreadId,
