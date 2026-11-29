@@ -31,6 +31,7 @@ import { useV2ItemSupport } from "../../state/v2ItemSupport";
 import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./timelineRowContext";
 import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { PinMessageButton } from "./ThreadPinned";
 import { MarkUnreadFromHereButton } from "./UnreadFromHere";
 
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
@@ -263,6 +264,8 @@ function AssistantMessageMeta({
       )}
       {/* Fork (Mark unread from here). */}
       <MarkUnreadFromHereButton message={message} />
+      {/* Fork (Pinned messages). */}
+      <PinMessageButton message={message} />
       {!message.streaming && (
         <SharedTooltipTrigger
           render={<p className="text-muted-foreground text-xs tabular-nums" />}
