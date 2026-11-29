@@ -1,0 +1,576 @@
+// Fork (Pinned messages, MAIN-144). FORK.md, "Pinned messages".
+import "~/index.css";
+
+import {
+  EnvironmentId,
+  MessageId,
+  RunId,
+  ThreadId,
+  type ThreadDecisionsSnapshot,
+  type ThreadPinnedMessage,
+  TurnItemId,
+} from "@t3tools/contracts";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { LegendListRef } from "@legendapp/list/react";
+import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
+import { AsyncResult } from "effect/reactivity";
+import { createRef, type ComponentProps } from "react";
+import { expect, it, vi } from "vite-plus/test";
+import type { StoreApi, UseBoundStore } from "zustand";
+import { userEvent } from "vite-plus/test/browser";
+
+const state = vi.hoisted(() => ({
+  // The snapshot the subscription delivers; a store, so a change renders its readers as the real one does.
+  snapshot: null as unknown as UseBoundStore<
+    StoreApi<{ readonly value: ThreadDecisionsSnapshot | null }>
+  >,
+  setPinned: vi.fn(),
+  navigate: vi.fn(),
+  // Set once the modules load: the atoms and command these tests stand in for.
+  decisionsAtom: null as unknown,
+}));
+// The thread's decisions snapshot is stubbed at its atom, so the app's query hook reads it as it would;
+// every other atom is the app's own.
+vi.mock(import("@effect/atom-react"), async (importOriginal) => {
+  const original = await importOriginal();
+  const { AsyncResult } = await import("effect/reactivity");
+  const { create } = await import("zustand");
+  state.snapshot = create<{ readonly value: ThreadDecisionsSnapshot | null }>(() => ({
+    value: null,
+  }));
+  return {
+    ...original,
+    useAtomValue: ((atom: Parameters<typeof original.useAtomValue>[0]) =>
+      atom === state.decisionsAtom
+        ? AsyncResult.success(state.snapshot((current) => current.value))
+        : original.useAtomValue(atom)) as never,
+  };
+});
+// Only Pin and Unpin run a command in these tests.
+vi.mock(import("../../state/use-atom-command"), () => ({
+  useAtomCommand: (() => state.setPinned) as never,
+}));
+vi.mock(import("@tanstack/react-router"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useNavigate: (() => state.navigate) as never,
+}));
+
+import { assistantCitationFromLocation } from "~/lib/assistantCitationNavigation";
+import { serverEnvironment } from "~/state/server";
+import { act, render } from "../../../test/render";
+import type { TimelineEntry } from "../../session-logic";
+import { SharedTooltipProvider } from "../ui/shared-tooltip";
+import { toastManager } from "../ui/toast";
+import { useDecisionsPanelTab } from "./decisionsPanelTabStore";
+import { MessagesTimeline, type MessagesTimelineHistoryControls } from "./MessagesTimeline";
+import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
+import { type ThreadDecisionActions, ThreadDecisionsPanel } from "./ThreadDecisions";
+import { usePinnedJump } from "./ThreadPinned";
+
+const ENVIRONMENT_ID = EnvironmentId.make("environment-local");
+const threadRef = { environmentId: ENVIRONMENT_ID, threadId: ThreadId.make("thread-pins") };
+state.decisionsAtom = serverEnvironment.threadDecisionsLive({
+  environmentId: ENVIRONMENT_ID,
+  input: { threadId: threadRef.threadId },
+});
+
+// A fixed clock: the rows' relative times read from it.
+const NOW = Date.UTC(2026, 10, 29, 12);
+vi.setSystemTime(NOW);
+const minutesAgo = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
+
+const snapshotOf = (pinned: ReadonlyArray<ThreadPinnedMessage>): ThreadDecisionsSnapshot => ({
+  threadId: threadRef.threadId,
+  questions: [],
+  decidedWithoutAsking: [],
+  openCount: 0,
+  parked: [],
+  parkedOpenCount: 0,
+  artifacts: [],
+  artifactCount: 0,
+  lastTypedMessageRead: null,
+  readBackCount: 0,
+  readBack: null,
+  pinned,
+});
+
+const pinOf = (
+  id: string,
+  role: ThreadPinnedMessage["role"],
+  firstLine: string,
+  minutes: number,
+): ThreadPinnedMessage => ({
+  messageId: MessageId.make(id),
+  role,
+  firstLine,
+  createdAt: minutesAgo(minutes),
+});
+
+/** What the subscription delivers next. */
+const pinsAre = (pinned: ReadonlyArray<ThreadPinnedMessage>) =>
+  act(() => state.snapshot.setState({ value: snapshotOf(pinned) }));
+
+const reset = (pinned: ReadonlyArray<ThreadPinnedMessage>) => {
+  state.snapshot.setState({ value: snapshotOf(pinned) });
+  state.setPinned.mockReset().mockResolvedValue({ _tag: "Success", value: undefined });
+  state.navigate.mockReset();
+};
+
+const chatMessage = (id: string, role: "user" | "assistant", text: string) => ({
+  id: MessageId.make(id),
+  role,
+  text,
+  runId: RunId.make(`run-${id}`),
+  createdAt: minutesAgo(10),
+  updatedAt: minutesAgo(10),
+  streaming: false,
+});
+
+// As session-logic keys them: an entry, and its row, by the message's id.
+const entry = (id: string, role: "user" | "assistant", text = id) =>
+  ({
+    id,
+    kind: "message",
+    createdAt: minutesAgo(10),
+    message: chatMessage(id, role, text),
+  }) satisfies TimelineEntry;
+
+const row = (id: string, role: "user" | "assistant") =>
+  ({
+    kind: "message",
+    id,
+    createdAt: minutesAgo(10),
+    message: chatMessage(id, role, id),
+    showAssistantMeta: role === "assistant",
+    showAssistantCopyButton: role === "assistant",
+    assistantCopyStreaming: false,
+  }) satisfies MessagesTimelineRow;
+
+const history = (
+  hasMoreHistory: boolean,
+  onLoadEarlier: MessagesTimelineHistoryControls["onLoadEarlier"] = () => {},
+): MessagesTimelineHistoryControls => ({
+  hasMoreHistory,
+  loading: false,
+  error: null,
+  onLoadEarlier,
+});
+
+const actions: ThreadDecisionActions = {
+  canOperate: true,
+  insert: () => true,
+  sendDraft: async () => true,
+  focusLine: () => {},
+  removeLine: () => {},
+  draft: "",
+  answeringPendingInput: false,
+  editingQueuedRun: false,
+  inDraft: {},
+  parked: { inDraft: [], attach: () => true },
+  reopen: { isPending: () => false, start: () => {} },
+  dismiss: { isPending: () => false, start: () => {} },
+  questionsHeld: false,
+};
+
+/** The Tracker beside the open thread's timeline, as ChatView has them: the timeline runs the jump. */
+const Tracker = (props: {
+  readonly entries: ReadonlyArray<TimelineEntry>;
+  readonly rows: ReadonlyArray<MessagesTimelineRow>;
+  readonly history: MessagesTimelineHistoryControls;
+  readonly onScroll: (index: number) => void;
+}) => {
+  usePinnedJump({
+    threadKey: scopedThreadKey(threadRef),
+    entries: props.entries,
+    rows: props.rows,
+    historyControls: props.history,
+    scrollToRowIndex: props.onScroll,
+  });
+  return (
+    <SharedTooltipProvider>
+      <ThreadDecisionsPanel threadRef={threadRef} actions={actions} />
+    </SharedTooltipProvider>
+  );
+};
+
+const refused = (message: string) => AsyncResult.failure(Cause.fail(new Error(message)));
+
+const U1 = pinOf("u1", "user", "Ship **it** now", 5);
+const A1 = pinOf("a1", "assistant", "# The plan", 3);
+
+it("lists pins in chat order with first line, author and time, under a tab that counts them", async () => {
+  reset([U1, A1]);
+  useDecisionsPanelTab.setState({ tab: "questions" });
+  await using screen = await render(
+    <Tracker entries={[]} rows={[]} history={history(false)} onScroll={() => {}} />,
+  );
+  await screen.getByRole("button", { name: "Pinned, 2", exact: true }).click();
+  const rows = screen.getByRole("button", { name: /^Show in the chat: / });
+  await expect
+    .poll(() => rows.elements().map((element) => element.getAttribute("aria-label")))
+    .toEqual([
+      "Show in the chat: Ship it now, by you, 5m ago",
+      "Show in the chat: The plan, by the agent, 3m ago",
+    ]);
+  expect(rows.elements().map((element) => element.textContent)).toEqual([
+    "You·5m agoShip it now",
+    "Agent·3m agoThe plan",
+  ]);
+  await expect.element(screen.getByText("2 pinned messages")).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Unpin: Ship it now" })).toBeVisible();
+
+  await pinsAre([]);
+  await expect.element(screen.getByRole("button", { name: "Pinned", exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByText(/^Pin a message from its actions in the chat/))
+    .toBeVisible();
+});
+
+it("shows an agent pin through the citation reveal and scrolls the timeline to yours", async () => {
+  reset([U1, A1]);
+  useDecisionsPanelTab.setState({ tab: "pinned" });
+  const onScroll = vi.fn();
+  const entries = [entry("u0", "user"), entry("u1", "user"), entry("a1", "assistant")];
+  const rows = [row("u0", "user"), row("u1", "user"), row("a1", "assistant")];
+  await using screen = await render(
+    <Tracker entries={entries} rows={rows} history={history(false)} onScroll={onScroll} />,
+  );
+  // By keyboard: the row is a button.
+  await act(async () =>
+    (
+      screen.getByRole("button", { name: /^Show in the chat: The plan/ }).element() as HTMLElement
+    ).focus(),
+  );
+  await userEvent.keyboard("{Enter}");
+  expect(state.navigate).toHaveBeenCalledTimes(1);
+  const target = state.navigate.mock.calls[0]?.[0] as { hash: string; params: object };
+  expect(target.params).toEqual({ environmentId: ENVIRONMENT_ID, threadId: threadRef.threadId });
+  expect(assistantCitationFromLocation(`/#${target.hash}`)).toMatchObject({
+    threadId: threadRef.threadId,
+    messageId: "a1",
+    text: "The plan",
+  });
+  expect(onScroll).not.toHaveBeenCalled();
+
+  await screen.getByRole("button", { name: /^Show in the chat: Ship it now/ }).click();
+  await expect.poll(() => onScroll.mock.calls).toEqual([[1]]);
+  expect(state.navigate).toHaveBeenCalledTimes(1);
+});
+
+it("pages history back to a pin of yours not yet loaded, and says so when it is not there", async () => {
+  const OLD = pinOf("u0", "user", "From long ago", 60);
+  reset([OLD]);
+  useDecisionsPanelTab.setState({ tab: "pinned" });
+  const onScroll = vi.fn();
+  const onLoadEarlier = vi.fn();
+  const later = [entry("u1", "user")];
+  const laterRows = [row("u1", "user")];
+  const add = vi.spyOn(toastManager, "add").mockReturnValue("toast");
+  await using screen = await render(
+    <Tracker
+      entries={later}
+      rows={laterRows}
+      history={history(true, onLoadEarlier)}
+      onScroll={onScroll}
+    />,
+  );
+  await screen.getByRole("button", { name: /^Show in the chat: From long ago/ }).click();
+  await expect.poll(() => onLoadEarlier.mock.calls).toEqual([["u0"]]);
+  // A render before the page starts loading (its controls rebuilt, `loading` still false) waits for it.
+  await screen.rerender(
+    <Tracker
+      entries={later}
+      rows={laterRows}
+      history={history(true, onLoadEarlier)}
+      onScroll={onScroll}
+    />,
+  );
+  expect(add).not.toHaveBeenCalled();
+  expect(onLoadEarlier).toHaveBeenCalledTimes(1);
+  // The page arrives with the message: the jump scrolls to it.
+  await screen.rerender(
+    <Tracker
+      entries={[entry("u0", "user"), ...later]}
+      rows={[row("u0", "user"), ...laterRows]}
+      history={history(false, onLoadEarlier)}
+      onScroll={onScroll}
+    />,
+  );
+  await expect.poll(() => onScroll.mock.calls).toEqual([[0]]);
+
+  // With no history left and the message absent (removed since), it says so.
+  await screen.rerender(
+    <Tracker entries={later} rows={laterRows} history={history(false)} onScroll={onScroll} />,
+  );
+  await screen.getByRole("button", { name: /^Show in the chat: From long ago/ }).click();
+  await expect
+    .poll(() => add.mock.calls.map(([toast]) => toast.title))
+    .toEqual(["This pinned message is not in the chat"]);
+  expect(onScroll).toHaveBeenCalledTimes(1);
+  add.mockRestore();
+});
+
+it("asks for a pin of yours in a gap an earlier jump left, with no history above the top", async () => {
+  // Since 5580 a jump loads the page around its target (detached), which can reach the thread's
+  // start and leave a gap below it: hasMoreHistory is false, yet the message is still there to load.
+  const MID = pinOf("u1", "user", "From the middle", 30);
+  reset([MID]);
+  useDecisionsPanelTab.setState({ tab: "pinned" });
+  const onScroll = vi.fn();
+  const onLoadEarlier = vi.fn();
+  const add = vi.spyOn(toastManager, "add").mockReturnValue("toast");
+  const around = [entry("u0", "user"), entry("u2", "user")];
+  const aroundRows = [row("u0", "user"), row("u2", "user")];
+  const gapped = {
+    ...history(false, onLoadEarlier),
+    gaps: [{ seamItemId: "u2", ordinal: 2 }],
+  };
+  await using screen = await render(
+    <Tracker entries={around} rows={aroundRows} history={gapped} onScroll={onScroll} />,
+  );
+  await screen.getByRole("button", { name: /^Show in the chat: From the middle/ }).click();
+  await expect.poll(() => onLoadEarlier.mock.calls).toEqual([["u1"]]);
+  expect(add).not.toHaveBeenCalled();
+  // The gap's page arrives with the message: the jump scrolls to it.
+  await screen.rerender(
+    <Tracker
+      entries={[entry("u0", "user"), entry("u1", "user"), entry("u2", "user")]}
+      rows={[row("u0", "user"), row("u1", "user"), row("u2", "user")]}
+      history={history(false, onLoadEarlier)}
+      onScroll={onScroll}
+    />,
+  );
+  await expect.poll(() => onScroll.mock.calls).toEqual([[1]]);
+  expect(add).not.toHaveBeenCalled();
+  add.mockRestore();
+});
+
+it("asks for a reply a cold open deferred into a turn fold, with no history above the top", async () => {
+  // Since 5864 a finished turn's interim replies wait behind a deferred-turn anchor until a page opens it.
+  const HIDDEN = pinOf("a1", "assistant", "<br>", 30);
+  reset([HIDDEN]);
+  useDecisionsPanelTab.setState({ tab: "pinned" });
+  const onScroll = vi.fn();
+  const onLoadEarlier = vi.fn();
+  const add = vi.spyOn(toastManager, "add").mockReturnValue("toast");
+  const time = DateTime.makeUnsafe(minutesAgo(40));
+  const anchor = {
+    id: "w1",
+    kind: "work",
+    createdAt: minutesAgo(40),
+    entry: {
+      id: "w1",
+      createdAt: minutesAgo(40),
+      label: "Ran command",
+      tone: "tool",
+      runId: RunId.make("run-a1"),
+      projectedItem: {
+        position: 1,
+        visibility: "local",
+        sourceThreadId: threadRef.threadId,
+        sourceItemId: TurnItemId.make("w1"),
+        item: {
+          id: TurnItemId.make("w1"),
+          threadId: threadRef.threadId,
+          runId: RunId.make("run-a1"),
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "completed",
+          title: "Run checks",
+          startedAt: time,
+          completedAt: time,
+          updatedAt: time,
+          type: "command_execution",
+          input: "vp test run",
+          exitCode: 0,
+          deferredWork: { cursor: "cursor", itemCount: 40, lastOrdinal: 41, deferredTurn: true },
+        },
+      },
+    },
+  } satisfies TimelineEntry;
+  const folded = [entry("u1", "user"), anchor, entry("a2", "assistant")];
+  const foldedRows = [row("u1", "user"), row("a2", "assistant")];
+  await using screen = await render(
+    <Tracker
+      entries={folded}
+      rows={foldedRows}
+      history={history(false, onLoadEarlier)}
+      onScroll={onScroll}
+    />,
+  );
+  await screen.getByRole("button", { name: /^Show in the chat: .*, by the agent/ }).click();
+  await expect.poll(() => onLoadEarlier.mock.calls).toEqual([["a1"]]);
+  expect(add).not.toHaveBeenCalled();
+  // The page opens the fold with the reply: the jump scrolls to it.
+  await screen.rerender(
+    <Tracker
+      entries={[entry("u1", "user"), entry("a1", "assistant"), entry("a2", "assistant")]}
+      rows={[row("u1", "user"), row("a1", "assistant"), row("a2", "assistant")]}
+      history={history(false, onLoadEarlier)}
+      onScroll={onScroll}
+    />,
+  );
+  await expect.poll(() => onScroll.mock.calls).toEqual([[1]]);
+  expect(add).not.toHaveBeenCalled();
+  add.mockRestore();
+});
+
+it("ends a jump whose page fails, saying why, and reads no error left from before its load", async () => {
+  const MID = pinOf("u1", "user", "From the middle", 30);
+  reset([MID]);
+  useDecisionsPanelTab.setState({ tab: "pinned" });
+  const onScroll = vi.fn();
+  const onLoadEarlier = vi.fn();
+  const add = vi.spyOn(toastManager, "add").mockReturnValue("toast");
+  const around = [entry("u0", "user"), entry("u2", "user")];
+  const aroundRows = [row("u0", "user"), row("u2", "user")];
+  const gapped = (state: { loading?: boolean; error?: string | null }) => ({
+    ...history(false, onLoadEarlier),
+    gaps: [{ seamItemId: "u2", ordinal: 2 }],
+    loading: state.loading ?? false,
+    error: state.error ?? null,
+  });
+  const tracker = (state: { loading?: boolean; error?: string | null }) => (
+    <Tracker entries={around} rows={aroundRows} history={gapped(state)} onScroll={onScroll} />
+  );
+  await using screen = await render(tracker({ error: "earlier failure" }));
+  await screen.getByRole("button", { name: /^Show in the chat: From the middle/ }).click();
+  await expect.poll(() => onLoadEarlier.mock.calls).toEqual([["u1"]]);
+  // The error from before this page's load is not its: the jump waits for the page.
+  await screen.rerender(tracker({ error: "earlier failure" }));
+  expect(add).not.toHaveBeenCalled();
+  await screen.rerender(tracker({ loading: true }));
+  // The page fails: the jump ends, says why, and asks for it no more.
+  await screen.rerender(tracker({ error: "x" }));
+  await expect
+    .poll(() => add.mock.calls.map(([toast]) => [toast.title, toast.description]))
+    .toEqual([["This pinned message is not in the chat", "x"]]);
+  expect(onLoadEarlier).toHaveBeenCalledTimes(1);
+  expect(onScroll).not.toHaveBeenCalled();
+  add.mockRestore();
+});
+
+it("unpins from the tab, moving focus to the next row, and to the tab once none is left", async () => {
+  reset([U1, A1]);
+  useDecisionsPanelTab.setState({ tab: "pinned" });
+  await using screen = await render(
+    <Tracker entries={[]} rows={[]} history={history(false)} onScroll={() => {}} />,
+  );
+  await screen.getByRole("button", { name: "Unpin: Ship it now" }).click();
+  expect(state.setPinned).toHaveBeenCalledWith({
+    environmentId: ENVIRONMENT_ID,
+    input: { threadId: threadRef.threadId, messageId: "u1", pinned: false },
+  });
+  await pinsAre([A1]);
+  await expect
+    .element(screen.getByRole("button", { name: /^Show in the chat: The plan/ }))
+    .toHaveFocus();
+
+  await screen.getByRole("button", { name: "Unpin: The plan" }).click();
+  await pinsAre([]);
+  await expect.element(screen.getByRole("button", { name: "Pinned", exact: true })).toHaveFocus();
+});
+
+it("says so when Unpin fails, and moves no focus later", async () => {
+  reset([U1, A1]);
+  state.setPinned.mockResolvedValue(refused("Server unreachable"));
+  useDecisionsPanelTab.setState({ tab: "pinned" });
+  const add = vi.spyOn(toastManager, "add").mockReturnValue("toast");
+  await using screen = await render(
+    <Tracker entries={[]} rows={[]} history={history(false)} onScroll={() => {}} />,
+  );
+  const unpin = screen.getByRole("button", { name: "Unpin: Ship it now" });
+  await unpin.click();
+  await expect
+    .poll(() => add.mock.calls.map(([toast]) => [toast.title, toast.description]))
+    .toEqual([["Could not unpin this message", "Server unreachable"]]);
+  // The row stayed: a later render leaves focus on its Unpin.
+  await pinsAre([U1, A1]);
+  await expect.element(unpin).toHaveFocus();
+  add.mockRestore();
+});
+
+type TimelineProps = ComponentProps<typeof MessagesTimeline>;
+
+const timelineProps = (entries: TimelineProps["timelineEntries"]): TimelineProps => ({
+  isWorking: false,
+  listRef: createRef<LegendListRef | null>(),
+  latestRun: null,
+  turnDiffSummaries: [],
+  runs: [],
+  routeThreadKey: scopedThreadKey(threadRef),
+  onOpenThread: () => {},
+  supportsConversationRollback: false,
+  onRevertToTurnCount: () => {},
+  isRevertingCheckpoint: false,
+  onImageExpand: () => {},
+  activeThreadEnvironmentId: ENVIRONMENT_ID,
+  markdownCwd: undefined,
+  resolvedTheme: "light",
+  timestampFormat: "locale",
+  workspaceRoot: undefined,
+  anchorMessageId: null,
+  onAnchorReady: () => {},
+  onAnchorSizeChanged: () => {},
+  contentInsetEndAdjustment: 0,
+  emptyPlaceholderInset: 0,
+  liveFollowEnabled: true,
+  onIsAtEndChange: () => {},
+  canOperateThread: true,
+  timelineEntries: entries,
+});
+
+it("puts Pin with each message's actions, yours and the agent's, and it reads Unpin once pinned", async () => {
+  reset([]);
+  const props = timelineProps([entry("u1", "user", "Ship it"), entry("a1", "assistant", "Done")]);
+  const container = document.createElement("div");
+  container.style.cssText = "height: 800px; width: 900px; display: flex; flex-direction: column;";
+  // Disposed when the test ends; its rows are read from the container.
+  await using _screen = await render(
+    <SharedTooltipProvider>
+      <MessagesTimeline {...props} />
+    </SharedTooltipProvider>,
+    { container },
+  );
+  // The timeline's rows are found by their buttons' names, as the Mark unread cases find theirs.
+  const named = (label: string) => [
+    ...container.querySelectorAll<HTMLButtonElement>(`button[aria-label="${label}"]`),
+  ];
+  // The timeline's first render takes a while in a cold browser.
+  await expect.poll(() => named("Pin this message").length, { timeout: 10_000 }).toBe(2);
+  await act(async () => named("Pin this message")[0]!.click());
+  expect(state.setPinned).toHaveBeenCalledWith({
+    environmentId: ENVIRONMENT_ID,
+    input: { threadId: threadRef.threadId, messageId: "u1", pinned: true },
+  });
+
+  await pinsAre([pinOf("u1", "user", "Ship it", 10)]);
+  await expect.poll(() => named("Unpin this message").length).toBe(1);
+  expect(named("Pin this message")).toHaveLength(1);
+  await act(async () => named("Unpin this message")[0]!.click());
+  expect(state.setPinned).toHaveBeenLastCalledWith({
+    environmentId: ENVIRONMENT_ID,
+    input: { threadId: threadRef.threadId, messageId: "u1", pinned: false },
+  });
+
+  // A refused pin says so.
+  const add = vi.spyOn(toastManager, "add").mockReturnValue("toast");
+  state.setPinned.mockResolvedValueOnce(
+    refused("This message is not in this thread's chat, so it cannot be pinned."),
+  );
+  await act(async () => named("Pin this message")[0]!.click());
+  await expect
+    .poll(() => add.mock.calls.map(([toast]) => [toast.title, toast.description]))
+    .toEqual([
+      [
+        "Could not pin this message",
+        "This message is not in this thread's chat, so it cannot be pinned.",
+      ],
+    ]);
+  add.mockRestore();
+});

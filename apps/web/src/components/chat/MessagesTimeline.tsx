@@ -172,6 +172,7 @@ import {
   type TimelineListOpening,
   type TimelineViewport,
 } from "./timelineViewport";
+import { usePinnedJump } from "./ThreadPinned";
 import { NewMessagesDivider, useUnreadDivider } from "./UnreadFromHere";
 import type { UnreadMarker } from "./unreadFromHere.logic";
 import { useThreadFindPositionReader } from "./useThreadFindPositionReader";
@@ -1788,6 +1789,23 @@ const ConversationTimeline = memo(function ConversationTimeline({
     viewportElement: timelineViewportElement,
   });
 
+  // Fork (Pinned messages): a Pinned row's jump to a message of yours, scrolled as the minimap scrolls.
+  const scrollToRowIndex = (index: number) => {
+    navigateTimeline();
+    void listRef.current?.scrollToIndex({
+      index,
+      animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+      viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
+    });
+  };
+  usePinnedJump({
+    threadKey: routeThreadKey,
+    entries: timelineEntries,
+    rows,
+    historyControls,
+    scrollToRowIndex,
+  });
+
   useThreadFindNavigation({
     // Find reveals its match only after the opening restore settles; both
     // scroll the list directly, so the restore would otherwise pull it back.
@@ -2012,14 +2030,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 hasPersistentGutter={minimapHasPersistentGutter}
                 hitStrip={minimapHitStrip}
                 stripMap={minimapStripMap}
-                onSelect={(item) => {
-                  navigateTimeline();
-                  void listRef.current?.scrollToIndex({
-                    index: item.rowIndex,
-                    animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-                    viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
-                  });
-                }}
+                onSelect={(item) => scrollToRowIndex(item.rowIndex)}
               />
             ) : null}
           </TooltipScrollDismissArea>
