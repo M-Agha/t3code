@@ -14,6 +14,7 @@ import {
   THREAD_DECIDED_WITHOUT_ASKING_LIMIT,
   ThreadId,
 } from "@t3tools/contracts";
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -1981,6 +1982,10 @@ it.effect("sweeps deleted threads' rows at start, keeping user-made rows of miss
           after_item_id
         ) VALUES (${id}, '', '', '', '')
       `;
+      yield* sql`
+        INSERT INTO fork_thread_pinned_messages (thread_id, message_id, pinned_at)
+        VALUES (${id}, 'm', '2026-01-01T00:00:00.000Z')
+      `;
     }
     yield* Effect.provide(
       Effect.void,
@@ -2017,6 +2022,10 @@ it.effect("sweeps deleted threads' rows at start, keeping user-made rows of miss
       SELECT thread_id AS "threadId" FROM fork_thread_artifact_sync ORDER BY thread_id
     `;
     assert.deepEqual(artifactSync, [{ threadId }, { threadId: "thread-missing" }]);
+    const pinned = yield* sql<{ readonly threadId: string }>`
+      SELECT thread_id AS "threadId" FROM fork_thread_pinned_messages ORDER BY thread_id
+    `;
+    assert.deepEqual(pinned, [{ threadId }, { threadId: "thread-missing" }]);
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
@@ -3726,3 +3735,157 @@ it.effect("reads back no rewound message", () => {
     ),
   );
 });
+
+const pins = Effect.fn("pins")(function* () {
+  const decisions = yield* ThreadDecisions.ThreadDecisions;
+  const snapshot = yield* decisions.snapshot(threadId);
+  return snapshot.pinned.map((pin) => [pin.messageId, pin.role, pin.firstLine]);
+});
+
+const pin = Effect.fn("pin")(function* (messageId: string, pinned = true) {
+  const decisions = yield* ThreadDecisions.ThreadDecisions;
+  yield* decisions.setPinned({ threadId, messageId: MessageId.make(messageId), pinned });
+});
+
+it.effect(
+  "pins and unpins a thread's messages, listed in transcript order with who wrote them",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const decisions = yield* ThreadDecisions.ThreadDecisions;
+      yield* seed();
+      yield* run("r1", 1, "completed");
+      yield* message("u1", "r1", "user", "\n  Ship the migration.  \nThen the docs.");
+      yield* message("a1", "r1", "assistant", `${"Done. ".repeat(60)}\nMore.`);
+
+      // Pinned agent-first, listed as the chat orders them; the snapshot publishes each change.
+      const published = yield* decisions
+        .subscribe(threadId)
+        .pipe(Stream.take(3), Stream.runCollect, Effect.forkChild);
+      yield* Effect.yieldNow;
+      yield* pin("a1");
+      yield* pin("u1");
+      const [, , after] = yield* Fiber.join(published);
+      const cut = `${"Done. ".repeat(60).trim().slice(0, 199)}…`;
+      assert.deepEqual(
+        after?.pinned.map((row) => [row.messageId, row.role, row.firstLine]),
+        [
+          ["u1", "user", "Ship the migration."],
+          ["a1", "assistant", cut],
+        ],
+      );
+      const [u1] = yield* sql<{ readonly createdAt: string }>`
+      SELECT created_at AS "createdAt" FROM orchestration_v2_projection_messages
+      WHERE message_id = 'u1'
+    `;
+      assert.strictEqual(after?.pinned[0]?.createdAt, u1?.createdAt);
+
+      // Pinning again, or unpinning what is not pinned, changes nothing and is not refused.
+      yield* pin("a1");
+      const [count] = yield* sql<{ readonly count: number }>`
+      SELECT COUNT(*) AS count FROM fork_thread_pinned_messages
+    `;
+      assert.strictEqual(count?.count, 2);
+      yield* pin("u1", false);
+      yield* pin("u1", false);
+      assert.deepEqual(yield* pins(), [["a1", "assistant", cut]]);
+    }).pipe(Effect.provide(withDecisions)),
+);
+
+it.effect(
+  "reads a pin's first line as the minimap reads a message: a quote as its text, past a code fence",
+  () =>
+    Effect.gen(function* () {
+      yield* seed();
+      yield* run("r1", 1, "completed");
+      const quote = serializeAssistantCitation({
+        version: 1,
+        environmentId: EnvironmentId.make("environment-local"),
+        threadId: ThreadId.make("thread-0f3c9a7e-5b1d-4c2a-9e8f-1a2b3c4d5e6f"),
+        messageId: MessageId.make("message-7d6e5f4a-3b2c-4d1e-8f9a-0b1c2d3e4f5a"),
+        text: "Cache the parsed config per worktree.",
+        start: 120,
+        end: 157,
+        prefix: "We could ",
+        suffix: " That keeps",
+      });
+      yield* message("u1", "r1", "user", `${quote}\n\nWhy per worktree?`);
+      yield* message("a1", "r1", "assistant", "```ts\n\nconst cache = new Map();\n```\nThat's it.");
+      yield* message("u2", "r1", "user", `${"a".repeat(198)}😀 and more`);
+      for (const messageId of ["u1", "a1", "u2"]) yield* pin(messageId);
+      assert.deepEqual(yield* pins(), [
+        ["u1", "user", "Cache the parsed config per worktree."],
+        ["a1", "assistant", "const cache = new Map();"],
+        // The cut keeps the emoji whole rather than leave half of it.
+        ["u2", "user", `${"a".repeat(198)}…`],
+      ]);
+    }).pipe(Effect.provide(withDecisions)),
+);
+
+it.effect(
+  "refuses to pin a message of another thread, a deleted thread, or not a chat message",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const decisions = yield* ThreadDecisions.ThreadDecisions;
+      const other = ThreadId.make("thread-other");
+      const deleted = ThreadId.make("thread-deleted");
+      yield* seed();
+      yield* seed(null, other);
+      yield* seed("2026-01-01T00:00:00.000Z", deleted);
+      for (const [messageId, thread, role] of [
+        ["elsewhere", other, "user"],
+        ["in-deleted", deleted, "user"],
+        ["note", threadId, "system"],
+      ] as const) {
+        yield* sql`
+        INSERT INTO orchestration_v2_projection_messages (
+          message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json
+        ) VALUES (${messageId}, ${thread}, NULL, NULL, ${role}, 0, ${nextAt()}, ${nextAt()},
+          '{"text":"Not pinnable."}')
+      `;
+      }
+      for (const messageId of ["elsewhere", "missing", "note"]) {
+        const refused = yield* Effect.flip(pin(messageId));
+        assert.include(refused.message, "not in this thread's chat");
+      }
+      const refused = yield* Effect.flip(
+        decisions.setPinned({
+          threadId: deleted,
+          messageId: MessageId.make("in-deleted"),
+          pinned: true,
+        }),
+      );
+      assert.include(refused.message, "not in this thread's chat");
+      // COUNT, not the snapshot: the snapshot's join would hide a stray row.
+      const [count] = yield* sql<{ readonly count: number }>`
+      SELECT COUNT(*) AS count FROM fork_thread_pinned_messages
+    `;
+      assert.strictEqual(count?.count, 0);
+    }).pipe(Effect.provide(withDecisions)),
+);
+
+it.effect("drops a rewound message's pin at the next sync, and pins no rewound message", () =>
+  Effect.gen(function* () {
+    const decisions = yield* ThreadDecisions.ThreadDecisions;
+    yield* seed();
+    yield* run("r1", 1, "completed", nextAt());
+    yield* message("u1", "r1", "user", "Keep this.");
+    yield* run("r2", 2, "completed", nextAt());
+    yield* message("u2", "r2", "user", "Try another way.");
+    yield* message("a2", "r2", "assistant", "Tried it.");
+    yield* decisions.sync(threadId);
+    yield* pin("u1");
+    yield* pin("a2");
+
+    // The owner edits u2: r2 leaves the transcript, and its pins with it, listed no more even before the
+    // sync deletes them; the sync says so.
+    yield* rewind("r2");
+    assert.deepEqual(yield* pins(), [["u1", "user", "Keep this."]]);
+    assert.isTrue(yield* decisions.sync(threadId));
+    assert.deepEqual(yield* pins(), [["u1", "user", "Keep this."]]);
+    const refused = yield* Effect.flip(pin("u2"));
+    assert.include(refused.message, "not in this thread's chat");
+    assert.deepEqual(yield* pins(), [["u1", "user", "Keep this."]]);
+  }).pipe(Effect.provide(withDecisions)),
+);
