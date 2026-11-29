@@ -67,6 +67,7 @@ import {
 } from "./SnapShotAttachmentDetails";
 import { GuestMessageName, guestBubbleClassName } from "./guestMessageStyle";
 import { MessageCopyButton } from "./MessageCopyButton";
+import { PinMessageButton } from "./ThreadPinned";
 import { promptLinkFor } from "../promptLinks/copyPromptLink";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 import { formatBytes } from "../../lib/formatBytes";
@@ -490,6 +491,8 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
                   variant="ghost"
                 />
               )}
+              {/* Fork (Pinned messages). */}
+              <PinMessageButton message={row.message} />
             </div>
           </div>
         </div>
@@ -1028,6 +1031,8 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
             variant="ghost"
           />
         )}
+        {/* Fork (Pinned messages). */}
+        <PinMessageButton message={row.message} />
       </div>
     </div>
   );
