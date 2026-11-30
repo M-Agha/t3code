@@ -13,6 +13,11 @@ vi.mock(import("@effect/atom-react"), async (importOriginal) => ({
   ...(await importOriginal()),
   useAtomValue: (() => true) as never,
 }));
+// The thread's shell, which the stubbed atoms above would read as `true`; none has loaded.
+vi.mock(import("../../state/entities"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useThreadShell: (() => null) as never,
+}));
 vi.mock(import("../ChatMarkdown"), () => ({
   default: ((props: { readonly text: string }) => <p>{props.text}</p>) as never,
 }));
