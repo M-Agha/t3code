@@ -1,7 +1,7 @@
 // Fork-only: what t3_question's `ask` and `decided` take from an agent, checked here, at the trust boundary,
 // with errors that say what to change (FORK.md, "Asked through t3_question").
 
-import { optionComparable } from "@t3tools/shared/sessionKit/decisions";
+import { optionComparable, splitQuestion } from "@t3tools/shared/sessionKit/decisions";
 
 /** One question as an agent asks it through `ask`. */
 export interface ToolAskQuestion {
@@ -42,6 +42,23 @@ const blank = (text: string) => text.trim() === "";
 // The row's text is one line in the reply shape (`askedText`), and the judge reads one question per line;
 // only `context` may run to several.
 const multiline = (text: string) => /[\r\n]/.test(text);
+// The reply shape splits a pick from its reason at a colon and a space (reply.ts shapeOf), so only that is
+// refused in a pick or an option label: "08:00" or a URL reads back whole. Tested as shapeOf reads it, with
+// every `**` removed, so "**Option A:** Postgres" is refused. The key words allow no colon at all
+// (shapeOf's head takes them up to the first one).
+const splitsShape = (text: string) => /:(?:\s|$)/.test(text.replaceAll("**", ""));
+
+// As shapeOf reads a line: bold marks dropped, spaces collapsed; only a different split is refused.
+const plain = (text: string) => text.replaceAll("**", "").replace(/\s+/g, " ").trim();
+const readsBack = (q: ToolAskQuestion) => {
+  const asked = trimmedAsk(q);
+  const read = splitQuestion(askedText("Q1", asked));
+  return (
+    plain(read.keyWords) === plain(asked.key) &&
+    plain(read.question) === plain(asked.question) &&
+    plain(read.pick) === plain(asked.pick)
+  );
+};
 
 /** Every problem with `questions`, one per line, or undefined when there is none. */
 export const askProblem = (questions: ReadonlyArray<ToolAskQuestion>): string | undefined => {
@@ -52,6 +69,7 @@ export const askProblem = (questions: ReadonlyArray<ToolAskQuestion>): string | 
   const labels = new Set<string>();
   questions.forEach((q, index) => {
     const at = `questions[${index}]`;
+    const before = problems.length;
     const words = q.key.match(WORDS)?.length ?? 0;
     if (words < 2 || words > 3 || /[:\n]/.test(q.key) || q.key.length > ASK_LIMITS.keyLength) {
       problems.push(
@@ -75,9 +93,14 @@ export const askProblem = (questions: ReadonlyArray<ToolAskQuestion>): string | 
     ) {
       problems.push(`${at}.context: omit it, or at most ${ASK_LIMITS.contextLength} characters.`);
     }
-    if (blank(q.pick) || q.pick.length > ASK_LIMITS.pickLength || /[:\n]/.test(q.pick)) {
+    if (
+      blank(q.pick) ||
+      q.pick.length > ASK_LIMITS.pickLength ||
+      splitsShape(q.pick) ||
+      multiline(q.pick)
+    ) {
       problems.push(
-        `${at}.pick: your recommended answer, one line with no colon, at most ${ASK_LIMITS.pickLength} characters.`,
+        `${at}.pick: your recommended answer, one line with no colon followed by a space or at its end, at most ${ASK_LIMITS.pickLength} characters.`,
       );
     }
     if (blank(q.reason) || multiline(q.reason) || q.reason.length > ASK_LIMITS.reasonLength) {
@@ -98,6 +121,13 @@ export const askProblem = (questions: ReadonlyArray<ToolAskQuestion>): string | 
         problems.push(`${at}.label: ${q.label} is asked twice in this call.`);
       labels.add(q.label);
     }
+    // The row's text is read back by the judge and the re-ask check (askedText): a pick or question the reply
+    // shape would split elsewhere ("my **pick** is" or "my  pick is" in the question, a bold-only pick) is refused.
+    if (problems.length === before && !readsBack(q)) {
+      problems.push(
+        `${at}: the line "Q<n>, <key>: <question> My pick is <pick>: <reason>" would read back as another pick or question; keep "my pick is" out of the question, however written, and give the pick in words.`,
+      );
+    }
     if (q.options === undefined) return;
     const { min, max } = ASK_LIMITS.options;
     if (q.options.length < min || q.options.length > max) {
@@ -110,10 +140,11 @@ export const askProblem = (questions: ReadonlyArray<ToolAskQuestion>): string | 
       if (
         blank(option.label) ||
         option.label.length > ASK_LIMITS.optionLabelLength ||
-        /[:\n]/.test(option.label)
+        splitsShape(option.label) ||
+        multiline(option.label)
       ) {
         problems.push(
-          `${where}.label: one line, no colon, at most ${ASK_LIMITS.optionLabelLength} characters.`,
+          `${where}.label: one line, no colon followed by a space or at its end, at most ${ASK_LIMITS.optionLabelLength} characters.`,
         );
       }
       // Folded as an answer is matched to an option (`matchedOption`), or the later one could never be chosen.
@@ -187,8 +218,8 @@ export const trimmedAsk = (q: ToolAskQuestion) => {
 
 /**
  * The row's `text`, in the reply shape, so the judge, the rules and `list` read a tool-asked question as
- * they read a reply's. The validation keeps it splittable: no colon in the key or the pick, and no
- * "My pick is" in the question.
+ * they read a reply's. The validation keeps it splittable: no colon in the key, none followed by a space in
+ * the pick, and no "My pick is" in the question.
  */
 export const askedText = (label: string, q: ReturnType<typeof trimmedAsk>) =>
   `${label}, ${q.key}: ${q.question} My pick is ${q.pick}: ${q.reason}`;

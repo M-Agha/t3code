@@ -166,6 +166,19 @@ export const withoutLine = (draft: string, line: string) => {
   return at === -1 ? draft : lines.toSpliced(at, 1).join("\n");
 };
 
+/**
+ * The draft with its first line reading `line` replaced in place by `text` (null without one), and where
+ * `text` ends, for the caret. Only that line: lines typed under it may be the owner's own instructions,
+ * and a leftover line in the draft is visible where a deleted one is not (as Remove takes one line).
+ */
+export const withLineReplaced = (draft: string, line: string, text: string) => {
+  const lines = draft.split("\n");
+  const at = lines.findIndex((candidate) => candidate.trim() === line);
+  if (at === -1) return null;
+  const before = lines.slice(0, at).reduce((length, candidate) => length + candidate.length + 1, 0);
+  return { draft: lines.toSpliced(at, 1, text).join("\n"), end: before + text.length };
+};
+
 /** Where the draft's first line that reads `line` ends, to put the caret there; none without one. */
 export const lineEnd = (draft: string, line: string): number | null => {
   let start = 0;
