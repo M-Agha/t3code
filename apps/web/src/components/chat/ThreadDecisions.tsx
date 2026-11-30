@@ -9,6 +9,7 @@ import {
   type ThreadDecisionsSnapshot,
   type ThreadParkedItem,
   type ThreadDecisionsReadBack,
+  type ThreadDecisionUnreadLine,
   type ThreadPinnedMessage,
 } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -22,6 +23,7 @@ import {
   MessageCircleQuestionIcon,
   PanelRightIcon,
   PencilLineIcon,
+  XIcon,
 } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
@@ -1175,6 +1177,121 @@ function useReadBackOutcome(
   }, [readBack, panelRef, barFocusRef]);
 }
 
+/**
+ * Reply lines starting with a label that neither the pattern nor the finder could read (FORK.md, "Label
+ * lines the pattern cannot read"), each with its reply's age, Show in the chat and Dismiss. The list
+ * scrolls past a few rows, so lines that never clear cannot push the questions out of the panel.
+ */
+function UnreadLinesBar(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly lines: ReadonlyArray<ThreadDecisionUnreadLine>;
+  readonly canOperate: boolean;
+  readonly onShow: (line: ThreadDecisionUnreadLine) => void;
+}) {
+  const headingId = useId();
+  const focusAfter = useContext(FocusAfterContext);
+  const dismissLine = useAtomCommand(serverEnvironment.dismissThreadDecisionUnreadLine, {
+    reportFailure: true,
+  });
+  const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
+  const keyOf = (line: ThreadDecisionUnreadLine) =>
+    `unread-line:${line.messageId}:${line.lineNumber}`;
+  const dismiss = (line: ThreadDecisionUnreadLine) => {
+    const key = keyOf(line);
+    // The row leaves with the snapshot: the next row's Dismiss (else the one before's) takes focus, or
+    // the Questions tab.
+    const next = neighbourOf(props.lines.map(keyOf), key);
+    const cancelFocus = focusAfter(
+      next === null
+        ? { row: "tabs", controls: ["questions"] }
+        : { row: next, controls: ["dismiss"] },
+    );
+    setPending((current) => new Set(current).add(key));
+    void dismissLine({
+      environmentId: props.threadRef.environmentId,
+      input: {
+        threadId: props.threadRef.threadId,
+        messageId: line.messageId,
+        lineNumber: line.lineNumber,
+      },
+    }).then((result) => {
+      setPending((current) => {
+        const rest = new Set(current);
+        rest.delete(key);
+        return rest;
+      });
+      // A failed dismiss was reported, and the row stays: focus must not move on some later render.
+      if (result._tag !== "Success") cancelFocus();
+    });
+  };
+  const heading = `Could not read ${plural(props.lines.length, "label line")}`;
+  // One shape whether or not lines warn: the live region stays mounted, so the first warning is announced.
+  return (
+    <>
+      <span role="status" className="sr-only">
+        {props.lines.length === 0 ? null : heading}
+      </span>
+      {props.lines.length === 0 ? null : (
+        <section
+          aria-labelledby={headingId}
+          data-tracker-row="unread-lines"
+          className="shrink-0 border-b border-border bg-warning-surface px-4 py-1.5 text-xs text-warning-foreground"
+        >
+          <p id={headingId} className="font-medium">
+            {heading}
+          </p>
+          <p>
+            No question could be read from these lines. If one only reports on a question, dismiss
+            it. If one asks you something, answer it in the chat and dismiss it, or ask the agent to
+            ask it again, which clears it.
+          </p>
+          <ul className="mt-1 max-h-32 overflow-y-auto">
+            {props.lines.map((line) => (
+              <li
+                key={keyOf(line)}
+                data-tracker-row={keyOf(line)}
+                className="flex min-h-7 items-center gap-1.5"
+              >
+                <span className="min-w-0 flex-1 wrap-anywhere">{line.line}</span>
+                <RelativeTime timestamp={line.createdAt} />
+                <SharedTooltipTrigger
+                  render={
+                    <Button
+                      size="icon-xs"
+                      variant="ghost"
+                      data-tracker-control="show"
+                      aria-label={`Show the reply with ${line.label}'s line in the chat`}
+                      onClick={() => props.onShow(line)}
+                    />
+                  }
+                  label="Show in the chat"
+                >
+                  <ArrowUpRightIcon />
+                </SharedTooltipTrigger>
+                <SharedTooltipTrigger
+                  render={
+                    <Button
+                      size="icon-xs"
+                      variant="ghost"
+                      data-tracker-control="dismiss"
+                      disabled={!props.canOperate || pending.has(keyOf(line))}
+                      aria-label={`Dismiss the warning about ${line.label}'s line (tells the agent nothing)`}
+                      onClick={() => dismiss(line)}
+                    />
+                  }
+                  label="Dismiss"
+                >
+                  <XIcon />
+                </SharedTooltipTrigger>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </>
+  );
+}
+
 function QuestionsTab(props: {
   readonly threadRef: ScopedThreadRef;
   readonly snapshot: ThreadDecisionsSnapshot | null;
@@ -1205,6 +1322,18 @@ function QuestionsTab(props: {
         heldFocusRef={props.readBackFocusRef}
       />
     ) : null;
+  // The third child in every branch below, after the read-back bar's place.
+  const unreadLinesBar = (
+    <UnreadLinesBar
+      threadRef={props.threadRef}
+      lines={props.snapshot?.unreadLines ?? []}
+      canOperate={actions.canOperate}
+      // From the label on: the rendered reply has no list marker or bold marks.
+      onShow={(line) =>
+        showReply(MessageId.make(line.messageId), line.line.slice(line.line.indexOf(line.label)))
+      }
+    />
+  );
   // A selection ends with Select mode, however it ends.
   if (!selecting && selected.size > 0) setSelected(new Set());
   if (actions.questionsHeld) {
@@ -1212,6 +1341,7 @@ function QuestionsTab(props: {
       <>
         {null}
         {readBackBar}
+        {unreadLinesBar}
         <EmptyState
           title="Reading your message"
           description="Open questions come back once your message is checked against them, or once the reply is done."
@@ -1224,6 +1354,7 @@ function QuestionsTab(props: {
       <>
         {null}
         {readBackBar}
+        {unreadLinesBar}
         <EmptyState
           title="No open questions"
           description="Questions an agent asks at the end of a reply, as Q-labelled lines, appear here until you answer them."
@@ -1286,6 +1417,7 @@ function QuestionsTab(props: {
         )}
       </StatusBar>
       {readBackBar}
+      {unreadLinesBar}
       <ScrollArea className="min-h-0 flex-1">
         {groups.map((group, index) => {
           const title = replyTitle(index);

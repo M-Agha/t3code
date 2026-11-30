@@ -69,6 +69,7 @@ it("keeps a touch screen's always-shown actions off the row's time", async () =>
     readBackCount: 0,
     readBack: null,
     pinned: [],
+    unreadLines: [],
   };
   const session = cdp();
   await session.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
