@@ -3202,7 +3202,7 @@ it.effect(
     }).pipe(Effect.provide(withDecisions)),
 );
 
-it.effect("refuses t3_question's list and settle in every thread park refuses", () =>
+it.effect("refuses t3_question's list, settle, ask and decided in every thread park refuses", () =>
   Effect.gen(function* () {
     const decisions = yield* ThreadDecisions.ThreadDecisions;
     const root = ThreadId.make("thread-root");
@@ -3221,6 +3221,11 @@ it.effect("refuses t3_question's list and settle in every thread park refuses", 
         decisions.settle({ threadId: id, label: "Q1", askedIn: "a1", action: "drop", reason: "x" }),
       );
       assert.strictEqual(settling.message, ThreadDecisions.QUESTION_REFUSAL[refusal]);
+      const asking = yield* Effect.flip(decisions.ask({ threadId: id, questions: [ASKED] }));
+      assert.strictEqual(asking.message, ThreadDecisions.QUESTION_REFUSAL[refusal]);
+      const deciding = yield* Effect.flip(decisions.decided({ threadId: id, items: ["Kept A."] }));
+      assert.strictEqual(deciding.message, ThreadDecisions.QUESTION_REFUSAL[refusal]);
+      assert.deepEqual(yield* rowsOf(id), [0, 0]);
     }
   }).pipe(Effect.provide(withDecisions)),
 );
@@ -4390,3 +4395,618 @@ it.effect("leaves an answer as it is when a later reply's unread line names its 
     ),
   );
 });
+
+// A question as an agent asks it through t3_question's `ask` (FORK.md, "Asked through t3_question").
+const ASKED = {
+  key: "cache database",
+  question: "Which database should the cache use?",
+  options: [{ label: "Postgres" }, { label: "SQLite", detail: "one file, no server" }],
+  pick: "SQLite",
+  reason: "nothing else needs a server.",
+};
+
+// What a thread holds of asked questions and recorded choices, by count.
+const rowsOf = Effect.fn("rowsOf")(function* (id: ThreadId) {
+  const sql = yield* SqlClient.SqlClient;
+  const [questions] = yield* sql<{ readonly n: number }>`
+    SELECT COUNT(*) AS n FROM fork_thread_decision_questions WHERE thread_id = ${id}
+  `;
+  const [choices] = yield* sql<{ readonly n: number }>`
+    SELECT COUNT(*) AS n FROM fork_thread_decided_without_asking WHERE thread_id = ${id}
+  `;
+  return [questions?.n, choices?.n];
+});
+
+// An agent's call, a minute after the last message, from the run that is running: tool calls happen mid-run.
+const askNow = Effect.fn("askNow")(function* (
+  questions: ReadonlyArray<ThreadDecisions.ThreadQuestionAsk["questions"][number]>,
+) {
+  yield* TestClock.setTime(Date.parse(nextAt()));
+  const decisions = yield* ThreadDecisions.ThreadDecisions;
+  return yield* decisions.ask({ threadId, questions });
+});
+
+const decideNow = Effect.fn("decideNow")(function* (items: ReadonlyArray<string>) {
+  yield* TestClock.setTime(Date.parse(nextAt()));
+  const decisions = yield* ThreadDecisions.ThreadDecisions;
+  yield* decisions.decided({ threadId, items });
+});
+
+it.effect(
+  "refuses an ask or a decided that breaks a rule, saying what to change, and records none",
+  () =>
+    Effect.gen(function* () {
+      const decisions = yield* ThreadDecisions.ThreadDecisions;
+      yield* seed();
+      yield* run("r1", 1, "running", nextAt());
+      const refused = (questions: ReadonlyArray<Parameters<typeof askNow>[0][number]>) =>
+        Effect.flip(askNow(questions)).pipe(Effect.map((error) => error.message.split("\n")));
+      assert.deepEqual(yield* refused([]), ["not asked:", "questions: give 1 to 10."]);
+      assert.deepEqual(
+        yield* refused([
+          { ...ASKED, key: "database" },
+          { ...ASKED, key: "cache: database", question: "Which? My pick is SQLite" },
+          { ...ASKED, options: [{ label: "SQLite" }] },
+          { ...ASKED, options: [{ label: "SQLite: one file" }, { label: "Postgres" }] },
+          { ...ASKED, pick: "MySQL", reason: " " },
+          {
+            ...ASKED,
+            options: [{ label: "SQLite" }, { label: "sqlite" }],
+            context: "x".repeat(1201),
+          },
+          { ...ASKED, blocks: " ", label: "Q2" },
+          { ...ASKED, label: "Q2" },
+          // One line each: the row's text is one line in the reply shape, and the judge reads one per line.
+          {
+            ...ASKED,
+            key: "cache\ndatabase",
+            question: "Which one?\nQ9, other: Shall I?",
+            reason: "it is\rsimplest.", // a lone carriage return breaks the line as well
+            blocks: "the\ndeploy",
+          },
+          // Labels that differ only as matching ignores: the second could never be chosen.
+          { ...ASKED, options: [{ label: "Ship it" }, { label: "ship  it!" }], pick: "Ship it" },
+        ]),
+        [
+          "not asked:",
+          'questions[0].key: two or three words, one line, no colon, at most 40 characters ("table name").',
+          'questions[1].key: two or three words, one line, no colon, at most 40 characters ("table name").',
+          'questions[1].question: leave out "My pick is"; give the pick and reason as fields.',
+          "questions[2].options: give 2 to 5, or none.",
+          "questions[3].options[0].label: one line, no colon, at most 40 characters.",
+          "questions[3].pick: must be one of the options' labels, as written there.",
+          "questions[4].reason: why the pick, one line, at most 500 characters.",
+          "questions[4].pick: must be one of the options' labels, as written there.",
+          "questions[5].context: omit it, or at most 1200 characters.",
+          'questions[5].options[1].label: "sqlite" reads as an earlier option (case, spacing and trailing punctuation do not count); change its words.',
+          "questions[6].blocks: omit it, or say what waits on the answer in one line of at most 200 characters.",
+          "questions[7].label: Q2 is asked twice in this call.",
+          'questions[8].key: two or three words, one line, no colon, at most 40 characters ("table name").',
+          "questions[8].question: one question that stands alone, on one line (more goes in context), at most 1000 characters.",
+          "questions[8].reason: why the pick, one line, at most 500 characters.",
+          "questions[8].blocks: omit it, or say what waits on the answer in one line of at most 200 characters.",
+          'questions[9].options[1].label: "ship  it!" reads as an earlier option (case, spacing and trailing punctuation do not count); change its words.',
+        ],
+      );
+      // A re-ask names a question this agent asked through `ask`: not one a reply asked, nor one never asked.
+      yield* run("r0", 0, "completed");
+      yield* message("a0", "r0", "assistant", asks("Q1"));
+      yield* decisions.sync(threadId);
+      assert.deepEqual(
+        yield* refused([
+          { ...ASKED, label: "Q1" },
+          { ...ASKED, label: "Q9" },
+        ]),
+        [
+          "not asked:",
+          "Q1 was asked in a reply; ask it again there, or ask a new question without `label`.",
+          "Q9 is not a question you asked in this thread; leave `label` out to ask a new one.",
+        ],
+      );
+      const notRecorded = yield* Effect.flip(
+        decisions.decided({ threadId, items: ["Kept the index.", "two\nlines", " "] }),
+      );
+      assert.deepEqual(notRecorded.message.split("\n"), [
+        "not recorded:",
+        "items[1]: one line saying what you chose, at most 300 characters.",
+        "items[2]: one line saying what you chose, at most 300 characters.",
+      ]);
+      assert.deepEqual(yield* rowsOf(threadId), [1, 0]);
+    }).pipe(Effect.provide(withDecisions)),
+);
+
+it.effect("numbers asked questions after every label the thread holds, asked in text or here", () =>
+  Effect.gen(function* () {
+    const decisions = yield* ThreadDecisions.ThreadDecisions;
+    const sql = yield* SqlClient.SqlClient;
+    yield* seed();
+    yield* run("r1", 1, "completed");
+    yield* message("a1", "r1", "assistant", REPLY);
+    yield* decisions.sync(threadId);
+    yield* run("r2", 2, "running", nextAt());
+    const first = yield* askNow([
+      ASKED,
+      {
+        key: "merge now",
+        question: "Merge it now?",
+        pick: "yes",
+        reason: "CI is green.",
+        oneWay: true,
+      },
+    ]);
+    const askedIn = first[0]?.askedIn ?? "";
+    assert.match(askedIn, /^ask-/);
+    assert.deepEqual(first, [
+      { label: "Q6", askedIn, state: "open", answer: null },
+      { label: "Q7", askedIn, state: "open", answer: null },
+    ]);
+    const q6 = yield* question("Q6");
+    assert.deepEqual(
+      [q6?.origin, q6?.keyWords, q6?.question, q6?.pick, q6?.reason, q6?.sourceMessageId],
+      ["tool", "cache database", ASKED.question, "SQLite", ASKED.reason, askedIn],
+    );
+    // The pick's option first: the card numbers them in this order, and so do the judge and `list`.
+    assert.deepEqual(q6?.options, [
+      { label: "SQLite", detail: "one file, no server" },
+      { label: "Postgres" },
+    ]);
+    const q7 = yield* question("Q7");
+    assert.deepEqual([q7?.options, q7?.oneWay, q7?.context, q7?.blocks], [null, true, null, null]);
+    // A reply's label after them, then a warned line's: each is taken.
+    yield* run("r2", 2, "completed", nextAt());
+    yield* run("r3", 3, "completed", nextAt());
+    yield* message("a3", "r3", "assistant", asks("Q8"));
+    yield* decisions.sync(threadId);
+    yield* sql`
+      INSERT INTO fork_thread_decision_finder_lines (thread_id, message_id, line_number, label, line, state)
+      VALUES (${threadId}, 'a3', 9, 'Q12', 'Q12 is open', 'unread')
+    `;
+    yield* run("r4", 4, "running", nextAt());
+    assert.deepEqual(
+      (yield* askNow([ASKED])).map((asked) => asked.label),
+      ["Q13"],
+    );
+  }).pipe(Effect.provide(withDecisions)),
+);
+
+it.effect(
+  "closes an asked question from the user's message as a reply's, with the option it chose",
+  () =>
+    Effect.gen(function* () {
+      const decisions = yield* ThreadDecisions.ThreadDecisions;
+      yield* seed();
+      yield* run("r1", 1, "running", nextAt());
+      yield* askNow([
+        ASKED,
+        { ...ASKED, key: "log database" },
+        { ...ASKED, key: "queue database" },
+      ]);
+      yield* run("r1", 1, "completed", nextAt());
+      yield* message("a1", "r1", "assistant", "Asked in the Tracker.");
+      yield* run("r2", 2, "completed", nextAt());
+      // The option button's line, typed in another case; a bare yes; and words that are no option.
+      yield* message("u2", "r2", "user", "Q1: postgres.\nQ2: yes\nQ3: whichever is cheaper");
+      yield* decisions.sync(threadId);
+      const closed = (yield* decisions.snapshot(threadId)).questions.map((q) => [
+        q.label,
+        q.state,
+        q.matchedOption,
+      ]);
+      assert.deepEqual(closed, [
+        ["Q1", "answered", "Postgres"],
+        ["Q2", "answered", "SQLite"],
+        ["Q3", "answered", null],
+      ]);
+      const [q1] = yield* decisions.agentQuestions(threadId);
+      assert.deepEqual(
+        [q1?.label, q1?.answer, q1?.matchedOption, q1?.answeredBy, q1?.pick, q1?.options],
+        // Stored the pick first, as the card numbers them.
+        [
+          "Q1",
+          "Q1: postgres.",
+          "Postgres",
+          "user",
+          "SQLite",
+          [{ label: "SQLite", detail: "one file, no server" }, { label: "Postgres" }],
+        ],
+      );
+      // "Go with your picks" takes the newest asking's picks, as for a reply's questions; one run's calls,
+      // each with its own `askedIn`, are one asking.
+      yield* run("r3", 3, "running", nextAt());
+      yield* askNow([{ ...ASKED, key: "next database" }]);
+      yield* askNow([{ ...ASKED, key: "other database" }]);
+      yield* run("r3", 3, "completed", nextAt());
+      assert.deepEqual(
+        (yield* decisions.snapshot(threadId)).questions
+          .filter((q) => q.state === "open")
+          .map((q) => [q.label, q.askedInRun]),
+        [
+          ["Q5", "r3"],
+          ["Q4", "r3"],
+        ],
+      );
+      yield* run("r4", 4, "completed", nextAt());
+      yield* message("u4", "r4", "user", "go with your picks");
+      yield* decisions.sync(threadId);
+      const [q4, q5] = [yield* question("Q4"), yield* question("Q5")];
+      assert.deepEqual(
+        [q4?.state, q4?.matchedOption, q5?.state, q5?.matchedOption],
+        ["answered", "SQLite", "answered", "SQLite"],
+      );
+      // The agent's answer in the user's words reads the same way.
+      yield* run("r5", 5, "running", nextAt());
+      yield* askNow([{ ...ASKED, key: "last database" }]);
+      yield* run("r6", 6, "completed", nextAt());
+      yield* message("u6", "r6", "user", "postgres, please");
+      yield* decisions.settle({
+        ...(yield* listed("Q6")),
+        action: "answer",
+        words: "postgres",
+        source: "u6",
+      });
+      const q6 = (yield* decisions.agentQuestions(threadId)).find((q) => q.label === "Q6");
+      assert.deepEqual(
+        [q6?.matchedOption, q6?.answeredBy, q6?.answer],
+        ["Postgres", "agent", "postgres"],
+      );
+    }).pipe(Effect.provide(withDecisions)),
+);
+
+it.effect(
+  "judges an asked question's answer with its options in the prompt, numbered as the card numbers them",
+  () => {
+    const prompts: string[] = [];
+    return Effect.gen(function* () {
+      const decisions = yield* ThreadDecisions.ThreadDecisions;
+      yield* seed();
+      yield* run("r1", 1, "running", nextAt());
+      yield* askNow([ASKED]);
+      yield* run("r1", 1, "completed", nextAt());
+      // The judge reads a thread the fork has read before.
+      yield* message("a1", "r1", "assistant", "Asked.");
+      yield* decisions.sync(threadId);
+      yield* run("r2", 2, "completed", nextAt());
+      // The card shows the pick first, numbered 1, so "the first one" is the pick.
+      yield* message("u2", "r2", "user", "the first one");
+      yield* decisions.sync(threadId);
+      const q1 = yield* question("Q1");
+      assert.deepEqual([q1?.state, q1?.matchedOption], ["answered", null]);
+      assert.include(
+        prompts[0],
+        "Which database should the cache use? My pick is SQLite: nothing else needs a server. (options: 1. SQLite; 2. Postgres)",
+      );
+      assert.deepEqual(
+        (yield* decisions.agentQuestions(threadId))[0]?.options?.map((option) => option.label),
+        ["SQLite", "Postgres"],
+      );
+    }).pipe(
+      Effect.provide(
+        decisionsWith((prompt) =>
+          Effect.sync(() => {
+            prompts.push(prompt);
+            return verdict(["Q1"]);
+          }),
+        ),
+      ),
+    );
+  },
+);
+
+it.effect(
+  "leaves open a question asked again while the judge read the answer to its old wording",
+  () => {
+    // The agent's re-ask lands during the judge's call: `ask` takes no thread lock.
+    let duringJudge: Effect.Effect<void> = Effect.void;
+    return Effect.gen(function* () {
+      const decisions = yield* ThreadDecisions.ThreadDecisions;
+      yield* seed();
+      yield* run("r1", 1, "running", nextAt());
+      yield* askNow([ASKED]);
+      yield* run("r1", 1, "completed", nextAt());
+      yield* message("a1", "r1", "assistant", "Asked.");
+      yield* decisions.sync(threadId);
+      yield* run("r2", 2, "completed", nextAt());
+      yield* message("u2", "r2", "user", "the second one");
+      yield* TestClock.setTime(Date.parse(nextAt()));
+      duringJudge = decisions
+        .ask({
+          threadId,
+          questions: [{ ...ASKED, label: "Q1", question: "Which database for the shared cache?" }],
+        })
+        .pipe(Effect.asVoid, Effect.orDie);
+      yield* decisions.sync(threadId);
+      const q1 = yield* question("Q1");
+      assert.deepEqual(
+        [q1?.state, q1?.answerText, q1?.question],
+        ["open", null, "Which database for the shared cache?"],
+      );
+    }).pipe(Effect.provide(decisionsWith(() => duringJudge.pipe(Effect.as(verdict(["Q1"]))))));
+  },
+);
+
+it.effect(
+  "re-asks an asked question as a new revision that reopens it, unless answered later",
+  () =>
+    Effect.gen(function* () {
+      const decisions = yield* ThreadDecisions.ThreadDecisions;
+      const sql = yield* SqlClient.SqlClient;
+      yield* seed();
+      yield* run("r1", 1, "running", nextAt());
+      const [first] = yield* askNow([ASKED]);
+      yield* run("r1", 1, "completed", nextAt());
+      yield* run("r2", 2, "completed", nextAt());
+      yield* message("u2", "r2", "user", "Q1: Postgres");
+      yield* decisions.sync(threadId);
+      // A reply's line that the pattern skipped warns; the re-ask answers it.
+      yield* sql`
+      INSERT INTO fork_thread_decision_finder_lines (thread_id, message_id, line_number, label, line, state)
+      VALUES (${threadId}, 'a9', 2, 'Q1', 'Q1 again', 'unread')
+    `;
+      yield* run("r3", 3, "running", nextAt());
+      const [again] = yield* askNow([
+        {
+          ...ASKED,
+          label: "Q1",
+          question: "Which database should the cache use, now that it is shared?",
+        },
+      ]);
+      assert.notStrictEqual(again?.askedIn, first?.askedIn);
+      assert.deepEqual([again?.label, again?.state], ["Q1", "open"]);
+      const q1 = yield* question("Q1");
+      assert.deepEqual(
+        [q1?.state, q1?.answerText, q1?.matchedOption, q1?.sourceMessageId, q1?.question],
+        [
+          "open",
+          null,
+          null,
+          again?.askedIn,
+          "Which database should the cache use, now that it is shared?",
+        ],
+      );
+      assert.deepEqual((yield* decisions.snapshot(threadId)).unreadLines, []);
+      const listedQ1 = (yield* decisions.agentQuestions(threadId)).find((q) => q.label === "Q1");
+      assert.deepEqual(
+        listedQ1?.revisions.map((revision) => revision.askedIn),
+        [first?.askedIn, again?.askedIn],
+      );
+      assert.include(listedQ1?.revisions[0]?.text, "Which database should the cache use? My pick");
+      // The first asking is no longer the question: settling it by that name is refused.
+      const stale = yield* Effect.flip(
+        decisions.settle({
+          threadId,
+          label: "Q1",
+          askedIn: first?.askedIn ?? "",
+          action: "drop",
+          reason: "moot",
+        }),
+      );
+      assert.strictEqual(
+        stale.message,
+        "not settled: Q1 was asked again since you listed it; list again.",
+      );
+
+      // An answer queued behind the calling run, which the agent has not seen, keeps the question closed.
+      yield* run("r4", 4, "queued");
+      yield* message("u4", "r4", "user", "Q1: SQLite");
+      yield* run("r3", 3, "completed", nextAt());
+      yield* decisions.sync(threadId);
+      assert.strictEqual((yield* question("Q1"))?.state, "answered");
+      // Re-asked then, it stays as it is, wording and all, with no revision: the answer was to that wording.
+      const rowOf = () =>
+        sql`SELECT * FROM fork_thread_decision_questions WHERE thread_id = ${threadId} AND label = 'Q1'`;
+      const revisionsOf = () =>
+        sql`SELECT revision FROM fork_thread_decision_question_revisions WHERE thread_id = ${threadId}`;
+      const [before, revisionsBefore] = [yield* rowOf(), yield* revisionsOf()];
+      yield* run("r5", 5, "running", nextAt());
+      yield* run("r4", 4, "queued");
+      const [kept] = yield* askNow([
+        {
+          ...ASKED,
+          label: "Q1",
+          question: "Which database now?",
+          options: [{ label: "Postgres" }, { label: "MySQL" }],
+          pick: "Postgres",
+        },
+      ]);
+      assert.deepEqual(kept, {
+        label: "Q1",
+        askedIn: again?.askedIn ?? "",
+        state: "answered",
+        answer: "Q1: SQLite",
+      });
+      assert.deepEqual(yield* rowOf(), before);
+      assert.deepEqual(yield* revisionsOf(), revisionsBefore);
+      // So with no run running: the queued answer was still never seen.
+      yield* run("r5", 5, "completed", nextAt());
+      const [keptIdle] = yield* askNow([
+        { ...ASKED, label: "Q1", question: "Which database now?" },
+      ]);
+      assert.strictEqual(keptIdle?.state, "answered");
+      assert.deepEqual(yield* rowOf(), before);
+      assert.deepEqual(yield* revisionsOf(), revisionsBefore);
+    }).pipe(Effect.provide(withDecisions)),
+);
+
+it.effect("puts an asking's blocking questions first, across one run's ask calls", () =>
+  Effect.gen(function* () {
+    const decisions = yield* ThreadDecisions.ThreadDecisions;
+    yield* seed();
+    yield* run("r1", 1, "running", nextAt());
+    yield* askNow([{ ...ASKED, blocks: "the deploy" }]);
+    yield* askNow([{ ...ASKED, key: "log database" }]);
+    yield* askNow([{ ...ASKED, key: "queue database", blocks: "the release" }]);
+    // The card's order is newest first, the agent's list oldest first; blocking ones lead either way.
+    assert.deepEqual(
+      (yield* decisions.snapshot(threadId)).questions.map((q) => q.label),
+      ["Q3", "Q1", "Q2"],
+    );
+    assert.deepEqual(
+      (yield* decisions.agentQuestions(threadId)).map((q) => q.label),
+      ["Q1", "Q3", "Q2"],
+    );
+  }).pipe(Effect.provide(withDecisions)),
+);
+
+it.effect(
+  "never rewrites an asked question from a reply's text, and warns when a reply asks it otherwise",
+  () =>
+    Effect.gen(function* () {
+      const decisions = yield* ThreadDecisions.ThreadDecisions;
+      yield* seed();
+      yield* run("r1", 1, "running", nextAt());
+      const [asked] = yield* askNow([ASKED]);
+      yield* run("r1", 1, "completed", nextAt());
+      // An echo of it in the reply's Q-block (the same pick, in any case) is quiet.
+      yield* message(
+        "a1",
+        "r1",
+        "assistant",
+        "Asked.\n\nQ1, cache database: Which one? My pick is sqlite: it is simplest.",
+      );
+      yield* decisions.sync(threadId);
+      const echoed = yield* question("Q1");
+      assert.deepEqual(
+        [echoed?.question, echoed?.reason, echoed?.sourceMessageId, echoed?.origin],
+        [ASKED.question, ASKED.reason, asked?.askedIn, "tool"],
+      );
+      assert.deepEqual((yield* decisions.snapshot(threadId)).unreadLines, []);
+      yield* run("r2", 2, "completed", nextAt());
+      yield* message("u2", "r2", "user", "Q1: SQLite");
+      // A reply asking it with another pick changes nothing, answered or not, and warns of its line.
+      yield* message(
+        "a2",
+        "r2",
+        "assistant",
+        "Done.\n\nQ1, cache database: Which one now? My pick is Postgres: it scales.",
+      );
+      yield* decisions.sync(threadId);
+      const q1 = yield* question("Q1");
+      assert.deepEqual(
+        [q1?.state, q1?.pick, q1?.sourceMessageId, q1?.matchedOption],
+        ["answered", "SQLite", asked?.askedIn, "SQLite"],
+      );
+      assert.deepEqual(
+        (yield* decisions.snapshot(threadId)).unreadLines.map((line) => [
+          line.messageId,
+          line.lineNumber,
+          line.label,
+          line.line,
+        ]),
+        [["a2", 3, "Q1", "Q1, cache database: Which one now? My pick is Postgres: it scales."]],
+      );
+      // A fact question in the shape, with no pick, asks otherwise too.
+      yield* run("r3", 3, "completed", nextAt());
+      yield* message("a3", "r3", "assistant", "Q1, cache database: Which one, given the load?");
+      yield* decisions.sync(threadId);
+      assert.deepEqual(
+        (yield* decisions.snapshot(threadId)).unreadLines
+          .filter((line) => line.messageId === "a3")
+          .map((line) => [line.lineNumber, line.line]),
+        [[1, "Q1, cache database: Which one, given the load?"]],
+      );
+      assert.strictEqual((yield* question("Q1"))?.state, "answered");
+    }).pipe(Effect.provide(withDecisions)),
+);
+
+it.effect("takes out what a rewound run asked or decided through t3_question", () =>
+  Effect.gen(function* () {
+    const decisions = yield* ThreadDecisions.ThreadDecisions;
+    yield* seed();
+    yield* run("r1", 1, "running", nextAt());
+    const [first] = yield* askNow([ASKED, { ...ASKED, key: "log database" }]);
+    yield* run("r1", 1, "completed", nextAt());
+    yield* message("a1", "r1", "assistant", "Asked.");
+    yield* run("r2", 2, "running", nextAt());
+    yield* message("u2", "r2", "user", "Q1: Postgres");
+    yield* askNow([{ ...ASKED, label: "Q2", question: "Which one for the logs, now?" }]);
+    yield* decideNow(["Kept the old index."]);
+    yield* run("r2", 2, "completed", nextAt());
+    yield* message("a2", "r2", "assistant", "Done.");
+    yield* decisions.sync(threadId);
+    assert.deepEqual(
+      [(yield* question("Q1"))?.matchedOption, (yield* question("Q2"))?.question],
+      ["Postgres", "Which one for the logs, now?"],
+    );
+    assert.strictEqual((yield* decisions.snapshot(threadId)).decidedWithoutAsking.length, 1);
+
+    // The owner edits u2: r2 leaves the transcript, with its answer, its re-ask and its choice.
+    yield* rewind("r2");
+    assert.isTrue(yield* decisions.sync(threadId));
+    const [q1, q2] = [yield* question("Q1"), yield* question("Q2")];
+    assert.deepEqual([q1?.state, q1?.matchedOption], ["open", null]);
+    assert.deepEqual(
+      [q2?.question, q2?.sourceMessageId],
+      ["Which database should the cache use?", first?.askedIn],
+    );
+    assert.deepEqual(
+      (yield* decisions.agentQuestions(threadId)).find((q) => q.label === "Q2")?.revisions.length,
+      1,
+    );
+    assert.deepEqual((yield* decisions.snapshot(threadId)).decidedWithoutAsking, []);
+
+    // Rewinding the run that asked them takes the questions out.
+    yield* rewind("r1");
+    yield* decisions.sync(threadId);
+    assert.deepEqual(yield* rowsOf(threadId), [0, 0]);
+  }).pipe(Effect.provide(withDecisions)),
+);
+
+it.effect("records choices made without asking from decided, each one the user can veto", () =>
+  Effect.gen(function* () {
+    const decisions = yield* ThreadDecisions.ThreadDecisions;
+    yield* seed();
+    yield* run("r1", 1, "running", nextAt());
+    const published = yield* decisions
+      .subscribe(threadId)
+      .pipe(Stream.take(2), Stream.runCollect, Effect.forkChild);
+    yield* Effect.yieldNow;
+    yield* decideNow(["Used SQLite for the cache.", " Kept the old index. "]);
+    const [, after] = yield* Fiber.join(published);
+    assert.deepEqual(
+      after?.decidedWithoutAsking.map((item) => [item.text, item.origin, item.vetoed]),
+      [
+        ["Used SQLite for the cache.", "tool", false],
+        ["Kept the old index.", "tool", false],
+      ],
+    );
+    assert.match(after?.decidedWithoutAsking[0]?.messageId ?? "", /^ask-/);
+    yield* run("r1", 1, "completed", nextAt());
+    yield* run("r2", 2, "completed", nextAt());
+    yield* message("u2", "r2", "user", "Veto: Used SQLite for the cache.");
+    yield* decisions.sync(threadId);
+    assert.deepEqual(
+      (yield* decisions.snapshot(threadId)).decidedWithoutAsking.map((item) => item.vetoed),
+      [true, false],
+    );
+  }).pipe(Effect.provide(withDecisions)),
+);
+
+it.effect("lists a reply's question beside an asked one, and puts what blocks work first", () =>
+  Effect.gen(function* () {
+    const decisions = yield* ThreadDecisions.ThreadDecisions;
+    yield* seed();
+    yield* run("r1", 1, "completed");
+    yield* message("a1", "r1", "assistant", asks("Q1"));
+    yield* decisions.sync(threadId);
+    yield* run("r2", 2, "running", nextAt());
+    yield* askNow([ASKED, { ...ASKED, key: "deploy target", blocks: "the deploy step" }]);
+    assert.deepEqual(
+      (yield* decisions.snapshot(threadId)).questions.map((q) => [q.label, q.blocks]),
+      [
+        ["Q3", "the deploy step"],
+        ["Q2", null],
+        ["Q1", null],
+      ],
+    );
+    const listedRows = yield* decisions.agentQuestions(threadId);
+    assert.deepEqual(
+      listedRows.map((q) => [q.label, q.origin, q.pick, q.options?.length ?? null, q.answeredBy]),
+      [
+        ["Q1", "reply", "yes", null, null],
+        ["Q3", "tool", "SQLite", 2, null],
+        ["Q2", "tool", "SQLite", 2, null],
+      ],
+    );
+    assert.deepEqual(listedRows[0]?.revisions, []);
+  }).pipe(Effect.provide(withDecisions)),
+);

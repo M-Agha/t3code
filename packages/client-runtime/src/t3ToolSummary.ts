@@ -881,6 +881,66 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    // Fork: t3_question (FORK.md, "Asked through t3_question"). A call counts what its result or input lists.
+    case "tracker-ask": {
+      const count = selected.reduce((sum, call) => {
+        const listed = Array.isArray(call.output?.asked)
+          ? call.output.asked
+          : call.input?.questions;
+        return sum + (Array.isArray(listed) ? listed.length : 1);
+      }, 0);
+      label = done
+        ? resolve(
+            msg(
+              "{count, plural, one {Asked {count} question in the Tracker} other {Asked {count} questions in the Tracker}}",
+              { count },
+            ),
+          )
+        : resolve(
+            msg(
+              "{count, plural, one {Tried to ask {count} question in the Tracker} other {Tried to ask {count} questions in the Tracker}}",
+              { count },
+            ),
+          );
+      break;
+    }
+    case "tracker-decided": {
+      const count = selected.reduce(
+        (sum, call) => sum + (Array.isArray(call.input?.items) ? call.input.items.length : 1),
+        0,
+      );
+      label = done
+        ? resolve(
+            msg(
+              "{count, plural, one {Recorded {count} choice made without asking} other {Recorded {count} choices made without asking}}",
+              { count },
+            ),
+          )
+        : resolve(
+            msg(
+              "{count, plural, one {Tried to record {count} choice made without asking} other {Tried to record {count} choices made without asking}}",
+              { count },
+            ),
+          );
+      break;
+    }
+    case "tracker-questions": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg(
+              "{count, plural, one {Used the Tracker's questions {count} time} other {Used the Tracker's questions {count} times}}",
+              { count },
+            ),
+          )
+        : resolve(
+            msg(
+              "{count, plural, one {Tried to use the Tracker's questions {count} time} other {Tried to use the Tracker's questions {count} times}}",
+              { count },
+            ),
+          );
+      break;
+    }
     case "thread-list": {
       const count = selected.length;
       label = done
