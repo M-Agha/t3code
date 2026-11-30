@@ -51,6 +51,7 @@ const actions = {
   sendDraft: async () => true,
   focusLine: () => {},
   removeLine: () => {},
+  replaceLine: () => false,
   draft: "",
   get answeringPendingInput() {
     return state.answeringPendingInput;
