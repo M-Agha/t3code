@@ -241,6 +241,7 @@ describe("command permissions", () => {
     WS_METHODS.threadDecisionsLinkArtifact,
     WS_METHODS.threadDecisionsUnlinkArtifact,
     WS_METHODS.threadDecisionsSetPinned,
+    WS_METHODS.threadDecisionsDismissUnreadLine,
     ORCHESTRATION_V2_WS_METHODS.stopWorkflow,
     WS_METHODS.workflowsAnswer,
     WS_METHODS.workflowsResume,

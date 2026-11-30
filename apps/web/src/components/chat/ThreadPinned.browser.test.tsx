@@ -91,6 +91,7 @@ const snapshotOf = (pinned: ReadonlyArray<ThreadPinnedMessage>): ThreadDecisions
   readBackCount: 0,
   readBack: null,
   pinned,
+  unreadLines: [],
 });
 
 const pinOf = (
