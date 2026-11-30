@@ -4615,7 +4615,7 @@ it.effect(
           'questions[1].key: two or three words, one line, no colon, at most 40 characters ("table name").',
           'questions[1].question: leave out "My pick is"; give the pick and reason as fields.',
           "questions[2].options: give 2 to 5, or none.",
-          "questions[3].options[0].label: one line, no colon, at most 40 characters.",
+          "questions[3].options[0].label: one line, no colon followed by a space or at its end, at most 40 characters.",
           "questions[3].pick: must be one of the options' labels, as written there.",
           "questions[4].reason: why the pick, one line, at most 500 characters.",
           "questions[4].pick: must be one of the options' labels, as written there.",
@@ -4628,6 +4628,29 @@ it.effect(
           "questions[8].reason: why the pick, one line, at most 500 characters.",
           "questions[8].blocks: omit it, or say what waits on the answer in one line of at most 200 characters.",
           'questions[9].options[1].label: "ship  it!" reads as an earlier option (case, spacing and trailing punctuation do not count); change its words.',
+        ],
+      );
+      // Read as shapeOf reads it, bold marks removed: these split at their colon, a time does not.
+      assert.deepEqual(
+        yield* refused([
+          {
+            ...ASKED,
+            options: [{ label: "**Option A:** Postgres" }, { label: "Wait for 08:00" }],
+            pick: "Wait for 08:00",
+          },
+          { ...ASKED, options: [{ label: "foo:**" }, { label: "SQLite" }], pick: "foo:**" },
+          // No "My pick is" as written, but read as the shape reads it (bold dropped, spaces collapsed) the
+          // question holds one, so the line would split inside the question.
+          { ...ASKED, question: "Which one, if my **pick** is wrong?" },
+          { ...ASKED, question: "Which one, if my  pick is wrong?" },
+        ]),
+        [
+          "not asked:",
+          "questions[0].options[0].label: one line, no colon followed by a space or at its end, at most 40 characters.",
+          "questions[1].pick: your recommended answer, one line with no colon followed by a space or at its end, at most 200 characters.",
+          "questions[1].options[0].label: one line, no colon followed by a space or at its end, at most 40 characters.",
+          'questions[2]: the line "Q<n>, <key>: <question> My pick is <pick>: <reason>" would read back as another pick or question; keep "my pick is" out of the question, however written, and give the pick in words.',
+          'questions[3]: the line "Q<n>, <key>: <question> My pick is <pick>: <reason>" would read back as another pick or question; keep "my pick is" out of the question, however written, and give the pick in words.',
         ],
       );
       // A re-ask names a question this agent asked through `ask`: not one a reply asked, nor one never asked.
@@ -4967,6 +4990,18 @@ it.effect(
       assert.deepEqual(yield* rowOf(), before);
       assert.deepEqual(yield* revisionsOf(), revisionsBefore);
     }).pipe(Effect.provide(withDecisions)),
+);
+
+// Only a colon and a space splits the reply shape, so a time in an option reads back whole.
+it.effect("asks with a colon inside an option, and reads its pick back whole", () =>
+  Effect.gen(function* () {
+    yield* seed();
+    yield* run("r1", 1, "running", nextAt());
+    const options = [{ label: "Wait for 08:00" }, { label: "Install now" }];
+    yield* askNow([{ ...ASKED, options, pick: "Wait for 08:00" }]);
+    const asked = yield* question("Q1");
+    assert.deepEqual([asked?.pick, asked?.reason], ["Wait for 08:00", ASKED.reason]);
+  }).pipe(Effect.provide(withDecisions)),
 );
 
 it.effect("puts an asking's blocking questions first, across one run's ask calls", () =>
