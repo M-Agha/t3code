@@ -18,6 +18,8 @@ import {
   artifactGroups,
   asDraftLine,
   choicesToReview,
+  decisionMessages,
+  draftedOption,
   draftLineOf,
   draftSummary,
   endsAtClosingFence,
@@ -57,6 +59,13 @@ const question = (
   answerMessageId: null,
   resolvedAt: null,
   settledByAgent: false,
+  origin: "reply",
+  options: null,
+  context: null,
+  blocks: null,
+  oneWay: false,
+  matchedOption: null,
+  askedInRun: null,
 });
 
 const snapshot = {
@@ -223,6 +232,21 @@ describe("holding questions back while a sent message is judged", () => {
   });
 });
 
+describe("an asked question's options", () => {
+  const asked: ThreadDecisionQuestion = {
+    ...question("Q6", "ask-1", "open"),
+    origin: "tool",
+    options: [{ label: "Postgres" }, { label: "MySQL" }, { label: "SQLite" }],
+    pick: "SQLite",
+  };
+  it("reads the option the draft gives the question, as the server will", () => {
+    expect(draftedOption("Q5: yes\nQ6: mysql", asked)).toBe("MySQL");
+    expect(draftedOption(decisionMessages.option(asked, "Postgres"), asked)).toBe("Postgres");
+    expect(draftedOption("Q6: whichever", asked)).toBeNull();
+    expect(draftedOption("", asked)).toBeNull();
+  });
+});
+
 describe("thread decisions grouping", () => {
   it("shows the open questions of the reply that asked the newest open one in the strip", () => {
     expect(latestReplyOpenQuestions(snapshot).map((q) => q.label)).toEqual(["Q4"]);
@@ -244,6 +268,24 @@ describe("thread decisions grouping", () => {
     ).toEqual([
       ["newer", ["Q4"]],
       ["older", ["Q2"]],
+    ]);
+  });
+
+  it("takes one run's t3_question calls as one asking, each call with its own id", () => {
+    const asked = (label: string, call: string): ThreadDecisionQuestion => ({
+      ...question(label, call, "open"),
+      origin: "tool",
+      askedInRun: "run-2",
+    });
+    const calls = {
+      ...snapshot,
+      questions: [asked("Q7", "ask-b"), asked("Q6", "ask-a"), ...snapshot.questions],
+    };
+    expect(latestReplyOpenQuestions(calls).map((q) => q.label)).toEqual(["Q7", "Q6"]);
+    expect(openQuestionsByReply(calls).map((group) => group.items.map((q) => q.label))).toEqual([
+      ["Q7", "Q6"],
+      ["Q4"],
+      ["Q2"],
     ]);
   });
 });
@@ -417,6 +459,7 @@ describe("decisions", () => {
       text: `choice ${messageId} ${ordinal}`,
       createdAt: "2026-01-01T00:00:00.000Z",
       vetoed,
+      origin: "reply" as const,
     });
     const decided = {
       ...snapshot,
