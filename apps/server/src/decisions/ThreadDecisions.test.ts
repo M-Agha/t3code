@@ -17,6 +17,7 @@ import {
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -37,6 +38,7 @@ import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as DecisionJudge from "./DecisionJudge.ts";
 import ForkMigration0006 from "../persistence/ForkMigrations/006_ThreadArtifactTypes.ts";
 import * as ThreadDecisions from "./ThreadDecisions.ts";
+import { handoffClock } from "./handoffRows.ts";
 import { sweepDeletedThreads } from "./sweepDeletedThreads.ts";
 import {
   formatComposerContextReference,
@@ -5185,5 +5187,1116 @@ it.effect("lists a reply's question beside an asked one, and puts what blocks wo
       ],
     );
     assert.deepEqual(listedRows[0]?.revisions, []);
+  }).pipe(Effect.provide(withDecisions)),
+);
+
+it.effect(
+  "(fork) gives a moved thread its source's rows at its own messages, past what a first sync read there",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const decisions = yield* ThreadDecisions.ThreadDecisions;
+      // The source: a reply asks Q4 and Q5, the user answers Q4, Q5 is dismissed, an agent asks Q6.
+      yield* seed();
+      yield* run("r1", 1, "completed");
+      yield* message("u1", "r1", "user", "Migrate it.");
+      yield* message("a1", "r1", "assistant", REPLY);
+      yield* run("r2", 2, "completed");
+      yield* message("u2", "r2", "user", "Q4: yes");
+      yield* message("a2", "r2", "assistant", "Done.");
+      yield* decisions.sync(threadId);
+      yield* decisions.dismiss(yield* target("Q5"));
+      yield* askNow([ASKED]);
+      yield* pin("a1");
+      yield* pin("a2");
+      yield* decisions.park({
+        threadId,
+        items: [
+          { kind: "agent", text: "Rerun the backfill." },
+          { kind: "agent", text: "Drop the old index." },
+        ],
+        parkedBy: "user",
+      });
+      // Sent with its chip in u3: the chip's record does not travel, so neither does its message.
+      const dropIndex = (yield* decisions.snapshot(threadId)).parked.find(
+        (item) => item.text === "Drop the old index.",
+      );
+      yield* run("r3", 3, "completed");
+      yield* sendParked("u3", "r3", dropIndex === undefined ? [] : [dropIndex.id]);
+      yield* decisions.sync(threadId);
+      yield* decisions.linkArtifact({ threadId, url: "https://claude.ai/artifact/migrationPlan" });
+      const source = yield* decisions.snapshot(threadId);
+
+      // The move carries u1, a1 and u2 (a2 did not travel), by their places in it.
+      const rows = yield* decisions.handoffRows(
+        threadId,
+        ["u1", "a1", "u2"].map((id) => MessageId.make(id)),
+      );
+      assert.isDefined(rows);
+      if (rows === undefined) return;
+      const askCall = source.questions.find((q) => q.label === "Q6")?.sourceMessageId ?? "";
+      assert.deepEqual(
+        rows.questions.map((q) => [q.label, q.askedIn, q.state, q.answerMessage]),
+        [
+          ["Q4", 1, "answered", 2],
+          ["Q5", 1, "dismissed", null],
+          ["Q6", askCall, "open", null],
+        ],
+      );
+      assert.deepEqual(
+        rows.revisions.map((r) => r.label),
+        ["Q6"],
+      );
+      assert.deepEqual(
+        rows.pins.map((p) => p.message),
+        [1],
+      );
+
+      // There: the import wrote the same three messages, run-less, and a first sync read them.
+      const there = ThreadId.make("thread:import:moved");
+      yield* seed(null, there);
+      const imported = [
+        ["user", "Migrate it."],
+        ["assistant", REPLY],
+        ["user", "Q4: yes"],
+      ] as const;
+      for (const [index, [role, text]] of imported.entries()) {
+        const at = nextAt();
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_messages (
+            message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at,
+            payload_json
+          ) VALUES (${`${there}:${String(index).padStart(6, "0")}`}, ${there}, NULL, NULL, ${role},
+            0, ${at}, ${at},
+            ${JSON.stringify({ text, createdBy: role === "user" ? "user" : "agent" })})
+        `;
+      }
+      yield* decisions.sync(there);
+      const firstSync = yield* decisions.snapshot(there);
+      assert.deepEqual(
+        firstSync.questions.map((q) => [q.label, q.state]),
+        [
+          ["Q4", "answered"],
+          ["Q5", "open"],
+        ],
+      );
+
+      yield* receiveRows(there, rows);
+      const moved = yield* decisions.snapshot(there);
+      assert.deepEqual(
+        moved.questions.map((q) => [q.label, q.state, q.sourceMessageId, q.answerMessageId]),
+        source.questions.map((q) => [
+          q.label,
+          q.state,
+          q.origin === "tool" ? q.sourceMessageId : `${there}:000001`,
+          q.answerMessageId === null ? null : `${there}:000002`,
+        ]),
+      );
+      assert.deepEqual(
+        moved.decidedWithoutAsking.map((d) => [d.messageId, d.text]),
+        [[`${there}:000001`, "Kept the old index."]],
+      );
+      assert.deepEqual(
+        moved.pinned.map((p) => p.messageId),
+        [`${there}:000001`],
+      );
+      assert.deepEqual(moved.parked.map((p) => [p.text, p.state]).toSorted(), [
+        ["Drop the old index.", "sent"],
+        ["Rerun the backfill.", "open"],
+      ]);
+      assert.deepEqual(
+        moved.artifacts.map((a) => a.url),
+        ["https://claude.ai/artifact/migrationPlan"],
+      );
+      assert.isEmpty(
+        moved.parked.filter((item) => source.parked.some((before) => before.id === item.id)),
+      );
+
+      // Its watermarks sit at the end of that history: the next sync reads nothing again.
+      const [decisionSync] = yield* sql<{ readonly messageId: string }>`
+        SELECT after_message_id AS "messageId" FROM fork_thread_decision_sync WHERE thread_id = ${there}
+      `;
+      const [artifactSync] = yield* sql<{ readonly messageId: string }>`
+        SELECT after_message_id AS "messageId" FROM fork_thread_artifact_sync WHERE thread_id = ${there}
+      `;
+      assert.deepEqual(
+        [decisionSync?.messageId, artifactSync?.messageId],
+        [`${there}:000002`, `${there}:000002`],
+      );
+      assert.isFalse(yield* decisions.sync(there));
+      assert.deepEqual(yield* decisions.snapshot(there), moved);
+      // The source keeps every row it had.
+      assert.deepEqual(yield* decisions.snapshot(threadId), source);
+    }).pipe(Effect.provide(withDecisions)),
+);
+
+// (fork) The history an import wrote for `id` (importedHistory.ts): run-less messages at its ids.
+const importedHistory = Effect.fn("importedHistory")(function* (
+  id: ThreadId,
+  messages: ReadonlyArray<{
+    readonly role: "user" | "assistant";
+    readonly text: string;
+    readonly createdAt: string;
+  }>,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  for (const [index, { role, text, createdAt }] of messages.entries()) {
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_messages (
+        message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at,
+        payload_json
+      ) VALUES (${`${id}:${String(index).padStart(6, "0")}`}, ${id}, NULL, NULL, ${role}, 0,
+        ${createdAt}, ${createdAt},
+        ${JSON.stringify({ text, createdBy: role === "user" ? "user" : "agent" })})
+    `;
+  }
+});
+const importedMessage = (role: "user" | "assistant", text: string) => ({
+  role,
+  text,
+  createdAt: nextAt(),
+});
+
+// The warnings logged while `effect` ran.
+const warnings = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const logs: Array<string> = [];
+    const logger = Logger.make(({ logLevel, message }) => {
+      const [first] = Array.isArray(message) ? message : [message];
+      if (logLevel === "Warn") logs.push(String(first));
+    });
+    const result = yield* effect.pipe(
+      Effect.provide(Logger.layer([logger], { mergeWithExisting: false })),
+    );
+    return [result, logs] as const;
+  });
+
+// Whether `id` was given a move's rows (fork migration 012).
+const handoffApplied = Effect.fn("handoffApplied")(function* (id: ThreadId) {
+  const sql = yield* SqlClient.SqlClient;
+  const [row] = yield* sql<{ readonly n: number }>`
+    SELECT COUNT(*) AS n FROM fork_thread_handoff_rows WHERE thread_id = ${id}
+  `;
+  return row?.n;
+});
+
+// `receiveHandoffRows` as an import with no history calls it, timed by this server's clock.
+const receiveRows = Effect.fn("receiveRows")(function* (id: ThreadId, raw: unknown) {
+  const decisions = yield* ThreadDecisions.ThreadDecisions;
+  const { clock } = handoffClock([], raw, yield* Clock.currentTimeMillis);
+  yield* decisions.receiveHandoffRows(id, raw, clock);
+});
+
+const NO_ROWS = {
+  questions: [],
+  revisions: [],
+  decided: [],
+  finderLines: [],
+  readBackAt: null,
+  parked: [],
+  artifacts: [],
+  artifactTypeNames: [],
+  pins: [],
+};
+const parkedRow = (text: string, at = "2026-01-01T00:00:00.000Z") => ({
+  kind: "me",
+  text,
+  state: "open",
+  parkedBy: "user",
+  createdAt: at,
+  updatedAt: at,
+  resolvedAt: null,
+});
+const questionRow = (
+  label: string,
+  origin: "reply" | "tool",
+  askedIn: unknown,
+  extra: Record<string, unknown> = {},
+) => ({
+  label,
+  labelNumber: Number(label.slice(1)),
+  text: `${label}, x: y? My pick is z: w.`,
+  askedIn,
+  askedAt: "2026-01-01T00:00:00.000Z",
+  state: "open",
+  answerText: null,
+  answerMessage: null,
+  resolvedAt: null,
+  settledBy: null,
+  origin,
+  optionsJson: null,
+  pick: null,
+  reason: null,
+  context: null,
+  blocks: null,
+  oneWay: null,
+  matchedOption: null,
+  ...extra,
+});
+
+it.effect("(fork) a moving thread's rows hold what a sync the move runs reads first", () =>
+  Effect.gen(function* () {
+    const decisions = yield* ThreadDecisions.ThreadDecisions;
+    yield* seed();
+    yield* run("r1", 1, "completed");
+    yield* message("u1", "r1", "user", "Migrate it.");
+    yield* message("a1", "r1", "assistant", REPLY);
+    yield* decisions.sync(threadId);
+    // The answer is the last message before the move: no sync has read it yet.
+    yield* run("r2", 2, "completed");
+    yield* message("u2", "r2", "user", "Q4: yes");
+
+    const rows = yield* decisions.handoffRows(
+      threadId,
+      ["u1", "a1", "u2"].map((id) => MessageId.make(id)),
+    );
+    assert.deepEqual(
+      rows?.questions.map((q) => [q.label, q.state, q.answerMessage]),
+      [
+        ["Q4", "answered", 2],
+        ["Q5", "open", null],
+      ],
+    );
+  }).pipe(Effect.provide(withDecisions)),
+);
+
+it.effect(
+  "(fork) a moved thread takes its rows once: a retry after a crash writes them, a later one nothing",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const decisions = yield* ThreadDecisions.ThreadDecisions;
+      // The import wrote the history and stopped before the rows.
+      const there = ThreadId.make("thread:import:retried");
+      yield* seed(null, there);
+      yield* importedHistory(there, [importedMessage("user", "Park it.")]);
+      assert.equal(yield* handoffApplied(there), 0);
+
+      yield* receiveRows(there, {
+        ...NO_ROWS,
+        parked: [parkedRow("Rerun the backfill.")],
+      });
+      // A retry after a finished import: nothing written, and no failure to report.
+      const [, logs] = yield* warnings(
+        receiveRows(there, { ...NO_ROWS, parked: [parkedRow("Again.")] }),
+      );
+      assert.deepEqual(logs, []);
+      assert.deepEqual(
+        (yield* decisions.snapshot(there)).parked.map((item) => item.text),
+        ["Rerun the backfill."],
+      );
+      assert.equal(yield* handoffApplied(there), 1);
+
+      // One that has run since (its first write failed and the move's call came again) keeps its own.
+      const ran = ThreadId.make("thread:import:ran");
+      yield* seed(null, ran);
+      yield* importedHistory(ran, [importedMessage("user", "Park it.")]);
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_runs (
+          run_id, thread_id, ordinal, provider, status, requested_at, payload_json
+        ) VALUES ('run:continued', ${ran}, 1, 'codex', 'completed', '2026-01-01T00:00:00.000Z', '{}')
+      `;
+      yield* receiveRows(ran, {
+        ...NO_ROWS,
+        parked: [parkedRow("Rerun the backfill.")],
+      });
+      assert.isEmpty((yield* decisions.snapshot(ran)).parked);
+      assert.equal(yield* handoffApplied(ran), 0);
+    }).pipe(Effect.provide(withDecisions)),
+);
+
+it.effect("(fork) a moved thread reads its next reply when the source's clock runs ahead", () =>
+  Effect.gen(function* () {
+    const decisions = yield* ThreadDecisions.ThreadDecisions;
+    yield* seed();
+    // The import runs now; the source stamped its history a day ahead of this server.
+    const now = Date.parse(nextAt());
+    const ahead = DateTime.formatIso(DateTime.makeUnsafe(now + 24 * 60 * 60 * 1000));
+    const { messages: history, clock } = handoffClock(
+      [
+        { role: "user" as const, text: "Migrate it.", createdAt: ahead },
+        {
+          role: "assistant" as const,
+          text: "Q9, old question: Keep it? My pick is yes: it moved.",
+          createdAt: ahead,
+        },
+      ],
+      NO_ROWS,
+      now,
+    );
+    yield* importedHistory(threadId, history);
+    yield* decisions.receiveHandoffRows(threadId, NO_ROWS, clock);
+
+    // The continuation's reply, a minute later on this server's clock.
+    yield* run("r1", 1, "completed");
+    yield* message(
+      "a1",
+      "r1",
+      "assistant",
+      `${REPLY}\n\nNotes: https://claude.ai/artifact/skewNotes`,
+    );
+    yield* decisions.sync(threadId);
+    const snapshot = yield* decisions.snapshot(threadId);
+    // Its questions and Artifact are read; the history, whose rows came with the move, is not again.
+    assert.deepEqual(snapshot.questions.map((q) => q.label).toSorted(), ["Q4", "Q5"]);
+    assert.deepEqual(
+      snapshot.artifacts.map((artifact) => artifact.url),
+      ["https://claude.ai/artifact/skewNotes"],
+    );
+  }).pipe(Effect.provide(withDecisions)),
+);
+
+it.effect("(fork) a move's rows are checked as another machine's input", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const decisions = yield* ThreadDecisions.ThreadDecisions;
+    const now = Date.parse(nextAt());
+    yield* TestClock.setTime(now);
+    const justBefore = DateTime.formatIso(DateTime.makeUnsafe(now - 1));
+    const typeA = "https://claude.ai/artifact/typeA";
+    const typeB = "https://claude.ai/artifact/typeB";
+    // Names this server learned already: typeA before the move's, typeB after it.
+    yield* sql`
+      INSERT INTO fork_artifact_type_names (type_url, title, learned_at) VALUES
+        (${typeA}, 'Old', '2025-01-01T00:00:00.000Z'),
+        (${typeB}, 'Local', '2026-01-01T12:00:00.000Z')
+    `;
+    const there = ThreadId.make("thread:import:checked");
+    yield* seed(null, there);
+    yield* importedHistory(there, [
+      importedMessage("user", "Migrate it."),
+      importedMessage("assistant", REPLY),
+    ]);
+    const at = "2026-01-01T00:00:00.000Z";
+    // An `ask` or `decided` call's id, as newCallId makes it.
+    const call = (n: number) => `ask-00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+    const artifact = (url: string, typeUrl: string | null) => ({
+      linkId: "spoofed",
+      artifactId: null,
+      url,
+      title: null,
+      description: null,
+      source: "mention",
+      firstSeenAt: at,
+      updatedAt: at,
+      typeUrl,
+      pageFormat: null,
+      notFoundAt: null,
+    });
+
+    yield* receiveRows(there, {
+      ...NO_ROWS,
+      questions: [
+        // A reply's question at a message there, its answer at an index past the history.
+        // Its label's number is taken, not the one it carries.
+        questionRow("Q1", "reply", 1, {
+          state: "answered",
+          answerText: "yes",
+          answerMessage: 7,
+          labelNumber: 999_999,
+        }),
+        questionRow("Q2", "reply", 9),
+        // Another thread's message, and an agent's question naming a message.
+        questionRow("Q3", "reply", "message:elsewhere"),
+        questionRow("Q4", "tool", 0),
+        // An agent's question naming a message there by its id: no call has that shape.
+        questionRow("Q9", "tool", `${there}:000001`),
+        questionRow("Q5", "tool", call(5)),
+      ],
+      revisions: [
+        {
+          label: "Q5",
+          revision: 1,
+          askedIn: call(5),
+          askedAt: at,
+          text: "Q5",
+          optionsJson: null,
+          pick: "a",
+          reason: "b",
+          context: null,
+          blocks: null,
+          oneWay: 0,
+        },
+        {
+          label: "Q8",
+          revision: 1,
+          askedIn: call(8),
+          askedAt: at,
+          text: "Q8",
+          optionsJson: null,
+          pick: "a",
+          reason: "b",
+          context: null,
+          blocks: null,
+          oneWay: 0,
+        },
+      ],
+      decided: [
+        { message: 1, ordinal: 0, text: "Kept it.", createdAt: at, origin: "reply" },
+        { message: "message:elsewhere", ordinal: 0, text: "No.", createdAt: at, origin: "reply" },
+        { message: call(13), ordinal: 0, text: "Chose it.", createdAt: at, origin: "tool" },
+      ],
+      finderLines: [
+        {
+          message: 1,
+          lineNumber: 1,
+          label: "Q6",
+          line: "Q6",
+          state: "cleared",
+          clearedBy: call(99),
+        },
+        {
+          message: 1,
+          lineNumber: 2,
+          label: "Q7",
+          line: "Q7",
+          state: "cleared",
+          clearedBy: call(5),
+        },
+        { message: 5, lineNumber: 1, label: "Q8", line: "Q8", state: "unread", clearedBy: null },
+        // Its finder never answered there: unread, as nothing will.
+        { message: 0, lineNumber: 1, label: "Q10", line: "Q10", state: "pending", clearedBy: null },
+      ],
+      artifacts: [
+        artifact("https://claude.ai/artifact/goodOne", typeA),
+        artifact("https://claude.ai/artifact/second", typeB),
+        artifact("https://evil.example/artifact/x", null),
+        // The same link again (an older parser kept its query): the first stands, the rest still land.
+        artifact("https://claude.ai/artifact/goodOne?shared=1", null),
+      ],
+      artifactTypeNames: [
+        { typeUrl: typeA, title: "New", learnedAt: "2099-01-01T00:00:00.000Z" },
+        { typeUrl: typeB, title: "Carried", learnedAt: "2026-01-01T06:00:00.000Z" },
+        { typeUrl: "https://claude.ai/artifact/unrelated", title: "Other", learnedAt: at },
+      ],
+      pins: [
+        { message: 1, pinnedAt: at },
+        { message: 2, pinnedAt: at },
+      ],
+    });
+
+    const moved = yield* decisions.snapshot(there);
+    assert.deepEqual(
+      moved.questions
+        .map((q) => [q.label, q.sourceMessageId, q.answerMessageId])
+        .toSorted((a, b) => String(a[0]).localeCompare(String(b[0]))),
+      [
+        ["Q1", `${there}:000001`, null],
+        ["Q5", call(5), null],
+      ],
+    );
+    const revisions = yield* sql<{ readonly label: string }>`
+      SELECT label FROM fork_thread_decision_question_revisions WHERE thread_id = ${there}
+    `;
+    assert.deepEqual(
+      revisions.map((r) => r.label),
+      ["Q5"],
+    );
+    assert.deepEqual(moved.decidedWithoutAsking.map((d) => d.messageId).toSorted(), [
+      call(13),
+      `${there}:000001`,
+    ]);
+    const [labelNumber] = yield* sql<{ readonly n: number }>`
+      SELECT label_number AS n FROM fork_thread_decision_questions
+      WHERE thread_id = ${there} AND label = 'Q1'
+    `;
+    assert.equal(labelNumber?.n, 1);
+    const lines = yield* sql<{
+      readonly messageId: string;
+      readonly lineNumber: number;
+      readonly state: string;
+      readonly clearedBy: string | null;
+    }>`
+      SELECT message_id AS "messageId", line_number AS "lineNumber", state, cleared_by AS "clearedBy"
+      FROM fork_thread_decision_finder_lines WHERE thread_id = ${there}
+      ORDER BY message_id, line_number
+    `;
+    assert.deepEqual(
+      lines.map((l) => [l.messageId, l.lineNumber, l.state, l.clearedBy]),
+      [
+        [`${there}:000000`, 1, "unread", null],
+        [`${there}:000001`, 1, "cleared", null],
+        [`${there}:000001`, 2, "cleared", call(5)],
+      ],
+    );
+    // An Artifact is keyed by its own link's id; a link that is no Artifact's, or repeats one, is dropped.
+    assert.deepEqual(moved.artifacts.map((a) => [a.id, a.url]).toSorted(), [
+      ["goodOne", "https://claude.ai/artifact/goodOne"],
+      ["second", "https://claude.ai/artifact/second"],
+    ]);
+    // A name from the future is learned just before now; the newer name wins; a name nothing moved names is not learned.
+    const names = yield* sql<{
+      readonly typeUrl: string;
+      readonly title: string;
+      readonly learnedAt: string;
+    }>`
+      SELECT type_url AS "typeUrl", title, learned_at AS "learnedAt" FROM fork_artifact_type_names
+      ORDER BY type_url
+    `;
+    assert.deepEqual(
+      names.map((n) => [n.typeUrl, n.title, n.learnedAt]),
+      [
+        [typeA, "New", justBefore],
+        [typeB, "Local", "2026-01-01T12:00:00.000Z"],
+      ],
+    );
+    const pins = yield* sql<{ readonly messageId: string }>`
+      SELECT message_id AS "messageId" FROM fork_thread_pinned_messages WHERE thread_id = ${there}
+    `;
+    assert.deepEqual(
+      pins.map((p) => p.messageId),
+      [`${there}:000001`],
+    );
+    assert.equal(yield* handoffApplied(there), 1);
+
+    // A payload the contract refuses is dropped whole, and never fails the import.
+    const refused = ThreadId.make("thread:import:refused");
+    yield* seed(null, refused);
+    yield* importedHistory(refused, [importedMessage("user", "Park it.")]);
+    for (const payload of [
+      "not rows",
+      { ...NO_ROWS, parked: [parkedRow("x".repeat(20_001))] },
+      { ...NO_ROWS, parked: Array.from({ length: 2_001 }, () => parkedRow("Rerun it.")) },
+      { ...NO_ROWS, parked: [parkedRow("Rerun it.", "yesterday")] },
+      // Times as every server sorts them as text: milliseconds, exactly three digits.
+      { ...NO_ROWS, parked: [parkedRow("Rerun it.", "2026-01-01T00:00:00Z")] },
+      { ...NO_ROWS, parked: [parkedRow("Rerun it.", "2026-01-01T00:00:00.5Z")] },
+      // A label past six digits, on a question, a revision or a finder line, would set every later one.
+      { ...NO_ROWS, questions: [questionRow("Q1234567", "reply", 0)] },
+      {
+        ...NO_ROWS,
+        revisions: [
+          {
+            label: "Q1234567",
+            revision: 1,
+            askedIn: call(5),
+            askedAt: at,
+            text: "Q",
+            optionsJson: null,
+            pick: "a",
+            reason: "b",
+            context: null,
+            blocks: null,
+            oneWay: 0,
+          },
+        ],
+      },
+      ...["Q1234567", "Status"].map((label) => ({
+        ...NO_ROWS,
+        finderLines: [
+          { message: 0, lineNumber: 1, label, line: label, state: "unread", clearedBy: null },
+        ],
+      })),
+      // Past the 2 MiB of rows a move may carry, each row within its own caps.
+      { ...NO_ROWS, parked: Array.from({ length: 150 }, () => parkedRow("x".repeat(15_000))) },
+    ]) {
+      yield* receiveRows(refused, payload);
+      assert.isEmpty((yield* decisions.snapshot(refused)).parked);
+      assert.equal(yield* handoffApplied(refused), 0);
+    }
+    // Six digits are a label.
+    yield* receiveRows(refused, {
+      ...NO_ROWS,
+      questions: [questionRow("Q999999", "reply", 0)],
+      finderLines: [
+        {
+          message: 0,
+          lineNumber: 1,
+          label: "Q999998",
+          line: "Q999998",
+          state: "unread",
+          clearedBy: null,
+        },
+      ],
+    });
+    assert.deepEqual(
+      (yield* decisions.snapshot(refused)).questions.map((q) => q.label),
+      ["Q999999"],
+    );
+  }).pipe(Effect.provide(withDecisions)),
+);
+
+it.effect(
+  "(fork) a reply's questions move without their message when it did not travel; its pins stay",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const decisions = yield* ThreadDecisions.ThreadDecisions;
+      yield* seed();
+      yield* run("r1", 1, "completed");
+      yield* message("u1", "r1", "user", "Migrate it.");
+      yield* message("a1", "r1", "assistant", REPLY);
+      yield* run("r2", 2, "completed");
+      yield* message("u2", "r2", "user", "Q4: yes");
+      yield* message("a2", "r2", "assistant", "Done.");
+      yield* decisions.sync(threadId);
+      yield* pin("a1");
+      yield* sql`
+        INSERT INTO fork_thread_decision_finder_lines (
+          thread_id, message_id, line_number, label, line, state
+        ) VALUES (${threadId}, 'a1', 9, 'Q9', 'Q9 maybe', 'unread')
+      `;
+
+      // Past the move's caps: only u2 and a2 travel.
+      const rows = yield* decisions.handoffRows(
+        threadId,
+        ["u2", "a2"].map((id) => MessageId.make(id)),
+      );
+      assert.deepEqual(
+        rows?.questions.map((q) => [q.label, q.askedIn, q.state, q.answerMessage]),
+        [
+          ["Q4", { untravelled: 0 }, "answered", 0],
+          ["Q5", { untravelled: 0 }, "open", null],
+        ],
+      );
+      assert.deepEqual(rows?.pins, []);
+      assert.deepEqual(rows?.finderLines, []);
+
+      const there = ThreadId.make("thread:import:capped");
+      yield* seed(null, there);
+      yield* importedHistory(there, [
+        importedMessage("user", "Q4: yes"),
+        importedMessage("assistant", "Done."),
+      ]);
+      yield* receiveRows(there, rows);
+      yield* decisions.sync(there);
+      const moved = yield* decisions.snapshot(there);
+      assert.deepEqual(
+        moved.questions.map((q) => [q.label, q.state, q.sourceMessageId, q.answerMessageId]),
+        [
+          ["Q4", "answered", `${there}:untravelled:0`, `${there}:000000`],
+          ["Q5", "open", `${there}:untravelled:0`, null],
+        ],
+      );
+      assert.deepEqual(
+        moved.decidedWithoutAsking.map((d) => [d.messageId, d.text]),
+        [[`${there}:untravelled:0`, "Kept the old index."]],
+      );
+      assert.isEmpty(moved.pinned);
+    }).pipe(Effect.provide(withDecisions)),
+);
+
+it.effect("(fork) finder lines, type names and the read-back move with a thread", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const decisions = yield* ThreadDecisions.ThreadDecisions;
+    yield* seed();
+    yield* run("r1", 1, "completed");
+    yield* message("u1", "r1", "user", "Migrate it.");
+    yield* message("a1", "r1", "assistant", REPLY);
+    yield* run("r2", 2, "completed");
+    yield* message("a2", "r2", "assistant", "Done.");
+    yield* decisions.sync(threadId);
+    yield* askNow([ASKED]);
+    const askCall = (yield* question("Q6"))?.sourceMessageId ?? "";
+    // A line still unread, one a later reply cleared, one an agent's ask cleared.
+    yield* sql`
+      INSERT INTO fork_thread_decision_finder_lines (
+        thread_id, message_id, line_number, label, line, state, cleared_by
+      ) VALUES
+        (${threadId}, 'a1', 1, 'Q7', 'Q7 maybe', 'unread', NULL),
+        (${threadId}, 'a1', 2, 'Q8', 'Q8 maybe', 'cleared', 'a2'),
+        (${threadId}, 'a2', 1, 'Q6', 'Q6 maybe', 'cleared', ${askCall})
+    `;
+    yield* sql`
+      UPDATE fork_thread_decision_sync SET read_back_at = '2026-01-01T12:00:00.000Z'
+      WHERE thread_id = ${threadId}
+    `;
+    yield* decisions.linkArtifact({ threadId, url: "https://claude.ai/artifact/boardOne" });
+    const typeUrl = "https://claude.ai/artifact/boardType";
+    yield* sql`UPDATE fork_thread_artifacts SET type_url = ${typeUrl} WHERE thread_id = ${threadId}`;
+    yield* sql`
+      INSERT INTO fork_artifact_type_names (type_url, title, learned_at)
+      VALUES (${typeUrl}, 'Board', '2026-01-01T00:00:00.000Z')
+    `;
+
+    const rows = yield* decisions.handoffRows(
+      threadId,
+      ["u1", "a1", "a2"].map((id) => MessageId.make(id)),
+    );
+    assert.deepEqual(
+      rows?.finderLines
+        .map((f) => [f.message, f.lineNumber, f.state, f.clearedBy])
+        .toSorted((a, b) => Number(a[0]) - Number(b[0]) || Number(a[1]) - Number(b[1])),
+      [
+        [1, 1, "unread", null],
+        [1, 2, "cleared", 2],
+        [2, 1, "cleared", askCall],
+      ],
+    );
+    assert.deepEqual(rows?.artifactTypeNames, [
+      { typeUrl, title: "Board", learnedAt: "2026-01-01T00:00:00.000Z" },
+    ]);
+    assert.equal(rows?.readBackAt, "2026-01-01T12:00:00.000Z");
+
+    const there = ThreadId.make("thread:import:lines");
+    yield* seed(null, there);
+    yield* importedHistory(there, [
+      importedMessage("user", "Migrate it."),
+      importedMessage("assistant", REPLY),
+      importedMessage("assistant", "Done."),
+    ]);
+    yield* sql`DELETE FROM fork_artifact_type_names`;
+    yield* receiveRows(there, rows);
+    const lines = yield* sql<{
+      readonly messageId: string;
+      readonly lineNumber: number;
+      readonly clearedBy: string | null;
+    }>`
+      SELECT message_id AS "messageId", line_number AS "lineNumber", cleared_by AS "clearedBy"
+      FROM fork_thread_decision_finder_lines WHERE thread_id = ${there}
+      ORDER BY message_id, line_number
+    `;
+    assert.deepEqual(
+      lines.map((l) => [l.messageId, l.lineNumber, l.clearedBy]),
+      [
+        [`${there}:000001`, 1, null],
+        [`${there}:000001`, 2, `${there}:000002`],
+        [`${there}:000002`, 1, askCall],
+      ],
+    );
+    const [readBack] = yield* sql<{ readonly readBackAt: string | null }>`
+      SELECT read_back_at AS "readBackAt" FROM fork_thread_decision_sync WHERE thread_id = ${there}
+    `;
+    assert.equal(readBack?.readBackAt, "2026-01-01T12:00:00.000Z");
+    assert.deepEqual(
+      (yield* decisions.snapshot(there)).artifacts.map((a) => a.type),
+      (yield* decisions.snapshot(threadId)).artifacts.map((a) => a.type),
+    );
+  }).pipe(Effect.provide(withDecisions)),
+);
+
+it.effect(
+  "(fork) rows that cannot be read move without; rows that cannot be written leave a sync's, and a retry writes them",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const decisions = yield* ThreadDecisions.ThreadDecisions;
+      yield* seed();
+      yield* decisions.park({
+        threadId,
+        items: [{ kind: "agent", text: "Rerun the backfill." }],
+        parkedBy: "user",
+      });
+      yield* sql`UPDATE fork_thread_parked_items SET kind = 'someday' WHERE thread_id = ${threadId}`;
+      assert.isUndefined(yield* decisions.handoffRows(threadId, []));
+
+      const there = ThreadId.make("thread:import:failed");
+      yield* seed(null, there);
+      yield* importedHistory(there, [
+        importedMessage("user", "Migrate it."),
+        importedMessage("assistant", REPLY),
+      ]);
+      yield* decisions.sync(there);
+      const firstSync = yield* decisions.snapshot(there);
+      // Two rows of one label: the write fails in its transaction, and the import goes on.
+      yield* receiveRows(there, {
+        ...NO_ROWS,
+        questions: [questionRow("Q4", "reply", 1), questionRow("Q4", "reply", 1)],
+      });
+      assert.deepEqual(yield* decisions.snapshot(there), firstSync);
+      assert.equal(yield* handoffApplied(there), 0);
+      // Nothing marked it written, so the import's retry writes the rows.
+      yield* receiveRows(there, {
+        ...NO_ROWS,
+        questions: [questionRow("Q4", "reply", 1, { state: "dismissed" })],
+      });
+      assert.deepEqual(
+        (yield* decisions.snapshot(there)).questions.map((q) => [q.label, q.state]),
+        [["Q4", "dismissed"]],
+      );
+    }).pipe(Effect.provide(withDecisions)),
+);
+
+it.effect(
+  "(fork) a moved thread's rows from a clock ahead are timed before now there, in their order",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const decisions = yield* ThreadDecisions.ThreadDecisions;
+      yield* seed();
+      // The import runs now; the source stamped its history and rows a day ahead of this server.
+      const now = Date.parse(nextAt());
+      yield* TestClock.setTime(now);
+      const ahead = (ms: number) =>
+        DateTime.formatIso(DateTime.makeUnsafe(now + 24 * 60 * 60 * 1000 + ms));
+      const before = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(now - ms));
+      const rows = {
+        ...NO_ROWS,
+        questions: [
+          questionRow("Q4", "reply", 1, { askedAt: ahead(1) }),
+          questionRow("Q5", "reply", 1, { askedAt: ahead(1) }),
+        ],
+        decided: [
+          {
+            message: 1,
+            ordinal: 0,
+            text: "Kept the old index.",
+            createdAt: ahead(1),
+            origin: "reply",
+          },
+        ],
+        parked: [parkedRow("Rerun the backfill.", ahead(2))],
+      };
+      const { messages, clock } = handoffClock(
+        [
+          { role: "user" as const, text: "Migrate it.", createdAt: ahead(0) },
+          { role: "assistant" as const, text: REPLY, createdAt: ahead(1) },
+        ],
+        rows,
+        now,
+      );
+      yield* importedHistory(threadId, messages);
+      yield* decisions.receiveHandoffRows(threadId, rows, clock);
+      // The latest, the park, just before now; the askings 1 ms before it, as they were before it.
+      const [asked] = yield* sql<{ readonly askedAt: string }>`
+        SELECT asked_at AS "askedAt" FROM fork_thread_decision_questions
+        WHERE thread_id = ${threadId} AND label = 'Q4'
+      `;
+      assert.equal(asked?.askedAt, before(2));
+      assert.deepEqual(
+        (yield* decisions.snapshot(threadId)).parked.map((item) => item.createdAt),
+        [before(1)],
+      );
+
+      // There, a minute on: the user answers Q4 and vetoes the carried choice, and an agent asks Q6,
+      // the newest asking.
+      yield* run("r1", 1, "completed");
+      yield* message("u1", "r1", "user", "Q4: yes\n\nVeto: Kept the old index.");
+      yield* decisions.sync(threadId);
+      yield* askNow([ASKED]);
+      const snapshot = yield* decisions.snapshot(threadId);
+      assert.deepEqual(
+        snapshot.questions.map((q) => [q.label, q.state]),
+        [
+          ["Q6", "open"],
+          ["Q4", "answered"],
+          ["Q5", "open"],
+        ],
+      );
+      assert.deepEqual(
+        snapshot.decidedWithoutAsking.map((d) => [d.text, d.vetoed]),
+        [["Kept the old index.", true]],
+      );
+    }).pipe(Effect.provide(withDecisions)),
+);
+
+it.effect(
+  "(fork) a Veto that moved in the history still vetoes its moved choice under a clock ahead; a past time keeps its text",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const decisions = yield* ThreadDecisions.ThreadDecisions;
+      yield* seed();
+      // The source stamped everything a day ahead; the user vetoed the choice there, before the move.
+      const now = Date.parse(nextAt());
+      const ahead = (ms: number) =>
+        DateTime.formatIso(DateTime.makeUnsafe(now + 24 * 60 * 60 * 1000 + ms));
+      const past = "2026-01-01T00:00:00.000Z";
+      const rows = {
+        ...NO_ROWS,
+        decided: [
+          {
+            message: 1,
+            ordinal: 0,
+            text: "Kept the old index.",
+            createdAt: ahead(1),
+            origin: "reply",
+          },
+        ],
+        parked: [parkedRow("Rerun the backfill.", past)],
+      };
+      const { messages, clock } = handoffClock(
+        [
+          { role: "user" as const, text: "Migrate it.", createdAt: past },
+          { role: "assistant" as const, text: REPLY, createdAt: ahead(1) },
+          { role: "user" as const, text: "Veto: Kept the old index.", createdAt: ahead(5) },
+        ],
+        rows,
+        now,
+      );
+      yield* importedHistory(threadId, messages);
+      yield* decisions.receiveHandoffRows(threadId, rows, clock);
+
+      const snapshot = yield* decisions.snapshot(threadId);
+      assert.deepEqual(
+        snapshot.decidedWithoutAsking.map((d) => [d.text, d.vetoed]),
+        [["Kept the old index.", true]],
+      );
+      // Exactly as sent, message and row alike.
+      assert.equal(messages[0]?.createdAt, past);
+      const [parked] = yield* sql<{ readonly createdAt: string }>`
+        SELECT created_at AS "createdAt" FROM fork_thread_parked_items WHERE thread_id = ${threadId}
+      `;
+      assert.equal(parked?.createdAt, past);
+    }).pipe(Effect.provide(withDecisions)),
+);
+
+it.effect(
+  "(fork) a thread whose sync did not finish moves without its rows, for the thread there to read",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const decisions = yield* ThreadDecisions.ThreadDecisions;
+      yield* seed();
+      yield* run("r1", 1, "completed");
+      yield* message("u1", "r1", "user", "Migrate it.");
+      yield* message(
+        "a1",
+        "r1",
+        "assistant",
+        `${REPLY}\n\nNotes: https://claude.ai/artifact/unreadNotes`,
+      );
+      // The Artifacts' part fails, and catches its own failure; the questions' part reads the reply.
+      yield* sql`DROP TABLE fork_thread_artifact_sync`;
+      const [rows, logs] = yield* warnings(
+        decisions.handoffRows(
+          threadId,
+          ["u1", "a1"].map((id) => MessageId.make(id)),
+        ),
+      );
+      assert.isUndefined(rows);
+      assert.include(
+        logs,
+        "A moving thread's sync did not finish; it moves without its Tracker rows, and the thread there reads its history",
+      );
+      // The sync's own callers see what they did: it succeeds, with what its other parts read.
+      assert.isFalse(yield* decisions.sync(threadId));
+      assert.deepEqual(
+        (yield* decisions.snapshot(threadId)).questions.map((q) => q.label).toSorted(),
+        ["Q4", "Q5"],
+      );
+    }).pipe(Effect.provide(withDecisions)),
+);
+
+it.effect(
+  "(fork) a thread whose sync stopped before a message that may still grow moves without its rows",
+  () =>
+    Effect.gen(function* () {
+      const decisions = yield* ThreadDecisions.ThreadDecisions;
+      const notFinished =
+        "A moving thread's sync did not finish; it moves without its Tracker rows, and the thread there reads its history";
+      const move = warnings(
+        decisions.handoffRows(
+          threadId,
+          ["u1", "a1"].map((id) => MessageId.make(id)),
+        ),
+      );
+      yield* seed();
+      // The questions' part stops at a reply its run has not ended (a status the move counts as ended
+      // and the Tracker does not, or one a crash left).
+      yield* run("r1", 1, "running");
+      yield* message("u1", "r1", "user", "Migrate it.");
+      yield* message("a1", "r1", "assistant", REPLY);
+      const [held, heldLogs] = yield* move;
+      assert.isUndefined(held);
+      assert.include(heldLogs, notFinished);
+      yield* run("r1", 1, "completed");
+      assert.isDefined((yield* move)[0]);
+
+      // The Artifacts' part stops at any message still streaming; the questions' part skips one in a
+      // rewound run.
+      yield* run("r2", 2, "rolled_back");
+      yield* message("a2", "r2", "assistant", "Partial", {}, true);
+      const [streaming, streamingLogs] = yield* move;
+      assert.isUndefined(streaming);
+      assert.include(streamingLogs, notFinished);
+    }).pipe(Effect.provide(withDecisions)),
+);
+
+it.effect(
+  "(fork) a retry leaves a moved thread the pin, park or Artifact its user added since the failed write",
+  () =>
+    Effect.gen(function* () {
+      const decisions = yield* ThreadDecisions.ThreadDecisions;
+      const uses = {
+        pinned: (there: ThreadId) =>
+          decisions.setPinned({
+            threadId: there,
+            messageId: MessageId.make(`${there}:000001`),
+            pinned: true,
+          }),
+        parked: (there: ThreadId) =>
+          decisions.park({
+            threadId: there,
+            items: [{ kind: "me", text: "Check the logs." }],
+            parkedBy: "user",
+          }),
+        linked: (there: ThreadId) =>
+          decisions.linkArtifact({
+            threadId: there,
+            url: "https://claude.ai/artifact/userLinked",
+          }),
+      };
+      for (const [name, use] of Object.entries(uses)) {
+        // The import wrote the history, its rows' write failed, and the user used the thread there.
+        const there = ThreadId.make(`thread:import:used-${name}`);
+        yield* seed(null, there);
+        yield* importedHistory(there, [
+          importedMessage("user", "Migrate it."),
+          importedMessage("assistant", "Done."),
+        ]);
+        yield* use(there);
+        const used = yield* decisions.snapshot(there);
+        const [, logs] = yield* warnings(
+          receiveRows(there, {
+            ...NO_ROWS,
+            parked: [parkedRow("Rerun the backfill.")],
+            pins: [{ message: 0, pinnedAt: "2026-01-01T00:00:00.000Z" }],
+          }),
+        );
+        assert.deepEqual(yield* decisions.snapshot(there), used, name);
+        assert.equal(yield* handoffApplied(there), 0, name);
+        assert.deepEqual(
+          logs,
+          ["A moved thread was used before its Tracker rows were written; it keeps its own"],
+          name,
+        );
+      }
+    }).pipe(Effect.provide(withDecisions)),
+);
+
+it.effect("(fork) two retries of a move at once write its rows once", () =>
+  Effect.gen(function* () {
+    const decisions = yield* ThreadDecisions.ThreadDecisions;
+    const there = ThreadId.make("thread:import:twice");
+    yield* seed(null, there);
+    yield* importedHistory(there, [importedMessage("user", "Park it.")]);
+    const [, logs] = yield* warnings(
+      Effect.forEach(
+        ["First.", "Second."],
+        (text) => receiveRows(there, { ...NO_ROWS, parked: [parkedRow(text)] }),
+        { concurrency: "unbounded" },
+      ),
+    );
+    assert.deepEqual(logs, []);
+    assert.lengthOf((yield* decisions.snapshot(there)).parked, 1);
+    assert.equal(yield* handoffApplied(there), 1);
+  }).pipe(Effect.provide(withDecisions)),
+);
+
+it.effect("(fork) a move's rows are checked against the history the import wrote", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const there = ThreadId.make("thread:import:counted");
+    yield* seed(null, there);
+    // One message written; a retry's call may name a longer history, and rows at its places.
+    yield* importedHistory(there, [importedMessage("user", "Pin it.")]);
+    const at = "2026-01-01T00:00:00.000Z";
+    yield* receiveRows(there, {
+      ...NO_ROWS,
+      pins: [
+        { message: 0, pinnedAt: at },
+        { message: 1, pinnedAt: at },
+      ],
+    });
+    // The table, not the snapshot: the snapshot's join hides a pin on a message the thread lacks.
+    const pins = yield* sql<{ readonly messageId: string }>`
+      SELECT message_id AS "messageId" FROM fork_thread_pinned_messages WHERE thread_id = ${there}
+    `;
+    assert.deepEqual(
+      pins.map((pin) => pin.messageId),
+      [`${there}:000000`],
+    );
   }).pipe(Effect.provide(withDecisions)),
 );

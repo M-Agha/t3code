@@ -1,5 +1,6 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Fork-only English copy: upstream's translation catalogs have no entries for it, so wrapping it would change nothing on screen. Copy they do hold goes through gt`…` or <T>. FORK.md, "Translation". */
 import {
+  isUntravelledMessageId,
   MessageId,
   type ParkedContextRecord,
   type ScopedThreadRef,
@@ -978,7 +979,8 @@ function useShowReply(threadRef: ScopedThreadRef) {
 
 /**
  * A reply group's heading: which reply, its age, and a button that shows it in the chat. A group asked
- * or recorded through t3_question has no message to show (`onShow` undefined).
+ * or recorded through t3_question, or one whose reply did not travel with a move (FORK.md, "Tracker
+ * rows on a handoff"), has no message to show (`onShow` undefined).
  */
 function ReplyHeading(props: {
   readonly title: string;
@@ -1358,6 +1360,9 @@ function SelectDock(props: {
 }
 
 const replyTitle = (index: number) => (index === 0 ? "Latest reply" : "Earlier reply");
+// A group whose reply did not travel with a move: the chat here does not hold it, and it is older than
+// every reply that did (FORK.md, "Tracker rows on a handoff").
+const UNTRAVELLED_TITLE = "Reply from before the move";
 // A group the agent asked or recorded through t3_question: no reply holds it.
 const askedTitle = (index: number) => (index === 0 ? "Latest asking" : "Earlier asking");
 
@@ -1727,16 +1732,22 @@ function QuestionsTab(props: {
         {groups.map((group, index) => {
           const [first] = group.items;
           const asked = first?.origin === "tool";
-          const title = asked ? askedTitle(index) : replyTitle(index);
-          const show = asked
-            ? undefined
-            : () =>
-                showReply(
-                  MessageId.make(group.messageId),
-                  first === undefined || first.keyWords === ""
-                    ? (first?.label ?? "")
-                    : `${first.label}, ${first.keyWords}`,
-                );
+          const untravelled = isUntravelledMessageId(group.messageId);
+          const title = asked
+            ? askedTitle(index)
+            : untravelled
+              ? UNTRAVELLED_TITLE
+              : replyTitle(index);
+          const show =
+            asked || untravelled
+              ? undefined
+              : () =>
+                  showReply(
+                    MessageId.make(group.messageId),
+                    first === undefined || first.keyWords === ""
+                      ? (first?.label ?? "")
+                      : `${first.label}, ${first.keyWords}`,
+                  );
           const selectable = group.items.filter((question) => !drafted(question));
           const picks = answerLines(group.items, "accept", actions.inDraft);
           return (
@@ -2190,13 +2201,20 @@ function DecisionsTab(props: {
       <ScrollArea className="min-h-0 flex-1">
         {unasked.map((group, index) => {
           const [first] = group.items;
+          const untravelled = isUntravelledMessageId(group.messageId);
+          const which =
+            first?.origin === "tool"
+              ? askedTitle(index)
+              : untravelled
+                ? UNTRAVELLED_TITLE
+                : replyTitle(index);
           return (
             <section key={group.messageId} aria-label="Decided without asking">
               <ReplyHeading
-                title={`Decided without asking · ${(first?.origin === "tool" ? askedTitle(index) : replyTitle(index)).toLowerCase()}`}
+                title={`Decided without asking · ${which.toLowerCase()}`}
                 at={group.at}
                 onShow={
-                  first?.origin === "tool"
+                  first?.origin === "tool" || untravelled
                     ? undefined
                     : () => showReply(MessageId.make(group.messageId), first?.text ?? "")
                 }
