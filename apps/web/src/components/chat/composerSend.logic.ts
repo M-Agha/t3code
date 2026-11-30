@@ -1,6 +1,6 @@
 import {
   type EnvironmentId,
-  type parkRefusal,
+  parkRefusal,
   THREAD_PARKED_TEXT_MAX_LENGTH,
   type ThreadContextRecord,
 } from "@t3tools/contracts";
@@ -129,6 +129,57 @@ export function approvalRedirectNotice(
   return null;
 }
 
+/**
+ * Why `thread` takes no park, in the words `/park` and the Parked tab show; null when it takes one.
+ * ThreadDecisions.park refuses the same threads, in words for t3_park's agent.
+ */
+export function parkRefusalWords(
+  thread: Parameters<typeof parkRefusal>[0] & { readonly title: string },
+  resolve: MessageResolver = m,
+): { readonly title: string; readonly description: string } | null {
+  const refusal = parkRefusal(thread);
+  if (refusal === null) return null;
+  if (refusal === "sideChat") {
+    return {
+      title: resolve(msg("A side chat can't park")),
+      description: resolve(msg("Park in the main thread, whose Parked tab lists it.")),
+    };
+  }
+  if (refusal === "subagent") {
+    return {
+      title: resolve(msg("A subagent can't park")),
+      description: resolve(msg("Park in the main thread, whose Parked tab lists it.")),
+    };
+  }
+  if (refusal === "workflowStep") {
+    // For the owner typing in the step's thread; ThreadDecisions' WORKFLOW_STEP_PARK_MESSAGE is
+    // for the step's agent calling t3_park.
+    return {
+      title: resolve(msg("A workflow step can't park")),
+      description: resolve(
+        msg("Its thread belongs to the workflow run; park in a thread of your own."),
+      ),
+    };
+  }
+  // Moving or moved to a linked environment (the owner's Q101): where it went, from the move
+  // upstream stores on the thread (the link's label), and this copy's title, which the continuation
+  // was imported with (a rename on either side since is not seen here).
+  const move = refusal.moved;
+  // The link's label is a free string; an empty one would read "moving to".
+  const machine = move.label.trim() === "" ? resolve(msg("another machine")) : move.label;
+  return move.state === "departing"
+    ? {
+        title: resolve(msg`This thread is moving to ${{ machine }}`),
+        description: resolve(msg("Once the move is done, park it in the thread there.")),
+      }
+    : {
+        title: resolve(msg`This thread moved to ${{ machine }}`),
+        description: resolve(
+          msg`It continues there as “${{ title: thread.title }}”; park it there.`,
+        ),
+      };
+}
+
 export type ComposerParkDecision =
   | { readonly kind: "pass" }
   | { readonly kind: "refuse"; readonly title: string; readonly description: string }
@@ -143,39 +194,19 @@ export function composerParkDecision(
     readonly parkInFlight: boolean;
     readonly hasNonPromptContent: boolean;
     readonly threadStarted: boolean;
-    /** Why the thread holds no parks (parkRefusal), as t3_park and the server refuse it too. */
-    readonly parkRefusal: ReturnType<typeof parkRefusal>;
+    /**
+     * The thread, for why it takes no park (parkRefusal), as t3_park and the server refuse it too;
+     * its title is what a moved thread's refusal names it by there.
+     */
+    readonly thread: (Parameters<typeof parkRefusal>[0] & { readonly title: string }) | undefined;
   },
   resolve: MessageResolver = m,
 ): ComposerParkDecision {
   if (input.directAnnotation) return { kind: "pass" };
   const command = readParkCommand(input.prompt);
   if (command === null) return { kind: "pass" };
-  if (input.parkRefusal === "sideChat") {
-    return {
-      kind: "refuse",
-      title: resolve(msg("A side chat can't park")),
-      description: resolve(msg("Park in the main thread, whose Parked tab lists it.")),
-    };
-  }
-  if (input.parkRefusal === "subagent") {
-    return {
-      kind: "refuse",
-      title: resolve(msg("A subagent can't park")),
-      description: resolve(msg("Park in the main thread, whose Parked tab lists it.")),
-    };
-  }
-  if (input.parkRefusal === "workflowStep") {
-    // For the owner typing in the step's thread; ThreadDecisions' WORKFLOW_STEP_PARK_MESSAGE is
-    // for the step's agent calling t3_park.
-    return {
-      kind: "refuse",
-      title: resolve(msg("A workflow step can't park")),
-      description: resolve(
-        msg("Its thread belongs to the workflow run; park in a thread of your own."),
-      ),
-    };
-  }
+  const refused = input.thread === undefined ? null : parkRefusalWords(input.thread, resolve);
+  if (refused !== null) return { kind: "refuse", ...refused };
   if (input.editingQueuedRun) {
     return {
       kind: "refuse",

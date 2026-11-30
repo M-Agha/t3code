@@ -107,6 +107,12 @@ describe("multipleModelSendBlock", () => {
 });
 
 describe("composerParkDecision", () => {
+  const lineage = {
+    parentThreadId: null,
+    relationshipToParent: null,
+    rootThreadId: ThreadId.make("thread"),
+  };
+  const thread = { lineage, title: "Fix CI" };
   const send = {
     prompt: "/park fix the flaky test",
     directAnnotation: false,
@@ -114,8 +120,19 @@ describe("composerParkDecision", () => {
     parkInFlight: false,
     hasNonPromptContent: false,
     threadStarted: true,
-    parkRefusal: null,
+    thread,
   };
+  const move = {
+    handoffId: "handoff-1",
+    environmentId: EnvironmentId.make("laptop"),
+    label: "Laptop",
+  };
+  const sideChat = { ...thread, lineage: { ...lineage, sideChat: true } };
+  const subagent = {
+    ...thread,
+    lineage: { ...lineage, relationshipToParent: "subagent" as const },
+  };
+  const workflowStep = { ...thread, lineage: { ...lineage, workflowStep: true } };
 
   it("parks the command's items", () => {
     expect(composerParkDecision(send)).toEqual({
@@ -136,12 +153,54 @@ describe("composerParkDecision", () => {
     ["while a park is in flight", { parkInFlight: true }],
     ["with attachments or context", { hasNonPromptContent: true }],
     ["before the thread started", { threadStarted: false }],
-    ["in a side chat, even a bare /park", { parkRefusal: "sideChat", prompt: "/park" }],
-    ["in a subagent, even a bare /park", { parkRefusal: "subagent", prompt: "/park" }],
-    ["in a workflow step, even a bare /park", { parkRefusal: "workflowStep", prompt: "/park" }],
+    ["in a side chat, even a bare /park", { thread: sideChat, prompt: "/park" }],
+    ["in a subagent, even a bare /park", { thread: subagent, prompt: "/park" }],
+    ["in a workflow step, even a bare /park", { thread: workflowStep, prompt: "/park" }],
     ["when every item is a placeholder", { prompt: "/park tbd" }],
     ["when an item is too long", { prompt: `/park ${"x".repeat(4_001)}` }],
   ])("refuses %s", (_name, change) => {
     expect(composerParkDecision({ ...send, ...change }).kind).toBe("refuse");
+  });
+
+  it("parks while a move waits for the turn to end, or after one failed", () => {
+    for (const handoff of [
+      { ...move, state: "pending" as const },
+      { ...move, state: "failed" as const, lastError: "refused" },
+    ]) {
+      expect(composerParkDecision({ ...send, thread: { ...thread, handoff } }).kind).toBe("park");
+    }
+  });
+
+  it("refuses a park on a thread moving or moved away, naming where it went", () => {
+    const moving = { ...thread, handoff: { ...move, state: "departing" as const } };
+    expect(composerParkDecision({ ...send, thread: moving })).toEqual({
+      kind: "refuse",
+      title: "This thread is moving to Laptop",
+      description: "Once the move is done, park it in the thread there.",
+    });
+    const moved = {
+      ...thread,
+      handoff: {
+        ...move,
+        state: "departed" as const,
+        threadId: ThreadId.make("thread:import:abc"),
+      },
+    };
+    expect(composerParkDecision({ ...send, prompt: "/park", thread: moved })).toEqual({
+      kind: "refuse",
+      title: "This thread moved to Laptop",
+      description: "It continues there as “Fix CI”; park it there.",
+    });
+    // A link stored with no label still names a place.
+    expect(
+      composerParkDecision({
+        ...send,
+        thread: { ...thread, handoff: { ...move, label: " ", state: "departing" as const } },
+      }),
+    ).toEqual(expect.objectContaining({ title: "This thread is moving to another machine" }));
+    // A side chat's own words first, as the server's.
+    expect(
+      composerParkDecision({ ...send, thread: { ...sideChat, handoff: moved.handoff } }),
+    ).toEqual(expect.objectContaining({ title: "A side chat can't park" }));
   });
 });
