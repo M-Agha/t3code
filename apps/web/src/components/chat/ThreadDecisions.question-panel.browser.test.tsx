@@ -148,10 +148,16 @@ async function openThread(
 }
 
 const option = (name: string) => page.getByRole("button", { name, exact: true });
+// An answer's name says it adds a line, or, once the question's own line is drafted, replaces it.
+const answerName = (name: string, place: "message" | "draft") =>
+  new RegExp(
+    `^${name.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\((?:adds to your ${place}|replaces your answer)\\)$`,
+  );
 const accept = (label: string, pick: string) =>
-  option(`Accept ${label}: ${pick} (adds to your message)`);
+  page.getByRole("button", { name: answerName(`Accept ${label}: ${pick}`, "message") });
 const answer = (label: string) => option(`Answer ${label} in the composer`);
-const drop = (label: string) => option(`Drop ${label} as not a decision (adds to your message)`);
+const drop = (label: string) =>
+  page.getByRole("button", { name: answerName(`Drop ${label} as not a decision`, "message") });
 const yesToAll = () => option("Yes to all (adds to your message)");
 const sendDraft = () => option("Send draft");
 // At the default (phone) width the right panel is a modal sheet over the composer; the Tracker sits
@@ -208,7 +214,9 @@ const asked = (label: string): ThreadDecisionQuestion => ({
   oneWay: true,
 });
 const askedOption = (label: string, choice: string, recommended = false) =>
-  option(`${label}: ${choice}${recommended ? ", recommended" : ""} (adds to your message)`);
+  page.getByRole("button", {
+    name: answerName(`${label}: ${choice}${recommended ? ", recommended" : ""}`, "message"),
+  });
 
 it("shows an asked question's options, the pick first as Recommended, and an option drafts its line", async () => {
   await using app = await openThread(threadWithHistory("thread-decision-asked", 1), undefined, {
@@ -275,6 +283,218 @@ it("keys 1-5 in the card move to an asked question's option, and Enter drafts it
   expect(app.draft()).toBe("");
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() => expect(app.draft()).toBe("Q7: Postgres"));
+});
+
+it("another answer on the card rewrites its question's line in place, by click or key", async () => {
+  await using app = await openThread(
+    threadWithHistory("thread-decision-asked-switch", 1),
+    undefined,
+    { questions: [asked("Q7")] },
+  );
+  const pick = askedOption("Q7", "SQLite", true);
+  const other = askedOption("Q7", "Postgres");
+  app.setDraft("Keep this\nQ7: SQLite");
+  await expect.element(pick).toHaveAttribute("aria-pressed", "true");
+  await other.click();
+  await vi.waitFor(() => expect(app.draft()).toBe("Keep this\nQ7: Postgres"));
+  await expect.element(other).toHaveAttribute("aria-pressed", "true");
+
+  (page.getByRole("button", { name: "Hide Q7" }).element() as HTMLElement).focus();
+  await userEvent.keyboard("1");
+  await vi.waitFor(() => expect(document.activeElement).toBe(pick.element()));
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(app.draft()).toBe("Keep this\nQ7: SQLite"));
+  // The drafted answer again leaves the line as it is.
+  await pick.click();
+  expect(app.draft()).toBe("Keep this\nQ7: SQLite");
+  await drop("Q7").click();
+  await vi.waitFor(() => expect(app.draft()).toBe("Keep this\nQ7: not a decision"));
+
+  // A line that answers it with others has no line of its own to rewrite, so the answers wait.
+  app.setDraft("Go with your picks");
+  await expect.element(pick).toHaveAttribute("aria-pressed", "true");
+  await expect.element(other).toBeDisabled();
+});
+
+it("a first answer on the card moves it on; changing a drafted one keeps it on that question", async () => {
+  await using app = await openThread(
+    threadWithHistory("thread-decision-asked-change-stays", 1),
+    undefined,
+    { questions: [asked("Q7"), { ...asked("Q8"), question: "Which queue should the jobs use?" }] },
+  );
+  const card = (label: string) => page.getByRole("group", { name: `Question ${label}` });
+  await askedOption("Q7", "Postgres").click();
+  await vi.waitFor(() => expect(app.draft()).toBe("Q7: Postgres"));
+  await expect.element(card("Q8")).toBeVisible();
+  await page.getByRole("button", { name: "Previous question" }).click();
+  await askedOption("Q7", "SQLite", true).click();
+  await vi.waitFor(() => expect(app.draft()).toBe("Q7: SQLite"));
+  await expect.element(card("Q7")).toBeVisible();
+  await expect.element(page.getByText("1/2")).toBeVisible();
+});
+
+it("an asked question's Tracker row offers its options as the card does, and another one rewrites its line", async () => {
+  await using app = await openThread(threadWithHistory("thread-decision-asked-row", 1), undefined, {
+    questions: [asked("Q7")],
+  });
+  await openTracker();
+  const row = page
+    .getByRole("listitem")
+    .filter({ hasText: "Which database should the cache use?" });
+  const trackerOption = (name: string) =>
+    row.getByRole("button", { name: answerName(`Q7: ${name}`, "draft") });
+  const pick = trackerOption("SQLite, recommended");
+  const other = trackerOption("Postgres");
+  await expect.element(pick).toBeVisible();
+  // The pick first and Recommended, its reason and each option's detail under it; the keys are the card's.
+  expect(
+    row
+      .getByRole("button", { name: /^Q7: .*\(adds to your draft\)$/ })
+      .elements()
+      .map((element) => element.getAttribute("aria-label")),
+  ).toEqual(["Q7: SQLite, recommended (adds to your draft)", "Q7: Postgres (adds to your draft)"]);
+  await expect.element(row.getByText("Recommended", { exact: true })).toBeVisible();
+  await expect.element(row.getByText("nothing else needs a server")).toBeVisible();
+  await expect.element(row.getByText("one file, no server")).toBeVisible();
+  expect(pick.element().hasAttribute("aria-keyshortcuts")).toBe(false);
+  expect(row.getByText(/^Pick:/).elements()).toHaveLength(0);
+  await expect.element(row.getByText("One-way", { exact: true })).toBeVisible();
+  await expect.element(row.getByText("Blocks: the deploy step")).toBeVisible();
+  await expect.element(row.getByText("sessions")).not.toBeInTheDocument();
+  await row.getByRole("button", { name: "Context" }).click();
+  await expect.element(row.getByText("sessions")).toBeVisible();
+
+  await pick.click();
+  await vi.waitFor(() => expect(app.draft()).toBe("Q7: SQLite"));
+  await expect.element(pick).toHaveAttribute("aria-pressed", "true");
+  await other.click();
+  await vi.waitFor(() => expect(app.draft()).toBe("Q7: Postgres"));
+  await expect.element(other).toHaveAttribute("aria-pressed", "true");
+  await expect.element(pick).toHaveAttribute("aria-pressed", "false");
+  // Focus stays on the row, so the next answer is a keypress away.
+  expect(document.activeElement).toBe(other.element());
+  await other.click();
+  expect(app.draft()).toBe("Q7: Postgres");
+  // Once its line is drafted, an answer says it replaces it.
+  expect(
+    row
+      .getByRole("button", { name: /^Q7: .*\(replaces your answer\)$/ })
+      .elements()
+      .map((element) => element.getAttribute("aria-label")),
+  ).toEqual([
+    "Q7: SQLite, recommended (replaces your answer)",
+    "Q7: Postgres (replaces your answer)",
+  ]);
+
+  // In place among other lines, for Not a decision and Answer… too; Answer… goes to the composer.
+  // A blank line ends its answer, so the text after it stays.
+  app.setDraft("Keep this\nQ7: Postgres\n\nAnd this");
+  await row.getByRole("button", { name: "Q7 is not a decision (replaces your answer)" }).click();
+  await vi.waitFor(() => expect(app.draft()).toBe("Keep this\nQ7: not a decision\n\nAnd this"));
+  await row.getByRole("button", { name: "Answer Q7 in your draft" }).click();
+  await vi.waitFor(() => expect(app.draft()).toBe("Keep this\nQ7: \n\nAnd this"));
+  await expect.element(editor()).toHaveFocus();
+  // Answer… again over words already typed goes to them and leaves them.
+  app.setDraft("Q7: whichever is cheaper");
+  await row.getByRole("button", { name: "Answer Q7 in your draft" }).click();
+  await expect.element(editor()).toHaveFocus();
+  expect(app.draft()).toBe("Q7: whichever is cheaper");
+
+  // A line that answers it with others has no line of its own to rewrite, so the answers wait.
+  app.setDraft("Go with your picks");
+  await expect.element(pick).toHaveAttribute("aria-pressed", "true");
+  await expect.element(other).toBeDisabled();
+  await expect.element(row.getByRole("button", { name: "Answer Q7 in your draft" })).toBeDisabled();
+
+  // Remove brings back the undrafted row, focus on its first answer, the pick.
+  app.setDraft("Q7: Postgres");
+  await tracker.remove("Q7").click();
+  await vi.waitFor(() => expect(app.draft()).toBe(""));
+  await vi.waitFor(() => expect(document.activeElement).toBe(pick.element()));
+});
+
+it("an asked question without options gets the asked row in the Tracker: Accept, Blocks, Context", async () => {
+  await using app = await openThread(
+    threadWithHistory("thread-decision-asked-no-options", 1),
+    undefined,
+    { questions: [{ ...asked("Q7"), options: null }] },
+  );
+  await openTracker();
+  const row = page
+    .getByRole("listitem")
+    .filter({ hasText: "Which database should the cache use?" });
+  await expect.element(row.getByText("One-way", { exact: true })).toBeVisible();
+  await expect.element(row.getByText("Blocks: the deploy step")).toBeVisible();
+  await expect.element(row.getByText("sessions")).not.toBeInTheDocument();
+  await row.getByRole("button", { name: "Context" }).click();
+  await expect.element(row.getByText("sessions")).toBeVisible();
+  expect(row.getByText(/^Pick:/).elements()).toHaveLength(0);
+  const acceptPick = row.getByRole("button", { name: answerName("Accept Q7: SQLite", "draft") });
+  await expect.element(row.getByText("nothing else needs a server")).toBeVisible();
+  await expect.element(row.getByRole("button", { name: "Answer Q7 in your draft" })).toBeVisible();
+  await expect
+    .element(
+      row.getByRole("button", { name: "Dismiss Q7 without answering (tells the agent nothing)" }),
+    )
+    .toBeVisible();
+
+  // A drafted Accept stays changeable, as on the card.
+  await acceptPick.click();
+  await vi.waitFor(() => expect(app.draft()).toBe("Q7: SQLite"));
+  await expect.element(acceptPick).toHaveAttribute("aria-pressed", "true");
+  await row.getByRole("button", { name: "Q7 is not a decision (replaces your answer)" }).click();
+  await vi.waitFor(() => expect(app.draft()).toBe("Q7: not a decision"));
+});
+
+it("a neighbour's Dismiss puts focus on an asked row's first answer", async () => {
+  using _dismiss = answerRpc(WS_METHODS.threadDecisionsDismiss, () => Effect.void);
+  await using _app = await openThread(
+    threadWithHistory("thread-decision-asked-dismiss-focus", 1),
+    { acceptCommands: true },
+    { questions: [open("Q6", "yes", "why"), asked("Q7")] },
+  );
+  await openTracker();
+  const row = page
+    .getByRole("listitem")
+    .filter({ hasText: "Which database should the cache use?" });
+  await page
+    .getByRole("listitem")
+    .filter({ hasText: "Settle Q6?" })
+    .getByRole("button", { name: "Dismiss Q6 without answering (tells the agent nothing)" })
+    .click();
+  await vi.waitFor(() =>
+    expect(document.activeElement).toBe(
+      row.getByRole("button", { name: answerName("Q7: SQLite, recommended", "draft") }).element(),
+    ),
+  );
+});
+
+it("while T3's own question is answered, an asked row's drafted answers wait", async () => {
+  const thread = threadWithHistory("thread-decision-asked-pending-input", 1);
+  const asking = threadWithQuestion(
+    "thread-decision-asked-pending-input",
+    "Which file should change?",
+  );
+  const [request] = asking.runtimeRequests ?? [];
+  const question = asking.items.at(-1);
+  if (!request || !question) throw new Error("threadWithQuestion has no question");
+  await using app = await openThread(
+    thread,
+    { acceptCommands: true },
+    { questions: [asked("Q7")] },
+  );
+  await openTracker();
+  const row = page
+    .getByRole("listitem")
+    .filter({ hasText: "Which database should the cache use?" });
+  const other = row.getByRole("button", { name: answerName("Q7: Postgres", "draft") });
+  app.setDraft("Q7: SQLite");
+  await expect.element(other).toBeEnabled();
+
+  await emitThreadEvent(thread.id, { type: "turn-item.updated", payload: question });
+  await emitThreadEvent(thread.id, { type: "runtime-request.updated", payload: request });
+  await expect.element(page.getByText("Which file should change?")).toBeVisible();
+  await expect.element(other).toBeDisabled();
 });
 
 it("an asked group in the Tracker has no reply to show in the chat", async () => {
