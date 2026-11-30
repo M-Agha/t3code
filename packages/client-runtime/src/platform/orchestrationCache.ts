@@ -32,6 +32,11 @@ export const StoredOrchestrationShellSnapshot = Schema.Struct({
   environmentId: EnvironmentId,
   snapshot: OrchestrationV2ShellSnapshotJson,
   origin: Schema.optionalKey(ShellCacheOrigin),
+  /**
+   * The app version that saved the rows. Two builds can share one profile, and an older one drops
+   * row fields it does not know, so only the writer resumes from the cache.
+   */
+  writer: Schema.optionalKey(Schema.String),
 });
 
 export const StoredOrchestrationThreadSnapshot = Schema.Struct({
