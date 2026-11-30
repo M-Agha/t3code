@@ -29,7 +29,6 @@ import {
   DEFAULT_MODEL,
   type EnvironmentId,
   type ModelSelection,
-  parkRefusal,
   type PreviewAnnotationPayload,
   type ResponseContextRecord,
   type ScopedThreadRef,
@@ -497,7 +496,7 @@ export function useComposerSend(input: ComposerSendInput) {
         draftHasNonPromptContent(composerDraftTarget) ||
         countPreparingComposerImages(composerTargetKey(composerDraftTarget)) > 0,
       threadStarted: isServerThread,
-      parkRefusal: activeThread === undefined ? null : parkRefusal(activeThread),
+      thread: activeThread,
     });
     if (parkDecision.kind === "refuse") {
       toastManager.add(
