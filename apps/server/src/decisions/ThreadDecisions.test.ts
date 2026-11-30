@@ -1956,52 +1956,95 @@ it.effect("ignores a record naming another thread, though this thread has an ite
   }).pipe(Effect.provide(withDecisions)),
 );
 
+// Rows in every table the sweep deletes from, for `id`: a question (and its revision), a finder line,
+// a decision and a pin on message 'm', a parked item set aside on `m-<id>`, three artifacts and both
+// watermarks.
+const forkRows = Effect.fn("forkRows")(function* (id: ThreadId) {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    INSERT INTO fork_thread_decision_questions (
+      thread_id, label, label_number, text, source_message_id, asked_at, state
+    ) VALUES (${id}, 'Q1', 1, 'Q1: x', 'm', '2026-01-01T00:00:00.000Z', 'open')
+  `;
+  yield* sql`
+    INSERT INTO fork_thread_parked_items (
+      thread_id, kind, text, state, parked_by, created_at, updated_at
+    ) VALUES (${id}, 'todo', 'x', 'open', 'user', '2026-01-01T00:00:00.000Z',
+      '2026-01-01T00:00:00.000Z')
+  `;
+  yield* sql`
+    INSERT INTO fork_thread_parked_set_aside (thread_id, item_id, message_id)
+    VALUES (${id}, 1, ${`m-${id}`})
+  `;
+  // A mention, a link the user added with their title, and a published row the user titled.
+  yield* sql`
+    INSERT INTO fork_thread_artifacts (
+      thread_id, link_id, url, title, source, first_seen_at, updated_at
+    ) VALUES
+      (${id}, 'a', 'https://claude.ai/artifact/a', NULL, 'mention', 'x', 'x'),
+      (${id}, 'b', 'https://claude.ai/artifact/b', 'Mine', 'manual', 'x', 'x'),
+      (${id}, 'c', 'https://claude.ai/artifact/c', 'Named', 'tool', 'x', 'x')
+  `;
+  yield* sql`
+    INSERT INTO fork_thread_artifact_sync (
+      thread_id, after_message_created_at, after_message_id, after_item_updated_at,
+      after_item_id
+    ) VALUES (${id}, '', '', '', '')
+  `;
+  yield* sql`
+    INSERT INTO fork_thread_pinned_messages (thread_id, message_id, pinned_at)
+    VALUES (${id}, 'm', '2026-01-01T00:00:00.000Z')
+  `;
+  yield* sql`
+    INSERT INTO fork_thread_decision_finder_lines (
+      thread_id, message_id, line_number, label, line, state
+    ) VALUES (${id}, 'm', 1, 'Q1', 'Q1: x', 'unread')
+  `;
+  yield* sql`
+    INSERT INTO fork_thread_decided_without_asking (thread_id, message_id, ordinal, text, created_at)
+    VALUES (${id}, 'm', 1, 'x', '2026-01-01T00:00:00.000Z')
+  `;
+  yield* sql`
+    INSERT INTO fork_thread_decision_sync (thread_id, after_created_at, after_message_id)
+    VALUES (${id}, '2026-01-01T00:00:00.000Z', 'm')
+  `;
+  yield* sql`
+    INSERT INTO fork_thread_decision_question_revisions (
+      thread_id, label, revision, asked_in, asked_at, text, pick, reason, one_way
+    ) VALUES (${id}, 'Q1', 1, 'm', '2026-01-01T00:00:00.000Z', 'Q1: x', 'yes', 'x', 0)
+  `;
+});
+
+// The ten tables' rows as `<table> <thread>`, sorted.
+const forkRowsLeft = Effect.fn("forkRowsLeft")(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ readonly row: string }>`
+    SELECT 'question ' || thread_id AS row FROM fork_thread_decision_questions
+    UNION ALL SELECT 'decided ' || thread_id FROM fork_thread_decided_without_asking
+    UNION ALL SELECT 'sync ' || thread_id FROM fork_thread_decision_sync
+    UNION ALL SELECT 'finder ' || thread_id FROM fork_thread_decision_finder_lines
+    UNION ALL SELECT 'revision ' || thread_id FROM fork_thread_decision_question_revisions
+    UNION ALL SELECT 'parked ' || thread_id FROM fork_thread_parked_items
+    UNION ALL SELECT 'set-aside ' || thread_id FROM fork_thread_parked_set_aside
+    UNION ALL SELECT 'artifact ' || thread_id || ' ' || link_id FROM fork_thread_artifacts
+    UNION ALL SELECT 'artifact-sync ' || thread_id FROM fork_thread_artifact_sync
+    UNION ALL SELECT 'pin ' || thread_id FROM fork_thread_pinned_messages
+    ORDER BY row
+  `;
+  return rows.map(({ row }) => row);
+});
+
 it.effect("sweeps deleted threads' rows at start, keeping user-made rows of missing ones", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    // Deleted 29 days before the start: an import: thread would keep its rows (next test); this one
+    // is not one, so they go.
+    yield* TestClock.setTime(Date.UTC(2026, 1, 1));
     const deleted = ThreadId.make("thread-deleted");
     yield* seed("2026-01-03T00:00:00.000Z", deleted);
     yield* seed();
     for (const id of [deleted, ThreadId.make("thread-missing"), threadId]) {
-      yield* sql`
-        INSERT INTO fork_thread_decision_questions (
-          thread_id, label, label_number, text, source_message_id, asked_at, state
-        ) VALUES (${id}, 'Q1', 1, 'Q1: x', 'm', '2026-01-01T00:00:00.000Z', 'open')
-      `;
-      yield* sql`
-        INSERT INTO fork_thread_parked_items (
-          thread_id, kind, text, state, parked_by, created_at, updated_at
-        ) VALUES (${id}, 'todo', 'x', 'open', 'user', '2026-01-01T00:00:00.000Z',
-          '2026-01-01T00:00:00.000Z')
-      `;
-      yield* sql`
-        INSERT INTO fork_thread_parked_set_aside (thread_id, item_id, message_id)
-        VALUES (${id}, 1, ${`m-${id}`})
-      `;
-      // A mention, a link the user added with their title, and a published row the user titled.
-      yield* sql`
-        INSERT INTO fork_thread_artifacts (
-          thread_id, link_id, url, title, source, first_seen_at, updated_at
-        ) VALUES
-          (${id}, 'a', 'https://claude.ai/artifact/a', NULL, 'mention', 'x', 'x'),
-          (${id}, 'b', 'https://claude.ai/artifact/b', 'Mine', 'manual', 'x', 'x'),
-          (${id}, 'c', 'https://claude.ai/artifact/c', 'Named', 'tool', 'x', 'x')
-      `;
-      yield* sql`
-        INSERT INTO fork_thread_artifact_sync (
-          thread_id, after_message_created_at, after_message_id, after_item_updated_at,
-          after_item_id
-        ) VALUES (${id}, '', '', '', '')
-      `;
-      yield* sql`
-        INSERT INTO fork_thread_pinned_messages (thread_id, message_id, pinned_at)
-        VALUES (${id}, 'm', '2026-01-01T00:00:00.000Z')
-      `;
-      yield* sql`
-        INSERT INTO fork_thread_decision_finder_lines (
-          thread_id, message_id, line_number, label, line, state
-        ) VALUES (${id}, 'm', 1, 'Q1', 'Q1: x', 'unread')
-      `;
+      yield* forkRows(id);
     }
     yield* Effect.provide(
       Effect.void,
@@ -2048,6 +2091,105 @@ it.effect("sweeps deleted threads' rows at start, keeping user-made rows of miss
     `;
     assert.deepEqual(pinned, [{ threadId }, { threadId: "thread-missing" }]);
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+// A re-import brings an import: thread back under its id (AgentSessionImporter), so its rows wait 30 days.
+it.effect(
+  "keeps a deleted import: thread's rows for 30 days after its delete, then sweeps them",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.UTC(2026, 1, 1));
+      const recent = ThreadId.make("import:codex:recent");
+      const old = ThreadId.make("import:codex:old");
+      yield* seed("2026-01-02T00:00:00.001Z", recent);
+      yield* seed("2026-01-02T00:00:00.000Z", old);
+      yield* forkRows(recent);
+      yield* forkRows(old);
+      yield* sweepDeletedThreads;
+      assert.deepEqual(yield* forkRowsLeft(), [
+        "artifact import:codex:recent a",
+        "artifact import:codex:recent b",
+        "artifact import:codex:recent c",
+        "artifact-sync import:codex:recent",
+        "decided import:codex:recent",
+        "finder import:codex:recent",
+        "parked import:codex:recent",
+        "pin import:codex:recent",
+        "question import:codex:recent",
+        "revision import:codex:recent",
+        "set-aside import:codex:recent",
+        "sync import:codex:recent",
+      ]);
+      yield* TestClock.adjust("1 millis");
+      yield* sweepDeletedThreads;
+      assert.deepEqual(yield* forkRowsLeft(), []);
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect(
+  "a re-imported thread shows the rows its delete kept, but not a pin of a lost message",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* TestClock.setTime(Date.UTC(2026, 1, 1));
+      const imported = ThreadId.make("import:claudeAgent:session");
+      yield* seed("2026-01-20T00:00:00.000Z", imported);
+      yield* forkRows(imported);
+      // Message 'm' comes back with the transcript; a message of T3's own run had a random id, which
+      // the re-import replaces with the transcript's index, so a pin of it finds no message.
+      yield* sql`
+      INSERT INTO orchestration_v2_projection_messages (
+        message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json
+      ) VALUES ('m', ${imported}, NULL, NULL, 'assistant', 0, '2026-01-01T00:00:00.000Z',
+        '2026-01-01T00:00:00.000Z', ${JSON.stringify({ text: "Pinned", createdBy: "agent" })})
+    `;
+      yield* sql`
+      INSERT INTO fork_thread_pinned_messages (thread_id, message_id, pinned_at)
+      VALUES (${imported}, 'message:t3-run', '2026-01-01T00:00:00.000Z')
+    `;
+      yield* Effect.gen(function* () {
+        const decisions = yield* ThreadDecisions.ThreadDecisions;
+        // The re-import's thread.created projects deletedAt: null over the tombstone (ProjectionStore).
+        yield* sql`
+        UPDATE orchestration_v2_projection_threads SET deleted_at = NULL WHERE thread_id = ${imported}
+      `;
+        const snapshot = yield* decisions.snapshot(imported);
+        assert.deepEqual(
+          {
+            questions: snapshot.questions.map((q) => q.label),
+            decided: snapshot.decidedWithoutAsking.map((item) => item.text),
+            parked: snapshot.parked.map((item) => item.text),
+            artifacts: snapshot.artifacts.map((artifact) => artifact.id),
+            pinned: snapshot.pinned.map((pin) => pin.messageId),
+          },
+          {
+            questions: ["Q1"],
+            decided: ["x"],
+            parked: ["x"],
+            artifacts: ["a", "b", "c"],
+            pinned: ["m"],
+          },
+        );
+      }).pipe(Effect.provide(ThreadDecisions.layer.pipe(Layer.provide(judgeLayer(offline)))));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+// A card read before any message leaves an empty message watermark, which names no message but marks
+// no restore (reimportedThread.test.ts): nothing is skipped.
+it.effect("a watermark only a card set reads every message after it", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const decisions = yield* ThreadDecisions.ThreadDecisions;
+    yield* seed();
+    yield* sql`
+      INSERT INTO fork_thread_decision_sync (
+        thread_id, after_created_at, after_message_id, after_item_updated_at, after_item_id
+      ) VALUES (${threadId}, '', '', '2026-01-01T00:00:00.000Z', 'card')
+    `;
+    yield* message("a1", null, "assistant", "Q3, index name: Keep it? My pick is yes: it is read.");
+    yield* decisions.sync(threadId);
+    assert.deepEqual(yield* states(), { Q3: "open" });
+  }).pipe(Effect.provide(withDecisions)),
 );
 
 const eventAt = DateTime.makeUnsafe("2026-01-02T00:00:00.000Z");
