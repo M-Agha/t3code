@@ -1,5 +1,7 @@
 import {
   MessageId,
+  OrchestrationV2ThreadHandoff,
+  type OrchestrationV2ThreadMove,
   ParkedContextRecord,
   type ThreadArtifact,
   type ThreadArtifactLinkInput,
@@ -315,6 +317,11 @@ const decodeSentMessage = Schema.decodeUnknownOption(
 );
 const decodeParkedRecord = Schema.decodeUnknownOption(ParkedContextRecord);
 
+// A thread's stored move, as upstream's orchestrator writes it on the thread's payload.
+const decodeHandoff = Schema.decodeUnknownOption(
+  Schema.fromJsonString(OrchestrationV2ThreadHandoff),
+);
+
 /**
  * The parked items a message of `threadId` carries: its parked chips' records that its text also
  * references, as `projectComposerContextForProvider` sends them, and that name this thread. A record
@@ -360,6 +367,19 @@ export const SUBAGENT_PARK_MESSAGE =
  */
 export const WORKFLOW_STEP_PARK_MESSAGE =
   "not parked: a workflow step's thread has no Parked tab; put follow-ups in the step's result.";
+
+/**
+ * Nor a thread moving or moved to a linked environment (Q101): it would stay on a hidden copy. Names
+ * where it went by what upstream stores on the source (the link's label, the continuation's id) and
+ * the source's title, which the continuation was imported with.
+ */
+export const movedParkMessage = (move: OrchestrationV2ThreadMove, title: string) => {
+  // The link's label is a free string; an empty one would read "moving to ;".
+  const machine = move.label.trim() === "" ? "another machine" : move.label;
+  return move.state === "departing"
+    ? `not parked: this thread is moving to ${machine}; once the move is done, park it in the thread there.`
+    : `not parked: this thread moved to ${machine}, where it continues as "${title}" (thread ${move.threadId}); park it there.`;
+};
 
 const RESOLVED_PARKED_STATE = { done: "done", drop: "dropped" } as const;
 
@@ -620,7 +640,7 @@ export const layer = Layer.effect(
 
     // Whether a thread is a main thread, and if not, what it is. `delegated` is isDelegatedAppThread in
     // SQL: a JSON null delegatedFrom reads as NULL too. Held to the contracts' parkRefusal by "refuses to
-    // park exactly the threads threadParks rules out"; park and t3_question both refuse by it.
+    // park exactly the threads parkRefusal refuses"; park and t3_question both refuse by it.
     const threadRole = Effect.fn("ThreadDecisions.threadRole")(function* (threadId: ThreadId) {
       const [thread] = yield* sql<{
         readonly side_chat: number | null;
@@ -639,6 +659,22 @@ export const layer = Layer.effect(
       if (thread.delegated === 1) return "subagent" as const;
       if (thread.workflow_step === 1) return "workflowStep" as const;
       return "main" as const;
+    });
+
+    // A main thread's move under way or made, which refuses a park (the contracts' parkRefusal, held to
+    // it by the same test as threadRole). A stored handoff that does not decode reads as none: upstream
+    // writes it through its schema, and refusing on one would leave a thread that never parks.
+    const threadMove = Effect.fn("ThreadDecisions.threadMove")(function* (threadId: ThreadId) {
+      const [thread] = yield* sql<{ readonly title: string; readonly handoff: string | null }>`
+        SELECT title, json_extract(payload_json, '$.handoff') AS handoff
+        FROM orchestration_v2_projection_threads
+        WHERE thread_id = ${threadId}
+      `;
+      if (thread?.handoff == null) return null;
+      const handoff = Option.getOrNull(decodeHandoff(thread.handoff));
+      return handoff?.state === "departing" || handoff?.state === "departed"
+        ? { move: handoff, title: thread.title }
+        : null;
     });
 
     // The option each answered tool-asked question's answer chose (fork migration 011's `matched_option`), for
@@ -2632,6 +2668,10 @@ export const layer = Layer.effect(
         // Every park passes here (the Parked tab's field, t3_park, any client), not only `/park`'s.
         const role = yield* threadRole(input.threadId);
         if (role !== "main") return role;
+        // In the transaction, so a move that starts after this check reads the rows this writes
+        // (ThreadHandoff.departOnce reads them once departing).
+        const moved = yield* threadMove(input.threadId);
+        if (moved !== null) return moved;
         for (const item of input.items) {
           yield* sql`
             INSERT INTO fork_thread_parked_items (
@@ -2656,6 +2696,11 @@ export const layer = Layer.effect(
       }
       if (parked === "workflowStep") {
         return yield* new ThreadDecisionsError({ message: WORKFLOW_STEP_PARK_MESSAGE });
+      }
+      if (parked !== "parked") {
+        return yield* new ThreadDecisionsError({
+          message: movedParkMessage(parked.move, parked.title),
+        });
       }
       yield* PubSub.publish(changes, input.threadId);
     });
@@ -2854,10 +2899,10 @@ export const layer = Layer.effect(
       yield* PubSub.publish(changes, input.threadId);
     });
 
-    // A sync first, then the read under the thread's lock, so a running sync (a judge's verdict, a
-    // finder's reading) lands in the rows. A sync that did not finish (a part failed, or stopped at a
-    // message that may still grow) sends none: the watermark there would skip what it did not read. A
-    // park or a pin after the read stays here (FORK.md, "Tracker rows on a handoff").
+    // A sync, then the read under the thread's lock, so a running sync lands in the rows; one that did
+    // not finish sends none (the watermark there would skip what it did not read). A pin after the read
+    // stays here; a park is refused once the thread is departing (`park` checks the move in its write).
+    // FORK.md, "Tracker rows on a handoff".
     const handoffRows: ThreadDecisions["Service"]["handoffRows"] = (threadId, messageIds) =>
       syncReporting(threadId).pipe(
         Effect.flatMap(({ complete }) =>
