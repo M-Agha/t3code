@@ -21,6 +21,20 @@ export type ThreadDecisionLabel = typeof ThreadDecisionLabel.Type;
 export const ThreadDecisionState = Schema.Literals(["open", "answered", "dropped", "dismissed"]);
 export type ThreadDecisionState = typeof ThreadDecisionState.Type;
 
+/**
+ * Where a question came from: a reply's Q-block (`reply`), or an agent's `t3_question` `ask` (`tool`),
+ * which the text parser never rewrites.
+ */
+export const ThreadDecisionOrigin = Schema.Literals(["reply", "tool"]);
+export type ThreadDecisionOrigin = typeof ThreadDecisionOrigin.Type;
+
+/** One answer an agent offered for a question it asked through `t3_question`. */
+export const ThreadDecisionOption = Schema.Struct({
+  label: Schema.String,
+  detail: Schema.optional(Schema.String),
+});
+export type ThreadDecisionOption = typeof ThreadDecisionOption.Type;
+
 export const ThreadDecisionQuestion = Schema.Struct({
   label: ThreadDecisionLabel,
   /** Empty when the reply did not use the `Q<n>, <key words>: … My pick is …: …` shape. */
@@ -28,6 +42,7 @@ export const ThreadDecisionQuestion = Schema.Struct({
   question: Schema.String,
   pick: Schema.String,
   reason: Schema.String,
+  /** The reply that asked it; for a tool-asked question, the `ask` call's id (no message holds it). */
   sourceMessageId: MessageId,
   askedAt: IsoDateTime,
   state: ThreadDecisionState,
@@ -41,6 +56,31 @@ export const ThreadDecisionQuestion = Schema.Struct({
    * to false for a server that predates it.
    */
   settledByAgent: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+  /** The fields below default for a server that predates `t3_question`'s `ask`. */
+  origin: ThreadDecisionOrigin.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed("reply" as const)),
+  ),
+  /** The answers offered, `pick` among them; null without (every reply's question). */
+  options: Schema.NullOr(Schema.Array(ThreadDecisionOption)).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(null)),
+  ),
+  /** Markdown behind the question, shown collapsed. */
+  context: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
+  /** What waits on the answer; such questions sort first in their group. */
+  blocks: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
+  /** The agent marked it a one-way door. */
+  oneWay: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+  /** The option the answer chose, when it reads as one. */
+  matchedOption: Schema.NullOr(Schema.String).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(null)),
+  ),
+  /**
+   * The run whose `ask` asked it, null for a reply's: one run's calls are one asking (one group, and
+   * what "go with your picks" settles), as one reply's questions are; without a run, the call itself.
+   */
+  askedInRun: Schema.NullOr(Schema.String).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(null)),
+  ),
 });
 export type ThreadDecisionQuestion = typeof ThreadDecisionQuestion.Type;
 
@@ -55,6 +95,13 @@ export const ThreadDecidedWithoutAsking = Schema.Struct({
    * server that predates it.
    */
   vetoed: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+  /**
+   * `tool`: recorded through `t3_question`'s `decided`, so `messageId` names that call, not a message.
+   * Defaults to `reply` for a server that predates it.
+   */
+  origin: ThreadDecisionOrigin.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed("reply" as const)),
+  ),
 });
 export type ThreadDecidedWithoutAsking = typeof ThreadDecidedWithoutAsking.Type;
 
@@ -194,7 +241,7 @@ export type ThreadDecisionUnreadLine = typeof ThreadDecisionUnreadLine.Type;
 
 export const ThreadDecisionsSnapshot = Schema.Struct({
   threadId: ThreadId,
-  /** Newest asking reply first; labels ascending within a reply. */
+  /** Newest asking reply first; within one, those that block something first, then by label. */
   questions: ForwardCompatibleArray(ThreadDecisionQuestion),
   decidedWithoutAsking: ForwardCompatibleArray(ThreadDecidedWithoutAsking),
   openCount: Schema.Int,
