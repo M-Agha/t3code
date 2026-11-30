@@ -4,6 +4,7 @@ import {
   ORCHESTRATION_PROTOCOL_VERSION,
   type ExecutionEnvironmentDescriptor,
 } from "@t3tools/contracts/environment";
+import { THREAD_HANDOFF_ROWS_VERSION } from "@t3tools/contracts/threadDecisions";
 import { findVoiceDecoder } from "@t3tools/shared/m4a";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { MAX_SOCKET_ACK_WINDOW } from "@t3tools/shared/socketFrameParts";
@@ -329,6 +330,9 @@ export const make = Effect.gen(function* () {
       linkClientPairing: true,
       linkPairingForLink: true,
       threadImport: true,
+      // (fork) Its t3_thread_import reads the Tracker's rows a move carries (FORK.md, "Tracker
+      // rows on a handoff").
+      forkThreadRows: THREAD_HANDOFF_ROWS_VERSION,
       runScopedThreadWait: true,
       mcpApprovalCodes: true,
       peerLinkPairingCodes: true,

@@ -18,6 +18,7 @@ import {
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import type { Project } from "@t3tools/contracts/project";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { THREAD_HANDOFF_ROWS_VERSION } from "@t3tools/contracts/threadDecisions";
 import type { TaskFolder } from "@t3tools/contracts/workspaceFolders";
 import { expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -37,6 +38,8 @@ import { ATTACHMENT_UPLOAD_ROUTE_PREFIX } from "../../assets/AttachmentUpload.ts
 import * as AssetSigner from "../../assets/AssetSigner.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
+import * as DecisionJudge from "../../decisions/DecisionJudge.ts";
+import * as ThreadDecisions from "../../decisions/ThreadDecisions.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ServerHttp from "../../http.ts";
 import * as McpHttpServer from "../../mcp/McpHttpServer.ts";
@@ -74,7 +77,25 @@ import * as ThreadHandoff from "./ThreadHandoff.ts";
 // its conversation and its git work, and only one copy stays live.
 
 const laptop = descriptorOf("environment-laptop", "Laptop");
-const box = descriptorOf("environment-box", "Box");
+// A fork box, as every fork environment says it reads the Tracker rows a move carries.
+const box = descriptorOf("environment-box", "Box", {
+  forkThreadRows: THREAD_HANDOFF_ROWS_VERSION,
+});
+// The same box as an official build describes it: nothing about the fork's rows.
+const officialBox = descriptorOf("environment-box", "Box");
+
+// (fork) Each environment's Tracker, on its own database; nothing here reaches the judge.
+const layerDecisions = ThreadDecisions.layer.pipe(
+  Layer.provide(
+    Layer.succeed(
+      DecisionJudge.DecisionJudge,
+      DecisionJudge.DecisionJudge.of({
+        judge: () => Effect.succeed(undefined),
+        find: () => Effect.succeed(undefined),
+      }),
+    ),
+  ),
+);
 const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
 
 const git = (cwd: string, args: ReadonlyArray<string>) =>
@@ -229,7 +250,7 @@ const serveBox = (
 ) =>
   Effect.gen(function* () {
     const core = yield* Layer.mergeAll(
-      ThreadImportService.layer.pipe(
+      Layer.merge(ThreadImportService.layer, layerDecisions).pipe(
         Layer.provideMerge(layerOrchestration("box", boxRepo, captured)),
       ),
       VcsProcess.layer,
@@ -278,6 +299,13 @@ const serveBox = (
       McpHttpServer.layerAttachmentToolkit,
     ).pipe(
       Layer.provide(HandoffImport.layer.pipe(Layer.provide(HandoffGit.layer))),
+      // (fork) The project tools take the box's Tracker rows into the box's own ThreadDecisions.
+      Layer.provide(
+        Layer.succeed(
+          ThreadDecisions.ThreadDecisions,
+          Context.get(core, ThreadDecisions.ThreadDecisions),
+        ),
+      ),
       Layer.provide(layerBoxSupport),
       Layer.provide(layerCore),
       Layer.provide(layerUploads),
@@ -289,6 +317,7 @@ const serveBox = (
     return {
       ...served,
       orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
+      decisions: Context.get(core, ThreadDecisions.ThreadDecisions),
     };
   });
 
@@ -412,6 +441,8 @@ const makeLaptop = (
     const layerHere = ThreadHandoff.layer.pipe(
       Layer.provideMerge(forwarding),
       Layer.provide(handoffGit),
+      // On the orchestrator's database, not the link store's, which is provided first.
+      Layer.provideMerge(layerDecisions.pipe(Layer.provide(Layer.succeedContext(core)))),
       Layer.provide(layerTaskFolders),
       Layer.provide(McpToolkitSupport.layerMcpToolkitSupport),
       Layer.provide(seedProjects(laptopProjects)),
@@ -438,6 +469,7 @@ const makeLaptop = (
       orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
       threads: Context.get(core, ThreadManagement.ThreadManagementService),
       handoff: Context.get(here, ThreadHandoff.ThreadHandoff),
+      decisions: Context.get(here, ThreadDecisions.ThreadDecisions),
     };
   });
 
@@ -783,6 +815,10 @@ it.live("a thread whose subagents were stopped moves with their task and their w
           })),
         ],
       });
+      // (fork) A carried pin names its message by place in the import, which since 6253 the reports
+      // come before (upstream puts them ahead of the last exchange).
+      const [asked0] = (yield* a.orchestrator.getThreadProjection(threadId)).messages;
+      yield* a.decisions.setPinned({ threadId, messageId: asked0!.id, pinned: true });
       yield* a.handoff.start({ threadId, environmentId: box.environmentId });
       const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
       if (moved?.state !== "departed") return yield* Effect.die("the thread did not move");
@@ -790,6 +826,12 @@ it.live("a thread whose subagents were stopped moves with their task and their w
       const reports = there.messages.find((message) =>
         message.text.includes("Task: SUBAGENT_TASK: bisect the flake"),
       );
+      const pins = (yield* b.decisions.snapshot(moved.threadId)).pinned;
+      expect(pins.map((pin) => [pin.messageId, pin.firstLine])).toEqual([
+        [askedThere!.id, asked0!.text],
+      ]);
+      expect(there.messages.indexOf(askedThere!)).toBeGreaterThan(there.messages.indexOf(reports!));
+      const askedThere = there.messages.find((message) => message.text === asked0!.text);
       expect(reports?.role).toBe("assistant");
       expect(reports?.text).toContain("(interrupted)");
       const branch = `t3code/moved/${moved.handoffId.slice(0, 8)}/1-sub-bisect`;
@@ -1070,6 +1112,90 @@ it.live("a worktree thread is held to its own task folder's repositories", () =>
         (projection) => projection.thread.handoff?.state === "departed",
       );
       expect(departed.thread.handoff?.state).toBe("departed");
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live.each([
+  { peer: "a fork, which reads them", descriptor: box, carried: true },
+  { peer: "an official build, which would refuse them", descriptor: officialBox, carried: false },
+  {
+    peer: "a fork reading another version of them",
+    descriptor: descriptorOf("environment-box", "Box", {
+      forkThreadRows: THREAD_HANDOFF_ROWS_VERSION + 1,
+    }),
+    carried: false,
+  },
+])("(fork) the Tracker's rows move with a thread only to $peer", ({ descriptor, carried }) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(
+        boxRepo,
+        path.join(root, "box-state"),
+        turns,
+        undefined,
+        descriptor,
+      );
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:send:laptop-login:2"),
+        threadId,
+        messageId: MessageId.make("message:laptop-login:2"),
+        text: "And on CI?",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* idle(a.orchestrator, threadId);
+
+      // On the laptop: every message pinned, an item parked, an artifact linked.
+      const sent = (yield* a.orchestrator.getThreadProjection(threadId)).messages;
+      expect(sent.map((message) => message.text)).toEqual([
+        "LAPTOP_QUESTION: why does the login test flake?",
+        "And on CI?",
+      ]);
+      for (const message of sent) {
+        yield* a.decisions.setPinned({ threadId, messageId: message.id, pinned: true });
+      }
+      yield* a.decisions.park({
+        threadId,
+        items: [{ kind: "me", text: "Check the CI logs." }],
+        parkedBy: "user",
+      });
+      yield* a.decisions.linkArtifact({ threadId, url: "https://claude.ai/artifact/loginNotes" });
+      // Read up to date, as the move's own sync leaves it.
+      yield* a.decisions.sync(threadId);
+      const before = yield* a.decisions.snapshot(threadId);
+
+      const moved = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      if (moved.state !== "departed") return yield* Effect.die("not departed");
+
+      // On the box: the same rows, the pins on that copy's own messages; or none at all.
+      const there = yield* b.decisions.snapshot(moved.threadId);
+      expect(there.pinned.map((pin) => [pin.messageId, pin.role, pin.firstLine])).toEqual(
+        carried
+          ? [
+              [`${moved.threadId}:000000`, "user", sent[0]?.text],
+              [`${moved.threadId}:000001`, "user", sent[1]?.text],
+            ]
+          : [],
+      );
+      expect(there.parked.map((item) => [item.text, item.state, item.parkedBy])).toEqual(
+        carried ? [["Check the CI logs.", "open", "user"]] : [],
+      );
+      expect(there.artifacts.map((artifact) => artifact.url)).toEqual(
+        carried ? ["https://claude.ai/artifact/loginNotes"] : [],
+      );
+      // The laptop's copy keeps its rows: it is read-only, not gone.
+      expect(yield* a.decisions.snapshot(threadId)).toEqual(before);
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
