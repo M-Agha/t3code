@@ -7,6 +7,71 @@ import * as Option from "effect/Option";
 
 import * as ConnectionStorage from "./storage";
 
+/** Rewrites a saved shell row the way another app build sharing this profile would. */
+const rewriteStoredShell = (key: string, rewrite: (stored: Record<string, unknown>) => object) =>
+  Effect.promise(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        const open = indexedDB.open("t3code:connection-runtime");
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const store = open.result.transaction("shell", "readwrite").objectStore("shell");
+          const read = store.get(key);
+          read.onsuccess = () => {
+            // A missing row would throw inside this callback and time the test out silently.
+            if (typeof read.result !== "string")
+              return reject(new Error(`no cached shell at ${key}`));
+            const write = store.put(JSON.stringify(rewrite(JSON.parse(read.result))), key);
+            write.onsuccess = () => {
+              open.result.close();
+              resolve();
+            };
+            write.onerror = () => reject(write.error);
+          };
+          read.onerror = () => reject(read.error);
+        };
+      }),
+  );
+
+describe("IndexedDB shell cache", () => {
+  it.effect("resumes only from rows this app version saved", () =>
+    Effect.gen(function* () {
+      const store = yield* Persistence.EnvironmentCacheStore;
+      const environmentId = EnvironmentId.make("shell-writer");
+      const snapshot = {
+        schemaVersion: 1,
+        snapshotSequence: 7,
+        projects: [],
+        threads: [],
+        archivedThreads: [],
+      };
+      const origin = {
+        serverVersion: "1.0.0",
+        databaseMigration: 1,
+        omitIdleSubagents: true,
+        omitOlderSettled: true,
+        snapshotAt: 1,
+      };
+      const loadedOrigin = store
+        .loadShell(environmentId)
+        .pipe(Effect.map(Option.map((loaded) => loaded.origin)));
+
+      yield* store.saveShell(environmentId, snapshot, origin);
+      expect(yield* loadedOrigin).toEqual(Option.some(origin));
+
+      yield* rewriteStoredShell(environmentId, (stored) => ({
+        ...stored,
+        writer: "another-build",
+      }));
+      expect(yield* loadedOrigin).toEqual(Option.some(undefined));
+
+      // An app version from before the writer was recorded saves none.
+      yield* rewriteStoredShell(environmentId, ({ writer: _writer, ...stored }) => stored);
+      expect(yield* loadedOrigin).toEqual(Option.some(undefined));
+    }).pipe(Effect.provide(ConnectionStorage.layer)),
+  );
+});
+
 describe("IndexedDB query cache", () => {
   it.effect("round trips per environment and clears with the environment", () =>
     Effect.gen(function* () {
