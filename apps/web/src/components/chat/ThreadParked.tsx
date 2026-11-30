@@ -43,6 +43,7 @@ import { RelativeTime } from "~/components/RelativeTime";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
+import { useThreadShell } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "../ui/button";
@@ -52,6 +53,7 @@ import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { RadioGroup, SegmentedRadio } from "../ui/radio-group";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { parkRefusalWords } from "./composerSend.logic";
 import { type ThreadDecisionActions, useThreadDecisions } from "./ThreadDecisions";
 import {
   ariaItemText,
@@ -556,6 +558,8 @@ function ParkedGroup(props: {
 /** The add field (MAIN-65): Enter parks, Shift+Enter is a new line; the server's refusals show here. */
 function ParkField(props: {
   readonly canPark: boolean;
+  /** Why the thread takes no park now (parkRefusalWords), shown under the field. */
+  readonly refused: { readonly title: string; readonly description: string } | null;
   /** Null once parked; else what to say under the field. */
   readonly onPark: (kind: ThreadParkedKind, text: string) => Promise<string | null>;
 }) {
@@ -564,8 +568,12 @@ function ParkField(props: {
   const [kind, setKind] = useState<ThreadParkedKind>("agent");
   const [problem, setProblem] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const disabled = !props.canPark || props.refused !== null;
+  // The field and Park name why they are off: the refusal, or else the server's last one.
+  const describedBy =
+    props.refused !== null ? `${id}-refused` : problem === null ? undefined : `${id}-problem`;
   const submit = async () => {
-    if (pending || !props.canPark) return;
+    if (pending || disabled) return;
     if (text.trim() === "") {
       setProblem("Nothing to park.");
       return;
@@ -591,9 +599,9 @@ function ParkField(props: {
           placeholder="Park something for later…"
           maxLength={THREAD_PARKED_TEXT_MAX_LENGTH}
           value={text}
-          disabled={!props.canPark}
+          disabled={disabled}
           aria-invalid={problem !== null || undefined}
-          aria-describedby={problem === null ? undefined : `${id}-problem`}
+          aria-describedby={describedBy}
           onChange={(event) => {
             setText(event.target.value);
             setProblem(null);
@@ -626,14 +634,21 @@ function ParkField(props: {
           <span className="ml-auto text-2xs text-muted-foreground">↵ to park</span>
           <Button
             size="xs"
-            disabled={!props.canPark}
+            disabled={disabled}
             aria-disabled={pending || undefined}
+            aria-describedby={props.refused === null ? undefined : `${id}-refused`}
             onClick={() => void submit()}
           >
             Park
           </Button>
         </div>
       </div>
+      {props.refused === null ? null : (
+        <p id={`${id}-refused`} role="status" className="px-1 pt-1 text-xs text-muted-foreground">
+          <span className="font-medium text-foreground">{props.refused.title}.</span>{" "}
+          {props.refused.description}
+        </p>
+      )}
       {problem === null ? null : (
         <p id={`${id}-problem`} role="alert" className="px-1 pt-1 text-xs text-destructive">
           {problem}
@@ -650,6 +665,9 @@ export function ThreadParkedPanel(props: {
 }) {
   const { environmentId, threadId } = props.threadRef;
   const snapshot = useThreadDecisions(props.threadRef);
+  // A thread moving or moved away keeps its items here but takes no new one (the owner's Q101).
+  const shell = useThreadShell(props.threadRef);
+  const refused = shell === null ? null : parkRefusalWords(shell);
   const canUpdate = useAtomValue(
     serverEnvironment.updateThreadParkedItem.permissionAtom(environmentId),
   );
@@ -839,7 +857,7 @@ export function ThreadParkedPanel(props: {
           </div>
         </ScrollArea>
       )}
-      <ParkField canPark={canPark} onPark={onPark} />
+      <ParkField canPark={canPark} refused={refused} onPark={onPark} />
     </div>
   );
 }
