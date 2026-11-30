@@ -11,7 +11,13 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { parkKind } from "@t3tools/shared/sessionKit/parks";
-import { answerPart, closingFor, readReply } from "@t3tools/shared/sessionKit/decisions";
+import {
+  answerPart,
+  closingFor,
+  matchedOption,
+  optionComparable,
+  readReply,
+} from "@t3tools/shared/sessionKit/decisions";
 
 import type { ComposerThreadDraftState } from "../../composerDraftStore";
 import { buildDocJson } from "../../composer-rich-text-doc";
@@ -23,7 +29,15 @@ export const decisionMessages = {
   drop: (question: ThreadDecisionQuestion) => `${question.label}: not a decision`,
   answer: (question: ThreadDecisionQuestion) => `${question.label}: `,
   veto: (item: ThreadDecidedWithoutAsking) => `Veto: ${item.text}`,
+  /** An asked question's option button: the option's label, as the server matches it (`matchedOption`). */
+  option: (question: ThreadDecisionQuestion, label: string) => `${question.label}: ${label}`,
 };
+
+/** The option the draft gives `question`, read as the server reads the sent message; null for none. */
+export const draftedOption = (draft: string, question: ThreadDecisionQuestion) =>
+  question.options === null || draft.trim() === ""
+    ? null
+    : matchedOption(draft, question.label, question.options, question.pick);
 
 /** `text` as the draft's next line, so answers chained in one message read one per line. */
 export const asDraftLine = (draft: string, text: string) =>
@@ -52,13 +66,6 @@ export const answerLines = (
 
 const trimmedLines = (text: string) => text.split("\n").map((line) => line.trim());
 
-// An answer as compared with the pick: one line, any case, no trailing punctuation or spaces.
-const comparable = (text: string) =>
-  (text.split("\n")[0] ?? "")
-    .toLowerCase()
-    .replace(/[\s.!;,]+$/, "")
-    .replace(/\s+/g, " ");
-
 /**
  * Whether the message that answered `question` took the pick: its part's first line reads as the
  * Accept line ("Q6: Yes."), or, naming no label, it accepts the picks as a whole or repeats the pick.
@@ -69,13 +76,13 @@ export const acceptsPick = (message: string, question: ThreadDecisionQuestion) =
   if (!reply.answer.includes(question.label)) {
     return (
       reply.turn === "answer" ||
-      (question.pick !== "" && comparable(message) === comparable(question.pick))
+      (question.pick !== "" && optionComparable(message) === optionComparable(question.pick))
     );
   }
   return (
     question.pick !== "" &&
-    comparable(answerPart(message, question.label)) ===
-      comparable(decisionMessages.accept(question))
+    optionComparable(answerPart(message, question.label)) ===
+      optionComparable(decisionMessages.accept(question))
   );
 };
 
@@ -90,7 +97,7 @@ export const questionsClosedByDraft = (
 ): Readonly<Record<string, DraftChoice>> => {
   const open = openQuestions(snapshot);
   if (draft.trim() === "" || open.length === 0) return {};
-  const { answered, dropped } = closingFor(draft, open);
+  const { answered, dropped } = closingOfText(draft, open);
   const choices: Record<string, DraftChoice> = {};
   for (const label of dropped) choices[label] = "drop";
   for (const question of open) {
@@ -103,8 +110,23 @@ export const questionsClosedByDraft = (
 export const openQuestions = (snapshot: ThreadDecisionsSnapshot | null) =>
   (snapshot?.questions ?? []).filter((question) => question.state === "open");
 
+/** The asking a question belongs to: its reply, or the run whose t3_question calls asked it (the server's `turn`). */
+export const askingOf = (question: ThreadDecisionQuestion) =>
+  question.askedInRun ?? question.sourceMessageId;
+
+/** What `text` closes among `open`, as the server's rules read it, one run's asks being one asking. */
+const closingOfText = (text: string, open: ReadonlyArray<ThreadDecisionQuestion>) =>
+  closingFor(
+    text,
+    open.map((question) => ({
+      label: question.label,
+      turn: askingOf(question),
+      askedAt: question.askedAt,
+    })),
+  );
+
 const closedBy = (line: string, open: ReadonlyArray<ThreadDecisionQuestion>) => {
-  const { answered, dropped } = closingFor(line, open);
+  const { answered, dropped } = closingOfText(line, open);
   return [...answered, ...dropped];
 };
 
@@ -274,20 +296,21 @@ const groupByReply = <Item>(
 
 export const openQuestionsByReply = (snapshot: ThreadDecisionsSnapshot | null) =>
   groupByReply(openQuestions(snapshot), (question) => ({
-    messageId: question.sourceMessageId,
+    messageId: askingOf(question),
     at: question.askedAt,
   }));
 
 /**
- * The open questions of the reply that asked the newest open one, which "go with your picks" settles
- * (closingFor); earlier open ones live in the panel.
+ * The open questions of the asking (a reply, or one run's `ask` calls) that asked the newest open one,
+ * which "go with your picks" settles (closingFor); earlier open ones live in the panel.
  */
 export const latestReplyOpenQuestions = (
   snapshot: ThreadDecisionsSnapshot | null,
 ): ReadonlyArray<ThreadDecisionQuestion> => {
-  const newest = snapshot?.questions.find((question) => question.state === "open")?.sourceMessageId;
+  const newest = snapshot?.questions.find((question) => question.state === "open");
   return (snapshot?.questions ?? []).filter(
-    (question) => question.sourceMessageId === newest && question.state === "open",
+    (question) =>
+      newest !== undefined && askingOf(question) === askingOf(newest) && question.state === "open",
   );
 };
 

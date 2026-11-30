@@ -4,6 +4,7 @@ import {
   type ThreadArtifact,
   type ThreadArtifactLinkInput,
   type ThreadArtifactUnlinkInput,
+  ThreadDecisionOption,
   type ThreadDecisionQuestion,
   type ThreadDecisionQuestionInput,
   ENDED_RUN_STATUSES,
@@ -36,11 +37,14 @@ import { artifactLinksIn, parseArtifactLink } from "@t3tools/shared/sessionKit/a
 import {
   answerPart,
   type Closing,
+  askingLine,
   asksByPattern,
   closingFor,
   type FinderReading,
   finderReading,
   type JudgedQuestion,
+  matchedOption,
+  optionComparable,
   Q_LINE,
   readReplyDecisions,
   splitQuestion,
@@ -61,6 +65,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
@@ -68,6 +73,14 @@ import * as EventSink from "../orchestration-v2/EventSink.ts";
 import { CORE_ARTIFACT_TYPE_NAMES, readArtifactCall } from "./artifactCalls.ts";
 import * as DecisionJudge from "./DecisionJudge.ts";
 import { sweepDeletedThreads } from "./sweepDeletedThreads.ts";
+import {
+  askedParts,
+  askedText,
+  askProblem,
+  decidedProblem,
+  type ToolAskQuestion,
+  trimmedAsk,
+} from "./toolAsks.ts";
 
 // Fork-only. Questions are derived from projected messages; only resolutions are irreplaceable.
 
@@ -83,6 +96,21 @@ const answerPreview = (message: string, label: string) => {
   const part = answerPart(message, label);
   return part.length > ANSWER_TEXT_LIMIT ? `${part.slice(0, ANSWER_TEXT_LIMIT - 1)}…` : part;
 };
+
+/**
+ * A closed question's answer as its agent reads it: a message's answer is the whole message, so its own part;
+ * settled by the agent, the quoted words or the drop's reason as given.
+ */
+const answerForAgent = (row: {
+  readonly label: string;
+  readonly answerText: string | null;
+  readonly settledBy: string | null;
+}) =>
+  row.answerText === null
+    ? null
+    : row.settledBy === "agent"
+      ? row.answerText
+      : answerPreview(row.answerText, row.label);
 
 // A pinned message's row in the Tracker shows its first line, cut to this; the message is in the thread.
 const PINNED_LINE_LIMIT = 200;
@@ -143,7 +171,36 @@ interface QuestionRow {
   readonly resolvedAt: string | null;
   /** 'agent' when t3_question settled it (fork migration 008); NULL otherwise. */
   readonly settledBy: string | null;
+  /** The columns fork migration 011 added: a tool-asked question's parts, NULL on a reply's. */
+  readonly origin: "reply" | "tool";
+  readonly optionsJson: string | null;
+  readonly pick: string | null;
+  readonly reason: string | null;
+  readonly context: string | null;
+  readonly blocks: string | null;
+  readonly oneWay: number | null;
+  readonly matchedOption: string | null;
+  /** The run whose `ask` asked its current wording (`askingRun`); NULL for a reply's. */
+  readonly askedInRun: string | null;
 }
+
+/** A message's closing as applied: each question it closes, with the asking it was read in. */
+interface ReadClosing {
+  readonly answered: ReadonlyArray<{ readonly label: string; readonly askedIn: string }>;
+  readonly dropped: ReadonlyArray<{ readonly label: string; readonly askedIn: string }>;
+}
+
+// A tool-asked question's options as stored (fork migration 011); the server wrote them, from a checked ask.
+const decodeOptions = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Array(ThreadDecisionOption)),
+);
+const optionsOf = (json: string | null) =>
+  json === null ? null : Option.getOrNull(decodeOptions(json));
+const encodeOptions = Schema.encodeSync(Schema.fromJsonString(Schema.Array(ThreadDecisionOption)));
+
+// The id of one `ask` or `decided` call: what its rows name as the reply that asked them (`askedIn`). Not a
+// message id: the call has none, and `origin` tells such rows apart.
+const newCallId = () => `ask-${SecureRandom.uuidV4Unsafe()}`;
 
 const ARTIFACT_TITLE_LIMIT = 200;
 const ARTIFACT_DESCRIPTION_LIMIT = 1000;
@@ -322,9 +379,44 @@ export interface AgentQuestion {
   readonly label: string;
   readonly text: string;
   readonly state: ThreadDecisionQuestion["state"];
-  /** The reply that asked it: what `answer` and `drop` name it by, so a re-ask since is refused. */
+  /**
+   * The reply that asked it, or the `ask` call: what `answer` and `drop` name it by, so a re-ask since
+   * is refused.
+   */
   readonly askedIn: string;
   readonly askedAt: string;
+  readonly origin: ThreadDecisionQuestion["origin"];
+  /** What a tool-asked question offered; null for a reply's. */
+  readonly options: ReadonlyArray<ThreadDecisionOption> | null;
+  /** "" for a reply's question asked without one. */
+  readonly pick: string;
+  /** The owner's part of the message that answered it, the agent's quoted words, or its drop reason. */
+  readonly answer: string | null;
+  /** The option the answer chose, when it reads as one. */
+  readonly matchedOption: string | null;
+  /** Who closed it: the owner (a message, a card, Dismiss) or this thread's agent; null while open. */
+  readonly answeredBy: "user" | "agent" | null;
+  /** Each `ask` of a tool-asked label, oldest first; empty for a reply's. */
+  readonly revisions: ReadonlyArray<{
+    readonly askedIn: string;
+    readonly askedAt: string;
+    readonly text: string;
+  }>;
+}
+
+/** An agent's `ask` of its own thread's questions; a `label` re-asks one it asked through `ask`. */
+export interface ThreadQuestionAsk {
+  readonly threadId: ThreadId;
+  readonly questions: ReadonlyArray<ToolAskQuestion>;
+}
+
+/** What `ask` returns per question: its label, the call it is now asked in, and its state after. */
+export interface AskedQuestion {
+  readonly label: string;
+  readonly askedIn: string;
+  readonly state: ThreadDecisionQuestion["state"];
+  /** The answer that keeps a re-ask closed (`answerForAgent`); null when it is open. */
+  readonly answer: string | null;
 }
 
 /** Whether `text` says `words`, ignoring case and how whitespace runs: an answer must quote the owner. */
@@ -376,6 +468,18 @@ export class ThreadDecisions extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<AgentQuestion>, ThreadDecisionsError>;
     /** Closes an open question as its agent settled it (t3_question's `answer` and `drop`). */
     readonly settle: (input: ThreadQuestionSettlement) => Effect.Effect<void, ThreadDecisionsError>;
+    /**
+     * Records questions its agent asks through t3_question's `ask`, at once, with the next labels; a
+     * `label` re-asks one it asked so before, as a new revision, reopening it if closed.
+     */
+    readonly ask: (
+      input: ThreadQuestionAsk,
+    ) => Effect.Effect<ReadonlyArray<AskedQuestion>, ThreadDecisionsError>;
+    /** Records choices its agent made without asking (t3_question's `decided`); each gets a Veto. */
+    readonly decided: (input: {
+      readonly threadId: ThreadId;
+      readonly items: ReadonlyArray<string>;
+    }) => Effect.Effect<void, ThreadDecisionsError>;
     /**
      * Starts the one-time judging of the thread's messages from before the judge took over, in the
      * service's scope; refused while one runs, once one succeeded, or with nothing to read. The fiber
@@ -469,6 +573,17 @@ export const layer = Layer.effect(
     // (createOrchestrationV2TurnItemVisibility), and the Tracker reads the same transcript.
     const inTranscript = () => sql`(run.status IS NOT 'rolled_back')`;
 
+    // The run whose t3_question `ask` asked a question's current wording (its revision of that `askedIn`),
+    // for the fork_thread_decision_questions row in scope; NULL for a reply's question, or an ask from no run.
+    // One run's calls are one asking, as one reply's questions are: "go with your picks" and the composer's
+    // card take them together.
+    const askingRun = () => sql`(
+      SELECT revision.run_id FROM fork_thread_decision_question_revisions AS revision
+      WHERE revision.thread_id = fork_thread_decision_questions.thread_id
+        AND revision.label = fork_thread_decision_questions.label
+        AND revision.asked_in = fork_thread_decision_questions.source_message_id
+    )`;
+
     // A messages row (its run joined as `run`) that reached, or waits to reach, the agent: its run did not
     // end before it started, and no rewind took it out. Not runStarted: a send still queued counts here.
     const reached = () => sql`(${neverStarted()} IS NOT 1 AND ${inTranscript()})`;
@@ -505,27 +620,60 @@ export const layer = Layer.effect(
       return "main" as const;
     });
 
-    // Closes, as one message's closing, the open questions it names. Inside the caller's transaction.
+    // The option each answered tool-asked question's answer chose (fork migration 011's `matched_option`), for
+    // rows not yet matched. Inside the caller's transaction, after its closings. Ceiling: an answer that chose
+    // no option is read again on every closing in its thread; a thread holds few such rows.
+    const matchOptions = Effect.fn("ThreadDecisions.matchOptions")(function* (threadId: ThreadId) {
+      const rows = yield* sql<{
+        readonly label: string;
+        readonly answerText: string;
+        readonly optionsJson: string;
+        readonly pick: string;
+      }>`
+        SELECT label, answer_text AS "answerText", options_json AS "optionsJson", pick
+        FROM fork_thread_decision_questions
+        WHERE thread_id = ${threadId} AND origin = 'tool' AND state = 'answered'
+          AND options_json IS NOT NULL AND answer_text IS NOT NULL AND matched_option IS NULL
+      `;
+      for (const row of rows) {
+        const options = optionsOf(row.optionsJson);
+        const matched =
+          options === null ? null : matchedOption(row.answerText, row.label, options, row.pick);
+        if (matched === null) continue;
+        yield* sql`
+          UPDATE fork_thread_decision_questions SET matched_option = ${matched}
+          WHERE thread_id = ${threadId} AND label = ${row.label}
+        `;
+      }
+    });
+
+    // Closes, as one message's closing, the open questions it names, each only while still asked as it was
+    // read (`askedIn`): `ask` re-asks outside the thread's lock, so during a judge call, and the answer was
+    // given to the wording read. A question asked again since stays open for the next sync. Inside the
+    // caller's transaction.
     const applyClosing = Effect.fn("ThreadDecisions.applyClosing")(function* (
       threadId: ThreadId,
       row: Pick<MessageRow, "messageId" | "createdAt"> & { readonly text: string },
-      closing: Closing,
+      closing: ReadClosing,
     ) {
       let closed = 0;
-      for (const [state, labels] of [
+      for (const [state, questions] of [
         ["answered", closing.answered],
         ["dropped", closing.dropped],
       ] as const) {
-        if (labels.length === 0) continue;
-        const rows = yield* sql`
-          UPDATE fork_thread_decision_questions
-          SET state = ${state}, answer_text = ${row.text},
-            answer_message_id = ${row.messageId}, resolved_at = ${row.createdAt}, settled_by = NULL
-          WHERE thread_id = ${threadId} AND state = 'open' AND ${sql.in("label", labels)}
-          RETURNING label
-        `;
-        closed += rows.length;
+        for (const question of questions) {
+          const rows = yield* sql`
+            UPDATE fork_thread_decision_questions
+            SET state = ${state}, answer_text = ${row.text},
+              answer_message_id = ${row.messageId}, resolved_at = ${row.createdAt}, settled_by = NULL
+            WHERE thread_id = ${threadId} AND state = 'open' AND label = ${question.label}
+              AND source_message_id = ${question.askedIn}
+            RETURNING label
+          `;
+          closed += rows.length;
+        }
       }
+      if (closed > 0) yield* matchOptions(threadId);
       return closed;
     });
 
@@ -598,6 +746,49 @@ export const layer = Layer.effect(
               WHERE thread_id = ${threadId} AND label = ${label}
             `;
       }
+      // A tool-asked question's revisions from a rewound run go (FORK.md, "Asked through t3_question"): the row
+      // takes back its newest revision still in the transcript and keeps its state, as a reply's re-ask does
+      // above, or goes with its last revision.
+      const rewoundRevisions = yield* sql<{ readonly label: string; readonly askedIn: string }>`
+        SELECT revision.label, revision.asked_in AS "askedIn"
+        FROM fork_thread_decision_question_revisions AS revision
+        JOIN orchestration_v2_projection_runs AS run ON run.run_id = revision.run_id
+        WHERE revision.thread_id = ${threadId} AND NOT ${inTranscript()}
+      `;
+      const rewoundAsks = [...new Set(rewoundRevisions.map((revision) => revision.askedIn))];
+      for (const label of new Set(rewoundRevisions.map((revision) => revision.label))) {
+        yield* sql`
+          DELETE FROM fork_thread_decision_question_revisions
+          WHERE thread_id = ${threadId} AND label = ${label} AND ${sql.in("asked_in", rewoundAsks)}
+        `;
+        const [kept] = yield* sql<{
+          readonly askedIn: string;
+          readonly askedAt: string;
+          readonly text: string;
+          readonly optionsJson: string | null;
+          readonly pick: string;
+          readonly reason: string;
+          readonly context: string | null;
+          readonly blocks: string | null;
+          readonly oneWay: number;
+        }>`
+          SELECT asked_in AS "askedIn", asked_at AS "askedAt", text, options_json AS "optionsJson",
+            pick, reason, context, blocks, one_way AS "oneWay"
+          FROM fork_thread_decision_question_revisions
+          WHERE thread_id = ${threadId} AND label = ${label}
+          ORDER BY revision DESC
+          LIMIT 1
+        `;
+        yield* kept === undefined
+          ? sql`DELETE FROM fork_thread_decision_questions WHERE thread_id = ${threadId} AND label = ${label}`
+          : sql`
+              UPDATE fork_thread_decision_questions
+              SET text = ${kept.text}, source_message_id = ${kept.askedIn}, asked_at = ${kept.askedAt},
+                options_json = ${kept.optionsJson}, pick = ${kept.pick}, reason = ${kept.reason},
+                context = ${kept.context}, blocks = ${kept.blocks}, one_way = ${kept.oneWay}
+              WHERE thread_id = ${threadId} AND label = ${label}
+            `;
+      }
       // A card's closing records no item (answer_message_id NULL, resolved at the card's updated_at, which a
       // rewind leaves as it was), so it is found by that time among the rewound runs' answered cards.
       // Ceiling: a card in the transcript resolved at the same millisecond in the same thread reopens too;
@@ -605,7 +796,7 @@ export const layer = Layer.effect(
       const reopened = yield* sql`
         UPDATE fork_thread_decision_questions
         SET state = 'open', answer_text = NULL, answer_message_id = NULL, resolved_at = NULL,
-          settled_by = NULL
+          settled_by = NULL, matched_option = NULL
         WHERE thread_id = ${threadId} AND state IN ('answered', 'dropped')
           AND (
             answer_message_id IN (${rewoundMessages(threadId)})
@@ -619,9 +810,16 @@ export const layer = Layer.effect(
           )
         RETURNING label
       `;
+      // A choice `decided` recorded names its call, not a message: its run says whether it was rewound.
       const undecided = yield* sql`
         DELETE FROM fork_thread_decided_without_asking
-        WHERE thread_id = ${threadId} AND message_id IN (${rewoundMessages(threadId)})
+        WHERE thread_id = ${threadId} AND (
+          message_id IN (${rewoundMessages(threadId)})
+          OR run_id IN (
+            SELECT run.run_id FROM orchestration_v2_projection_runs AS run
+            WHERE run.thread_id = ${threadId} AND NOT ${inTranscript()}
+          )
+        )
         RETURNING message_id
       `;
       const unpinned = yield* sql`
@@ -638,11 +836,15 @@ export const layer = Layer.effect(
       `;
       const rewarned = yield* sql`
         UPDATE fork_thread_decision_finder_lines SET state = 'unread', cleared_by = NULL
-        WHERE thread_id = ${threadId} AND cleared_by IN (${rewoundMessages(threadId)})
+        WHERE thread_id = ${threadId} AND (
+          cleared_by IN (${rewoundMessages(threadId)})
+          ${rewoundAsks.length === 0 ? sql`` : sql`OR ${sql.in("cleared_by", rewoundAsks)}`}
+        )
         RETURNING line_number
       `;
       return (
         gone.length > 0 ||
+        rewoundRevisions.length > 0 ||
         reopened.length > 0 ||
         undecided.length > 0 ||
         unpinned.length > 0 ||
@@ -658,7 +860,7 @@ export const layer = Layer.effect(
       threadId: ThreadId,
       rows: ReadonlyArray<MessageRow>,
       replies: ReadonlySet<string>,
-      closings: ReadonlyMap<string, Closing>,
+      closings: ReadonlyMap<string, ReadClosing>,
       found: ReadonlyMap<string, FinderReading> = new Map(),
     ) {
       const last = rows.at(-1);
@@ -670,6 +872,14 @@ export const layer = Layer.effect(
         WHERE thread_id = ${threadId} AND deleted_at IS NOT NULL
       `;
       if (deleted !== undefined) return false;
+      // The picks of the questions asked through t3_question's `ask`, which the text never rewrites. Read once:
+      // nothing in this transaction asks one.
+      const toolPicks = new Map(
+        (yield* sql<{ readonly label: string; readonly pick: string }>`
+          SELECT label, pick FROM fork_thread_decision_questions
+          WHERE thread_id = ${threadId} AND origin = 'tool'
+        `).map((tool) => [tool.label, tool.pick]),
+      );
       let changed = false;
       for (const row of rows) {
         if (row.text === null) continue;
@@ -691,12 +901,42 @@ export const layer = Layer.effect(
                     AND (answer_run.ordinal > ${row.runOrdinal} OR answer_run.status = 'queued')
                 )`;
           const finder = found.get(row.messageId);
+          const toolAsked = new Set<string>();
           for (const question of [...read.questions, ...(finder?.questions ?? [])]) {
             // Only a re-ask in session-kit's shape (key words and a question, a pick or not) reopens or
             // rewords a known label (askedInTranscript mirrors it). An unshaped line about it ("Q4 remains open", or an agent echoing "Q7: nothing to change."
             // after the user answered) changes nothing: echoes reopened answered questions (2026-11-17). A
             // label never seen before is still recorded.
             const shaped = asksByPattern(question.text);
+            // The text never rewrites a question asked through t3_question's `ask` (its re-ask is `ask`'s
+            // `label`). A shaped line of one with another pick, or none, asks something the row does not hold,
+            // so it warns as a line no reading took; one repeating the pick is an echo, and quiet.
+            const toolPick = toolPicks.get(question.label);
+            if (toolPick !== undefined) {
+              toolAsked.add(question.label);
+              const differs =
+                shaped &&
+                optionComparable(splitQuestion(question.text).pick) !== optionComparable(toolPick);
+              const line = !differs
+                ? undefined
+                : "lineNumber" in question
+                  ? { lineNumber: question.lineNumber, line: question.text }
+                  : askingLine(row.text, question.label);
+              if (line !== undefined) {
+                const warned = yield* sql`
+                  INSERT INTO fork_thread_decision_finder_lines (
+                    thread_id, message_id, line_number, label, line, state
+                  ) VALUES (
+                    ${threadId}, ${row.messageId}, ${line.lineNumber}, ${question.label}, ${line.line},
+                    'unread'
+                  )
+                  ON CONFLICT DO UPDATE SET state = 'unread', line = excluded.line
+                  RETURNING line_number
+                `;
+                changed ||= warned.length > 0;
+              }
+              continue;
+            }
             const asked = yield* sql`
               INSERT INTO fork_thread_decision_questions (
                 thread_id, label, label_number, text, source_message_id, asked_at, state
@@ -744,6 +984,7 @@ export const layer = Layer.effect(
               WHERE thread_id = ${threadId} AND message_id = ${row.messageId} AND state = 'pending'
             `;
             for (const question of finder.questions) {
+              if (toolAsked.has(question.label)) continue;
               yield* sql`
                 INSERT INTO fork_thread_decision_finder_lines (
                   thread_id, message_id, line_number, label, line, state
@@ -802,14 +1043,32 @@ export const layer = Layer.effect(
       useJudge: boolean,
       skip: ReadonlySet<string> = new Set(),
     ) {
-      const open = (yield* sql<JudgedQuestion>`
-        SELECT label, text, source_message_id AS "sourceMessageId", asked_at AS "askedAt"
+      // A tool-asked question's options ride after its reason, so the judge can read "the second one".
+      const open = (yield* sql<
+        JudgedQuestion & { readonly askedIn: string; readonly optionsJson: string | null }
+      >`
+        SELECT label, text, COALESCE(${askingRun()}, source_message_id) AS turn,
+          source_message_id AS "askedIn", asked_at AS "askedAt", options_json AS "optionsJson"
         FROM fork_thread_decision_questions
         WHERE thread_id = ${threadId} AND state = 'open' AND asked_at < ${row.createdAt}
         ORDER BY asked_at, label_number
-      `).filter((question) => !skip.has(question.label));
+      `)
+        .filter((question) => !skip.has(question.label))
+        .map(({ optionsJson, ...question }) => {
+          const options = optionsOf(optionsJson);
+          return options === null
+            ? question
+            : {
+                ...question,
+                text: `${question.text} (options: ${options.map((option, index) => `${index + 1}. ${option.label}`).join("; ")})`,
+              };
+        });
       if (open.length === 0) return undefined;
-      if (!useJudge) return { closing: closingFor(row.text, open), judged: false };
+      const asRead = (closing: Closing): ReadClosing => ({
+        answered: open.filter((question) => closing.answered.includes(question.label)),
+        dropped: open.filter((question) => closing.dropped.includes(question.label)),
+      });
+      if (!useJudge) return { closing: asRead(closingFor(row.text, open)), judged: false };
       // The reply the message follows: whether a bare "yes" assents to the question block depends on it.
       const [reply] = yield* sql<{ readonly text: string }>`
         SELECT json_extract(message.payload_json, '$.text') AS text
@@ -829,8 +1088,8 @@ export const layer = Layer.effect(
         message: row.text,
       });
       return judged === undefined
-        ? { closing: closingFor(row.text, open), judged: false }
-        : { closing: judged, judged: true };
+        ? { closing: asRead(closingFor(row.text, open)), judged: false }
+        : { closing: asRead(judged), judged: true };
     });
 
     // The finder's reading of each reply among `rows` with a label line the pattern did not read, for
@@ -1060,10 +1319,10 @@ export const layer = Layer.effect(
           // answers nothing else. A question asked again after the card stays open.
           const open = yield* sql<{
             readonly label: string;
-            readonly sourceMessageId: string;
+            readonly turn: string;
             readonly askedAt: string;
           }>`
-            SELECT label, source_message_id AS "sourceMessageId", asked_at AS "askedAt"
+            SELECT label, source_message_id AS turn, asked_at AS "askedAt"
             FROM fork_thread_decision_questions
             WHERE thread_id = ${threadId} AND label = ${label} AND state = 'open'
               AND asked_at < ${card.updatedAt}
@@ -1081,6 +1340,7 @@ export const layer = Layer.effect(
           changed = true;
         }
       }
+      if (changed) yield* matchOptions(threadId);
       yield* sql`
         INSERT INTO fork_thread_decision_sync (
           thread_id, after_created_at, after_message_id, after_item_updated_at, after_item_id
@@ -1455,24 +1715,33 @@ export const layer = Layer.effect(
 
     const snapshot = Effect.fn("ThreadDecisions.snapshot")(
       function* (threadId: ThreadId) {
+        // Newest asking first (a reply, or one run's `ask` calls), its blocking questions first within it.
         const questions = yield* sql<QuestionRow>`
-          SELECT
-            label, text, source_message_id AS "sourceMessageId", asked_at AS "askedAt", state,
-            answer_text AS "answerText",
-            answer_message_id AS "answerMessageId",
-            resolved_at AS "resolvedAt",
-            settled_by AS "settledBy"
-          FROM fork_thread_decision_questions
-          WHERE thread_id = ${threadId}
-          ORDER BY asked_at DESC, label_number ASC
+          SELECT * FROM (
+            SELECT
+              label, text, source_message_id AS "sourceMessageId", asked_at AS "askedAt", state,
+              answer_text AS "answerText",
+              answer_message_id AS "answerMessageId",
+              resolved_at AS "resolvedAt",
+              settled_by AS "settledBy",
+              origin, options_json AS "optionsJson", pick, reason, context, blocks,
+              one_way AS "oneWay", matched_option AS "matchedOption", ${askingRun()} AS "askedInRun",
+              label_number
+            FROM fork_thread_decision_questions
+            WHERE thread_id = ${threadId}
+          )
+          ORDER BY
+            MAX("askedAt") OVER (PARTITION BY COALESCE("askedInRun", "sourceMessageId")) DESC,
+            COALESCE("askedInRun", "sourceMessageId"), blocks IS NULL, "askedAt" DESC, label_number ASC
         `;
         const decided = yield* sql<{
           readonly messageId: string;
           readonly ordinal: number;
           readonly text: string;
           readonly createdAt: string;
+          readonly origin: "reply" | "tool";
         }>`
-          SELECT message_id AS "messageId", ordinal, text, created_at AS "createdAt"
+          SELECT message_id AS "messageId", ordinal, text, created_at AS "createdAt", origin
           FROM fork_thread_decided_without_asking
           WHERE thread_id = ${threadId}
           ORDER BY created_at DESC, ordinal ASC
@@ -1611,7 +1880,13 @@ export const layer = Layer.effect(
           threadId,
           questions: questions.map((row): ThreadDecisionQuestion => ({
             label: row.label,
-            ...splitQuestion(row.text),
+            ...(row.origin === "tool"
+              ? {
+                  ...askedParts(row.label, row.text, row.pick ?? "", row.reason ?? ""),
+                  pick: row.pick ?? "",
+                  reason: row.reason ?? "",
+                }
+              : splitQuestion(row.text)),
             sourceMessageId: MessageId.make(row.sourceMessageId),
             askedAt: row.askedAt,
             state: row.state,
@@ -1620,6 +1895,13 @@ export const layer = Layer.effect(
               row.answerMessageId === null ? null : MessageId.make(row.answerMessageId),
             resolvedAt: row.resolvedAt,
             settledByAgent: row.settledBy === "agent",
+            origin: row.origin,
+            options: optionsOf(row.optionsJson),
+            context: row.context,
+            blocks: row.blocks,
+            oneWay: row.oneWay === 1,
+            matchedOption: row.matchedOption,
+            askedInRun: row.askedInRun,
           })),
           decidedWithoutAsking: decided.map((row) => ({
             ...row,
@@ -1700,7 +1982,7 @@ export const layer = Layer.effect(
             const reopened = yield* sql`
               UPDATE fork_thread_decision_questions
               SET state = 'open', answer_text = NULL, answer_message_id = NULL, resolved_at = NULL,
-                settled_by = NULL
+                settled_by = NULL, matched_option = NULL
               WHERE thread_id = ${input.threadId} AND label = ${input.label}
                 AND source_message_id = ${input.sourceMessageId} AND state <> 'open'
               RETURNING label
@@ -1768,26 +2050,66 @@ export const layer = Layer.effect(
       });
     });
 
+    // Open first in asking order, those that block something first within one asking; then the newest closed.
     const agentQuestions = Effect.fn("ThreadDecisions.agentQuestions")(function* (
       threadId: ThreadId,
     ) {
       yield* refuseUnlessMain(threadId);
-      return yield* sql<AgentQuestion>`
-        SELECT * FROM (
-          SELECT label, text, state, source_message_id AS "askedIn", asked_at AS "askedAt"
-          FROM fork_thread_decision_questions
-          WHERE thread_id = ${threadId} AND state = 'open'
-          ORDER BY asked_at, label_number
-        )
-        UNION ALL
-        SELECT * FROM (
-          SELECT label, text, state, source_message_id AS "askedIn", asked_at AS "askedAt"
-          FROM fork_thread_decision_questions
-          WHERE thread_id = ${threadId} AND state <> 'open'
-          ORDER BY resolved_at DESC, label_number
-          LIMIT ${AGENT_QUESTIONS_CLOSED_LIMIT}
-        )
-      `.pipe(Effect.mapError(fail("Could not list this thread's questions.")));
+      return yield* Effect.gen(function* () {
+        const columns = sql`label, text, state, source_message_id AS "askedIn", asked_at AS "askedAt",
+          origin, options_json AS "optionsJson", pick, answer_text AS "answerText",
+          matched_option AS "matchedOption", settled_by AS "settledBy"`;
+        const rows = yield* sql<
+          Pick<AgentQuestion, "label" | "text" | "state" | "askedIn" | "askedAt"> &
+            Pick<QuestionRow, "origin" | "optionsJson" | "pick" | "matchedOption" | "settledBy"> & {
+              readonly answerText: string | null;
+            }
+        >`
+          SELECT * FROM (
+            SELECT ${columns}
+            FROM fork_thread_decision_questions
+            WHERE thread_id = ${threadId} AND state = 'open'
+            ORDER BY
+              MIN(asked_at) OVER (PARTITION BY COALESCE(${askingRun()}, source_message_id)),
+              COALESCE(${askingRun()}, source_message_id), blocks IS NULL, asked_at, label_number
+          )
+          UNION ALL
+          SELECT * FROM (
+            SELECT ${columns}
+            FROM fork_thread_decision_questions
+            WHERE thread_id = ${threadId} AND state <> 'open'
+            ORDER BY resolved_at DESC, label_number
+            LIMIT ${AGENT_QUESTIONS_CLOSED_LIMIT}
+          )
+        `;
+        const revisions = yield* sql<{
+          readonly label: string;
+          readonly askedIn: string;
+          readonly askedAt: string;
+          readonly text: string;
+        }>`
+          SELECT label, asked_in AS "askedIn", asked_at AS "askedAt", text
+          FROM fork_thread_decision_question_revisions
+          WHERE thread_id = ${threadId}
+          ORDER BY revision
+        `;
+        return rows.map((row): AgentQuestion => ({
+          label: row.label,
+          text: row.text,
+          state: row.state,
+          askedIn: row.askedIn,
+          askedAt: row.askedAt,
+          origin: row.origin,
+          options: optionsOf(row.optionsJson),
+          pick: row.origin === "tool" ? (row.pick ?? "") : splitQuestion(row.text).pick,
+          answer: answerForAgent(row),
+          matchedOption: row.matchedOption,
+          answeredBy: row.state === "open" ? null : row.settledBy === "agent" ? "agent" : "user",
+          revisions: revisions
+            .filter((revision) => revision.label === row.label)
+            .map(({ label: _label, ...revision }) => revision),
+        }));
+      }).pipe(Effect.mapError(fail("Could not list this thread's questions.")));
     });
 
     // Guarded as Dismiss is, and like it outside the thread's lock: only an open question as listed (its
@@ -1822,7 +2144,10 @@ export const layer = Layer.effect(
             AND source_message_id = ${input.askedIn} AND state = 'open'
           RETURNING label
         `;
-        if (settled.length > 0) return "settled" as const;
+        if (settled.length > 0) {
+          yield* matchOptions(input.threadId);
+          return "settled" as const;
+        }
         const [current] = yield* sql<{ readonly state: string; readonly askedIn: string }>`
           SELECT state, source_message_id AS "askedIn" FROM fork_thread_decision_questions
           WHERE thread_id = ${input.threadId} AND label = ${input.label}
@@ -1849,6 +2174,187 @@ export const layer = Layer.effect(
                   ? `not settled: \`words\` are not in ${outcome.notQuoted}; quote the user's own words from it.`
                   : `not settled: ${label} is already ${outcome.closed}.`,
       });
+    });
+
+    // The run that called a tool now: the thread's newest run that started and has not ended. Its id ties what
+    // `ask` and `decided` record to the transcript (a rewind of it takes them out); its ordinal is what a
+    // re-ask can have seen. None when the call comes from no running run.
+    const callerRun = (threadId: ThreadId) =>
+      sql<{ readonly runId: string; readonly ordinal: number }>`
+        SELECT run_id AS "runId", ordinal FROM orchestration_v2_projection_runs
+        WHERE thread_id = ${threadId} AND json_extract(payload_json, '$.startedAt') IS NOT NULL
+          AND ${sql.in("status", [...ENDED_RUN_STATUSES])} IS NOT 1
+        ORDER BY ordinal DESC
+        LIMIT 1
+      `.pipe(Effect.map(([run]) => run));
+
+    // t3_question's `ask` (FORK.md, "Asked through t3_question"): it never waits, so it takes no thread lock (a
+    // judge call can hold it 20 s). One transaction numbers and writes the rows, so no sync takes a label between
+    // them: past the highest the thread holds, asked in text or here, or named on a warned line. A reply not yet
+    // synced can still hold one (FORK.md's known limit (a)).
+    const ask = Effect.fn("ThreadDecisions.ask")(function* (input: ThreadQuestionAsk) {
+      yield* refuseUnlessMain(input.threadId);
+      const problem = askProblem(input.questions);
+      if (problem !== undefined) {
+        return yield* new ThreadDecisionsError({ message: `not asked:\n${problem}` });
+      }
+      const { threadId } = input;
+      const now = DateTime.formatIso(yield* DateTime.now);
+      const askedIn = newCallId();
+      const outcome = yield* Effect.gen(function* () {
+        const run = yield* callerRun(threadId);
+        const reasked = input.questions.flatMap((q) => (q.label === undefined ? [] : [q.label]));
+        const known = new Map(
+          (reasked.length === 0
+            ? []
+            : yield* sql<{ readonly label: string; readonly origin: string }>`
+                SELECT label, origin FROM fork_thread_decision_questions
+                WHERE thread_id = ${threadId} AND ${sql.in("label", reasked)}
+              `
+          ).map((row) => [row.label, row.origin]),
+        );
+        const refused = reasked.flatMap((label) =>
+          known.get(label) === "tool"
+            ? []
+            : known.has(label)
+              ? [
+                  `${label} was asked in a reply; ask it again there, or ask a new question without \`label\`.`,
+                ]
+              : [
+                  `${label} is not a question you asked in this thread; leave \`label\` out to ask a new one.`,
+                ],
+        );
+        if (refused.length > 0) return { refused: refused.join("\n") } as const;
+        const [highest] = yield* sql<{ readonly number: number | null }>`
+          SELECT MAX(number) AS number FROM (
+            SELECT label_number AS number FROM fork_thread_decision_questions WHERE thread_id = ${threadId}
+            UNION ALL
+            SELECT CAST(substr(label, 2) AS INTEGER) FROM fork_thread_decision_finder_lines
+            WHERE thread_id = ${threadId}
+          )
+        `;
+        let next = (highest?.number ?? 0) + 1;
+        const asked: AskedQuestion[] = [];
+        for (const question of input.questions) {
+          const q = trimmedAsk(question);
+          const label = question.label ?? `Q${next++}`;
+          // A re-ask leaves a question that a message the calling run could not have seen closed (a later
+          // run's, or one still queued, with or without a calling run: applyRows' rule for a reply) exactly as it is, with no revision: that
+          // answer was given to the wording it holds. The result gives the answer instead.
+          if (question.label !== undefined) {
+            const [kept] = yield* sql<{
+              readonly state: ThreadDecisionQuestion["state"];
+              readonly askedIn: string;
+              readonly answerText: string | null;
+              readonly settledBy: string | null;
+            }>`
+              SELECT state, source_message_id AS "askedIn", answer_text AS "answerText",
+                settled_by AS "settledBy"
+              FROM fork_thread_decision_questions
+              WHERE thread_id = ${threadId} AND label = ${label} AND state <> 'open'
+                AND EXISTS (
+                  SELECT 1
+                  FROM orchestration_v2_projection_messages AS answer
+                  JOIN orchestration_v2_projection_runs AS answer_run
+                    ON answer_run.run_id = answer.run_id
+                  WHERE answer.message_id = fork_thread_decision_questions.answer_message_id
+                    AND (${run === undefined ? sql`0` : sql`answer_run.ordinal > ${run.ordinal}`}
+                      OR answer_run.status = 'queued')
+                )
+            `;
+            if (kept !== undefined) {
+              asked.push({
+                label,
+                askedIn: kept.askedIn,
+                state: kept.state,
+                answer: answerForAgent({ label, ...kept }),
+              });
+              continue;
+            }
+          }
+          const text = askedText(label, q);
+          const optionsJson = q.options === null ? null : encodeOptions(q.options);
+          const oneWay = q.oneWay ? 1 : 0;
+          const [revision] = yield* sql<{ readonly last: number | null }>`
+            SELECT MAX(revision) AS last FROM fork_thread_decision_question_revisions
+            WHERE thread_id = ${threadId} AND label = ${label}
+          `;
+          yield* sql`
+            INSERT INTO fork_thread_decision_question_revisions (
+              thread_id, label, revision, asked_in, run_id, asked_at, text, options_json, pick, reason,
+              context, blocks, one_way
+            ) VALUES (
+              ${threadId}, ${label}, ${(revision?.last ?? 0) + 1}, ${askedIn}, ${run?.runId ?? null},
+              ${now}, ${text}, ${optionsJson}, ${q.pick}, ${q.reason}, ${q.context}, ${q.blocks},
+              ${oneWay}
+            )
+          `;
+          if (question.label === undefined) {
+            yield* sql`
+              INSERT INTO fork_thread_decision_questions (
+                thread_id, label, label_number, text, source_message_id, asked_at, state, origin,
+                options_json, pick, reason, context, blocks, one_way
+              ) VALUES (
+                ${threadId}, ${label}, ${Number(label.slice(1))}, ${text}, ${askedIn}, ${now}, 'open',
+                'tool', ${optionsJson}, ${q.pick}, ${q.reason}, ${q.context}, ${q.blocks}, ${oneWay}
+              )
+            `;
+            asked.push({ label, askedIn, state: "open", answer: null });
+            continue;
+          }
+          // Any other re-ask takes the new wording and reopens the question.
+          yield* sql`
+            UPDATE fork_thread_decision_questions
+            SET text = ${text}, source_message_id = ${askedIn}, asked_at = ${now},
+              options_json = ${optionsJson}, pick = ${q.pick}, reason = ${q.reason},
+              context = ${q.context}, blocks = ${q.blocks}, one_way = ${oneWay}, state = 'open',
+              answer_text = NULL, answer_message_id = NULL, resolved_at = NULL, settled_by = NULL,
+              matched_option = NULL
+            WHERE thread_id = ${threadId} AND label = ${label}
+          `;
+          // A warning of a line asking this label is answered by this asking, as a reply's asking clears it.
+          yield* sql`
+            UPDATE fork_thread_decision_finder_lines SET state = 'cleared', cleared_by = ${askedIn}
+            WHERE thread_id = ${threadId} AND label = ${label} AND state = 'unread'
+          `;
+          asked.push({ label, askedIn, state: "open", answer: null });
+        }
+        return { asked } as const;
+      }).pipe(sql.withTransaction, Effect.mapError(fail("Could not record these questions.")));
+      if ("refused" in outcome) {
+        return yield* new ThreadDecisionsError({ message: `not asked:\n${outcome.refused}` });
+      }
+      yield* PubSub.publish(changes, threadId);
+      return outcome.asked;
+    });
+
+    // t3_question's `decided`: choices made without asking, recorded as a reply's "Decided without asking"
+    // section is, under the call's own id (no message names them), with the calling run for a rewind.
+    const decided = Effect.fn("ThreadDecisions.decided")(function* (input: {
+      readonly threadId: ThreadId;
+      readonly items: ReadonlyArray<string>;
+    }) {
+      yield* refuseUnlessMain(input.threadId);
+      const problem = decidedProblem(input.items);
+      if (problem !== undefined) {
+        return yield* new ThreadDecisionsError({ message: `not recorded:\n${problem}` });
+      }
+      const now = DateTime.formatIso(yield* DateTime.now);
+      const askedIn = newCallId();
+      yield* Effect.gen(function* () {
+        const run = yield* callerRun(input.threadId);
+        for (const [ordinal, text] of input.items.entries()) {
+          yield* sql`
+            INSERT INTO fork_thread_decided_without_asking (
+              thread_id, message_id, ordinal, text, created_at, origin, run_id
+            ) VALUES (
+              ${input.threadId}, ${askedIn}, ${ordinal}, ${text.trim()}, ${now}, 'tool',
+              ${run?.runId ?? null}
+            )
+          `;
+        }
+      }).pipe(sql.withTransaction, Effect.mapError(fail("Could not record these choices.")));
+      yield* PubSub.publish(changes, input.threadId);
     });
 
     // The messages a read-back judges: what the sync read from before the judge took over, typed by a
@@ -2247,6 +2753,8 @@ export const layer = Layer.effect(
       dismiss,
       agentQuestions,
       settle,
+      ask,
+      decided,
       readBack,
       park,
       updateParked,

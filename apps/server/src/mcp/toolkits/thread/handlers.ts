@@ -141,6 +141,19 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     McpToolAccess.actsAsCaller((input) =>
       Effect.gen(function* () {
         const { threadId, decisions } = yield* callerQuestions();
+        if (input.action === "ask") {
+          const asked = yield* decisions
+            .ask({ threadId, questions: yield* required(input.questions, "questions") })
+            .pipe(Effect.mapError(questionFailure));
+          return { asked };
+        }
+        if (input.action === "decided") {
+          const items = yield* required(input.items, "items");
+          yield* decisions.decided({ threadId, items }).pipe(Effect.mapError(questionFailure));
+          return {
+            message: `Recorded in the user's Tracker under Decided without asking; they can veto each there.`,
+          };
+        }
         const question = {
           threadId,
           label: yield* required(input.label, "label"),
