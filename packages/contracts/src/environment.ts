@@ -251,6 +251,12 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   issueTrackerAccounts: Schema.optionalKey(Schema.Boolean),
   /** Max count-windowed stream chunks a single WebSocket Ack releases when `?ackWindow=<n>` is set. */
   wsAckWindow: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
+  /**
+   * (fork) The version of the fork's Tracker rows this server's `t3_thread_import` reads
+   * (`THREAD_HANDOFF_ROWS_VERSION`). An Int, not a literal: a newer version must not fail an older
+   * fork's decode of the whole descriptor.
+   */
+  forkThreadRows: Schema.optionalKey(Schema.Int),
 });
 export type ExecutionEnvironmentCapabilities = typeof ExecutionEnvironmentCapabilities.Type;
 
