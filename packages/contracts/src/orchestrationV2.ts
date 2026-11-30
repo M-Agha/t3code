@@ -706,20 +706,42 @@ export const isDelegatedAppThread = (
   thread.lineage.relationshipToParent === "subagent" || thread.delegatedFrom != null;
 
 /**
- * Fork-only (MAIN-114): whether a thread holds parks. A side chat, a subagent, a delegated task and
- * a workflow run's agent step never do; ThreadDecisions.park's SQL is held to this by its test.
+ * Fork-only (MAIN-114): whether a thread holds parks, so has a Parked tab. A side chat, a subagent,
+ * a delegated task and a workflow run's agent step never do; ThreadDecisions.park's SQL is held to
+ * this, and to parkRefusal, by its test.
  */
 export const threadParks = (thread: Parameters<typeof isDelegatedAppThread>[0]): boolean =>
   isListedThreadLineage(thread.lineage) && !isDelegatedAppThread(thread);
 
+/** A move under way (`departing`) or made (`departed`): the thread takes nothing new here. */
+export type OrchestrationV2ThreadMove = Extract<
+  OrchestrationV2ThreadHandoff,
+  { state: "departing" | "departed" }
+>;
+
 /**
- * Fork-only (MAIN-114): why `thread` holds no parks, for each refusal's own words; null when
- * threadParks says it does.
+ * Fork-only (MAIN-114): why a park on `thread` is refused, for each refusal's own words; null when
+ * it is taken. A side chat, a subagent and a workflow step hold no parks (threadParks); a thread
+ * that is moving or moved to a linked environment holds the ones it had but takes no new one, which
+ * would stay on this hidden copy (the owner's Q101).
  */
 export const parkRefusal = (
-  thread: Parameters<typeof threadParks>[0],
-): "sideChat" | "subagent" | "workflowStep" | null => {
-  if (threadParks(thread)) return null;
+  thread: Parameters<typeof threadParks>[0] & {
+    // The null too, as client-runtime's EnvironmentThreadShell holds none (as isDelegatedAppThread's).
+    readonly handoff?: OrchestrationV2ThreadHandoff | null | undefined;
+  },
+):
+  | "sideChat"
+  | "subagent"
+  | "workflowStep"
+  | { readonly moved: OrchestrationV2ThreadMove }
+  | null => {
+  if (threadParks(thread)) {
+    const handoff = thread.handoff;
+    return handoff?.state === "departing" || handoff?.state === "departed"
+      ? { moved: handoff }
+      : null;
+  }
   if (thread.lineage.sideChat === true) return "sideChat";
   if (isDelegatedAppThread(thread)) return "subagent";
   // Limit: the last exclusion isListedThreadLineage names. One upstream adds there reads as a

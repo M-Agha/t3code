@@ -21,6 +21,8 @@ const state = vi.hoisted(() => ({
   editingQueuedRun: false,
   // The composer answers a question the agent asked.
   answeringPendingInput: false,
+  // The panel's thread, as the shell store has it; null until it loads.
+  shell: null as Record<string, unknown> | null,
 }));
 vi.mock(import("../../state/query"), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -34,6 +36,10 @@ vi.mock(import("@effect/atom-react"), async (importOriginal) => ({
 // what these tests are about.
 vi.mock(import("../ChatMarkdown"), () => ({
   default: ((props: { readonly text: string }) => <p>{props.text}</p>) as never,
+}));
+vi.mock(import("../../state/entities"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useThreadShell: (() => state.shell) as never,
 }));
 vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -124,6 +130,7 @@ function setup(ids: ReadonlyArray<number>, items: ReadonlyArray<ThreadParkedItem
   state.inDraft = [];
   state.editingQueuedRun = false;
   state.answeringPendingInput = false;
+  state.shell = null;
 }
 
 const command = (input: Record<string, unknown>) => ({
@@ -479,6 +486,44 @@ it("parks from the add field: Enter parks, Shift+Enter is a new line, refusals s
   await expect
     .element(screen.getByRole("alert"))
     .toHaveTextContent("not parked: the text is empty or a placeholder.");
+});
+
+it("turns Park off on a thread moving or moved away, saying where it went, and keeps its items workable", async () => {
+  setup([1]);
+  const lineage = { parentThreadId: null, relationshipToParent: null, rootThreadId: "thread" };
+  const move = { handoffId: "handoff-1", environmentId: "laptop", label: "Laptop" };
+  state.shell = { lineage, title: "Fix CI", handoff: { ...move, state: "departing" } };
+  await using screen = await render(panel());
+  const field = screen.getByRole("textbox", { name: "Park something" });
+  const park = screen.getByRole("button", { name: "Park", exact: true });
+  await expect.element(field).toBeDisabled();
+  await expect.element(park).toBeDisabled();
+  await expect
+    .element(park)
+    .toHaveAccessibleDescription(
+      "This thread is moving to Laptop. Once the move is done, park it in the thread there.",
+    );
+  state.shell = {
+    lineage,
+    title: "Fix CI",
+    handoff: { ...move, state: "departed", threadId: "thread:import:abc" },
+  };
+  await act(() => screen.rerender(panel()));
+  await expect
+    .element(field)
+    .toHaveAccessibleDescription(
+      "This thread moved to Laptop. It continues there as “Fix CI”; park it there.",
+    );
+  // What was parked before the move is still worked here.
+  await pick(screen, "item 1", "Mark done");
+  await vi.waitFor(() =>
+    expect(state.update).toHaveBeenCalledWith(command({ id: 1, action: "done" })),
+  );
+  // A failed move released the thread.
+  state.shell = { lineage, title: "Fix CI", handoff: { ...move, state: "failed", lastError: "x" } };
+  await act(() => screen.rerender(panel()));
+  await expect.element(park).toBeEnabled();
+  await expect.element(field).not.toHaveAttribute("aria-describedby");
 });
 
 it("keeps an open editor where it was, focused and holding its text, as a send marks it Sent", async () => {
