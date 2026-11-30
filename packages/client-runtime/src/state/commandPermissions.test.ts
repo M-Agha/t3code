@@ -158,6 +158,7 @@ describe("command permissions", () => {
     WS_METHODS.threadDecisionsLinkArtifact,
     WS_METHODS.threadDecisionsUnlinkArtifact,
     WS_METHODS.threadDecisionsSetPinned,
+    WS_METHODS.threadDecisionsDismissUnreadLine,
   ])("uses the target grant for both availability and execution of %s", (method) =>
     Effect.gen(function* () {
       const registry = yield* setup;

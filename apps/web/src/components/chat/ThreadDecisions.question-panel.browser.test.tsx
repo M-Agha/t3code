@@ -20,6 +20,7 @@ import { AppRoot } from "~/AppRoot";
 // The route loads ChatView lazily; importing it here keeps its first transform out of the timeout.
 import "~/components/ChatView";
 import { useComposerDraftStore } from "~/composerDraftStore";
+import { assistantCitationFromLocation } from "~/lib/assistantCitationNavigation";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
@@ -98,6 +99,7 @@ const snapshotFor = (
     readBackCount: 0,
     readBack: null,
     pinned: [],
+    unreadLines: [],
   };
 };
 
@@ -1269,4 +1271,83 @@ it("the read-back keeps one bar and live region for its whole run, and its end t
     .toBeVisible();
   await expect.element(readBackButton()).not.toBeInTheDocument();
   expect(document.activeElement).toBe(document.body);
+});
+
+it("warns on the Questions tab of a label line nothing could read, and shows its reply", async () => {
+  const thread = threadWithHistory("thread-decision-unread-lines", 1);
+  await using app = await openThread(thread);
+  await openTracker();
+  await expect.element(tracker.accept("Q4", "yes")).toBeVisible();
+  const warning = () => page.getByRole("region", { name: /^Could not read/ });
+  await expect.element(warning()).not.toBeInTheDocument();
+  const line = {
+    messageId: MessageId.make("reply"),
+    createdAt: "2026-01-01T00:00:00.000Z",
+    lineNumber: 3,
+    label: "Q7",
+    line: "- **Q7, push fork/main:** Force-push it?",
+  };
+  await app.push({ ...snapshotFor(thread), unreadLines: [line] });
+  await expect.element(warning()).toHaveAccessibleName("Could not read 1 label line");
+  await expect.element(warning().getByText(line.line, { exact: true })).toBeVisible();
+  await page
+    .getByRole("button", { name: "Show the reply with Q7's line in the chat", exact: true })
+    .click();
+  // The citation reveal quotes the line from its label on, as the rendered reply has it.
+  await vi.waitFor(() =>
+    expect(assistantCitationFromLocation(`/#${app.router.state.location.hash}`)).toMatchObject({
+      threadId: thread.id,
+      messageId: "reply",
+      text: "Q7, push fork/main: Force-push it?",
+    }),
+  );
+  // It stays with no question open, and goes once the server clears it.
+  await app.push({ ...snapshotFor(thread, { questions: [] }), unreadLines: [line] });
+  await expect.element(page.getByText("No open questions", { exact: true })).toBeVisible();
+  await expect.element(warning()).toBeVisible();
+  await app.push(snapshotFor(thread, { questions: [] }));
+  await expect.element(warning()).not.toBeInTheDocument();
+});
+
+// Fable's P2-2 and P3 (PR #28): a warning no asking will clear has a Dismiss; the list scrolls; and a
+// warning that arrives while the tab is open is announced.
+it("Dismiss on an unread line's warning sends that line, and the warning is announced", async () => {
+  const dismissed: unknown[] = [];
+  using _dismiss = answerRpc(WS_METHODS.threadDecisionsDismissUnreadLine, (input: never) => {
+    dismissed.push(input);
+    return Effect.void;
+  });
+  const thread = threadWithHistory("thread-decision-unread-dismiss", 1);
+  await using app = await openThread(thread, { acceptCommands: true });
+  await openTracker();
+  const announced = () =>
+    page.getByRole("status").filter({ hasText: /^Could not read 1 label line$/ });
+  await expect.element(announced()).not.toBeInTheDocument();
+  const line = {
+    messageId: MessageId.make("reply"),
+    createdAt: "2026-01-01T00:00:00.000Z",
+    lineNumber: 3,
+    label: "Q7",
+    line: "Q7 is recorded.",
+  };
+  await app.push({ ...snapshotFor(thread), unreadLines: [line] });
+  await expect.element(announced()).toBeInTheDocument();
+  const list = page.getByRole("region", { name: /^Could not read/ }).getByRole("list");
+  const style = getComputedStyle(list.element());
+  expect([style.maxHeight === "none", style.overflowY]).toEqual([false, "auto"]);
+  const dismiss = page.getByRole("button", {
+    name: "Dismiss the warning about Q7's line (tells the agent nothing)",
+    exact: true,
+  });
+  await dismiss.click();
+  await vi.waitFor(() =>
+    expect(dismissed).toEqual([{ threadId: thread.id, messageId: "reply", lineNumber: 3 }]),
+  );
+  expect(sentTexts()).toEqual([]);
+  // The row leaves with the snapshot; focus goes to the Questions tab, the last row gone.
+  await app.push(snapshotFor(thread));
+  await expect.element(dismiss).not.toBeInTheDocument();
+  await vi.waitFor(() =>
+    expect(document.activeElement?.getAttribute("data-tracker-control")).toBe("questions"),
+  );
 });
