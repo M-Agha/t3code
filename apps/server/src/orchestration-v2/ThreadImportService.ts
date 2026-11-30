@@ -86,6 +86,12 @@ export class ThreadImportService extends Context.Service<
         readonly linkOrigin: OrchestrationV2LinkOrigin | undefined;
         /** Prepares the thread's checkout, only when this import creates the thread. */
         readonly workspace?: Effect.Effect<ImportedWorkspace, E>;
+        /**
+         * (fork) Runs on every import that continues the thread (the one that wrote it and its history,
+         * or a retry), before the continuation is sent; the import waits for it. It must do its work
+         * once: a retry also follows an import that finished.
+         */
+        readonly afterHistory?: (threadId: ThreadId) => Effect.Effect<void>;
       },
     ) => Effect.Effect<OrchestratorMcpThreadImportResult, ThreadImportError | E>;
   }
@@ -225,6 +231,8 @@ const make = Effect.gen(function* () {
             return yield* new ThreadImportOtherLinkError({ threadId });
           }
         }
+        // (fork) A retry too: one after a crash between the write and this still finds it undone.
+        if (input.afterHistory !== undefined) yield* input.afterHistory(threadId);
         return landed === null;
       }),
     );
