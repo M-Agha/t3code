@@ -36,6 +36,29 @@ describe("summarizeT3ToolCalls", () => {
     ).toBe("Sent 2 messages to 1 thread");
   });
 
+  it("counts the questions t3_question asked and the choices it recorded (fork)", () => {
+    const questions = [{ key: "a b" }, { key: "c d" }];
+    const asked = completed(
+      { action: "ask", questions },
+      { asked: [{ label: "Q6" }, { label: "Q7" }] },
+    );
+    expect(summarizeT3ToolCalls("tracker-ask", [asked]).label).toBe(
+      "Asked 2 questions in the Tracker",
+    );
+    const refused: T3ToolSummaryCall = {
+      input: { action: "ask", questions },
+      output: { isError: true },
+      outcome: "completed",
+    };
+    expect(summarizeT3ToolCalls("tracker-ask", [refused]).label).toBe(
+      "Tried to ask 2 questions in the Tracker",
+    );
+    expect(
+      summarizeT3ToolCalls("tracker-decided", [completed({ action: "decided", items: ["x"] })])
+        .label,
+    ).toBe("Recorded 1 choice made without asking");
+  });
+
   it("counts the pull requests batch link and unlink calls changed", () => {
     const urls = ["https://github.com/o/r/pull/1", "https://github.com/o/r/pull/1", "not-a-pr"];
     const links = completed({ urls }, { linkedCount: 1 });
