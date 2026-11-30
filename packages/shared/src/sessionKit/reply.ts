@@ -1,5 +1,5 @@
-// Verbatim copy of ~/repos/dotfiles/.claude/mods/session-kit/hooks/reply.ts at dotfiles main 7b96f4bc (blob 538be30a).
-// Fork-only: refresh by copying the source again below the marker; drift.test.ts compares them.
+// Verbatim copy of ~/repos/dotfiles/.claude/mods/session-kit/hooks/reply.ts at dotfiles main 3b35fd99 (blob 538be30ae266163c7bac7f05255bf81e014d219e).
+// Fork-only: refresh with ./recopy.sh (FORK.md); drift.test.ts holds the body to the source and the blob.
 // Fork logic built on it lives in ./decisions.ts, never in this file.
 // ---- verbatim copy below ----
 // The board's capture rules, kept free of `$` so the tests run them alone.
