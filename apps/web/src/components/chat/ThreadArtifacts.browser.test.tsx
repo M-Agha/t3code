@@ -72,6 +72,7 @@ const setup = (artifacts: ReadonlyArray<ThreadArtifact>) => {
     readBackCount: 0,
     readBack: null,
     pinned: [],
+    unreadLines: [],
   };
   state.command.mockReset().mockResolvedValue({ _tag: "Success" });
   state.unlink.mockReset().mockResolvedValue({ _tag: "Success" });
