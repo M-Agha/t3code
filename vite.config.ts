@@ -212,7 +212,7 @@ export default defineConfig({
       "apps/mobile/modules/t3-highlights/cpp/generated/**",
       "apps/mobile/modules/t3-highlights/nitrogen/generated/**",
       "*.icon/**",
-      // Fork-only: verbatim copies whose drift test compares them byte for byte with their sources.
+      // Fork-only: verbatim copies whose drift test holds them to their sources and their headers' blob ids.
       "packages/shared/src/sessionKit/reply.ts",
       "packages/shared/src/sessionKit/judge.ts",
     ],
