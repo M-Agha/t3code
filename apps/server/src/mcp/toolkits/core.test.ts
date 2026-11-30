@@ -151,10 +151,13 @@ it.effect("checks capability through the production registration", () =>
 );
 
 it.effect(
-  "t3_park parks for the main thread and refuses a delegated child, a side chat or a placeholder",
+  "t3_park parks for the main thread and refuses a delegated child, a side chat, a moved thread or a placeholder",
   () => {
     const child = ThreadId.make("mcp-core-child");
     const sideChat = ThreadId.make("mcp-core-side-chat");
+    const moving = ThreadId.make("mcp-core-moving");
+    const moved = ThreadId.make("mcp-core-moved");
+    const move = { handoffId: "handoff-1", environmentId: "laptop", label: "Laptop" };
     return Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* sql`
@@ -164,7 +167,13 @@ it.effect(
       ) VALUES (${threadId}, 'project', 'Thread', 'codex', 'full-access', 'default',
         '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', '{}'),
         (${sideChat}, 'project', 'Side chat', 'codex', 'full-access', 'default',
-        '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', '{"lineage":{"sideChat":true}}')
+        '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', '{"lineage":{"sideChat":true}}'),
+        (${moving}, 'project', 'Moving', 'codex', 'full-access', 'default',
+        '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z',
+        ${JSON.stringify({ handoff: { ...move, state: "departing" } })}),
+        (${moved}, 'project', 'Moved', 'codex', 'full-access', 'default',
+        '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z',
+        ${JSON.stringify({ handoff: { ...move, state: "departed", threadId: "thread:import:abc" } })})
     `;
       const server = yield* McpServer.McpServer;
       const park = (caller: ThreadId, text: string) =>
@@ -187,6 +196,17 @@ it.effect(
       expect(declaredFailure(yield* park(sideChat, "follow up on the CI cache"))).toMatchObject({
         code: "invalid_request",
         message: ThreadDecisions.SIDE_CHAT_PARK_MESSAGE,
+      });
+      // And its move rule (the owner's Q101), naming where the thread went.
+      expect(declaredFailure(yield* park(moving, "follow up on the CI cache"))).toMatchObject({
+        code: "invalid_request",
+        message:
+          "not parked: this thread is moving to Laptop; once the move is done, park it in the thread there.",
+      });
+      expect(declaredFailure(yield* park(moved, "follow up on the CI cache"))).toMatchObject({
+        code: "invalid_request",
+        message:
+          'not parked: this thread moved to Laptop, where it continues as "Moved" (thread thread:import:abc); park it there.',
       });
       expect(declaredFailure(yield* park(threadId, "TBD"))).toMatchObject({
         code: "invalid_request",
