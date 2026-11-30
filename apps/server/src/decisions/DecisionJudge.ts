@@ -24,8 +24,8 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 
 // Fork-only. The model judge session-kit runs in the terminal (judge.ts, called from register.tsx's
-// boardAfterPrompt): on a message a person typed while questions are open, its verdict decides and the
-// rules (`closingFor`) only stand in when it fails. ThreadDecisions decides which messages it reads. 20 s, not the terminal's 8: T3's path starts a provider
+// boardAfterPrompt): on a message a person typed while questions are open, the rules' explicit answers
+// (`closingFor`) stand and its verdict closes the rest (`judgedClosing`); the rules alone when it fails. ThreadDecisions decides which messages it reads. 20 s, not the terminal's 8: T3's path starts a provider
 // CLI per call (2.3 s and 4.8 s measured with Claude Sonnet, 2026-11-17), and no hook waits on this here.
 const JUDGE_TIMEOUT_MS = 20_000;
 
@@ -48,7 +48,8 @@ export interface FindRequest {
   readonly threadId: ThreadId;
   /** The reply's message id, for the log. */
   readonly messageId: string;
-  readonly reply: string;
+  /** The reply's unread label lines, each with the lines below it (`LabelLine.excerpt`), in order. */
+  readonly excerpts: ReadonlyArray<string>;
 }
 
 export class DecisionJudge extends Context.Service<
@@ -140,10 +141,10 @@ export const layer = Layer.effect(
     });
 
     // session-kit's finder, on the judge's model, timeout and envelope; asked only about a reply with a
-    // label line the pattern did not read (ThreadDecisions' readUnreadLines).
+    // label line the pattern did not read (ThreadDecisions' readUnreadLines), and sent only those lines.
     const find = Effect.fn("DecisionJudge.find")(function* (request: FindRequest) {
       const { text, facts } = yield* answer(
-        `${FIND_SYSTEM}\n\n${findPrompt(request.reply)}${answerField("list")}`,
+        `${FIND_SYSTEM}\n\n${findPrompt(request.excerpts).prompt}${answerField("list")}`,
       );
       const found = text === undefined ? undefined : parseFound(text);
       const logged = { threadId: request.threadId, messageId: request.messageId, ...facts };
