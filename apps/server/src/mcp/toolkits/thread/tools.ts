@@ -26,6 +26,8 @@ import {
   THREAD_PARKED_TEXT_MAX_LENGTH,
   ThreadParkedText,
   ThreadDecisionLabel,
+  ThreadDecisionOption,
+  ThreadDecisionOrigin,
   ThreadDecisionState,
   MessageId,
 } from "@t3tools/contracts";
@@ -299,17 +301,34 @@ const ParkTool = Tool.make("t3_park", {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
+// Plain strings and arrays: ThreadDecisions.ask checks every field and says what to change (toolAsks.ts).
+const AskedQuestionInput = Schema.Struct({
+  key: Schema.String,
+  question: Schema.String,
+  context: Schema.optional(Schema.String),
+  options: Schema.optional(
+    Schema.Array(Schema.Struct({ label: Schema.String, detail: Schema.optional(Schema.String) })),
+  ),
+  pick: Schema.String,
+  reason: Schema.String,
+  blocks: Schema.optional(Schema.String),
+  oneWay: Schema.optional(Schema.Boolean),
+  label: Schema.optional(ThreadDecisionLabel),
+});
+
 const QuestionTool = Tool.make("t3_question", {
   ...commandTool,
   description:
-    "This thread's Q-labelled questions in the user's Tracker. list: open first. answer: close an open one with the user's own `words`, citing `source`, the id of their message that said them. drop: close one made moot or replaced, with a `reason`. Pass `label` and `askedIn` as list gave them; one asked again since is refused, so list again. Never answer what the user did not say. Main thread only.",
+    "This thread's Q-labelled questions in the user's Tracker. ask: put `questions` to the user; returns at once with each `label` (numbered for you) and `askedIn`, so keep working and read answers later with list. Only choices the user must make: `key` 2-3 words, a `question` that stands alone, optional `context` (markdown, shown collapsed) and 2-5 `options` (short `label`, no colon), your `pick` (an option's label) and `reason`; `blocks`: what waits on it; `oneWay`; `label`: re-ask one you asked here. Do not repeat them in a reply's Q-block, the way to ask without this tool. decided: `items` you chose without asking; the user can veto each. list: open first, with answers. answer: close an open one with the user's own `words`, citing `source`, the id of their message that said them. drop: close one made moot or replaced, with a `reason`. Pass `label` and `askedIn` as list gave them; one asked again since is refused, so list again. Never answer what the user did not say. Main thread only, never from a subagent.",
   parameters: Schema.Struct({
-    action: Schema.Literals(["list", "answer", "drop"]),
+    action: Schema.Literals(["list", "answer", "drop", "ask", "decided"]),
     label: Schema.optional(ThreadDecisionLabel),
     askedIn: Schema.optional(MessageId),
     words: Schema.optional(ThreadParkedText),
     source: Schema.optional(MessageId),
     reason: Schema.optional(ThreadParkedText),
+    questions: Schema.optional(Schema.Array(AskedQuestionInput)),
+    items: Schema.optional(Schema.Array(Schema.String)),
   }),
   success: Schema.Union([
     Schema.Struct({
@@ -320,6 +339,25 @@ const QuestionTool = Tool.make("t3_question", {
           state: ThreadDecisionState,
           askedIn: Schema.String,
           askedAt: IsoDateTime,
+          origin: ThreadDecisionOrigin,
+          options: Schema.NullOr(Schema.Array(ThreadDecisionOption)),
+          pick: Schema.String,
+          answer: Schema.NullOr(Schema.String),
+          matchedOption: Schema.NullOr(Schema.String),
+          answeredBy: Schema.NullOr(Schema.Literals(["user", "agent"])),
+          revisions: Schema.Array(
+            Schema.Struct({ askedIn: Schema.String, askedAt: IsoDateTime, text: Schema.String }),
+          ),
+        }),
+      ),
+    }),
+    Schema.Struct({
+      asked: Schema.Array(
+        Schema.Struct({
+          label: Schema.String,
+          askedIn: Schema.String,
+          state: ThreadDecisionState,
+          answer: Schema.NullOr(Schema.String),
         }),
       ),
     }),
@@ -327,7 +365,7 @@ const QuestionTool = Tool.make("t3_question", {
   ]),
   dependencies: [...commandTool.dependencies, ThreadDecisions.ThreadDecisions],
 })
-  .annotate(Tool.Title, "Settle this thread's questions")
+  .annotate(Tool.Title, "Ask and settle this thread's questions")
   .annotate(Tool.Destructive, false)
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
