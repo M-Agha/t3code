@@ -147,6 +147,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.threadDecisionsLinkArtifact]: "threadDecisions",
   [WS_METHODS.threadDecisionsUnlinkArtifact]: "threadDecisions",
   [WS_METHODS.threadDecisionsSetPinned]: "threadDecisions",
+  [WS_METHODS.threadDecisionsDismissUnreadLine]: "threadDecisions",
   [WS_METHODS.secretsAnswerRequest]: "secrets",
   [WS_METHODS.secretsStorePasted]: "secrets",
   [WS_METHODS.agentFeedbackAnswerRequest]: "agentFeedback",
