@@ -103,6 +103,7 @@ import {
   resolvedQuestions,
   unfinishedLabels,
   vetoInDraft,
+  withLineReplaced,
   withoutLine,
 } from "./threadDecisions.logic";
 import { markdownPlainText } from "./timelineMinimapItems";
@@ -124,6 +125,15 @@ export interface ThreadDecisionActions {
   readonly focusLine: (line: string | null) => void;
   /** Takes the draft's line out of the composer. */
   readonly removeLine: (line: string) => void;
+  /**
+   * Puts `text` in place of the draft's line, the caret at its end, focusing the composer unless
+   * `focus` is false; true once the draft held the line.
+   */
+  readonly replaceLine: (
+    line: string,
+    text: string,
+    options?: { readonly focus?: boolean },
+  ) => boolean;
   /** The composer's draft text. */
   readonly draft: string;
   /**
@@ -181,7 +191,7 @@ export function useDraftActions(input: {
   /** The composer's send in flight, which `submit` starts. */
   readonly sendingRef: RefObject<Promise<void> | null>;
   readonly draftTarget: ChatComposerProps["composerDraftTarget"];
-}): Pick<ThreadDecisionActions, "sendDraft" | "focusLine" | "removeLine"> {
+}): Pick<ThreadDecisionActions, "sendDraft" | "focusLine" | "removeLine" | "replaceLine"> {
   const { composerRef, promptRef, sendingRef, draftTarget } = input;
   const gt = useGT();
   const sendDraft = useStableCallback(async () => {
@@ -224,7 +234,25 @@ export function useDraftActions(input: {
     useComposerDraftStore.getState().setPrompt(draftTarget, next);
     composerRef.current?.resetCursorState({ prompt: next, cursor: next.length });
   });
-  return { sendDraft, focusLine, removeLine };
+  const replaceLine = useStableCallback(
+    (line: string, text: string, options?: { readonly focus?: boolean }) => {
+      const replaced = withLineReplaced(readDraft(), line, text);
+      if (replaced === null) return false;
+      promptRef.current = replaced.draft;
+      useComposerDraftStore.getState().setPrompt(draftTarget, replaced.draft);
+      const cursor = collapseExpandedComposerCursor(replaced.draft, replaced.end);
+      composerRef.current?.resetCursorState({ prompt: replaced.draft, cursor });
+      // A frame later, as the composer's own replacements focus: the editor focused before it takes
+      // the new text writes its old text back.
+      if (options?.focus !== false) {
+        window.requestAnimationFrame(() => {
+          if (promptRef.current === replaced.draft) composerRef.current?.focusAt(cursor);
+        });
+      }
+      return true;
+    },
+  );
+  return { sendDraft, focusLine, removeLine, replaceLine };
 }
 
 /**
@@ -301,8 +329,12 @@ function OptionRow(props: {
   readonly disabled: boolean;
   readonly onChoose: () => void;
   readonly preview?: ReactNode;
-  /** An asked question's option: its number for the card's 1-5 keys, and whether it is the pick. */
-  readonly option?: { readonly index: number; readonly recommended: boolean };
+  /** An asked question's pick. */
+  readonly recommended?: boolean;
+  /** An asked question's option's number for the card's 1-5 keys. */
+  readonly index?: number | undefined;
+  /** The Tracker's name for the control, where focus goes after an action (`useFocusAfter`). */
+  readonly control?: string | undefined;
 }) {
   return (
     <div>
@@ -312,8 +344,9 @@ function OptionRow(props: {
         aria-label={props.ariaLabel}
         disabled={props.disabled}
         onClick={props.onChoose}
-        data-option-index={props.option?.index}
-        aria-keyshortcuts={props.option === undefined ? undefined : `${props.option.index}`}
+        data-option-index={props.index}
+        data-tracker-control={props.control}
+        aria-keyshortcuts={props.index === undefined ? undefined : `${props.index}`}
         className={cn(
           OPTION_ROW,
           "min-w-0 flex-1",
@@ -327,13 +360,11 @@ function OptionRow(props: {
           <OptionRadio checked={props.selected} />
         </span>
         <span className="min-w-0 flex-1 text-sm font-medium wrap-anywhere">{props.label}</span>
-        {props.option?.recommended === true ? (
+        {props.recommended === true ? (
           <span className="shrink-0 text-xs text-tracker-pick">Recommended</span>
         ) : null}
-        {props.option === undefined ? null : (
-          <kbd className="shrink-0 font-mono text-xs text-muted-foreground">
-            {props.option.index}
-          </kbd>
+        {props.index === undefined ? null : (
+          <kbd className="shrink-0 font-mono text-xs text-muted-foreground">{props.index}</kbd>
         )}
       </button>
       {props.preview}
@@ -355,6 +386,8 @@ const useQuestionCardViews = create<Record<string, QuestionCardView>>()(() => ({
 /** The composer's open questions, one at a time, built like T3's AskUserQuestion panel. */
 function QuestionPanel(props: {
   readonly questions: readonly [ThreadDecisionQuestion, ...ThreadDecisionQuestion[]];
+  /** Every open question, the earlier ones too: a draft line may close one of them with this one. */
+  readonly open: ReadonlyArray<ThreadDecisionQuestion>;
   readonly earlier: number;
   readonly actions: ThreadDecisionActions;
   readonly onOpenPanel: () => void;
@@ -381,10 +414,7 @@ function QuestionPanel(props: {
   const question = questions.find((q) => q.label === view.label) ?? questions[0];
   const index = questions.indexOf(question);
   const choice = actions.inDraft[question.label];
-  const disabled = !actions.canOperate || choice !== undefined;
-  // An asked question's options (t3_question's `ask`), stored the pick first, each drafting its own line.
   const options = question.options;
-  const drafted = choice === undefined ? null : draftedOption(actions.draft, question);
   const optionsRef = useRef<HTMLDivElement>(null);
   // Keys 1-5, with focus in the card, move focus to that option, where Enter drafts it. In the card only:
   // the card claims them (`aria-keyshortcuts`), so upstream's type-to-focus (`isKeyClaimedInPath`) leaves
@@ -415,8 +445,7 @@ function QuestionPanel(props: {
     setCurrentLabel(next);
     toggleRef.current?.focus();
   };
-  const choose = (text: string, advance: boolean) => {
-    if (!actions.insert(text) || !advance) return;
+  const advance = () => {
     const next = nextUndrafted(
       questions.map((q) => q.label),
       question.label,
@@ -479,11 +508,7 @@ function QuestionPanel(props: {
               </span>
             </>
           )}
-          {question.oneWay ? (
-            <span className="shrink-0 rounded-sm bg-warning-surface px-1 text-xs font-medium text-warning-foreground">
-              One-way
-            </span>
-          ) : null}
+          {question.oneWay ? <OneWayBadge /> : null}
           {collapsed ? (
             <>
               <ComposerBanner.Separator />
@@ -552,7 +577,11 @@ function QuestionPanel(props: {
           <ComposerBanner.Dismiss
             aria-label={dismissName}
             title={dismissName}
-            disabled={disabled || actions.dismiss.isPending(props.threadRef, question)}
+            disabled={
+              !actions.canOperate ||
+              choice !== undefined ||
+              actions.dismiss.isPending(props.threadRef, question)
+            }
             onClick={dismiss}
           />
         </ComposerBanner.Actions>
@@ -567,82 +596,18 @@ function QuestionPanel(props: {
               lineBreaks
               className="pt-0.5 text-foreground/85"
             />
-            {question.blocks === null ? null : (
-              <p className="mt-1 text-xs text-muted-foreground wrap-anywhere">
-                Blocks: {question.blocks}
-              </p>
-            )}
-            {question.context === null ? null : (
-              <CardContext
-                key={question.label}
-                text={question.context}
+            <AskedDetails question={question} cwd={props.cwd} threadRef={props.threadRef} />
+            <div ref={optionsRef} className="-ms-2 mt-1.5 sm:-ms-1.5">
+              <QuestionChoices
+                question={question}
+                open={props.open}
+                actions={actions}
+                place="message"
+                onChosen={(moveOn) => {
+                  if (moveOn) advance();
+                }}
                 cwd={props.cwd}
                 threadRef={props.threadRef}
-              />
-            )}
-            <div ref={optionsRef} className="-ms-2 mt-1.5 sm:-ms-1.5">
-              {options !== null ? (
-                options.map((option, at) => {
-                  const recommended = option.label === question.pick;
-                  const preview = [option.detail, recommended ? question.reason : undefined]
-                    .filter((part) => part !== undefined && part !== "")
-                    .join("\n\n");
-                  return (
-                    <OptionRow
-                      key={option.label}
-                      label={option.label}
-                      ariaLabel={`${question.label}: ${option.label}${recommended ? ", recommended" : ""} (adds to your message)`}
-                      selected={drafted === option.label}
-                      disabled={disabled}
-                      option={{ index: at + 1, recommended }}
-                      onChoose={() => choose(decisionMessages.option(question, option.label), true)}
-                      preview={
-                        preview === "" ? undefined : (
-                          <ChatMarkdown
-                            text={preview}
-                            cwd={props.cwd}
-                            threadRef={props.threadRef}
-                            lineBreaks
-                            className="ps-9 pe-2 pb-1.5 text-xs text-foreground/70 sm:ps-8"
-                          />
-                        )
-                      }
-                    />
-                  );
-                })
-              ) : question.pick === "" ? null : (
-                <OptionRow
-                  label={`Accept: ${question.pick}`}
-                  ariaLabel={`Accept ${question.label}: ${question.pick} (adds to your message)`}
-                  selected={choice === "accept"}
-                  disabled={disabled}
-                  onChoose={() => choose(decisionMessages.accept(question), true)}
-                  preview={
-                    question.reason === "" ? undefined : (
-                      <ChatMarkdown
-                        text={question.reason}
-                        cwd={props.cwd}
-                        threadRef={props.threadRef}
-                        lineBreaks
-                        className="ps-9 pe-2 pb-1.5 text-xs text-foreground/70 sm:ps-8"
-                      />
-                    )
-                  }
-                />
-              )}
-              <OptionRow
-                label="Answer…"
-                ariaLabel={`Answer ${question.label} in the composer`}
-                selected={choice === "answer" && drafted === null}
-                disabled={disabled}
-                onChoose={() => choose(decisionMessages.answer(question), false)}
-              />
-              <OptionRow
-                label="Not a decision"
-                ariaLabel={`Drop ${question.label} as not a decision (adds to your message)`}
-                selected={choice === "drop"}
-                disabled={disabled}
-                onChoose={() => choose(decisionMessages.drop(question), true)}
               />
             </div>
           </ComposerBanner.Body>
@@ -653,7 +618,7 @@ function QuestionPanel(props: {
 }
 
 /** An asked question's context (t3_question's `ask`), collapsed until shown. */
-function CardContext(props: {
+function AskedContext(props: {
   readonly text: string;
   readonly cwd: string | undefined;
   readonly threadRef: ScopedThreadRef;
@@ -691,6 +656,161 @@ function CardContext(props: {
   );
 }
 
+function OneWayBadge() {
+  return (
+    <span className="shrink-0 rounded-sm bg-warning-surface px-1 text-xs font-medium text-warning-foreground">
+      One-way
+    </span>
+  );
+}
+
+/** An asked question's Blocks and its collapsed Context, under its question on the card and in the Tracker. */
+function AskedDetails(props: {
+  readonly question: ThreadDecisionQuestion;
+  readonly cwd: string | undefined;
+  readonly threadRef: ScopedThreadRef;
+}) {
+  const { question } = props;
+  return (
+    <>
+      {question.blocks === null ? null : (
+        <p className="mt-1 text-xs text-muted-foreground wrap-anywhere">
+          Blocks: {question.blocks}
+        </p>
+      )}
+      {question.context === null ? null : (
+        <AskedContext
+          key={question.label}
+          text={question.context}
+          cwd={props.cwd}
+          threadRef={props.threadRef}
+        />
+      )}
+    </>
+  );
+}
+
+/**
+ * A question's answers on the card and an asked question's Tracker row. Another answer rewrites the
+ * question's own draft line in place; the drafted one again leaves it (Answer… goes to its line). A
+ * line closing it with others ("go with your picks") is not its own to rewrite, so the answers wait.
+ */
+function QuestionChoices(props: {
+  readonly question: ThreadDecisionQuestion;
+  readonly open: ReadonlyArray<ThreadDecisionQuestion>;
+  readonly actions: ThreadDecisionActions;
+  /**
+   * The card ("message": its 1-5 keys, the composer takes focus) or the Tracker ("draft": focus
+   * stays in the panel, but Answer… goes to the composer to be typed).
+   */
+  readonly place: "message" | "draft";
+  /**
+   * After a first answer reached the draft; `advance` is false for Answer…, which waits for typing. Not
+   * after a drafted answer is changed: the owner is still comparing them.
+   */
+  readonly onChosen?: (advance: boolean) => void;
+  readonly cwd: string | undefined;
+  readonly threadRef: ScopedThreadRef;
+}) {
+  const { question, actions, place } = props;
+  const choice = actions.inDraft[question.label];
+  const line = choice === undefined ? null : draftLineOf(actions.draft, question, props.open);
+  // A drafted answer can be changed only through its own line, which T3's own question's answer hides.
+  const disabled =
+    !actions.canOperate ||
+    (choice !== undefined && (line?.own !== true || actions.answeringPendingInput));
+  // An asked question's options (t3_question's `ask`), stored the pick first, each drafting its own line.
+  const drafted = choice === undefined ? null : draftedOption(actions.draft, question);
+  const choose = (text: string, selected: boolean, advance: boolean) => {
+    if (selected) {
+      if (!advance && line !== null) actions.focusLine(line.line);
+      return;
+    }
+    const focus = place === "message" || !advance;
+    if (line?.own === true) {
+      actions.replaceLine(line.line, text, { focus });
+      return;
+    }
+    if (actions.insert(text, { focus })) props.onChosen?.(advance);
+  };
+  const markdown = (text: string) =>
+    text === "" ? undefined : (
+      <ChatMarkdown
+        text={text}
+        cwd={props.cwd}
+        threadRef={props.threadRef}
+        lineBreaks
+        className="ps-9 pe-2 pb-1.5 text-xs text-foreground/70 sm:ps-8"
+      />
+    );
+  const answerSelected = choice === "answer" && drafted === null;
+  const effect = line?.own === true ? "replaces your answer" : `adds to your ${place}`;
+  return (
+    <>
+      {question.options !== null ? (
+        question.options.map((option, at) => {
+          const recommended = option.label === question.pick;
+          const selected = drafted === option.label;
+          return (
+            <OptionRow
+              key={option.label}
+              label={option.label}
+              ariaLabel={`${question.label}: ${option.label}${recommended ? ", recommended" : ""} (${effect})`}
+              selected={selected}
+              disabled={disabled}
+              recommended={recommended}
+              index={place === "message" ? at + 1 : undefined}
+              // The row's first answer, where focus lands after Remove or a neighbour's Dismiss.
+              control={at === 0 ? "accept" : undefined}
+              onChoose={() =>
+                choose(decisionMessages.option(question, option.label), selected, true)
+              }
+              preview={markdown(
+                [option.detail, recommended ? question.reason : undefined]
+                  .filter((part) => part !== undefined && part !== "")
+                  .join("\n\n"),
+              )}
+            />
+          );
+        })
+      ) : question.pick === "" ? null : (
+        <OptionRow
+          label={`Accept: ${question.pick}`}
+          ariaLabel={`Accept ${question.label}: ${question.pick} (${effect})`}
+          selected={choice === "accept"}
+          disabled={disabled}
+          control="accept"
+          onChoose={() => choose(decisionMessages.accept(question), choice === "accept", true)}
+          preview={markdown(question.reason)}
+        />
+      )}
+      <OptionRow
+        label="Answer…"
+        ariaLabel={
+          place === "message"
+            ? `Answer ${question.label} in the composer`
+            : `Answer ${question.label} in your draft`
+        }
+        selected={answerSelected}
+        disabled={disabled}
+        control="answer"
+        onChoose={() => choose(decisionMessages.answer(question), answerSelected, false)}
+      />
+      <OptionRow
+        label="Not a decision"
+        ariaLabel={
+          place === "message"
+            ? `Drop ${question.label} as not a decision (${effect})`
+            : `${question.label} is not a decision (${effect})`
+        }
+        selected={choice === "drop"}
+        disabled={disabled}
+        onChoose={() => choose(decisionMessages.drop(question), choice === "drop", true)}
+      />
+    </>
+  );
+}
+
 /** The composer panel: the latest reply's open questions, or nothing. */
 export function threadDecisionsBannerItem(input: {
   readonly snapshot: ThreadDecisionsSnapshot | null;
@@ -711,6 +831,7 @@ export function threadDecisionsBannerItem(input: {
     content: (
       <QuestionPanel
         questions={[first, ...rest]}
+        open={openQuestions(input.snapshot)}
         earlier={(input.snapshot?.openCount ?? 0) - rest.length - 1}
         actions={input.actions}
         onOpenPanel={input.onOpenPanel}
@@ -789,14 +910,15 @@ function useFocusAfter(panelRef: RefObject<HTMLElement | null>) {
       return;
     }
     const row = panel.querySelector(`[data-tracker-row="${CSS.escape(target.row)}"]`);
-    for (const control of target.controls) {
-      const element = row?.querySelector(`[data-tracker-control="${control}"]`);
-      if (element instanceof HTMLElement) {
-        pending.current = null;
-        element.focus();
-        return;
-      }
-    }
+    const named = target.controls.flatMap((control) => [
+      ...(row?.querySelectorAll(`[data-tracker-control="${control}"]`) ?? []),
+    ]);
+    if (named.length === 0) return;
+    // Once the row shows its controls the target is spent, even when every one is disabled (an answer
+    // a "Go with your picks" line holds, or T3's own question waiting): focus must not jump there later.
+    pending.current = null;
+    const enabled = named.find((element) => !element.matches(":disabled"));
+    if (enabled instanceof HTMLElement) enabled.focus();
   });
   // Returns its cancel, for an action that fails and so leaves the control in place.
   return (target: FocusTarget) => {
@@ -916,7 +1038,11 @@ function QuestionBody(props: { readonly question: ThreadDecisionQuestion }) {
   );
 }
 
-/** An open question in the Questions tab: its answers, or its line once the draft holds one. */
+/**
+ * An open question in the Questions tab: its answers, or its line once the draft holds one. A question
+ * asked through t3_question's `ask`, with options or without, draws its answers, Blocks and Context as
+ * the card does, and keeps them once drafted, so another answer rewrites its line.
+ */
 function QuestionRow(props: {
   readonly question: ThreadDecisionQuestion;
   readonly open: ReadonlyArray<ThreadDecisionQuestion>;
@@ -936,6 +1062,72 @@ function QuestionRow(props: {
       focusAfter({ row: question.label, controls: ["edit", "edit-in-composer"] });
     }
   };
+  const draftedLine = (
+    <div className="mt-1.5 flex min-w-0 items-center gap-1">
+      {line === null ? null : <DraftLineCode line={line.line} />}
+      <span className="ms-auto flex shrink-0 items-center">
+        {line?.own ? (
+          <>
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={actions.answeringPendingInput}
+              data-tracker-control="edit"
+              aria-label={`Edit ${question.label}'s line in the composer`}
+              onClick={() => actions.focusLine(line.line)}
+            >
+              {/* The catalogs hold "Edit", "Remove" and "Review" as JSX only, so <T>, not gt`…`. */}
+              <T>Edit</T>
+            </Button>
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={actions.answeringPendingInput}
+              aria-label={`Remove ${question.label}'s line from your draft`}
+              onClick={() => {
+                actions.removeLine(line.line);
+                focusAfter({ row: question.label, controls: ["accept", "answer"] });
+              }}
+            >
+              <T>Remove</T>
+            </Button>
+          </>
+        ) : (
+          <Button
+            size="xs"
+            variant="ghost"
+            disabled={actions.answeringPendingInput}
+            data-tracker-control="edit-in-composer"
+            aria-label={`Edit the line that answers ${question.label} in the composer`}
+            onClick={() => actions.focusLine(line?.line ?? null)}
+          >
+            Edit in composer
+          </Button>
+        )}
+      </span>
+    </div>
+  );
+  const dismiss = (
+    <Button
+      size="xs"
+      variant="ghost"
+      className="ms-auto"
+      disabled={!actions.canOperate || actions.dismiss.isPending(props.threadRef, question)}
+      aria-label={`Dismiss ${question.label} without answering (tells the agent nothing)`}
+      onClick={() => {
+        actions.dismiss.start(props.threadRef, question);
+        // The row leaves with the snapshot; its neighbour takes focus, or the composer, as the card.
+        const next = neighbourOf(props.order, question.label);
+        if (next === null) {
+          actions.focusLine(null);
+          return;
+        }
+        focusAfter({ row: next, controls: ["accept", "answer", "edit", "edit-in-composer"] });
+      }}
+    >
+      {gt`Dismiss`}
+    </Button>
+  );
   return (
     <li
       className="border-b border-border px-4 py-2.5"
@@ -945,108 +1137,74 @@ function QuestionRow(props: {
       <div className="flex min-h-5 items-center gap-2">
         <StateChip label={question.label} tone={drafted ? "draft" : "open"} />
         <span className="min-w-0 truncate text-xs text-muted-foreground">{question.keyWords}</span>
+        {question.oneWay ? <OneWayBadge /> : null}
         {drafted ? (
           <span className="ms-auto shrink-0 text-xs font-medium text-tracker-draft">In draft</span>
         ) : null}
       </div>
-      <QuestionBody question={question} />
-      {drafted ? (
-        <div className="mt-1.5 flex min-w-0 items-center gap-1">
-          {line === null ? null : <DraftLineCode line={line.line} />}
-          <span className="ms-auto flex shrink-0 items-center">
-            {line?.own ? (
-              <>
+      {question.origin === "tool" ? (
+        <>
+          <ChatMarkdown
+            text={question.question}
+            cwd={undefined}
+            lineBreaks
+            className="mt-1 text-sm"
+          />
+          <AskedDetails question={question} cwd={undefined} threadRef={props.threadRef} />
+          <div className="-ms-2 mt-1">
+            <QuestionChoices
+              question={question}
+              open={props.open}
+              actions={actions}
+              place="draft"
+              cwd={undefined}
+              threadRef={props.threadRef}
+            />
+          </div>
+          {drafted ? draftedLine : <div className="mt-1 flex justify-end">{dismiss}</div>}
+        </>
+      ) : (
+        <>
+          <QuestionBody question={question} />
+          {drafted ? (
+            draftedLine
+          ) : (
+            <div className="-ms-2 mt-1 flex flex-wrap items-center">
+              {question.pick === "" ? null : (
                 <Button
                   size="xs"
                   variant="ghost"
-                  disabled={actions.answeringPendingInput}
-                  data-tracker-control="edit"
-                  aria-label={`Edit ${question.label}'s line in the composer`}
-                  onClick={() => actions.focusLine(line.line)}
+                  disabled={!actions.canOperate}
+                  data-tracker-control="accept"
+                  aria-label={`Accept ${question.label}: ${question.pick} (adds to your draft)`}
+                  onClick={() => answer(decisionMessages.accept(question))}
                 >
-                  {/* The catalogs hold "Edit", "Remove" and "Review" as JSX only, so <T>, not gt(). */}
-                  <T>Edit</T>
+                  <span className="font-medium text-tracker-pick">Accept: {question.pick}</span>
                 </Button>
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  disabled={actions.answeringPendingInput}
-                  aria-label={`Remove ${question.label}'s line from your draft`}
-                  onClick={() => {
-                    actions.removeLine(line.line);
-                    focusAfter({ row: question.label, controls: ["accept", "answer"] });
-                  }}
-                >
-                  <T>Remove</T>
-                </Button>
-              </>
-            ) : (
+              )}
               <Button
                 size="xs"
                 variant="ghost"
-                disabled={actions.answeringPendingInput}
-                data-tracker-control="edit-in-composer"
-                aria-label={`Edit the line that answers ${question.label} in the composer`}
-                onClick={() => actions.focusLine(line?.line ?? null)}
+                disabled={!actions.canOperate}
+                data-tracker-control="answer"
+                aria-label={`Answer ${question.label} in your draft`}
+                onClick={() => actions.insert(decisionMessages.answer(question))}
               >
-                Edit in composer
+                Answer…
               </Button>
-            )}
-          </span>
-        </div>
-      ) : (
-        <div className="-ms-2 mt-1 flex flex-wrap items-center">
-          {question.pick === "" ? null : (
-            <Button
-              size="xs"
-              variant="ghost"
-              disabled={!actions.canOperate}
-              data-tracker-control="accept"
-              aria-label={`Accept ${question.label}: ${question.pick} (adds to your draft)`}
-              onClick={() => answer(decisionMessages.accept(question))}
-            >
-              <span className="font-medium text-tracker-pick">Accept: {question.pick}</span>
-            </Button>
+              <Button
+                size="xs"
+                variant="ghost"
+                disabled={!actions.canOperate}
+                aria-label={`${question.label} is not a decision (adds to your draft)`}
+                onClick={() => answer(decisionMessages.drop(question))}
+              >
+                Not a decision
+              </Button>
+              {dismiss}
+            </div>
           )}
-          <Button
-            size="xs"
-            variant="ghost"
-            disabled={!actions.canOperate}
-            data-tracker-control="answer"
-            aria-label={`Answer ${question.label} in your draft`}
-            onClick={() => actions.insert(decisionMessages.answer(question))}
-          >
-            Answer…
-          </Button>
-          <Button
-            size="xs"
-            variant="ghost"
-            disabled={!actions.canOperate}
-            aria-label={`${question.label} is not a decision (adds to your draft)`}
-            onClick={() => answer(decisionMessages.drop(question))}
-          >
-            Not a decision
-          </Button>
-          <Button
-            size="xs"
-            variant="ghost"
-            className="ms-auto"
-            disabled={!actions.canOperate || actions.dismiss.isPending(props.threadRef, question)}
-            aria-label={`Dismiss ${question.label} without answering (tells the agent nothing)`}
-            onClick={() => {
-              actions.dismiss.start(props.threadRef, question);
-              // The row leaves with the snapshot; its neighbour takes focus, or the composer, as the card.
-              const next = neighbourOf(props.order, question.label);
-              if (next === null) {
-                actions.focusLine(null);
-                return;
-              }
-              focusAfter({ row: next, controls: ["accept", "answer", "edit", "edit-in-composer"] });
-            }}
-          >
-            {gt("Dismiss")}
-          </Button>
-        </div>
+        </>
       )}
     </li>
   );
