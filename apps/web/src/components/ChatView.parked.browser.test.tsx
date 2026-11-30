@@ -91,6 +91,7 @@ async function openThread(name: string, ...parked: ReadonlyArray<ThreadParkedIte
     readBackCount: 0,
     readBack: null,
     pinned: [],
+    unreadLines: [],
   });
   const decisions = answerStreamRpc(WS_METHODS.threadDecisionsSubscribe, snapshotOf(parked));
   __setClientSettingsForTests({
