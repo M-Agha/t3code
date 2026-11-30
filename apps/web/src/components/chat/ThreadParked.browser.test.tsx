@@ -106,6 +106,7 @@ const snapshotOf = (parked: ReadonlyArray<ThreadParkedItem>): ThreadDecisionsSna
   readBackCount: 0,
   readBack: null,
   pinned: [],
+  unreadLines: [],
 });
 
 // The app's root mounts the shared tooltip the row's Add to draft uses.
