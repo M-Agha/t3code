@@ -241,7 +241,7 @@ it.effect(
 );
 
 it.effect(
-  "t3_question lists, answers and drops the main thread's questions, and refuses a subagent or a workflow step",
+  "t3_question lists, answers, drops, asks and records the main thread's questions, and refuses a subagent or a workflow step",
   () => {
     const subagent = ThreadId.make("mcp-core-question-subagent");
     const step = ThreadId.make("mcp-core-question-step");
@@ -331,6 +331,34 @@ it.effect(
         ["Q4", "answered", "resume it", "said", true],
         ["Q5", "dropped", "the table is gone", null, true],
       ]);
+      // `ask` returns at once with the next label; a field it breaks comes back as what to change.
+      const question = {
+        key: "cache database",
+        question: "Which database should the cache use?",
+        options: [{ label: "Postgres" }, { label: "SQLite" }],
+        pick: "SQLite",
+        reason: "no server.",
+      };
+      expect(
+        declaredFailure(
+          yield* ask(threadId, { action: "ask", questions: [{ ...question, pick: "MySQL" }] }),
+        ),
+      ).toMatchObject({
+        code: "invalid_request",
+        message:
+          "not asked:\nquestions[0].pick: must be one of the options' labels, as written there.",
+      });
+      expect(declaredFailure(yield* ask(threadId, { action: "ask" }))).toMatchObject({
+        message: "This action needs `questions`.",
+      });
+      const asked = yield* ask(threadId, { action: "ask", questions: [question] });
+      expect(asked.structuredContent).toMatchObject({ asked: [{ label: "Q6", state: "open" }] });
+      expect(
+        (yield* ask(threadId, { action: "decided", items: ["Kept the index."] })).isError,
+      ).not.toBe(true);
+      const after = yield* decisions.snapshot(threadId);
+      expect(after.questions.find((q) => q.label === "Q6")?.origin).toBe("tool");
+      expect(after.decidedWithoutAsking.map((item) => item.text)).toEqual(["Kept the index."]);
       for (const [caller, refusal] of [
         [subagent, ThreadDecisions.QUESTION_REFUSAL.subagent],
         [step, ThreadDecisions.QUESTION_REFUSAL.workflowStep],
@@ -343,6 +371,9 @@ it.effect(
           declaredFailure(
             yield* ask(caller, { action: "drop", label: "Q4", askedIn: "reply", reason: "x" }),
           ),
+        ).toMatchObject({ code: "invalid_request", message: refusal });
+        expect(
+          declaredFailure(yield* ask(caller, { action: "ask", questions: [question] })),
         ).toMatchObject({ code: "invalid_request", message: refusal });
       }
     }).pipe(
