@@ -338,6 +338,16 @@ it.effect("reopens a dismissed question when a later reply asks it again, as any
       [reasked?.state, reasked?.question, reasked?.sourceMessageId, reasked?.resolvedAt],
       ["open", "Rename it now?", "a3", null],
     );
+    // A fact question in the shape, with no pick, re-asks too.
+    yield* decisions.dismiss(yield* target("Q5"));
+    yield* run("r4", 4, "completed");
+    yield* message("a4", "r4", "assistant", "Q5, table name: What should it be called?");
+    assert.isTrue(yield* decisions.sync(threadId));
+    const facted = yield* question("Q5");
+    assert.deepEqual(
+      [facted?.state, facted?.question, facted?.sourceMessageId],
+      ["open", "What should it be called?", "a4"],
+    );
   }).pipe(Effect.provide(withDecisions)),
 );
 
@@ -2223,10 +2233,15 @@ it.effect("closes questions answered on AskUserQuestion cards, each card once", 
     const decisions = yield* ThreadDecisions.ThreadDecisions;
     yield* seed();
     yield* run("r1", 1, "completed");
-    yield* message("a1", "r1", "assistant", asks("Q1", "Q2", "Q3", "Q4"));
+    yield* message("a1", "r1", "assistant", asks("Q1", "Q2", "Q3", "Q4", "Q5", "Q6"));
     assert.isTrue(yield* decisions.sync(threadId));
 
     yield* run("r2", 2, "completed");
+    // A selection that doubts or asks still answers the label its card names; only a drop drops it.
+    yield* card("c8", "r2", [{ question: "Q5: Ship it?" }], {
+      "Q5: Ship it?": "Wait (is CI green?)",
+    });
+    yield* card("c9", "r2", [{ question: "Q6: Tag it?" }], { "Q6: Tag it?": "Not a decision" });
     const shipped = yield* card("c1", "r2", [{ question: "Q1: Ship it now?" }], {
       "Q1: Ship it now?": "Yes, ship",
     });
@@ -2252,6 +2267,8 @@ it.effect("closes questions answered on AskUserQuestion cards, each card once", 
       Q2: ["open", null, null],
       Q3: ["open", null, null],
       Q4: ["answered", "Q4: Keep, Note it", null],
+      Q5: ["answered", "Q5: Wait (is CI green?)", null],
+      Q6: ["dropped", "Q6: Not a decision", null],
     });
     assert.strictEqual((yield* question("Q1"))?.resolvedAt, shipped);
     // Every card is read once: nothing left to change.
@@ -2389,7 +2406,9 @@ it.effect("leaves a question its message-mode answer already closed to that mess
       "Q9: Ship?\nYes",
       "async-answer:request-c1",
     ]);
-  }).pipe(Effect.provide(withDecisions)),
+    // Its first line asks ("Q9: Ship?"), so the rules read no explicit answer in it: the judge closes Q9
+    // from the message, and the card, read after it, leaves Q9 as it is.
+  }).pipe(Effect.provide(decisionsWith(() => Effect.succeed(verdict(["Q9"]))))),
 );
 
 // What the judge was asked: the message, and the open questions' labels, read back from its prompt.
@@ -3906,15 +3925,14 @@ it.effect("drops a rewound message's pin at the next sync, and pins no rewound m
 const isFind = (prompt: string) => prompt.startsWith(FIND_SYSTEM);
 const finding = (...found: ReadonlyArray<{ label: string; keywords: string; text: string }>) =>
   JSON.stringify(found);
-// A question above a prose line: the pattern's walk up from the end stops at the prose.
-const ABOVE_PROSE = [
-  "Rebased.",
-  "",
-  "Q7, push fork/main: Force-push it? My pick is yes: the backup is pushed.",
-  "",
-  "I'll wait for your answer before pushing.",
-].join("\n");
-const Q7_LINE = "Q7, push fork/main: Force-push it? My pick is yes: the backup is pushed.";
+// A label line in no question's shape: a bold lead-in, which only the finder reads (a shaped line is read
+// wherever it stands, so prose around one no longer hides it).
+const Q7_LINE = "- **Push fork/main, Q7:** Force-push it?";
+const ABOVE_PROSE = ["Rebased.", "", Q7_LINE, "", "I'll wait for your answer before pushing."].join(
+  "\n",
+);
+// Q7 asked in the rule's shape, read by pattern.
+const Q7_ASKED = "Q7, push fork/main: Force-push it? My pick is yes: the backup is pushed.";
 const unreadLines = Effect.fn("unreadLines")(function* () {
   const decisions = yield* ThreadDecisions.ThreadDecisions;
   return (yield* decisions.snapshot(threadId)).unreadLines.map((line) => [
@@ -3944,12 +3962,14 @@ it.effect("asks the finder only about a reply with a label line the pattern did 
     assert.isTrue(yield* decisions.sync(threadId));
     assert.deepEqual(finds, []);
 
-    // A question above a prose line: the finder lists it, and the row is the reply's own shaped line.
+    // A bold lead-in: the finder is sent that line and the lines below it, not the reply, and lists it
+    // in its key words and question, as the lead-in holds no line that starts with the label.
     yield* run("r3", 3, "completed");
     yield* message("a3", "r3", "assistant", ABOVE_PROSE);
     assert.isTrue(yield* decisions.sync(threadId));
     assert.strictEqual(finds.length, 1);
-    assert.include(finds[0], "The reply:\n<<<\nRebased.");
+    assert.include(finds[0], `The reply:\n<<<\n${Q7_LINE}\n\nI'll wait`);
+    assert.notInclude(finds[0], "Rebased.");
     assert.isTrue(
       finds[0]?.endsWith(
         '\n\nReply with exactly {"transcription":"<that JSON list, as a string>"}, nothing else.',
@@ -3958,7 +3978,7 @@ it.effect("asks the finder only about a reply with a label line the pattern did 
     const q7 = yield* question("Q7");
     assert.deepEqual(
       [q7?.keyWords, q7?.question, q7?.pick, q7?.sourceMessageId, q7?.state],
-      ["push fork/main", "Force-push it?", "yes", "a3", "open"],
+      ["push fork/main", "Force-push it?", "", "a3", "open"],
     );
 
     // A status line of a label the thread has: no pick, so it could change nothing. No call (Fable's
@@ -3970,7 +3990,8 @@ it.effect("asks the finder only about a reply with a label line the pattern did 
     assert.deepEqual(yield* unreadLines(), []);
 
     // A status line of a label it has not seen may still be a question: the finder reads it as asking
-    // nothing, so no row and no warning. What it lists of a known label with no pick changes nothing.
+    // nothing, so no row and no warning. A label it lists that it was not sent (Q4's line lists a
+    // label as still open, which session-kit reads as no question) is dropped.
     yield* decisions.dismiss(yield* target("Q4"));
     yield* run("r5", 5, "completed");
     yield* message("a5", "r5", "assistant", "Q9 is recorded.\n\nQ4 is still open.\n\nDone.");
@@ -3984,7 +4005,7 @@ it.effect("asks the finder only about a reply with a label line the pattern did 
         Effect.sync(() => {
           if (!isFind(prompt)) return verdict([]);
           finds.push(prompt);
-          return prompt.includes("Q7,")
+          return prompt.includes(Q7_LINE)
             ? finding({ label: "Q7", keywords: "push fork/main", text: "Force-push it?" })
             : prompt.includes("Q4 is still open")
               ? finding({ label: "Q4", keywords: "follow", text: "Resume it?" })
@@ -3994,6 +4015,48 @@ it.effect("asks the finder only about a reply with a label line the pattern did 
     ),
   );
 });
+
+// session-kit's shapes as the panels get them: a list-marked line with a lowercase pick and no reason,
+// read above a prose line, and a fact question, whose empty pick hides Accept.
+it.effect(
+  "reads every shaped line by pattern, a fact question and a list-marked one included",
+  () => {
+    const finds: string[] = [];
+    return Effect.gen(function* () {
+      const decisions = yield* ThreadDecisions.ThreadDecisions;
+      yield* firstPass();
+      yield* message(
+        "a1",
+        "r1",
+        "assistant",
+        [
+          "- Q4, merge: Merge now? my pick is yes.",
+          "",
+          "That is the last one.",
+          "",
+          "Q5, cluster: What is it called?",
+        ].join("\n"),
+      );
+      yield* decisions.sync(threadId);
+      const parts = (
+        q: { keyWords: string; question: string; pick: string; reason: string } | undefined,
+      ) => [q?.keyWords, q?.question, q?.pick, q?.reason];
+      assert.deepEqual(parts(yield* question("Q4")), ["merge", "Merge now?", "yes", ""]);
+      assert.deepEqual(parts(yield* question("Q5")), ["cluster", "What is it called?", "", ""]);
+      assert.deepEqual(finds, []);
+      assert.deepEqual(yield* unreadLines(), []);
+    }).pipe(
+      Effect.provide(
+        decisionsWith((prompt) =>
+          Effect.sync(() => {
+            if (isFind(prompt)) finds.push(prompt);
+            return isFind(prompt) ? finding() : verdict([]);
+          }),
+        ),
+      ),
+    );
+  },
+);
 
 it.effect("warns of a label line no reading took, until a later reply asks it readably", () => {
   const finds: string[] = [];
@@ -4006,24 +4069,21 @@ it.effect("warns of a label line no reading took, until a later reply asks it re
     assert.deepEqual(yield* states(), {});
     assert.deepEqual(yield* unreadLines(), [["a1", "Q7", Q7_LINE]]);
 
-    // A later block the pattern reads asks Q7, unshaped: recorded as a new label, that asking clears it.
+    // A later reply asks Q7 as a fact question, read by pattern: recorded as a new label, that asking
+    // clears it, with no call.
     yield* run("r2", 2, "completed");
-    yield* message("a2", "r2", "assistant", "Done.\n\nQ7: still waiting on you.");
+    yield* message("a2", "r2", "assistant", "Done.\n\nQ7, push fork/main: Still waiting on you?");
     yield* decisions.sync(threadId);
     assert.deepEqual(yield* states(), { Q7: "open" });
     assert.deepEqual(yield* unreadLines(), []);
 
-    // A shaped re-ask of a known label clears a later unread line of it too.
+    // Q7 now has a row, so a later unread line of it can change nothing: no call, and no warning (a
+    // known label's unread line never warns, so nothing is left for a re-ask to clear).
     yield* run("r3", 3, "completed");
     yield* message("a3", "r3", "assistant", ABOVE_PROSE);
     yield* decisions.sync(threadId);
-    assert.deepEqual(yield* unreadLines(), [["a3", "Q7", Q7_LINE]]);
-    yield* run("r4", 4, "completed");
-    yield* message("a4", "r4", "assistant", `Rebased again.\n\n${Q7_LINE}`);
-    assert.isTrue(yield* decisions.sync(threadId));
     assert.deepEqual(yield* unreadLines(), []);
-    // a2 and a4 have every label line read: no call for either.
-    assert.strictEqual(finds.length, 2);
+    assert.strictEqual(finds.length, 1);
   }).pipe(
     Effect.provide(
       decisionsWith((prompt) =>
@@ -4035,26 +4095,37 @@ it.effect("warns of a label line no reading took, until a later reply asks it re
   );
 });
 
-it.effect("warns of a label line before the tail the finder is sent", () =>
-  Effect.gen(function* () {
+// session-kit's findPrompt sends whole excerpts from the first, each cut to 600 characters, within 4000: a
+// line whose excerpt did not fit warns, whatever the finder says.
+it.effect("warns of a label line whose excerpt the finder is not sent", () => {
+  const finds: string[] = [];
+  return Effect.gen(function* () {
     const decisions = yield* ThreadDecisions.ThreadDecisions;
     yield* firstPass();
-    const long = `Q2 and Q3 are done:\n\n${"x".repeat(5000)}\n\nQ9, tail: Ship? My pick is yes: ready.\n\nThat's all.`;
+    const long = Array.from({ length: 9 }, (_, n) => `Q${n + 1}: ${"x".repeat(700)}`).join("\n\n");
     yield* message("a1", "r1", "assistant", long);
     yield* decisions.sync(threadId);
-    // Q9 is in the tail and listed; Q2's line never reached the finder.
-    assert.deepEqual(Object.keys(yield* states()), ["Q9"]);
-    assert.deepEqual(yield* unreadLines(), [["a1", "Q2", "Q2 and Q3 are done:"]]);
+    assert.strictEqual(finds.length, 1);
+    assert.include(finds[0], "Q6: x");
+    assert.notInclude(finds[0], "Q7: x");
+    // Q1 is listed; Q2 to Q6 were sent and read as asking nothing; Q7 to Q9 never reached the finder.
+    assert.deepEqual(Object.keys(yield* states()), ["Q1"]);
+    assert.deepEqual(
+      (yield* unreadLines()).map(([, label]) => label),
+      ["Q7", "Q8", "Q9"],
+    );
   }).pipe(
     Effect.provide(
       decisionsWith((prompt) =>
-        Effect.succeed(
-          isFind(prompt) ? finding({ label: "Q9", keywords: "tail", text: "Ship?" }) : verdict([]),
-        ),
+        Effect.sync(() => {
+          if (!isFind(prompt)) return verdict([]);
+          finds.push(prompt);
+          return finding({ label: "Q1", keywords: "long", text: "Long?" });
+        }),
       ),
     ),
-  ),
-);
+  );
+});
 
 it.effect(
   "takes a rewound reply's unread lines out, and brings back one a rewound asking cleared",
@@ -4067,7 +4138,7 @@ it.effect(
       yield* decisions.sync(threadId);
       assert.deepEqual(yield* unreadLines(), [["a2", "Q7", Q7_LINE]]);
       yield* run("r3", 3, "completed", nextAt());
-      yield* message("a3", "r3", "assistant", `Rebased again.\n\n${Q7_LINE}`);
+      yield* message("a3", "r3", "assistant", `Rebased again.\n\n${Q7_ASKED}`);
       yield* decisions.sync(threadId);
       assert.deepEqual(yield* unreadLines(), []);
 
@@ -4127,7 +4198,7 @@ it.effect("ends a cut-short reply's pending lines when their labels gained rows 
       const decisions = yield* ThreadDecisions.ThreadDecisions;
       const sql = yield* SqlClient.SqlClient;
       yield* firstPass();
-      yield* message("a1", "r1", "assistant", "Rebased.\n\nQ9, tidy: Tidy it?\n\nDone.");
+      yield* message("a1", "r1", "assistant", "Rebased.\n\nQ9: tidy it?\n\nDone.");
       const syncing = yield* Effect.forkChild(decisions.sync(threadId));
       yield* Queue.take(asked);
       yield* Fiber.interrupt(syncing);
@@ -4135,7 +4206,7 @@ it.effect("ends a cut-short reply's pending lines when their labels gained rows 
       yield* sql`
         INSERT INTO fork_thread_decision_questions (
           thread_id, label, label_number, text, source_message_id, asked_at, state
-        ) VALUES (${threadId}, 'Q9', 9, 'Q9, tidy: Tidy it?', 'a1', '2026-01-01T00:00:00.000Z', 'open')
+        ) VALUES (${threadId}, 'Q9', 9, 'Q9: tidy it?', 'a1', '2026-01-01T00:00:00.000Z', 'open')
       `;
       yield* decisions.sync(threadId);
       const left = yield* sql<{ readonly state: string }>`
@@ -4178,37 +4249,36 @@ it.effect("asks the finder nothing about a never-read thread's backlog", () => {
   );
 });
 
-// Sol's P1 (PR #28): the pattern skips both lines; the finder lists Q7 once, and its row is the asking line.
-it.effect(
-  "records a found question from the line that asks it, not a later line of its label",
-  () =>
-    Effect.gen(function* () {
-      const decisions = yield* ThreadDecisions.ThreadDecisions;
-      yield* firstPass();
-      yield* message(
-        "a1",
-        "r1",
-        "assistant",
-        `${Q7_LINE}\n\nI'll wait for your answer.\n\nQ7 is still open.`,
-      );
-      yield* decisions.sync(threadId);
-      const q7 = yield* question("Q7");
-      assert.deepEqual(
-        [q7?.keyWords, q7?.question, q7?.pick, q7?.sourceMessageId],
-        ["push fork/main", "Force-push it?", "yes", "a1"],
-      );
-      assert.deepEqual(yield* unreadLines(), []);
-    }).pipe(
-      Effect.provide(
-        decisionsWith((prompt) =>
-          Effect.succeed(
-            isFind(prompt)
-              ? finding({ label: "Q7", keywords: "push fork/main", text: "Force-push it?" })
-              : verdict([]),
-          ),
+// Sol's P1 (PR #28): a line of the label that does not hold the finder's question (a status line) never
+// stands for it; the row is the finder's key words and question.
+it.effect("records a found question in the finder's words when its line does not hold it", () =>
+  Effect.gen(function* () {
+    const decisions = yield* ThreadDecisions.ThreadDecisions;
+    yield* firstPass();
+    yield* message(
+      "a1",
+      "r1",
+      "assistant",
+      "Q7 waits on the backup.\n\nI'll wait for your answer.",
+    );
+    yield* decisions.sync(threadId);
+    const q7 = yield* question("Q7");
+    assert.deepEqual(
+      [q7?.keyWords, q7?.question, q7?.pick, q7?.sourceMessageId],
+      ["push fork/main", "Force-push it?", "", "a1"],
+    );
+    assert.deepEqual(yield* unreadLines(), []);
+  }).pipe(
+    Effect.provide(
+      decisionsWith((prompt) =>
+        Effect.succeed(
+          isFind(prompt)
+            ? finding({ label: "Q7", keywords: "push fork/main", text: "Force-push it?" })
+            : verdict([]),
         ),
       ),
     ),
+  ),
 );
 
 // Sol's P2 and Fable's P3 (PR #28): the rewind re-reads the replies left, and must see the finder's Q7.
@@ -4235,7 +4305,7 @@ it.effect("keeps a question the finder found when a later re-ask of it is rewoun
     const q7 = yield* question("Q7");
     assert.deepEqual(
       [q7?.state, q7?.sourceMessageId, q7?.question, q7?.pick],
-      ["open", "a2", "Force-push it?", "yes"],
+      ["open", "a2", "Force-push it?", ""],
     );
 
     // a2 itself is rewound: what the finder found in it goes with it, and Q7 with that.
@@ -4283,42 +4353,21 @@ it.effect("dismisses an unread line's warning, and refuses one that no longer wa
 
     // A later asking of Q7 records it, and leaves the dismissed line as it is.
     yield* run("r2", 2, "completed");
-    yield* message("a2", "r2", "assistant", `Rebased again.\n\n${Q7_LINE}`);
+    yield* message("a2", "r2", "assistant", `Rebased again.\n\n${Q7_ASKED}`);
     yield* decisions.sync(threadId);
     assert.deepEqual(yield* states(), { Q7: "open" });
     assert.deepEqual(yield* unreadLines(), []);
   }).pipe(Effect.provide(withDecisions)),
 );
 
-// Fable's P3 (PR #28): a call about lines the finder is not sent could only confirm their warnings.
-it.effect("asks the finder nothing when every unread line lies before the tail it is sent", () => {
+// A known label's unread line goes to no finder (readUnreadLines' known-label skip), so it cannot reopen
+// an answer, Q46's or any other.
+it.effect("leaves an answer as it is when a later reply's unread line names its label", () => {
   const finds: string[] = [];
   return Effect.gen(function* () {
     const decisions = yield* ThreadDecisions.ThreadDecisions;
     yield* firstPass();
-    yield* message("a1", "r1", "assistant", `${Q7_LINE}\n\n${"x".repeat(5000)}\n\nDone.`);
-    yield* decisions.sync(threadId);
-    assert.deepEqual(finds, []);
-    assert.deepEqual(yield* unreadLines(), [["a1", "Q7", Q7_LINE]]);
-  }).pipe(
-    Effect.provide(
-      decisionsWith((prompt) =>
-        Effect.sync(() => {
-          if (isFind(prompt)) finds.push(prompt);
-          return isFind(prompt) ? finding() : verdict([]);
-        }),
-      ),
-    ),
-  );
-});
-
-// A shaped line the finder found re-asks a known label under the pattern's rules: not over an answer the
-// reply could not have seen (Q46).
-it.effect("keeps an answer of a later run over a shaped re-ask the finder found", () =>
-  Effect.gen(function* () {
-    const decisions = yield* ThreadDecisions.ThreadDecisions;
-    yield* firstPass();
-    yield* message("a1", "r1", "assistant", `Rebased.\n\n${Q7_LINE}`);
+    yield* message("a1", "r1", "assistant", `Rebased.\n\n${Q7_ASKED}`);
     yield* decisions.sync(threadId);
     yield* run("r2", 2, "completed");
     yield* message("u2", "r2", "user", "Update the design.");
@@ -4328,15 +4377,16 @@ it.effect("keeps an answer of a later run over a shaped re-ask the finder found"
     yield* decisions.sync(threadId);
     const kept = yield* question("Q7");
     assert.deepEqual([kept?.state, kept?.answerMessageId], ["answered", "u3"]);
+    assert.deepEqual(finds, []);
   }).pipe(
     Effect.provide(
       decisionsWith((prompt) =>
-        Effect.succeed(
-          isFind(prompt)
-            ? finding({ label: "Q7", keywords: "push fork/main", text: "Force-push it?" })
-            : verdict(prompt.includes("Q7: yes") ? ["Q7"] : []),
-        ),
+        Effect.sync(() => {
+          if (!isFind(prompt)) return verdict(prompt.includes("Q7: yes") ? ["Q7"] : []);
+          finds.push(prompt);
+          return finding({ label: "Q7", keywords: "push fork/main", text: "Force-push it?" });
+        }),
       ),
     ),
-  ),
-);
+  );
+});
