@@ -1206,6 +1206,61 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    // Fork: t3_question (FORK.md, "Asked through t3_question"). A call counts what its result or input lists.
+    case "tracker-ask": {
+      const count = selected.reduce((sum, call) => {
+        const listed = Array.isArray(call.output?.asked)
+          ? call.output.asked
+          : call.input?.questions;
+        return sum + (Array.isArray(listed) ? listed.length : 1);
+      }, 0);
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Asked ${{ count }} question in the Tracker`,
+                other: part`Asked ${{ count }} questions in the Tracker`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to ask ${{ count }} question in the Tracker`,
+                other: part`Tried to ask ${{ count }} questions in the Tracker`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "tracker-decided": {
+      const count = selected.reduce(
+        (sum, call) => sum + (Array.isArray(call.input?.items) ? call.input.items.length : 1),
+        0,
+      );
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Recorded ${{ count }} choice made without asking`,
+                other: part`Recorded ${{ count }} choices made without asking`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to record ${{ count }} choice made without asking`,
+                other: part`Tried to record ${{ count }} choices made without asking`,
+              },
+            )}`,
+          );
+      break;
+    }
     // Fork: t3_park (FORK.md, "Parked items").
     case "tracker-park": {
       const count = selected.length;
@@ -1225,6 +1280,29 @@ export function summarizeT3ToolCalls(
               {
                 one: part`Tried to park ${{ count }} item`,
                 other: part`Tried to park ${{ count }} items`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "tracker-questions": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Used the Tracker's questions ${{ count }} time`,
+                other: part`Used the Tracker's questions ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to use the Tracker's questions ${{ count }} time`,
+                other: part`Tried to use the Tracker's questions ${{ count }} times`,
               },
             )}`,
           );
