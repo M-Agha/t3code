@@ -79,10 +79,20 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   (`judge.ts`: `JUDGE_SYSTEM`, `judgePrompt`, `parseVerdict`, `scopeVerdict`) reads every message a
   person typed while questions are open, in a thread the fork has read before and sent since the
   judge took over (below), with the open questions and the reply it follows, and its verdict
-  decides; `scopeVerdict` only removes labels (a blanket "yes" never closes a question an earlier
-  reply asked unless the message or the last reply names it). The rules (`closingFor`, over
-  session-kit's `readReply`: `Q4: yes`, "go with your picks", "not a decision") decide only when the
-  call fails, takes over 20 s, or its answer does not parse (logged as a warning). So a bare "yes"
+  decides what the rules leave; `scopeVerdict` only removes labels (a blanket "yes" never closes a
+  question an earlier reply asked unless the message or the last reply names it). The rules
+  (`closingFor`, over session-kit's `readReply`) close only an explicit answer: `Q4: yes`, `Q4 - x`,
+  `yes to Q4`, "go with your picks", "not a decision"; a label in passing ("Why Q4?", "Q4 is next")
+  or in a sentence that asks ("Q4: what do you mean?") answers nothing by rule, and "go with your
+  picks except Q2" leaves Q2 open (`Reply.passing`, which `settles` reads). The verdict is added to
+  the explicit answers and never reverses one (so "go with your picks" closes every open question
+  with a pick even when the verdict lists none, where fork/main's verdict could veto it) (`judgedClosing` through `withVerdict` in the
+  `board-file.ts` shim: session-kit's merge, whose scope there is the labels named in passing, since
+  its `readMessage` asks the judge only about those and about messages naming none; the fork asks
+  about every message, Q30 below, so its scope is every label not answered explicitly). When the call
+  fails, takes over 20 s, or its answer does not parse (logged as a warning), the explicit answers
+  alone close. (2026-11-30, dotfiles #860: the rules closed a question on any mention of its label,
+  "Why Q4?" included.) So a bare "yes"
   right after a question block, "merge it" or "go with 2" closes what it answers, and a message that
   answers nothing (a clarifying question) closes nothing. The model is the "Decision judge" setting
   (Settings → Threads, in its own Tracker section after Text generation;
@@ -136,7 +146,10 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   the card's order into one reply (`Q28: a, b; c; d`); a part left unanswered closes nothing. The
   reply goes through `closingFor` (never the judge) with that label's row alone, so "Not a decision"
   drops it and option text naming another label closes nothing else. Only a question asked before the card was answered
-  closes. Each card is read once, after the messages, through its own watermark (fork migration 004's
+  closes. A message-mode card's answers also reach the thread as a user message, each question's text
+  then its answer ("Q9: Ship?\nYes"); the rules read that first line as asking, so the judge closes
+  the question from that message, or, when it gives no verdict, the card does. A card names its label, so any selection answers it, a doubt or a question
+  ("Q9: Ship now?") included; the rules only tell a drop. Each card is read once, after the messages, through its own watermark (fork migration 004's
   columns on `fork_thread_decision_sync`), so a question reopened by hand stays open; a card answered
   while a reply is still unread waits for it. (2026-11-17: Q28 was answered on a card and stayed
   open.) _Rejected:_ a label anywhere in the card's text (a card can cite an older label); a new
@@ -360,35 +373,43 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   streams; also when an assistant message finishes, and on subscribe, through a per-thread watermark
   (rows are derivable; replies written while an official build ran are backfilled).
 - **Label lines the pattern cannot read** (the owner's Q97, MAIN-149; the work lead: "a question is
-  never silently missed"; 2026-11-30): the pattern (session-kit's `trailingQuestions`) stops its walk
-  up from the reply's end at the first prose line, so a question above one ("Q92, install flicker fix:
-  Install it now? My pick is …" then a closing sentence), a typo or a status line was dropped without
-  a trace. Now a reply the sync reads anyway, with a line that starts with a label (session-kit's
-  `Q_LINE`, outside a closed fenced code block, where it is an example) whose label `trailingQuestions` did
-  not return (`unreadLabelLines`, `decisions.ts`), goes to session-kit's finder (`FIND_SYSTEM`,
-  `findPrompt`, `parseFound` in `judge.ts`) through `DecisionJudge.find`: the judge's model setting,
-  text-generation path, 20 s timeout and envelope (`{"transcription":"<that JSON list, as a
-  string>"}`). No call when the pattern read every label line, nor for a label inside a sentence, nor
-  for a line of a label the thread already has that carries no "My pick is" (`readUnreadLines`: under
-  the label rules it could change nothing, and such status lines, "Q54 is recorded.", were most of the
-  skipped lines), nor when every remaining line lies before the last 4000 characters `findPrompt` sends
-  (the call could only confirm their warnings). What it lists that the pattern did not is recorded
-  through the same upsert as the pattern's questions (`applyRows`), so the label rules hold: a new
-  label is recorded; a known one is reopened or reworded only by a shaped line, and not over an answer
-  the reply could not have seen (Q46). A found question's text is the reply's own line that asks it
-  (`finderReading`): a shaped line holding the finder's question, else any line holding it, else a
-  shaped one, so a status line ("Q7 is still open.", or one above it that repeats the question) never
-  stands for it; with none (a bold lead-in, "**Gate fix, Q6:**", or a line in other words), the
-  finder's key words and question. A label the sent tail does not name is the model's invention and
-  dropped; a label named only inside a fenced code block counts as not named, so a sample of the shape
-  the finder lists is not recorded. The fence skip fails open (`numberedLines`): only a fence a later
-  line closes (the same character, at least as long) hides its lines, so a fence never closed (a
-  cut-off reply), a one-line ` ```sh pnpm i``` ` (inline code, as CommonMark reads it) or a
-  three-backtick line inside a four-backtick block hides nothing below it. Which lines the finder saw is decided by position, not text: a short line
-  ("Q4:") also occurs inside longer ones. A label line the finder leaves out was read as asking
-  nothing, as the terminal reads it (the finder is session-kit's primary reading there): on this Mac's
-  database (2026-11-30, a copy read), 84 of the 385 replies with a label line had one the pattern
-  skipped, nearly all status lines ("Q54 is recorded.", "- **Q94:** I answered …"), so a warning for
+  never silently missed"; 2026-11-30; the reading moved to session-kit's own in dotfiles #860, step 2
+  of Q97): the pattern is session-kit's `askedQuestions` (`readReplyDecisions`, `decisions.ts`). A line
+  in the rule's shape (`shapeOf`: `Q<n>, <key words>: <question>`, then "My pick is <pick>" with its
+  `: <reason>` optional, or a fact question that ends at its `?` with no pick; a list marker, bold and
+  "my pick is" in any case allowed; a question wrapped over up to 3 lines joined) asks wherever it
+  stands, outside fenced code and a "Decided without asking" section, so prose after the block no
+  longer hides it. `askedQuestions`' `unread` names the rest: one line per label that starts with the
+  label (`Q_LINE`) or a bold lead-in ("- **Gate fix, Q6:**") in no shape, less a status line that lists
+  labels ("Q6, Q7 and Q8 are still open.", "Q4 is still open") and a label the reply asks in its shape
+  elsewhere. Those lines (`unreadLabelLines`) send a reply the sync reads anyway to session-kit's
+  finder (`FIND_SYSTEM`, `findPrompt`, `parseFound` in `judge.ts`) through `DecisionJudge.find`: the
+  judge's model setting, text-generation path, 20 s timeout and envelope (`{"transcription":"<that
+  JSON list, as a string>"}`). It is sent each line with up to 3 lines below it (session-kit's
+  `unreadExcerpts`, `LabelLine.excerpt`), not the reply's tail, where an early line never showed;
+  `findPrompt` keeps whole excerpts from the first, each cut to 600 characters, within 4000, and the
+  lines whose excerpts fit (`sentToFinder`) are the ones it saw. No call when the pattern read every
+  label line, nor for a label inside a sentence, nor for a line of a label the thread already has
+  (`readUnreadLines`: such status lines, "Q54 is recorded.", were most of the skipped lines; ceiling:
+  a re-ask the pattern cannot read, a bold lead-in with a pick, is skipped with them). What it
+  lists that the pattern did not is recorded through the same upsert as the pattern's questions
+  (`applyRows`), so the label rules hold: a new label is recorded; a known one is reopened or reworded
+  only by a line in the shape, a pick or not (`asksByPattern`; `askedInTranscript` mirrors it), and not over an answer the reply could not have seen (Q46). A found
+  question's text is the reply's own line when that starts with the label and holds the finder's
+  question (`finderReading`), so a status line ("Q7 waits on the backup.") never stands for it; else (a
+  bold lead-in, or a line in other words) the finder's key words and question, a fact
+  question when the finder's text ends at its `?`. One line per label is sent, and a line with a pick in the shape is read by pattern, so
+  there is no shaped line to prefer among them (the choice the fork made before, over its own scan of
+  every label line). A label the finder was not sent is its invention and dropped, as session-kit
+  drops it, so a sample of the shape in a fenced block, or a label in passing, is not recorded. The
+  fork reads fences its own way before session-kit reads the reply (`fenceFree` over
+  `numberedLines`): only a fence a later line closes (the same character, at least as long) hides its
+  lines, so a fence never closed (a cut-off reply), a one-line ` ```sh pnpm i``` ` (inline code, as
+  CommonMark reads it) or a three-backtick line inside a four-backtick block hides nothing below it;
+  every other fence line is blanked, so session-kit, whose own reading runs an unclosed fence to the
+  reply's end, finds none and reads the question below it. A label line the finder was sent and leaves out was read as
+  asking nothing, as the terminal reads it: on this Mac's database (2026-11-30, a copy read), 84 of
+  the 385 replies with a label line had one the old walk skipped, nearly all status lines ("Q54 is recorded.", "- **Q94:** I answered …"), so a warning for
   each would be noise that never clears. A line the finder could not see, or every line of a reply it
   gave no usable answer on (failed, timed out, answered no JSON list), warns: the Questions tab's
   "Could not read N label lines" bar (`UnreadLinesBar` in `ThreadDecisions.tsx`, the snapshot's
@@ -401,7 +422,7 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   new label, or a shaped re-ask: an unshaped echo of a known label records nothing and clears
   nothing), and comes back if that reply is rewound; a rewound reply's own warnings go (`inTranscript`
   in the snapshot, `pruneRewound`'s delete). Storage is fork migration 010,
-  `fork_thread_decision_finder_lines`, one row per line and label: `pending` is written in its own
+  `fork_thread_decision_finder_lines`, one row per label's unread line: `pending` is written in its own
   transaction before the call, so a reply already tried is never sent again (a restart between the
   call and `applyRows` committing finds the rows and warns instead of calling, or ends them when no
   line is left to warn, as when their labels gained rows meanwhile); `unread` is a warning;
@@ -418,35 +439,46 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   never-read thread's backlog without a call (status lines, never cleared); a client of its own for
   the finder (it rides the judge's); clearing a warning on a user message that names its label instead
   of Dismiss (it can misfire on a passing mention; Dismiss cannot); taking the last line of a label as
-  the found question's text (a status line below the asking line replaced it). _Known limits:_ (a) an
+  the found question's text (a status line below the asking line replaced it); the fork's own scan of
+  label lines (`Q_LINE` alone, every line), which session-kit's `unread` replaced (dotfiles #860): it
+  missed bold lead-ins and sent status lists and Decided bullets to the finder; the reply's last 4000
+  characters as the finder's input (an early line was never seen, then warned of). _Known limits:_ (a) an
   indented line continuing a found question is not kept, where the pattern keeps it; (b) a batch of
   several such replies (a subscribe after a stretch on an official build) is read one call after
   another under the thread's lock, so its questions wait up to 20 s per reply, as the judge's do per
   user message (upgrade path: calls in parallel, applied in order); (c) a backlog reply's unread lines
-  stay unread with no warning; (d) the finder's accuracy here is unmeasured, as the judge's is (no
-  system slot); (e) a Dismiss has no Undo. On conflict: `unreadLabelLines`, `sentToFinder` and
-  `finderReading` only map what reply.ts and judge.ts export (never re-implement them), and
+  stay unread with no warning, and since dotfiles #860 these include an unshaped line in the closing
+  block ("Q3: Should I push?"), which the old walk recorded as a question, and a row such a line first asked is deleted when its
+  later shaped re-ask is rewound (the rewind finds no asking left); (d) the finder's accuracy
+  here is unmeasured, as the judge's is (no system slot); (e) a Dismiss has no Undo; (f) a bold
+  lead-in's warning quotes its line from the label on ("Q6:** keep the gate?"), which the citation
+  reveal reports as changed text, though it still scrolls to the reply; (g) a lowercase label line
+  ("q4, merge: …") is neither asked nor unread (session-kit's ceiling; the old `splitQuestion` read
+  one, but no row's text starts so). On conflict: `unreadLabelLines`, `sentToFinder` and
+  `finderReading` only map what reply.ts and judge.ts export (`askedQuestions`, `unreadExcerpts`,
+  `findPrompt`; never re-implement them), and
   `DecisionJudge.find` keeps sharing `answer` with `judge`. Seams: Dismiss's RPC,
   `threadDecisions.dismissUnreadLine`, sits beside the fork's others in the six upstream files Pinned
   messages names (`dismissThreadDecisionUnreadLine` in `state/server.ts`). Tests:
-  `ThreadDecisions.test.ts` "asks the finder only about a reply with a label line the pattern did not
-  read", "records a found question
-  from the line that asks it, …", "keeps a question the finder found when a later re-ask of it is
-  rewound", "keeps an answer of a later run over a shaped re-ask the finder found", "warns of a label
-  line no reading took, until a later reply asks it readably", "warns of a label line before the tail
-  the finder is sent", "asks the finder nothing when every unread line lies before the tail …",
-  "dismisses an unread line's warning, …", "takes a rewound reply's unread lines out, and brings back
+  `ThreadDecisions.test.ts` "reads every shaped line by pattern, a fact question and a list-marked one
+  included", "asks the finder only about a reply with a label line the pattern did not read", "records
+  a found question in the finder's words when its line does not hold it", "keeps a question the finder
+  found when a later re-ask of it is rewound", "leaves an answer as it is when a later reply's unread
+  line names its label", "warns of a label line no reading took, until a later reply asks it
+  readably", "warns of a label line whose excerpt the finder is not sent", "dismisses an unread line's
+  warning, …", "takes a rewound reply's unread lines out, and brings back
   one a rewound asking cleared", "asks the finder once per reply, even when a restart cut the call
   short", "ends a cut-short reply's pending lines when their labels gained rows meanwhile" and "asks
-  the finder nothing about a never-read thread's backlog"; `decisions.test.ts`
-  "finderReading"; `ForkMigrations.test.ts` "010 adds the finder's lines …"; the browser tests "warns
+  the finder nothing about a never-read thread's backlog"; `decisions.test.ts` "readReplyDecisions",
+  "splitQuestion", "closingFor", "judgedClosing" and "finderReading"; `ForkMigrations.test.ts` "010 adds the finder's lines …"; the browser tests "warns
   on the Questions tab of a label line nothing could read, and shows its reply" and "Dismiss on an
   unread line's warning sends that line, …". No eval: none covers the finder here.
 - **Display:** the latest reply's open questions above the composer, one at a time, built like T3's
   own AskUserQuestion panel: a header (label, key words, `1/3` with Previous/Next, upstream's
   `ComposerBanner.ToggleIcon` chevron, Open Tracker, whose tooltip counts earlier open questions, and
   Dismiss), the question as markdown, then option rows
-  Accept: <pick> (its reason below it), Answer… and Not a decision. The selected row follows the draft
+  Accept: <pick> (its reason below it; none for a fact question, whose pick is empty: `splitQuestion`
+  maps `shapeOf`'s missing pick and reason to ""), Answer… and Not a decision. The selected row follows the draft
   (`questionsClosedByDraft`, the server's fallback rules `closingFor`: "go with your picks", or a
   question's own part of the draft reading as its Accept line in any case, selects Accept) and the header says "In draft". Accept and Not a decision move to
   the next question the draft does not close, only once the composer took the line; Answer… stays
@@ -933,18 +965,25 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   - **Conflicts:** upstream has none of these files, so a conflict in them is between fork
     branches. Never merge hunks inside a copy: take either side, recopy, and let the test judge.
 - judge.ts's imports resolve to fork shims, so the copy needs no edit: `sessionKit/board-file.ts`
-  re-exports `lastTurn` from reply.ts (as session-kit's board-file.ts does), and
+  re-exports `lastTurn` from reply.ts (as session-kit's board-file.ts does) and holds the fork's
+  `withVerdict` (Questions and decisions, "Closing": session-kit's merge of the judge's verdict, its
+  scope widened as the fork judges every message; it has no `readMessage`), and
   `packages/shared/src/types/index.d.ts` declares the board's `Question` row. If judge.ts starts
   importing more, add it to a shim, never to the copy.
 - Fork-only logic beside them (`decisions.ts`, `parks.ts`) must not re-implement anything reply.ts or
   judge.ts exports (`parks.ts` re-exports reply.ts's `parkKind` and `KIND_LABEL`: the server's
   `ThreadDecisions.ts` reads stored kinds through `parkKind`, and the Parked surface uses both,
   `parkKind` in `threadDecisions.logic.ts` and `KIND_LABEL` in `ThreadParked.tsx`); `decisions.ts`'s
-  `judgeInput` and `judgedClosing` only map the server's rows to
-  session-kit's `Question`, and `unreadLabelLines`, `sentToFinder` and `finderReading` only apply
-  reply.ts's `Q_LINE` and `labelMentions` and judge.ts's `findPrompt` to the finder's `parseFound`
-  reading. A full core extraction (folder,
-  subtree, package) was judged not worth it.
+  `splitQuestion` maps reply.ts's `shapeOf` to the contract's strings, `readReplyDecisions` and
+  `unreadLabelLines` read reply.ts's `askedQuestions` and `unreadExcerpts` after the fork's fence rule
+  (`fenceFree`), `closingFor` and `judgedClosing` run `readReply`, `withVerdict` and `settles` over the
+  server's rows (`judgeInput` maps them to session-kit's `Question`), and `sentToFinder` and
+  `finderReading` apply judge.ts's `findPrompt` to the finder's `parseFound` reading. `trailingQuestions`
+  (asked lines plus unread ones as asked) is for a caller without a finder; the fork has one and does not
+  call it. On a recopy that changes what reply.ts or judge.ts export, the type check names each caller
+  in `decisions.ts` and the shims: map the new API there (Questions and decisions says what each
+  mapping keeps), never in a copy. A full core extraction (folder, subtree, package) was judged not
+  worth it.
 
 ### A reply that finishes after its run ended
 
