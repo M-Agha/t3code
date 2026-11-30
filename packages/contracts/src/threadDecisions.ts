@@ -5,6 +5,7 @@ import {
   ForwardCompatibleArray,
   IsoDateTime,
   MessageId,
+  NonNegativeInt,
   PositiveInt,
   ThreadId,
   TrimmedNonEmptyString,
@@ -379,3 +380,171 @@ export class ThreadDecisionsError extends Schema.TaggedError<ThreadDecisionsErro
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}
+
+/**
+ * The `forkThreadRows` capability a fork environment advertises: the version of `ThreadHandoffRows` its
+ * `t3_thread_import` reads. A move sends the rows only to a peer advertising this exact version.
+ */
+export const THREAD_HANDOFF_ROWS_VERSION = 1;
+
+// Caps on what a move carries: the rows come from another machine, and the receiver writes them in one
+// transaction under the thread's lock. Each is well past what a thread holds (the conversation itself
+// travels capped at 2 000 messages); a source past one sends no rows, and the thread there reads its
+// own history instead.
+const HANDOFF_ROWS_PER_TABLE = 2_000;
+const HandoffText = Schema.String.check(Schema.isMaxLength(20_000));
+/** Ids, labels and URLs. */
+const HandoffKey = Schema.String.check(Schema.isMaxLength(2_000));
+/** The whole of `ThreadHandoffRows` as JSON, in UTF-8 bytes. */
+const THREAD_HANDOFF_ROWS_MAX_BYTES = 2 * 1024 * 1024;
+
+const handoffTable = <S extends Schema.Top>(row: S) =>
+  Schema.Array(row).check(Schema.isMaxLength(HANDOFF_ROWS_PER_TABLE));
+
+// Exactly what the fork writes (`DateTime.formatIso`, `toISOString`), milliseconds always: every reader
+// there compares times as text, and `…:00Z` sorts after `…:00.999Z`, `.5Z` after `.500Z`.
+const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+const HandoffTime = Schema.String.check(
+  Schema.makeFilter(
+    (value: string) => ISO_INSTANT.test(value) && !Number.isNaN(Date.parse(value)),
+    {
+      expected: "an ISO 8601 UTC time",
+    },
+  ),
+);
+
+/**
+ * A question's label as a move carries it, on a question, a revision or a finder line: the next label
+ * there is one past the highest of them (`ask`), so one past 2^53 would set every later one.
+ */
+const HandoffLabel = Schema.String.check(Schema.isPattern(/^Q\d{1,6}$/));
+
+/**
+ * The id a moved thread's row keeps there for a message that did not travel: it names no message, so
+ * nothing can show it in the chat, and the rows one message anchored stay one group.
+ */
+export const untravelledMessageId = (threadId: ThreadId, untravelled: number) =>
+  `${threadId}:untravelled:${untravelled}`;
+export const isUntravelledMessageId = (messageId: string) => /:untravelled:\d+$/.test(messageId);
+
+/**
+ * What a moved thread's row points at. A number is the index of a message in the import's `messages`.
+ * `untravelled` is a message that did not travel (past the move's caps): one number per such message,
+ * so the rows it anchored stay together there. A string is a `t3_question` call's id, never a message
+ * (the receiver refuses one of another shape).
+ */
+export const ThreadHandoffRef = Schema.Union([
+  NonNegativeInt,
+  Schema.Struct({ untravelled: NonNegativeInt }),
+  HandoffKey,
+]);
+export type ThreadHandoffRef = typeof ThreadHandoffRef.Type;
+
+/**
+ * A thread's Tracker rows as they travel with a move (`t3_thread_handoff`; FORK.md, "Tracker rows on a
+ * handoff"). No run ids, parked ids or watermarks: the destination has none of those. The receiver
+ * checks what this cannot: references against its history, Artifact links, the type names needed.
+ */
+export const ThreadHandoffRows = Schema.Struct({
+  questions: handoffTable(
+    Schema.Struct({
+      /** Its number there is the label's: a carried one could set every later label (FORK.md). */
+      label: HandoffLabel,
+      text: HandoffText,
+      /** The reply that asked it, or the `ask` call's id. */
+      askedIn: ThreadHandoffRef,
+      askedAt: HandoffTime,
+      state: ThreadDecisionState,
+      answerText: Schema.NullOr(HandoffText),
+      /** Null also when the answering message did not travel; the answer's text stays. */
+      answerMessage: Schema.NullOr(NonNegativeInt),
+      resolvedAt: Schema.NullOr(HandoffTime),
+      settledBy: Schema.NullOr(Schema.Literal("agent")),
+      origin: ThreadDecisionOrigin,
+      optionsJson: Schema.NullOr(HandoffText),
+      pick: Schema.NullOr(HandoffText),
+      reason: Schema.NullOr(HandoffText),
+      context: Schema.NullOr(HandoffText),
+      blocks: Schema.NullOr(HandoffText),
+      oneWay: Schema.NullOr(Schema.Int),
+      matchedOption: Schema.NullOr(HandoffText),
+    }),
+  ),
+  revisions: handoffTable(
+    Schema.Struct({
+      label: HandoffLabel,
+      revision: PositiveInt,
+      /** The `ask` call's id. */
+      askedIn: HandoffKey,
+      askedAt: HandoffTime,
+      text: HandoffText,
+      optionsJson: Schema.NullOr(HandoffText),
+      pick: HandoffText,
+      reason: HandoffText,
+      context: Schema.NullOr(HandoffText),
+      blocks: Schema.NullOr(HandoffText),
+      oneWay: Schema.Int,
+    }),
+  ),
+  decided: handoffTable(
+    Schema.Struct({
+      /** The reply, or the `decided` call's id. */
+      message: ThreadHandoffRef,
+      ordinal: Schema.Int,
+      text: HandoffText,
+      createdAt: HandoffTime,
+      origin: ThreadDecisionOrigin,
+    }),
+  ),
+  finderLines: handoffTable(
+    Schema.Struct({
+      message: NonNegativeInt,
+      lineNumber: Schema.Int,
+      label: HandoffLabel,
+      line: HandoffText,
+      /** A `pending` line (its finder had not answered) lands `unread`: nothing there will answer it. */
+      state: Schema.Literals(["pending", "unread", "found", "cleared", "dismissed"]),
+      clearedBy: Schema.NullOr(ThreadHandoffRef),
+    }),
+  ),
+  /** When the source's one-time read-back ran; null while it has not. */
+  readBackAt: Schema.NullOr(HandoffTime),
+  parked: handoffTable(
+    Schema.Struct({
+      kind: ThreadParkedKindWord,
+      text: HandoffText,
+      state: ThreadParkedState,
+      parkedBy: Schema.Literals(["user", "agent"]),
+      createdAt: HandoffTime,
+      updatedAt: HandoffTime,
+      resolvedAt: Schema.NullOr(HandoffTime),
+    }),
+  ),
+  artifacts: handoffTable(
+    Schema.Struct({
+      linkId: HandoffKey,
+      artifactId: Schema.NullOr(HandoffKey),
+      url: HandoffKey,
+      title: Schema.NullOr(HandoffText),
+      description: Schema.NullOr(HandoffText),
+      source: Schema.Literals(["tool", "mention", "manual"]),
+      firstSeenAt: HandoffTime,
+      updatedAt: HandoffTime,
+      typeUrl: Schema.NullOr(HandoffKey),
+      pageFormat: Schema.NullOr(HandoffKey),
+      notFoundAt: Schema.NullOr(HandoffTime),
+    }),
+  ),
+  /** The names of the Artifact types those rows name, which the destination may not have learned. */
+  artifactTypeNames: handoffTable(
+    Schema.Struct({ typeUrl: HandoffKey, title: HandoffText, learnedAt: HandoffTime }),
+  ),
+  pins: handoffTable(Schema.Struct({ message: NonNegativeInt, pinnedAt: HandoffTime })),
+}).check(
+  Schema.makeFilter(
+    (rows) =>
+      new TextEncoder().encode(JSON.stringify(rows)).length <= THREAD_HANDOFF_ROWS_MAX_BYTES,
+    { expected: `at most ${THREAD_HANDOFF_ROWS_MAX_BYTES} bytes of rows` },
+  ),
+);
+export type ThreadHandoffRows = typeof ThreadHandoffRows.Type;
