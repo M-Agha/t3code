@@ -20,6 +20,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
@@ -953,6 +954,54 @@ it.effect("a client that is not a linked environment cannot import a thread", ()
         messages: [],
       });
       expect(result.at(-1)?.result).toMatchObject({ code: "capability_denied" });
+    }),
+  ),
+);
+
+// (fork) FORK.md, "Tracker rows on a handoff".
+it.effect("an import writes no message later than now, and takes rows it cannot read", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-11-30T12:00:00.000Z"));
+      const seen: Array<
+        Parameters<ThreadImportService.ThreadImportService["Service"]["importThread"]>[0]
+      > = [];
+      const { projectId, modelSelection, call } = yield* clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched: [],
+        linked: true,
+        importThread: (input) => {
+          seen.push(input);
+          return Effect.succeed({
+            threadId: ThreadId.make("thread:import:test"),
+            projectId: input.projectId,
+            created: true,
+            runId: null,
+          });
+        },
+      });
+      const result = yield* call("t3_thread_import", {
+        source: {
+          environmentId: EnvironmentId.make("elsewhere"),
+          threadId: ThreadId.make("thread-there"),
+          handoffId: "handoff-skewed",
+        },
+        projectId,
+        title: "Moved",
+        modelSelection,
+        // The source's clock runs a day ahead of this one.
+        messages: [
+          { role: "user", text: "Migrate it.", createdAt: "2026-11-29T12:00:00.000Z" },
+          { role: "assistant", text: "Started.", createdAt: "2026-12-01T12:00:00.000Z" },
+        ],
+        forkThreadRows: { questions: "not rows" },
+      });
+      expect(result.at(-1)?.result).toMatchObject({ projectId, created: true });
+      expect(seen.map((input) => input.messages.map((message) => message.createdAt))).toEqual([
+        ["2026-11-29T12:00:00.000Z", "2026-11-30T11:59:59.999Z"],
+      ]);
+      // Rows go to the Tracker, which checks them; the tool's schema lets any through.
+      expect(seen[0]?.afterHistory).toBeTypeOf("function");
     }),
   ),
 );
