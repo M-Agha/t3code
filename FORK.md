@@ -63,6 +63,7 @@ reasons are the ones they accepted.
 | `(fork) decisions: the Tracker follows the transcript when an edit rewinds later messages`            | Questions and decisions       |
 | `(fork) timeline: a thread opened at the New divider stays there through re-measures`                 | Mark unread from here         |
 | `(fork) tracker: pin any message, and a Pinned tab that lists them and jumps to each`                 | Pinned messages               |
+| `(fork) shared: the session-kit copy check runs on every machine, by the blob its header records`     | Shared logic with session-kit |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -820,8 +821,32 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
 - `packages/shared/src/sessionKit/reply.ts` and `judge.ts` are **byte-for-byte copies** of
   session-kit's `hooks/reply.ts` and `hooks/judge.ts` below their headers. Never edit them here.
   Change session-kit, then copy.
-- `drift.test.ts` byte-compares each with its source in
-  `~/repos/dotfiles/.claude/mods/session-kit/hooks/` when that checkout exists, and skips otherwise.
+- `drift.test.ts` checks both copies on every machine, the work Mac (no dotfiles checkout) included
+  (the owner's Q97, MAIN-149). It looks for the source in session-kit's `hooks/` under, in order:
+  `$DOTFILES_DIR` (an error when it has no such folder); the checkout `~/.config` is linked into
+  (the parent of its real path, as on the Macs); `~/repos/dotfiles`.
+  - **The hash rule.** Line 1 of each header ends `at dotfiles main <commit> (blob <id>)`: the
+    dotfiles commit that last changed the source file, and the full 40-hex `git hash-object` of it.
+    The body is every byte after the `// ---- verbatim copy below ----` line, and its git blob id
+    (SHA-1 of `blob <byte length>\0` then the bytes) must equal `<id>`, which it does when the body
+    is that source, byte for byte. So with no checkout a hand edit still fails.
+  - **With a source**, the body must also equal it. When it does not, the source's own blob says
+    which: still `<id>` means the copy was edited ("edited:"); anything else means the checkout and
+    the copy differ ("stale:"), and the test cannot tell which moved. `git -C <checkout>
+    merge-base --is-ancestor <commit> HEAD` succeeding means the checkout is ahead: recopy;
+    otherwise it is behind: pull it. A body equal to the source under another `<id>` means the
+    header is out of date: recopy to update it.
+  - **To recopy**, only from a clean, up-to-date dotfiles `main`, from this repo's root:
+    `sh packages/shared/src/sessionKit/recopy.sh ~/repos/dotfiles`. It rewrites line 1's commit and
+    blob and everything below the marker, nothing else, and leaves a copy that would come out the
+    same untouched. Before writing anything it refuses a folder that is not a git checkout's top, a
+    missing or uncommitted source, and a checkout that does not contain the copy's header commit
+    (behind it: a recopy would downgrade); it builds both copies aside and moves them in only when
+    both are ready.
+  - **Tests:** `drift.test.ts` itself, with a fixture per route (`sourceDir`), per verdict
+    (`copyProblem`), and per `recopy.sh` outcome against a fixture git checkout.
+  - **Conflicts:** upstream has none of these files, so a conflict in them is between fork
+    branches. Never merge hunks inside a copy: take either side, recopy, and let the test judge.
 - judge.ts's imports resolve to fork shims, so the copy needs no edit: `sessionKit/board-file.ts`
   re-exports `lastTurn` from reply.ts (as session-kit's board-file.ts does), and
   `packages/shared/src/types/index.d.ts` declares the board's `Question` row. If judge.ts starts
@@ -1735,10 +1760,10 @@ uninstall`, then reopen it.
   inside an official T3 that tracks nothing natively. Dotfiles PR #596.
 - session-kit's reply.ts and judge.ts carry the logic the fork shares (reply.ts's shared parts came
   with dotfiles PR #600, merged; the parked kinds `agent` and `me` with #732, and their first-line
-  rule with #738, both merged; the copy is refreshed from dotfiles main 7b96f4bc). The drift test
-  reads the files from the local dotfiles checkout, so it
-  goes red whenever that checkout is behind or ahead of a copy: compare against the copy's header
-  commit before re-copying.
+  rule with #738, both merged; each copy's header names the dotfiles commit it was copied from). The
+  drift test reads the files from a local dotfiles checkout where there is one, so it goes red
+  ("stale:") whenever that checkout is behind or ahead of a copy: pull if behind, recopy if ahead
+  ("Shared logic with session-kit" says how to tell).
 
 ## Known noise
 
