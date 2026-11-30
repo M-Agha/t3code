@@ -68,6 +68,7 @@ reasons are the ones they accepted.
 | `(fork) decisions: agents ask with options through t3_question, which never waits`                    | Questions and decisions       |
 | `(fork) tracker: a deleted imported thread keeps its rows 30 days, so a re-import brings them back`   | Parked items                  |
 | `(fork) tracker: an asked question's row shows its options, and a drafted answer can be changed`      | Questions and decisions       |
+| `(fork) tracker: a moved thread takes its Tracker rows to a linked fork environment`                  | Tracker rows on a handoff     |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -1061,8 +1062,8 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   again. A continuation is read in a thread the fork read before, so its messages after
   the judge's cutoff go to the judge and the finder (model calls, the owner's Q38), where a first
   import is read by the rules alone.
-- Known limit since 5479: the fork's per-thread rows (questions, Parked, Artifacts, pins) do not
-  travel with a thread. Re-importing a deleted Claude Code or Codex session (d3b350537b) restores
+- Known limit since 5479: the fork's per-thread rows (questions, Parked, Artifacts, pins) follow a
+  thread only as far as below. Re-importing a deleted Claude Code or Codex session (d3b350537b) restores
   its conversation, and its rows if it was deleted under 30 days ago (above); later, the sweep has
   deleted them. Rows on a message of T3's own runs do not reattach: those messages had random ids
   (`IdAllocator.message`), and the re-import brings them back from the transcript under index ids,
@@ -1072,11 +1073,10 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   first user message and the last 199) shifts every index after the first message, so a pin,
   set-aside or finder line on one of those points at another message, and the Pinned tab shows that
   message's text as pinned. A handoff to a linked environment
-  (3f63afc1f8, `t3_thread_handoff`) or an import from one (36ca39c516, `t3_thread_import`)
-  carries only upstream's events, so the rows stay on the departed source thread, which the
-  sidebar hides once its continuation is listed (_unverified_: read from the code, no handoff
-  run), and a park sent to a departing or departed thread is not refused. Whether a move should
-  carry the rows, or refuse parks on a moved thread, is the owner's open question (5479 install).
+  (3f63afc1f8, `t3_thread_handoff`) carries the rows to a fork that reads them ("Tracker rows
+  on a handoff", MAIN-152); to an official build or an older fork they stay on the
+  departed source thread only. The source keeps its rows either way, and a park sent to a
+  departing or departed thread is not refused (the owner vetoed refusing it, MAIN-152).
 
 ### Artifacts
 
@@ -1104,9 +1104,9 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   Artifact calls for good (the live DB had no such row on 2026-11-20); the upgrade is a cutoff by age.
 - The sweep deletes a thread's artifact rows and watermark only once the thread is
   soft-deleted, as Parked's: they hold what the user made (links, titles), which nothing rebuilds.
-  A deleted import keeps them 30 days, so a re-import in that time brings them back; they do not
-  travel with a handoff (Parked items, "A deleted import keeps its rows 30 days" and "Known limit
-  since 5479").
+  A deleted import keeps them 30 days, so a re-import in that time brings them back (Parked items,
+  "A deleted import keeps its rows 30 days"); a handoff to a fork carries them ("Tracker rows on a
+  handoff").
   A thread merely absent from the projection keeps them (Astra on #8: they went with it before).
   Ceiling: rows of a thread removed outright stay; no upstream path hard-deletes a projected thread.
 - **Type** (MAIN-62): a create or publish output's `type.url`, else the input's `type_url`, types
@@ -1547,8 +1547,8 @@ The owner's parked note asked for a "pin messages panel"; they approved this des
   is not refused; `setPinned` says what a pin is refused for. The deleted-thread sweep drops a
   soft-deleted thread's pins, as it drops Parked's and Artifacts' rows. A deleted import keeps them
   30 days for a re-import, which shows those on messages it brings back under their ids; a pin of a
-  message from T3's own run finds none (Parked items, "Known limit since 5479"). Pins do not travel
-  with a handoff.
+  message from T3's own run finds none (Parked items, "Known limit since 5479"). A handoff to a fork
+  carries them ("Tracker rows on a handoff").
 - **After an edit (rewind):** the snapshot lists no rewound message's pin (`inTranscript`'s rule,
   Questions and decisions, "After an edit"), `setPinned` refuses one, and `pruneRewound` deletes
   them (`rewoundMessages`) in the transaction and publish the rest of the prune has. `setPinned`
@@ -1618,6 +1618,254 @@ The owner's parked note asked for a "pin messages panel"; they approved this des
   steps before markdown: if upstream adds one, add it there. If upstream changes how a rewind
   marks what it removes, `pruneRewound` follows `inTranscript`.
 
+### Tracker rows on a handoff
+
+The owner vetoed refusing parks on a moved thread and asked for the rows to move with it instead
+(MAIN-152, 2026-11-30). Moving a thread to a linked environment (`t3_thread_handoff`) sends its
+conversation through that environment's `t3_thread_import`; the fork's rows for the thread now ride
+on that call, and the thread the import creates there starts with them: questions (with revisions,
+finder lines and Decided without asking), Parked items, Artifacts and pins.
+
+- **Only to a fork that reads them:** an official build's `/mcp` refuses a call naming an argument
+  its schema lacks (`advertisedArgumentsOnly` in `McpHttpServer.ts`), and the move fails on it. So
+  every fork advertises `forkThreadRows: THREAD_HANDOFF_ROWS_VERSION` among its environment
+  capabilities (`ServerEnvironment.ts`), and `ThreadHandoff.departOnce` resolves the link (one more
+  probe per move) and adds `forkThreadRows` to the import only when the peer names that exact
+  version. An official peer, or a fork from before this change, gets exactly upstream's call, and the
+  rows stay on the source. The capability is an Int, not a literal, so a newer version never fails an
+  older fork's decode of the whole descriptor. Any change to `ThreadHandoffRows` that an older
+  receiver cannot decode (a new required field, a narrower type) bumps the version: nested extra keys
+  are stripped, a missing one fails the move.
+- **Message ids:** imported history has no ids of its own; message `i` of the call becomes
+  `<newThreadId>:<i, six digits>` (`importedMessageEvents`). `conversation()` now returns each sent
+  message's id beside it, and the sender (`readHandoffRows`) writes every message reference as its
+  index in that list; the receiver (`writeHandoffRows`) turns an index back into the new id. A
+  message that did not travel (past `conversation()`'s caps, or a kind it skips) is
+  `{ untravelled: n }`, one number per such message, and becomes `<newThreadId>:untravelled:<n>`
+  there: it names no message, and the rows one message anchored stay one group, which the Tracker
+  offers no Show in the chat for and heads "Reply from before the move", not "Latest reply" or
+  "Earlier reply" (`isUntravelledMessageId`). A string reference is never a message:
+  an `ask` or `decided` call's id, kept as is, which the receiver takes only in `newCallId`'s shape
+  (`ask-<uuid>`).
+- **What each table becomes there** (`apps/server/src/decisions/handoffRows.ts`):
+  - `fork_thread_decision_questions`: moves. A reply's `source_message_id` is remapped, to the
+    untravelled id when the reply did not travel (the row is self-contained; dropping an open question
+    is the loss the Tracker exists to prevent, fable on #33); an `ask`'s call id is kept.
+    `answer_message_id` is remapped, or NULL when the answering message did not travel (its text
+    stays, as a card's). `label_number` is not carried but taken from the label, as every local
+    writer's is: a carried one could set every later label there.
+  - `fork_thread_decision_question_revisions`: moves; `asked_in` (call ids) kept, `run_id` NULL.
+  - `fork_thread_decided_without_asking`: moves; a reply's `message_id` remapped (to the untravelled
+    id when the reply did not travel), a `decided` call id kept; `run_id` NULL.
+  - `fork_thread_decision_finder_lines`: moves; `message_id` remapped, and the line left behind when
+    its message did not travel (nothing without it). `cleared_by` is remapped (the untravelled id
+    when that message did not travel), or kept when it is a carried `ask`'s call id. A `pending`
+    line (its finder had not answered on the source) lands `unread`: nothing there will answer it.
+  - `fork_thread_decision_sync`: rebuilt, not copied: the message watermark at the last imported
+    message, the card watermark `''` (imported history has no cards or tool calls, so `''` reads the
+    same and can never skip the thread's own), and `read_back_at` copied, since the read-back is a
+    fact about the questions that moved. With a watermark the thread is one the fork has read before,
+    so the judge, not the rules alone, reads the next answers there.
+  - `fork_thread_parked_items`: moves with new ids (the key is global), in their order; state and
+    times kept. `sent_message_id` is NULL: imported history is text only, so no message there
+    carries the chip's record, and a remapped id would turn a Sent item back to Open at the next
+    sync (`syncParkedSends`); NULL keeps it Sent, as a row the old Send button marked.
+  - `fork_thread_parked_set_aside`: not carried, for the same reason: it sets aside messages that
+    carry a chip's record, and none there does.
+  - `fork_thread_artifacts`: moves (no message references); `link_id` and `url` come from
+    `parseArtifactLink` there, as every local writer's do.
+  - `fork_thread_artifact_sync`: rebuilt at the end of the history, as the decision sync.
+  - `fork_thread_pinned_messages`: moves; `message_id` remapped, left behind when it did not travel.
+  - `fork_thread_handoff_rows` (fork migration 012): one row per thread a move's rows were written to,
+    written in their transaction; new, not carried. `sweepDeletedThreads` takes it with a deleted
+    thread's other rows, under the same 30-day rule.
+  - Global: `fork_artifact_type_names` rows the moved artifacts name (their type, or a mention of a
+    type's own URL, which the snapshot hides) are upserted, the newer `learned_at` winning (timed
+    as every carried row is, under Clock skew); `fork_decision_judge_cutoff` stays each server's own.
+  - Messages that do not travel are those `conversation()` skips (streaming, notifications,
+    delegated completions, blank) and those past its caps (the newest 2 000, 4 MiB).
+- **Read after a sync, under the lock:** `handoffRows` runs the thread's sync first, then reads under
+  the Tracker's per-thread lock, so a sync already running (a judge's verdict on the last message, a
+  finder reading the last reply) finishes before the read, and what the last messages answer or ask
+  is in the rows (fable on #33). A sync that did not finish (it failed, one of its parts that
+  catch their own failure did: parked sends, cards, Artifacts, or the messages' or the Artifacts'
+  part stopped before a message that may still grow: one still `streaming`, or a reply whose run
+  has not ended) sends no rows, logged: its watermark stops short of the history, and the rows'
+  watermark there would skip the rest, so the thread there reads its imported history itself (sol
+  on #33, round 2; fable, round 3). `sync` itself is unchanged for its
+  callers; `syncReporting` is the same sync, also saying whether every part finished. The fence stops
+  new messages, not the Tracker: see Known limits.
+- **Where it lands:** `ThreadImportService.importThread` takes an optional `afterHistory`, run inside
+  its import lock after the thread and its history are written and before the continuation is
+  sent, on every import that continues the thread: the one that wrote it, and a retry (sol and fable
+  on #33: a crash or an interrupt between the history and the rows otherwise lost them for good). The
+  project toolkit's `t3_thread_import` handler passes `ThreadDecisions.receiveHandoffRows` there when
+  the call carries rows. It takes the Tracker's per-thread lock and, in one transaction, does nothing
+  when `fork_thread_handoff_rows` says the rows were written (a retry after a finished import) or when
+  the thread was used since a write that failed: it has a run (its continuation started), or a pin,
+  a parked item or a linked Artifact, which only its user makes there and no sync writes (fable on
+  #33, round 2: the replace would delete them). Either is logged. Otherwise it replaces the thread's
+  rows, so a sync of the imported history that ran first is
+  replaced and one that runs after starts from the new watermarks, records the write, and publishes,
+  so open clients refresh.
+- **Checked as another machine's input** (sol and fable on #33): `t3_thread_import`'s schema takes
+  `forkThreadRows` as anything, and `admitHandoffRows` decodes it against `ThreadHandoffRows`, which
+  caps each table at 2 000 rows, text at 20 000 characters, ids and URLs at 2 000, the whole at 2 MiB
+  of JSON, every time to an ISO 8601 UTC instant with exactly three fraction digits (what
+  `toISOString` writes: readers there compare times as text, and `…:00Z` sorts after `…:00.999Z`),
+  and every label, on a question, a revision or a finder line, to `Q` and 1 to 6 digits (the next
+  label there is one past the highest). A payload that fails is dropped whole and logged, and the
+  thread reads its own history. Then each row is checked against the history
+  imported: a reply's row must name a message there (an index inside it) or an untravelled one, an
+  agent's row a call id; an answer's or a clearing's reference that does not hold is cleared;
+  pins and finder lines past the history, revisions of no carried question, Artifacts that are not
+  Artifact links, an Artifact whose link repeats an earlier row's (one id from two URLs, kept from
+  an older parser: the first stands, rather than the key failing the whole write), and type names no
+  carried Artifact names are dropped and their counts logged.
+  The history is the one the import wrote (its `<thread>:<index>` messages there), not the length of
+  the call that brings the rows: a retry may name another. The sender decodes against the same
+  schema, so a source past a cap sends no rows.
+- **Clock skew** (sol and fable on #33): imported history and the rows keep the source's times, while
+  the continuation's messages take the destination's, and both watermarks start at the history's
+  end. One clamp, `handoffClock`, which the `t3_thread_import` handler runs on every import, rows or
+  not (a first sync's watermark had the same problem): it reads the clock once and builds one
+  mapping (`timesBefore`) over every imported message's `createdAt` and every carried row time,
+  then passes the history it maps to the import and the mapping to `receiveHandoffRows`. From the
+  latest down, a time not before the bound (the import's time, then each time it moved) takes 1 ms
+  below that bound. So every time lands before the import's, distinct times keep their order across
+  messages and rows alike (a Veto in the history still follows the Decided row it vetoes; fable and
+  sol on #33, round 3), and equal times stay equal (equal messages sort by id, the index). A time
+  already past keeps its exact text, except one within the cascade: as many ms below the import's
+  time as there are distinct times above it, which moves down to keep the order. The row times: a
+  question's `asked_at` and `resolved_at`, a revision's `asked_at`, a Decided row's `created_at`,
+  `read_back_at`, a parked item's `created_at`, `updated_at` and `resolved_at`, an Artifact's
+  `first_seen_at`, `updated_at` and `not_found_at`, a type name's `learned_at`, a pin's
+  `pinned_at`; finder lines carry none. A payload the contract refuses adds no times (the receiver
+  drops it whole). Without it the continuation's messages would sort before the history's end, an
+  answer there could not close a carried open question (`closingOf` closes those asked before the
+  message), a Veto there could not reach a carried choice, a carried asking sorted above everything
+  asked there, and a carried type name beat every later learning.
+- **Failures never fail the move:** a failure reading the rows on the source is logged and the move
+  goes without them; a failure writing them there is logged, the thread keeps what its sync reads
+  (the reply questions, closed by rule, and URL mentions), and a retried import tries again. What
+  the sender leaves behind (pins and finder lines on messages that do not travel) and what the
+  receiver drops are logged with their counts.
+- **The source keeps its rows:** nothing is deleted on the departed copy, which stays readable.
+- _Rejected:_ refusing parks on a moved thread (the owner's veto); a key nested in `source` (an
+  official peer strips it silently, and it rides a struct upstream may tighten); a separate fork tool
+  called after the import (it races the continuation's first reply); pulling the rows from the
+  destination (a handoff does not require a link back); carrying `run_id`, parked ids or the
+  watermarks themselves (nothing there has those runs, ids or message ids).
+- _Known limits:_ a park, pin or `t3_question` call sent to the departed source after the rows were
+  read (or after the move) is written there, on a thread the sidebar hides, and never reaches the
+  continuation; it is not refused (the owner's veto), and forwarding it over the link is the owner's
+  call, open (fable on #33). Parked items take new ids there, so an item number the moved history
+  names ("item 12") points at another item or none. A crash after the rows are written but before
+  the continuation is sent is fine (the retry sends it); a write that fails and an import whose reply
+  is then lost leave the rows behind once the continuation has run there, or its user
+  pinned, parked or linked an Artifact there. Carried `ask` questions
+  have no run there, so each call is its own asking group (`askedInRun` NULL). The receiving
+  thread's pins and questions point at messages that cannot be rewound there (they have no run),
+  which is right: history cannot be rewound. A clock that steps backwards after the import's time
+  can still sort a new message before the history's end, as it would for any watermark. A reply
+  there that re-asks a carried question whose asking reply did not travel, and is then rewound,
+  deletes the question rather than restoring it (`askedInTranscript` finds no message for the
+  untravelled id; a travelled one is restored, fable on #33, round 2). With the destination's
+  clock behind, the imported history's tail sits a millisecond apart just before the import's time,
+  and its relative times read the same; the timeline orders turn items by `ordinal` (the index + 1,
+  `importedMessageEvents`), not time (read in `ProjectionStore.ts`'s turn-item queries and
+  `threadHistoryMerge.ts`; not run in a browser). In the retry window only a run, pin, park or
+  linked Artifact counts as the thread's own: a question a first sync read there and the user
+  dismissed is replaced by the carried rows. A sync on the source that does not finish (above)
+  costs every row a sync there cannot rebuild, not only the unread tail: parked items, pins,
+  `t3_question` rows (questions, revisions and Decided rows an agent recorded), user-linked
+  Artifacts, dismissals, and answers the judge closed stay on the hidden source, since a first read
+  there rebuilds only reply questions, closed by rule, and URL mentions (fable on #33, round 3;
+  ruled in round 2). The move logs it ("A moving thread's sync did not finish; …") and is not
+  retried. A thread whose sync stops at a message a crash left `streaming` moves without its rows
+  every time, until that message ends.
+- **Where:** `apps/server/src/decisions/handoffRows.ts` (read and write), `handoffRows` and
+  `receiveHandoffRows` in `apps/server/src/decisions/ThreadDecisions.ts`, `ThreadHandoffRows`,
+  `ThreadHandoffRef`, `THREAD_HANDOFF_ROWS_VERSION`, `untravelledMessageId` and
+  `isUntravelledMessageId` in `packages/contracts/src/threadDecisions.ts`, the last read by the
+  Tracker's question and Decisions groups (`apps/web/src/components/chat/ThreadDecisions.tsx`, fork
+  only).
+- **Seams in upstream files:**
+  - `packages/contracts/src/environment.ts`: `forkThreadRows` last in
+    `ExecutionEnvironmentCapabilities`.
+  - `apps/server/src/environment/ServerEnvironment.ts`: `forkThreadRows` after `threadImport` in the
+    descriptor's capabilities.
+  - `packages/contracts/src/orchestratorMcp.ts`: the optional `forkThreadRows` (`Schema.Unknown`)
+    last in `OrchestratorMcpThreadImportInput`.
+  - `apps/server/src/peer/handoff/ThreadHandoff.ts`: `decisions` in `make`; `conversation()` also
+    returns `messageIds`; in `departOnce`, the conversation read before the call, the link resolved,
+    and `forkThreadRows` spread last into the import input.
+  - `apps/server/src/orchestration-v2/ThreadImportService.ts`: `afterHistory` in the input type, and
+    its call after the retry's project and link checks, just before `return landed === null`.
+  - `apps/server/src/mcp/toolkits/project/handlers.ts` (`Clock`, `decisions`, `messages` and `clock`
+    from `handoffClock`, the messages passed to the import, and `afterHistory` passing `clock` in
+    `t3_thread_import`) and
+    `tools.ts` (`ThreadDecisions` in the tool's dependencies).
+  - `apps/server/src/server.ts`: the `ThreadDecisions.layer` provide sits below the `ThreadHandoff`
+    provide, so both ThreadHandoff and `/mcp` get it (a `Layer.provide` reaches only what is above
+    it); one reference, so one instance, one lock map and one change feed.
+  - Tests: `apps/server/src/peer/handoff/ThreadHandoff.test.ts` (each side has a real Tracker,
+    `layerDecisions`; the box advertises the flag, `officialBox` does not; `serveBox` takes the
+    descriptor), `apps/server/src/orchestration-v2/ThreadImportService.test.ts` (the last case) and
+    `apps/server/src/mcp/toolkits/project/handlers.test.ts` (a `ThreadDecisions` mock beside the
+    import's other mocks, and "an import writes no message later than now, and takes rows it cannot
+    read").
+- **Tests:** `ThreadHandoff.test.ts` "(fork) the Tracker's rows move with a thread only to …", once
+  for a fork (pins at the box's own message ids, the parked item, the artifact, and the laptop's
+  snapshot unchanged) and once for an official build (nothing arrives, the move succeeds);
+  `ThreadDecisions.test.ts` "(fork) gives a moved thread its source's rows at its own messages, past
+  what a first sync read there" (remapped questions, answers and choices, a pin on a message that did
+  not travel dropped, a Sent item still Sent after a sync there, new parked ids, both watermarks at
+  the last imported message, a later sync changing nothing, a dismissed question replacing the open
+  one a first sync derived, the source unchanged), and, from review round 1: "a moving thread's rows
+  hold what a sync the move runs reads first", "a moved thread takes its rows once: a retry after a
+  crash writes them, a later one nothing" (and a thread that ran keeps its own), "a moved thread
+  reads its next reply when the source's clock runs ahead", "a move's rows are checked as another
+  machine's input" (out-of-range indexes, foreign ids, a call id on a reply's row, a non-Artifact
+  link, type names, a future `learnedAt`, and five payloads refused whole), "a reply's questions move
+  without their message when it did not travel; its pins stay", "finder lines, type names and the
+  read-back move with a thread", and "rows that cannot be read move without; rows that cannot be
+  written leave a sync's, and a retry writes them"; `ThreadImportService.test.ts` "afterHistory runs
+  on the history before the first run, a retry's too after a crash"; `handlers.test.ts` "an import
+  writes no message later than now, and takes rows it cannot read"; and the handoff test once more
+  for a fork advertising another version (nothing arrives). From review round 2, in
+  `ThreadDecisions.test.ts`: "a moved thread's rows from a clock ahead are timed before now there,
+  in their order" (an answer there closes a carried question, a Veto there reaches a carried
+  choice, an asking there sorts newest), "a thread whose sync did not finish moves without its
+  rows, for the thread there to read" (an Artifacts sync that fails, injected by dropping its
+  table), "a retry leaves a moved thread the pin, park or Artifact its user added since the failed
+  write", "two retries of a move at once write its rows once" and "a move's rows are checked
+  against the history the import wrote"; "a move's rows are checked as another machine's input"
+  also covers a carried `labelNumber`, a message id as a call id and a `pending` finder line; and
+  `ThreadDecisions.question-panel.browser.test.tsx` "a group whose reply did not travel with a move
+  has no reply to show in the chat" (now also its heading). From review round 3, in
+  `ThreadDecisions.test.ts`: "a Veto that moved in the history still vetoes its moved choice under
+  a clock ahead; a past time keeps its text", "a thread whose sync stopped before a message that may
+  still grow moves without its rows" (the messages' part at a running run's reply, the Artifacts'
+  part at a streaming message in a rewound run), and "a move's rows are checked as another
+  machine's input" also refuses times without three fraction digits and labels past six digits (on
+  a question, a revision, a finder line, and a finder label that is no label), accepts six, and
+  keeps the first of two Artifact rows of one link. Each was broken and seen to fail (MAIN-152's
+  reports).
+- **Conflict guidance:** if upstream changes how `importedMessageEvents` names an imported message,
+  change `importedMessageId` in `handoffRows.ts` to match (the handoff test's pin ids fail when they
+  drift). If upstream changes what `conversation()` keeps or how it caps, keep `messageIds` built in
+  the same loop as `messages`. If upstream adds an extension field or a post-import hook to
+  `t3_thread_import`, move the rows onto it, keeping the capability gate unless upstream's peers
+  then accept unknown arguments. If upstream moves the import's write, keep `afterHistory` after the
+  history write and the retry's checks, inside the import lock, before `startContinuation`, on every
+  import that continues the thread. If upstream normalizes imported times itself, keep
+  `handoffClock` mapping the rows' times with the history's in one pass, or drop it once upstream's
+  rule keeps every imported time before the import's and the rows can take the same mapping. A new fork
+  table keyed by thread goes into `ThreadHandoffRows`,
+  `readHandoffRows`, `writeHandoffRows` and the list above, with a version bump if an older receiver
+  cannot decode it.
+
 ## Rules a rebase must keep
 
 1. **Storage never touches upstream's migration ids.** Fork tables are created by a second
@@ -1654,6 +1902,9 @@ The owner's parked note asked for a "pin messages panel"; they approved this des
      `ask` and `decided` (Questions and decisions, "Asked through t3_question"); existing questions and
      choices read `origin = 'reply'` (the column's default). It was planned as 010 and renumbered when
      the finder's 010 merged first. No ledger was read for it (the brief kept this work off `~/.t3`).
+   - 012 (`ThreadHandoffRows`, MAIN-152) creates `fork_thread_handoff_rows`, the record that a move's
+     rows were written to a thread ("Tracker rows on a handoff"). No branch in `~/repos` had a 012
+     (checked 2026-11-30); no ledger was read (the brief kept this work off `~/.t3`).
    - A new value in a TEXT state column needs no migration: `dismissed` (Questions and decisions,
      Dismissing) went into `fork_thread_decision_questions.state`, which has no CHECK.
    - _Rejected:_ new orchestration event types, since official builds reject unknown events on
@@ -1864,6 +2115,17 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/web/src/components/chat/TimelineAssistantRows.tsx`,
        `apps/web/src/components/chat/TimelineUserMessageRow.tsx` and
        `apps/web/src/components/chat/MessagesTimeline.tsx`.
+     - Tracker rows on a handoff (its section, "Seams in upstream files"):
+       `packages/contracts/src/environment.ts`, `packages/contracts/src/orchestratorMcp.ts`,
+       `apps/server/src/environment/ServerEnvironment.ts`,
+       `apps/server/src/peer/handoff/ThreadHandoff.ts`,
+       `apps/server/src/orchestration-v2/ThreadImportService.ts`,
+       `apps/server/src/mcp/toolkits/project/handlers.ts`,
+       `apps/server/src/mcp/toolkits/project/tools.ts`, `apps/server/src/server.ts` (where
+       `ThreadDecisions.layer` is provided), and in tests
+       `apps/server/src/peer/handoff/ThreadHandoff.test.ts`,
+       `apps/server/src/orchestration-v2/ThreadImportService.test.ts`,
+       `apps/server/src/mcp/toolkits/project/handlers.test.ts`.
      - Tooling: `vite.config.ts` and `knip.jsonc` (rule 4's exemptions; `knip.jsonc` also lists the
        upgrade workflow as an entry of `evals`), and `AGENTS.md` (the pointer to this file).
    - Seams the fork added to upstream files: `ComposerBannerStack.tsx`'s optional `content` on a
