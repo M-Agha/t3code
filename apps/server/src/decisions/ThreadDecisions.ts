@@ -36,14 +36,13 @@ import { artifactLinksIn, parseArtifactLink } from "@t3tools/shared/sessionKit/a
 import {
   answerPart,
   type Closing,
+  asksByPattern,
   closingFor,
   type FinderReading,
   finderReading,
-  fromLabel,
   type JudgedQuestion,
   Q_LINE,
   readReplyDecisions,
-  sentToFinder,
   splitQuestion,
   unreadLabelLines,
 } from "@t3tools/shared/sessionKit/decisions";
@@ -571,7 +570,7 @@ export const layer = Layer.effect(
           readReplyDecisions(reply.text).questions.find((q) => q.label === label)?.text ??
           foundIn.get(reply.messageId);
         if (text === undefined) continue;
-        if (asked === undefined || splitQuestion(text).pick !== "") {
+        if (asked === undefined || asksByPattern(text)) {
           asked = { text, sourceMessageId: reply.messageId, askedAt: reply.createdAt };
         }
       }
@@ -692,11 +691,11 @@ export const layer = Layer.effect(
                 )`;
           const finder = found.get(row.messageId);
           for (const question of [...read.questions, ...(finder?.questions ?? [])]) {
-            // Only a shaped re-ask ("My pick is") reopens or rewords a known label (askedInTranscript mirrors
-            // it). An unshaped line about it ("Q4 remains open", or an agent echoing "Q7: nothing to change."
+            // Only a re-ask in session-kit's shape (key words and a question, a pick or not) reopens or
+            // rewords a known label (askedInTranscript mirrors it). An unshaped line about it ("Q4 remains open", or an agent echoing "Q7: nothing to change."
             // after the user answered) changes nothing: echoes reopened answered questions (2026-11-17). A
             // label never seen before is still recorded.
-            const shaped = splitQuestion(question.text).pick !== "";
+            const shaped = asksByPattern(question.text);
             const asked = yield* sql`
               INSERT INTO fork_thread_decision_questions (
                 thread_id, label, label_number, text, source_message_id, asked_at, state
@@ -792,10 +791,10 @@ export const layer = Layer.effect(
       return changed;
     }, sql.withTransaction);
 
-    // What a user's message closes among the open questions asked before it: the judge's verdict when
-    // `useJudge`, the rules (`closingFor`) when it gives none (`judged` false); else the rules alone, with no
-    // model call (owner's Q38). Outside any transaction: it may wait on a model for seconds. `skip`:
-    // questions the owner reopened during a read-back.
+    // What a user's message closes among the open questions asked before it: the rules' explicit answers,
+    // plus what the judge's verdict closes besides when `useJudge` (`judgedClosing`; `judged` false when it
+    // gives none; no call otherwise, owner's Q38). Outside any transaction: a model call takes seconds.
+    // `skip`: questions the owner reopened during a read-back.
     const closingOf = Effect.fn("ThreadDecisions.closingOf")(function* (
       threadId: ThreadId,
       row: Pick<MessageRow, "messageId" | "createdAt"> & { readonly text: string },
@@ -846,20 +845,18 @@ export const layer = Layer.effect(
       const readings = new Map<string, FinderReading>();
       for (const row of rows) {
         if (row.text === null || !replies.has(row.messageId) || !useFinder(row)) continue;
-        const asked = readReplyDecisions(row.text).questions;
-        const unread = unreadLabelLines(row.text, asked);
+        const unread = unreadLabelLines(row.text);
         if (unread.length === 0) continue;
-        // A line of a label the thread already has, with no pick, can change nothing (applyRows' upsert
-        // rewords or reopens a known label only by a shaped line): a status line ("Q54 is recorded.") is no
-        // reason to call, nor a warning. A label first asked earlier in the same batch has no row yet.
+        // A known label's unread line is not sent: a status line ("Q54 is recorded.") costs no call and no
+        // warning. Ceiling: a re-ask the pattern cannot read (a bold lead-in "**Q7, …:** … My pick is …")
+        // is skipped with it, as before session-kit's pattern-first parser; it re-asks once written in shape. A label first asked earlier in the
+        // same batch has no row yet.
         const known = new Set(
           (yield* sql<{ readonly label: string }>`
             SELECT label FROM fork_thread_decision_questions WHERE thread_id = ${threadId}
           `).map((question) => question.label),
         );
-        const lines = unread.filter(
-          (line) => !known.has(line.label) || splitQuestion(fromLabel(line)).pick !== "",
-        );
+        const lines = unread.filter((line) => !known.has(line.label));
         // Before the no-lines return: a restart can leave `pending` lines whose labels have since gained
         // rows (an agent's tool writes questions outside the sync), and applyRows ends them only through a
         // reading, so a tried reply always gets one, with no lines left to warn when none is.
@@ -869,7 +866,7 @@ export const layer = Layer.effect(
           LIMIT 1
         `;
         if (tried !== undefined) {
-          readings.set(row.messageId, finderReading(undefined, row.text, asked, lines));
+          readings.set(row.messageId, finderReading(undefined, lines));
           continue;
         }
         if (lines.length === 0) continue;
@@ -884,15 +881,15 @@ export const layer = Layer.effect(
           `,
           { discard: true },
         ).pipe(sql.withTransaction);
-        // No line the finder would be sent (all before its tail): a call could only confirm the warnings.
         // Ceiling: one call after another under the thread's lock, as the judge's; a batch of N such replies
         // (a subscribe after a stretch on an official build) waits up to N × 20 s. Upgrade path: calls in
         // parallel, applied in order.
-        const found =
-          sentToFinder(row.text, lines).length === 0
-            ? undefined
-            : yield* judge.find({ threadId, messageId: row.messageId, reply: row.text });
-        readings.set(row.messageId, finderReading(found, row.text, asked, lines));
+        const found = yield* judge.find({
+          threadId,
+          messageId: row.messageId,
+          excerpts: lines.map((line) => line.excerpt),
+        });
+        readings.set(row.messageId, finderReading(found, lines));
       }
       return readings;
     });
@@ -1071,20 +1068,16 @@ export const layer = Layer.effect(
               AND asked_at < ${card.updatedAt}
           `;
           if (open.length === 0) continue;
-          const closing = closingFor(text, open);
-          for (const [state, labels] of [
-            ["answered", closing.answered],
-            ["dropped", closing.dropped],
-          ] as const) {
-            if (labels.length === 0) continue;
-            yield* sql`
-              UPDATE fork_thread_decision_questions
-              SET state = ${state}, answer_text = ${text}, answer_message_id = NULL,
-                resolved_at = ${card.updatedAt}, settled_by = NULL
-              WHERE thread_id = ${threadId} AND state = 'open' AND ${sql.in("label", labels)}
-            `;
-            changed = true;
-          }
+          // The card names its label, so any selection answers it, a doubt or a question
+          // ("Q9: Ship now?") included; the rules only tell a drop. A card is read once and never judged.
+          const state = closingFor(text, open).dropped.includes(label) ? "dropped" : "answered";
+          yield* sql`
+            UPDATE fork_thread_decision_questions
+            SET state = ${state}, answer_text = ${text}, answer_message_id = NULL,
+              resolved_at = ${card.updatedAt}, settled_by = NULL
+            WHERE thread_id = ${threadId} AND state = 'open' AND label = ${label}
+          `;
+          changed = true;
         }
       }
       yield* sql`
