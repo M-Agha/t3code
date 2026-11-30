@@ -512,6 +512,30 @@ it("an asked group in the Tracker has no reply to show in the chat", async () =>
   );
 });
 
+// (fork) A reply that did not travel with a move (FORK.md, "Tracker rows on a handoff") names no message.
+it("a group whose reply did not travel with a move has no reply to show in the chat", async () => {
+  const thread = threadWithHistory("thread-decision-untravelled", 1);
+  const untravelled = MessageId.make(`${thread.id}:untravelled:0`);
+  await using _app = await openThread(thread, undefined, {
+    questions: [{ ...open("Q4", "yes", "a"), sourceMessageId: untravelled }],
+    decidedWithoutAsking: [{ ...decided("Kept the old index.", 0), messageId: untravelled }],
+  });
+  await openTracker();
+  await expect.element(page.getByText("Reply from before the move", { exact: true })).toBeVisible();
+  expect(page.getByText("Latest reply", { exact: true }).elements()).toHaveLength(0);
+  expect(page.getByRole("button", { name: /^Show the .* in the chat$/ }).elements()).toHaveLength(
+    0,
+  );
+  await page.getByRole("button", { name: /^Decisions/ }).click();
+  await expect.element(option("Veto: Kept the old index. (adds to your draft)")).toBeVisible();
+  await expect
+    .element(page.getByText("Decided without asking · reply from before the move", { exact: true }))
+    .toBeVisible();
+  expect(page.getByRole("button", { name: /^Show the .* in the chat$/ }).elements()).toHaveLength(
+    0,
+  );
+});
+
 it("names the banner's Open Tracker and a reply's show-in-chat in the shared tooltip", async () => {
   await using _app = await openThread(threadWithHistory("thread-decision-tooltips", 1));
   await expect.element(accept("Q4", "yes")).toBeVisible();
