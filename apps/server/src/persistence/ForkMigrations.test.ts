@@ -47,6 +47,7 @@ it.effect("runs fork migrations from their own ledger after upstream's", () =>
       [9, "ThreadPinnedMessages"],
       [10, "ThreadDecisionFinderLines"],
       [11, "ThreadDecisionToolAsks"],
+      [12, "ThreadHandoffRows"],
     ]);
     assert.deepEqual(yield* runForkMigrations(), []);
 
@@ -55,7 +56,7 @@ it.effect("runs fork migrations from their own ledger after upstream's", () =>
     );
     assert.deepEqual(
       forkLedger.map((row) => row.migration_id),
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
     );
     const upstream = yield* sql<{ readonly latest: number; readonly forkRows: number }>`
       SELECT MAX(migration_id) AS latest, SUM(name = 'ThreadDecisions') AS forkRows
@@ -114,6 +115,7 @@ it.effect("runs only the later migrations on a database that already has 001 and
       [9, "ThreadPinnedMessages"],
       [10, "ThreadDecisionFinderLines"],
       [11, "ThreadDecisionToolAsks"],
+      [12, "ThreadHandoffRows"],
     ]);
     // A thread's message watermark stays; its card watermark starts empty, so every card is read once.
     // 004 checks for its columns first, so running it again changes nothing.
@@ -174,6 +176,7 @@ it.effect("006 keeps artifact rows and has every thread's Artifact calls read ag
       [9, "ThreadPinnedMessages"],
       [10, "ThreadDecisionFinderLines"],
       [11, "ThreadDecisionToolAsks"],
+      [12, "ThreadHandoffRows"],
     ]);
     // 006 checks for its columns first, so running it again only resets the position once more.
     yield* ForkMigration0006;
@@ -230,6 +233,7 @@ it.effect("007 maps the old parked kinds to who acts on them and adds what marks
       [9, "ThreadPinnedMessages"],
       [10, "ThreadDecisionFinderLines"],
       [11, "ThreadDecisionToolAsks"],
+      [12, "ThreadHandoffRows"],
     ]);
     // 007 checks for its column first, and the old kinds are gone, so a re-run changes nothing.
     yield* ForkMigration0007;
@@ -285,6 +289,7 @@ it.effect("008 marks no existing question settled by the agent, nor any thread r
       [9, "ThreadPinnedMessages"],
       [10, "ThreadDecisionFinderLines"],
       [11, "ThreadDecisionToolAsks"],
+      [12, "ThreadHandoffRows"],
     ]);
     // 008 checks for its columns first, so running it again changes nothing.
     yield* ForkMigration0008;
@@ -318,6 +323,7 @@ it.effect("009 adds the pins table to a database at 008, and running it again ke
       [9, "ThreadPinnedMessages"],
       [10, "ThreadDecisionFinderLines"],
       [11, "ThreadDecisionToolAsks"],
+      [12, "ThreadHandoffRows"],
     ]);
     yield* sql`
       INSERT INTO fork_thread_pinned_messages (thread_id, message_id, pinned_at)
@@ -359,6 +365,7 @@ it.effect(
       assert.deepEqual(yield* runForkMigrations(), [
         [10, "ThreadDecisionFinderLines"],
         [11, "ThreadDecisionToolAsks"],
+        [12, "ThreadHandoffRows"],
       ]);
       yield* sql`
       INSERT INTO fork_thread_decision_finder_lines (
@@ -431,7 +438,10 @@ it.effect(
         INSERT INTO fork_thread_decided_without_asking (thread_id, message_id, ordinal, text, created_at)
         VALUES ('t', 'm', 0, 'Kept it.', '2026-01-01T00:00:00.000Z')
       `;
-      assert.deepEqual(yield* runForkMigrations(), [[11, "ThreadDecisionToolAsks"]]);
+      assert.deepEqual(yield* runForkMigrations(), [
+        [11, "ThreadDecisionToolAsks"],
+        [12, "ThreadHandoffRows"],
+      ]);
       const read = Effect.all([
         sql`
           SELECT label, origin, options_json, pick, reason, context, blocks, one_way, matched_option

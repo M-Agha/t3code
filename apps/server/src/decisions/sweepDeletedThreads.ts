@@ -38,6 +38,7 @@ export const sweepDeletedThreads = Effect.gen(function* () {
         "fork_thread_decision_sync",
         "fork_thread_decision_finder_lines",
         "fork_thread_decision_question_revisions",
+        "fork_thread_handoff_rows",
       ].map(
         (table) => `DELETE FROM ${table} WHERE thread_id NOT IN (
           SELECT thread_id FROM orchestration_v2_projection_threads WHERE ${kept}
