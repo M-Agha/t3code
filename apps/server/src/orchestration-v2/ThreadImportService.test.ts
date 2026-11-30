@@ -10,6 +10,7 @@ import {
   threadMoveMessageId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 
@@ -164,4 +165,43 @@ it.effect("a continuation failure still confirms the imported thread", () =>
       assert.deepEqual(retried, { ...first, created: false });
     }).pipe(Effect.provide(layerFor(dispatched, true)));
   }),
+);
+
+// (fork) The seam the Tracker's rows arrive through (FORK.md, "Tracker rows on a handoff").
+it.effect(
+  "afterHistory runs on the history before the first run, a retry's too after a crash",
+  () =>
+    Effect.gen(function* () {
+      const dispatched = yield* Ref.make<ReadonlyArray<CommandId>>([]);
+      yield* Effect.gen(function* () {
+        const imports = yield* ThreadImportService.ThreadImportService;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const seen = yield* Ref.make<ReadonlyArray<readonly [number, number]>>([]);
+        const afterHistory = (threadId: ThreadId) =>
+          Effect.gen(function* () {
+            const projection = yield* projections.getThreadProjection(threadId).pipe(Effect.orDie);
+            const commands = (yield* Ref.get(dispatched)).length;
+            yield* Ref.update(seen, (calls) => [
+              ...calls,
+              [projection.messages.length, commands] as const,
+            ]);
+          });
+
+        // The import stops between its history and the hook: the thread is written, nothing sent.
+        const crashed = yield* imports
+          .importThread({ ...request, afterHistory: () => Effect.interrupt })
+          .pipe(Effect.exit);
+        assert.isTrue(Exit.hasInterrupts(crashed));
+        assert.isEmpty(yield* Ref.get(dispatched));
+
+        // The retry finds the thread and still runs the hook before the continuation; so does every
+        // later one, after it (the hook does its work once).
+        yield* imports.importThread({ ...request, afterHistory });
+        yield* imports.importThread({ ...request, afterHistory });
+        assert.deepEqual(yield* Ref.get(seen), [
+          [history.length, 0],
+          [history.length, 1],
+        ]);
+      }).pipe(Effect.provide(layerFor(dispatched)));
+    }),
 );
