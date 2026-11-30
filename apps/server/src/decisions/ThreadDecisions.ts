@@ -15,6 +15,7 @@ import {
   type ThreadParkedKindWord,
   type ThreadParkedUpdateInput,
   type ThreadPinInput,
+  type ThreadDecisionUnreadLineInput,
   type ThreadPinnedMessage,
   THREAD_ARTIFACTS_LIMIT,
   THREAD_DECIDED_WITHOUT_ASKING_LIMIT,
@@ -36,10 +37,15 @@ import {
   answerPart,
   type Closing,
   closingFor,
+  type FinderReading,
+  finderReading,
+  fromLabel,
   type JudgedQuestion,
   Q_LINE,
   readReplyDecisions,
+  sentToFinder,
   splitQuestion,
+  unreadLabelLines,
 } from "@t3tools/shared/sessionKit/decisions";
 import {
   isPlaceholder,
@@ -119,7 +125,10 @@ interface MessageRow {
   readonly streaming: number;
   readonly text: string | null;
   readonly userAuthored: number;
-  /** 1 when sent at or after the judge took over (fork migration 005); else the rules alone read it. */
+  /**
+   * 1 when sent at or after the judge took over (fork migration 005); else the rules alone read it, and
+   * no reply's label lines go to the finder.
+   */
   readonly judged: number | null;
 }
 
@@ -393,6 +402,10 @@ export class ThreadDecisions extends Context.Service<
      * one that is not, changes nothing. Refuses a message not in this thread's transcript.
      */
     readonly setPinned: (input: ThreadPinInput) => Effect.Effect<void, ThreadDecisionsError>;
+    /** Hides an unread label line's warning (`dismissed`); nothing reaches the agent. */
+    readonly dismissUnreadLine: (
+      input: ThreadDecisionUnreadLineInput,
+    ) => Effect.Effect<void, ThreadDecisionsError>;
   }
 >()("t3/decisions/ThreadDecisions") {}
 
@@ -544,16 +557,22 @@ export const layer = Layer.effect(
           ))
         ORDER BY message.created_at, message.message_id
       `;
+      // What the finder found in a reply the pattern could not read (applyRows' `found` rows): the
+      // pattern alone would call a question only the finder read never asked, and the rewind delete it.
+      const foundIn = new Map(
+        (yield* sql<{ readonly messageId: string; readonly text: string }>`
+          SELECT message_id AS "messageId", line AS text FROM fork_thread_decision_finder_lines
+          WHERE thread_id = ${threadId} AND label = ${label} AND state = 'found'
+        `).map((row) => [row.messageId, row.text]),
+      );
       let asked: { text: string; sourceMessageId: string; askedAt: string } | undefined;
       for (const reply of replies) {
-        const question = readReplyDecisions(reply.text).questions.find((q) => q.label === label);
-        if (question === undefined) continue;
-        if (asked === undefined || splitQuestion(question.text).pick !== "") {
-          asked = {
-            text: question.text,
-            sourceMessageId: reply.messageId,
-            askedAt: reply.createdAt,
-          };
+        const text =
+          readReplyDecisions(reply.text).questions.find((q) => q.label === label)?.text ??
+          foundIn.get(reply.messageId);
+        if (text === undefined) continue;
+        if (asked === undefined || splitQuestion(text).pick !== "") {
+          asked = { text, sourceMessageId: reply.messageId, askedAt: reply.createdAt };
         }
       }
       return asked;
@@ -610,16 +629,37 @@ export const layer = Layer.effect(
         WHERE thread_id = ${threadId} AND message_id IN (${rewoundMessages(threadId)})
         RETURNING message_id
       `;
-      return gone.length > 0 || reopened.length > 0 || undecided.length > 0 || unpinned.length > 0;
+      // A rewound reply's lines go (their warnings, and what the finder found in it); one a rewound reply's
+      // asking cleared is unread again.
+      const unwarned = yield* sql`
+        DELETE FROM fork_thread_decision_finder_lines
+        WHERE thread_id = ${threadId} AND message_id IN (${rewoundMessages(threadId)})
+        RETURNING line_number
+      `;
+      const rewarned = yield* sql`
+        UPDATE fork_thread_decision_finder_lines SET state = 'unread', cleared_by = NULL
+        WHERE thread_id = ${threadId} AND cleared_by IN (${rewoundMessages(threadId)})
+        RETURNING line_number
+      `;
+      return (
+        gone.length > 0 ||
+        reopened.length > 0 ||
+        undecided.length > 0 ||
+        unpinned.length > 0 ||
+        unwarned.length > 0 ||
+        rewarned.length > 0
+      );
     }, sql.withTransaction);
 
-    // Rows in order, in one transaction: the questions a run's reply asks, the closing found for each user
-    // message among them, then the watermark past the last row.
+    // Rows in order, in one transaction: the questions a run's reply asks (the pattern's, then the finder's
+    // in `found`, with the reply's unread label lines), the closing found for each user message among them,
+    // then the watermark past the last row.
     const applyRows = Effect.fn("ThreadDecisions.applyRows")(function* (
       threadId: ThreadId,
       rows: ReadonlyArray<MessageRow>,
       replies: ReadonlySet<string>,
       closings: ReadonlyMap<string, Closing>,
+      found: ReadonlyMap<string, FinderReading> = new Map(),
     ) {
       const last = rows.at(-1);
       if (last === undefined) return false;
@@ -650,7 +690,8 @@ export const layer = Layer.effect(
                   WHERE answer.message_id = fork_thread_decision_questions.answer_message_id
                     AND (answer_run.ordinal > ${row.runOrdinal} OR answer_run.status = 'queued')
                 )`;
-          for (const question of read.questions) {
+          const finder = found.get(row.messageId);
+          for (const question of [...read.questions, ...(finder?.questions ?? [])]) {
             // Only a shaped re-ask ("My pick is") reopens or rewords a known label (askedInTranscript mirrors
             // it). An unshaped line about it ("Q4 remains open", or an agent echoing "Q7: nothing to change."
             // after the user answered) changes nothing: echoes reopened answered questions (2026-11-17). A
@@ -675,6 +716,43 @@ export const layer = Layer.effect(
               RETURNING label
             `;
             changed ||= asked.length > 0;
+            if (asked.length === 0) continue;
+            // An earlier reply's unread line of this label is answered by this asking, now recorded.
+            const cleared = yield* sql`
+              UPDATE fork_thread_decision_finder_lines
+              SET state = 'cleared', cleared_by = ${row.messageId}
+              WHERE thread_id = ${threadId} AND label = ${question.label} AND state = 'unread'
+                AND message_id <> ${row.messageId}
+              RETURNING line_number
+            `;
+            changed ||= cleared.length > 0;
+          }
+          // The lines sent to the finder (`pending`): those it gave no reading of warn, the others go. What
+          // it found is kept (`found`) for askedInTranscript, which reads the replies again after a rewind.
+          if (finder !== undefined) {
+            for (const line of finder.unread) {
+              const warned = yield* sql`
+                UPDATE fork_thread_decision_finder_lines SET state = 'unread'
+                WHERE thread_id = ${threadId} AND message_id = ${row.messageId}
+                  AND line_number = ${line.lineNumber} AND state = 'pending'
+                RETURNING line_number
+              `;
+              changed ||= warned.length > 0;
+            }
+            yield* sql`
+              DELETE FROM fork_thread_decision_finder_lines
+              WHERE thread_id = ${threadId} AND message_id = ${row.messageId} AND state = 'pending'
+            `;
+            for (const question of finder.questions) {
+              yield* sql`
+                INSERT INTO fork_thread_decision_finder_lines (
+                  thread_id, message_id, line_number, label, line, state
+                ) VALUES (
+                  ${threadId}, ${row.messageId}, ${question.lineNumber}, ${question.label},
+                  ${question.text}, 'found'
+                )
+              `;
+            }
           }
           yield* sql`
             DELETE FROM fork_thread_decided_without_asking
@@ -755,6 +833,70 @@ export const layer = Layer.effect(
         : { closing: judged, judged: true };
     });
 
+    // The finder's reading of each reply among `rows` with a label line the pattern did not read, for
+    // applyRows (FORK.md, "Label lines the pattern cannot read"). Outside any transaction: it may wait on a
+    // model. The lines are recorded `pending` first, so a reply already tried is not sent again: a restart
+    // before applyRows committed its outcome finds them, and they warn as if the finder had not answered.
+    const readUnreadLines = Effect.fn("ThreadDecisions.readUnreadLines")(function* (
+      threadId: ThreadId,
+      rows: ReadonlyArray<MessageRow>,
+      replies: ReadonlySet<string>,
+      useFinder: (row: MessageRow) => boolean,
+    ) {
+      const readings = new Map<string, FinderReading>();
+      for (const row of rows) {
+        if (row.text === null || !replies.has(row.messageId) || !useFinder(row)) continue;
+        const asked = readReplyDecisions(row.text).questions;
+        const unread = unreadLabelLines(row.text, asked);
+        if (unread.length === 0) continue;
+        // A line of a label the thread already has, with no pick, can change nothing (applyRows' upsert
+        // rewords or reopens a known label only by a shaped line): a status line ("Q54 is recorded.") is no
+        // reason to call, nor a warning. A label first asked earlier in the same batch has no row yet.
+        const known = new Set(
+          (yield* sql<{ readonly label: string }>`
+            SELECT label FROM fork_thread_decision_questions WHERE thread_id = ${threadId}
+          `).map((question) => question.label),
+        );
+        const lines = unread.filter(
+          (line) => !known.has(line.label) || splitQuestion(fromLabel(line)).pick !== "",
+        );
+        // Before the no-lines return: a restart can leave `pending` lines whose labels have since gained
+        // rows (an agent's tool writes questions outside the sync), and applyRows ends them only through a
+        // reading, so a tried reply always gets one, with no lines left to warn when none is.
+        const [tried] = yield* sql`
+          SELECT 1 FROM fork_thread_decision_finder_lines
+          WHERE thread_id = ${threadId} AND message_id = ${row.messageId}
+          LIMIT 1
+        `;
+        if (tried !== undefined) {
+          readings.set(row.messageId, finderReading(undefined, row.text, asked, lines));
+          continue;
+        }
+        if (lines.length === 0) continue;
+        yield* Effect.forEach(
+          lines,
+          (line) => sql`
+            INSERT INTO fork_thread_decision_finder_lines (
+              thread_id, message_id, line_number, label, line, state
+            ) VALUES (
+              ${threadId}, ${row.messageId}, ${line.lineNumber}, ${line.label}, ${line.line}, 'pending'
+            )
+          `,
+          { discard: true },
+        ).pipe(sql.withTransaction);
+        // No line the finder would be sent (all before its tail): a call could only confirm the warnings.
+        // Ceiling: one call after another under the thread's lock, as the judge's; a batch of N such replies
+        // (a subscribe after a stretch on an official build) waits up to N × 20 s. Upgrade path: calls in
+        // parallel, applied in order.
+        const found =
+          sentToFinder(row.text, lines).length === 0
+            ? undefined
+            : yield* judge.find({ threadId, messageId: row.messageId, reply: row.text });
+        readings.set(row.messageId, finderReading(found, row.text, asked, lines));
+      }
+      return readings;
+    });
+
     // Under the thread's lock, but in several transactions, so no model call runs inside one: the rows before
     // each user message are applied first, so the questions it may close include those they asked; then its
     // closing is found, then applied with the watermark past it. Each step commits its own watermark, so a
@@ -772,6 +914,8 @@ export const layer = Layer.effect(
       // session, or one an official build ran) shows its questions at once at no model cost. A new thread's
       // first pass runs on its first message, before any question, so its answers are judged.
       const judgedThread = watermark !== undefined;
+      // The finder reads what the judge would: its cost follows the owner's Q38 as the judge's does.
+      const useFinder = (row: MessageRow) => judgedThread && row.judged === 1;
       const rows = yield* sql<MessageRow>`
         SELECT
           message.message_id AS "messageId",
@@ -822,8 +966,15 @@ export const layer = Layer.effect(
           row.neverStarted === 1
         )
           continue;
+        const before = ready.slice(start, index);
         changed =
-          (yield* applyRows(threadId, ready.slice(start, index), replies, new Map())) || changed;
+          (yield* applyRows(
+            threadId,
+            before,
+            replies,
+            new Map(),
+            yield* readUnreadLines(threadId, before, replies, useFinder),
+          )) || changed;
         const closing = (yield* closingOf(
           threadId,
           { ...row, text: row.text },
@@ -842,7 +993,15 @@ export const layer = Layer.effect(
           changed;
         start = index + 1;
       }
-      changed = (yield* applyRows(threadId, ready.slice(start), replies, new Map())) || changed;
+      const rest = ready.slice(start);
+      changed =
+        (yield* applyRows(
+          threadId,
+          rest,
+          replies,
+          new Map(),
+          yield* readUnreadLines(threadId, rest, replies, useFinder),
+        )) || changed;
       return changed;
     });
 
@@ -1437,6 +1596,23 @@ export const layer = Layer.effect(
           WHERE pin.thread_id = ${threadId} AND ${inTranscript()}
           ORDER BY message.created_at, message.message_id
         `;
+        // In transcript order; a rewound reply's are left out here before pruneRewound deletes them.
+        const unreadLines = yield* sql<{
+          readonly messageId: string;
+          readonly createdAt: string;
+          readonly lineNumber: number;
+          readonly label: string;
+          readonly line: string;
+        }>`
+          SELECT unread.message_id AS "messageId", message.created_at AS "createdAt",
+            unread.line_number AS "lineNumber", unread.label, unread.line
+          FROM fork_thread_decision_finder_lines AS unread
+          JOIN orchestration_v2_projection_messages AS message
+            ON message.message_id = unread.message_id AND message.thread_id = unread.thread_id
+          LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = message.run_id
+          WHERE unread.thread_id = ${threadId} AND unread.state = 'unread' AND ${inTranscript()}
+          ORDER BY message.created_at, message.message_id, unread.line_number
+        `;
         return {
           threadId,
           questions: questions.map((row): ThreadDecisionQuestion => ({
@@ -1483,6 +1659,10 @@ export const layer = Layer.effect(
             role: row.role,
             firstLine: firstLineOf(row.text ?? ""),
             createdAt: row.createdAt,
+          })),
+          unreadLines: unreadLines.map((row) => ({
+            ...row,
+            messageId: MessageId.make(row.messageId),
           })),
         };
       },
@@ -2044,6 +2224,25 @@ export const layer = Layer.effect(
       if (outcome === "changed") yield* PubSub.publish(changes, input.threadId);
     });
 
+    // No thread lock, as Dismiss: one statement, and only a line still warning is dismissed, so one a sync
+    // cleared or a rewind took away meanwhile is refused rather than hidden for good.
+    const dismissUnreadLine = Effect.fn("ThreadDecisions.dismissUnreadLine")(function* (
+      input: ThreadDecisionUnreadLineInput,
+    ) {
+      const dismissed = yield* sql`
+        UPDATE fork_thread_decision_finder_lines SET state = 'dismissed'
+        WHERE thread_id = ${input.threadId} AND message_id = ${input.messageId}
+          AND line_number = ${input.lineNumber} AND state = 'unread'
+        RETURNING line_number
+      `.pipe(Effect.mapError(fail("Could not dismiss this warning.")));
+      if (dismissed.length === 0) {
+        return yield* new ThreadDecisionsError({
+          message: "This line no longer warns (asked again, or rewound); nothing was dismissed.",
+        });
+      }
+      yield* PubSub.publish(changes, input.threadId);
+    });
+
     return ThreadDecisions.of({
       sync,
       snapshot,
@@ -2058,6 +2257,7 @@ export const layer = Layer.effect(
       linkArtifact,
       unlinkArtifact,
       setPinned,
+      dismissUnreadLine,
     });
   }),
 );

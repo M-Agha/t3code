@@ -509,6 +509,7 @@ import {
   ThreadArtifactLinkInput,
   ThreadArtifactUnlinkInput,
   ThreadPinInput,
+  ThreadDecisionUnreadLineInput,
 } from "./threadDecisions.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import { AgentFeedbackAnswerInput, AgentFeedbackRequestError } from "./agentFeedback.ts";
@@ -741,6 +742,7 @@ export const WS_METHODS = {
   threadDecisionsLinkArtifact: "threadDecisions.linkArtifact",
   threadDecisionsUnlinkArtifact: "threadDecisions.unlinkArtifact",
   threadDecisionsSetPinned: "threadDecisions.setPinned",
+  threadDecisionsDismissUnreadLine: "threadDecisions.dismissUnreadLine",
 
   cloudGetRelayClientStatus: "cloud.getRelayClientStatus",
   cloudInstallRelayClient: "cloud.installRelayClient",
@@ -2717,6 +2719,15 @@ const WsThreadDecisionsSetPinnedRpc = Rpc.make(WS_METHODS.threadDecisionsSetPinn
   error: Schema.Union([ThreadDecisionsError, EnvironmentAuthorizationError]),
 });
 
+const WsThreadDecisionsDismissUnreadLineRpc = Rpc.make(
+  WS_METHODS.threadDecisionsDismissUnreadLine,
+  {
+    payload: ThreadDecisionUnreadLineInput,
+    success: Schema.Void,
+    error: Schema.Union([ThreadDecisionsError, EnvironmentAuthorizationError]),
+  },
+);
+
 const WsScheduledTasksUpsertRpc = Rpc.make(WS_METHODS.scheduledTasksUpsert, {
   payload: ScheduledTaskUpsertInput,
   success: ScheduledTaskMutationResult,
@@ -2944,6 +2955,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadDecisionsLinkArtifactRpc,
   WsThreadDecisionsUnlinkArtifactRpc,
   WsThreadDecisionsSetPinnedRpc,
+  WsThreadDecisionsDismissUnreadLineRpc,
   WsServerReportClientActivityRpc,
   WsCloudGetRelayClientStatusRpc,
   WsCloudInstallRelayClientRpc,
