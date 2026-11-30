@@ -359,6 +359,89 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
 - **When a reply is read:** at turn end (a run `waiting` or `completed`), never while a message
   streams; also when an assistant message finishes, and on subscribe, through a per-thread watermark
   (rows are derivable; replies written while an official build ran are backfilled).
+- **Label lines the pattern cannot read** (the owner's Q97, MAIN-149; the work lead: "a question is
+  never silently missed"; 2026-11-30): the pattern (session-kit's `trailingQuestions`) stops its walk
+  up from the reply's end at the first prose line, so a question above one ("Q92, install flicker fix:
+  Install it now? My pick is …" then a closing sentence), a typo or a status line was dropped without
+  a trace. Now a reply the sync reads anyway, with a line that starts with a label (session-kit's
+  `Q_LINE`, outside a closed fenced code block, where it is an example) whose label `trailingQuestions` did
+  not return (`unreadLabelLines`, `decisions.ts`), goes to session-kit's finder (`FIND_SYSTEM`,
+  `findPrompt`, `parseFound` in `judge.ts`) through `DecisionJudge.find`: the judge's model setting,
+  text-generation path, 20 s timeout and envelope (`{"transcription":"<that JSON list, as a
+  string>"}`). No call when the pattern read every label line, nor for a label inside a sentence, nor
+  for a line of a label the thread already has that carries no "My pick is" (`readUnreadLines`: under
+  the label rules it could change nothing, and such status lines, "Q54 is recorded.", were most of the
+  skipped lines), nor when every remaining line lies before the last 4000 characters `findPrompt` sends
+  (the call could only confirm their warnings). What it lists that the pattern did not is recorded
+  through the same upsert as the pattern's questions (`applyRows`), so the label rules hold: a new
+  label is recorded; a known one is reopened or reworded only by a shaped line, and not over an answer
+  the reply could not have seen (Q46). A found question's text is the reply's own line that asks it
+  (`finderReading`): a shaped line holding the finder's question, else any line holding it, else a
+  shaped one, so a status line ("Q7 is still open.", or one above it that repeats the question) never
+  stands for it; with none (a bold lead-in, "**Gate fix, Q6:**", or a line in other words), the
+  finder's key words and question. A label the sent tail does not name is the model's invention and
+  dropped; a label named only inside a fenced code block counts as not named, so a sample of the shape
+  the finder lists is not recorded. The fence skip fails open (`numberedLines`): only a fence a later
+  line closes (the same character, at least as long) hides its lines, so a fence never closed (a
+  cut-off reply), a one-line ` ```sh pnpm i``` ` (inline code, as CommonMark reads it) or a
+  three-backtick line inside a four-backtick block hides nothing below it. Which lines the finder saw is decided by position, not text: a short line
+  ("Q4:") also occurs inside longer ones. A label line the finder leaves out was read as asking
+  nothing, as the terminal reads it (the finder is session-kit's primary reading there): on this Mac's
+  database (2026-11-30, a copy read), 84 of the 385 replies with a label line had one the pattern
+  skipped, nearly all status lines ("Q54 is recorded.", "- **Q94:** I answered …"), so a warning for
+  each would be noise that never clears. A line the finder could not see, or every line of a reply it
+  gave no usable answer on (failed, timed out, answered no JSON list), warns: the Questions tab's
+  "Could not read N label lines" bar (`UnreadLinesBar` in `ThreadDecisions.tsx`, the snapshot's
+  `unreadLines`), one row per line with its reply's age, Show in the chat (the line quoted from its
+  label on) and Dismiss (`threadDecisions.dismissUnreadLine`). Its advice covers both kinds of line:
+  dismiss a status line; answer a question in the chat and dismiss it, or have the agent ask it
+  again. The list scrolls past a few rows, and its count is in a live region that stays mounted, so a
+  warning that arrives while the tab is open is announced. It shows in every branch of the tab, the
+  held and empty ones too. A warning clears when a later reply's asking of that label is recorded (a
+  new label, or a shaped re-ask: an unshaped echo of a known label records nothing and clears
+  nothing), and comes back if that reply is rewound; a rewound reply's own warnings go (`inTranscript`
+  in the snapshot, `pruneRewound`'s delete). Storage is fork migration 010,
+  `fork_thread_decision_finder_lines`, one row per line and label: `pending` is written in its own
+  transaction before the call, so a reply already tried is never sent again (a restart between the
+  call and `applyRows` committing finds the rows and warns instead of calling, or ends them when no
+  line is left to warn, as when their labels gained rows meanwhile); `unread` is a warning;
+  `cleared` names the asking reply (`cleared_by`); `dismissed` is the user's Dismiss; `found` is a
+  question the finder found, with its row's text, which `askedInTranscript` reads beside the pattern
+  when a rewind re-reads the replies left, so rewinding a later re-ask keeps a question only the
+  finder read; a line the finder read as asking nothing leaves no row. The finder runs where the judge
+  does (`judgedThread` and the cutoff, `useFinder` in `syncMessages`): a never-read thread's backlog
+  goes to no model, as Q38 decided for the judge, and gets no warning either. Cost: one model call per
+  reply with an unread label line, under the thread's lock and outside any transaction, like the
+  judge's. _Rejected:_ a warning for every label line the finder leaves out (the status lines above);
+  counting a pattern-read line without "My pick is" as unread (the finder's question carries no pick,
+  so under the label rules it could change nothing the pattern's reading did not); warning on a
+  never-read thread's backlog without a call (status lines, never cleared); a client of its own for
+  the finder (it rides the judge's); clearing a warning on a user message that names its label instead
+  of Dismiss (it can misfire on a passing mention; Dismiss cannot); taking the last line of a label as
+  the found question's text (a status line below the asking line replaced it). _Known limits:_ (a) an
+  indented line continuing a found question is not kept, where the pattern keeps it; (b) a batch of
+  several such replies (a subscribe after a stretch on an official build) is read one call after
+  another under the thread's lock, so its questions wait up to 20 s per reply, as the judge's do per
+  user message (upgrade path: calls in parallel, applied in order); (c) a backlog reply's unread lines
+  stay unread with no warning; (d) the finder's accuracy here is unmeasured, as the judge's is (no
+  system slot); (e) a Dismiss has no Undo. On conflict: `unreadLabelLines`, `sentToFinder` and
+  `finderReading` only map what reply.ts and judge.ts export (never re-implement them), and
+  `DecisionJudge.find` keeps sharing `answer` with `judge`. Seams: Dismiss's RPC,
+  `threadDecisions.dismissUnreadLine`, sits beside the fork's others in the six upstream files Pinned
+  messages names (`dismissThreadDecisionUnreadLine` in `state/server.ts`). Tests:
+  `ThreadDecisions.test.ts` "asks the finder only about a reply with a label line the pattern did not
+  read", "records a found question
+  from the line that asks it, …", "keeps a question the finder found when a later re-ask of it is
+  rewound", "keeps an answer of a later run over a shaped re-ask the finder found", "warns of a label
+  line no reading took, until a later reply asks it readably", "warns of a label line before the tail
+  the finder is sent", "asks the finder nothing when every unread line lies before the tail …",
+  "dismisses an unread line's warning, …", "takes a rewound reply's unread lines out, and brings back
+  one a rewound asking cleared", "asks the finder once per reply, even when a restart cut the call
+  short", "ends a cut-short reply's pending lines when their labels gained rows meanwhile" and "asks
+  the finder nothing about a never-read thread's backlog"; `decisions.test.ts`
+  "finderReading"; `ForkMigrations.test.ts` "010 adds the finder's lines …"; the browser tests "warns
+  on the Questions tab of a label line nothing could read, and shows its reply" and "Dismiss on an
+  unread line's warning sends that line, …". No eval: none covers the finder here.
 - **Display:** the latest reply's open questions above the composer, one at a time, built like T3's
   own AskUserQuestion panel: a header (label, key words, `1/3` with Previous/Next, upstream's
   `ComposerBanner.ToggleIcon` chevron, Open Tracker, whose tooltip counts earlier open questions, and
@@ -490,7 +573,8 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
     words.
 - **Code:** `apps/server/src/decisions/ThreadDecisions.ts` (one service for ws.ts and MCP; its
   `agentQuestions`, `settle` and `readBack` serve `t3_question` and the read-back),
-  `apps/server/src/decisions/DecisionJudge.ts` (the model call),
+  `apps/server/src/decisions/DecisionJudge.ts` (the model calls: `judge`, and `find` for label lines
+  the pattern cannot read),
   `apps/web/src/components/chat/ThreadDecisions.tsx` with its rules in `threadDecisions.logic.ts`,
   `ThreadParked.tsx` and `ThreadArtifacts.tsx` beside it (the two surfaces, on the same snapshot;
   Artifact calls are read by `apps/server/src/decisions/artifactCalls.ts`),
@@ -737,7 +821,8 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   (placeholders) show under it as an alert. A park in flight clears the field only if it still holds
   what was parked. The Send button and the old cards are gone.
 - The sweep (`sweepDeletedThreads.ts`) deletes parked rows and their `fork_thread_parked_set_aside`
-  only for soft-deleted threads: unlike questions, they cannot be rebuilt. Artifacts' rows and
+  only for soft-deleted threads: unlike questions (and the finder's lines, 010, swept with them), they
+  cannot be rebuilt. Artifacts' rows and
   watermark follow the same rule (see Artifacts). It runs when the server starts and on each
   six-hour compaction pass, beside upstream's purge of a deleted thread's conversation (5258), so a
   deleted thread's Tracker, Parked and Artifacts text goes by the next pass (about six hours), not
@@ -856,7 +941,10 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   `ThreadDecisions.ts` reads stored kinds through `parkKind`, and the Parked surface uses both,
   `parkKind` in `threadDecisions.logic.ts` and `KIND_LABEL` in `ThreadParked.tsx`); `decisions.ts`'s
   `judgeInput` and `judgedClosing` only map the server's rows to
-  session-kit's `Question`. A full core extraction (folder, subtree, package) was judged not worth it.
+  session-kit's `Question`, and `unreadLabelLines`, `sentToFinder` and `finderReading` only apply
+  reply.ts's `Q_LINE` and `labelMentions` and judge.ts's `findPrompt` to the finder's `parseFound`
+  reading. A full core extraction (folder,
+  subtree, package) was judged not worth it.
 
 ### A reply that finishes after its run ended
 
@@ -1298,6 +1386,11 @@ The owner's parked note asked for a "pin messages panel"; they approved this des
    - 009 (`ThreadPinnedMessages`, MAIN-144) creates `fork_thread_pinned_messages` ("Pinned
      messages"). This Mac's ledger was at 8 (checked read-only 2026-11-29) and no `origin` branch had
      a 009; the work Mac's is unverified.
+   - 010 (`ThreadDecisionFinderLines`, MAIN-149) creates `fork_thread_decision_finder_lines`
+     (Questions and decisions, "Label lines the pattern cannot read"); its `dismissed` and `found`
+     states need no migration of their own, as `state` is TEXT with no CHECK. This Mac's ledger was at 9
+     (a copy read 2026-11-30) and no `origin` branch had a 010; the work Mac's is unverified. The
+     ask-tool work also planned a 010: whichever merges second renumbers to 011.
    - A new value in a TEXT state column needs no migration: `dismissed` (Questions and decisions,
      Dismissing) went into `fork_thread_decision_questions.state`, which has no CHECK.
    - _Rejected:_ new orchestration event types, since official builds reject unknown events on

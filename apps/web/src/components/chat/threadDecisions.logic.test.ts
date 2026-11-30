@@ -75,6 +75,7 @@ const snapshot = {
   readBackCount: 0,
   readBack: null,
   pinned: [],
+  unreadLines: [],
 };
 
 describe("holding questions back while a sent message is judged", () => {

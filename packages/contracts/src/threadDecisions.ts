@@ -175,6 +175,23 @@ export const ThreadPinnedMessage = Schema.Struct({
 });
 export type ThreadPinnedMessage = typeof ThreadPinnedMessage.Type;
 
+/**
+ * A line of a reply that starts with a label, which neither the pattern nor the finder model could
+ * read: the Tracker warns of it, so a question is never silently missed.
+ */
+export const ThreadDecisionUnreadLine = Schema.Struct({
+  /** The reply it is in. */
+  messageId: MessageId,
+  /** When the reply was written. */
+  createdAt: IsoDateTime,
+  /** Which line of the reply, from 1. */
+  lineNumber: Schema.Int,
+  label: ThreadDecisionLabel,
+  /** The line as the reply has it, trimmed. */
+  line: Schema.String,
+});
+export type ThreadDecisionUnreadLine = typeof ThreadDecisionUnreadLine.Type;
+
 export const ThreadDecisionsSnapshot = Schema.Struct({
   threadId: ThreadId,
   /** Newest asking reply first; labels ascending within a reply. */
@@ -211,6 +228,10 @@ export const ThreadDecisionsSnapshot = Schema.Struct({
   pinned: ForwardCompatibleArray(ThreadPinnedMessage).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed([])),
   ),
+  /** Label lines no reading could turn into a question, oldest first; empty from an older server. */
+  unreadLines: ForwardCompatibleArray(ThreadDecisionUnreadLine).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed([])),
+  ),
 });
 export type ThreadDecisionsSnapshot = typeof ThreadDecisionsSnapshot.Type;
 
@@ -238,6 +259,14 @@ export const ENDED_RUN_STATUSES: ReadonlySet<string> = new Set([
   "cancelled",
   "rolled_back",
 ]);
+
+/** Dismisses the warning of one unread label line (`ThreadDecisionUnreadLine`): it says nothing to the agent. */
+export const ThreadDecisionUnreadLineInput = Schema.Struct({
+  threadId: ThreadId,
+  messageId: MessageId,
+  lineNumber: Schema.Int,
+});
+export type ThreadDecisionUnreadLineInput = typeof ThreadDecisionUnreadLineInput.Type;
 
 /** Pins (`pinned: true`) or unpins one of the thread's messages; either is a no-op when already so. */
 export const ThreadPinInput = Schema.Struct({

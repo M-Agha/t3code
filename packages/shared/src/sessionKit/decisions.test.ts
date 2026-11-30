@@ -4,9 +4,12 @@ import {
   answerPart,
   closingFor,
   decidedWithoutAsking,
+  finderReading,
   readReplyDecisions,
+  sentToFinder,
   splitQuestion,
   type OpenQuestion,
+  unreadLabelLines,
 } from "./decisions.ts";
 
 const REPLY = [
@@ -131,5 +134,217 @@ describe("answerPart", () => {
 
   it("is the whole message when the label is not named", () => {
     expect(answerPart("  Go with your picks  ", "Q4")).toBe("Go with your picks");
+  });
+});
+
+describe("finderReading", () => {
+  const reply = [
+    "- **Q7, push fork/main:** Force-push it? My pick is yes: the backup is pushed.",
+    "",
+    "**Gate fix, Q6:** keep the gate?",
+    "",
+    "Q3 is still open.",
+    "",
+    "I'll wait for your answer.",
+    "",
+    "Q8, last: Ship? My pick is yes: ready.",
+  ].join("\n");
+  const asked = readReplyDecisions(reply).questions;
+
+  it("names the label lines the pattern left unread, by line, and none mid-sentence", () => {
+    expect(asked.map((q) => q.label)).toEqual(["Q8"]);
+    expect(unreadLabelLines(reply, asked)).toEqual([
+      {
+        lineNumber: 1,
+        start: 0,
+        label: "Q7",
+        line: "- **Q7, push fork/main:** Force-push it? My pick is yes: the backup is pushed.",
+      },
+      { lineNumber: 5, start: 114, label: "Q3", line: "Q3 is still open." },
+    ]);
+    expect(reply.slice(114)).toMatch(/^Q3 is still open\./);
+    expect(unreadLabelLines("As Q4 decided, done.", [])).toEqual([]);
+  });
+
+  it("names no label line inside a fenced code block", () => {
+    const fenced = [
+      "The rule's shape:",
+      "```",
+      "Q4, follow continuation: Resume the run? My pick is resume: it stopped cleanly.",
+      "```",
+      "~~~text",
+      "Q5 is still open.",
+      "~~~",
+      "Q6 is recorded.",
+      "",
+      "Done.",
+    ].join("\n");
+    expect(unreadLabelLines(fenced, []).map((line) => line.label)).toEqual(["Q6"]);
+  });
+
+  // Fable's P2 (PR #28, round 2): the skip fails open; a fence that is not closed hides nothing below it.
+  const ASKING = "Q7, deploy: Deploy now? My pick is yes: ready.";
+  it.each([
+    // The block below it must not pair with it, which would make the question code.
+    ["a one-line fence", ["```sh pnpm i```", ASKING, "", "```", "pnpm test", "```", "Done."]],
+    ["a fence never closed", ["Install it:", "```", "pnpm i", ASKING, "", "Done."]],
+    [
+      "a four-backtick block holding a three-backtick line",
+      ["````md", "```", "Q8, sample: Example? My pick is a: b.", "````", ASKING, "", "Done."],
+    ],
+  ])("names the question line after %s", (_, lines) => {
+    expect(unreadLabelLines(lines.join("\n"), []).map((line) => [line.label, line.line])).toEqual([
+      ["Q7", ASKING],
+    ]);
+  });
+
+  // Sol's P2 (PR #28, round 2): a real unread Q7 calls the finder; its listing a fenced sample adds nothing.
+  it("records no question from a fenced sample the finder lists", () => {
+    const reply = [
+      "Q7, deploy: Deploy now? My pick is yes: ready.",
+      "",
+      "The shape, for reference:",
+      "```",
+      "Q8, sample: Example? My pick is a: b.",
+      "```",
+      "",
+      "Done.",
+    ].join("\n");
+    const lines = unreadLabelLines(reply, []);
+    expect(lines.map((line) => line.label)).toEqual(["Q7"]);
+    const reading = finderReading(
+      [
+        { label: "Q7", keys: "deploy", text: "Deploy now?" },
+        { label: "Q8", keys: "sample", text: "Example?" },
+      ],
+      reply,
+      [],
+      lines,
+    );
+    expect(reading.questions.map((question) => question.label)).toEqual(["Q7"]);
+    // A non-line mention outside a fence still names a label: the bold lead-in keeps its question.
+    const lead = "- **Gate fix, Q6 and Q7:** keep the gate, and deploy?\n\nDone.";
+    expect(
+      finderReading([{ label: "Q6", keys: "gate fix", text: "Keep the gate?" }], lead, [], [])
+        .questions,
+    ).toEqual([{ label: "Q6", text: "Q6, gate fix: Keep the gate?", lineNumber: 1 }]);
+  });
+
+  it("records what the finder lists in the reply's own words, else in its own", () => {
+    const reading = finderReading(
+      [
+        { label: "Q7", keys: "push fork/main", text: "Force-push it?" },
+        { label: "Q6", keys: "gate fix", text: "Keep the gate?" },
+        { label: "Q8", keys: "last", text: "Ship?" },
+      ],
+      reply,
+      asked,
+      unreadLabelLines(reply, asked),
+    );
+    // Q8 is the pattern's; Q3, left out, was read as asking nothing.
+    expect(reading).toEqual({
+      questions: [
+        {
+          label: "Q7",
+          text: "Q7, push fork/main:** Force-push it? My pick is yes: the backup is pushed.",
+          lineNumber: 1,
+        },
+        { label: "Q6", text: "Q6, gate fix: Keep the gate?", lineNumber: 3 },
+      ],
+      unread: [],
+    });
+    expect(splitQuestion(reading.questions[0]!.text)).toMatchObject({
+      keyWords: "push fork/main",
+      pick: "yes",
+    });
+  });
+
+  it("leaves every label line unread when the finder gave no answer", () => {
+    expect(
+      finderReading(undefined, reply, asked, unreadLabelLines(reply, asked)).unread.map(
+        (line) => line.label,
+      ),
+    ).toEqual(["Q7", "Q3"]);
+  });
+
+  // Sol's P1 (PR #28): a status line of the same label below the asking line must not become the row.
+  it("records a question from the line that asks it, not a later line of its label", () => {
+    const twice = [
+      "Q7, deploy: Deploy now? My pick is yes: ready.",
+      "",
+      "Done.",
+      "",
+      "Q7 is still open.",
+    ].join("\n");
+    const none = readReplyDecisions(twice).questions;
+    expect(none).toEqual([]);
+    const lines = unreadLabelLines(twice, none);
+    const asking = "Q7, deploy: Deploy now? My pick is yes: ready.";
+    // The finder's question matches the asking line; in other words, the shaped line is still taken.
+    for (const text of ["Deploy now?", "Should it be deployed now?"]) {
+      const [question] = finderReading(
+        [{ label: "Q7", keys: "deploy", text }],
+        twice,
+        none,
+        lines,
+      ).questions;
+      expect(question).toEqual({ label: "Q7", text: asking, lineNumber: 1 });
+      expect(splitQuestion(question!.text)).toMatchObject({
+        keyWords: "deploy",
+        question: "Deploy now?",
+        pick: "yes",
+      });
+    }
+    // With no line that asks it, the finder's own words, never the status line.
+    const status = "Q7, deploy: Deploy now?\n\nDone.\n\nQ7 is still open.";
+    const statusLines = unreadLabelLines(status, []);
+    expect(
+      finderReading([{ label: "Q7", keys: "deploy", text: "Ship it?" }], status, [], statusLines)
+        .questions,
+    ).toEqual([{ label: "Q7", text: "Q7, deploy: Ship it?", lineNumber: 5 }]);
+  });
+
+  // Sol's P1 (PR #28, round 2): a status line above the asking line repeats the finder's question text.
+  it("records a question from its shaped line when a status line above holds the same text", () => {
+    const reply = [
+      "Q7, deploy: Deploy now? remains open.",
+      "Q7, deploy: Deploy now? My pick is yes: ready.",
+      "",
+      "I'll wait.",
+    ].join("\n");
+    const lines = unreadLabelLines(reply, []);
+    expect(lines.map((line) => line.lineNumber)).toEqual([1, 2]);
+    const [question] = finderReading(
+      [{ label: "Q7", keys: "deploy", text: "Deploy now?" }],
+      reply,
+      [],
+      lines,
+    ).questions;
+    expect(question).toEqual({
+      label: "Q7",
+      text: "Q7, deploy: Deploy now? My pick is yes: ready.",
+      lineNumber: 2,
+    });
+    expect(splitQuestion(question!.text)).toMatchObject({ keyWords: "deploy", pick: "yes" });
+  });
+
+  it("drops a label the finder lists that the reply's tail never names", () => {
+    expect(
+      finderReading(
+        [{ label: "Q12", keys: "made up", text: "Invented?" }],
+        reply,
+        asked,
+        unreadLabelLines(reply, asked),
+      ).questions,
+    ).toEqual([]);
+  });
+
+  // Fable's P3 (PR #28): "Q4:" occurs inside a longer tail line, but its own line was never sent.
+  it("tells the lines the finder saw by their position, not their text", () => {
+    const long = ["Q4:", "x".repeat(5000), "Q42: as Q4: said, done.", "", "That's all."].join("\n");
+    const lines = unreadLabelLines(long, []);
+    expect(lines.map((line) => line.label)).toEqual(["Q4", "Q42"]);
+    expect(sentToFinder(long, lines).map((line) => line.label)).toEqual(["Q42"]);
+    expect(finderReading([], long, [], lines).unread.map((line) => line.label)).toEqual(["Q4"]);
   });
 });
