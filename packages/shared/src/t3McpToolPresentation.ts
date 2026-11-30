@@ -98,6 +98,10 @@ export type T3McpToolSummaryAction =
   | "send-to-user"
   | "feedback"
   | "tool-search"
+  // Fork: t3_question (FORK.md, "Asked through t3_question").
+  | "tracker-questions"
+  | "tracker-ask"
+  | "tracker-decided"
   // Fork: t3_park (FORK.md, "Parked items").
   | "tracker-park";
 
@@ -490,6 +494,13 @@ const T3_MCP_TOOL_DEFINITIONS = {
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
   t3_feedback: tool(["Write", "Writing", "Wrote", "T3 feedback"], "feedback"),
   tool_search: tool(["Search", "Searching", "Searched", "T3 tools"], "tool-search"),
+  // Fork: the thread's questions in the Tracker (FORK.md, "Asked through t3_question").
+  t3_question: tool(["Use", "Using", "Used", "the Tracker's questions"], "tracker-questions"),
+  t3_question_ask: tool(["Ask", "Asking", "Asked", "questions in the Tracker"], "tracker-ask"),
+  t3_question_decided: tool(
+    ["Record", "Recording", "Recorded", "choices made without asking"],
+    "tracker-decided",
+  ),
   // Fork: an agent's park (FORK.md, "Parked items").
   t3_park: tool(["Park", "Parking", "Parked", "an item"], "tracker-park"),
 } satisfies Record<string, T3McpToolDefinition>;
@@ -573,6 +584,8 @@ const ACTION_TOOLS: Readonly<Record<string, (action: string) => string | undefin
   preview_act: (action) => `preview_${action}`,
   t3_queue: (action) => `t3_queue_${action}`,
   t3_pending_request: (action) => `t3_pending_request_${action}`,
+  // Fork: `ask` and `decided` have rows of their own; list, answer and drop read as the tool.
+  t3_question: (action) => `t3_question_${action}`,
   t3_thread_transfer: (action) =>
     ({ fork: "t3_thread_fork", merge_back: "t3_thread_merge_back", status: "t3_thread_transfers" })[
       action

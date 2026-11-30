@@ -64,6 +64,8 @@ reasons are the ones they accepted.
 | `(fork) timeline: a thread opened at the New divider stays there through re-measures`                 | Mark unread from here         |
 | `(fork) tracker: pin any message, and a Pinned tab that lists them and jumps to each`                 | Pinned messages               |
 | `(fork) shared: the session-kit copy check runs on every machine, by the blob its header records`     | Shared logic with session-kit |
+| `(fork) decisions: a label line the pattern cannot read goes to the finder model, or warns`           | Questions and decisions       |
+| `(fork) decisions: agents ask with options through t3_question, which never waits`                    | Questions and decisions       |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -74,7 +76,8 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
 
 - **Source:** T3's server reads a finished reply's Q-block text. Agents keep writing text, so the
   same reply works in a terminal and in T3, for every provider. _Rejected:_ a tool agents must
-  remember to call.
+  remember to call. (2026-11-30: `t3_question`'s `ask`, "Asked through t3_question" below, is a second
+  way in beside the text, never a requirement; the Q-block stays the way every provider can ask.)
 - **Closing:** from the user's own messages, as the terminal closes them. session-kit's model judge
   (`judge.ts`: `JUDGE_SYSTEM`, `judgePrompt`, `parseVerdict`, `scopeVerdict`) reads every message a
   person typed while questions are open, in a thread the fork has read before and sent since the
@@ -252,9 +255,134 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   only a message the user typed in this thread …", "answers only in the user's own words, from a
   message that reached the agent", "refuses to settle a question asked again since …", "Undo of an
   agent's settlement is Reopen, …", "a question closed by the user's message or Dismiss is not the
-  agent's, …" and "refuses t3_question's list and settle in every thread park refuses";
-  `core.test.ts` "t3_question lists, answers and drops …" (a blank reason refused there); `ForkMigrations.test.ts` "008 marks no existing question …"; the browser
+  agent's, …" and "refuses t3_question's list, settle, ask and decided in every thread park refuses";
+  `core.test.ts` "t3_question lists, answers, drops, asks and records …" (a blank reason refused there); `ForkMigrations.test.ts` "008 marks no existing question …"; the browser
   test "an agent's settling reads as the agent's, …".
+- **Asked through t3_question** (`ask` and `decided`; the owner's Q67 and Q69 via the work lead, and
+  Q97, MAIN-149, 2026-11-30): an agent asks with options and keeps working. A Q-block ends the turn
+  and AskUserQuestion pauses it; `ask` records the questions and returns at once, `[{label, askedIn,
+  state, answer}]`. Each question: `key` (two or three words, no colon), `question` (stands alone, without "My
+  pick is"), `context?` (≤ 1200 characters of markdown, collapsed on the card), `options?` (2 to 5, a
+  `label` ≤ 40 characters with no colon, unique as matching compares them, `optionComparable`: any
+  case, spacing and trailing punctuation, so "Ship it" and "Ship it!" are refused as one, and
+  `detail?`), `pick` (an option's label as written, when there are options; no colon), `reason`,
+  `blocks?` (what waits on the answer; such questions sort first within their asking, in the snapshot
+  and `list`). Every field but `context` is one line: the row's text is one line in the reply shape,
+  and the judge reads one question per line, so a newline there could read as another question.
+  `oneWay?` (a badge) and `label?`, a re-ask. `toolAsks.ts` checks every field at the trust boundary
+  and the refusal lists each problem with what to change (`questions[1].pick: must be one of the
+  options' labels, as written there.`); the MCP schema takes plain strings so those messages, not a
+  decoder's, reach the agent. The server numbers new questions: one past the highest label the thread
+  holds, asked in text or here, or named on a warned line (`fork_thread_decision_finder_lines`), in
+  the one transaction that writes them, outside the thread's lock (a judge call can hold it 20 s), so
+  `ask` never waits on a sync. `askedIn` is the call's id, `ask-<uuid>`, not a message id: no message
+  holds the questions, and the row's `origin = 'tool'` tells it apart; Dismiss, Reopen and
+  `answer`/`drop` name it as they name a reply, so a re-ask since is refused. One run's calls are one
+  asking, as one reply's questions are: the run that asked a question's current wording (its revision
+  of that `askedIn`, `askingRun`) is the closing rules' `turn` on the server and `askedInRun` in the
+  snapshot (`askingOf` on the web), so the composer's card, the Tracker's "Latest asking" group (with
+  no Show in the chat) and "go with your picks" take all of a run's calls together; a call from no
+  run is its own asking. The row's `text` is composed in the reply shape (`askedText`), so the judge,
+  the rules, "go with your picks" (which sweeps the newest asking) and `list` read it as any question;
+  the snapshot takes its parts from the columns (`askedParts`). The options are stored the pick's
+  first, then the rest in the agent's order (`trimmedAsk`): the card numbers them in that order for
+  its keys, and the judge's prompt ("(options: 1. SQLite; 2. Postgres)", after the reason) and `list`
+  carry them so, so "the first one" means the same option everywhere. Closing is the same as for a
+  reply's question (the judge, the rules, a card, the agent's `answer`), but a closing applies only to
+  a question still asked as it was read (`applyClosing` compares its `askedIn`): `ask` re-asks outside
+  the lock, so during a judge call, and the answer was to the old wording; such a question stays open
+  for the next sync. Then `matched_option` records the option the answer chose (`matchedOption` in
+  `decisions.ts`): the question's own part of the message (`answerPart`) after its label is an
+  option's label as `optionComparable` folds it (what the card's buttons draft), searched first, so
+  an option "Yes" is that option and not the pick; else it took the pick on a bare `Q6: yes`, or on a
+  message naming no label that is nothing but "go with your picks" (one clause: "go with your picks,
+  but Postgres for the cache" may except any question, which only the judge reads, so it records
+  none); a message naming no label chose an option only by saying exactly that option. A re-ask
+  (`label`) names a question this thread's agent asked through `ask`. When a message the calling run
+  could not have seen closed it (a later run's, or one still queued: Q46's rule for a reply), the row
+  stays exactly as it is (wording, options, pick, `askedIn`, answer and times) with no revision, and
+  the result gives its `state` and the `answer` that keeps it closed (as `list` gives it). Any other
+  re-ask records a new revision, takes the new wording, clears a warned line of that label, and
+  reopens the question (`answer` null). A reply's label is refused
+  ("ask it again there"), as is one never asked. The text parser never rewrites a tool-asked row: a
+  reply's shaped line of its label with the same pick (an agent echoing it in its Q-block) changes
+  nothing and says nothing; with another pick it changes nothing and warns on the Questions tab's
+  unread-lines bar ("Label lines the pattern cannot read"), whose advice (have the agent ask it again)
+  fits. `decided` records `items` (1 to 20 one-line choices) as a reply's "Decided without asking"
+  section is, under the call's id with `origin = 'tool'`, each with Veto (the existing rows and
+  `Veto:` lines, unchanged). `list` adds `origin`, `options`, `pick`, `answer` (the question's own
+  part of the owner's message, as the Tracker previews it, or the agent's quoted words or drop reason),
+  `matchedOption`, `answeredBy` (`user` or `agent`, null while open) and `revisions` (each `ask` of a
+  tool-asked label, oldest first). Storage is fork migration 011: on `fork_thread_decision_questions`
+  `origin` (existing rows `reply`), `options_json`, `pick`, `reason`, `context`, `blocks`, `one_way`
+  and `matched_option`; on `fork_thread_decided_without_asking` `origin` and `run_id`; and
+  `fork_thread_decision_question_revisions`, one row per `ask` of a label with the calling run
+  (`callerRun`: the thread's newest started run that has not ended). After an edit, `pruneRewound`
+  takes out each revision of a rewound run; the row takes back its newest revision left, keeping its
+  state, or goes with its last, and a `decided` choice of a rewound run goes ("After an edit" below;
+  a closing by a rewound message reopens a tool-asked question as any, `matched_option` cleared). The
+  card (`QuestionPanel`, a group named "Question Q7"): the key words as the title, a One-way badge, the
+  question, Blocks, a collapsed Context, then the options as stored, the pick first and marked
+  Recommended (its reason under it,
+  each option's `detail` under it), Answer… and Not a decision; an option adds `Q7: <label>` to the
+  draft (`decisionMessages.option`) and shows selected while the draft says it (`draftedOption`, the
+  server's `matchedOption` over the draft). Keys 1 to 5, with focus in the card, move focus to that
+  option, where Enter drafts it; the card claims them with `aria-keyshortcuts`, which upstream's
+  type-to-focus (`isKeyClaimedInPath`) leaves alone, so a digit typed elsewhere still goes to the
+  composer, and each option button carries its own key, which a screen reader announces. The transcript shows a call compactly through upstream's T3 tool table
+  (`t3McpToolPresentation.ts`: `t3_question`, and `ask` and `decided` as action tools) and its
+  grouped summaries (`t3ToolSummary.ts`: "Asked 2 questions in the Tracker", "Recorded 1 choice made
+  without asking", "Used the Tracker's questions 3 times"), English only, as the fork's other copy.
+  Main thread only: `ask` and `decided` refuse through `refuseUnlessMain`, as `list` does. Whether
+  T3's own Codex threads get the tool: yes, read in the code, not run: `codexThreadRuntimeParams`
+  (CodexAdapterV2.ts) registers T3's MCP endpoint per thread as `mcp_servers.t3-code` whenever
+  `ProviderSessionManager.prepareMcpSession` issued the thread a credential (always, but in the replay
+  testkit), and only `t3_thread_wait` and `delegate_task` are kept off that registration. An
+  in-process subagent (Claude's Agent tool, Codex's `spawn_agent`) cannot be told apart: it calls
+  with its parent's credential, and the server reads no `thread_source` Codex may send (inferred), so
+  the description says "never from a subagent", and a T3 subagent or delegated thread is refused. The
+  description also says to ask only choices the user must make and not to repeat them in a Q-block,
+  which stays the way to ask without the tool. It grew `mcpToolListJsonBytes` from 63570 to 64734
+  (`agentContextBudget.json`, measured by `AgentContextBudget.test.ts`): about half the new action's
+  description, half the schema of its input and of `list`'s new fields, in a tool list Claude loads
+  behind ToolSearch. Its eval cases (`question-ask-owner-choice`, `question-ask-not-own-choices`,
+  `question-ask-child-does-not-ask` in `evals/mcp-tool-use/cases/questions.ndjson`) have only run with
+  `--dry-run`. _Rejected:_ a `kind` field (the global rule's shape carries no kind; a one-way door
+  is `oneWay`); a separate send bar (the draft and the Tracker's Send draft already send answers); a
+  snooze (Dismiss and Reopen cover it); a tool re-ask of a reply's label (its rewind would have to
+  restore a reply's wording from a revision; ask it again in the reply); taking the thread's lock
+  (`ask` would wait out a judge call); upstream's document-wide digit keys (upstream's type-to-focus
+  takes a digit typed outside the card first, and taking it from there would steal typing); columns for
+  the key words and question (they are read back from the composed text by position, which the field
+  checks keep exact). _Known limits:_ (a) a reply not yet synced when `ask` runs (a run that ended
+  but whose sync has not committed) can hold a label `ask` then gives again; the reply's line is then
+  read as a text re-ask of a tool label (quiet if its pick matches, else warned); (b) an in-process
+  subagent's call lands as its parent's (above); (c) the Tracker's rows offer the pick as Accept, not
+  each option (Accept drafts the same `Q7: <pick>` line); (d) an answer in free words gets no
+  `matched_option`, one naming no label matches only an exact option, and "go with your picks" with
+  any other clause records none, even "yes to all your picks, thanks"; (e) the keys work only with
+  focus in the card; (f) each `decided` call is still its own group ("Decided without asking ·
+  latest asking"), so the veto strip shows only the newest call's choices; the rest wait in the
+  Tracker; (g) a run's `ask` calls and the same run's reply Q-block are two askings, so the card and
+  "go with your picks" take only the newer of them. On conflict: `ask`, `decided` and `list` keep going through `refuseUnlessMain`;
+  `askedParts` must stay the inverse of `askedText`; the transcript's rows are the fork's entries at the
+  end of upstream's tables (`T3_MCP_TOOLS`, `ACTION_TOOLS`, the summary action union and its cases).
+  Tests: `ThreadDecisions.test.ts` "refuses an ask or a decided that breaks a rule, …", "numbers asked
+  questions after every label the thread holds, …", "closes an asked question from the user's message
+  as a reply's, …" (one run's two calls closed by "go with your picks"), "judges an asked question's
+  answer with its options in the prompt, numbered as the card numbers them", "leaves open a question
+  asked again while the judge read the answer to its old wording", "re-asks an asked question as a
+  new revision that reopens it, …" (the row unchanged when it stays closed), "never rewrites an asked question from a
+  reply's text, …", "takes out what a rewound run asked or decided through t3_question", "records
+  choices made without asking from decided, …", "lists a reply's question beside an asked one, …" and
+  "refuses t3_question's list, settle, ask and decided in every thread park refuses";
+  `core.test.ts` "t3_question lists, answers, drops, asks and records …"; `decisions.test.ts`
+  "matchedOption"; `threadDecisions.logic.test.ts` "an asked question's options" and "takes one run's
+  t3_question calls as one asking, …";
+  `ForkMigrations.test.ts` "011 marks every question and choice from before as a reply's, …";
+  `t3McpToolPresentation.test.ts` and `t3ToolSummary.test.ts` (fork cases); the browser tests "shows
+  an asked question's options, …", "keys 1-5 in the card move to an asked question's option, …" and
+  "an asked group in the Tracker has no reply to show in the chat".
 - **Read-back** (MAIN-129, the owner's Q83, 2026-11-26): the Tracker's Questions tab shows a bar,
   "N questions asked before the judge took over", with Check earlier messages, while the snapshot's
   `readBackCount` is above 0: open questions asked before `fork_decision_judge_cutoff.judged_from`,
@@ -606,7 +734,8 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
 - **Code:** `apps/server/src/decisions/ThreadDecisions.ts` (one service for ws.ts and MCP; its
   `agentQuestions`, `settle` and `readBack` serve `t3_question` and the read-back),
   `apps/server/src/decisions/DecisionJudge.ts` (the model calls: `judge`, and `find` for label lines
-  the pattern cannot read),
+  the pattern cannot read), `apps/server/src/decisions/toolAsks.ts` (what `t3_question`'s `ask` and
+  `decided` accept, and the text a tool-asked row stores),
   `apps/web/src/components/chat/ThreadDecisions.tsx` with its rules in `threadDecisions.logic.ts`,
   `ThreadParked.tsx` and `ThreadArtifacts.tsx` beside it (the two surfaces, on the same snapshot;
   Artifact calls are read by `apps/server/src/decisions/artifactCalls.ts`),
@@ -1428,8 +1557,11 @@ The owner's parked note asked for a "pin messages panel"; they approved this des
    - 010 (`ThreadDecisionFinderLines`, MAIN-149) creates `fork_thread_decision_finder_lines`
      (Questions and decisions, "Label lines the pattern cannot read"); its `dismissed` and `found`
      states need no migration of their own, as `state` is TEXT with no CHECK. This Mac's ledger was at 9
-     (a copy read 2026-11-30) and no `origin` branch had a 010; the work Mac's is unverified. The
-     ask-tool work also planned a 010: whichever merges second renumbers to 011.
+     (a copy read 2026-11-30) and no `origin` branch had a 010; the work Mac's is unverified.
+   - 011 (`ThreadDecisionToolAsks`, MAIN-149) adds the columns and the revisions table of `t3_question`'s
+     `ask` and `decided` (Questions and decisions, "Asked through t3_question"); existing questions and
+     choices read `origin = 'reply'` (the column's default). It was planned as 010 and renumbered when
+     the finder's 010 merged first. No ledger was read for it (the brief kept this work off `~/.t3`).
    - A new value in a TEXT state column needs no migration: `dismissed` (Questions and decisions,
      Dismissing) went into `fork_thread_decision_questions.state`, which has no CHECK.
    - _Rejected:_ new orchestration event types, since official builds reject unknown events on
@@ -1540,7 +1672,12 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/server/src/mcp/toolkits/thread/tools.ts`,
        `apps/server/src/mcp/toolkits/thread/handlers.ts`, and the budget they grow,
        `apps/server/src/provider/agentContextBudget.json` with
-       `apps/server/src/provider/AgentContextBudget.test.ts`.
+       `apps/server/src/provider/AgentContextBudget.test.ts`; and how the transcript shows a
+       `t3_question` call ("Asked through t3_question"): the fork's entries at the end of
+       `packages/shared/src/t3McpToolPresentation.ts`'s `T3_MCP_TOOLS`, `ACTION_TOOLS` and summary
+       action union, their cases in `packages/client-runtime/src/t3ToolSummary.ts`, and the fork cases
+       in `packages/shared/src/t3McpToolPresentation.test.ts` and
+       `packages/client-runtime/src/t3ToolSummary.test.ts`.
      - Storage: `apps/server/src/persistence/Sqlite.ts` (fork migrations after upstream's, and the
        ahead-of-fork guard; rule 1) and `apps/server/src/persistence/Sqlite.test.ts`; and
        `apps/server/src/binCli.test.ts`, whose "keeps migration warnings out of JSON thread output"

@@ -168,6 +168,16 @@ export const unreadLabelLines = (reply: string): LabelLine[] => {
   });
 };
 
+/** The first line of `reply` that asks `label` by pattern, for a warning that points at it. */
+export const askingLine = (
+  reply: string,
+  label: string,
+): Pick<LabelLine, "lineNumber" | "line"> | undefined => {
+  const lines = fenceFree(reply);
+  const at = lines.findIndex((line) => shapeOf(line)?.label === label);
+  return at === -1 ? undefined : { lineNumber: at + 1, line: lines[at]!.trim() };
+};
+
 /** Those of `lines` the finder is sent: whole excerpts from the first, as many as session-kit's `findPrompt` fits. */
 export const sentToFinder = (lines: ReadonlyArray<LabelLine>): ReadonlyArray<LabelLine> =>
   lines.slice(0, findPrompt(lines.map((line) => line.excerpt)).sent);
@@ -223,7 +233,11 @@ export const finderReading = (
 
 export interface OpenQuestion {
   readonly label: string;
-  readonly sourceMessageId: string;
+  /**
+   * The asking it belongs to, which "go with your picks" settles as a whole: the reply that asked it, or
+   * for a question asked through t3_question, the run whose calls asked it (the call, from no run).
+   */
+  readonly turn: string;
   /** UTC ISO, which sorts as text. */
   readonly askedAt: string;
 }
@@ -237,7 +251,7 @@ export interface Closing {
 // reply's `passing` labels too ("go with your picks except Q2" leaves Q2 open).
 const settledBy = (reply: Reply, open: ReadonlyArray<OpenQuestion>): Closing => {
   const settled = settles(
-    open.map((q) => ({ label: q.label, turn: q.sourceMessageId, at: q.askedAt })),
+    open.map((q) => ({ label: q.label, turn: q.turn, at: q.askedAt })),
     reply,
   );
   return {
@@ -280,6 +294,46 @@ export const answerPart = (message: string, label: string): string => {
   return message.slice(mentions[at]!.index, mentions[next]?.index ?? message.length).trim();
 };
 
+// An answer as compared with an option or the pick: its first line, any case, no trailing punctuation or
+// spaces. Also what makes two of an ask's options the same (toolAsks.ts), so each can be matched.
+export const optionComparable = (text: string) =>
+  (text.split("\n")[0] ?? "")
+    .toLowerCase()
+    .replace(/[\s.!;,]+$/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+// A bare assent to one question: it takes the pick.
+const ASSENT = new Set(["yes", "y", "ok", "okay"]);
+// More than one clause: "go with your picks, but Postgres for the cache" may except any question, which
+// only the judge reads, so it records no pick. Ceiling: "yes to all your picks, thanks" records none either.
+const CLAUSES = /[.!?;\n,]|\bbut\b/i;
+
+/**
+ * The option a message's answer to `label` chose, or null: its own part after the label, as an option's
+ * label (`optionComparable`; the card's buttons draft `Q4: <label>`), searched first. Otherwise a bare
+ * `Q4: yes`, or a message naming no label that is only "go with your picks", took `pick`.
+ */
+export const matchedOption = (
+  message: string,
+  label: string,
+  options: ReadonlyArray<{ readonly label: string }>,
+  pick: string,
+): string | null => {
+  const named = labelMentions(message).some((mention) => mention.labels.includes(label));
+  const part = named
+    ? answerPart(message, label).replace(LEADING_LABEL, "").replace(/^\s*:/, "")
+    : message;
+  const said = optionComparable(part);
+  const option = options.find((option) => optionComparable(option.label) === said)?.label;
+  if (option !== undefined) return option;
+  const assented = named
+    ? ASSENT.has(said)
+    : readReply(message).turn === "answer" &&
+      message.split(CLAUSES).filter((clause) => clause.trim() !== "").length === 1;
+  return assented ? pick : null;
+};
+
 /** An open question with its text, which the judge reads. */
 export interface JudgedQuestion extends OpenQuestion {
   readonly text: string;
@@ -297,7 +351,7 @@ const boardQuestion = (row: JudgedQuestion, id: number): Question => {
     label: row.label,
     keys: parts.keyWords,
     text: `${parts.question}${pick}`,
-    turn: row.sourceMessageId,
+    turn: row.turn,
     at: row.askedAt,
     state: "open",
   };
