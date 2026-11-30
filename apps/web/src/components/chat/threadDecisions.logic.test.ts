@@ -38,6 +38,7 @@ import {
   questionsHeld,
   rowFocusAfter,
   unfinishedLabels,
+  withLineReplaced,
   withoutLine,
   type HoldMessage,
 } from "./threadDecisions.logic";
@@ -395,6 +396,27 @@ describe("answers added to the composer", () => {
     expect(withoutLine("Q3: yes", "Q3: ye")).toBe("Q3: yes");
     expect(lineEnd("Q3: yes\n Q4: no \nmore", "Q4: no")).toBe(15);
     expect(lineEnd("Q3: yes", "Q4: no")).toBeNull();
+  });
+
+  it("replaces exactly one line in place, and says where the new text ends", () => {
+    expect(withLineReplaced("Keep\n  Q7: SQLite \nQ8: no", "Q7: SQLite", "Q7: Postgres")).toEqual({
+      draft: "Keep\nQ7: Postgres\nQ8: no",
+      end: 17,
+    });
+    // Only the first, as Remove takes out only the first; Answer…'s bare label keeps its space.
+    expect(withLineReplaced("Q7: SQLite\nQ7: SQLite", "Q7: SQLite", "Q7: ")).toEqual({
+      draft: "Q7: \nQ7: SQLite",
+      end: 4,
+    });
+    expect(withLineReplaced("Q7: SQLite", "Q7: SQL", "Q7: Postgres")).toBeNull();
+    // Only the answer's own line: a line typed under it stays, the owner's own words included.
+    expect(
+      withLineReplaced(
+        "Keep\nQ7: use sqlite\nAlso run the tests\nq8: no",
+        "Q7: use sqlite",
+        "Q7: Postgres",
+      ),
+    ).toEqual({ draft: "Keep\nQ7: Postgres\nAlso run the tests\nq8: no", end: 17 });
   });
 
   it("says what the draft holds", () => {

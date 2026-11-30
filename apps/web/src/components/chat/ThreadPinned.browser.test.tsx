@@ -162,6 +162,7 @@ const actions: ThreadDecisionActions = {
   sendDraft: async () => true,
   focusLine: () => {},
   removeLine: () => {},
+  replaceLine: () => false,
   draft: "",
   answeringPendingInput: false,
   editingQueuedRun: false,
