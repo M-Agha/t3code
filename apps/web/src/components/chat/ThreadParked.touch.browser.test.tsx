@@ -34,6 +34,7 @@ const actions = {
   sendDraft: async () => true,
   focusLine: () => {},
   removeLine: () => {},
+  replaceLine: () => false,
   draft: "",
   answeringPendingInput: false,
   editingQueuedRun: false,

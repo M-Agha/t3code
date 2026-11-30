@@ -67,6 +67,7 @@ reasons are the ones they accepted.
 | `(fork) decisions: a label line the pattern cannot read goes to the finder model, or warns`           | Questions and decisions       |
 | `(fork) decisions: agents ask with options through t3_question, which never waits`                    | Questions and decisions       |
 | `(fork) tracker: a deleted imported thread keeps its rows 30 days, so a re-import brings them back`   | Parked items                  |
+| `(fork) tracker: an asked question's row shows its options, and a drafted answer can be changed`      | Questions and decisions       |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -264,9 +265,13 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   and AskUserQuestion pauses it; `ask` records the questions and returns at once, `[{label, askedIn,
   state, answer}]`. Each question: `key` (two or three words, no colon), `question` (stands alone, without "My
   pick is"), `context?` (≤ 1200 characters of markdown, collapsed on the card), `options?` (2 to 5, a
-  `label` ≤ 40 characters with no colon, unique as matching compares them, `optionComparable`: any
-  case, spacing and trailing punctuation, so "Ship it" and "Ship it!" are refused as one, and
-  `detail?`), `pick` (an option's label as written, when there are options; no colon), `reason`,
+  `label` ≤ 40 characters with no colon followed by a space or ending it, read with `**` removed as
+  the reply shape's `shapeOf` splits it, so "08:00" passes and "**Option A:** Postgres" does not;
+  unique as matching compares them, `optionComparable`: any case, spacing and trailing punctuation,
+  so "Ship it" and "Ship it!" are refused as one, and `detail?`), `pick` (an option's label as
+  written, when there are options; the same colon rule; and the whole line, built as `askedText`,
+  must read back through `splitQuestion` to the same key words, question and pick, so "my **pick**
+  is" inside a question is refused), `reason`,
   `blocks?` (what waits on the answer; such questions sort first within their asking, in the snapshot
   and `list`). Every field but `context` is one line: the row's text is one line in the reply shape,
   and the judge reads one question per line, so a newline there could read as another question.
@@ -330,10 +335,29 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   server's `matchedOption` over the draft). Keys 1 to 5, with focus in the card, move focus to that
   option, where Enter drafts it; the card claims them with `aria-keyshortcuts`, which upstream's
   type-to-focus (`isKeyClaimedInPath`) leaves alone, so a digit typed elsewhere still goes to the
-  composer, and each option button carries its own key, which a screen reader announces. The transcript shows a call compactly through upstream's T3 tool table
-  (`t3McpToolPresentation.ts`: `t3_question`, and `ask` and `decided` as action tools) and its
-  grouped summaries (`t3ToolSummary.ts`: "Asked 2 questions in the Tracker", "Recorded 1 choice made
-  without asking", "Used the Tracker's questions 3 times"), English only, as the fork's other copy.
+  composer, and each option button carries its own key, which a screen reader announces. The
+  Tracker's row of an asked question (MAIN-155, 2026-11-30), with options or without (gated on
+  `origin`, not on options), draws the same pieces (`QuestionChoices`, `AskedDetails`,
+  `OneWayBadge`, shared with the card): the One-way badge, the question, Blocks, the collapsed
+  Context, then the options, the pick first and Recommended with its reason (without options, Accept
+  of the pick), Answer… and Not a decision, with no keys; Dismiss while nothing is drafted, the
+  drafted line with Edit and Remove once it is. After Remove, or a neighbour's Dismiss, focus lands
+  on the row's first answer. A reply's question keeps its row (Pick line, Accept, Answer…, Not a
+  decision), and Accept N picks still drafts the picks. On the card and that row, a drafted answer
+  stays changeable: another option, Accept, Answer… or Not a decision rewrites the question's own
+  answer in place (`draftLineOf`, `withLineReplaced`, the `replaceLine` action), so the owner no
+  longer deletes the text first, and each says "replaces your answer" in its name. Only that line is
+  rewritten, as Remove takes one line: lines typed under it may be the owner's own instructions, and
+  a leftover line stays visible in the draft where a deleted one would not. Choosing the answer already
+  drafted leaves its line as it is (Answer… goes to it, keeping words typed there). A first answer moves the card on to the next
+  undrafted question; a changed one keeps it where it is. A draft that answers it only together with
+  others ("go with your picks") has no own line to rewrite, so the answers wait as before. The
+  composer takes focus a frame after the rewrite, as its own replacements do: the editor focused
+  before it takes the new text writes its old text back. The transcript shows a call compactly
+  through upstream's T3 tool table (`t3McpToolPresentation.ts`: `t3_question`, and `ask` and
+  `decided` as action tools) and its grouped summaries (`t3ToolSummary.ts`: "Asked 2 questions in
+  the Tracker", "Recorded 1 choice made without asking", "Used the Tracker's questions 3 times"),
+  English only, as the fork's other copy.
   Main thread only: `ask` and `decided` refuse through `refuseUnlessMain`, as `list` does. Whether
   T3's own Codex threads get the tool: yes, read in the code, not run: `codexThreadRuntimeParams`
   (CodexAdapterV2.ts) registers T3's MCP endpoint per thread as `mcp_servers.t3-code` whenever
@@ -358,13 +382,12 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   checks keep exact). _Known limits:_ (a) a reply not yet synced when `ask` runs (a run that ended
   but whose sync has not committed) can hold a label `ask` then gives again; the reply's line is then
   read as a text re-ask of a tool label (quiet if its pick matches, else warned); (b) an in-process
-  subagent's call lands as its parent's (above); (c) the Tracker's rows offer the pick as Accept, not
-  each option (Accept drafts the same `Q7: <pick>` line); (d) an answer in free words gets no
+  subagent's call lands as its parent's (above); (c) an answer in free words gets no
   `matched_option`, one naming no label matches only an exact option, and "go with your picks" with
-  any other clause records none, even "yes to all your picks, thanks"; (e) the keys work only with
-  focus in the card; (f) each `decided` call is still its own group ("Decided without asking ·
+  any other clause records none, even "yes to all your picks, thanks"; (d) the keys work only with
+  focus in the card; (e) each `decided` call is still its own group ("Decided without asking ·
   latest asking"), so the veto strip shows only the newest call's choices; the rest wait in the
-  Tracker; (g) a run's `ask` calls and the same run's reply Q-block are two askings, so the card and
+  Tracker; (f) a run's `ask` calls and the same run's reply Q-block are two askings, so the card and
   "go with your picks" take only the newer of them. On conflict: `ask`, `decided` and `list` keep going through `refuseUnlessMain`;
   `askedParts` must stay the inverse of `askedText`; the transcript's rows are the fork's entries at the
   end of upstream's tables (`T3_MCP_TOOLS`, `ACTION_TOOLS`, the summary action union and its cases).
@@ -378,12 +401,17 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   choices made without asking from decided, …", "lists a reply's question beside an asked one, …" and
   "refuses t3_question's list, settle, ask and decided in every thread park refuses";
   `core.test.ts` "t3_question lists, answers, drops, asks and records …"; `decisions.test.ts`
-  "matchedOption"; `threadDecisions.logic.test.ts` "an asked question's options" and "takes one run's
-  t3_question calls as one asking, …";
+  "matchedOption"; `threadDecisions.logic.test.ts` "an asked question's options", "takes one run's
+  t3_question calls as one asking, …" and "replaces exactly one line in place, …";
   `ForkMigrations.test.ts` "011 marks every question and choice from before as a reply's, …";
   `t3McpToolPresentation.test.ts` and `t3ToolSummary.test.ts` (fork cases); the browser tests "shows
-  an asked question's options, …", "keys 1-5 in the card move to an asked question's option, …" and
-  "an asked group in the Tracker has no reply to show in the chat".
+  an asked question's options, …", "keys 1-5 in the card move to an asked question's option, …",
+  "another answer on the card rewrites its question's line in place, …", "a first answer on the card
+  moves it on; changing a drafted one keeps it on that question", "an asked question's Tracker row
+  offers its options as the card does, …", "an asked question without options gets the asked row in
+  the Tracker, …", "a neighbour's Dismiss puts focus on an asked row's first answer", "while T3's own
+  question is answered, an asked row's drafted answers wait" and "an asked group in the Tracker has
+  no reply to show in the chat".
 - **Read-back** (MAIN-129, the owner's Q83, 2026-11-26): the Tracker's Questions tab shows a bar,
   "N questions asked before the judge took over", with Check earlier messages, while the snapshot's
   `readBackCount` is above 0: open questions asked before `fork_decision_judge_cutoff.judged_from`,
