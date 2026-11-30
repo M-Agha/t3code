@@ -1,10 +1,9 @@
 import { EnvironmentId, EventId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { TextGenerationError } from "@t3tools/contracts/git";
 import {
-  isDelegatedAppThread,
-  parkRefusal,
   type OrchestrationV2Run,
   type OrchestrationV2StoredEvent,
+  parkRefusal,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
@@ -1561,8 +1560,9 @@ it.effect("parks, edits, moves and resolves a thread's items", () =>
 );
 
 // park reads threadParks in SQL, from the stored payload: they must agree on every shape, and on
-// parkRefusal's reason (a side chat, a thread another agent drives, a workflow step: MAIN-114).
-it.effect("refuses to park exactly the threads threadParks rules out", () =>
+// parkRefusal's reason (a side chat, a thread another agent drives, a workflow step: MAIN-114; a move
+// under way or made: the owner's Q101).
+it.effect("refuses to park exactly the threads parkRefusal refuses", () =>
   Effect.gen(function* () {
     const decisions = yield* ThreadDecisions.ThreadDecisions;
     const root = ThreadId.make("thread-root");
@@ -1577,7 +1577,18 @@ it.effect("refuses to park exactly the threads threadParks rules out", () =>
       threadId: root,
       title: "Parent",
     };
-    const shapes: ReadonlyArray<Parameters<typeof isDelegatedAppThread>[0]> = [
+    // As upstream's orchestrator stores a move on the source thread (OrchestrationV2ThreadHandoff).
+    const move = {
+      handoffId: "handoff-1",
+      environmentId: EnvironmentId.make("laptop"),
+      label: "Laptop",
+    };
+    const departed = {
+      ...move,
+      state: "departed" as const,
+      threadId: ThreadId.make("thread:import:abc"),
+    };
+    const shapes: ReadonlyArray<Parameters<typeof parkRefusal>[0]> = [
       { lineage: lineage(null) },
       // As an MCP-launched thread stores it.
       { lineage: lineage(null), delegatedFrom: null },
@@ -1590,6 +1601,14 @@ it.effect("refuses to park exactly the threads threadParks rules out", () =>
       { lineage: lineage(null, false) },
       { lineage: lineage("subagent", true) },
       { lineage: { ...lineage("fork"), sideChat: true } },
+      // Waiting for its turn to end, a message keeps it here; a failed move released it.
+      { lineage: lineage(null), handoff: { ...move, state: "pending" } },
+      { lineage: lineage(null), handoff: { ...move, state: "failed", lastError: "refused" } },
+      { lineage: lineage(null), handoff: { ...move, state: "departing" } },
+      { lineage: lineage(null), handoff: { ...move, state: "departing", confirmingImport: true } },
+      { lineage: lineage(null), handoff: departed },
+      // A side chat's own reason first, as parkRefusal gives it.
+      { lineage: { ...lineage("fork"), sideChat: true }, handoff: departed },
     ];
     const MESSAGES = {
       sideChat: ThreadDecisions.SIDE_CHAT_PARK_MESSAGE,
@@ -1606,10 +1625,56 @@ it.effect("refuses to park exactly the threads threadParks rules out", () =>
       const refusal = parkRefusal(shape);
       assert.equal(
         yield* park(id),
-        refusal === null ? null : MESSAGES[refusal],
+        refusal === null
+          ? null
+          : typeof refusal === "string"
+            ? MESSAGES[refusal]
+            : ThreadDecisions.movedParkMessage(refusal.moved, "Thread"),
         JSON.stringify(shape),
       );
     }
+  }).pipe(Effect.provide(withDecisions)),
+);
+
+it.effect("a park on a moved thread names where it went, and its items stay workable", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const decisions = yield* ThreadDecisions.ThreadDecisions;
+    yield* seed();
+    yield* decisions.park({ threadId, parkedBy: "user", items: [{ kind: "me", text: "before" }] });
+    const move = { handoffId: "handoff-1", environmentId: "laptop", label: "Laptop" };
+    const moveTo = (handoff: object) =>
+      sql`
+        UPDATE orchestration_v2_projection_threads
+        SET payload_json = ${JSON.stringify({ handoff })}
+        WHERE thread_id = ${threadId}
+      `;
+    const park = decisions
+      .park({ threadId, parkedBy: "agent", items: [{ kind: "agent", text: "after" }] })
+      .pipe(Effect.match({ onFailure: (error) => error.message, onSuccess: () => null }));
+    yield* moveTo({ ...move, state: "departing" });
+    assert.equal(
+      yield* park,
+      "not parked: this thread is moving to Laptop; once the move is done, park it in the thread there.",
+    );
+    yield* moveTo({ ...move, state: "departed", threadId: "thread:import:abc" });
+    assert.equal(
+      yield* park,
+      'not parked: this thread moved to Laptop, where it continues as "Thread" (thread thread:import:abc); park it there.',
+    );
+    const parked = (yield* decisions.snapshot(threadId)).parked;
+    assert.deepEqual(
+      parked.map((item) => item.text),
+      ["before"],
+    );
+    const before = parked[0];
+    assert.isDefined(before);
+    // What was parked before the move stays workable here: when the rows did not travel (an official
+    // or older peer, a sync that did not finish), this copy is their only home.
+    yield* decisions.updateParked({ threadId, id: before.id, action: "done" });
+    assert.equal((yield* decisions.snapshot(threadId)).parked[0]?.state, "done");
+    yield* moveTo({ ...move, state: "failed", lastError: "refused" });
+    assert.equal(yield* park, null);
   }).pipe(Effect.provide(withDecisions)),
 );
 

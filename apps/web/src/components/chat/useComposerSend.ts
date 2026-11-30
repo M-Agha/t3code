@@ -38,7 +38,6 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 import { DEFAULT_MODEL } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { parkRefusal } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { wasBootstrapThreadDeleted, wasLaunchThreadIdTaken } from "@t3tools/client-runtime/errors";
 import {
@@ -551,7 +550,7 @@ export function useComposerSend(input: ComposerSendInput) {
           draftHasNonPromptContent(composerDraftTarget) ||
           countPreparingComposerImages(composerTargetKey(composerDraftTarget)) > 0,
         threadStarted: isServerThread,
-        parkRefusal: activeThread === undefined ? null : parkRefusal(activeThread),
+        thread: activeThread,
       },
       m,
     );
