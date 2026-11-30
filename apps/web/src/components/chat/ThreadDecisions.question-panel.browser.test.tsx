@@ -9,6 +9,7 @@ import {
   WS_METHODS,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { splitQuestion } from "@t3tools/shared/sessionKit/decisions";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
@@ -332,6 +333,20 @@ it("while T3's own question is answered, Edit, Remove and Send draft wait", asyn
   await expect.element(tracker.remove("Q4")).toBeDisabled();
   await expect.element(tracker.edit("Q4")).toBeDisabled();
   await expect.element(sendDraft()).toBeDisabled();
+});
+
+// A fact question (the shape with no pick), its parts as the server's splitQuestion gives them.
+it("a fact question's card shows its key words and question, with Answer… and Not a decision but no Accept", async () => {
+  await using _app = await openThread(
+    threadWithHistory("thread-decision-fact-question", 1),
+    undefined,
+    { questions: [{ ...open("Q4", "", ""), ...splitQuestion("Q4, cluster: What is it called?") }] },
+  );
+  await expect.element(answer("Q4")).toBeVisible();
+  await expect.element(drop("Q4")).toBeVisible();
+  expect(page.getByRole("button", { name: /^Accept Q4/ }).elements()).toHaveLength(0);
+  await expect.element(page.getByText("cluster", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("What is it called?", { exact: true })).toBeVisible();
 });
 
 it("Accept N picks adds a line per pick not in the draft, skips no-pick ones, and hides at zero", async () => {
