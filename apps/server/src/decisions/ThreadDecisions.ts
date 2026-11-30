@@ -1154,18 +1154,65 @@ export const layer = Layer.effect(
       return readings;
     });
 
+    // A watermark naming a message the thread lacks marks a re-import's restore (only the purge deletes
+    // one). Returns where it moves so the copies' assistant tail (T3 stamps a reply as it starts, the
+    // transcript as it ends) is not read again: up to the first user message, where a terminal continuation
+    // starts. Not while deleted: mid-purge, what is left returns. An empty id (nothing read) is no restore.
+    const restoredWatermark = Effect.fn("ThreadDecisions.restoredWatermark")(function* (
+      threadId: ThreadId,
+      watermark: { readonly afterCreatedAt: string; readonly afterMessageId: string },
+    ) {
+      if (watermark.afterMessageId === "") return undefined;
+      const [copied] = yield* sql<{ readonly createdAt: string; readonly messageId: string }>`
+        SELECT message.created_at AS "createdAt", message.message_id AS "messageId"
+        FROM orchestration_v2_projection_messages AS message
+        WHERE message.thread_id = ${threadId}
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_messages
+            WHERE thread_id = ${threadId} AND message_id = ${watermark.afterMessageId}
+          )
+          AND EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_threads
+            WHERE thread_id = ${threadId} AND deleted_at IS NULL
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_messages AS sent
+            WHERE sent.thread_id = ${threadId} AND sent.role = 'user'
+              AND (sent.created_at, sent.message_id) >
+                (${watermark.afterCreatedAt}, ${watermark.afterMessageId})
+              AND (sent.created_at, sent.message_id) <= (message.created_at, message.message_id)
+          )
+        ORDER BY message.created_at DESC, message.message_id DESC
+        LIMIT 1
+      `;
+      return copied;
+    });
+
     // Under the thread's lock, but in several transactions, so no model call runs inside one: the rows before
     // each user message are applied first, so the questions it may close include those they asked; then its
     // closing is found, then applied with the watermark past it. Each step commits its own watermark, so a
     // failure part way keeps what was read and resumes after it.
     const syncMessages = Effect.fn("ThreadDecisions.syncMessages")(function* (threadId: ThreadId) {
-      const [watermark] = yield* sql<{
+      const [stored] = yield* sql<{
         readonly afterCreatedAt: string;
         readonly afterMessageId: string;
       }>`
         SELECT after_created_at AS "afterCreatedAt", after_message_id AS "afterMessageId"
         FROM fork_thread_decision_sync WHERE thread_id = ${threadId}
       `;
+      const copied = stored && (yield* restoredWatermark(threadId, stored));
+      // Stored at once: syncCards reads it from the table.
+      if (copied !== undefined) {
+        yield* sql`
+          UPDATE fork_thread_decision_sync
+          SET after_created_at = ${copied.createdAt}, after_message_id = ${copied.messageId}
+          WHERE thread_id = ${threadId}
+        `;
+      }
+      const watermark =
+        copied === undefined
+          ? stored
+          : { afterCreatedAt: copied.createdAt, afterMessageId: copied.messageId };
       // The judge reads only what a person sent since it took over, in a thread the fork has read before:
       // older history was answered under the rules, and a thread opened for the first time (an imported
       // session, or one an official build ran) shows its questions at once at no model cost. A new thread's
@@ -1355,7 +1402,7 @@ export const layer = Layer.effect(
     const syncArtifacts = Effect.fn("ThreadDecisions.syncArtifacts")(function* (
       threadId: ThreadId,
     ) {
-      const [watermark] = yield* sql<{
+      const [stored] = yield* sql<{
         readonly afterMessageCreatedAt: string;
         readonly afterMessageId: string;
         readonly afterItemUpdatedAt: string;
@@ -1368,6 +1415,29 @@ export const layer = Layer.effect(
           after_item_id AS "afterItemId"
         FROM fork_thread_artifact_sync WHERE thread_id = ${threadId}
       `;
+      // A re-import's copied replies would link again a mention the user unlinked. Stored at once, as
+      // syncMessages stores its own: a later assistant-only tail must not be judged against a moving point.
+      const copied =
+        stored &&
+        (yield* restoredWatermark(threadId, {
+          afterCreatedAt: stored.afterMessageCreatedAt,
+          afterMessageId: stored.afterMessageId,
+        }));
+      if (copied !== undefined) {
+        yield* sql`
+          UPDATE fork_thread_artifact_sync
+          SET after_message_created_at = ${copied.createdAt}, after_message_id = ${copied.messageId}
+          WHERE thread_id = ${threadId}
+        `;
+      }
+      const watermark =
+        stored === undefined || copied === undefined
+          ? stored
+          : {
+              ...stored,
+              afterMessageCreatedAt: copied.createdAt,
+              afterMessageId: copied.messageId,
+            };
       // A tool item is re-read whenever it changes, so one still running is read again once done.
       // Every tool item moves the watermark; only Claude's Artifact calls pay for their payload.
       const items = yield* sql<ArtifactItemRow>`
@@ -1628,19 +1698,27 @@ export const layer = Layer.effect(
       const live = (yield* carriedPairs(threadId)).filter(
         (pair) => pair.reached && !setAside.has(pairKey(pair.itemId, pair.messageId)),
       );
+      // A Sent item is read back only from a message the thread has. A null one is a row the old Send
+      // button marked; one the thread lacks was purged with its delete (a rewind keeps its messages), and
+      // a re-import's copy carries no chips: in both, nothing can read the item back, so it stays Sent.
       const items = yield* sql<{
         readonly id: number;
         readonly state: string;
         readonly sentMessageId: string | null;
       }>`
         SELECT id, state, sent_message_id AS "sentMessageId"
-        FROM fork_thread_parked_items WHERE thread_id = ${threadId} AND state IN ('open', 'sent')
+        FROM fork_thread_parked_items AS item
+        WHERE thread_id = ${threadId} AND (
+          state = 'open'
+          OR (state = 'sent' AND EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_messages
+            WHERE thread_id = ${threadId} AND message_id = item.sent_message_id
+          ))
+        )
       `;
       const now = DateTime.formatIso(yield* DateTime.now);
       let changed = false;
       for (const item of items) {
-        // A null message is a row the old Send button marked: nothing reads it back.
-        if (item.state === "sent" && item.sentMessageId === null) continue;
         const carriers = live.filter((pair) => pair.itemId === item.id);
         if (
           item.state === "sent" &&
