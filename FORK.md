@@ -66,6 +66,7 @@ reasons are the ones they accepted.
 | `(fork) shared: the session-kit copy check runs on every machine, by the blob its header records`     | Shared logic with session-kit |
 | `(fork) decisions: a label line the pattern cannot read goes to the finder model, or warns`           | Questions and decisions       |
 | `(fork) decisions: agents ask with options through t3_question, which never waits`                    | Questions and decisions       |
+| `(fork) tracker: a deleted imported thread keeps its rows 30 days, so a re-import brings them back`   | Parked items                  |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -901,7 +902,11 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
     no chip, since recall drops parked chips, so Add to draft puts it back). Another message carrying
     the item since its last Reopen keeps it Sent, with that message. Nothing else changes it: steers,
     declined steers, provider failures after the start and usage limits leave the message to T3, which
-    delivers or retries it.
+    delivers or retries it. A Sent item whose message the thread no longer has stays Sent: the purge
+    took it with the thread's delete (a rewind keeps its messages), and a re-import's copy carries no
+    chips ("A deleted import keeps its rows 30 days"). So an item whose send never reached the agent
+    (queued or never started) stays Sent too if the thread was deleted and purged before a sync
+    reopened it; Reopen by hand still works.
   - **Reopen** returns a Sent item to Open. In the same transaction it reads every message recorded
     so far that carries the item and sets each aside (`fork_thread_parked_set_aside`, keyed by thread,
     item and message), so none of them marks it Sent again, including one recorded just before the
@@ -985,15 +990,60 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   only for soft-deleted threads: unlike questions (and the finder's lines, 010, swept with them), they
   cannot be rebuilt. Artifacts' rows and
   watermark follow the same rule (see Artifacts). It runs when the server starts and on each
-  six-hour compaction pass, beside upstream's purge of a deleted thread's conversation (5258), so a
-  deleted thread's Tracker, Parked and Artifacts text goes by the next pass (about six hours), not
-  at the next start (the owner's choice, 2026-11-26, over a hook in upstream's per-thread purge). It
+  six-hour compaction pass. Upstream purges a deleted thread's conversation right after the delete,
+  not at that pass: `ThreadDeletion.ts` queues a `thread-content.purge` effect, which the effect
+  worker runs (`purgeDeletedThread`); the compaction pass only catches threads that purge skipped or
+  a crash interrupted. So a deleted thread's Tracker, Parked and Artifacts text outlives its
+  conversation until the next pass (at most about six hours) or start (the owner's choice,
+  2026-11-26, over a hook in upstream's per-thread purge). It
   does not follow the purge's exemptions (a thread a live run fork or parent still reads keeps its
   conversation): such a thread's rows go anyway, and a sync of it writes no questions back
   (`applyRows` skips a deleted thread, so a sync that waited on the judge cannot undo a sweep).
+- **A deleted import keeps its rows 30 days** (MAIN-154; the owner's Q99, 2026-11-30, over keeping
+  them for good, as the tables grow, and over sweeping them as any other thread's). A thread
+  `AgentSessionImporter` made, id `import:<instance>:<session>`, is the only kind a re-import brings
+  back under the same id. While its `deleted_at` is under 30 days old (by the server's clock), the
+  sweep keeps every one of its rows: questions and their revisions, decisions, finder lines, Parked
+  and set-aside items, Artifacts, pins, and both watermarks. Upstream's purge leaves `deleted_at`
+  set (the title alone marks a purged thread), and the re-import's `thread.created` projects
+  `deletedAt: null`, so the kept rows show again; no migration. Every other deleted thread is swept
+  as before. The re-import copies the transcript back under index ids at the transcript's times, so
+  a kept message watermark names a message the purge removed (no other path removes one; a rewind
+  keeps its rows). `restoredWatermark` reads that as a restore, and `syncMessages` (the decision
+  watermark) and `syncArtifacts` (the artifacts' message watermark) each move theirs, before reading,
+  past the assistant messages after it, up to the first user message: the copy of T3's last reply,
+  which the transcript stamps when the reply is written and T3 when it starts, is not read again (it
+  reopened a question settled in the panel, listed its decisions twice, and linked again an artifact
+  the user had unlinked), while a turn taken in the terminal after the delete, which starts with a
+  user message, is read. Not while the thread is still deleted: mid-purge, the messages left are
+  imported ones the restore brings back under the same ids. The artifacts' item watermark meets no
+  items (the purge takes turn items, and the import makes none). A Sent parked item stays Sent
+  though the purge took the message that sent it (Parked items, "Back to Open"). Tests:
+  `apps/server/src/decisions/reimportedThread.test.ts` (through the real importer) and
+  `ThreadDecisions.test.ts` "a watermark only a card set reads every message after it".
+  Limits: a turn taken in the terminal between two T3 runs sits before the watermark in the
+  transcript, so its questions are never read (the deleted thread never had it either). The skip
+  takes every assistant message up to the first user message as read: a reply the thread had not
+  read before its delete (deleted mid-run, or the run-end sync failed) is skipped after a re-import,
+  with its questions and artifact links, and so is a continuation that does not start with a user
+  message. A watermark on T3's own user message (a run that ended with no reply text, or a steer
+  stamped after the reply's start) meets that message's copy first if the transcript stamps it later
+  than T3 did, so nothing moves and the copy is read again, with any reply copy after it (_inferred_,
+  not run): one judge call, and a question reopened by hand after that message closed it can close
+  again. A continuation is read in a thread the fork read before, so its messages after
+  the judge's cutoff go to the judge and the finder (model calls, the owner's Q38), where a first
+  import is read by the rules alone.
 - Known limit since 5479: the fork's per-thread rows (questions, Parked, Artifacts, pins) do not
   travel with a thread. Re-importing a deleted Claude Code or Codex session (d3b350537b) restores
-  its conversation, but not rows the sweep already deleted. A handoff to a linked environment
+  its conversation, and its rows if it was deleted under 30 days ago (above); later, the sweep has
+  deleted them. Rows on a message of T3's own runs do not reattach: those messages had random ids
+  (`IdAllocator.message`), and the re-import brings them back from the transcript under index ids,
+  so a pin or finder line on one finds no message and stays hidden in its table (a question asked
+  there still shows: the snapshot reads questions without their message). _Unverified_ (read from
+  `AgentSessionImporter.ts`, not run): a transcript grown past the import cap (200 messages, the
+  first user message and the last 199) shifts every index after the first message, so a pin,
+  set-aside or finder line on one of those points at another message, and the Pinned tab shows that
+  message's text as pinned. A handoff to a linked environment
   (3f63afc1f8, `t3_thread_handoff`) or an import from one (36ca39c516, `t3_thread_import`)
   carries only upstream's events, so the rows stay on the departed source thread, which the
   sidebar hides once its continuation is listed (_unverified_: read from the code, no handoff
@@ -1026,8 +1076,9 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   Artifact calls for good (the live DB had no such row on 2026-11-20); the upgrade is a cutoff by age.
 - The sweep deletes a thread's artifact rows and watermark only once the thread is
   soft-deleted, as Parked's: they hold what the user made (links, titles), which nothing rebuilds.
-  They do not come back on a re-import or travel with a handoff (Parked items, "Known limit since
-  5479").
+  A deleted import keeps them 30 days, so a re-import in that time brings them back; they do not
+  travel with a handoff (Parked items, "A deleted import keeps its rows 30 days" and "Known limit
+  since 5479").
   A thread merely absent from the projection keeps them (Astra on #8: they went with it before).
   Ceiling: rows of a thread removed outright stay; no upstream path hard-deletes a projected thread.
 - **Type** (MAIN-62): a create or publish output's `type.url`, else the input's `type_url`, types
@@ -1466,8 +1517,10 @@ The owner's parked note asked for a "pin messages panel"; they approved this des
   from a server that predates it, and a client from before ignores the field) ride the channel the
   Tracker already holds. Pinning a pinned message, or unpinning one that is not, changes nothing and
   is not refused; `setPinned` says what a pin is refused for. The deleted-thread sweep drops a
-  soft-deleted thread's pins, as it drops Parked's and Artifacts' rows; nor do pins come back on a
-  re-import or travel with a handoff (Parked items, "Known limit since 5479").
+  soft-deleted thread's pins, as it drops Parked's and Artifacts' rows. A deleted import keeps them
+  30 days for a re-import, which shows those on messages it brings back under their ids; a pin of a
+  message from T3's own run finds none (Parked items, "Known limit since 5479"). Pins do not travel
+  with a handoff.
 - **After an edit (rewind):** the snapshot lists no rewound message's pin (`inTranscript`'s rule,
   Questions and decisions, "After an edit"), `setPinned` refuses one, and `pruneRewound` deletes
   them (`rewoundMessages`) in the transaction and publish the rest of the prune has. `setPinned`
@@ -1524,7 +1577,7 @@ The owner's parked note asked for a "pin messages panel"; they approved this des
 - **Tests:** `apps/server/src/decisions/ThreadDecisions.test.ts` "pins and unpins a thread's
   messages, …", "reads a pin's first line as the minimap reads a message, …", "refuses to pin a
   message of another thread, …", "drops a rewound message's pin at the next sync, …" and the sweep
-  case; `apps/server/src/persistence/ForkMigrations.test.ts` "009 adds the pins table …";
+  cases ("a re-imported thread shows the rows its delete kept, …" among them); `apps/server/src/persistence/ForkMigrations.test.ts` "009 adds the pins table …";
   `apps/web/src/components/chat/ThreadPinned.browser.test.tsx` (the tab's rows and names, both jumps
   and the history paging, Unpin's focus and its failure, and Pin and Unpin in the timeline). Not
   covered: ChatView itself.
