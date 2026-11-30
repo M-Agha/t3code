@@ -1,5 +1,6 @@
 import {
   MessageId,
+  type OrchestratorMcpImportedMessage,
   ParkedContextRecord,
   type ThreadArtifact,
   type ThreadArtifactLinkInput,
@@ -17,6 +18,7 @@ import {
   type ThreadParkedUpdateInput,
   type ThreadPinInput,
   type ThreadDecisionUnreadLineInput,
+  type ThreadHandoffRows,
   type ThreadPinnedMessage,
   THREAD_ARTIFACTS_LIMIT,
   THREAD_DECIDED_WITHOUT_ASKING_LIMIT,
@@ -72,6 +74,7 @@ import * as Stream from "effect/Stream";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import { CORE_ARTIFACT_TYPE_NAMES, readArtifactCall } from "./artifactCalls.ts";
 import * as DecisionJudge from "./DecisionJudge.ts";
+import { type HandoffClock, readHandoffRows, writeHandoffRows } from "./handoffRows.ts";
 import { sweepDeletedThreads } from "./sweepDeletedThreads.ts";
 import {
   askedParts,
@@ -510,6 +513,26 @@ export class ThreadDecisions extends Context.Service<
     readonly dismissUnreadLine: (
       input: ThreadDecisionUnreadLineInput,
     ) => Effect.Effect<void, ThreadDecisionsError>;
+    /**
+     * The rows to send with a move whose import carries `messageIds`, in that order (FORK.md,
+     * "Tracker rows on a handoff"), read after a sync; undefined when that sync did not finish or they
+     * cannot be read, and the thread moves without.
+     */
+    readonly handoffRows: (
+      threadId: ThreadId,
+      messageIds: ReadonlyArray<MessageId>,
+    ) => Effect.Effect<ThreadHandoffRows | undefined>;
+    /**
+     * Gives a thread an import made the rows its move carried (another machine's, checked here), timed
+     * by the `clock` that timed its history, in place of any a sync read there; once, however often
+     * the import is sent, and never over rows of its own. A failure leaves it the rows a sync reads.
+     */
+    readonly receiveHandoffRows: (
+      threadId: ThreadId,
+      rows: unknown,
+      clock: HandoffClock,
+      sent: ReadonlyArray<Pick<OrchestratorMcpImportedMessage, "role" | "text">>,
+    ) => Effect.Effect<void>;
   }
 >()("t3/decisions/ThreadDecisions") {}
 
@@ -1306,7 +1329,9 @@ export const layer = Layer.effect(
           new Map(),
           yield* readUnreadLines(threadId, rest, replies, useFinder),
         )) || changed;
-      return changed;
+      // `heldBack`: it stopped before a message that may still grow, so its watermark is short of the
+      // thread's end.
+      return { changed, heldBack: blocked !== -1 };
     });
 
     // Answers given on AskUserQuestion cards. A card is read once, in (updated_at, turn_item_id) order,
@@ -1481,7 +1506,8 @@ export const layer = Layer.effect(
         heldFrom === undefined ? items : items.filter((item) => item.updatedAt < heldFrom);
       const lastItem = readyItems.at(-1);
       const lastMessage = ready.at(-1);
-      if (lastItem === undefined && lastMessage === undefined) return false;
+      const heldBack = blocked !== -1;
+      if (lastItem === undefined && lastMessage === undefined) return { changed: false, heldBack };
 
       let changed = false;
       const readItem = function* (item: ArtifactItemRow) {
@@ -1648,7 +1674,7 @@ export const layer = Layer.effect(
           after_item_updated_at = excluded.after_item_updated_at,
           after_item_id = excluded.after_item_id
       `;
-      return changed;
+      return { changed, heldBack };
     }, sql.withTransaction);
 
     // Every (item, message) pair of the thread's user messages carrying an item's chip, oldest message
@@ -1745,14 +1771,27 @@ export const layer = Layer.effect(
       return changed;
     }, sql.withTransaction);
 
-    const sync = Effect.fn("ThreadDecisions.sync")(function* (threadId: ThreadId) {
+    // `complete`: no part failed, and none stopped before a message still streaming. Each part's failure
+    // is logged and the rest still run, so `sync` itself succeeds; a move needs to know, as rows read
+    // after a partial sync miss what it did not read.
+    const syncReporting = Effect.fn("ThreadDecisions.sync")(function* (threadId: ThreadId) {
+      let complete = true;
+      const unlessHeldBack = (part: { readonly changed: boolean; readonly heldBack: boolean }) =>
+        Effect.sync(() => {
+          if (part.heldBack) complete = false;
+          return part.changed;
+        });
+      const partFailed = (message: string) => (cause: unknown) =>
+        Effect.logWarning(message, { threadId, cause }).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              complete = false;
+            }),
+          ),
+          Effect.as(false),
+        );
       const parkedChanged = yield* syncParkedSends(threadId).pipe(
-        Effect.catch((cause) =>
-          Effect.logWarning("Failed to read the parked items a thread's messages carried", {
-            threadId,
-            cause,
-          }).pipe(Effect.as(false)),
-        ),
+        Effect.catch(partFailed("Failed to read the parked items a thread's messages carried")),
       );
       // Published as soon as its own transaction commits: the rest of the sync can wait seconds on the
       // decision judge, or fail, and neither may hold back a Sent (Sol round 3, S6).
@@ -1766,30 +1805,24 @@ export const layer = Layer.effect(
             pruneRewound(threadId).pipe(
               Effect.tap((pruned) => (pruned ? PubSub.publish(changes, threadId) : Effect.void)),
             ),
-            syncMessages(threadId),
+            syncMessages(threadId).pipe(Effect.flatMap(unlessHeldBack)),
             // After the messages, so a card never closes a question before its reply is read. Each in its
             // own transaction: a failure here must not hide decisions already committed.
             syncCards(threadId).pipe(
-              Effect.catch((cause) =>
-                Effect.logWarning("Failed to read answers on question cards", {
-                  threadId,
-                  cause,
-                }).pipe(Effect.as(false)),
-              ),
+              Effect.catch(partFailed("Failed to read answers on question cards")),
             ),
             syncArtifacts(threadId).pipe(
-              Effect.catch((cause) =>
-                Effect.logWarning("Failed to sync thread artifacts", { threadId, cause }).pipe(
-                  Effect.as(false),
-                ),
-              ),
+              Effect.flatMap(unlessHeldBack),
+              Effect.catch(partFailed("Failed to sync thread artifacts")),
             ),
           ]).pipe(Effect.map((changes) => changes.some(Boolean))),
         )
         .pipe(Effect.mapError(fail("Could not read this thread's decisions.")));
       if (changed) yield* PubSub.publish(changes, threadId);
-      return changed || parkedChanged;
+      return { changed: changed || parkedChanged, complete };
     });
+    const sync: ThreadDecisions["Service"]["sync"] = (threadId) =>
+      syncReporting(threadId).pipe(Effect.map(({ changed }) => changed));
 
     const snapshot = Effect.fn("ThreadDecisions.snapshot")(
       function* (threadId: ThreadId) {
@@ -2823,7 +2856,78 @@ export const layer = Layer.effect(
       yield* PubSub.publish(changes, input.threadId);
     });
 
+    // A sync first, then the read under the thread's lock, so a running sync (a judge's verdict, a
+    // finder's reading) lands in the rows. A sync that did not finish (a part failed, or stopped at a
+    // message that may still grow) sends none: the watermark there would skip what it did not read. A
+    // park or a pin after the read stays here (FORK.md, "Tracker rows on a handoff").
+    const handoffRows: ThreadDecisions["Service"]["handoffRows"] = (threadId, messageIds) =>
+      syncReporting(threadId).pipe(
+        Effect.flatMap(({ complete }) =>
+          complete
+            ? locks.withLock(
+                threadId,
+                readHandoffRows(threadId, messageIds).pipe(
+                  sql.withTransaction,
+                  Effect.provideService(SqlClient.SqlClient, sql),
+                ),
+              )
+            : Effect.logWarning(
+                "A moving thread's sync did not finish; it moves without its Tracker rows, and the thread there reads its history",
+                { threadId },
+              ).pipe(Effect.as(undefined)),
+        ),
+        Effect.catch((cause) =>
+          Effect.logWarning(
+            "Failed to sync or read a moving thread's Tracker rows; it moves without them",
+            { threadId, cause },
+          ).pipe(Effect.as(undefined)),
+        ),
+      );
+
+    // Under the thread's lock, so a sync of the history the import just wrote either finished first, and
+    // is replaced, or runs after, from the watermark this sets. A payload the contract refuses is
+    // dropped whole, and the thread reads its own history.
+    const receiveHandoffRows: ThreadDecisions["Service"]["receiveHandoffRows"] = Effect.fn(
+      "ThreadDecisions.receiveHandoffRows",
+    )(
+      function* (
+        threadId: ThreadId,
+        raw: unknown,
+        clock: HandoffClock,
+        sent: ReadonlyArray<Pick<OrchestratorMcpImportedMessage, "role" | "text">>,
+      ) {
+        const written = yield* locks.withLock(
+          threadId,
+          writeHandoffRows(threadId, raw, clock, sent).pipe(
+            sql.withTransaction,
+            Effect.provideService(SqlClient.SqlClient, sql),
+          ),
+        );
+        if (written === "written") yield* PubSub.publish(changes, threadId);
+        if (written === "continued") {
+          yield* Effect.logWarning(
+            "A moved thread was used before its Tracker rows were written; it keeps its own",
+            { threadId },
+          );
+        }
+        if (written === "mismatched") {
+          yield* Effect.logWarning(
+            "A moved thread's Tracker rows name another history than the one its import wrote; none were written",
+            { threadId },
+          );
+        }
+      },
+      (effect, threadId) =>
+        effect.pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Failed to write a moved thread's Tracker rows", { threadId, cause }),
+          ),
+        ),
+    );
+
     return ThreadDecisions.of({
+      handoffRows,
+      receiveHandoffRows,
       sync,
       snapshot,
       subscribe,

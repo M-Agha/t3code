@@ -23,9 +23,11 @@ import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as DocumentText from "../../../provider/DocumentText.ts";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
+import * as ThreadDecisions from "../../../decisions/ThreadDecisions.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -745,7 +747,12 @@ it.effect("a launch binds only an existing checkout that is one of the project's
         Stream.unwrap,
         Stream.runCollect,
         Effect.provide(
-          Layer.mergeAll(dependencies, imports, Layer.mock(HandoffImport.HandoffImport)({})),
+          Layer.mergeAll(
+            dependencies,
+            imports,
+            Layer.mock(HandoffImport.HandoffImport)({}),
+            Layer.mock(ThreadDecisions.ThreadDecisions)({}),
+          ),
         ),
       );
     expect(imported.at(-1)?.result).toMatchObject({ projectId, created: true });
@@ -966,10 +973,77 @@ it.effect("a client that is not a linked environment cannot import a thread", ()
             dependencies,
             Layer.mock(ThreadImportService.ThreadImportService)({}),
             Layer.mock(HandoffImport.HandoffImport)({}),
+            Layer.mock(ThreadDecisions.ThreadDecisions)({}),
           ),
         ),
       );
     expect(result.at(-1)?.result).toMatchObject({ code: "capability_denied" });
+  }),
+);
+
+// (fork) FORK.md, "Tracker rows on a handoff".
+it.effect("an import writes no message later than now, and takes rows it cannot read", () =>
+  Effect.gen(function* () {
+    const { projectId, modelSelection, dependencies } = clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      launched: [],
+      linked: true,
+    });
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    yield* TestClock.setTime(Date.parse("2026-11-30T12:00:00.000Z"));
+    const seen: Array<
+      Parameters<ThreadImportService.ThreadImportService["Service"]["importThread"]>[0]
+    > = [];
+    const imports = Layer.mock(ThreadImportService.ThreadImportService)({
+      importThread: (input) => {
+        seen.push(input);
+        return Effect.succeed({
+          threadId: ThreadId.make("thread:import:test"),
+          projectId,
+          created: true,
+          runId: null,
+        });
+      },
+    });
+    const result = yield* toolkit
+      .handle("t3_thread_import", {
+        source: {
+          environmentId: EnvironmentId.make("elsewhere"),
+          threadId: ThreadId.make("thread-there"),
+          handoffId: "handoff-skewed",
+        },
+        projectId,
+        title: "Moved",
+        modelSelection,
+        // The source's clock runs a day ahead of this one.
+        messages: [
+          { role: "user", text: "Migrate it.", createdAt: "2026-11-29T12:00:00.000Z" },
+          { role: "assistant", text: "Started.", createdAt: "2026-12-01T12:00:00.000Z" },
+        ],
+        forkThreadRows: { questions: "not rows" },
+      })
+      .pipe(
+        Stream.unwrap,
+        Stream.runCollect,
+        Effect.provide(
+          Layer.mergeAll(
+            dependencies,
+            imports,
+            Layer.mock(HandoffImport.HandoffImport)({}),
+            Layer.mock(ThreadDecisions.ThreadDecisions)({}),
+          ),
+        ),
+      );
+    expect(result.at(-1)?.result).toMatchObject({ projectId, created: true });
+    expect(seen.map((input) => input.messages.map((message) => message.createdAt))).toEqual([
+      ["2026-11-29T12:00:00.000Z", "2026-11-30T11:59:59.999Z"],
+    ]);
+    // Rows go to the Tracker, which checks them; the tool's schema lets any through.
+    expect(seen[0]?.afterHistory).toBeTypeOf("function");
   }),
 );
 

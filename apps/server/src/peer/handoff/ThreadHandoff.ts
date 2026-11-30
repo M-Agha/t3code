@@ -8,11 +8,13 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2ThreadHandoff,
   type OrchestratorMcpImportedMessage,
+  type MessageId,
   type ProjectId,
   type RuntimeMode,
   type ThreadGroup,
   type ThreadHandoffOption,
   type ThreadHandoffProjectChoice,
+  THREAD_HANDOFF_ROWS_VERSION,
   type ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -31,6 +33,7 @@ import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
+import * as ThreadDecisions from "../../decisions/ThreadDecisions.ts";
 import { runtimeModeRank } from "../../mcp/delegatedTaskModes.ts";
 import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import { AttachmentToolkit } from "../../mcp/toolkits/attachment/tools.ts";
@@ -200,6 +203,7 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
+  const decisions = yield* ThreadDecisions.ThreadDecisions;
   const hereId = yield* ServerEnvironment.ServerEnvironment.pipe(
     Effect.flatMap((environment) => environment.getEnvironmentId),
   );
@@ -432,6 +436,11 @@ const make = Effect.gen(function* () {
     return reportMessages(summary, [...sections, ...missing, ...inventory]);
   };
 
+  /**
+   * The conversation as the thread there will see it, with each message's id here, in the same
+   * order: (fork) the Tracker rows that travel point at messages by their place in it. The reports
+   * go last there, after every message `messageIds` names.
+   */
   const conversation = (threadId: ThreadId, reports: ReadonlyArray<string>) =>
     threads
       .getThreadRecords(threadId, ["messages"], {
@@ -447,6 +456,7 @@ const make = Effect.gen(function* () {
                 text,
                 createdAt: DateTime.formatIso(now),
               }));
+              const messageIds: Array<MessageId> = [];
               let bytes = messages.reduce(
                 (sum, message) => sum + Buffer.byteLength(JSON.stringify(message)) + 1,
                 0,
@@ -468,8 +478,9 @@ const make = Effect.gen(function* () {
                 bytes += Buffer.byteLength(JSON.stringify(imported)) + 1;
                 if (bytes > 4 * 1024 * 1024) break;
                 messages.push(imported);
+                messageIds.push(message.id);
               }
-              return messages.reverse();
+              return { messages: messages.reverse(), messageIds: messageIds.reverse() };
             }),
           ),
         ),
@@ -662,6 +673,24 @@ const make = Effect.gen(function* () {
       const subagentBranches = extras.flatMap(({ branch, commit }) =>
         commit === null ? [] : [{ branch, commit }],
       );
+      const { messages, messageIds } = yield* conversation(
+        threadId,
+        subagentReports(subagents, extras),
+      );
+      // (fork) The Tracker rows go only to a peer that reads them: an official build refuses an
+      // argument it does not know, which would fail the whole move (FORK.md, "Tracker rows on a
+      // handoff").
+      const peer = yield* links
+        .resolve(handoff.environmentId)
+        .pipe(
+          Effect.mapError(
+            (error) => new ThreadHandoffError({ reason: "failed", message: error.message }),
+          ),
+        );
+      const forkThreadRows =
+        peer.capabilities.forkThreadRows === THREAD_HANDOFF_ROWS_VERSION
+          ? yield* decisions.handoffRows(threadId, messageIds)
+          : undefined;
       const continuation =
         handoff.continuationPrompt ??
         (bundle === undefined
@@ -683,10 +712,11 @@ const make = Effect.gen(function* () {
         modelSelection: thread.modelSelection,
         runtimeMode: yield* modeWithinLink(handoff.environmentId, thread.runtimeMode),
         interactionMode: thread.interactionMode,
-        messages: yield* conversation(threadId, subagentReports(subagents, extras)),
+        messages,
         continuationPrompt: continuation.slice(0, 120_000 - lfsNotice.length) + lfsNotice,
         ...(subagentBranches.length === 0 ? {} : { subagentBranches }),
         ...(bundle === undefined ? {} : { bundle }),
+        ...(forkThreadRows === undefined ? {} : { forkThreadRows }),
       };
       const importWith = (args: typeof importArgs & { readonly group?: ThreadGroup }) =>
         forwarding.call(scope, ProjectToolkit.tools.t3_thread_import, handoff.environmentId, args);
