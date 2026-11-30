@@ -43,6 +43,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import { APP_VERSION } from "../branding";
 import { m } from "../i18n/messages";
 import { projectFaviconCache } from "../assets/projectFaviconCache";
 import { browserThreadTriageOutboxStore } from "./threadTriageOutboxStore";
@@ -906,7 +907,7 @@ export const layer = Layer.effectContext(
                 Effect.map((stored) =>
                   stored.environmentId === environmentId
                     ? Option.some(
-                        stored.origin === undefined
+                        stored.origin === undefined || stored.writer !== APP_VERSION
                           ? stored.snapshot
                           : { ...stored.snapshot, origin: stored.origin },
                       )
@@ -926,6 +927,7 @@ export const layer = Layer.effectContext(
             environmentId,
             snapshot,
             ...(origin === undefined ? {} : { origin }),
+            writer: APP_VERSION,
           }).pipe(Effect.mapError((cause) => persistenceError("save-shell", cause)));
           yield* writeDatabaseValue(database, SHELL_STORE_NAME, environmentId, encoded);
         },

@@ -70,6 +70,7 @@ reasons are the ones they accepted.
 | `(fork) tracker: an asked question's row shows its options, and a drafted answer can be changed`      | Questions and decisions       |
 | `(fork) tracker: a moved thread takes its Tracker rows to a linked fork environment`                  | Tracker rows on a handoff     |
 | `(fork) parked: a park on a moving or moved thread is refused, naming where it went`                  | Parked items                  |
+| `(fork) client: a saved thread list is resumed only by the app version that saved it`                 | A shared shell cache          |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -1892,6 +1893,47 @@ finder lines and Decided without asking), Parked items, Artifacts and pins.
   table keyed by thread goes into `ThreadHandoffRows`,
   `readHandoffRows`, `writeHandoffRows` and the list above, with a version bump if an older receiver
   cannot decode it.
+
+### A shared shell cache
+
+The Fork and `T3 Code (Nightly)` share Electron's `t3code-v2` folder (App identity above), so one
+IndexedDB shell cache. A client decodes cached thread rows with its own contract, and Effect Schema
+drops keys it does not know. On 2026-11-30 Nightly 5038, which predates `lineage.workflowStep`,
+resumed the Fork's cache and wrote the rows back without the flag; the Fork then resumed from them
+(same server version, migration and flags, under 12 h), and workflow step threads were listed in
+the sidebar until the next full snapshot.
+
+- **Choice:** the cache records the app version that saved it (`writer` on
+  `StoredOrchestrationShellSnapshot`), and `loadShell` keeps the resume `origin` only when `writer`
+  is this build's `APP_VERSION`. Any other writer, or none (every build before this one, Nightly
+  included), loads the rows without an origin, so `canResumeFrom` is false and the client takes a
+  full snapshot that repairs them. Nightly can still strip the rows, but the Fork's next start
+  repairs them. Limits: until that snapshot lands (or while the server is unreachable) the sidebar
+  shows the cached rows as stored, so step threads may flash; and two builds reporting one
+  version (two `vp dev` builds, or `0.0.0`) are not told apart; a packaged Fork's version is unique
+  per build. The thread detail cache resumes by `afterSequence` with no writer check and could be
+  stripped the same way (named, not fixed). _Rejected:_ bumping `ORCHESTRATION_CACHE_SCHEMA_VERSION`, which fixes this pair
+  only until upstream adds the next row field without a bump (as `workflowStep` was added); the
+  client build in `ShellCacheOrigin`, which needs the version plumbed into client-runtime's shell
+  state, a larger diff.
+- **Not done:** the server's shell index (`shellIndexLineage` in `ProjectionStore.ts`) and
+  `listOlderSettledThreads` also ignore `workflowStep`, so a settled step thread would count among
+  the 25 newest settled. No step thread was settled on 2026-11-30, so nothing shows. Fixing it
+  also needs the agent-awareness `listedOnly` filter to exclude step threads (the shell index test
+  asserts awareness equals the listed shells), which would stop publishing running step threads to
+  the activity relay; that is upstream's call.
+- **Seams:** `packages/client-runtime/src/platform/orchestrationCache.ts` (the optional `writer`
+  key) and `apps/web/src/connection/storage.ts` (`saveShell` writes it, `loadShell` compares it).
+  Mobile's store (`apps/mobile/src/connection/environment-cache-store.ts`) neither writes nor reads
+  it: its cache is not shared with another build.
+- **Test:** `storage.browser.test.ts` "resumes only from rows this app version saved": a saved
+  shell resumes; rewritten in IndexedDB with another `writer`, or with none, it loads without an
+  origin. Taking out the `loadShell` check fails the second case; taking out the `saveShell` write
+  fails the first.
+- **Conflict guidance:** if upstream changes the envelope, keep `writer` optional, so an envelope
+  any build wrote still decodes. If upstream adds a client build to `ShellCacheOrigin` or
+  `canResumeFrom`, drop the fork's `writer` for it. If upstream moves the origin check out of
+  `loadShell`, move the `writer` comparison with it.
 
 ## Rules a rebase must keep
 
