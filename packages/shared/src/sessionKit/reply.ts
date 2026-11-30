@@ -1,4 +1,4 @@
-// Verbatim copy of ~/repos/dotfiles/.claude/mods/session-kit/hooks/reply.ts at dotfiles main 3b35fd99 (blob 538be30ae266163c7bac7f05255bf81e014d219e).
+// Verbatim copy of ~/repos/dotfiles/.claude/mods/session-kit/hooks/reply.ts at dotfiles main f6927248 (blob 902c72325adcd6983f7769ba41c7d2c9f75d815e).
 // Fork-only: refresh with ./recopy.sh (FORK.md); drift.test.ts holds the body to the source and the blob.
 // Fork logic built on it lives in ./decisions.ts, never in this file.
 // ---- verbatim copy below ----
@@ -7,83 +7,219 @@
 // A decision line as the user's global rule writes one: `Q1`, `- **Q2 …`, at a line's start. A numbered
 // list marker (`1. Q1`) is a model's drift from the rule, read the same.
 // The label must end at a separator, so "Q2's wording" is prose.
-export const Q_LINE = /^\s*(?:[-*]\s+|\d+\.\s+)?(?:\*\*)?(Q\d+)(?=\**[\s:,.)\u2014\u2013-]|$)/
+export const Q_LINE = /^\s*(?:[-*]\s+|\d+\.\s+)?(?:\*\*)?(Q\d+)(?=\**[\s:,.)—–-]|$)/
 const LIST_MARKER = /^\s*(?:[-*]|\d+\.)\s+/
+// A line that leads with its key words in bold and then the label (`- **Multi-line /board, Q65:**`): drift from the
+// rule that replies show, so it starts a question line too, one only the finder model reads.
+const LEAD_IN = /^\s*(?:[-*]\s+|\d+\.\s+)?\*\*[^*\n]{1,60}?,\s*(Q\d+)\**:/
 // The rule's other end-of-reply block, which may follow the decisions: a heading, or its first line.
 export const DECIDED_HEADING = /^\s*(?:#+\s*)?\**Decided without asking\b/i
-// A heading that introduces Q-lines: a short line ending in a colon ("Still open:", "**Board and tools:**").
-// Ceiling: a short prose line ending in one ("Done this turn:") reads the same; the model's reading, which the
-// patterns only stand in for, tells them apart.
-const BLOCK_HEADING = /^\s*(?:#+\s*)?\**[^:*\n]{1,40}\**:\**\s*$/
+// A heading: a markdown one, or a short line ending in a colon ("Still open:", "**Board and tools:**"). A wrapped
+// question line never continues past one.
+const HEADING = /^\s*(?:#+\s|\**[^:*\n]{1,40}\**:\**\s*$)/
 // A status line that names labels rather than asking one: "Q6, Q7 and Q8 are still open.", "Q4 (the 19 rows), Q6
 // (x) and Q8 (y) are still open.", a range ("Q35 to Q37", "Q35–Q37", "Q35 through Q37"), or one label that "is still
-// open", its first label's own parenthesis allowed. A shaped question ("Q9, key words:") has words, not a second
-// label, after its first comma. Ceilings: key words that start with a label ("Q9, Q10 names:") read as a status
-// line, and that question is not asked; a lone label in other words ("Q4 remains open", "Q4 still waits on you")
-// still asks.
-const LISTS_LABELS = /^Q\d+\**(?:\s*\([^)]*\))?(?:(?:[\s,]+(?:and|to|through)?|\s*[-\u2013\u2014])\s*Q\d+\b|\s+(?:is|are)\s+(?:still\s+)?open\b)/i
+// open", its first label's own parenthesis allowed. Read only on a line that has no question's shape, so "Q9, Q10
+// names: … My pick is …" still asks Q9.
+const LISTS_LABELS = /^Q\d+\**(?:\s*\([^)]*\))?(?:(?:[\s,]+(?:and|to|through)?|\s*[-–—])\s*Q\d+\b|\s+(?:is|are)\s+(?:still\s+)?open\b)/i
 
 export type Asked = { label: string; text: string }
 
-// The questions a reply asks: its trailing block of Q-labelled lines, since the rule puts decisions "in one
-// block at the end" and mentions an earlier question only inside a sentence, so a line that starts with a
-// label asks it, in a "Still open:" re-listing too. The walk up from the end passes a heading
-// right above Q-lines and goes on collecting the Q-lines above it; other prose ends it, so a Q-line mid-reply
-// ("Q2 above is moot") is not a question. An indented line under a Q-line continues it; blank lines inside
-// the block (a loose list) are skipped. A "Decided without asking" section after the block is cut off first.
-export const trailingQuestions = (answer: string): Asked[] => {
-  const lines = withoutDecidedSection(answer.replace(/\s+$/, '').split('\n'))
-  const asked: Asked[] = []
-  let tail: string[] = []
-  let underQLine = false // the nearest non-blank line below is a Q-line
-  let pastHeading = false // a heading of Q-lines lies below: a "Still open:" re-listing may repeat the block's labels
-  for (const line of [...lines].reverse()) {
-    const label = Q_LINE.exec(line)?.[1]
-    if (label !== undefined) {
-      // a label the block already asks: the line is about that question (a list above the block explaining
-      // each, as the transcript mod's questions.ts reads it), so the block starts below it. Not past a heading:
-      // there the repeat is the block above a "Still open:" re-listing, whose questions are still asked
-      if (!pastHeading && asked.some(q => q.label === label)) break
-      asked.unshift({ label, text: [line.replace(LIST_MARKER, ''), ...tail].join(' ').replace(/\s+/g, ' ').trim() })
-      tail = []
-      underQLine = true
-    } else if (/^\s+\S/.test(line)) {
-      tail.unshift(line.trim()) // kept only if a Q-line above claims it
-      underQLine = false
-    } else if (underQLine && BLOCK_HEADING.test(line) && !DECIDED_HEADING.test(line)) {
-      // the heading of the Q-lines below it; not "Decided without asking:", whose lines are choices made
-      underQLine = false
-      pastHeading = true
-    } else if (line.trim() !== '') {
-      break
+// A question line as the user's rule shapes it: `Q<n>, <key words>: <question> My pick is <pick>: <reason>`. The
+// key words hold no colon, so the question starts after the first `: `. The pick runs to the next `: `; with none,
+// to the first sentence's end (a period, a space and a capital: "My pick is yes. CI passed." gives the reason "CI
+// passed."), else to the line's end less one closing period, so "My pick is 1.7." keeps its decimal point. A pick
+// that ends in a colon ("My pick is yes:", the reason on the next line), or "my pick is" with nothing after it, is
+// not yet whole: no shape, so a wrapped line goes on joining. "My pick is" in any case: replies write "my pick is"
+// inside a bold lead-in as often as at a sentence's start. The question may be empty ("**Q1, merge:** my pick is
+// yes."), as the key words then say what is asked. A fact the person alone has ends at its question mark with no
+// pick, as the rule allows: `pick` is absent then, so nothing offers to accept a pick that was never given.
+// Undefined for any other line. Ceilings: a pick that holds a colon (`--from Q1: …` in backticks) ends at it, and
+// one that holds ". " before a capital ("e.g. A") ends there.
+export type Shape = { label: string; keys: string; question: string; pick?: string; reason?: string }
+const SHAPE_HEAD = /^(Q\d+),\s*([^:]+?)\s*:\s+(.*)$/
+const MY_PICK = /(?:^|\s)my pick is\s+/i
+export const shapeOf = (line: string): Shape | undefined => {
+  const head = SHAPE_HEAD.exec(line.replace(LIST_MARKER, '').replace(/\*\*/g, '').replace(/\s+/g, ' ').trim())
+  const [, label, keys, rest] = head ?? []
+  if (label === undefined || keys === undefined || rest === undefined) return undefined
+  const said = MY_PICK.exec(rest)
+  if (said === null) return rest.endsWith('?') ? { label, keys, question: rest } : undefined
+  const after = rest.slice(said.index + said[0].length)
+  const colon = after.search(/:\s/)
+  const stop = colon !== -1 ? colon : after.search(/\.\s+(?=[A-Z])/)
+  const pick = (stop === -1 ? after.replace(/\.$/, '') : after.slice(0, stop)).trim()
+  if (pick === '' || pick.endsWith(':')) return undefined
+  const question = rest.slice(0, said.index).trim()
+  const reason = stop === -1 ? '' : after.slice(stop + 1).trim()
+  return reason === '' ? { label, keys, question, pick } : { label, keys, question, pick, reason }
+}
+
+// The label a line starts with, the rule's way or a bold lead-in's.
+const labelLed = (line: string): string | undefined => Q_LINE.exec(line)?.[1] ?? LEAD_IN.exec(line)?.[1]
+
+// Fenced code blanked to empty lines, so a question quoted in a code block, or a fence the reply never closed, asks
+// nothing and a line index still names the same line.
+const FENCE = /^\s{0,3}(`{3,}|~{3,})(.*)$/
+const unfenced = (lines: readonly string[]): string[] => {
+  let open: string | undefined
+  return lines.map(line => {
+    const fence = FENCE.exec(line)
+    const [, mark = '', rest = ''] = fence ?? []
+    if (open === undefined) {
+      if (fence !== null) open = mark
+      return fence === null ? line : ''
+    }
+    if (fence !== null && mark[0] === open[0] && mark.length >= open.length && rest.trim() === '') open = undefined
+    return ''
+  })
+}
+
+// A "Decided without asking" section blanked: its heading and the bullets under it, which are choices made, not
+// questions, a bullet that starts with a label included ("- Q2: kept the old key words"). A line that starts with
+// a label ends it when it reads as a question, wrapped lines joined (readAt), or when a blank line comes before it,
+// since the rule puts the section before the block and the block's first line may be one only the finder reads. Any
+// other line that is no bullet, indented continuation or blank line ends it too.
+const undecided = (lines: readonly string[]): string[] => {
+  const out = [...lines]
+  let inside = false
+  let blank = false
+  lines.forEach((line, at) => {
+    if (DECIDED_HEADING.test(line)) {
+      inside = true
+      blank = false
+      out[at] = ''
+    } else if (inside && line.trim() === '') {
+      blank = true
+    } else if (inside && labelLed(line) !== undefined && (blank || readAt(lines, at) !== undefined)) {
+      inside = false
+    } else if (inside && (/^\s+\S/.test(line) || LIST_MARKER.test(line))) {
+      out[at] = ''
+    } else {
+      inside = false
+    }
+  })
+  return out
+}
+
+// A line that wraps joins at most this many lines after it: the rule asks one line per question, so a longer wrap
+// is more likely prose that follows the line than the line itself.
+const JOIN_MAX = 3
+
+// The question that starts on line `at`, read whole: the line in the rule's shape, or joined with the next lines,
+// up to JOIN_MAX of them, until the join first has a shape; a blank line, another question line, a heading or a
+// fence ends the join. A join that ends at its question mark with no pick goes on only to a next line that starts
+// with "My pick is" (the pick wrapped onto a line of its own); prose after it that says "my pick is" mid-sentence
+// stays out, and the question stays a fact question. A pick cut at its colon ("My pick is yes:") joins on to its
+// reason. Indented lines under the question continue it, as a list item's lines do. `next` is the first line past it.
+// Ceiling: a question that runs on in a second question before its pick ("Merge now?\nOr wait until Monday? My pick
+// is now: CI.") is read as a fact question, its pick lost.
+type Read = { asked: Asked & { keys: string }; next: number }
+const PICK_LINE = /^\s*(?:[-*]\s+|\d+\.\s+)?(?:\*\*)?my pick is\b/i
+const readAt = (lines: readonly string[], at: number): Read | undefined => {
+  const taken: string[] = []
+  for (let i = at; i <= at + JOIN_MAX && i < lines.length; i++) {
+    const line = lines[i] ?? ''
+    if (i > at && (line.trim() === '' || labelLed(line) !== undefined || HEADING.test(line))) break
+    // the first line's list marker, and a pick line's, are no part of the question's text
+    taken.push(i === at || PICK_LINE.test(line) ? line.replace(LIST_MARKER, '') : line)
+  }
+  const joined = taken.findIndex((_, n) => {
+    const shape = shapeOf(taken.slice(0, n + 1).join(' '))
+    return shape !== undefined && (shape.pick !== undefined || !PICK_LINE.test(taken[n + 1] ?? ''))
+  })
+  if (joined === -1) return undefined
+  let next = at + joined + 1
+  while (next < lines.length && /^\s+\S/.test(lines[next] ?? '') && labelLed(lines[next] ?? '') === undefined) next++
+  const text = [...taken.slice(0, joined + 1), ...lines.slice(at + joined + 1, next)].join(' ').replace(/\s+/g, ' ').trim()
+  const shape = shapeOf(text)
+  return shape === undefined ? undefined : { asked: { label: shape.label, keys: shape.keys, text }, next }
+}
+
+// A reply's question lines, each with the line it starts on: the asked ones, and the unread ones, each label once
+// and none the reply asks in its shape elsewhere ("Still open:\n- Q79: the merge" under a shaped Q79), with the
+// line's own text.
+type At = { at: number }
+type Scan = { asked: Array<Asked & { keys: string } & At>; unread: Array<Asked & At> }
+const scan = (reply: string): Scan => {
+  const lines = undecided(unfenced(reply.split('\n')))
+  const asked: Scan['asked'] = []
+  const unread: Scan['unread'] = []
+  for (let at = 0; at < lines.length; at++) {
+    const line = lines[at] ?? ''
+    const label = labelLed(line)
+    if (label === undefined) continue
+    const read = readAt(lines, at)
+    if (read !== undefined) {
+      asked.push({ ...read.asked, at })
+      at = read.next - 1
+    } else if (!LISTS_LABELS.test(line.replace(LIST_MARKER, '').replace(/\*\*/g, '').trim())) {
+      unread.push({ label, text: line.replace(LIST_MARKER, '').trim(), at })
     }
   }
-  // Filtered after the walk, not a break inside it, so Q-lines above a status line are still collected. Ceiling:
-  // the walk still reads the status line's first label, so one the block above asks again ends the walk there
-  // ("Q4, x: …\n\nQ4 (x) and Q6 are still open." asks nothing).
-  return asked.filter(q => !LISTS_LABELS.test(q.text.replace(/\*\*/g, '')))
+  const once = unread.filter((q, n) => unread.findIndex(u => u.label === q.label) === n && !asked.some(a => a.label === q.label))
+  return { asked, unread: once }
 }
 
-// The lines before the last "Decided without asking" heading, when no Q-line follows it.
-const withoutDecidedSection = (lines: string[]): string[] => {
-  const at = lines.findLastIndex(line => DECIDED_HEADING.test(line))
-  return at === -1 || lines.slice(at).some(line => Q_LINE.test(line)) ? lines : lines.slice(0, at)
+// The questions a reply asks, read by pattern anywhere in it: every line that starts with a label and has the
+// question's shape (shapeOf), whatever stands around it, since prose after the block hid it and prose between two
+// questions hid the first. `unread` names the labels of the lines that start with one and are in no shape: they are
+// for the finder model, and a warning when it cannot read them either. A status line that lists labels is neither
+// (it asks nothing). Fenced code and a "Decided without asking" section are left out first. Ceilings: an
+// explanation list that starts each line with a label (`- Q1: the rule you agreed to.`) is unread, and costs the
+// finder a call; a label line the patterns do not lead with (`### Q4, …`, `1) Q4, …`, a lowercase `q4, …`) is
+// neither asked nor unread.
+export const askedQuestions = (reply: string): { asked: Array<Asked & { keys: string }>; unread: string[] } => {
+  const { asked, unread } = scan(reply)
+  return { asked: asked.map(({ label, keys, text }) => ({ label, keys, text })), unread: unread.map(q => q.label) }
 }
 
-// What the person's reply does to the open questions. A label answers that question, or drops it when
-// its own stretch of text says "not a decision" ("Q1 and Q2: not a decision" answers Q1 and drops Q2: a
-// stretch runs to the next label, and a range's labels share one). "Go with your picks" answers every
-// question of the newest asking reply that no label settled; with labels present only the plural does, so "Q2: go with your pick" stays Q2's.
-// "Not a decision" with no label drops them all. Anything else leaves every question open, which is the
-// point of the board. A clause that turns the picks down or asks about them ("don't go with your picks",
-// "why go with the picks?") accepts nothing. Ceilings: a label in passing ("the Q1 numbers are in",
-// "your picks except Q2", and in any case `lib/q1.sh` or a quarter's "q2") answers it; a typo ("G wit hall your picks") or "use your picks sparingly" is
-// misread; the Questions tab's buttons put either right.
-// Key words answer nothing here (session-board/DOT-152): the patterns read labels and the picks phrases, never key
-// words. Key words answer only through the judge, which reads them in their meaning and holds a question from an
-// earlier reply to every one of them appearing in the message (judge.ts scopeVerdict); a word match here would
-// close a question on a passing mention.
-export type Reply = { answer: string[]; drop: string[]; turn: 'answer' | 'drop' | null }
+// What the finder model reads: each unread line and the EXCERPT_AFTER lines below it, up to the next unread line, in
+// the reply's order, rather than the reply's tail, where an unread line early in a long reply never showed and was
+// then warned of as unreadable. One excerpt per label, never two merged, so the cut judge.ts findPrompt makes to each
+// cannot take a later label's line with it; findPrompt joins the excerpts, marking each gap, and says how many fit.
+// Empty when nothing is unread.
+const EXCERPT_AFTER = 3
+export type Excerpt = { label: string; text: string }
+export const unreadExcerpts = (reply: string): Excerpt[] => {
+  const lines = reply.split('\n')
+  const unread = scan(reply).unread
+  return unread.map((q, n) => ({ label: q.label, text: lines.slice(q.at, Math.min(q.at + EXCERPT_AFTER + 1, unread[n + 1]?.at ?? lines.length)).join('\n') }))
+}
+
+// The questions a reply asks by pattern alone, under the name the T3 Code fork imports: the asked lines and, as
+// asked, each unread line with its own text, in the reply's order, as the walk it replaces read them. Until the
+// fork has a finder of its own, an unread line still asks there; session-kit reads askedQuestions instead.
+export const trailingQuestions = (answer: string): Asked[] => {
+  const { asked, unread } = scan(answer)
+  return [...asked, ...unread].sort((a, b) => a.at - b.at).map(({ label, text }) => ({ label, text }))
+}
+
+// What the person's reply does to the open questions. Only a label in an explicit form answers it: `Q4:`, `Q4 - x`,
+// `Q4 yes`, `yes to Q4`, `ok, Q4`, `your picks for Q4`, `Q4 is not a decision`. An assent counts where it starts the
+// label's clause (the sentence's start, or right after a comma) or ends it, so "Q4 no longer matters", "agreed Q4
+// is confusing" and "Did I say yes to Q4?" are prose. A sentence that ends in a question mark, doubts (not sure, no
+// idea) or asks for alternatives makes no form in it explicit ("Q4: what do you mean?", "Q4: no, give me
+// alternatives"); around an assent, a refusal (don't, can't, won't, wrong, no longer) does too ("No, Q4 is wrong"),
+// where after a colon it is the answer ("Q4: don't merge"). A label in passing ("Why Q4?", "Q4 is next", "Q4's
+// wording") answers nothing, and the judge reads it (looseLabels). An explicit label answers that question, or drops
+// it when its own stretch of text says "not a decision" ("Q1 and Q2: not a decision" answers Q1 and drops Q2: a
+// stretch runs to the next label, and a range's labels share one). "Go with your picks" answers every question of
+// the newest asking reply that no label settled and the message does not name in passing (`passing`: "go with your
+// picks except Q2" leaves Q2 to the judge); with labels present only the plural does, so "Q2: go with your pick"
+// stays Q2's, and "your picks for Q1 and Q2" answers those two alone. "Not a decision" with no label drops them all.
+// Anything else leaves every question open, which is the point of the board. A clause that turns the picks down or
+// asks about them ("don't go with your picks", "why go with the picks?") accepts nothing. Quoted (`> `) and fenced
+// lines are left out: they are the reply's words pasted back, not the person's answer. Ceilings: a typo ("G wit hall
+// your picks") or "use your picks sparingly" is misread; a question later in the same sentence takes the form before
+// it to the judge ("Q2 yes, and why Q1?"), as does a refusal word beside an assent that refuses something else
+// ("yes to Q4, the old one was wrong"); an assent that answers something else ("ok, Q4.") closes Q4. The Questions tab's buttons put
+// either right.
+// Key words answer nothing here: the patterns read labels and the picks phrases, never key words. Key words answer
+// only through the judge, which reads them in their meaning and holds a question from an earlier reply to every one
+// of them appearing in the message (judge.ts scopeVerdict); a word match here would close a question on a passing
+// mention.
+export type Reply = { answer: string[]; drop: string[]; turn: 'answer' | 'drop' | null; passing?: string[] }
 
 // In any case: the person types "yes to q68 and q69" more often than "Q68" (12 of the 19 labelled answers in
 // this repo's transcript to 2026-10-20, 12 of the 21 messages naming a label), and the case-sensitive read left
@@ -97,23 +233,60 @@ export type Reply = { answer: string[]; drop: string[]; turn: 'answer' | 'drop' 
 // ends. Ceilings: a range of quarters ("Q1–Q4 2026") names Q2 and Q3 as well, as a quarter's "q2" names Q2; "from Q2
 // to Q5" in passing names Q3 and Q4 too; a range broken across lines ("Q7 -" ending one, "Q10" starting the next) is
 // still one; a path or URL ("lib/Q7-Q10.sh") names the whole range, as `lib/q1.sh` names Q1.
-const LABEL = /\bQ(\d+)(?:\s*(?:[-\u2013\u2014]|\bto\b|\bthrough\b)\s*Q(\d+))?\b/gi
+const LABEL = /\bQ(\d+)(?:\s*(?:[-–—]|\bto\b|\bthrough\b)\s*Q(\d+))?\b/gi
 const RANGE_MAX = 20
 export type Mention = { labels: string[]; index: number }
 
-// Each label or range a text names, in order, with where it starts: the stretches of readReply, and judge.ts
-// scopeVerdict's reading of the message and of the last reply.
-export const labelMentions = (text: string): Mention[] => [...text.matchAll(LABEL)].map(m => {
+const labelsOf = (m: RegExpExecArray): string[] => {
   const [from, to] = [Number(m[1]), Number(m[2] ?? m[1])]
   const span = to - from + 1
-  const labels = span >= 1 && span <= RANGE_MAX ? Array.from({ length: span }, (_, n) => `Q${from + n}`) : [`Q${from}`, `Q${to}`]
-  return { labels, index: m.index }
-})
+  return span >= 1 && span <= RANGE_MAX ? Array.from({ length: span }, (_, n) => `Q${from + n}`) : [`Q${from}`, `Q${to}`]
+}
+
+// Each label or range a text names, in order, with where it starts: judge.ts scopeVerdict's reading of the message
+// and of the last reply.
+export const labelMentions = (text: string): Mention[] => [...text.matchAll(LABEL)].map(m => ({ labels: labelsOf(m), index: m.index }))
+
+// The explicit forms around a label. Leading it, from the start of its clause: an assent ("yes to Q4", "ok, Q4"),
+// or a pick given for it ("go with your picks for q15 and q16", the person's own words); either needs the label, or
+// the list it starts, to end the clause. After it: a colon; a dash with a space on either side ("Q4 - merge it",
+// where "Q3-2026" is a quarter, and "Q7 - Q10" a range LABEL has already read whole); an assent that ends the
+// clause ("Q1 yes", "Q1 no, actually"); or "not a decision".
+const ASSENT = String.raw`(?:yes|no|ok|okay|sure|fine|agreed|alright)`
+const ASSENT_LEAD = new RegExp(String.raw`(?:^|,)[\s*]*(?:${ASSENT}\W+)*${ASSENT}\b[\s,:]*(?:to\s+)?\**$`, 'i')
+const PICK_FOR = /\bpicks?\s+for\s+\**$/i
+const SAID_AFTER = /^\**(?:\s*:|[ \t]+[-–—][ \t]+|[\s,:]*(?:(?:is|was|are|were)\s+)?(?:also\s+)?not\s+a\s+decision\b)/i
+const CLAUSE_END = /^\**[ \t]*(?:[.!;,)\n]|$)/
+// An assent ends its clause at punctuation, the line's end, a courtesy ("Q4 yes please") or the next label, so "Q1 yes
+// Q2 no Q3 ok" answers all three.
+const ASSENT_AFTER = new RegExp(String.raw`^\**[ \t]+${ASSENT}\**(?:[ \t]+(?:please|thanks|thank you))?[ \t]*(?:[.!;,)\n]|$|(?=\**Q\d))`, 'i')
+// No form answers in a sentence that asks (it ends in `?`, closing punctuation after it allowed: "Q4: use 1.7?",
+// "Q4: (merge now?)"), or in a label's answer (its text to the next label or the line's end) that doubts or asks
+// for alternatives: "Q4: not sure yet", "Q4: no, give me alternatives", "Q4: no. Come back with other options" (a
+// refusal that asks for alternatives answers nothing, as the judge's prompt was measured to read it). The words
+// alone are no such ask ("Q4: use the alternatives table", "Q4: no, use option B").
+const ASKS = /\?[)\]"'’”*_]*\s*$/
+const ALTERNATIVES = String.raw`\b(?:give me|come back with|(?:can you )?suggest|any)\s+(?:some\s+|more\s+)?(?:other\s+)?(?:alternatives?|options?)\b`
+const DOUBT = new RegExp(String.raw`\b(?:not sure|unsure|no idea)\b|${ALTERNATIVES}`, 'i')
+// An assent or a pick given also takes a refusal in its sentence as no answer ("No, Q4 is wrong", "Don't say yes to
+// Q4"); after a colon or a dash the same words are the answer itself ("Q4: don't merge", "Q4: no, that's wrong").
+const REFUSAL_WORD = /\b(?:don['’]?t|do not|can['’]?t|cannot|won['’]?t|wrong|no longer)\b/i
+// A sentence ends at `.`, `!` or `?` (closing punctuation after it included) before a space or the text's end, so
+// never inside a token (`1.7`, `v1.7`, `example.com`), and at `;` or a line break; a period that closes a common
+// abbreviation (e.g., i.e., etc., vs., Mr., Mrs., Dr.) ends none. Each end is the index of its last character.
+const BOUND = /[.!?][)\]"'’”*_]*(?=\s|$)|[;\n]/g
+const ABBREVIATION = /\b(?:e\.g|i\.e|etc|vs|mr|mrs|dr)\.$/i
+const bounds = (text: string): number[] =>
+  [...text.matchAll(BOUND)].map(m => m.index + m[0].length - 1).filter(at => text[at] !== '.' || !ABBREVIATION.test(text.slice(Math.max(0, at - 6), at + 1)))
+// Labels listed on one line ("q68 and q69", "Q3, Q4", "Q1 & Q2") share the form of the list: one leading the
+// first, when the list ends its clause, or one after the last.
+const LISTED = /^(?:[ \t,&*]|\band\b)+$/i
 
 // The person's phrasing, within one clause: "go with / go for … picks", "take / use / follow your picks", or
 // a clause that is only "(yes|ok|…) (to) (all) your picks": "Yes to all your picks" is their commonest answer.
-const picksSaid = (plural: string): RegExp => new RegExp(String.raw`\bgo(?:ing)?\s+(?:with|for)\b[^.\n]*\b(?:your|the|all)\s+pick${plural}\b`
-  + String.raw`|\b(?:take|use|follow)\s+(?:all\s+)?(?:your|the)\s+pick${plural}\b`
+// Picks given for labels ("go with your picks for Q1 and Q2") are those labels' answer, not the whole reply's.
+const picksSaid = (plural: string): RegExp => new RegExp(String.raw`\bgo(?:ing)?\s+(?:with|for)\b[^.\n]*\b(?:your|the|all)\s+pick${plural}\b(?!\s+for\s+\**Q\d)`
+  + String.raw`|\b(?:take|use|follow)\s+(?:all\s+)?(?:your|the)\s+pick${plural}\b(?!\s+for\s+\**Q\d)`
   + String.raw`|^\W*(?:(?:yes|ok|okay|sure|fine|agreed|alright)\W+)?(?:to\s+)?(?:all\s+)?your\s+pick${plural}\W*$`, 'i')
 const PICKS_ANY = picksSaid('s?')
 const PICKS_PLURAL = picksSaid('s')
@@ -123,19 +296,77 @@ const NOT_A_DECISION = /\bnot a decision\b/i
 // A prompt's clauses: sentences (each keeps its mark, so a question shows), then commas and "but".
 const clauses = (prompt: string): string[] => prompt.split(/(?<=[.!?;\n])|,|\bbut\b/i)
 
+// The person's own words: quoted (`> `) and fenced lines blanked, so a pasted question line is not their answer.
+const ownWords = (prompt: string): string => unfenced(prompt.split('\n')).map(line => (/^\s*>/.test(line) ? '' : line)).join('\n')
+
+// Each mention in the person's own words, and whether an explicit form names it.
+type Heard = Mention & { explicit: boolean }
+const readMentions = (text: string): Heard[] => {
+  const ends = bounds(text)
+  const found = [...text.matchAll(LABEL)]
+  const spans = found.map((m, n) => {
+    const start = m.index
+    const end = start + m[0].length
+    const from = (ends.filter(at => at < start).at(-1) ?? -1) + 1
+    const to = ends.find(at => at >= end) ?? text.length
+    const sentence = text.slice(from, to + 1)
+    const lineEnd = text.indexOf('\n', end)
+    const answer = text.slice(start, Math.min(found[n + 1]?.index ?? text.length, lineEnd === -1 ? text.length : lineEnd))
+    const before = text.slice(from, start)
+    const ahead = text.slice(end)
+    const doubts = ASKS.test(sentence) || DOUBT.test(answer)
+    return { labels: labelsOf(m), index: start, end, ahead, lead: ASSENT_LEAD.test(before) || PICK_FOR.test(before),
+      said: SAID_AFTER.test(ahead), assent: ASSENT_AFTER.test(ahead), doubts, refuses: doubts || REFUSAL_WORD.test(sentence) }
+  })
+  // runs of labels listed together
+  const lists: number[][] = []
+  spans.forEach((s, n) => {
+    const prev = spans[n - 1]
+    const list = lists.at(-1)
+    if (prev !== undefined && list !== undefined && LISTED.test(text.slice(prev.end, s.index))) list.push(n)
+    else lists.push([n])
+  })
+  const explicit = new Set<number>()
+  for (const list of lists) {
+    const first = spans[list[0] ?? -1]
+    const last = spans[list.at(-1) ?? -1]
+    if (first === undefined || last === undefined) continue
+    for (const n of list) {
+      const s = spans[n]
+      if (s === undefined) continue
+      const said = (last.said || s.said) && !s.doubts
+      const assented = (last.assent || s.assent || (first.lead && CLAUSE_END.test(last.ahead)) || (s.lead && CLAUSE_END.test(s.ahead))) && !s.refuses
+      if (said || assented) explicit.add(n)
+    }
+  }
+  return spans.map((s, n) => ({ labels: s.labels, index: s.index, explicit: explicit.has(n) }))
+}
+
 export const readReply = (prompt: string): Reply => {
-  const hits = labelMentions(prompt)
+  const text = ownWords(prompt)
+  const hits = readMentions(text)
   const answer: string[] = []
   const drop: string[] = []
   hits.forEach((m, n) => {
-    const stretch = prompt.slice(m.index, hits[n + 1]?.index ?? prompt.length)
+    if (!m.explicit) return
+    const stretch = text.slice(m.index, hits[n + 1]?.index ?? text.length)
     const into = NOT_A_DECISION.test(stretch) ? drop : answer
     for (const label of m.labels) if (!answer.includes(label) && !drop.includes(label)) into.push(label)
   })
   const picks = hits.length === 0 ? PICKS_ANY : PICKS_PLURAL
-  const accepted = clauses(prompt).some(c => picks.test(c) && !REFUSAL.test(c))
-  const turn = accepted ? 'answer' : hits.length === 0 && NOT_A_DECISION.test(prompt) ? 'drop' : null
-  return { answer, drop, turn }
+  const accepted = clauses(text).some(c => picks.test(c) && !REFUSAL.test(c))
+  const turn = accepted ? 'answer' : hits.length === 0 && NOT_A_DECISION.test(text) ? 'drop' : null
+  // what the sweep leaves to the judge: labels in the person's own words only, as a quoted question is no mention
+  const named = new Set(hits.flatMap(m => (m.explicit ? m.labels : [])))
+  const passing = [...new Set(hits.flatMap(m => (m.explicit ? [] : m.labels)))].filter(label => !named.has(label))
+  return passing.length === 0 ? { answer, drop, turn } : { answer, drop, turn, passing }
+}
+
+// The labels a message names in no explicit form, a quoted or fenced line's included: the judge decides these,
+// and leaves them open when it cannot. A label also named explicitly is readReply's.
+export const looseLabels = (prompt: string): string[] => {
+  const explicit = new Set(readMentions(ownWords(prompt)).flatMap(m => (m.explicit ? m.labels : [])))
+  return [...new Set(labelMentions(prompt).flatMap(m => m.labels))].filter(label => !explicit.has(label))
 }
 
 // An open question as the closing rule reads it; board.py's question row carries these and more. `at` is UTC ISO,
@@ -148,8 +379,9 @@ export const lastTurn = (open: readonly OpenRow[]): string | undefined =>
   open.reduce<OpenRow | undefined>((best, q) => (best === undefined || q.at >= best.at ? q : best), undefined)?.turn
 
 // The open rows a person's reply settles. A label names the newest open row carrying it (the last in file order);
-// "your picks", or a bare "not a decision", settles the rest of the newest asking turn. Drops go first, so "go with
-// your picks, but Q3 is not a decision" drops Q3 and answers the rest. `answered` and `dropped` hold the labelled
+// "your picks", or a bare "not a decision", settles the rest of the newest asking turn, a label the message names
+// in passing left to the judge. Drops go first, so "go with your picks, but Q3 is not a decision" drops Q3 and
+// answers the rest. `answered` and `dropped` hold the labelled
 // rows then the swept ones; `swept` names the swept ones apart, which the CLI closes by turn (board-file.ts closes).
 export type Settled<T extends OpenRow> = { answered: T[]; dropped: T[]; swept: T[] }
 export const settles = <T extends OpenRow>(open: readonly T[], reply: Reply): Settled<T> => {
@@ -158,7 +390,8 @@ export const settles = <T extends OpenRow>(open: readonly T[], reply: Reply): Se
   const answer = named(reply.answer)
   const settled = new Set([...drop, ...answer])
   const turn = lastTurn(open)
-  const swept = reply.turn === null || turn === undefined ? [] : open.filter(q => q.turn === turn && !settled.has(q))
+  const spared = new Set(reply.passing ?? [])
+  const swept = reply.turn === null || turn === undefined ? [] : open.filter(q => q.turn === turn && !settled.has(q) && !spared.has(q.label))
   return {
     answered: [...answer, ...(reply.turn === 'answer' ? swept : [])],
     dropped: [...drop, ...(reply.turn === 'drop' ? swept : [])],
