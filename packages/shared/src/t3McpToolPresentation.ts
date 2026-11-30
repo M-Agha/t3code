@@ -89,7 +89,11 @@ export type T3McpToolSummaryAction =
   | "device"
   | "html-preview"
   | "html-render"
-  | "send-to-user";
+  | "send-to-user"
+  // Fork: t3_question (FORK.md, "Asked through t3_question").
+  | "tracker-questions"
+  | "tracker-ask"
+  | "tracker-decided";
 
 export interface T3McpToolDefinition {
   readonly displayName: string;
@@ -456,6 +460,13 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   html_preview: tool(["Preview", "Previewing", "Previewed", "an HTML page"], "html-preview"),
   html_render: tool(["Render", "Rendering", "Rendered", "an HTML page"], "html-render"),
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
+  // Fork: the thread's questions in the Tracker (FORK.md, "Asked through t3_question").
+  t3_question: tool(["Use", "Using", "Used", "the Tracker's questions"], "tracker-questions"),
+  t3_question_ask: tool(["Ask", "Asking", "Asked", "questions in the Tracker"], "tracker-ask"),
+  t3_question_decided: tool(
+    ["Record", "Recording", "Recorded", "choices made without asking"],
+    "tracker-decided",
+  ),
 };
 
 export const T3_MCP_TOOL_NAMES: ReadonlySet<string> = new Set(Object.keys(T3_MCP_TOOLS));
@@ -528,6 +539,8 @@ const ACTION_TOOLS: Readonly<Record<string, (action: string) => string | undefin
   preview_act: (action) => `preview_${action}`,
   t3_queue: (action) => `t3_queue_${action}`,
   t3_pending_request: (action) => `t3_pending_request_${action}`,
+  // Fork: `ask` and `decided` have rows of their own; list, answer and drop read as the tool.
+  t3_question: (action) => `t3_question_${action}`,
   t3_thread_transfer: (action) =>
     ({ fork: "t3_thread_fork", merge_back: "t3_thread_merge_back", status: "t3_thread_transfers" })[
       action
