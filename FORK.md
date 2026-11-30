@@ -69,6 +69,7 @@ reasons are the ones they accepted.
 | `(fork) tracker: a deleted imported thread keeps its rows 30 days, so a re-import brings them back`   | Parked items                  |
 | `(fork) tracker: an asked question's row shows its options, and a drafted answer can be changed`      | Questions and decisions       |
 | `(fork) tracker: a moved thread takes its Tracker rows to a linked fork environment`                  | Tracker rows on a handoff     |
+| `(fork) parked: a park on a moving or moved thread is refused, naming where it went`                  | Parked items                  |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -820,6 +821,30 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   which refuses one first), a workflow step (`WORKFLOW_STEP_PARK_MESSAGE`) and placeholder text.
   Its eval cases
   (`evals/mcp-tool-use/cases/parked.ndjson`) have only run with `--dry-run`; a real run is owed.
+- **Moved threads** (the owner's Q101, 2026-11-30, superseding their MAIN-152 veto): a park on a
+  thread moving to a linked environment (`handoff.state` `departing`) or moved there (`departed`)
+  is refused, since it would stay on a copy the sidebar hides, after its rows were read for the move
+  ("Tracker rows on a handoff"). `pending` (a message still keeps the thread here) and `failed` (the
+  move released it) park as before. One rule for every way in: `ThreadDecisions.park` reads the
+  stored `handoff` in the transaction that writes the item (`threadMove`), so a move that starts
+  after the check reads what it wrote (`departOnce` reads the rows once departing); `t3_park` and
+  the Parked panel's field reach it as every park does. The contracts' `parkRefusal` gives it as
+  `{ moved }`, after `threadParks`' own reasons (a side chat that moved says it is a side chat),
+  and "refuses to park exactly the threads parkRefusal refuses" in `ThreadDecisions.test.ts` holds
+  the SQL to it for every handoff state. The words name where the thread went from what upstream
+  stores on the source: the link's label (`handoff.label`) and, once departed, the continuation's
+  id (`handoff.threadId`); upstream stores no title for it, so they add the source's own, which
+  the import gave the continuation (a rename on either side since is not seen). The agent's
+  (`movedParkMessage`) carry the id, which it can act on; the web's (`parkRefusalWords` in
+  `composerSend.logic.ts`, for `/park` and the panel) the title. The panel reads the thread's
+  shell (`useThreadShell`) and turns its field and Park off, saying why under them
+  (`aria-describedby`); `/park` cannot reach the server there anyway, since upstream closes the
+  composer on such a thread (`threadHandoffSendBlockReason`). `threadParks` is unchanged: a moved
+  thread keeps its Parked tab. _Items parked before the move stay workable_ (edit, done, drop,
+  reopen, Add to draft where a composer takes it): when the rows did not travel (an official or
+  older peer, a sync that did not finish) the source is their only home, and when they did, a
+  change here touches only this copy, as before; refusing those would strand the first case for no
+  gain in the second. _Rejected:_ forwarding the park over the link (the owner ruled refusal).
 - **Add to draft and Sent** (MAIN-75, the owner's Q55 design, 2026-11-20):
   - **A chip.** Add to draft (an open item for the agent) puts the item in the composer as a chip of
     the fork's composer-context kind `parked` (`ParkedContextRecord` in
@@ -1075,8 +1100,8 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   message's text as pinned. A handoff to a linked environment
   (3f63afc1f8, `t3_thread_handoff`) carries the rows to a fork that reads them ("Tracker rows
   on a handoff", MAIN-152); to an official build or an older fork they stay on the
-  departed source thread only. The source keeps its rows either way, and a park sent to a
-  departing or departed thread is not refused (the owner vetoed refusing it, MAIN-152).
+  departed source thread only. The source keeps its rows either way; a park on it is refused
+  ("Moved threads", above).
 
 ### Artifacts
 
@@ -1621,7 +1646,8 @@ The owner's parked note asked for a "pin messages panel"; they approved this des
 ### Tracker rows on a handoff
 
 The owner vetoed refusing parks on a moved thread and asked for the rows to move with it instead
-(MAIN-152, 2026-11-30). Moving a thread to a linked environment (`t3_thread_handoff`) sends its
+(MAIN-152, 2026-11-30); a park after the move is now refused (the owner's Q101, Parked items,
+"Moved threads"). Moving a thread to a linked environment (`t3_thread_handoff`) sends its
 conversation through that environment's `t3_thread_import`; the fork's rows for the thread now ride
 on that call, and the thread the import creates there starts with them: questions (with revisions,
 finder lines and Decided without asking), Parked items, Artifacts and pins.
@@ -1751,15 +1777,16 @@ finder lines and Decided without asking), Parked items, Artifacts and pins.
   the sender leaves behind (pins and finder lines on messages that do not travel) and what the
   receiver drops are logged with their counts.
 - **The source keeps its rows:** nothing is deleted on the departed copy, which stays readable.
-- _Rejected:_ refusing parks on a moved thread (the owner's veto); a key nested in `source` (an
+- _Rejected:_ refusing parks on a moved thread (the owner's veto, MAIN-152; superseded by their
+  Q101: such a park is refused, Parked items, "Moved threads"); a key nested in `source` (an
   official peer strips it silently, and it rides a struct upstream may tighten); a separate fork tool
   called after the import (it races the continuation's first reply); pulling the rows from the
   destination (a handoff does not require a link back); carrying `run_id`, parked ids or the
   watermarks themselves (nothing there has those runs, ids or message ids).
-- _Known limits:_ a park, pin or `t3_question` call sent to the departed source after the rows were
-  read (or after the move) is written there, on a thread the sidebar hides, and never reaches the
-  continuation; it is not refused (the owner's veto), and forwarding it over the link is the owner's
-  call, open (fable on #33). Parked items take new ids there, so an item number the moved history
+- _Known limits:_ a park on a departing or departed source is refused, naming where the thread
+  went (the owner's Q101; Parked items, "Moved threads"). A pin, an edit or resolution of a parked
+  item, or a `t3_question` call there after the rows were read is still written there, on a thread
+  the sidebar hides, and never reaches the continuation (fable on #33). Parked items take new ids there, so an item number the moved history
   names ("item 12") points at another item or none. A crash after the rows are written but before
   the continuation is sent is fine (the retry sends it); a write that fails and an import whose reply
   is then lost leave the rows behind once the continuation has run there, or its user
@@ -2210,9 +2237,9 @@ it fails instead. The steps below are what the script encodes and what stays a p
      `onAddParked` on `parkOffered`, which is `threadParks` (contracts) of the thread; `threadParks`
      reads `isDelegatedAppThread`, whose parameter `packages/contracts/src/orchestrationV2.ts`
      widens to take the null `delegatedFrom` of client-runtime's `EnvironmentThreadShell`.
-     `useComposerSend.ts` passes `parkRefusal` (contracts: why `threadParks` says no, for the
-     refusal's words) to `composerParkDecision` (`composerSend.logic.ts`), which refuses `/park` on
-     any.
+     `useComposerSend.ts` passes the thread to `composerParkDecision` (`composerSend.logic.ts`),
+     which refuses `/park` on any `parkRefusal` (contracts: why a park is refused, `threadParks`'
+     reasons and a move) in `parkRefusalWords`' words, which the Parked panel shows too.
      `apps/web/test/fakeEnvironment.ts` gives a thread `workflowStep` for the step's cases.
      `packages/shared/package.json` exports the fork's `./parkedReferences` beside its `sessionKit`
      entries; web (`useComposerStash.ts`, `composerInlineTokenPaste.ts`, the editor's paste) and mobile
