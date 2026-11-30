@@ -70,7 +70,7 @@ reasons are the ones they accepted.
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
 upstream release the fork sits on (`git merge-base fork/main upstream/main`). Today that is
-`v0.1.14-nightly.20261128.5399`, whose last upstream migration is 119.
+`v0.1.14-nightly.20261130.5479`, whose last upstream migration is 120.
 
 ### Questions and decisions
 
@@ -991,6 +991,14 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   does not follow the purge's exemptions (a thread a live run fork or parent still reads keeps its
   conversation): such a thread's rows go anyway, and a sync of it writes no questions back
   (`applyRows` skips a deleted thread, so a sync that waited on the judge cannot undo a sweep).
+- Known limit since 5479: the fork's per-thread rows (questions, Parked, Artifacts, pins) do not
+  travel with a thread. Re-importing a deleted Claude Code or Codex session (d3b350537b) restores
+  its conversation, but not rows the sweep already deleted. A handoff to a linked environment
+  (3f63afc1f8, `t3_thread_handoff`) or an import from one (36ca39c516, `t3_thread_import`)
+  carries only upstream's events, so the rows stay on the departed source thread, which the
+  sidebar hides once its continuation is listed (_unverified_: read from the code, no handoff
+  run), and a park sent to a departing or departed thread is not refused. Whether a move should
+  carry the rows, or refuse parks on a moved thread, is the owner's open question (5479 install).
 
 ### Artifacts
 
@@ -1018,6 +1026,8 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   Artifact calls for good (the live DB had no such row on 2026-11-20); the upgrade is a cutoff by age.
 - The sweep deletes a thread's artifact rows and watermark only once the thread is
   soft-deleted, as Parked's: they hold what the user made (links, titles), which nothing rebuilds.
+  They do not come back on a re-import or travel with a handoff (Parked items, "Known limit since
+  5479").
   A thread merely absent from the projection keeps them (Astra on #8: they went with it before).
   Ceiling: rows of a thread removed outright stay; no upstream path hard-deletes a projected thread.
 - **Type** (MAIN-62): a create or publish output's `type.url`, else the input's `type_url`, types
@@ -1456,7 +1466,8 @@ The owner's parked note asked for a "pin messages panel"; they approved this des
   from a server that predates it, and a client from before ignores the field) ride the channel the
   Tracker already holds. Pinning a pinned message, or unpinning one that is not, changes nothing and
   is not refused; `setPinned` says what a pin is refused for. The deleted-thread sweep drops a
-  soft-deleted thread's pins, as it drops Parked's and Artifacts' rows.
+  soft-deleted thread's pins, as it drops Parked's and Artifacts' rows; nor do pins come back on a
+  re-import or travel with a handoff (Parked items, "Known limit since 5479").
 - **After an edit (rewind):** the snapshot lists no rewound message's pin (`inTranscript`'s rule,
   Questions and decisions, "After an edit"), `setPinned` refuses one, and `pruneRewound` deletes
   them (`rewoundMessages`) in the transaction and publish the rest of the prune has. `setPinned`
@@ -2052,18 +2063,24 @@ uninstall`, then reopen it.
 - `apps/server/src/cloud/pinnedRuntime.test.ts` "removes a runtime only its own entry names when its
   real directory in a symlinked home …" fails on this Mac on the plain
   `v0.1.12-nightly.20261121.5024`, `…5038`, `…5124`, `…5191`, `v0.1.12-nightly.20261124.5209`,
-  `v0.1.13-nightly.20261125.5258`, `v0.1.14-nightly.20261127.5332`, `…5345` and `…5399` tags too (it returns
+  `v0.1.13-nightly.20261125.5258`, `v0.1.14-nightly.20261127.5332`, `…5345`, `…5399` and `…5479` tags too (it returns
   no removed runtime), so `check:changed` fails on it whenever the fork changes `pinnedRuntime.ts`.
 - `apps/server/src/environmentTheme.test.ts` "publishes themes when a linked theme directory's
   original grandparent is restored between probes" fails on this Mac on the plain
   `v0.1.12-nightly.20261124.5191`, `v0.1.12-nightly.20261124.5209`,
-  `v0.1.13-nightly.20261125.5258`, `v0.1.14-nightly.20261127.5332`, `…5345` and `…5399` tags; "publishes later edits after a linked theme directory's
+  `v0.1.13-nightly.20261125.5258`, `v0.1.14-nightly.20261127.5332`, `…5345`, `…5399` and `…5479` tags; "publishes later edits after a linked theme directory's
   grandparent is restored" fails beside it on `…5191` and `…5209`.
 - `apps/server/src/provider/AntigravityInstallation.test.ts` "explains that the linux-arm64 runtime
   needs 4 KiB pages when it aborts on a 16 KiB kernel" failed once in the 5332 full suite (its
   phase was `cancelled`, not `failed`) and passed three runs alone; the fork does not touch it. On
   2026-11-29 it passed in the 5399 baseline and the first two 5399 verify runs, then failed the same
   way in the third and in every run alone, on the plain `v0.1.14-nightly.20261128.5399` tag too.
+- `vp test run` over the fork's test files (the 55 the fork adds or changes) once lost its browser
+  mid-run in the 5479 verify ("Browser connection was closed while running tests", first seen in
+  `ThreadPinned.browser.test.tsx`), so 11 files reported nothing. Run again by hand, 54 passed;
+  `scripts/build-desktop-artifact.test.ts` failed 3 tests there only because that shell used mise's
+  `vp` shim (the entry above), and passed alone with the repo's `node_modules/.bin` on PATH. Run
+  them again before reading it as a failure.
 - Run tests by hand from a shell T3 Code started (an agent's terminal) with
   `env -u T3CODE_PORT -u T3CODE_HOST`: with the service's values inherited, every web browser test
   that renders `AppRoot` over the fake environment hangs to its 15 s timeout (checked on the plain
