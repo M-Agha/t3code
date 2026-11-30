@@ -2631,6 +2631,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:thread-decisions:set-pinned",
       tag: WS_METHODS.threadDecisionsSetPinned,
     }),
+    dismissThreadDecisionUnreadLine: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:thread-decisions:dismiss-unread-line",
+      tag: WS_METHODS.threadDecisionsDismissUnreadLine,
+    }),
     createGuestShare: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:guest-share:create",
       tag: WS_METHODS.guestShareCreate,
