@@ -235,6 +235,12 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   issueLinkedThreads: Schema.optionalKey(Schema.Boolean),
   /** Keeps more than one account per standalone issue tracker; older servers keep one. */
   issueTrackerAccounts: Schema.optionalKey(Schema.Boolean),
+  /**
+   * (fork) The version of the fork's Tracker rows this server's `t3_thread_import` reads
+   * (`THREAD_HANDOFF_ROWS_VERSION`). An Int, not a literal: a newer version must not fail an older
+   * fork's decode of the whole descriptor.
+   */
+  forkThreadRows: Schema.optionalKey(Schema.Int),
 });
 export type ExecutionEnvironmentCapabilities = typeof ExecutionEnvironmentCapabilities.Type;
 

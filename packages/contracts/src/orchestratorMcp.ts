@@ -726,6 +726,12 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
   messages: Schema.Array(OrchestratorMcpImportedMessage).check(Schema.isMaxLength(2_000)),
   /** Sent as the thread's first message here, so its agent picks up where it left off. */
   continuationPrompt: Schema.optional(OrchestratorMcpPrompt),
+  /**
+   * (fork) The thread's Tracker rows (`ThreadHandoffRows`), sent only to a peer whose `forkThreadRows`
+   * capability names their version: an official build refuses an argument it does not know. Unknown
+   * here, decoded by the receiver: rows it refuses are dropped, and never fail the move.
+   */
+  forkThreadRows: Schema.optional(Schema.Unknown),
 });
 export type OrchestratorMcpThreadImportInput = typeof OrchestratorMcpThreadImportInput.Type;
 
