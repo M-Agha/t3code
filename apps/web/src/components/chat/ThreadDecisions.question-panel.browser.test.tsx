@@ -76,6 +76,13 @@ const open = (label: string, pick: string, reason: string): ThreadDecisionQuesti
   answerMessageId: null,
   resolvedAt: null,
   settledByAgent: false,
+  origin: "reply",
+  options: null,
+  context: null,
+  blocks: null,
+  oneWay: false,
+  matchedOption: null,
+  askedInRun: null,
 });
 
 const snapshotFor = (
@@ -187,6 +194,104 @@ it("Accept adds the answer and moves on; Answer… adds the label and stays", as
   await expect.element(accept("Q4", "yes")).toHaveAttribute("aria-pressed", "true");
 });
 
+// A question the agent asked through t3_question's `ask` (FORK.md, "Asked through t3_question").
+const asked = (label: string): ThreadDecisionQuestion => ({
+  ...open(label, "SQLite", "nothing else needs a server"),
+  keyWords: "cache database",
+  question: "Which database should the cache use?",
+  sourceMessageId: MessageId.make("ask-1"),
+  origin: "tool",
+  // As the server stores them: the pick's option first.
+  options: [{ label: "SQLite", detail: "one file, no server" }, { label: "Postgres" }],
+  context: "The cache holds **sessions** only.",
+  blocks: "the deploy step",
+  oneWay: true,
+});
+const askedOption = (label: string, choice: string, recommended = false) =>
+  option(`${label}: ${choice}${recommended ? ", recommended" : ""} (adds to your message)`);
+
+it("shows an asked question's options, the pick first as Recommended, and an option drafts its line", async () => {
+  await using app = await openThread(threadWithHistory("thread-decision-asked", 1), undefined, {
+    questions: [asked("Q7")],
+  });
+  const pick = askedOption("Q7", "SQLite", true);
+  const other = askedOption("Q7", "Postgres");
+  await expect.element(pick).toHaveAttribute("data-option-index", "1");
+  await expect.element(other).toHaveAttribute("data-option-index", "2");
+  await expect.element(page.getByText("Recommended", { exact: true })).toBeVisible();
+  // No Accept row: the pick is an option among the others.
+  expect(page.getByRole("button", { name: /^Accept Q7/ }).elements()).toHaveLength(0);
+  await expect.element(page.getByText("One-way", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Blocks: the deploy step")).toBeVisible();
+  await expect.element(page.getByText("one file, no server")).toBeVisible();
+  // The context waits behind its button.
+  await expect.element(page.getByText("sessions")).not.toBeInTheDocument();
+  await page.getByRole("button", { name: "Context" }).click();
+  await expect.element(page.getByText("sessions")).toBeVisible();
+
+  await other.click();
+  await vi.waitFor(() => expect(app.draft()).toBe("Q7: Postgres"));
+  await expect.element(other).toHaveAttribute("aria-pressed", "true");
+  await expect.element(pick).toHaveAttribute("aria-pressed", "false");
+  await expect.element(answer("Q7")).toHaveAttribute("aria-pressed", "false");
+  // The pick's line reads as the Accept line the draft chose.
+  app.setDraft("Q7: sqlite");
+  await expect.element(pick).toHaveAttribute("aria-pressed", "true");
+  app.setDraft("Q7: whichever is cheaper");
+  await expect.element(answer("Q7")).toHaveAttribute("aria-pressed", "true");
+});
+
+it("keys 1-5 in the card move to an asked question's option, and Enter drafts it", async () => {
+  await using app = await openThread(
+    threadWithHistory("thread-decision-asked-keys", 1),
+    undefined,
+    {
+      questions: [asked("Q7")],
+    },
+  );
+  const other = askedOption("Q7", "Postgres");
+  await expect.element(other).toBeVisible();
+  // Typed in the composer, a digit is text.
+  await page.viewport(1400, 900);
+  await userEvent.click(editor());
+  await userEvent.keyboard("2");
+  await vi.waitFor(() => expect(app.draft()).toBe("2"));
+  expect(document.activeElement).not.toBe(other.element());
+  app.setDraft("");
+  // With focus in the card (its header), a digit past the options moves nothing; one of them moves
+  // focus there, and Enter drafts it.
+  const header = page.getByRole("button", { name: "Hide Q7" });
+  // The card, a named group, claims its keys, so upstream's type-to-focus leaves them to it; each option
+  // announces its own.
+  await expect
+    .element(page.getByRole("group", { name: "Question Q7" }))
+    .toHaveAttribute("aria-keyshortcuts", "1 2");
+  await expect.element(other).toHaveAttribute("aria-keyshortcuts", "2");
+  (header.element() as HTMLElement).focus();
+  await userEvent.keyboard("3");
+  expect(document.activeElement).toBe(header.element());
+  await userEvent.keyboard("2");
+  await vi.waitFor(() => expect(document.activeElement).toBe(other.element()));
+  expect(app.draft()).toBe("");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(app.draft()).toBe("Q7: Postgres"));
+});
+
+it("an asked group in the Tracker has no reply to show in the chat", async () => {
+  await using _app = await openThread(
+    threadWithHistory("thread-decision-asked-tracker", 1),
+    undefined,
+    {
+      questions: [asked("Q7")],
+    },
+  );
+  await openTracker();
+  await expect.element(page.getByText("Latest asking", { exact: true })).toBeVisible();
+  expect(page.getByRole("button", { name: /^Show the .* in the chat$/ }).elements()).toHaveLength(
+    0,
+  );
+});
+
 it("names the banner's Open Tracker and a reply's show-in-chat in the shared tooltip", async () => {
   await using _app = await openThread(threadWithHistory("thread-decision-tooltips", 1));
   await expect.element(accept("Q4", "yes")).toBeVisible();
@@ -246,6 +351,7 @@ const decided = (text: string, ordinal: number, vetoed = false) => ({
   text,
   createdAt: "2026-01-01T00:00:00.000Z",
   vetoed,
+  origin: "reply" as const,
 });
 
 it("Yes to all adds one Accept line per pick the draft leaves open, once", async () => {

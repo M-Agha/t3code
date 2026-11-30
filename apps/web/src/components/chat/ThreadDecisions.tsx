@@ -18,6 +18,7 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import { useAtomValue } from "@effect/atom-react";
 import {
   ArrowUpRightIcon,
+  ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   MessageCircleQuestionIcon,
@@ -34,6 +35,7 @@ import {
   Fragment,
   type ReactNode,
   type RefObject,
+  type KeyboardEvent,
   useContext,
   useEffect,
   useId,
@@ -43,6 +45,7 @@ import {
 } from "react";
 
 import { collapseExpandedComposerCursor } from "~/composer-logic";
+import { isEditableFocused } from "~/lib/editableFocus";
 import { assistantCitationNavigation } from "~/lib/assistantCitationNavigation";
 import { parkedContextRecord, parkedContextReference } from "~/lib/composerContextRecords";
 import { formatInlineContextReference } from "~/lib/composerContextReferences";
@@ -75,12 +78,14 @@ import { usePinnedJumpStore } from "./pinnedJumpStore";
 import {
   acceptsPick,
   answerLines,
+  askingOf,
   ariaItemText,
   choicesToReview,
   decidedWithoutAskingByReply,
   decisionMessages,
   type DraftChoice,
   draftLineOf,
+  draftedOption,
   DRAFT_PLAIN_TEXT,
   draftSummary,
   endsAtClosingFence,
@@ -296,6 +301,8 @@ function OptionRow(props: {
   readonly disabled: boolean;
   readonly onChoose: () => void;
   readonly preview?: ReactNode;
+  /** An asked question's option: its number for the card's 1-5 keys, and whether it is the pick. */
+  readonly option?: { readonly index: number; readonly recommended: boolean };
 }) {
   return (
     <div>
@@ -305,6 +312,8 @@ function OptionRow(props: {
         aria-label={props.ariaLabel}
         disabled={props.disabled}
         onClick={props.onChoose}
+        data-option-index={props.option?.index}
+        aria-keyshortcuts={props.option === undefined ? undefined : `${props.option.index}`}
         className={cn(
           OPTION_ROW,
           "min-w-0 flex-1",
@@ -318,6 +327,14 @@ function OptionRow(props: {
           <OptionRadio checked={props.selected} />
         </span>
         <span className="min-w-0 flex-1 text-sm font-medium wrap-anywhere">{props.label}</span>
+        {props.option?.recommended === true ? (
+          <span className="shrink-0 text-xs text-tracker-pick">Recommended</span>
+        ) : null}
+        {props.option === undefined ? null : (
+          <kbd className="shrink-0 font-mono text-xs text-muted-foreground">
+            {props.option.index}
+          </kbd>
+        )}
       </button>
       {props.preview}
     </div>
@@ -347,7 +364,11 @@ function QuestionPanel(props: {
   const { questions, actions } = props;
   const gt = useGT();
   const toggleRef = useRef<HTMLButtonElement>(null);
-  const reply = questions[0].sourceMessageId;
+  // Keyed on the newest asking's own id (a reply, or one ask call), not its run: a run that asks again
+  // opens the card on the new question, even one the owner had collapsed.
+  const reply = questions.reduce((newest, q) =>
+    q.askedAt > newest.askedAt ? q : newest,
+  ).sourceMessageId;
   const threadKey = scopedThreadKey(props.threadRef);
   const stored = useQuestionCardViews((views) => views[threadKey]);
   const setView = (next: QuestionCardView) => useQuestionCardViews.setState({ [threadKey]: next });
@@ -361,6 +382,25 @@ function QuestionPanel(props: {
   const index = questions.indexOf(question);
   const choice = actions.inDraft[question.label];
   const disabled = !actions.canOperate || choice !== undefined;
+  // An asked question's options (t3_question's `ask`), stored the pick first, each drafting its own line.
+  const options = question.options;
+  const drafted = choice === undefined ? null : draftedOption(actions.draft, question);
+  const optionsRef = useRef<HTMLDivElement>(null);
+  // Keys 1-5, with focus in the card, move focus to that option, where Enter drafts it. In the card only:
+  // the card claims them (`aria-keyshortcuts`), so upstream's type-to-focus (`isKeyClaimedInPath`) leaves
+  // them alone there and still sends a digit typed elsewhere to the composer.
+  const optionKeys =
+    options === null || collapsed ? undefined : options.map((_, at) => `${at + 1}`).join(" ");
+  const focusOption = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (optionKeys === undefined || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (!/^[1-5]$/.test(event.key) || isEditableFocused(event.target)) return;
+    const button = optionsRef.current?.querySelector<HTMLButtonElement>(
+      `[data-option-index="${event.key}"]`,
+    );
+    if (button == null || button.disabled) return;
+    event.preventDefault();
+    button.focus();
+  };
   // The card moves on to the next question and keeps focus on its row; with none left, the composer.
   const dismiss = () => {
     const next = neighbourOf(
@@ -406,6 +446,10 @@ function QuestionPanel(props: {
       open={!collapsed}
       onOpenChange={(open) => setCollapsed(!open)}
       data-thread-decision={question.label}
+      role="group"
+      aria-label={`Question ${question.label}`}
+      aria-keyshortcuts={optionKeys}
+      onKeyDown={focusOption}
     >
       <ComposerBanner.Row className="relative rounded-xl px-4 py-1.5 hover:bg-foreground/5">
         <CollapsibleTrigger
@@ -422,9 +466,24 @@ function QuestionPanel(props: {
           {question.keyWords === "" ? null : (
             <>
               <ComposerBanner.Separator />
-              <span className="min-w-0 truncate text-muted-foreground">{question.keyWords}</span>
+              <span
+                className={cn(
+                  "min-w-0 truncate",
+                  // An asked question's key words are its title.
+                  question.origin === "tool"
+                    ? "font-medium text-foreground"
+                    : "text-muted-foreground",
+                )}
+              >
+                {question.keyWords}
+              </span>
             </>
           )}
+          {question.oneWay ? (
+            <span className="shrink-0 rounded-sm bg-warning-surface px-1 text-xs font-medium text-warning-foreground">
+              One-way
+            </span>
+          ) : null}
           {collapsed ? (
             <>
               <ComposerBanner.Separator />
@@ -508,8 +567,50 @@ function QuestionPanel(props: {
               lineBreaks
               className="pt-0.5 text-foreground/85"
             />
-            <div className="-ms-2 mt-1.5 sm:-ms-1.5">
-              {question.pick === "" ? null : (
+            {question.blocks === null ? null : (
+              <p className="mt-1 text-xs text-muted-foreground wrap-anywhere">
+                Blocks: {question.blocks}
+              </p>
+            )}
+            {question.context === null ? null : (
+              <CardContext
+                key={question.label}
+                text={question.context}
+                cwd={props.cwd}
+                threadRef={props.threadRef}
+              />
+            )}
+            <div ref={optionsRef} className="-ms-2 mt-1.5 sm:-ms-1.5">
+              {options !== null ? (
+                options.map((option, at) => {
+                  const recommended = option.label === question.pick;
+                  const preview = [option.detail, recommended ? question.reason : undefined]
+                    .filter((part) => part !== undefined && part !== "")
+                    .join("\n\n");
+                  return (
+                    <OptionRow
+                      key={option.label}
+                      label={option.label}
+                      ariaLabel={`${question.label}: ${option.label}${recommended ? ", recommended" : ""} (adds to your message)`}
+                      selected={drafted === option.label}
+                      disabled={disabled}
+                      option={{ index: at + 1, recommended }}
+                      onChoose={() => choose(decisionMessages.option(question, option.label), true)}
+                      preview={
+                        preview === "" ? undefined : (
+                          <ChatMarkdown
+                            text={preview}
+                            cwd={props.cwd}
+                            threadRef={props.threadRef}
+                            lineBreaks
+                            className="ps-9 pe-2 pb-1.5 text-xs text-foreground/70 sm:ps-8"
+                          />
+                        )
+                      }
+                    />
+                  );
+                })
+              ) : question.pick === "" ? null : (
                 <OptionRow
                   label={`Accept: ${question.pick}`}
                   ariaLabel={`Accept ${question.label}: ${question.pick} (adds to your message)`}
@@ -532,7 +633,7 @@ function QuestionPanel(props: {
               <OptionRow
                 label="Answer…"
                 ariaLabel={`Answer ${question.label} in the composer`}
-                selected={choice === "answer"}
+                selected={choice === "answer" && drafted === null}
                 disabled={disabled}
                 onChoose={() => choose(decisionMessages.answer(question), false)}
               />
@@ -548,6 +649,45 @@ function QuestionPanel(props: {
         </ComposerBanner.Scroll>
       </CollapsiblePanel>
     </Collapsible>
+  );
+}
+
+/** An asked question's context (t3_question's `ask`), collapsed until shown. */
+function CardContext(props: {
+  readonly text: string;
+  readonly cwd: string | undefined;
+  readonly threadRef: ScopedThreadRef;
+}) {
+  const [shown, setShown] = useState(false);
+  const id = useId();
+  return (
+    <div className="-ms-2 mt-1 sm:-ms-1.5">
+      <Button
+        size="xs"
+        variant="ghost-muted"
+        aria-expanded={shown}
+        aria-controls={id}
+        onClick={() => setShown(!shown)}
+      >
+        {shown ? (
+          <ChevronDownIcon className="size-3.5" />
+        ) : (
+          <ChevronRightIcon className="size-3.5" />
+        )}
+        Context
+      </Button>
+      {shown ? (
+        <div id={id}>
+          <ChatMarkdown
+            text={props.text}
+            cwd={props.cwd}
+            threadRef={props.threadRef}
+            lineBreaks
+            className="ps-2 pe-2 pb-1 text-xs text-foreground/80"
+          />
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -714,11 +854,14 @@ function useShowReply(threadRef: ScopedThreadRef) {
   };
 }
 
-/** A reply group's heading: which reply, its age, and a button that shows it in the chat. */
+/**
+ * A reply group's heading: which reply, its age, and a button that shows it in the chat. A group asked
+ * or recorded through t3_question has no message to show (`onShow` undefined).
+ */
 function ReplyHeading(props: {
   readonly title: string;
   readonly at: string;
-  readonly onShow: () => void;
+  readonly onShow: (() => void) | undefined;
   readonly children?: ReactNode;
 }) {
   return (
@@ -726,19 +869,21 @@ function ReplyHeading(props: {
       <span className="font-medium text-foreground/80">{props.title}</span>
       <Dot />
       <RelativeTime timestamp={props.at} />
-      <SharedTooltipTrigger
-        render={
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            aria-label={`Show the ${props.title.toLowerCase()} in the chat`}
-            onClick={props.onShow}
-          />
-        }
-        label="Show in the chat"
-      >
-        <ArrowUpRightIcon />
-      </SharedTooltipTrigger>
+      {props.onShow === undefined ? null : (
+        <SharedTooltipTrigger
+          render={
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label={`Show the ${props.title.toLowerCase()} in the chat`}
+              onClick={props.onShow}
+            />
+          }
+          label="Show in the chat"
+        >
+          <ArrowUpRightIcon />
+        </SharedTooltipTrigger>
+      )}
       {props.children === undefined ? null : <span className="ms-auto">{props.children}</span>}
     </div>
   );
@@ -966,7 +1111,7 @@ function SelectDock(props: {
   const added = answerLines(selected, choice, actions.inDraft);
   const skipped = choice === "accept" ? selected.filter((question) => question.pick === "") : [];
   const existing = actions.draft.split("\n").filter((line) => line.trim() !== "");
-  const replies = new Set(selected.map((question) => question.sourceMessageId)).size;
+  const replies = new Set(selected.map(askingOf)).size;
   const previewRef = useRef<HTMLDivElement>(null);
   const addedKey = added.join("\n");
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the capped preview to the lines this action adds, which come last
@@ -1055,6 +1200,8 @@ function SelectDock(props: {
 }
 
 const replyTitle = (index: number) => (index === 0 ? "Latest reply" : "Earlier reply");
+// A group the agent asked or recorded through t3_question: no reply holds it.
+const askedTitle = (index: number) => (index === 0 ? "Latest asking" : "Earlier asking");
 
 /**
  * The one-time read-back (MAIN-129), on this click only: the judge reads the messages from before it
@@ -1420,15 +1567,18 @@ function QuestionsTab(props: {
       {unreadLinesBar}
       <ScrollArea className="min-h-0 flex-1">
         {groups.map((group, index) => {
-          const title = replyTitle(index);
           const [first] = group.items;
-          const show = () =>
-            showReply(
-              MessageId.make(group.messageId),
-              first === undefined || first.keyWords === ""
-                ? (first?.label ?? "")
-                : `${first.label}, ${first.keyWords}`,
-            );
+          const asked = first?.origin === "tool";
+          const title = asked ? askedTitle(index) : replyTitle(index);
+          const show = asked
+            ? undefined
+            : () =>
+                showReply(
+                  MessageId.make(group.messageId),
+                  first === undefined || first.keyWords === ""
+                    ? (first?.label ?? "")
+                    : `${first.label}, ${first.keyWords}`,
+                );
           const selectable = group.items.filter((question) => !drafted(question));
           const picks = answerLines(group.items, "accept", actions.inDraft);
           return (
@@ -1885,9 +2035,13 @@ function DecisionsTab(props: {
           return (
             <section key={group.messageId} aria-label="Decided without asking">
               <ReplyHeading
-                title={`Decided without asking · ${replyTitle(index).toLowerCase()}`}
+                title={`Decided without asking · ${(first?.origin === "tool" ? askedTitle(index) : replyTitle(index)).toLowerCase()}`}
                 at={group.at}
-                onShow={() => showReply(MessageId.make(group.messageId), first?.text ?? "")}
+                onShow={
+                  first?.origin === "tool"
+                    ? undefined
+                    : () => showReply(MessageId.make(group.messageId), first?.text ?? "")
+                }
               />
               <ul>
                 {group.items.map((item) => (

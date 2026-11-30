@@ -7,6 +7,7 @@ import {
   finderReading,
   judgedClosing,
   type JudgedQuestion,
+  matchedOption,
   readReplyDecisions,
   sentToFinder,
   splitQuestion,
@@ -72,6 +73,36 @@ describe("readReplyDecisions", () => {
   });
 });
 
+describe("matchedOption", () => {
+  const options = [{ label: "Postgres" }, { label: "SQLite" }];
+  const chose = (message: string) => matchedOption(message, "Q6", options, "SQLite");
+  it("reads the option a question's own part names, as the card's buttons draft it", () => {
+    expect(chose("Q6: Postgres")).toBe("Postgres");
+    expect(chose("q6: postgres.\nQ7: no")).toBe("Postgres");
+    expect(chose("Q5: yes\nQ6: SQLite!")).toBe("SQLite");
+    expect(chose("Q6: Postgres, but only on main")).toBeNull();
+  });
+  it("takes the pick on an assent to the question or to the picks", () => {
+    expect(chose("Q6: yes")).toBe("SQLite");
+    expect(chose("go with your picks")).toBe("SQLite");
+    expect(chose("Q6: no")).toBeNull();
+  });
+  it("reads an option that says yes as that option, not as an assent to the pick", () => {
+    const yesNo = [{ label: "Yes" }, { label: "No" }];
+    expect(matchedOption("Q7: Yes", "Q7", yesNo, "No")).toBe("Yes");
+    expect(matchedOption("Q7: ok", "Q7", yesNo, "No")).toBe("No");
+  });
+  it("records no pick for the picks taken with an exception the judge reads", () => {
+    expect(chose("Go with your picks.")).toBe("SQLite");
+    expect(chose("go with your picks, but Postgres for the cache")).toBeNull();
+  });
+  it("reads a message naming no label only when it says an option exactly", () => {
+    expect(chose("Postgres")).toBe("Postgres");
+    expect(chose("Postgres would be better")).toBeNull();
+    expect(chose("Q7: Postgres")).toBeNull();
+  });
+});
+
 describe("splitQuestion", () => {
   it.each([
     [
@@ -105,10 +136,10 @@ describe("splitQuestion", () => {
 
 describe("closingFor", () => {
   const open: OpenQuestion[] = [
-    { label: "Q3", sourceMessageId: "m1", askedAt: "2026-01-01T00:00:00.000Z" },
-    { label: "Q6", sourceMessageId: "m1", askedAt: "2026-01-01T00:00:00.000Z" },
-    { label: "Q4", sourceMessageId: "m2", askedAt: "2026-01-02T00:00:00.000Z" },
-    { label: "Q5", sourceMessageId: "m2", askedAt: "2026-01-02T00:00:00.000Z" },
+    { label: "Q3", turn: "m1", askedAt: "2026-01-01T00:00:00.000Z" },
+    { label: "Q6", turn: "m1", askedAt: "2026-01-01T00:00:00.000Z" },
+    { label: "Q4", turn: "m2", askedAt: "2026-01-02T00:00:00.000Z" },
+    { label: "Q5", turn: "m2", askedAt: "2026-01-02T00:00:00.000Z" },
   ];
 
   it.each([
@@ -144,13 +175,13 @@ describe("judgedClosing", () => {
   const open: JudgedQuestion[] = [
     {
       label: "Q4",
-      sourceMessageId: "m2",
+      turn: "m2",
       askedAt: "2026-01-02T00:00:00.000Z",
       text: "Q4, rename: Rename it? My pick is yes: clearer.",
     },
     {
       label: "Q5",
-      sourceMessageId: "m2",
+      turn: "m2",
       askedAt: "2026-01-02T00:00:00.000Z",
       text: "Q5, merge: Merge the PR? My pick is yes: green.",
     },
