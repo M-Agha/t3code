@@ -72,6 +72,7 @@ reasons are the ones they accepted.
 | `(fork) parked: a park on a moving or moved thread is refused, naming where it went`                  | Parked items                  |
 | `(fork) client: a saved thread list is resumed only by the app version that saved it`                 | A shared shell cache          |
 | `(fork) tracker: text on the card and the Tracker shows <key> as written, not as a tag`               | Questions and decisions       |
+| `(fork) decisions: t3_question reports a closed question first and gives message ids to cite`         | Questions and decisions       |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -223,22 +224,41 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   Questions tab listed 51 open questions of one thread, one of them live: the judge never reads a
   message from before its cutoff, and a question later work made moot stays open until answered.
   `list` gives the thread's questions, open ones first in asking order, then at most 50 closed ones
-  newest first (label, text, state, `askedIn`, `askedAt`). `answer` closes one as `answered` with the
-  owner's `words` and `source`, the id of the message they said them in, which must be one a person
-  typed in that thread (the user-authored test the judge reads by) whose run has started (`runStarted`:
-  its `startedAt` is set, or it has no run), so a send still queued, which the owner can cancel and
-  `t3_queue` can edit, is refused, and `words` must appear in its text, whitespace runs collapsed
-  and case ignored; anything else is refused. The source may predate the question: the owner can
-  state a preference before it is asked, and the quote keeps the stored answer their own words. `drop`
-  closes one as `dropped` with a `reason`; the owner is told nothing but the row. `words` and
-  `reason` are `ThreadParkedText` (trimmed, not blank), checked before the service sees them. Both are guarded as
-  Dismiss is: only an open question, named by the `label` and `askedIn` the list gave, so one asked
-  again since is refused ("was asked again since you listed it; list again"). Only a main thread's
-  agent settles: `ThreadDecisions.settle` and `agentQuestions` refuse what `park` refuses (a side
-  chat, a subagent or delegated task, a workflow step; `QUESTION_REFUSAL`) through `threadRole`, the
-  check taken out of `park` so both run the one SQL. The row keeps the ordinary closed states, marked
-  `settled_by = 'agent'` (fork migration 008, `ThreadDecisionQuestion.settledByAgent`), so counts,
-  groups and the re-ask rules treat it as any closed question. A column rather than new states: a
+  newest first (label, text, state, `askedIn`, `askedAt`, `answerMessageId`: the message that answered
+  it or that the agent cited). An open one also carries `typedSince`: the ids of the owner's newest
+  messages (at most 3, newest first, `TYPED_SINCE_LIMIT`) typed since it was asked that reached the
+  agent, so `answer` has an id to cite; no other tool shows the agent a message id. `list` reads them
+  only when a question is open. `answer` closes one as `answered` with the owner's `words` and
+  `source`, the id of the message they said them in, which must be one a person typed in that thread
+  (the user-authored test the judge reads by) whose run has started (`runStarted`: its `startedAt` is
+  set, or it has no run), so a send still queued, which the owner can cancel and `t3_queue` can edit,
+  is refused, and `words` must appear in its text, whitespace runs collapsed and case ignored; anything
+  else is refused (`typedToAgent` is that test, shared by `typedSince`). The source may predate the
+  question: the owner can state a preference before it is asked, and the quote keeps the stored answer
+  their own words. Without `source`, the owner's newest such message since the question was asked is
+  read, quote check and all; with none since, the call is refused saying so. The result then names the
+  message read (", citing u4"), and `words` not in it are refused as not in the newest, pointing at the
+  others in `typedSince`: the newest may not be the message that answered. A question already closed,
+  by the owner's message, a card, Dismiss or the agent, is reported before any of these checks,
+  whatever `source` says, and as a result, not an error: "Q2 is already answered by the user's message
+  u2: "Q2: Include him". Nothing to settle." (2026-11-30: the work Mac's lead reported an agent that
+  asked Q1-Q3, whose answers the parser had closed from the owner's "Q1: English / Q2: Include him /
+  Q3: Leave it out"; not knowing, it called `answer` with `source: "latest"` and was refused as citing
+  no message.) The description says the owner's message closes most questions by itself, so `list`
+  comes first and `answer` is for one it left open; with the two new fields it grew
+  `mcpToolListJsonBytes` from 65568 to 65655 (`agentContextBudget.json`). Eval cases
+  `question-closed-by-message` (the report) and `question-answer-without-source`
+  (`evals/mcp-tool-use/cases/questions.ndjson`) hold it. `drop` closes one as `dropped` with a
+  `reason`; the owner is told nothing but the row. `words` and `reason` are `ThreadParkedText`
+  (trimmed, not blank), checked before the service sees them. Both are guarded as Dismiss is: only an
+  open question, named by the `label` and `askedIn` the list gave, so one asked again since and still
+  open is refused ("was asked again since you listed it; list again"); a closed one is reported as
+  above. Only a main thread's agent settles: `ThreadDecisions.settle` and `agentQuestions` refuse what
+  `park` refuses (a side chat, a subagent or delegated task, a workflow step; `QUESTION_REFUSAL`)
+  through `threadRole`, the check taken out of `park` so both run the one SQL. The row keeps the
+  ordinary closed states, marked `settled_by = 'agent'` (fork migration 008,
+  `ThreadDecisionQuestion.settledByAgent`), so counts, groups and the re-ask rules treat it as any
+  closed question. A column rather than new states: a
   client from before still lists the row (as answered or not a decision), where an unknown state is
   dropped (`ForwardCompatibleArray`), and the read-back's record needed a migration anyway. The
   Decisions tab's row says "Settled by the agent" before the words or the reason, and its Reopen
@@ -256,14 +276,18 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   spawn_agent) shares its parent's thread, so the main-thread check lets it through, as for
   `t3_park`. On conflict: `threadRole` stays the one check `park` and `t3_question` share, and
   follows `isListedThreadLineage` as `park` does (Parked items). Tests: `ThreadDecisions.test.ts`
-  "lists the thread's questions for its agent, …", "lists every open question and only the 50
-  newest closed ones", "answers an open question with the user's words and drops one, …", "cites
-  only a message the user typed in this thread …", "answers only in the user's own words, from a
-  message that reached the agent", "refuses to settle a question asked again since …", "Undo of an
-  agent's settlement is Reopen, …", "a question closed by the user's message or Dismiss is not the
-  agent's, …" and "refuses t3_question's list, settle, ask and decided in every thread park refuses";
-  `core.test.ts` "t3_question lists, answers, drops, asks and records …" (a blank reason refused there); `ForkMigrations.test.ts` "008 marks no existing question …"; the browser
-  test "an agent's settling reads as the agent's, …".
+  "lists the thread's questions for its agent, …", "lists every open question and only the 50 newest
+  closed ones", "answers an open question with the user's words and drops one, …", "cites only a
+  message the user typed in this thread …", "answers only in the user's own words, from a message that
+  reached the agent", "refuses to settle a question asked again since …", "reports a question already
+  closed before checking the cited source" (a stale `askedIn` too), "lists the user's messages since an
+  open question was asked, and answers from the newest without a source", "Undo of an agent's
+  settlement is Reopen, …", "a question closed by the user's message or Dismiss is not the agent's, …"
+  and "refuses t3_question's list, settle, ask and decided in every thread park refuses";
+  `core.test.ts` "t3_question lists, answers, drops, asks and records …" (a blank reason refused there;
+  `typedSince`, an answer without `source` naming the message read, and a closed one reported);
+  `ForkMigrations.test.ts` "008 marks no existing question …"; the browser test "an agent's settling
+  reads as the agent's, …".
 - **Asked through t3_question** (`ask` and `decided`; the owner's Q67 and Q69 via the work lead, and
   Q97, MAIN-149, 2026-11-30): an agent asks with options and keeps working. A Q-block ends the turn
   and AskUserQuestion pauses it; `ask` records the questions and returns at once, `[{label, askedIn,
