@@ -3235,11 +3235,12 @@ it.effect("answers an open question with the user's words and drops one, as by t
     yield* message("u4", "r4", "user", "Q6: yes");
     yield* decisions.sync(threadId);
     assert.isFalse((yield* question("Q6"))?.settledByAgent);
-    // Only an open one is settled.
-    const closed = yield* Effect.flip(
-      decisions.settle({ ...(yield* listed("Q6")), action: "drop", reason: "moot" }),
+    // Only an open one is settled; a closed one is reported, not refused.
+    assert.strictEqual(
+      yield* decisions.settle({ ...(yield* listed("Q6")), action: "drop", reason: "moot" }),
+      `Q6 is already answered by the user's message u4: "Q6: yes". Nothing to settle.`,
     );
-    assert.strictEqual(closed.message, "not settled: Q6 is already answered.");
+    assert.strictEqual((yield* question("Q6"))?.state, "answered");
     const unknown = yield* Effect.flip(
       decisions.settle({ threadId, label: "Q9", askedIn: "a1", action: "drop", reason: "moot" }),
     );
@@ -3314,7 +3315,11 @@ it.effect("answers only in the user's own words, from a message that reached the
       "not settled: `words` are not in u0; quote the user's own words from it.",
     );
     assert.strictEqual((yield* question("Q4"))?.state, "open");
-    yield* decisions.settle({ ...q4, action: "answer", words: "resume it", source: "u0" });
+    // Cited by the agent, so the result names no message.
+    assert.strictEqual(
+      yield* decisions.settle({ ...q4, action: "answer", words: "resume it", source: "u0" }),
+      "Q4 is closed in the user's Tracker as settled by you; they can undo it there.",
+    );
     const answered = yield* question("Q4");
     assert.deepEqual(
       [answered?.state, answered?.answerText, answered?.answerMessageId],
@@ -3355,6 +3360,135 @@ it.effect("refuses to settle a question asked again since the agent listed it", 
       ["open", "a2"],
     );
   }).pipe(Effect.provide(withDecisions)),
+);
+
+// The work Mac's report: the parser closed Q1-Q3 from the user's message before the agent called `answer`,
+// citing "latest", which no message is.
+it.effect("reports a question already closed before checking the cited source", () =>
+  Effect.gen(function* () {
+    const decisions = yield* ThreadDecisions.ThreadDecisions;
+    yield* seed();
+    yield* run("r1", 1, "completed");
+    yield* message("a1", "r1", "assistant", asks("Q1", "Q2", "Q3", "Q4", "Q5"));
+    yield* run("r2", 2, "completed", nextAt());
+    yield* message("u2", "r2", "user", "Q1: English\nQ2: Include him\nQ3: Leave it out");
+    yield* decisions.sync(threadId);
+    assert.deepEqual(yield* states(), {
+      Q1: "answered",
+      Q2: "answered",
+      Q3: "answered",
+      Q4: "open",
+      Q5: "open",
+    });
+    yield* decisions.settle({ ...(yield* listed("Q4")), action: "drop", reason: "moot" });
+    yield* decisions.dismiss(yield* target("Q5"));
+    const seen = yield* decisions.agentQuestions(threadId);
+    assert.deepEqual(
+      seen.filter((q) => q.label <= "Q3").map((q) => [q.label, q.answerMessageId, q.typedSince]),
+      [
+        ["Q1", "u2", []],
+        ["Q2", "u2", []],
+        ["Q3", "u2", []],
+      ],
+    );
+    for (const [label, said] of [
+      [
+        "Q2",
+        `Q2 is already answered by the user's message u2: "Q2: Include him". Nothing to settle.`,
+      ],
+      ["Q4", `Q4 is already dropped by you: "moot". Nothing to settle.`],
+      ["Q5", "Q5 is already dismissed by the user. Nothing to settle."],
+    ] as const) {
+      const listedRow = seen.find((q) => q.label === label);
+      assert.strictEqual(
+        yield* decisions.settle({
+          threadId,
+          label,
+          askedIn: listedRow?.askedIn ?? "",
+          action: "answer",
+          words: "Include him",
+          source: "latest",
+        }),
+        said,
+      );
+    }
+    // Closed is reported first, even when the question was asked again since the agent listed it.
+    assert.strictEqual(
+      yield* decisions.settle({
+        threadId,
+        label: "Q2",
+        askedIn: "stale",
+        action: "drop",
+        reason: "moot",
+      }),
+      `Q2 is already answered by the user's message u2: "Q2: Include him". Nothing to settle.`,
+    );
+    assert.deepEqual(
+      [(yield* question("Q2"))?.settledByAgent, (yield* question("Q5"))?.state],
+      [false, "dismissed"],
+    );
+  }).pipe(Effect.provide(withDecisions)),
+);
+
+it.effect(
+  "lists the user's messages since an open question was asked, and answers from the newest without a source",
+  () =>
+    Effect.gen(function* () {
+      const decisions = yield* ThreadDecisions.ThreadDecisions;
+      yield* seed();
+      yield* run("r0", 0, "completed", nextAt());
+      yield* message("u0", "r0", "user", "before anything was asked");
+      yield* run("r1", 1, "completed");
+      yield* message("a1", "r1", "assistant", REPLY);
+      yield* decisions.sync(threadId);
+      const [q4] = yield* decisions.agentQuestions(threadId);
+      assert.deepEqual([q4?.label, q4?.typedSince], ["Q4", []]);
+      // Nothing typed since it was asked: no source to read, and the error says so.
+      const nothing = yield* Effect.flip(
+        decisions.settle({ ...(yield* listed("Q4")), action: "answer", words: "before" }),
+      );
+      assert.strictEqual(
+        nothing.message,
+        "not settled: the user typed nothing that reached you since Q4 was asked; cite the message that answers it as `source`.",
+      );
+      yield* run("r2", 2, "completed", nextAt());
+      for (const id of ["u1", "u2", "u3"]) yield* message(id, "r2", "user", `${id}: carry on`);
+      yield* message("u4", "r2", "user", "resume it, and rename nothing");
+      // Not the agent's to read: a send still queued, and an automation's message.
+      yield* message("u-auto", "r2", "user", "resume it", { scheduledTaskId: "task" });
+      yield* run("r3", 3, "queued");
+      yield* message("u-queued", "r3", "user", "resume it");
+      yield* decisions.sync(threadId);
+      const listedRows = yield* decisions.agentQuestions(threadId);
+      assert.deepEqual(
+        listedRows.map((q) => [q.label, q.typedSince, q.answerMessageId]),
+        [
+          ["Q4", ["u4", "u3", "u2"], null],
+          ["Q5", ["u4", "u3", "u2"], null],
+        ],
+      );
+      // `words` are still quoted from the message read.
+      const unquoted = yield* Effect.flip(
+        decisions.settle({ ...(yield* listed("Q4")), action: "answer", words: "carry on" }),
+      );
+      // The newest may not be the one that answers: the error points at the others listed.
+      assert.strictEqual(
+        unquoted.message,
+        "not settled: `words` are not in u4, the user's newest message since Q4 was asked; quote their words from it, or cite another from `typedSince` as `source`.",
+      );
+      // The agent cited no message, so the result names the one read.
+      assert.strictEqual(
+        yield* decisions.settle({ ...(yield* listed("Q4")), action: "answer", words: "resume it" }),
+        "Q4 is closed in the user's Tracker as settled by you, citing u4; they can undo it there.",
+      );
+      const answered = yield* question("Q4");
+      assert.deepEqual(
+        [answered?.state, answered?.answerText, answered?.answerMessageId],
+        ["answered", "resume it", "u4"],
+      );
+      const relisted = (yield* decisions.agentQuestions(threadId)).find((q) => q.label === "Q4");
+      assert.deepEqual([relisted?.answerMessageId, relisted?.typedSince], ["u4", []]);
+    }).pipe(Effect.provide(withDecisions)),
 );
 
 it.effect("Undo of an agent's settlement is Reopen, and a re-ask clears it too", () =>
