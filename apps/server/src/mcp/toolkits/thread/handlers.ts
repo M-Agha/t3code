@@ -189,13 +189,13 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           label: yield* required(input.label, "label"),
           askedIn: yield* required(input.askedIn, "askedIn"),
         };
-        yield* (
+        const message = yield* (
           input.action === "answer"
             ? decisions.settle({
                 ...question,
                 action: "answer",
                 words: yield* required(input.words, "words"),
-                source: yield* required(input.source, "source"),
+                source: input.source,
               })
             : decisions.settle({
                 ...question,
@@ -203,9 +203,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
                 reason: yield* required(input.reason, "reason"),
               })
         ).pipe(Effect.mapError(questionFailure));
-        return {
-          message: `${question.label} is closed in the user's Tracker as settled by you; they can undo it there.`,
-        };
+        return { message };
       }),
     ),
   ),

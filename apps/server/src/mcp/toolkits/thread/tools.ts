@@ -319,7 +319,7 @@ const AskedQuestionInput = Schema.Struct({
 const QuestionTool = Tool.make("t3_question", {
   ...commandTool,
   description:
-    "This thread's Q-labelled questions in the user's Tracker. ask: put `questions` to the user; returns at once with each `label` (numbered for you) and `askedIn`, so keep working and read answers later with list. Only choices the user must make: `key` 2-3 words, a `question` that stands alone, optional `context` (markdown, shown collapsed) and 2-5 `options` (short `label`, no colon), your `pick` (an option's label) and `reason`; `blocks`: what waits on it; `oneWay`; `label`: re-ask one you asked here. Do not repeat them in a reply's Q-block, the way to ask without this tool. decided: `items` you chose without asking; the user can veto each. list: open first, with answers. answer: close an open one with the user's own `words`, citing `source`, the id of their message that said them. drop: close one made moot or replaced, with a `reason`. Pass `label` and `askedIn` as list gave them; one asked again since is refused, so list again. Never answer what the user did not say. Main thread only, never from a subagent.",
+    "This thread's Q-labelled questions in the user's Tracker. ask: put `questions` to the user; returns at once with each `label` (numbered for you) and `askedIn`, so keep working and read answers later with list. Only choices the user must make: `key` 2-3 words, a `question` that stands alone, optional `context` (markdown, shown collapsed) and 2-5 `options` (short `label`, no colon), your `pick` (an option's label) and `reason`; `blocks`: what waits on it; `oneWay`; `label`: re-ask one you asked here. Do not repeat them in a reply's Q-block, the way to ask without this tool. decided: `items` you chose without asking; the user can veto each. list: open first, with answers. The user's message closes most by itself, so list first; answer only one it left open, with the user's own `words` from their message `source` (an id from `typedSince`; omitted, their newest since). drop: close one made moot or replaced, with a `reason`. Pass `label` and `askedIn` as list gave them; one asked again since is refused, so list again. Never answer what the user did not say. Main thread only, never from a subagent.",
   parameters: Schema.Struct({
     action: Schema.Literals(["list", "answer", "drop", "ask", "decided"]),
     label: Schema.optional(ThreadDecisionLabel),
@@ -343,6 +343,8 @@ const QuestionTool = Tool.make("t3_question", {
           options: Schema.NullOr(Schema.Array(ThreadDecisionOption)),
           pick: Schema.String,
           answer: Schema.NullOr(Schema.String),
+          answerMessageId: Schema.NullOr(Schema.String),
+          typedSince: Schema.Array(Schema.String),
           matchedOption: Schema.NullOr(Schema.String),
           answeredBy: Schema.NullOr(Schema.Literals(["user", "agent"])),
           revisions: Schema.Array(

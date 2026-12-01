@@ -414,6 +414,13 @@ export interface AgentQuestion {
   readonly pick: string;
   /** The owner's part of the message that answered it, the agent's quoted words, or its drop reason. */
   readonly answer: string | null;
+  /** The message that answered it, or that the agent cited; null while open, and for a card or a drop. */
+  readonly answerMessageId: string | null;
+  /**
+   * While open, the user's newest messages typed since it was asked that reached the agent (newest first,
+   * at most TYPED_SINCE_LIMIT): what `answer` can cite as `source`. Empty once closed.
+   */
+  readonly typedSince: ReadonlyArray<string>;
   /** The option the answer chose, when it reads as one. */
   readonly matchedOption: string | null;
   /** Who closed it: the owner (a message, a card, Dismiss) or this thread's agent; null while open. */
@@ -450,18 +457,49 @@ const quotes = (text: string, words: string) => {
 /** t3_question lists at most this many closed questions, newest first, after every open one. */
 const AGENT_QUESTIONS_CLOSED_LIMIT = 50;
 
+/** An open question lists at most this many of the user's messages since it was asked (`typedSince`). */
+const TYPED_SINCE_LIMIT = 3;
+
 /**
  * An agent settling one of its own thread's open questions, as t3_question lists it (`label` and
- * `askedIn`). `answer`: the user's words, said in their message `source`. `drop`: moot or replaced.
+ * `askedIn`). `answer`: the user's words, said in their message `source`; without one, their newest
+ * message since the question was asked. `drop`: moot or replaced.
  */
 export type ThreadQuestionSettlement = {
   readonly threadId: ThreadId;
   readonly label: string;
   readonly askedIn: string;
 } & (
-  | { readonly action: "answer"; readonly words: string; readonly source: string }
+  | {
+      readonly action: "answer";
+      readonly words: string;
+      readonly source?: string | undefined;
+    }
   | { readonly action: "drop"; readonly reason: string }
 );
+
+/**
+ * What `settle` says of a question closed before the call, the parser's or Dismiss's closing included: who
+ * closed it, from which message, and the answer or reason, so the agent reads the answer instead of retrying.
+ */
+const alreadyClosed = (row: {
+  readonly label: string;
+  readonly state: string;
+  readonly answerText: string | null;
+  readonly answerMessageId: string | null;
+  readonly settledBy: string | null;
+}) => {
+  const by =
+    row.settledBy === "agent"
+      ? row.answerMessageId === null
+        ? "you"
+        : `you, citing the user's message ${row.answerMessageId}`
+      : row.answerMessageId === null
+        ? "the user"
+        : `the user's message ${row.answerMessageId}`;
+  const answer = answerForAgent(row);
+  return `${row.label} is already ${row.state} by ${by}${answer === null ? "" : `: "${answer}"`}. Nothing to settle.`;
+};
 
 export class ThreadDecisions extends Context.Service<
   ThreadDecisions,
@@ -488,8 +526,13 @@ export class ThreadDecisions extends Context.Service<
     readonly agentQuestions: (
       threadId: ThreadId,
     ) => Effect.Effect<ReadonlyArray<AgentQuestion>, ThreadDecisionsError>;
-    /** Closes an open question as its agent settled it (t3_question's `answer` and `drop`). */
-    readonly settle: (input: ThreadQuestionSettlement) => Effect.Effect<void, ThreadDecisionsError>;
+    /**
+     * Closes an open question as its agent settled it (t3_question's `answer` and `drop`); says so, or how
+     * it was already closed.
+     */
+    readonly settle: (
+      input: ThreadQuestionSettlement,
+    ) => Effect.Effect<string, ThreadDecisionsError>;
     /**
      * Records questions its agent asks through t3_question's `ask`, at once, with the next labels; a
      * `label` re-asks one it asked so before, as a new revision, reopening it if closed.
@@ -614,6 +657,12 @@ export const layer = Layer.effect(
     // `rolled_back` (CheckpointRollbackService); upstream's timeline hides them
     // (createOrchestrationV2TurnItemVisibility), and the Tracker reads the same transcript.
     const inTranscript = () => sql`(run.status IS NOT 'rolled_back')`;
+
+    // A messages row (its run joined as `run`) a person typed that reached the agent: what t3_question's
+    // `answer` may cite (MAIN-127). A send still queued is not one: the owner can cancel it, t3_queue edit it.
+    const typedToAgent = () => sql`(
+      message.role = 'user' AND ${userAuthored()} AND ${runStarted()} AND ${inTranscript()}
+    )`;
 
     // The run whose t3_question `ask` asked a question's current wording (its revision of that `askedIn`),
     // for the fork_thread_decision_questions row in scope; NULL for a reply's question, or an ask from no run.
@@ -2196,6 +2245,17 @@ export const layer = Layer.effect(
       });
     });
 
+    // The thread's newest messages the user typed that reached the agent, newest first.
+    const newestTyped = (threadId: ThreadId, limit: number) =>
+      sql<{ readonly id: string; readonly createdAt: string }>`
+        SELECT message.message_id AS id, message.created_at AS "createdAt"
+        FROM orchestration_v2_projection_messages AS message
+        LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = message.run_id
+        WHERE message.thread_id = ${threadId} AND ${typedToAgent()}
+        ORDER BY message.created_at DESC, message.message_id DESC
+        LIMIT ${limit}
+      `;
+
     // Open first in asking order, those that block something first within one asking; then the newest closed.
     const agentQuestions = Effect.fn("ThreadDecisions.agentQuestions")(function* (
       threadId: ThreadId,
@@ -2204,9 +2264,13 @@ export const layer = Layer.effect(
       return yield* Effect.gen(function* () {
         const columns = sql`label, text, state, source_message_id AS "askedIn", asked_at AS "askedAt",
           origin, options_json AS "optionsJson", pick, answer_text AS "answerText",
-          matched_option AS "matchedOption", settled_by AS "settledBy"`;
+          answer_message_id AS "answerMessageId", matched_option AS "matchedOption",
+          settled_by AS "settledBy"`;
         const rows = yield* sql<
-          Pick<AgentQuestion, "label" | "text" | "state" | "askedIn" | "askedAt"> &
+          Pick<
+            AgentQuestion,
+            "label" | "text" | "state" | "askedIn" | "askedAt" | "answerMessageId"
+          > &
             Pick<QuestionRow, "origin" | "optionsJson" | "pick" | "matchedOption" | "settledBy"> & {
               readonly answerText: string | null;
             }
@@ -2239,6 +2303,10 @@ export const layer = Layer.effect(
           WHERE thread_id = ${threadId}
           ORDER BY revision
         `;
+        // The newest few after an open question's asking are among the thread's newest few: one read serves all.
+        const typed = rows.some((row) => row.state === "open")
+          ? yield* newestTyped(threadId, TYPED_SINCE_LIMIT)
+          : [];
         return rows.map((row): AgentQuestion => ({
           label: row.label,
           text: row.text,
@@ -2249,6 +2317,11 @@ export const layer = Layer.effect(
           options: optionsOf(row.optionsJson),
           pick: row.origin === "tool" ? (row.pick ?? "") : splitQuestion(row.text).pick,
           answer: answerForAgent(row),
+          answerMessageId: row.answerMessageId,
+          typedSince:
+            row.state === "open"
+              ? typed.filter((message) => message.createdAt > row.askedAt).map(({ id }) => id)
+              : [],
           matchedOption: row.matchedOption,
           answeredBy: row.state === "open" ? null : row.settledBy === "agent" ? "agent" : "user",
           revisions: revisions
@@ -2258,67 +2331,87 @@ export const layer = Layer.effect(
       }).pipe(Effect.mapError(fail("Could not list this thread's questions.")));
     });
 
-    // Guarded as Dismiss is, and like it outside the thread's lock: only an open question as listed (its
-    // `askedIn`), so a re-ask since is refused. The words must be quoted from a message the user typed here
-    // that reached the agent (MAIN-127); it may predate the question, since the owner can state a
-    // preference before it is asked, and the quote keeps the stored answer theirs.
+    // Outside the thread's lock, as Dismiss: a closed question is reported first (the parser often closed it
+    // already), then a re-ask since listing is refused. The words are quoted from a message the user typed
+    // that reached the agent; a cited one may predate the question (a preference stated early), an omitted
+    // one is the newest since it was asked.
     const settle = Effect.fn("ThreadDecisions.settle")(function* (input: ThreadQuestionSettlement) {
       yield* refuseUnlessMain(input.threadId);
       const now = DateTime.formatIso(yield* DateTime.now);
       const outcome = yield* Effect.gen(function* () {
+        const [current] = yield* sql<{
+          readonly label: string;
+          readonly state: string;
+          readonly askedIn: string;
+          readonly askedAt: string;
+          readonly answerText: string | null;
+          readonly answerMessageId: string | null;
+          readonly settledBy: string | null;
+        }>`
+          SELECT label, state, source_message_id AS "askedIn", asked_at AS "askedAt",
+            answer_text AS "answerText", answer_message_id AS "answerMessageId", settled_by AS "settledBy"
+          FROM fork_thread_decision_questions
+          WHERE thread_id = ${input.threadId} AND label = ${input.label}
+        `;
+        if (current === undefined) return "unknown" as const;
+        if (current.state !== "open") return { alreadyClosed: alreadyClosed(current) } as const;
+        if (current.askedIn !== input.askedIn) return "askedAgain" as const;
+        let source: string | null = null;
         if (input.action === "answer") {
+          if (input.source === undefined) {
+            const [newest] = yield* newestTyped(input.threadId, 1);
+            if (newest === undefined || newest.createdAt <= current.askedAt)
+              return "nothingSince" as const;
+            source = newest.id;
+          } else source = input.source;
           const [typed] = yield* sql<{ readonly text: string | null }>`
             SELECT json_extract(message.payload_json, '$.text') AS text
             FROM orchestration_v2_projection_messages AS message
             LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = message.run_id
-            WHERE message.thread_id = ${input.threadId} AND message.message_id = ${input.source}
-              AND message.role = 'user' AND ${userAuthored()} AND ${runStarted()}
-              AND ${inTranscript()}
+            WHERE message.thread_id = ${input.threadId} AND message.message_id = ${source}
+              AND ${typedToAgent()}
           `;
-          if (typed === undefined) return { notTyped: input.source } as const;
-          if (!quotes(typed.text ?? "", input.words)) return { notQuoted: input.source } as const;
+          if (typed === undefined) return { notTyped: source } as const;
+          if (!quotes(typed.text ?? "", input.words))
+            return { notQuoted: source, newest: input.source === undefined } as const;
         }
-        const [state, text, answerMessageId] =
+        const [state, text] =
           input.action === "answer"
-            ? (["answered", input.words, input.source] as const)
-            : (["dropped", input.reason, null] as const);
-        const settled = yield* sql`
+            ? (["answered", input.words] as const)
+            : (["dropped", input.reason] as const);
+        // The row is still as read: a write transaction begins IMMEDIATE (nodeSqliteClient).
+        yield* sql`
           UPDATE fork_thread_decision_questions
-          SET state = ${state}, answer_text = ${text}, answer_message_id = ${answerMessageId},
+          SET state = ${state}, answer_text = ${text}, answer_message_id = ${source},
             resolved_at = ${now}, settled_by = 'agent'
           WHERE thread_id = ${input.threadId} AND label = ${input.label}
-            AND source_message_id = ${input.askedIn} AND state = 'open'
-          RETURNING label
         `;
-        if (settled.length > 0) {
-          yield* matchOptions(input.threadId);
-          return "settled" as const;
-        }
-        const [current] = yield* sql<{ readonly state: string; readonly askedIn: string }>`
-          SELECT state, source_message_id AS "askedIn" FROM fork_thread_decision_questions
-          WHERE thread_id = ${input.threadId} AND label = ${input.label}
-        `;
-        if (current === undefined) return "unknown" as const;
-        return current.askedIn === input.askedIn
-          ? ({ closed: current.state } as const)
-          : ("askedAgain" as const);
+        yield* matchOptions(input.threadId);
+        // An omitted source was read here, so the agent is told which message it cited.
+        return {
+          settled: input.action === "answer" && input.source === undefined ? source : null,
+        } as const;
       }).pipe(sql.withTransaction, Effect.mapError(fail(`Could not settle ${input.label}.`)));
-      if (outcome === "settled") {
-        yield* PubSub.publish(changes, input.threadId);
-        return;
-      }
       const label = input.label;
+      if (typeof outcome === "object" && "settled" in outcome) {
+        yield* PubSub.publish(changes, input.threadId);
+        const citing = outcome.settled === null ? "" : `, citing ${outcome.settled}`;
+        return `${label} is closed in the user's Tracker as settled by you${citing}; they can undo it there.`;
+      }
+      if (typeof outcome === "object" && "alreadyClosed" in outcome) return outcome.alreadyClosed;
       return yield* new ThreadDecisionsError({
         message:
           outcome === "unknown"
             ? `not settled: ${label} is not a question in this thread.`
             : outcome === "askedAgain"
               ? `not settled: ${label} was asked again since you listed it; list again.`
-              : "notTyped" in outcome
-                ? `not settled: ${outcome.notTyped} is not a message the user typed in this thread that reached you; cite the user's own message.`
-                : "notQuoted" in outcome
-                  ? `not settled: \`words\` are not in ${outcome.notQuoted}; quote the user's own words from it.`
-                  : `not settled: ${label} is already ${outcome.closed}.`,
+              : outcome === "nothingSince"
+                ? `not settled: the user typed nothing that reached you since ${label} was asked; cite the message that answers it as \`source\`.`
+                : "notTyped" in outcome
+                  ? `not settled: ${outcome.notTyped} is not a message the user typed in this thread that reached you; cite the user's own message.`
+                  : outcome.newest
+                    ? `not settled: \`words\` are not in ${outcome.notQuoted}, the user's newest message since ${label} was asked; quote their words from it, or cite another from \`typedSince\` as \`source\`.`
+                    : `not settled: \`words\` are not in ${outcome.notQuoted}; quote the user's own words from it.`,
       });
     });
 
