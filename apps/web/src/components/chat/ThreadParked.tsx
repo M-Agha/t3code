@@ -355,7 +355,9 @@ function ParkedRow(props: {
             onCancel={stopEditing}
           />
         ) : (
+          // Raw HTML shows as written, as on the Tracker's question rows: `<key>` is text, not a tag.
           <ChatMarkdown
+            parseRawHtml={false}
             text={item.text}
             cwd={undefined}
             lineBreaks
