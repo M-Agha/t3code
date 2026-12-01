@@ -71,6 +71,7 @@ reasons are the ones they accepted.
 | `(fork) tracker: a moved thread takes its Tracker rows to a linked fork environment`                  | Tracker rows on a handoff     |
 | `(fork) parked: a park on a moving or moved thread is refused, naming where it went`                  | Parked items                  |
 | `(fork) client: a saved thread list is resumed only by the app version that saved it`                 | A shared shell cache          |
+| `(fork) tracker: text on the card and the Tracker shows <key> as written, not as a tag`               | Questions and decisions       |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -361,6 +362,15 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   `decided` as action tools) and its grouped summaries (`t3ToolSummary.ts`: "Asked 2 questions in
   the Tracker", "Recorded 1 choice made without asking", "Used the Tracker's questions 3 times"),
   English only, as the fork's other copy.
+  Every field shows raw HTML as written (2026-11-30): the card's and the Tracker's question,
+  context, details and reason, a reply's rows, Decided without asking, Parked rows and every pin's
+  line render with `parseRawHtml={false}` (`escapeHtml` for a pin's line), so `feature/<key>-web` no
+  longer reads `feature/-web`. The trade: an agent's intended `<br>`, `<kbd>` or `<details>` shows
+  as text there too, as no allowlist tells `<path>` from `<p>`; markdown still renders. The tool's
+  description still says only "markdown" for `context`: the budget (`agentContextBudget.json`) is
+  exact and growth needs the `agent-context-increase` label. Show in the chat quotes the reply as
+  the chat renders an agent's text (`replyQuote`: raw HTML parsed), so a `<key>` the Tracker shows
+  is left out of the quote and the reveal still finds the line.
   Main thread only: `ask` and `decided` refuse through `refuseUnlessMain`, as `list` does. Whether
   T3's own Codex threads get the tool: yes, read in the code, not run: `codexThreadRuntimeParams`
   (CodexAdapterV2.ts) registers T3's MCP endpoint per thread as `mcp_servers.t3-code` whenever
@@ -701,7 +711,9 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   - **Show in the chat** goes through T3's citation reveal (`assistantCitationNavigation`), quoting
     the group's first `Qn, key words` (or a choice's text): it scrolls to the reply and highlights the
     quote. The quote has no real offsets, so one that occurs twice in the reply, or whose markdown
-    renders differently, still scrolls there but shows T3's "The quoted text has changed".
+    renders differently, still scrolls there but shows T3's "The quoted text has changed". One that
+    renders to nothing (a choice that is only raw HTML, `- <br>`) is no citation, so the reply is
+    shown by the jump a Pinned row of yours takes, with no highlight (`useShowReply`).
   - **Select mode:** the whole row toggles; a reply's checkbox counts only selectable rows and is
     mixed for some; rows the draft holds are disabled (without the board's dashed box: `Checkbox`
     owns its border and has no such variant). The dock previews the whole draft after the
@@ -1582,16 +1594,18 @@ The owner's parked note asked for a "pin messages panel"; they approved this des
   its run (and that rewind's prune removes it) or reads the rewound run and is refused.
 - **The tab:** Pinned (`PinnedTab` in `ThreadDecisions.tsx`), after Questions and Decisions, its
   count in the tab. A status line, then one row per pin in chat order (`PinnedRow`): who wrote it,
-  its age, and its first line with text, read as the minimap reads a message: on the server
-  (`firstLineOf`, cut to `PINNED_LINE_LIMIT`) chips as their labels, a quote of the agent as its
-  quoted text, and code fence lines skipped; on the client its markdown as plain text
-  (`markdownPlainText`). The row is one button that names the line, author and age, with Unpin
-  beside it. Unpin moves focus to the next row, else the one before, else the Pinned tab (the
+  its age, and its first line with text: on the server as the minimap reads a message
+  (`firstLineOf`, cut to `PINNED_LINE_LIMIT`), chips as their labels, a quote of the agent as its
+  quoted text, and code fence lines skipped; on the client its markdown as plain text with raw HTML
+  as written (`markdownPlainText` with `escapeHtml`; the minimap parses it), so `<key>` stays. The
+  row is one button that names the line, author and age, with Unpin beside it. Unpin moves focus to
+  the next row, else the one before, else the Pinned tab (the
   Tracker's `useFocusAfter`, cancelled when the Unpin fails; the tab bar is
   `data-tracker-row="tabs"`). With no pins it says how to pin. The draft bar stays under it, as under
   Decisions.
 - **The jump:** an agent message goes through the Tracker's Show in the chat (`useShowReply`, T3's
-  citation reveal), quoting the start of its first line as plain text, so the reveal pages history
+  citation reveal), quoting the start of its first line as the chat renders it (`replyQuote`, raw
+  HTML parsed, so not the row's text when that holds a tag), so the reveal pages history
   back to it, opens a fold that holds it and highlights the line. That reveal takes only agent
   messages (`resolveCitationPhase` fails a user message: "The citation does not refer to an
   assistant response"), so a pin of yours, or an agent message with no text to quote, goes through
@@ -2184,6 +2198,10 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/web/src/components/chat/TimelineAssistantRows.tsx`,
        `apps/web/src/components/chat/TimelineUserMessageRow.tsx` and
        `apps/web/src/components/chat/MessagesTimeline.tsx`.
+     - A pin's line shows raw HTML as written (Questions and decisions, 2026-11-30):
+       `apps/web/src/markdown/wordsHast.ts`'s `markdownTree` takes `escapeHtml` beside `skipHtml` and
+       passes it to the parser, and `apps/web/src/components/chat/timelineMinimapItems.ts`'s
+       `markdownPlainText` takes `markdownTree`'s options.
      - Tracker rows on a handoff (its section, "Seams in upstream files"):
        `packages/contracts/src/environment.ts`, `packages/contracts/src/orchestratorMcp.ts`,
        `apps/server/src/environment/ServerEnvironment.ts`,
