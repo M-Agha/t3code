@@ -82,6 +82,7 @@ import {
   askingOf,
   ariaItemText,
   choicesToReview,
+  citedQuote,
   decidedWithoutAskingByReply,
   decisionMessages,
   type DraftChoice,
@@ -590,7 +591,10 @@ function QuestionPanel(props: {
       <CollapsiblePanel>
         <ComposerBanner.Scroll>
           <ComposerBanner.Body className="ps-6 pe-4 pb-1 wrap-anywhere sm:ps-5.5">
+            {/* Every question, context, detail, reason and choice the fork shows renders raw HTML as
+                written (parseRawHtml false): an agent's `feature/<key>-x` is text, not a tag to drop. */}
             <ChatMarkdown
+              parseRawHtml={false}
               text={question.question}
               cwd={props.cwd}
               threadRef={props.threadRef}
@@ -645,6 +649,7 @@ function AskedContext(props: {
       {shown ? (
         <div id={id}>
           <ChatMarkdown
+            parseRawHtml={false}
             text={props.text}
             cwd={props.cwd}
             threadRef={props.threadRef}
@@ -737,6 +742,7 @@ function QuestionChoices(props: {
   const markdown = (text: string) =>
     text === "" ? undefined : (
       <ChatMarkdown
+        parseRawHtml={false}
         text={text}
         cwd={props.cwd}
         threadRef={props.threadRef}
@@ -947,16 +953,26 @@ function Dot() {
 }
 
 /**
- * A reply's text to cite so the chat shows it: T3's citation reveal scrolls to the message and
- * highlights the quote. Markdown marks are dropped, as the rendered reply drops them.
+ * A reply's markdown as the chat renders an agent's reply, to cite: the reveal highlights a quote
+ * only where it matches the rendered text, so marks go and raw HTML is parsed as the reply's is (a
+ * `<key>` the reply drops is dropped here too, though the Tracker shows it).
  */
-const replyQuote = (text: string) => text.replaceAll("`", "").replaceAll("**", "").slice(0, 80);
+const replyQuote = (markdown: string) => markdownPlainText(markdown);
 
-/** Shows a reply in the chat, through the same reveal a quote's citation uses. */
+/**
+ * Shows a reply in the chat, through the same reveal a quote's citation uses; `quote` is the reply's
+ * text as rendered (`replyQuote`). A quote that renders to nothing (`- <br>`) is no citation, so the
+ * reply is shown by the message-level jump a Pinned row of yours takes.
+ */
 function useShowReply(threadRef: ScopedThreadRef) {
   const navigate = useNavigate();
+  const startJump = usePinnedJumpStore((state) => state.start);
   return (messageId: MessageId, quote: string) => {
-    const text = replyQuote(quote);
+    if (quote === "") {
+      startJump(scopedThreadKey(threadRef), messageId);
+      return;
+    }
+    const text = citedQuote(quote);
     void navigate(
       assistantCitationNavigation(
         {
@@ -1022,6 +1038,7 @@ function PickLine(props: { readonly question: ThreadDecisionQuestion }) {
       <span className="font-medium text-tracker-pick">Pick: {question.pick}.</span>{" "}
       {/* Inline, so the reason runs on after the pick as one paragraph. */}
       <ChatMarkdown
+        parseRawHtml={false}
         text={question.reason}
         cwd={undefined}
         className="inline text-xs [&_p]:inline"
@@ -1034,7 +1051,13 @@ function QuestionBody(props: { readonly question: ThreadDecisionQuestion }) {
   const { question } = props;
   return (
     <>
-      <ChatMarkdown text={question.question} cwd={undefined} lineBreaks className="mt-1 text-sm" />
+      <ChatMarkdown
+        text={question.question}
+        cwd={undefined}
+        lineBreaks
+        parseRawHtml={false}
+        className="mt-1 text-sm"
+      />
       <PickLine question={question} />
     </>
   );
@@ -1147,6 +1170,7 @@ function QuestionRow(props: {
       {question.origin === "tool" ? (
         <>
           <ChatMarkdown
+            parseRawHtml={false}
             text={question.question}
             cwd={undefined}
             lineBreaks
@@ -1638,10 +1662,11 @@ function QuestionsTab(props: {
       threadRef={props.threadRef}
       lines={props.snapshot?.unreadLines ?? []}
       canOperate={actions.canOperate}
-      // From the label on: the rendered reply has no list marker or bold marks.
-      onShow={(line) =>
-        showReply(MessageId.make(line.messageId), line.line.slice(line.line.indexOf(line.label)))
-      }
+      // From the label on, of the line as rendered: parsed whole, so its bold marks pair up.
+      onShow={(line) => {
+        const text = replyQuote(line.line);
+        showReply(MessageId.make(line.messageId), text.slice(text.indexOf(line.label)));
+      }}
     />
   );
   // A selection ends with Select mode, however it ends.
@@ -1744,9 +1769,11 @@ function QuestionsTab(props: {
               : () =>
                   showReply(
                     MessageId.make(group.messageId),
-                    first === undefined || first.keyWords === ""
-                      ? (first?.label ?? "")
-                      : `${first.label}, ${first.keyWords}`,
+                    replyQuote(
+                      first === undefined || first.keyWords === ""
+                        ? (first?.label ?? "")
+                        : `${first.label}, ${first.keyWords}`,
+                    ),
                   );
           const selectable = group.items.filter((question) => !drafted(question));
           const picks = answerLines(group.items, "accept", actions.inDraft);
@@ -2050,6 +2077,7 @@ function ResolvedRow(props: {
         </Button>
       </div>
       <ChatMarkdown
+        parseRawHtml={false}
         text={question.question}
         cwd={undefined}
         lineBreaks
@@ -2092,7 +2120,13 @@ function UnaskedRow(props: {
         )}
       />
       <div className="min-w-0 flex-1">
-        <ChatMarkdown text={item.text} cwd={undefined} lineBreaks className="text-sm" />
+        <ChatMarkdown
+          text={item.text}
+          cwd={undefined}
+          lineBreaks
+          parseRawHtml={false}
+          className="text-sm"
+        />
         {drafted ? (
           <div className="mt-1.5 flex min-w-0 items-center gap-1.5 text-xs">
             <span className="shrink-0 font-medium text-tracker-draft">In draft</span>
@@ -2216,7 +2250,8 @@ function DecisionsTab(props: {
                 onShow={
                   first?.origin === "tool" || untravelled
                     ? undefined
-                    : () => showReply(MessageId.make(group.messageId), first?.text ?? "")
+                    : () =>
+                        showReply(MessageId.make(group.messageId), replyQuote(first?.text ?? ""))
                 }
               />
               <ul>
@@ -2317,9 +2352,12 @@ export function useSetPinned() {
   };
 }
 
-/** A pinned message's line as the chat renders it, without markup; the raw line when that leaves nothing. */
+/**
+ * A pinned message's line without markup, raw HTML as written (`<key>` stays), for anyone's pin; the
+ * raw line when that leaves nothing. Show in the chat quotes an agent's line as rendered instead.
+ */
 const pinnedLine = (pin: Pick<ThreadPinnedMessage, "firstLine">) =>
-  markdownPlainText(pin.firstLine) || pin.firstLine;
+  markdownPlainText(pin.firstLine, { escapeHtml: true }) || pin.firstLine;
 
 const AUTHOR = { user: "You", assistant: "Agent" } as const;
 const AUTHOR_NAME = { user: "you", assistant: "the agent" } as const;
@@ -2338,9 +2376,8 @@ function PinnedTab(props: {
   const focusAfter = useContext(FocusAfterContext);
   const startJump = usePinnedJumpStore((state) => state.start);
   const show = (pin: ThreadPinnedMessage) => {
-    const quote = pinnedLine(pin).trim();
-    if (pin.role === "assistant" && quote !== "") {
-      showReply(pin.messageId, quote);
+    if (pin.role === "assistant") {
+      showReply(pin.messageId, replyQuote(pin.firstLine));
       return;
     }
     startJump(scopedThreadKey(threadRef), pin.messageId);
