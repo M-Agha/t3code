@@ -126,8 +126,8 @@ const FENCE_LINE = /^(`{3,}|~{3,})[^`]*$/;
 /**
  * A message's first line with text, read as the timeline's minimap reads a message
  * (`resolveTimelineMinimapPreview`): context chips as their labels, then a quote of the agent as its
- * quoted text (before any cut, which would leave half a citation link). The client renders the line's
- * markdown as the minimap does (`markdownPlainText`).
+ * quoted text (before any cut, which would leave half a citation link). The client shows the line's
+ * markdown as plain text with raw HTML as written (`markdownPlainText` with `escapeHtml`).
  */
 const firstLineOf = (text: string) => {
   const shown = isAttachmentOnlyBootstrapPrompt(text)
