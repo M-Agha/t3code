@@ -18,6 +18,7 @@ import {
   artifactGroups,
   asDraftLine,
   choicesToReview,
+  citedQuote,
   decisionMessages,
   draftedOption,
   draftLineOf,
@@ -455,6 +456,18 @@ describe("answers added to the composer", () => {
 });
 
 describe("decisions", () => {
+  it("cuts Show in the chat's quote at 80 characters, never inside an emoji", () => {
+    const long = "x".repeat(100);
+    expect(citedQuote(long)).toBe("x".repeat(80));
+    expect(citedQuote("short")).toBe("short");
+    // An emoji whose two halves sit at 79 and 80 goes whole, not half.
+    const straddling = `${"x".repeat(79)}😀 after`;
+    expect(citedQuote(straddling)).toBe("x".repeat(79));
+    // One that ends at 80 stays.
+    const ending = `${"x".repeat(78)}😀 after`;
+    expect(citedQuote(ending)).toBe(`${"x".repeat(78)}😀`);
+  });
+
   it("tells an answer that took the pick from one that departed from it", () => {
     const q4 = { ...question("Q4", "newer", "answered"), pick: "yes" };
     expect(acceptsPick("Q4: yes", q4)).toBe(true);
