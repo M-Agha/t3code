@@ -482,22 +482,27 @@ it.effect(
       const listed = yield* ask(threadId, { action: "list" });
       expect(listed.structuredContent).toMatchObject({
         questions: [
-          { label: "Q4", state: "open", askedIn: "reply" },
-          { label: "Q5", state: "open", askedIn: "reply" },
+          { label: "Q4", state: "open", askedIn: "reply", typedSince: ["said"] },
+          { label: "Q5", state: "open", askedIn: "reply", typedSince: ["said"] },
         ],
       });
       expect(
         declaredFailure(yield* ask(threadId, { action: "answer", label: "Q4", askedIn: "reply" })),
       ).toMatchObject({ code: "invalid_request", message: "This action needs `words`." });
-      expect(
-        (yield* ask(threadId, {
-          action: "answer",
-          label: "Q4",
-          askedIn: "reply",
-          words: "resume it",
-          source: "said",
-        })).isError,
-      ).not.toBe(true);
+      // Without `source`, the user's newest message since the question was asked is read.
+      const answer = { action: "answer", label: "Q4", askedIn: "reply", words: "resume it" };
+      expect((yield* ask(threadId, answer)).structuredContent).toEqual({
+        message:
+          "Q4 is closed in the user's Tracker as settled by you, citing said; they can undo it there.",
+      });
+      // Closed now, so reported whatever `source` says, and not as a failure to retry.
+      const again = yield* ask(threadId, { ...answer, source: "latest" });
+      expect([again.isError, again.structuredContent]).toEqual([
+        false,
+        {
+          message: `Q4 is already answered by you, citing the user's message said: "resume it". Nothing to settle.`,
+        },
+      ]);
       // A blank reason is no reason: refused before the service sees it.
       const blank = yield* Effect.flip(
         ask(threadId, { action: "drop", label: "Q5", askedIn: "reply", reason: "  " }),
