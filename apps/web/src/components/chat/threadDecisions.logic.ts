@@ -10,6 +10,7 @@ import {
   type ThreadParkedKind,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { parkKind } from "@t3tools/shared/sessionKit/parks";
 import {
   answerPart,
@@ -193,6 +194,13 @@ const VETO_PREFIX = "Veto: ";
 
 export const vetoInDraft = (draft: string, item: ThreadDecidedWithoutAsking) =>
   trimmedLines(draft).includes(decisionMessages.veto(item));
+
+/**
+ * Show in the chat's quote: its first 80 characters, never half an emoji, since a lone surrogate does
+ * not survive the hash's UTF-8 round trip and the quote would then match nothing.
+ */
+export const citedQuote = (quote: string) =>
+  quote.slice(0, splitsSurrogatePair(quote, 80) ? 79 : 80);
 
 /**
  * The Decisions tab's count: the choices the newest reply made without asking that are neither

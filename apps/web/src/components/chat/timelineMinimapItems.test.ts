@@ -7,7 +7,11 @@ import {
   toComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
 
-import { deriveTimelineMinimapItems, resolveTimelineMinimapPreview } from "./timelineMinimapItems";
+import {
+  deriveTimelineMinimapItems,
+  markdownPlainText,
+  resolveTimelineMinimapPreview,
+} from "./timelineMinimapItems";
 
 describe("deriveTimelineMinimapItems", () => {
   it.each(["", "Ultrathink:\n"])(
@@ -118,5 +122,17 @@ describe("resolveTimelineMinimapPreview", () => {
       assistantText: null,
     });
     expect(preview?.userText).toBe("Build log");
+  });
+});
+
+describe("markdownPlainText", () => {
+  // The minimap and the announcement read an agent's reply as the chat renders it; the Tracker's
+  // pins ask for raw HTML as written (FORK.md, "Asked through t3_question").
+  it("parses raw HTML by default and keeps it as written with escapeHtml", () => {
+    expect(markdownPlainText("feature/<key>-web")).toBe("feature/-web");
+    expect(markdownPlainText("feature/<key>-web", { escapeHtml: true })).toBe("feature/<key>-web");
+    // A line that is only a tag is an HTML block, a different parse.
+    expect(markdownPlainText("<key>\n\nnext")).toBe("next");
+    expect(markdownPlainText("<key>\n\nnext", { escapeHtml: true })).toBe("<key> next");
   });
 });
