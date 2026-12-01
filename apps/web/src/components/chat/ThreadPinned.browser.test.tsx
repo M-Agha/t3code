@@ -260,6 +260,50 @@ it("shows an agent pin through the citation reveal and scrolls the timeline to y
   expect(state.navigate).toHaveBeenCalledTimes(1);
 });
 
+// A quote that renders to nothing is no citation: Show in the chat jumps to the message instead, from
+// a Decided heading as from an agent's pin (Fable's P3-1, PR #36).
+it("shows a reply whose quote renders to nothing by the message-level jump", async () => {
+  const empty = pinOf("a1", "assistant", "<br>", 3);
+  reset([empty]);
+  state.snapshot.setState({
+    value: {
+      ...snapshotOf([empty]),
+      decidedWithoutAsking: [
+        {
+          messageId: MessageId.make("a1"),
+          ordinal: 0,
+          text: "<br>",
+          createdAt: minutesAgo(3),
+          vetoed: false,
+          origin: "reply",
+        },
+      ],
+    },
+  });
+  useDecisionsPanelTab.setState({ tab: "decisions" });
+  const onScroll = vi.fn();
+  await using screen = await render(
+    <Tracker
+      entries={[entry("u1", "user"), entry("a1", "assistant")]}
+      rows={[row("u1", "user"), row("a1", "assistant")]}
+      history={history(false)}
+      onScroll={onScroll}
+    />,
+  );
+  await screen
+    .getByRole("button", {
+      name: "Show the decided without asking · latest reply in the chat",
+      exact: true,
+    })
+    .click();
+  await expect.poll(() => onScroll.mock.calls).toEqual([[1]]);
+
+  await screen.getByRole("button", { name: /^Pinned/ }).click();
+  await screen.getByRole("button", { name: /^Show in the chat: .*, by the agent/ }).click();
+  await expect.poll(() => onScroll.mock.calls).toEqual([[1], [1]]);
+  expect(state.navigate).not.toHaveBeenCalled();
+});
+
 it("pages history back to a pin of yours not yet loaded, and says so when it is not there", async () => {
   const OLD = pinOf("u0", "user", "From long ago", 60);
   reset([OLD]);
