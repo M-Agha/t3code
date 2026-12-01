@@ -11,6 +11,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { parkedContextRecord, parkedContextReference } from "../../lib/composerContextRecords";
 import { formatInlineContextReference } from "../../lib/composerContextReferences";
 import { buildDocJson } from "../../composer-rich-text-doc";
+import { markdownPlainText } from "./timelineMinimapItems";
 
 import {
   acceptsPick,
@@ -18,6 +19,7 @@ import {
   artifactGroups,
   asDraftLine,
   choicesToReview,
+  citedQuote,
   decisionMessages,
   draftedOption,
   draftLineOf,
@@ -455,6 +457,27 @@ describe("answers added to the composer", () => {
 });
 
 describe("decisions", () => {
+  it("cuts Show in the chat's quote at 80 characters, never inside an emoji", () => {
+    const long = "x".repeat(100);
+    expect(citedQuote(long)).toBe("x".repeat(80));
+    expect(citedQuote("short")).toBe("short");
+    // An emoji whose two halves sit at 79 and 80 goes whole, not half.
+    const straddling = `${"x".repeat(79)}😀 after`;
+    expect(citedQuote(straddling)).toBe("x".repeat(79));
+    // One that ends at 80 stays.
+    const ending = `${"x".repeat(78)}😀 after`;
+    expect(citedQuote(ending)).toBe(`${"x".repeat(78)}😀`);
+  });
+
+  // Show in the chat quotes a reply as the chat renders it; a pin's line keeps raw HTML as written.
+  it("parses raw HTML by default and keeps it as written with escapeHtml", () => {
+    expect(markdownPlainText("feature/<key>-web")).toBe("feature/-web");
+    expect(markdownPlainText("feature/<key>-web", { escapeHtml: true })).toBe("feature/<key>-web");
+    // A line that is only a tag is an HTML block, a different parse.
+    expect(markdownPlainText("<key>\n\nnext")).toBe("next");
+    expect(markdownPlainText("<key>\n\nnext", { escapeHtml: true })).toBe("<key> next");
+  });
+
   it("tells an answer that took the pick from one that departed from it", () => {
     const q4 = { ...question("Q4", "newer", "answered"), pick: "yes" };
     expect(acceptsPick("Q4: yes", q4)).toBe(true);
