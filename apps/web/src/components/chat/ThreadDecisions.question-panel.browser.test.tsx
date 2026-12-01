@@ -22,6 +22,7 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { assistantCitationFromLocation } from "~/lib/assistantCitationNavigation";
+import { findAssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
@@ -87,7 +88,9 @@ const open = (label: string, pick: string, reason: string): ThreadDecisionQuesti
 
 const snapshotFor = (
   thread: FakeThread,
-  rows: Partial<Pick<ThreadDecisionsSnapshot, "questions" | "decidedWithoutAsking">> = {},
+  rows: Partial<
+    Pick<ThreadDecisionsSnapshot, "questions" | "decidedWithoutAsking" | "parked" | "pinned">
+  > = {},
 ): ThreadDecisionsSnapshot => {
   const questions = rows.questions ?? [
     open("Q4", "yes", "it stopped cleanly"),
@@ -99,14 +102,14 @@ const snapshotFor = (
     questions,
     decidedWithoutAsking: rows.decidedWithoutAsking ?? [],
     openCount: questions.filter((question) => question.state === "open").length,
-    parked: [],
-    parkedOpenCount: 0,
+    parked: rows.parked ?? [],
+    parkedOpenCount: rows.parked?.length ?? 0,
     artifacts: [],
     artifactCount: 0,
     lastTypedMessageRead: null,
     readBackCount: 0,
     readBack: null,
-    pinned: [],
+    pinned: rows.pinned ?? [],
     unreadLines: [],
   };
 };
@@ -1715,4 +1718,215 @@ it("Dismiss on an unread line's warning sends that line, and the warning is anno
   await vi.waitFor(() =>
     expect(document.activeElement?.getAttribute("data-tracker-control")).toBe("questions"),
   );
+});
+
+// An agent's `feature/<key>-web` read "feature/-web" when the markdown took `<key>` for a tag.
+const LITERAL = "<key> <path> a < b > c";
+const literal = (field: string) => `${field} ${LITERAL}`;
+// Text, not attributes: what the row shows.
+const shownText = (selector: string) => document.querySelector(selector)?.textContent ?? "";
+
+it("every field of an asked question shows raw HTML as written, on the card and the Tracker row", async () => {
+  await using _app = await openThread(threadWithHistory("thread-decision-literal", 1), undefined, {
+    questions: [
+      {
+        ...asked("Q7"),
+        keyWords: literal("words"),
+        // A field that starts with a tag, and a line that is only one (an HTML block, another parse).
+        question: `<lead> starts ${literal("question")}`,
+        pick: literal("pick"),
+        reason: literal("reason"),
+        options: [
+          { label: literal("pick"), detail: literal("detail") },
+          { label: literal("other") },
+        ],
+        context: `<only>\n\n**Bold** context ${LITERAL}`,
+        blocks: literal("blocks"),
+      },
+    ],
+  });
+  const fields = [
+    ...["words", "question", "pick", "reason", "detail", "other", "blocks"].map(literal),
+    "<lead> starts",
+    "<only>",
+  ];
+  const card = page.getByRole("group", { name: "Question Q7" });
+  await card.getByRole("button", { name: "Context" }).click();
+  await expect.element(card.getByText("Bold", { exact: true })).toBeVisible();
+  const cardText = card.element().textContent ?? "";
+  for (const field of [...fields, `context ${LITERAL}`]) expect(cardText).toContain(field);
+  // Context keeps its markdown.
+  expect(card.element().querySelector("strong")?.textContent).toBe("Bold");
+
+  await openTracker();
+  const row = '[data-thread-decisions-panel] [data-thread-decision="Q7"]';
+  await page
+    .elementLocator(document.querySelector(row)!)
+    .getByRole("button", { name: "Context" })
+    .click();
+  await vi.waitFor(() => expect(document.querySelector(`${row} strong`)?.textContent).toBe("Bold"));
+  for (const field of [...fields, `context ${LITERAL}`]) expect(shownText(row)).toContain(field);
+});
+
+it("a reply's questions, answers, choices, parked items and your pins show raw HTML as written", async () => {
+  const thread = threadWithHistory("thread-decision-literal-reply", 1);
+  await using _app = await openThread(thread, undefined, {
+    questions: [
+      {
+        ...open("Q4", literal("pick"), literal("reason")),
+        keyWords: literal("words"),
+        question: literal("question"),
+      },
+      {
+        ...open("Q3", "yes", "b"),
+        question: literal("answered"),
+        state: "answered",
+        answerText: literal("answer"),
+        resolvedAt: "2026-01-01T00:01:00.000Z",
+      },
+    ],
+    decidedWithoutAsking: [decided(literal("decided"), 0)],
+    parked: [
+      {
+        id: 1,
+        kind: "me",
+        text: literal("parked"),
+        state: "open",
+        parkedBy: "agent",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        resolvedAt: null,
+      },
+    ],
+    pinned: [
+      {
+        messageId: MessageId.make("pin-user"),
+        role: "user",
+        firstLine: literal("user pin"),
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+      {
+        messageId: MessageId.make("pin-agent"),
+        role: "assistant",
+        firstLine: literal("agent pin"),
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+    ],
+  });
+  const fields = ["words", "question", "pick", "reason"].map(literal);
+  const card = page.getByRole("group", { name: "Question Q4" });
+  await expect.element(card).toBeVisible();
+  for (const field of fields) expect(card.element().textContent).toContain(field);
+
+  await openTracker();
+  const row = (label: string) => `[data-thread-decisions-panel] [data-thread-decision="${label}"]`;
+  await vi.waitFor(() => expect(shownText(row("Q4"))).toContain(literal("question")));
+  for (const field of fields) expect(shownText(row("Q4"))).toContain(field);
+
+  await page.getByRole("button", { name: /^Decisions/ }).click();
+  await vi.waitFor(() => expect(shownText(row("Q3"))).toContain(literal("answered")));
+  expect(shownText(row("Q3"))).toContain(literal("answer"));
+  expect(shownText('[data-tracker-row="veto:reply:0"]')).toContain(literal("decided"));
+
+  await page.getByRole("button", { name: /^Pinned/ }).click();
+  await vi.waitFor(() =>
+    expect(shownText('[data-tracker-row="pin-user"]')).toContain(literal("user pin")),
+  );
+  expect(shownText('[data-tracker-row="pin-agent"]')).toContain(literal("agent pin"));
+
+  act(() =>
+    useRightPanelStore.getState().open(scopeThreadRef(ENVIRONMENT_ID, thread.id), "parked"),
+  );
+  await vi.waitFor(() =>
+    expect(shownText("[data-thread-parked-panel]")).toContain(literal("parked")),
+  );
+});
+
+// Show in the chat quotes the reply as the chat renders it, where an agent's `<key>` is dropped,
+// though the Tracker shows it; a quote with the tag would match nothing and highlight nothing. Each of
+// the four places that build a quote: a reply's question, a Decided heading, an unread label line and
+// an agent's pin.
+it("Show in the chat finds a reply's question, choice, unread line and agent's pin with <key> in them", async () => {
+  const history = threadWithHistory("thread-decision-literal-show", 1);
+  const reply = MessageId.make("thread-decision-literal-show-assistant-0");
+  const thread = {
+    ...history,
+    items: history.items.map((item) =>
+      item.type === "assistant_message"
+        ? {
+            ...item,
+            text: [
+              "Branch: feature/<key>-web, cut from dev.",
+              "",
+              "- **Q4, feature/<key>-web:** Cut it?",
+              "- **Q7, push feature/<key>-web:** Force-push it?",
+              "",
+              "**Decided without asking**",
+              "- Named it feature/<key>-web.",
+            ].join("\n"),
+          }
+        : item,
+    ),
+  };
+  const rows: Parameters<typeof snapshotFor>[1] = {
+    questions: [
+      { ...open("Q4", "yes", "current"), keyWords: "feature/<key>-web", sourceMessageId: reply },
+    ],
+    decidedWithoutAsking: [{ ...decided("Named it feature/<key>-web.", 0), messageId: reply }],
+    pinned: [
+      {
+        messageId: reply,
+        role: "assistant",
+        firstLine: "Branch: feature/<key>-web, cut from dev.",
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+    ],
+  };
+  await using app = await openThread(thread, undefined, rows);
+  const citation = () => assistantCitationFromLocation(`/#${app.router.state.location.hash}`);
+  const revealed = async (text: string) => {
+    await vi.waitFor(() => expect(citation()).toMatchObject({ messageId: reply, text }));
+    // The reveal's own lookup: the quote is found in the rendered reply.
+    await vi.waitFor(() => {
+      const shown = citation();
+      expect(shown && findAssistantCitationSourceAnchor(document, shown)).not.toBeNull();
+    });
+  };
+
+  await openTracker();
+  await expect.element(tracker.accept("Q4", "yes")).toBeVisible();
+  await app.push({
+    ...snapshotFor(thread, rows),
+    unreadLines: [
+      {
+        messageId: reply,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        lineNumber: 4,
+        label: "Q7",
+        line: "- **Q7, push feature/<key>-web:** Force-push it?",
+      },
+    ],
+  });
+  await page
+    .getByRole("button", { name: "Show the latest reply in the chat", exact: true })
+    .click();
+  await revealed("Q4, feature/-web");
+
+  await page
+    .getByRole("button", { name: "Show the reply with Q7's line in the chat", exact: true })
+    .click();
+  await revealed("Q7, push feature/-web: Force-push it?");
+
+  await page.getByRole("button", { name: /^Decisions/ }).click();
+  await page
+    .getByRole("button", {
+      name: "Show the decided without asking · latest reply in the chat",
+      exact: true,
+    })
+    .click();
+  await revealed("Named it feature/-web.");
+
+  await page.getByRole("button", { name: /^Pinned/ }).click();
+  await page.getByRole("button", { name: /^Show in the chat: Branch: feature\/<key>-web/ }).click();
+  await revealed("Branch: feature/-web, cut from dev.");
 });
