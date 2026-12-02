@@ -1,3 +1,4 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- a fork test from before upstream banned mocks in new tests (6068); upstream grandfathers its own the same way (legacy-mock-soup-allowlist.json).
 import {
   EnvironmentId,
   EventId,
@@ -4662,6 +4663,37 @@ it.effect("warns of a label line no reading took, until a later reply asks it re
   );
 });
 
+// A label first asked earlier in the same batch has no row when its later unread line goes to the finder,
+// so a reply's question can warn while it is open; its answer ends the warning, as for an asked question.
+it.effect("ends a reply question's unread-line warning once the question is answered", () =>
+  Effect.gen(function* () {
+    const decisions = yield* ThreadDecisions.ThreadDecisions;
+    yield* firstPass();
+    yield* message("a1", "r1", "assistant", `Rebased.\n\n${Q7_ASKED}`);
+    yield* run("r2", 2, "completed");
+    yield* message("a2", "r2", "assistant", ABOVE_PROSE);
+    yield* decisions.sync(threadId);
+    assert.deepEqual(yield* states(), { Q7: "open" });
+    assert.deepEqual(
+      (yield* decisions.snapshot(threadId)).unreadLines.map((line) => [
+        line.messageId,
+        line.label,
+        line.kind,
+      ]),
+      [["a2", "Q7", "unreadable"]],
+    );
+    yield* run("r3", 3, "completed");
+    yield* message("u3", "r3", "user", "Q7: yes");
+    yield* decisions.sync(threadId);
+    assert.deepEqual(yield* states(), { Q7: "answered" });
+    assert.deepEqual(yield* unreadLines(), []);
+  }).pipe(
+    Effect.provide(
+      decisionsWith((prompt) => (isFind(prompt) ? offline() : Effect.succeed(verdict([])))),
+    ),
+  ),
+);
+
 // session-kit's findPrompt sends whole excerpts from the first, each cut to 600 characters, within 4000: a
 // line whose excerpt did not fit warns, whatever the finder says.
 it.effect("warns of a label line whose excerpt the finder is not sent", () => {
@@ -5449,8 +5481,18 @@ it.effect("puts an asking's blocking questions first, across one run's ask calls
   }).pipe(Effect.provide(withDecisions)),
 );
 
+const otherPickLines = Effect.fn("otherPickLines")(function* () {
+  const decisions = yield* ThreadDecisions.ThreadDecisions;
+  return (yield* decisions.snapshot(threadId)).unreadLines.map((line) => [
+    line.messageId,
+    line.lineNumber,
+    line.label,
+    line.kind,
+  ]);
+});
+
 it.effect(
-  "never rewrites an asked question from a reply's text, and warns when a reply asks it otherwise",
+  "never rewrites an asked question from a reply's text, and warns only when a reply names another pick",
   () =>
     Effect.gen(function* () {
       const decisions = yield* ThreadDecisions.ThreadDecisions;
@@ -5471,21 +5513,41 @@ it.effect(
         [echoed?.question, echoed?.reason, echoed?.sourceMessageId, echoed?.origin],
         [ASKED.question, ASKED.reason, asked?.askedIn, "tool"],
       );
-      assert.deepEqual((yield* decisions.snapshot(threadId)).unreadLines, []);
+      assert.deepEqual(yield* otherPickLines(), []);
+      // A restatement in the shape with no pick is an echo too: the agent listing what it asked, as
+      // bullets ending at the question (Q118 on the work Mac, 2026-12-01), or as a fact question.
       yield* run("r2", 2, "completed", nextAt());
-      yield* message("u2", "r2", "user", "Q1: SQLite");
-      // A reply asking it with another pick changes nothing, answered or not, and warns of its line.
       yield* message(
         "a2",
         "r2",
+        "assistant",
+        [
+          "Asked through the card:",
+          "",
+          "- **Q1, cache database:** It holds the session rows. Which database should the cache use?",
+          "",
+          "Q1, cache database: Which one, given the load?",
+        ].join("\n"),
+      );
+      yield* decisions.sync(threadId);
+      assert.deepEqual(yield* otherPickLines(), []);
+      assert.deepEqual(
+        [(yield* question("Q1"))?.question, (yield* question("Q1"))?.state],
+        [ASKED.question, "open"],
+      );
+      // A reply naming another pick changes nothing and warns of its line, as another pick.
+      yield* run("r3", 3, "completed", nextAt());
+      yield* message(
+        "a3",
+        "r3",
         "assistant",
         "Done.\n\nQ1, cache database: Which one now? My pick is Postgres: it scales.",
       );
       yield* decisions.sync(threadId);
       const q1 = yield* question("Q1");
       assert.deepEqual(
-        [q1?.state, q1?.pick, q1?.sourceMessageId, q1?.matchedOption],
-        ["answered", "SQLite", asked?.askedIn, "SQLite"],
+        [q1?.state, q1?.pick, q1?.sourceMessageId],
+        ["open", "SQLite", asked?.askedIn],
       );
       assert.deepEqual(
         (yield* decisions.snapshot(threadId)).unreadLines.map((line) => [
@@ -5493,21 +5555,150 @@ it.effect(
           line.lineNumber,
           line.label,
           line.line,
+          line.kind,
         ]),
-        [["a2", 3, "Q1", "Q1, cache database: Which one now? My pick is Postgres: it scales."]],
+        [
+          [
+            "a3",
+            3,
+            "Q1",
+            "Q1, cache database: Which one now? My pick is Postgres: it scales.",
+            "otherPick",
+          ],
+        ],
       );
-      // A fact question in the shape, with no pick, asks otherwise too.
-      yield* run("r3", 3, "completed", nextAt());
-      yield* message("a3", "r3", "assistant", "Q1, cache database: Which one, given the load?");
+      // Its answer ends that warning (the line was written before it). A reply asking it with another pick
+      // after the answer changes nothing, and warns of its line, though the question stays answered.
+      yield* run("r4", 4, "completed", nextAt());
+      yield* message("u4", "r4", "user", "Q1: SQLite");
       yield* decisions.sync(threadId);
-      assert.deepEqual(
-        (yield* decisions.snapshot(threadId)).unreadLines
-          .filter((line) => line.messageId === "a3")
-          .map((line) => [line.lineNumber, line.line]),
-        [[1, "Q1, cache database: Which one, given the load?"]],
+      assert.deepEqual(yield* otherPickLines(), []);
+      yield* run("r5", 5, "completed", nextAt());
+      yield* message(
+        "a5",
+        "r5",
+        "assistant",
+        "Done.\n\nQ1, cache database: Which one now? My pick is Postgres: it scales.",
       );
-      assert.strictEqual((yield* question("Q1"))?.state, "answered");
+      yield* decisions.sync(threadId);
+      const answered = yield* question("Q1");
+      assert.deepEqual(
+        [answered?.state, answered?.pick, answered?.sourceMessageId, answered?.matchedOption],
+        ["answered", "SQLite", asked?.askedIn, "SQLite"],
+      );
+      assert.deepEqual(yield* otherPickLines(), [["a5", 3, "Q1", "otherPick"]]);
     }).pipe(Effect.provide(withDecisions)),
+);
+
+// Rulings 2 (2026-12-01): a warning says something only while its question is open. Read, not cleared, so a
+// reopened question warns again, and rows stored before the rule need no pass.
+it.effect(
+  "ends an asked question's other-pick warning when it is answered, dropped, dismissed or re-asked",
+  () =>
+    Effect.gen(function* () {
+      const decisions = yield* ThreadDecisions.ThreadDecisions;
+      yield* seed();
+      yield* run("r1", 1, "running", nextAt());
+      yield* askNow(
+        ["cache database", "log database", "queue database", "blob database"].map((key) => ({
+          ...ASKED,
+          key,
+        })),
+      );
+      yield* run("r1", 1, "completed", nextAt());
+      yield* message(
+        "a1",
+        "r1",
+        "assistant",
+        [1, 2, 3, 4]
+          .map((n) => `Q${n}, some database: Which one? My pick is Postgres: it scales.`)
+          .join("\n\n"),
+      );
+      yield* decisions.sync(threadId);
+      const warned = () =>
+        otherPickLines().pipe(Effect.map((lines) => lines.map(([, , label]) => label)));
+      assert.deepEqual(yield* warned(), ["Q1", "Q2", "Q3", "Q4"]);
+
+      // Answered by the owner's message.
+      yield* run("r2", 2, "completed", nextAt());
+      yield* message("u2", "r2", "user", "Q1: Postgres");
+      yield* decisions.sync(threadId);
+      assert.strictEqual((yield* question("Q1"))?.state, "answered");
+      assert.deepEqual(yield* warned(), ["Q2", "Q3", "Q4"]);
+      // Dropped by the agent, a minute on, as a call comes after the reply it follows.
+      yield* TestClock.setTime(Date.parse(nextAt()));
+      yield* decisions.settle({ ...(yield* listed("Q2")), action: "drop", reason: "moot" });
+      assert.deepEqual(yield* warned(), ["Q3", "Q4"]);
+      // Dismissed on the Tracker.
+      yield* decisions.dismiss(yield* target("Q3"));
+      assert.deepEqual(yield* warned(), ["Q4"]);
+      // Asked again through `ask`.
+      yield* askNow([{ ...ASKED, label: "Q4", pick: "Postgres" }]);
+      assert.deepEqual(yield* warned(), []);
+      // A reopened question warns again: its line still names another pick than the card.
+      yield* decisions.reopen(yield* target("Q3"));
+      assert.deepEqual(yield* warned(), ["Q3"]);
+    }).pipe(Effect.provide(withDecisions)),
+);
+
+// The rows the work Mac stored before the rule (a no-pick restatement of an asked question) are held to the
+// write's pick check when read: they warn no more, the question open or closed.
+it.effect("shows no warning for a stored no-pick line of an asked question, open or closed", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const decisions = yield* ThreadDecisions.ThreadDecisions;
+    yield* seed();
+    yield* run("r1", 1, "running", nextAt());
+    yield* askNow([ASKED]);
+    yield* run("r1", 1, "completed", nextAt());
+    const line = "- **Q1, cache database:** Which database should the cache use?";
+    const picked = "Q1, cache database: Which one? My pick is Postgres: it scales.";
+    yield* message("a1", "r1", "assistant", `Asked:\n\n${line}\n\n${picked}`);
+    yield* decisions.sync(threadId);
+    assert.deepEqual(yield* otherPickLines(), [["a1", 5, "Q1", "otherPick"]]);
+    yield* sql`
+      INSERT INTO fork_thread_decision_finder_lines (
+        thread_id, message_id, line_number, label, line, state
+      ) VALUES (${threadId}, 'a1', 3, 'Q1', ${line}, 'unread')
+    `;
+    assert.strictEqual((yield* question("Q1"))?.state, "open");
+    assert.deepEqual(yield* otherPickLines(), [["a1", 5, "Q1", "otherPick"]]);
+    yield* run("r2", 2, "completed", nextAt());
+    yield* message("u2", "r2", "user", "Q1: SQLite");
+    yield* decisions.sync(threadId);
+    assert.strictEqual((yield* question("Q1"))?.state, "answered");
+    assert.deepEqual(yield* otherPickLines(), []);
+  }).pipe(Effect.provide(withDecisions)),
+);
+
+// `ask` numbers outside the thread's lock, so it can take a label between readUnreadLines' read of the known
+// labels and its `pending` write: a line no reading took then sits under a tool-asked label, and its warning
+// still says it could not be read, not that it names another pick.
+it.effect("words an unreadable line under a label `ask` took meanwhile as unreadable", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const decisions = yield* ThreadDecisions.ThreadDecisions;
+    yield* seed();
+    yield* run("r1", 1, "running", nextAt());
+    yield* askNow([ASKED]);
+    yield* run("r1", 1, "completed", nextAt());
+    const line = "Q1 needs the load numbers before anything else.";
+    yield* message("a1", "r1", "assistant", `Asked.\n\n${line}`);
+    yield* sql`
+      INSERT INTO fork_thread_decision_finder_lines (
+        thread_id, message_id, line_number, label, line, state
+      ) VALUES (${threadId}, 'a1', 3, 'Q1', ${line}, 'unread')
+    `;
+    assert.strictEqual((yield* question("Q1"))?.origin, "tool");
+    assert.deepEqual(
+      (yield* decisions.snapshot(threadId)).unreadLines.map((row) => [
+        row.label,
+        row.line,
+        row.kind,
+      ]),
+      [["Q1", line, "unreadable"]],
+    );
+  }).pipe(Effect.provide(withDecisions)),
 );
 
 it.effect("takes out what a rewound run asked or decided through t3_question", () =>
