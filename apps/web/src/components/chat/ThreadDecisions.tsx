@@ -1582,8 +1582,9 @@ function useReadBackOutcome(
 
 /**
  * Reply lines starting with a label that neither the pattern nor the finder could read (FORK.md, "Label
- * lines the pattern cannot read"), each with its reply's age, Show in the chat and Dismiss. The list
- * scrolls past a few rows, so lines that never clear cannot push the questions out of the panel.
+ * lines the pattern cannot read"), and lines naming another pick than an asked question's card, each with
+ * its reply's age, Show in the chat and Dismiss. Each list scrolls past a few rows, so lines that never
+ * clear cannot push the questions out of the panel.
  */
 function UnreadLinesBar(props: {
   readonly threadRef: ScopedThreadRef;
@@ -1599,11 +1600,19 @@ function UnreadLinesBar(props: {
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
   const keyOf = (line: ThreadDecisionUnreadLine) =>
     `unread-line:${line.messageId}:${line.lineNumber}`;
+  // Two kinds, each its own section with its own wording: a line no reading took, and one that restates
+  // a question asked through t3_question with another pick than its card (FORK.md, "Asked through
+  // t3_question"), which was read and is not a question the Tracker missed.
+  const unreadable = props.lines.filter((line) => line.kind === "unreadable");
+  const otherPick = props.lines.filter((line) => line.kind === "otherPick");
+  const otherPickLabels = [...new Set(otherPick.map((line) => line.label))];
+  // In the order shown, for the neighbour that takes focus after a Dismiss.
+  const shown = [...unreadable, ...otherPick];
   const dismiss = (line: ThreadDecisionUnreadLine) => {
     const key = keyOf(line);
     // The row leaves with the snapshot: the next row's Dismiss (else the one before's) takes focus, or
     // the Questions tab.
-    const next = neighbourOf(props.lines.map(keyOf), key);
+    const next = neighbourOf(shown.map(keyOf), key);
     const cancelFocus = focusAfter(
       next === null
         ? { row: "tabs", controls: ["questions"] }
@@ -1627,29 +1636,52 @@ function UnreadLinesBar(props: {
       if (result._tag !== "Success") cancelFocus();
     });
   };
-  const heading = `Could not read ${plural(props.lines.length, "label line")}`;
+  const unreadableHeading = `Could not read ${plural(unreadable.length, "label line")}`;
+  const otherPickHeading =
+    otherPickLabels.length === 1
+      ? `${otherPickLabels[0]} here names another pick than its card`
+      : `${otherPickLabels.join(", ")} here name another pick than their cards`;
+  const groups = [
+    {
+      kind: "unreadable",
+      lines: unreadable,
+      heading: unreadableHeading,
+      // The heading counts the lines already.
+      announced: unreadableHeading,
+      advice:
+        "No question could be read from these lines. If one only reports on a question, dismiss it. If one asks you something, answer it in the chat and dismiss it, or ask the agent to ask it again, which clears it.",
+    },
+    {
+      kind: "otherPick",
+      lines: otherPick,
+      heading: otherPickHeading,
+      // The heading names labels, not lines: the count makes a second line of a warned label heard.
+      announced: `${otherPickHeading}, ${plural(otherPick.length, "line")}`,
+      advice:
+        otherPick.length === 1
+          ? "This line changed nothing: the card keeps the pick it was asked with. If the agent meant this pick, ask it to ask the question again, which clears the warning; otherwise dismiss it. Answering the question ends it too."
+          : "These lines changed nothing: each card keeps the pick it was asked with. If the agent meant a line's pick, ask it to ask that question again, which clears the warning; otherwise dismiss the line. Answering a question ends its warnings too.",
+    },
+  ].filter((group) => group.lines.length > 0);
   // One shape whether or not lines warn: the live region stays mounted, so the first warning is announced.
   return (
     <>
       <span role="status" className="sr-only">
-        {props.lines.length === 0 ? null : heading}
+        {groups.length === 0 ? null : groups.map((group) => group.announced).join(". ")}
       </span>
-      {props.lines.length === 0 ? null : (
+      {groups.map((group) => (
         <section
-          aria-labelledby={headingId}
-          data-tracker-row="unread-lines"
+          key={group.kind}
+          aria-labelledby={`${headingId}-${group.kind}`}
+          data-tracker-row={group.kind === "unreadable" ? "unread-lines" : "other-pick-lines"}
           className="shrink-0 border-b border-border bg-warning-surface px-4 py-1.5 text-xs text-warning-foreground"
         >
-          <p id={headingId} className="font-medium">
-            {heading}
+          <p id={`${headingId}-${group.kind}`} className="font-medium">
+            {group.heading}
           </p>
-          <p>
-            No question could be read from these lines. If one only reports on a question, dismiss
-            it. If one asks you something, answer it in the chat and dismiss it, or ask the agent to
-            ask it again, which clears it.
-          </p>
+          <p>{group.advice}</p>
           <ul className="mt-1 max-h-32 overflow-y-auto">
-            {props.lines.map((line) => (
+            {group.lines.map((line) => (
               <li
                 key={keyOf(line)}
                 data-tracker-row={keyOf(line)}
@@ -1690,7 +1722,7 @@ function UnreadLinesBar(props: {
             ))}
           </ul>
         </section>
-      )}
+      ))}
     </>
   );
 }
