@@ -75,6 +75,7 @@ reasons are the ones they accepted.
 | `(fork) decisions: t3_question reports a closed question first and gives message ids to cite`         | Questions and decisions       |
 | `(fork) artifacts: hide a published or mentioned artifact from its thread; re-reads keep it hidden`   | Artifacts                     |
 | `(fork) decisions: ask replaces, a reply withdraws, and a question open 3 days asks Drop or Keep`     | Questions and decisions       |
+| `(fork) decisions: a restated asked question with no pick is quiet; warnings end with their question` | Questions and decisions       |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -342,10 +343,23 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   re-ask records a new revision, takes the new wording, clears a warned line of that label, and
   reopens the question (`answer` null). A reply's label is refused
   ("ask it again there"), as is one never asked. The text parser never rewrites a tool-asked row: a
-  reply's shaped line of its label with the same pick (an agent echoing it in its Q-block) changes
-  nothing and says nothing; with another pick it changes nothing and warns on the Questions tab's
-  unread-lines bar ("Label lines the pattern cannot read"), whose advice (have the agent ask it again)
-  fits. `decided` records `items` (1 to 20 one-line choices) as a reply's "Decided without asking"
+  reply's shaped line of its label with the same pick (an agent echoing it in its Q-block), or with
+  no pick (a fact question, or a bullet restating what it asked: "- **Q118, waiting batch rows:** …
+  How long may it?"), changes nothing and says nothing; with another pick it changes nothing and warns
+  on the Questions tab in its own section, "Q118 here names another pick than its card" (the
+  snapshot's `kind: "otherPick"`), whose advice is to have the agent ask it again or dismiss it; the
+  line was read, so "Could not read" ("Label lines the pattern cannot read") would mislead. That
+  holds after an answer too: a reply naming another pick for an answered question warns, and the
+  question stays answered. The stored line is the one naming the pick (`askingLine`; a pick wrapped
+  onto the next line keeps the question's whole text), and the snapshot holds it to the same check
+  (`pickNamed`): `kind` comes from the line's text, not its label's `origin`, because `ask` numbers
+  outside the thread's lock and can take a label between `readUnreadLines`' read of the known labels
+  and its `pending` write, so a line no reading took can sit under a tool-asked label and stays
+  "Could not read"; and a pickless row the earlier rule stored (the work Mac's Q116 to Q118) shows no
+  more, open or not. (2026-12-01, the work lead's ruling on Q118: a pickless restatement had warned
+  as asking otherwise, and stayed `unread` after the owner answered; _rejected:_ warning on it, as
+  the earlier rule did, since an agent listing its asked questions back is the common case.)
+  `decided` records `items` (1 to 20 one-line choices) as a reply's "Decided without asking"
   section is, under the call's id with `origin = 'tool'`, each with Veto (the existing rows and
   `Veto:` lines, unchanged). `list` adds `origin`, `options`, `pick`, `answer` (the question's own
   part of the owner's message, as the Tracker previews it, or the agent's quoted words or drop reason),
@@ -703,11 +717,19 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   label on) and Dismiss (`threadDecisions.dismissUnreadLine`). Its advice covers both kinds of line:
   dismiss a status line; answer a question in the chat and dismiss it, or have the agent ask it
   again. The list scrolls past a few rows, and its count is in a live region that stays mounted, so a
-  warning that arrives while the tab is open is announced. It shows in every branch of the tab, the
+  warning that arrives while the tab is open is announced; the other-pick section ("Asked through
+  t3_question") puts its line count there too, as its heading names labels. It shows in every branch of the tab, the
   held and empty ones too. A warning clears when a later reply's asking of that label is recorded (a
   new label, or a shaped re-ask: an unshaped echo of a known label records nothing and clears
-  nothing), and comes back if that reply is rewound; a rewound reply's own warnings go (`inTranscript`
-  in the snapshot, `pruneRewound`'s delete). Storage is fork migration 010,
+  nothing) or `ask` re-asks it, and comes back if that asking is rewound; a rewound reply's own
+  warnings go (`inTranscript` in the snapshot, `pruneRewound`'s delete). A warning written before its
+  label's question closed (answered, dropped or dismissed: every closing sets `resolved_at`) is not
+  shown while it stays closed, a reply's question or an asked one alike (2026-12-01, the work lead's
+  ruling on Q118); one written after it (another pick for an answered `ask` question) is. The
+  snapshot's read filters it rather than a write clearing it, so Reopen, or a rewound answer, shows
+  it again with the question, and the `unread` rows stored before the rule (the work Mac's) need no
+  one-time pass. A reply's question can hold one: a label first asked earlier in the same batch has
+  no row when a later reply's line of it goes to the finder. Storage is fork migration 010,
   `fork_thread_decision_finder_lines`, one row per label's unread line: `pending` is written in its own
   transaction before the call, so a reply already tried is never sent again (a restart between the
   call and `applyRows` committing finds the rows and warns instead of calling, or ends them when no
@@ -751,14 +773,21 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   a found question in the finder's words when its line does not hold it", "keeps a question the finder
   found when a later re-ask of it is rewound", "leaves an answer as it is when a later reply's unread
   line names its label", "warns of a label line no reading took, until a later reply asks it
-  readably", "warns of a label line whose excerpt the finder is not sent", "dismisses an unread line's
-  warning, …", "takes a rewound reply's unread lines out, and brings back
-  one a rewound asking cleared", "asks the finder once per reply, even when a restart cut the call
-  short", "ends a cut-short reply's pending lines when their labels gained rows meanwhile" and "asks
-  the finder nothing about a never-read thread's backlog"; `decisions.test.ts` "readReplyDecisions",
-  "splitQuestion", "closingFor", "judgedClosing" and "finderReading"; `ForkMigrations.test.ts` "010 adds the finder's lines …"; the browser tests "warns
+  readably", "warns of a label line whose excerpt the finder is not sent", "ends a reply question's
+  unread-line warning once the question is answered", "ends an asked question's other-pick warning
+  when it is answered, dropped, dismissed or re-asked", "shows no warning for a stored no-pick line
+  of an asked question, open or closed", "words an unreadable line under a label `ask` took
+  meanwhile as unreadable", "never rewrites an asked question from a reply's text, and warns only
+  when a reply names another pick", "dismisses an unread line's warning, …", "takes a rewound
+  reply's unread lines out, and brings back one a rewound asking cleared", "asks the finder once per
+  reply, even when a restart cut the call short", "ends a cut-short reply's pending lines when their
+  labels gained rows meanwhile" and "asks the finder nothing about a never-read thread's backlog";
+  `decisions.test.ts` "readReplyDecisions", "splitQuestion", "askingLine", "closingFor",
+  "judgedClosing" and "finderReading"; `ForkMigrations.test.ts` "010 adds the finder's lines …";
+  the browser tests "warns
   on the Questions tab of a label line nothing could read, and shows its reply" and "Dismiss on an
-  unread line's warning sends that line, …". No eval: none covers the finder here.
+  unread line's warning sends that line, …" and "words a line naming another pick than its card apart
+  from a line nothing could read". No eval: none covers the finder here.
 - **Display:** the latest reply's open questions above the composer, one at a time, built like T3's
   own AskUserQuestion panel: a header (label, key words, `1/3` with Previous/Next, upstream's
   `ComposerBanner.ToggleIcon` chevron, Open Tracker, whose tooltip counts earlier open questions, and
