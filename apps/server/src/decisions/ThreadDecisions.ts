@@ -21,6 +21,7 @@ import {
   type ThreadParkedKindWord,
   type ThreadParkedUpdateInput,
   type ThreadPinInput,
+  type ThreadDecisionUnreadLine,
   type ThreadDecisionUnreadLineInput,
   type ThreadHandoffRows,
   type ThreadPinnedMessage,
@@ -51,6 +52,7 @@ import {
   type JudgedQuestion,
   matchedOption,
   optionComparable,
+  pickNamed,
   Q_LINE,
   readReplyDecisions,
   splitQuestion,
@@ -231,6 +233,20 @@ const encodeOptions = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Threa
 // The id of one `ask` or `decided` call: what its rows name as the reply that asked them (`askedIn`). Not a
 // message id: the call has none, and `origin` tells such rows apart.
 const newCallId = () => `ask-${SecureRandom.uuidV4Unsafe()}`;
+
+// From the line's text, not its label's origin: `ask` numbers outside the thread's lock, so a line no reading
+// took can land under a label it took meanwhile (FORK.md, "Asked through t3_question"). A tool label's shaped
+// line is held to applyRows' check (`pickNamed`): with a pick it names another than the card's; with none it
+// is an echo the old rule stored (Q118), shown no more.
+const unreadLineKind = (
+  origin: "reply" | "tool" | null,
+  line: string,
+): ThreadDecisionUnreadLine["kind"] | undefined =>
+  origin !== "tool" || !asksByPattern(line)
+    ? "unreadable"
+    : pickNamed(line) === undefined
+      ? undefined
+      : "otherPick";
 
 const ARTIFACT_TITLE_LIMIT = 200;
 const ARTIFACT_DESCRIPTION_LIMIT = 1000;
@@ -1070,19 +1086,19 @@ export const layer = Layer.effect(
             // label never seen before is still recorded.
             const shaped = asksByPattern(question.text);
             // The text never rewrites a question asked through t3_question's `ask` (its re-ask is `ask`'s
-            // `label`). A shaped line of one with another pick, or none, asks something the row does not hold,
-            // so it warns as a line no reading took; one repeating the pick is an echo, and quiet.
+            // `label`). A shaped line of one naming another pick warns (`otherPick`); one repeating the pick,
+            // or with none (an agent listing back what it asked, Q118), is an echo and quiet.
             const toolPick = toolPicks.get(question.label);
             if (toolPick !== undefined) {
               toolAsked.add(question.label);
+              const linePick = pickNamed(question.text);
               const differs =
-                shaped &&
-                optionComparable(splitQuestion(question.text).pick) !== optionComparable(toolPick);
+                linePick !== undefined && optionComparable(linePick) !== optionComparable(toolPick);
               const line = !differs
                 ? undefined
                 : "lineNumber" in question
                   ? { lineNumber: question.lineNumber, line: question.text }
-                  : askingLine(row.text, question.label);
+                  : askingLine(row.text, question);
               if (line !== undefined) {
                 const warned = yield* sql`
                   INSERT INTO fork_thread_decision_finder_lines (
@@ -2182,21 +2198,29 @@ export const layer = Layer.effect(
           WHERE pin.thread_id = ${threadId} AND ${inTranscript()}
           ORDER BY message.created_at, message.message_id
         `;
-        // In transcript order; a rewound reply's are left out here before pruneRewound deletes them.
+        // In transcript order; a rewound reply's are left out here before pruneRewound deletes them. A line
+        // written before its question closed is filtered, not cleared, so it warns again if the question
+        // reopens; one written after (another pick on an answered `ask` question) still warns. Every closing
+        // sets `resolved_at`.
         const unreadLines = yield* sql<{
           readonly messageId: string;
           readonly createdAt: string;
           readonly lineNumber: number;
           readonly label: string;
           readonly line: string;
+          readonly origin: "reply" | "tool" | null;
         }>`
           SELECT unread.message_id AS "messageId", message.created_at AS "createdAt",
-            unread.line_number AS "lineNumber", unread.label, unread.line
+            unread.line_number AS "lineNumber", unread.label, unread.line, question.origin
           FROM fork_thread_decision_finder_lines AS unread
           JOIN orchestration_v2_projection_messages AS message
             ON message.message_id = unread.message_id AND message.thread_id = unread.thread_id
           LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = message.run_id
+          LEFT JOIN fork_thread_decision_questions AS question
+            ON question.thread_id = unread.thread_id AND question.label = unread.label
           WHERE unread.thread_id = ${threadId} AND unread.state = 'unread' AND ${inTranscript()}
+            AND (question.state IS NULL OR question.state = 'open'
+              OR message.created_at > question.resolved_at)
           ORDER BY message.created_at, message.message_id, unread.line_number
         `;
         return {
@@ -2259,10 +2283,12 @@ export const layer = Layer.effect(
             firstLine: firstLineOf(row.text ?? ""),
             createdAt: row.createdAt,
           })),
-          unreadLines: unreadLines.map((row) => ({
-            ...row,
-            messageId: MessageId.make(row.messageId),
-          })),
+          unreadLines: unreadLines.flatMap(({ origin, ...row }): ThreadDecisionUnreadLine[] => {
+            const kind = unreadLineKind(origin, row.line);
+            return kind === undefined
+              ? []
+              : [{ ...row, messageId: MessageId.make(row.messageId), kind }];
+          }),
         };
       },
       NodeSqliteClient.readOnly,

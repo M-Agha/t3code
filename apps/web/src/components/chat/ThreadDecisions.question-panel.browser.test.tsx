@@ -1634,6 +1634,7 @@ it("warns on the Questions tab of a label line nothing could read, and shows its
     lineNumber: 3,
     label: "Q7",
     line: "- **Q7, push fork/main:** Force-push it?",
+    kind: "unreadable" as const,
   };
   await app.push({ ...snapshotFor(thread), unreadLines: [line] });
   await expect.element(warning()).toHaveAccessibleName("Could not read 1 label line");
@@ -1657,6 +1658,80 @@ it("warns on the Questions tab of a label line nothing could read, and shows its
   await expect.element(warning()).not.toBeInTheDocument();
 });
 
+// Q118 on the work Mac (2026-12-01): a line naming another pick than an asked question's card was read, so
+// its warning says so rather than "Could not read".
+it("words a line naming another pick than its card apart from a line nothing could read", async () => {
+  const thread = threadWithHistory("thread-decision-other-pick", 1);
+  await using app = await openThread(thread);
+  await openTracker();
+  await expect.element(tracker.accept("Q4", "yes")).toBeVisible();
+  const unreadable = () => page.getByRole("region", { name: /^Could not read/ });
+  const otherPick = () => page.getByRole("region", { name: /another pick/ });
+  const at = { messageId: MessageId.make("reply"), createdAt: "2026-01-01T00:00:00.000Z" };
+  const unread = {
+    ...at,
+    lineNumber: 3,
+    label: "Q7",
+    line: "- **Q7, push fork/main:** Force-push it?",
+    kind: "unreadable" as const,
+  };
+  const picked = {
+    ...at,
+    lineNumber: 5,
+    label: "Q118",
+    line: "Q118, waiting batch rows: How long may it wait? My pick is no limit: it finishes.",
+    kind: "otherPick" as const,
+  };
+  await app.push({ ...snapshotFor(thread), unreadLines: [unread, picked] });
+  await expect.element(unreadable()).toHaveAccessibleName("Could not read 1 label line");
+  await expect
+    .element(otherPick())
+    .toHaveAccessibleName("Q118 here names another pick than its card");
+  await expect.element(otherPick().getByText(picked.line, { exact: true })).toBeVisible();
+  await expect
+    .element(unreadable().getByText(picked.line, { exact: true }))
+    .not.toBeInTheDocument();
+  await expect
+    .element(
+      page.getByRole("status").filter({
+        hasText:
+          /^Could not read 1 label line\. Q118 here names another pick than its card, 1 line$/,
+      }),
+    )
+    .toBeInTheDocument();
+  const advice = (text: RegExp) => otherPick().getByText(text);
+  await expect.element(advice(/^This line changed nothing: the card keeps/)).toBeVisible();
+  // Alone, it says nothing of reading.
+  await app.push({ ...snapshotFor(thread), unreadLines: [picked] });
+  await expect.element(unreadable()).not.toBeInTheDocument();
+  await expect.element(otherPick()).toBeVisible();
+  // A second line of the warned label leaves the heading as it is; the live region counts it, so it is heard.
+  const again = { ...picked, lineNumber: 9 };
+  await app.push({ ...snapshotFor(thread), unreadLines: [picked, again] });
+  await expect
+    .element(otherPick())
+    .toHaveAccessibleName("Q118 here names another pick than its card");
+  await expect
+    .element(
+      page.getByRole("status").filter({
+        hasText: /^Q118 here names another pick than its card, 2 lines$/,
+      }),
+    )
+    .toBeInTheDocument();
+  await expect.element(advice(/^These lines changed nothing: each card keeps/)).toBeVisible();
+  // Two labels: the heading and its cards agree in number.
+  const other = {
+    ...picked,
+    lineNumber: 11,
+    label: "Q119",
+    line: picked.line.replace("Q118", "Q119"),
+  };
+  await app.push({ ...snapshotFor(thread), unreadLines: [picked, other] });
+  await expect
+    .element(otherPick())
+    .toHaveAccessibleName("Q118, Q119 here name another pick than their cards");
+});
+
 // Fable's P2-2 and P3 (PR #28): a warning no asking will clear has a Dismiss; the list scrolls; and a
 // warning that arrives while the tab is open is announced.
 it("Dismiss on an unread line's warning sends that line, and the warning is announced", async () => {
@@ -1677,6 +1752,7 @@ it("Dismiss on an unread line's warning sends that line, and the warning is anno
     lineNumber: 3,
     label: "Q7",
     line: "Q7 is recorded.",
+    kind: "unreadable" as const,
   };
   await app.push({ ...snapshotFor(thread), unreadLines: [line] });
   await expect.element(announced()).toBeInTheDocument();
@@ -1884,6 +1960,7 @@ it("Show in the chat finds a reply's question, choice, unread line and agent's p
         lineNumber: 4,
         label: "Q7",
         line: "- **Q7, push feature/<key>-web:** Force-push it?",
+        kind: "unreadable" as const,
       },
     ],
   });
