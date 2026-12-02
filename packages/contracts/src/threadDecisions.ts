@@ -243,8 +243,15 @@ export const ThreadPinnedMessage = Schema.Struct({
 export type ThreadPinnedMessage = typeof ThreadPinnedMessage.Type;
 
 /**
- * A line of a reply that starts with a label, which neither the pattern nor the finder model could
- * read: the Tracker warns of it, so a question is never silently missed.
+ * Why a label line warns: `unreadable`, neither the pattern nor the finder model could read it;
+ * `otherPick`, it asks a question asked through t3_question with another pick than its card's.
+ */
+export const ThreadDecisionUnreadLineKind = Schema.Literals(["unreadable", "otherPick"]);
+export type ThreadDecisionUnreadLineKind = typeof ThreadDecisionUnreadLineKind.Type;
+
+/**
+ * A line of a reply that starts with a label, which no reading took as its question: the Tracker warns
+ * of it, so a question is never silently missed.
  */
 export const ThreadDecisionUnreadLine = Schema.Struct({
   /** The reply it is in. */
@@ -256,6 +263,10 @@ export const ThreadDecisionUnreadLine = Schema.Struct({
   label: ThreadDecisionLabel,
   /** The line as the reply has it, trimmed. */
   line: Schema.String,
+  /** An older server only warned of unreadable lines. */
+  kind: ThreadDecisionUnreadLineKind.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed("unreadable" as const)),
+  ),
 });
 export type ThreadDecisionUnreadLine = typeof ThreadDecisionUnreadLine.Type;
 
@@ -302,7 +313,10 @@ export const ThreadDecisionsSnapshot = Schema.Struct({
   pinned: ForwardCompatibleArray(ThreadPinnedMessage).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed([])),
   ),
-  /** Label lines no reading could turn into a question, oldest first; empty from an older server. */
+  /**
+   * Label lines no reading took as their question, oldest first, less those whose question is closed;
+   * empty from an older server.
+   */
   unreadLines: ForwardCompatibleArray(ThreadDecisionUnreadLine).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed([])),
   ),
