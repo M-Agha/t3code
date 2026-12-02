@@ -2,12 +2,14 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   answerPart,
+  askingLine,
   closingFor,
   decidedWithoutAsking,
   finderReading,
   judgedClosing,
   type JudgedQuestion,
   matchedOption,
+  pickNamed,
   readReplyDecisions,
   sentToFinder,
   splitQuestion,
@@ -133,6 +135,37 @@ describe("splitQuestion", () => {
     ],
   ])("splits %s", (text, parts) => {
     expect(splitQuestion(text)).toEqual(parts);
+  });
+});
+
+describe("askingLine", () => {
+  // Q118 on the work Mac: the label listed first with no pick, then asked with one; the warning names the
+  // line with the pick, so the stored line is held to the same check when it is shown (pickNamed).
+  it("names the line asking the label with the question's pick", () => {
+    const reply = [
+      "Asked:",
+      "- **Q1, cache database:** Which database should the cache use?",
+      "",
+      "Q1, cache database: Which one? My pick is Postgres: it scales.",
+    ].join("\n");
+    const [, question] = readReplyDecisions(reply).questions;
+    expect(askingLine(reply, question!)).toEqual({
+      lineNumber: 4,
+      line: "Q1, cache database: Which one? My pick is Postgres: it scales.",
+    });
+  });
+
+  it("keeps a pick wrapped onto the next line in what it names", () => {
+    const reply = [
+      "Done.",
+      "",
+      "Q1, cache database: Which one?",
+      "My pick is Postgres: it scales.",
+    ].join("\n");
+    const [question] = readReplyDecisions(reply).questions;
+    const line = askingLine(reply, question!);
+    expect(line?.lineNumber).toBe(3);
+    expect(pickNamed(line!.line)).toBe("Postgres");
   });
 });
 

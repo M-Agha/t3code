@@ -57,6 +57,13 @@ export const splitQuestion = (text: string): QuestionParts => {
 /** Whether `text` asks in session-kit's shape (key words and a question, with or without a pick): only such a text re-asks a known label. */
 export const asksByPattern = (text: string): boolean => shapeOf(text) !== undefined;
 
+/**
+ * The pick a line in session-kit's shape names; undefined for a fact question (no pick) or a line in no shape.
+ * What a reply's line of a question asked through t3_question is held to: only a pick named, and another than
+ * the card's, warns, when the line is read and when its stored warning is shown.
+ */
+export const pickNamed = (text: string): string | undefined => shapeOf(text)?.pick;
+
 const BULLET = /^\s*(?:[-*•]|\d+[.)])\s+(.*)$/;
 
 /** The bullets under a reply's last "Decided without asking" heading, before or after its Q-block. */
@@ -168,14 +175,23 @@ export const unreadLabelLines = (reply: string): LabelLine[] => {
   });
 };
 
-/** The first line of `reply` that asks `label` by pattern, for a warning that points at it. */
+/**
+ * The line of `reply` that `question`, read by pattern, starts on, for a warning that points at it: the first
+ * asking its label with its pick (a reply may list the label first with none, Q118). A pick wrapped onto a
+ * later line is on no line of its own: the first line asking the label is named, with the question's whole
+ * text, so what is stored still names the pick (`pickNamed`).
+ */
 export const askingLine = (
   reply: string,
-  label: string,
+  question: Pick<Asked, "label" | "text">,
 ): Pick<LabelLine, "lineNumber" | "line"> | undefined => {
   const lines = fenceFree(reply);
-  const at = lines.findIndex((line) => shapeOf(line)?.label === label);
-  return at === -1 ? undefined : { lineNumber: at + 1, line: lines[at]!.trim() };
+  const asks = (line: string) => shapeOf(line)?.label === question.label;
+  const pick = pickNamed(question.text);
+  const at = lines.findIndex((line) => asks(line) && pickNamed(line) === pick);
+  if (at !== -1) return { lineNumber: at + 1, line: lines[at]!.trim() };
+  const first = lines.findIndex(asks);
+  return first === -1 ? undefined : { lineNumber: first + 1, line: question.text };
 };
 
 /** Those of `lines` the finder is sent: whole excerpts from the first, as many as session-kit's `findPrompt` fits. */
