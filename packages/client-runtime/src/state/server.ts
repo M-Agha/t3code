@@ -2658,6 +2658,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:thread-decisions:unlink-artifact",
       tag: WS_METHODS.threadDecisionsUnlinkArtifact,
     }),
+    setThreadArtifactHidden: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:thread-decisions:set-artifact-hidden",
+      tag: WS_METHODS.threadDecisionsSetArtifactHidden,
+    }),
     setThreadMessagePinned: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:thread-decisions:set-pinned",
       tag: WS_METHODS.threadDecisionsSetPinned,

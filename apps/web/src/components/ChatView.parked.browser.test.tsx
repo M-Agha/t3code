@@ -1,3 +1,4 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- a fork test from before upstream banned mocks in new tests (6068); upstream grandfathers its own the same way (legacy-mock-soup-allowlist.json).
 // Fork (Parked): the parked chip through the real composer (Opus round 1, O4): Add to draft, delete and
 // undo, the chip left alone by changes from elsewhere (the lock), the undo gate's wiring, the send's
 // record, a closing fence, and stash and paste leaving no chip without its record. The gate's conditions
@@ -87,6 +88,8 @@ async function openThread(name: string, ...parked: ReadonlyArray<ThreadParkedIte
     parkedOpenCount: rows.filter((row) => row.state === "open").length,
     artifacts: [],
     artifactCount: 0,
+    hiddenArtifacts: [],
+    hiddenArtifactCount: 0,
     lastTypedMessageRead: null,
     readBackCount: 0,
     readBack: null,

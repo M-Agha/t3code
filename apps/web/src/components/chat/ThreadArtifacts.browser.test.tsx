@@ -1,3 +1,4 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- a fork test from before upstream banned mocks in new tests (6068); upstream grandfathers its own the same way (legacy-mock-soup-allowlist.json).
 import "~/index.css";
 
 import {
@@ -12,10 +13,12 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 const state = vi.hoisted(() => ({
   snapshot: null as ThreadDecisionsSnapshot | null,
-  // Link; Unlink has its own, so a test tells which one ran.
+  // Link; Unlink and Hide have their own, so a test tells which one ran.
   command: vi.fn(),
   unlink: vi.fn(),
   unlinkCommand: null as unknown,
+  hide: vi.fn(),
+  hideCommand: null as unknown,
 }));
 vi.mock(import("../../state/query"), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -33,7 +36,11 @@ vi.mock(import("../../state/environments"), async (importOriginal) => ({
 vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
   ...(await importOriginal()),
   useAtomCommand: ((command: unknown) =>
-    command === state.unlinkCommand ? state.unlink : state.command) as never,
+    command === state.unlinkCommand
+      ? state.unlink
+      : command === state.hideCommand
+        ? state.hide
+        : state.command) as never,
 }));
 
 import { serverEnvironment } from "~/state/server";
@@ -42,6 +49,7 @@ import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { ThreadArtifactsPanel } from "./ThreadArtifacts";
 
 state.unlinkCommand = serverEnvironment.unlinkThreadArtifact;
+state.hideCommand = serverEnvironment.setThreadArtifactHidden;
 
 const threadRef = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
 
@@ -58,7 +66,10 @@ const artifact = (id: string, fields: Partial<ThreadArtifact> = {}): ThreadArtif
   ...fields,
 });
 
-const setup = (artifacts: ReadonlyArray<ThreadArtifact>) => {
+const setup = (
+  artifacts: ReadonlyArray<ThreadArtifact>,
+  hiddenArtifacts: ReadonlyArray<ThreadArtifact> = [],
+) => {
   state.snapshot = {
     threadId: threadRef.threadId,
     questions: [],
@@ -68,6 +79,8 @@ const setup = (artifacts: ReadonlyArray<ThreadArtifact>) => {
     parkedOpenCount: 0,
     artifacts,
     artifactCount: artifacts.length,
+    hiddenArtifacts,
+    hiddenArtifactCount: hiddenArtifacts.length,
     lastTypedMessageRead: null,
     readBackCount: 0,
     readBack: null,
@@ -76,6 +89,7 @@ const setup = (artifacts: ReadonlyArray<ThreadArtifact>) => {
   };
   state.command.mockReset().mockResolvedValue({ _tag: "Success" });
   state.unlink.mockReset().mockResolvedValue({ _tag: "Success" });
+  state.hide.mockReset().mockResolvedValue({ _tag: "Success" });
 };
 
 // The app's root mounts the shared tooltip the row's buttons use.
@@ -180,9 +194,19 @@ it("names a row's Open in browser and Copy link in the shared tooltip", async ()
   await expect.element(page.getByText("Copy link", { exact: true })).toBeVisible();
 });
 
-// The snapshot without the unlinked row, as the server sends it next.
-const land = async (screen: Screen, artifacts: ReadonlyArray<ThreadArtifact>) => {
-  state.snapshot = { ...state.snapshot!, artifacts, artifactCount: artifacts.length };
+// The next snapshot, as the server sends it once a row is unlinked, hidden or shown again.
+const land = async (
+  screen: Screen,
+  artifacts: ReadonlyArray<ThreadArtifact>,
+  hiddenArtifacts: ReadonlyArray<ThreadArtifact> = [],
+) => {
+  state.snapshot = {
+    ...state.snapshot!,
+    artifacts,
+    artifactCount: artifacts.length,
+    hiddenArtifacts,
+    hiddenArtifactCount: hiddenArtifacts.length,
+  };
   await act(() => screen.rerender(panel()));
 };
 
@@ -270,4 +294,86 @@ it("names a page, a markdown page and a type no thread has named, and counts onl
   await expect.element(screen.getByRole("img", { name: "Markdown page" })).toBeVisible();
   await expect.element(screen.getByRole("img", { name: "Typed artifact" })).toBeVisible();
   await expect.element(screen.getByText("3 published", { exact: true })).toBeVisible();
+});
+
+const menuOf = async (screen: Screen, title: string) => {
+  await userEvent.hover(screen.getByRole("link", { name: new RegExp(`^${title}`) }));
+  await screen.getByRole("button", { name: `Actions for ${title}` }).click();
+};
+
+it("offers Hide from thread on a published or mentioned row, and Unlink alone on the user's", async () => {
+  setup([BOARD, CANVAS, REVIEW]);
+  await using screen = await render(panel());
+  await menuOf(screen, "Spending canvas");
+  await expect.element(page.getByRole("menuitem", { name: "Hide from thread" })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await menuOf(screen, "Q3 shipping review");
+  await expect.element(page.getByRole("menuitem", { name: "Unlink from thread" })).toBeVisible();
+  expect(page.getByRole("menuitem", { name: "Hide from thread" }).query()).toBeNull();
+  await userEvent.keyboard("{Escape}");
+
+  await menuOf(screen, "Tracker redesign");
+  await page.getByRole("menuitem", { name: "Hide from thread" }).click();
+  expect(state.hide).toHaveBeenCalledWith({
+    environmentId: threadRef.environmentId,
+    input: { threadId: threadRef.threadId, id: "Board1", hidden: true },
+  });
+  // The next row takes focus once the snapshot lists the row as hidden.
+  await land(screen, [CANVAS, REVIEW], [BOARD]);
+  await expect.element(screen.getByRole("link", { name: /^Spending canvas/ })).toHaveFocus();
+});
+
+it("lists hidden rows in a collapsed group, counted apart, that offers Unhide", async () => {
+  setup([BOARD], [CANVAS]);
+  await using screen = await render(panel());
+  // The footer and the groups count only what the list shows.
+  await expect.element(screen.getByText("1 published", { exact: true })).toBeVisible();
+  const toggle = screen.getByRole("button", { name: "Hidden 1" });
+  await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(screen.getByRole("link", { name: /^Spending canvas/ }).query()).toBeNull();
+
+  await toggle.click();
+  await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect
+    .element(screen.getByText("Spending canvas", { exact: true }))
+    .toHaveClass("text-muted-foreground");
+  await menuOf(screen, "Spending canvas");
+  await expect.element(page.getByRole("menuitem", { name: "Open" })).toBeVisible();
+  await expect.element(page.getByRole("menuitem", { name: "Copy link" })).toBeVisible();
+  expect(page.getByRole("menuitem", { name: "Hide from thread" }).query()).toBeNull();
+  await page.getByRole("menuitem", { name: "Unhide" }).click();
+  expect(state.hide).toHaveBeenCalledWith({
+    environmentId: threadRef.environmentId,
+    input: { threadId: threadRef.threadId, id: "Canvas1", hidden: false },
+  });
+
+  // None hidden: no group; focus follows the row to where it lists now.
+  await land(screen, [BOARD, CANVAS]);
+  expect(screen.getByRole("button", { name: /^Hidden/ }).query()).toBeNull();
+  await expect.element(screen.getByRole("link", { name: /^Spending canvas/ })).toHaveFocus();
+  await expect.element(screen.getByText("1 published · 1 linked")).toBeVisible();
+});
+
+it("shows the list, not the empty state, when every artifact is hidden", async () => {
+  setup([], [BOARD]);
+  await using screen = await render(panel());
+  await expect.element(screen.getByRole("button", { name: "Hidden 1" })).toBeVisible();
+  expect(screen.getByText("No artifacts").query()).toBeNull();
+});
+
+it("notes rows past the snapshot's limit under the list, and hidden ones inside the Hidden group", async () => {
+  setup([BOARD], [CANVAS]);
+  state.snapshot = { ...state.snapshot!, artifactCount: 51, hiddenArtifactCount: 60 };
+  await using screen = await render(panel());
+  const older = screen.getByText("Older artifacts are not shown.");
+  const toggle = screen.getByRole("button", { name: "Hidden 60" });
+  await expect.element(older).toBeVisible();
+  // Above the Hidden group: it belongs to the list shown.
+  expect(
+    older.element().compareDocumentPosition(toggle.element()) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(screen.getByText("Older hidden artifacts are not shown.").query()).toBeNull();
+  await toggle.click();
+  const region = screen.getByRole("region", { name: /^Hidden/ });
+  await expect.element(region.getByText("Older hidden artifacts are not shown.")).toBeVisible();
 });
