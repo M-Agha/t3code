@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient } from "effect/http";
@@ -28,6 +29,7 @@ import {
 } from "./pinnedRuntime.ts";
 import {
   compareExactServiceVersions,
+  FORK_GRANT_HOLDER_FILE,
   isExactServiceVersion,
   parseServiceState,
 } from "./serviceProtocol.ts";
@@ -565,6 +567,7 @@ it.layer(NodeServices.layer)("scripts/fork/install.sh", (it) => {
     for (const file of [
       "scripts/fork/install.sh",
       "scripts/fork/seed-runtime.sh",
+      "scripts/fork/t3-grant-holder.c",
       "evals/fork/upstream-upgrade.ts",
     ]) {
       yield* fs.makeDirectory(path.dirname(path.join(repo, file)), { recursive: true });
@@ -590,6 +593,8 @@ it.layer(NodeServices.layer)("scripts/fork/install.sh", (it) => {
       '[ -e "$HOME/app-running" ] || exit 1\n[ "$1" != -fl ] || echo "1 /Applications/T3 Code.app/Contents/MacOS/T3 Code"',
     );
     yield* tool("open", 'echo "open $*" >>"$HOME/events.log"\n[ "${OPEN_FAILS:-}" != 1 ]');
+    // CLANG_FAILS=1 fails the grant holder's build; otherwise the system's clang builds it.
+    yield* tool("clang", '[ "${CLANG_FAILS:-}" != 1 ] || exit 1\nexec /usr/bin/clang "$@"');
     yield* tool(
       "lsregister",
       'echo "$*" >>"$HOME/lsregister.log"\n[ "${LSREGISTER_FAILS:-}" != 1 ]',
@@ -632,6 +637,11 @@ it.layer(NodeServices.layer)("scripts/fork/install.sh", (it) => {
         '  [ -z "${REFUSES:-}" ] || [ "$3" = --allow-downgrade ] || { echo "$REFUSES" >&2; exit 1; }',
         '  touch "$HOME/service-loaded"',
         `  printf '{"protocol":4,"activeVersion":"${version}"}' >"$HOME/.t3/runtime/service-state.json"`,
+        // `service install` writes the program as bootService.ts does: the holder first if executable.
+        '  [ "$2" = install ] || exit 0',
+        '  h="$HOME/.t3/runtime/t3-grant-holder"',
+        '  if [ -x "$h" ]; then h="<string>$h</string>"; else h=""; fi',
+        '  printf \'<plist><dict><key>ProgramArguments</key><array>%s<string>%s</string><string>__service-launcher</string></array></dict></plist>\\n\' "$h" "$0" >"$HOME/Library/LaunchAgents/com.t3tools.t3code.service.plist"',
         "  exit",
         "fi",
         'if [ "$1" = install ]; then',
@@ -734,6 +744,12 @@ it.layer(NodeServices.layer)("scripts/fork/install.sh", (it) => {
           JSON.stringify({ protocol: 4, activeVersion }),
         );
       });
+    const holder = path.join(runtimeDir, "t3-grant-holder");
+    const namesHolder = fs
+      .readFileString(
+        path.join(home, "Library", "LaunchAgents", "com.t3tools.t3code.service.plist"),
+      )
+      .pipe(Effect.map((unit) => unit.includes(`<string>${holder}</string>`)));
     const loaded = (on: boolean) =>
       on
         ? fs.writeFileString(path.join(home, "service-loaded"), "")
@@ -765,6 +781,8 @@ it.layer(NodeServices.layer)("scripts/fork/install.sh", (it) => {
       apps,
       forkBin,
       runtimeT3,
+      holder,
+      namesHolder,
       launchctlLog: lines(path.join(home, "launchctl.log")),
       serviceLog: lines(path.join(home, "service.log")),
       lsregisterLog: lines(path.join(home, "lsregister.log")),
@@ -1231,6 +1249,159 @@ it.layer(NodeServices.layer)("scripts/fork/install.sh", (it) => {
         assert.lengthOf(yield* m.lsregisterLog, 2);
         assert.include(unregistered.stderr, "could not register");
         assert.equal(yield* m.installedVersion, versions.current);
+      }).pipe(Effect.provide(ProcessRunner.layer)),
+  );
+
+  // FORK.md, "The grant holder": a rebuilt holder has a new cdhash and loses its grant.
+  it.effect.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
+    "builds the grant holder only when it is missing, and never replaces it",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const runner = yield* ProcessRunner.ProcessRunner;
+        const m = yield* machine();
+        const placed = Effect.gen(function* () {
+          const info = yield* fs.stat(m.holder);
+          return {
+            ino: Option.getOrUndefined(info.ino),
+            mtime: Option.getOrUndefined(info.mtime)?.getTime(),
+            bytes: Buffer.from(yield* fs.readFile(m.holder)).toString("base64"),
+          };
+        });
+
+        yield* m.release(versions.earlier);
+        yield* m.shim(versions.earlier);
+        const first = yield* m.install();
+        assert.equal(first.code, 0, first.stderr);
+        assert.include(first.stdout, `Placed the grant holder at ${m.holder}.`);
+        const before = yield* placed;
+        assert.isDefined(before.ino);
+        assert.isDefined(before.mtime);
+        // Signed by codesign, as the probe's granted file was, and it runs what it is given.
+        const signature = yield* runner.run({ command: "codesign", args: ["-dv", m.holder] });
+        assert.include(signature.stderr, "flags=0x2(adhoc)");
+        const ran = yield* runner.run({ command: m.holder, args: ["/bin/echo", "ran"] });
+        assert.equal(ran.stdout, "ran\n");
+
+        yield* m.release(versions.current);
+        const second = yield* m.install();
+        assert.equal(second.code, 0, second.stderr);
+        assert.notInclude(second.stdout, "Placed the grant holder");
+        assert.deepEqual(yield* placed, before);
+      }).pipe(Effect.provide(ProcessRunner.layer)),
+  );
+
+  it.effect.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
+    "restarts a same-build service only when its unit agrees with the grant holder, else installs it",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const m = yield* machine();
+        const sameBuild = (env: Record<string, string> = {}) =>
+          Effect.gen(function* () {
+            yield* m.release(versions.earlier);
+            yield* m.loaded(true);
+            const result = yield* m.install(env);
+            assert.equal(result.code, 0, result.stderr);
+            return { result, command: (yield* m.serviceLog).at(-1) };
+          });
+        const restart = `${m.runtimeT3(versions.earlier)} service restart`;
+        const install = `${m.runtimeT3(versions.earlier)} service install`;
+        yield* m.shim(versions.earlier);
+        yield* fs.makeDirectory(path.join(m.t3Home, "runtime"), { recursive: true });
+        yield* m.service(versions.earlier);
+
+        // clang fails: warned, nothing left behind, and no holder in the unit or on disk, so the
+        // unit already agrees and is restarted.
+        const failed = yield* sameBuild({ CLANG_FAILS: "1" });
+        assert.include(failed.result.stderr, "could not place the grant holder");
+        assert.deepEqual(
+          (yield* fs.readDirectory(path.join(m.t3Home, "runtime"))).filter((entry) =>
+            entry.includes("grant-holder"),
+          ),
+          [],
+        );
+        assert.equal(failed.command, restart);
+        assert.isFalse(yield* m.namesHolder);
+
+        // Placed on a reinstall of the same build: installed, so the unit gains it.
+        assert.equal((yield* sameBuild()).command, install);
+        assert.isTrue(yield* m.namesHolder);
+        // Both agree: restarted.
+        assert.equal((yield* sameBuild()).command, restart);
+
+        // The unit names a holder that is gone (and cannot be built): installed, so the unit
+        // drops it rather than naming a program that cannot start.
+        yield* fs.remove(m.holder);
+        assert.equal((yield* sameBuild({ CLANG_FAILS: "1" })).command, install);
+        assert.isFalse(yield* m.namesHolder);
+
+        // A file there that is not executable counts as none, and is never replaced.
+        assert.equal((yield* sameBuild()).command, install);
+        assert.isTrue(yield* m.namesHolder);
+        yield* fs.chmod(m.holder, 0o644);
+        const bytes = Buffer.from(yield* fs.readFile(m.holder)).toString("base64");
+        const notExecutable = yield* sameBuild();
+        assert.include(notExecutable.result.stderr, "could not place the grant holder");
+        assert.equal(notExecutable.command, install);
+        assert.isFalse(yield* m.namesHolder);
+        assert.equal(Buffer.from(yield* fs.readFile(m.holder)).toString("base64"), bytes);
+      }).pipe(Effect.provide(ProcessRunner.layer)),
+  );
+});
+
+it.layer(NodeServices.layer)("scripts/fork/t3-grant-holder.c", (it) => {
+  it.effect.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
+    "execs its arguments with the environment, and says why when it cannot",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const runner = yield* ProcessRunner.ProcessRunner;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-fork-grant-holder-" });
+        const holder = path.join(dir, "t3-grant-holder");
+        const built = yield* runner.run({
+          command: "clang",
+          args: ["-O2", "-o", holder, `${repoRoot}scripts/fork/t3-grant-holder.c`],
+        });
+        assert.equal(built.code, 0, built.stderr);
+        const run = (args: ReadonlyArray<string>) =>
+          runner.run({ command: holder, args: [...args], env: { PROBE: "a b" } });
+
+        // $PPID is this process: exec, so no holder process stays between launchd and the runtime.
+        const ok = yield* run([
+          "/bin/sh",
+          "-c",
+          'printf "%s\\n" "$0" "$@" "$PROBE" "$PPID"',
+          "zero",
+          "x y",
+          "",
+        ]);
+        assert.equal(ok.code, 0, ok.stderr);
+        assert.deepEqual(ok.stdout.split("\n"), [
+          "zero",
+          "x y",
+          "",
+          "a b",
+          String(process.pid),
+          "",
+        ]);
+
+        const none = yield* run([]);
+        assert.equal(none.code, 2);
+        assert.include(none.stderr, "usage: t3-grant-holder <program> [args...]");
+        const missing = yield* run([path.join(dir, "missing"), "x"]);
+        assert.equal(missing.code, 127);
+        assert.include(
+          missing.stderr,
+          `cannot run ${path.join(dir, "missing")}: No such file or directory`,
+        );
+        const plain = path.join(dir, "plain");
+        yield* fs.writeFileString(plain, "#!/bin/sh\necho ran\n");
+        const notExecutable = yield* run([plain]);
+        assert.equal(notExecutable.code, 127);
+        assert.include(notExecutable.stderr, `cannot run ${plain}: Permission denied`);
       }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 });
@@ -2002,6 +2173,75 @@ it.layer(NodeServices.layer)("t3 service install on a fork build", (it) => {
         assert.deepEqual(commands, []);
         assert.deepEqual(requests, []);
         assert.equal(yield* activeVersion, versions.earlier);
+      }).pipe(Effect.provide(ProcessRunner.layer)),
+  );
+
+  // FORK.md, "The grant holder".
+  it.effect.skipIf(skipOnWindows)(
+    "runs the runtime through an executable grant holder, and drops a holder that is gone",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { home, baseDir, service, reconcile } = yield* harness();
+        for (const version of [versions.earlier, versions.current]) {
+          assert.equal((yield* seed(home, printsVersion(version), version)).code, 0);
+        }
+        const runtimeT3 = (version: string) =>
+          pinnedRuntimePaths(path, baseDir, version, "darwin").entryPath;
+        const holder = path.join(baseDir, "runtime", FORK_GRANT_HOLDER_FILE);
+        const programArguments = Effect.fn(function* (unitPath: string) {
+          const unit = yield* fs.readFileString(unitPath);
+          const array = /<key>ProgramArguments<\/key>\s*<array>([\s\S]*?)<\/array>/.exec(unit)?.[1];
+          return Array.from(
+            (array ?? "").matchAll(/<string>([^<]*)<\/string>/g),
+            (match) => match[1],
+          );
+        });
+
+        // No holder: the runtime itself, as upstream renders it.
+        const plan = yield* (yield* service(versions.earlier)).install();
+        assert.deepEqual(yield* programArguments(plan.unitPath), [
+          runtimeT3(versions.earlier),
+          "__service-launcher",
+        ]);
+
+        // Placed: a unit without it needs repair, and an install of the same build puts it first.
+        yield* fs.writeFileString(holder, "");
+        yield* fs.chmod(holder, 0o755);
+        assert.isFalse((yield* (yield* service(versions.earlier)).status).current);
+        assert.isTrue((yield* reconcile(versions.earlier)).changed);
+        assert.deepEqual(yield* programArguments(plan.unitPath), [
+          holder,
+          runtimeT3(versions.earlier),
+          "__service-launcher",
+        ]);
+
+        // A move to the next build keeps it first.
+        assert.isTrue((yield* reconcile(versions.current)).changed);
+        assert.deepEqual(yield* programArguments(plan.unitPath), [
+          holder,
+          runtimeT3(versions.current),
+          "__service-launcher",
+        ]);
+        assert.isTrue((yield* (yield* service(versions.current)).status).current);
+        // Prune's reference is the runtime the holder starts, not the holder.
+        assert.equal(
+          BootService.bootServiceProgramOf(yield* fs.readFileString(plan.unitPath)),
+          runtimeT3(versions.current),
+        );
+
+        // Gone: the unit names a program that cannot start, needs repair, and an install drops it.
+        yield* fs.remove(holder);
+        assert.isFalse((yield* (yield* service(versions.current)).status).current);
+        assert.isTrue((yield* reconcile(versions.current)).changed);
+        assert.deepEqual(yield* programArguments(plan.unitPath), [
+          runtimeT3(versions.current),
+          "__service-launcher",
+        ]);
+        // A file there that is not executable counts as none.
+        yield* fs.writeFileString(holder, "");
+        assert.isTrue((yield* (yield* service(versions.current)).status).current);
       }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 });
