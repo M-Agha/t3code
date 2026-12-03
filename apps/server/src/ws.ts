@@ -3179,6 +3179,8 @@ export const layerWsRpc = (
         [WS_METHODS.threadDecisionsLinkArtifact]: (input) => threadDecisions.linkArtifact(input),
         [WS_METHODS.threadDecisionsUnlinkArtifact]: (input) =>
           threadDecisions.unlinkArtifact(input),
+        [WS_METHODS.threadDecisionsSetArtifactHidden]: (input) =>
+          threadDecisions.setArtifactHidden(input),
         [WS_METHODS.threadDecisionsSetPinned]: (input) => threadDecisions.setPinned(input),
         [WS_METHODS.threadDecisionsDismissUnreadLine]: (input) =>
           threadDecisions.dismissUnreadLine(input),
