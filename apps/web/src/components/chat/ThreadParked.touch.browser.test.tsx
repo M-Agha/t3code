@@ -1,3 +1,4 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- a fork test from before upstream banned mocks in new tests (6068); upstream grandfathers its own the same way (legacy-mock-soup-allowlist.json).
 // Fork (Parked): the row's layout on a touch screen, with the app's stylesheet (ThreadParked.browser.
 // test.tsx renders unstyled, so its hover-revealed actions stay clickable there).
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -72,6 +73,8 @@ it("keeps a touch screen's always-shown actions off the row's time", async () =>
     parkedOpenCount: 1,
     artifacts: [],
     artifactCount: 0,
+    hiddenArtifacts: [],
+    hiddenArtifactCount: 0,
     lastTypedMessageRead: null,
     readBackCount: 0,
     readBack: null,
