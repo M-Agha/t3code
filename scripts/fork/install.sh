@@ -1,6 +1,7 @@
 #!/bin/bash
 # Fork-only (FORK.md, "Installing"). Installs the fork's macOS build beside the official T3 Code apps,
-# and seeds its t3 runtime into the T3 home for the background service.
+# and seeds its t3 runtime into the T3 home for the background service, with the grant holder the
+# service runs it through, built only the first time (FORK.md, "The grant holder").
 #
 # The fork shares ~/.t3 with them, and its first start migrates that database one way. So this script
 # refuses while any T3 Code app runs, and again before it replaces the app, stops the background
@@ -163,6 +164,23 @@ runtime="$repo/release/t3-$built_version-darwin-arm64.tar.gz"
 [ -f "$runtime" ] || fail "no runtime archive $(basename "$runtime") beside $(basename "$zip"): rebuild with scripts/fork/build.sh."
 # The seed adds a runtime beside the service's and never touches the one it runs.
 mise exec "$node" -- "$repo/scripts/fork/seed-runtime.sh" "$built_version" "$runtime"
+# The service runs its runtime through this grant holder, which holds the Accessibility grant
+# (FORK.md, "The grant holder"). A rebuild would change its cdhash and lose the grant, so it is built
+# only when missing and never replaced: `ln` refuses a name something took meanwhile. Without it the
+# service runs as before once `service install` rewrites its unit (below), so a failure only warns.
+holder="$t3_home/runtime/t3-grant-holder"
+if ! { [ -f "$holder" ] && [ -x "$holder" ]; }; then
+  # codesign too: clang alone signs `adhoc,linker-signed`, and the probe's granted file was codesign's.
+  if holder_build="$(mktemp "$t3_home/runtime/.t3-grant-holder.XXXXXX")" &&
+    clang -O2 -o "$holder_build" "$repo/scripts/fork/t3-grant-holder.c" &&
+    codesign --force --sign - "$holder_build" && ln "$holder_build" "$holder"; then
+    echo "Placed the grant holder at $holder. Grant it once: System Settings → Privacy & Security →"
+    echo "Accessibility (Device Control and Data Access on macOS 27) → + → $holder"
+  else
+    echo "install: could not place the grant holder at $holder; once \`service install\` rewrites the unit the service runs without it, and loses its Accessibility grant on every install." >&2
+  fi
+  rm -f "$holder_build"
+fi
 
 if [ -e "$dest" ]; then
   # Named first, so an interrupt right after the move still finds it. A folder of its own: two
@@ -237,12 +255,19 @@ fi
 # The service this run stopped moves to this build, through this build's own CLI: ~/.t3/bin/t3 is
 # whichever packaged app started last, and upstream's would move the service off the fork with no
 # guard against it (FORK.md, "Leaving the fork"). A service already on this build (the same build
-# installed again) answers `service install` with "already installed" and stays stopped; `service
-# restart` starts it. One the owner had stopped stays stopped.
+# installed again) gets `service restart`, which skips install's pending-update and downgrade refusals.
+# One the owner had stopped stays stopped.
 service_cmd=install
 allow=""
 active="$(jq -r '.activeVersion // empty' "$t3_home/runtime/service-state.json" 2>/dev/null || true)"
-if [ "$active" = "$built_version" ]; then
+# `service install` puts the grant holder in front exactly when it is executable (bootService.ts), and
+# a restart keeps the unit as written: so a restart only when the unit already agrees, else a unit
+# naming a holder that is gone would fail to start, or a new holder would wait for the next build.
+names_holder=""
+grep -Fqs "<string>$holder</string>" "$plist" && names_holder=yes
+has_holder=""
+{ [ -f "$holder" ] && [ -x "$holder" ]; } && has_holder=yes
+if [ "$active" = "$built_version" ] && [ "$names_holder" = "$has_holder" ]; then
   service_cmd=restart
 # Semver puts "fork" below "nightly", so `service install` refuses to move a service from upstream's
 # Nightly to a fork build of it as a downgrade (the work Mac's first install, 2026-11-25). Allowed
