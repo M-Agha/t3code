@@ -71,6 +71,8 @@ it("keeps a touch screen's always-shown actions off the row's time", async () =>
     parkedOpenCount: 1,
     artifacts: [],
     artifactCount: 0,
+    hiddenArtifacts: [],
+    hiddenArtifactCount: 0,
     lastTypedMessageRead: null,
     readBackCount: 0,
     readBack: null,

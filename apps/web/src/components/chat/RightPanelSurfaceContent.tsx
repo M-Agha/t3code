@@ -255,7 +255,8 @@ export function RightPanelSurfaceContent(props: {
         />
       );
     case "artifacts":
-      return <ThreadArtifactsPanel threadRef={threadRef} />;
+      // Per thread, so the Hidden group's open state and a pending focus move stay with their thread.
+      return <ThreadArtifactsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />;
     case "thread":
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
       return (

@@ -10,6 +10,7 @@ import {
   THREAD_ARTIFACTS_LIMIT,
   TextGenerationError,
   type ThreadDecisionsError,
+  ThreadHandoffRows,
   THREAD_DECIDED_WITHOUT_ASKING_LIMIT,
   ThreadId,
 } from "@t3tools/contracts";
@@ -1435,6 +1436,223 @@ it.effect("lists a mention the user links among the newest rows, however old", (
     yield* TestClock.setTime(Date.UTC(2026, 1, 1));
     yield* decisions.linkArtifact({ threadId, url: "https://claude.ai/artifact/Old1" });
     assert.include((yield* artifactsById()).Old1, { linkedByUser: true });
+  }).pipe(Effect.provide(withDecisions)),
+);
+
+/** The ids the snapshot lists, and those it lists as hidden, each with its count. */
+const shownAndHidden = Effect.fn("shownAndHidden")(function* (thread = threadId) {
+  const snapshot = yield* (yield* ThreadDecisions.ThreadDecisions).snapshot(thread);
+  return {
+    shown: snapshot.artifacts.map((a) => a.id).toSorted(),
+    count: snapshot.artifactCount,
+    hidden: snapshot.hiddenArtifacts.map((a) => a.id).toSorted(),
+    hiddenCount: snapshot.hiddenArtifactCount,
+  };
+});
+
+it.effect(
+  "keeps a hidden artifact hidden through a re-publish, a mention, a fold and a rewind",
+  () =>
+    Effect.gen(function* () {
+      const decisions = yield* ThreadDecisions.ThreadDecisions;
+      const hide = (id: string, hidden = true) =>
+        decisions.setArtifactHidden({ threadId, id, hidden });
+      yield* seed();
+      yield* run("r1", 1, "completed");
+      yield* artifactItem(
+        "publish",
+        "2026-01-01T00:01:00.000Z",
+        {},
+        publishOutput(PLAN_URL, "T3 Decisions Plan", false),
+      );
+      yield* message(
+        "a1",
+        "r1",
+        "assistant",
+        `See https://claude.ai/artifact/Mentioned9 and the draft ${DRAFT_URL}.`,
+      );
+      assert.isTrue(yield* decisions.sync(threadId));
+      const plan = "RMhcQqa7QJj15KA5R3kCxN";
+      assert.deepEqual(yield* shownAndHidden(), {
+        shown: [DRAFT_UUID, "Mentioned9", plan],
+        count: 3,
+        hidden: [],
+        hiddenCount: 0,
+      });
+
+      // A published row and a mentioned one each move to the hidden list.
+      yield* hide(plan);
+      yield* hide("Mentioned9");
+      assert.deepEqual(yield* shownAndHidden(), {
+        shown: [DRAFT_UUID],
+        count: 1,
+        hidden: ["Mentioned9", plan],
+        hiddenCount: 2,
+      });
+
+      // A re-publish and a later mention keep each hidden; the row shows the publish's new title.
+      yield* artifactItem(
+        "republish",
+        "2027-01-01T00:00:00.000Z",
+        {},
+        publishOutput(PLAN_URL, "T3 Decisions Plan v2", true),
+      );
+      yield* message("a2", "r1", "assistant", "Again: https://claude.ai/artifact/Mentioned9");
+      assert.isTrue(yield* decisions.sync(threadId));
+      const republished = yield* decisions.snapshot(threadId);
+      assert.deepEqual(
+        republished.hiddenArtifacts.map((a) => [a.id, a.title]),
+        [
+          [plan, "T3 Decisions Plan v2"],
+          ["Mentioned9", null],
+        ],
+      );
+      assert.equal(republished.artifactCount, 1);
+
+      // A publish folding a hidden `code/artifact/` mention keeps the row it writes hidden.
+      yield* hide(DRAFT_UUID);
+      yield* artifactItem(
+        "publish-draft",
+        "2027-01-02T00:00:00.000Z",
+        {},
+        publishOutput("https://claude.ai/artifact/MockUp2", "Spending Canvas", false, DRAFT_UUID),
+      );
+      assert.isTrue(yield* decisions.sync(threadId));
+      assert.deepEqual(yield* shownAndHidden(), {
+        shown: [],
+        count: 0,
+        hidden: ["Mentioned9", "MockUp2", plan],
+        hiddenCount: 3,
+      });
+
+      // A rewind leaves the rows, and the sync after it reads the next reply's links as any other.
+      yield* rewind("r1");
+      yield* run("r2", 2, "completed");
+      yield* message(
+        "a3",
+        "r2",
+        "assistant",
+        `https://claude.ai/artifact/Mentioned9 and ${PLAN_URL} once more.`,
+      );
+      yield* decisions.sync(threadId);
+      assert.deepEqual((yield* shownAndHidden()).hidden, ["Mentioned9", "MockUp2", plan]);
+
+      yield* hide(plan, false);
+      assert.deepEqual(yield* shownAndHidden(), {
+        shown: [plan],
+        count: 1,
+        hidden: ["Mentioned9", "MockUp2"],
+        hiddenCount: 2,
+      });
+    }).pipe(Effect.provide(withDecisions)),
+);
+
+it.effect(
+  "refuses to hide the user's own link or an unknown row; linking a hidden one shows it",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const decisions = yield* ThreadDecisions.ThreadDecisions;
+      const failure = (effect: Effect.Effect<void, ThreadDecisionsError>) =>
+        Effect.flip(effect).pipe(Effect.map((error) => error.message));
+      yield* seed();
+      yield* artifactItem(
+        "publish",
+        "2026-01-01T00:01:00.000Z",
+        {},
+        publishOutput(PLAN_URL, "T3 Decisions Plan", false),
+      );
+      yield* message("a1", "r1", "assistant", "See https://claude.ai/artifact/Mentioned9.");
+      assert.isTrue(yield* decisions.sync(threadId));
+      yield* decisions.linkArtifact({ threadId, url: "https://claude.ai/artifact/Q3shipReview" });
+
+      const refused = "Only an artifact this thread published or mentioned can be hidden or shown.";
+      assert.equal(
+        yield* failure(decisions.setArtifactHidden({ threadId, id: "Q3shipReview", hidden: true })),
+        refused,
+      );
+      assert.equal(
+        yield* failure(decisions.setArtifactHidden({ threadId, id: "Nowhere1", hidden: false })),
+        refused,
+      );
+      assert.deepEqual((yield* shownAndHidden()).shown, [
+        "Mentioned9",
+        "Q3shipReview",
+        "RMhcQqa7QJj15KA5R3kCxN",
+      ]);
+
+      // Hiding twice keeps the first time.
+      const plan = "RMhcQqa7QJj15KA5R3kCxN";
+      yield* decisions.setArtifactHidden({ threadId, id: plan, hidden: true });
+      yield* TestClock.setTime(Date.UTC(2026, 1, 1));
+      yield* decisions.setArtifactHidden({ threadId, id: plan, hidden: true });
+      const [first] = yield* sql<{ readonly hiddenAt: string }>`
+        SELECT hidden_at AS "hiddenAt" FROM fork_thread_artifacts WHERE link_id = ${plan}
+      `;
+      assert.equal(first?.hiddenAt, "1970-01-01T00:00:00.000Z");
+
+      // Linking a hidden artifact again, by either link form, shows it: the user named it.
+      yield* decisions.setArtifactHidden({ threadId, id: "Mentioned9", hidden: true });
+      assert.deepEqual((yield* shownAndHidden()).hidden, ["Mentioned9", plan]);
+      yield* decisions.linkArtifact({
+        threadId,
+        url: `https://claude.ai/code/artifact/${PLAN_UUID}`,
+      });
+      yield* decisions.linkArtifact({ threadId, url: "https://claude.ai/artifact/Mentioned9" });
+      assert.deepEqual(yield* shownAndHidden(), {
+        shown: ["Mentioned9", "Q3shipReview", plan],
+        count: 3,
+        hidden: [],
+        hiddenCount: 0,
+      });
+
+      // One artifact published under both link forms: a link by its uuid shows the row that id names,
+      // not the other row carrying it as its publish's uuid (that one sorts first by key).
+      yield* artifactItem(
+        "publish-by-uuid",
+        "2026-01-02T00:00:00.000Z",
+        {},
+        publishOutput(`https://claude.ai/code/artifact/${PLAN_UUID}`, "By uuid", false),
+      );
+      assert.isTrue(yield* decisions.sync(threadId));
+      yield* decisions.setArtifactHidden({ threadId, id: PLAN_UUID, hidden: true });
+      yield* decisions.linkArtifact({
+        threadId,
+        url: `https://claude.ai/code/artifact/${PLAN_UUID}`,
+      });
+      assert.deepEqual((yield* shownAndHidden()).hidden, []);
+    }).pipe(Effect.provide(withDecisions)),
+);
+
+it.effect("carries a folded mention's hide onto a tool row the replay's upsert skips", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const decisions = yield* ThreadDecisions.ThreadDecisions;
+    yield* seed();
+    // As 006's replay finds them: a later untyped create wrote MockUp2 with no uuid, then a reply's
+    // `code/artifact/` link listed the uuid apart, and the user hid it.
+    yield* sql`
+      INSERT INTO fork_thread_artifacts (
+        thread_id, link_id, url, title, source, first_seen_at, updated_at, hidden_at
+      ) VALUES
+        (${threadId}, 'MockUp2', 'https://claude.ai/artifact/MockUp2', 'Canvas', 'tool',
+          '2026-01-05T00:00:00.000Z', '2026-01-05T00:00:00.000Z', NULL),
+        (${threadId}, ${DRAFT_UUID}, ${DRAFT_URL}, NULL, 'mention',
+          '2026-01-06T00:00:00.000Z', '2026-01-06T00:00:00.000Z', '2026-01-07T00:00:00.000Z')
+    `;
+    yield* artifactItem(
+      "older-publish",
+      "2026-01-01T00:00:00.000Z",
+      {},
+      publishOutput("https://claude.ai/artifact/MockUp2", "Canvas", false, DRAFT_UUID),
+    );
+    assert.isTrue(yield* decisions.sync(threadId));
+    const rows = yield* sql<{ readonly id: string; readonly updatedAt: string }>`
+      SELECT link_id AS id, updated_at AS "updatedAt" FROM fork_thread_artifacts
+    `;
+    // The upsert skipped the newer row; the fold still took the mention.
+    assert.deepEqual(rows, [{ id: "MockUp2", updatedAt: "2026-01-05T00:00:00.000Z" }]);
+    assert.deepEqual((yield* shownAndHidden()).hidden, ["MockUp2"]);
   }).pipe(Effect.provide(withDecisions)),
 );
 
@@ -6453,6 +6671,50 @@ it.effect(
         );
       }
     }).pipe(Effect.provide(withDecisions)),
+);
+
+const decodeHandoffRows = Schema.decodeUnknownSync(ThreadHandoffRows);
+
+it.effect("(fork) a hidden artifact moves hidden; rows from a build before hiding show", () =>
+  Effect.gen(function* () {
+    const decisions = yield* ThreadDecisions.ThreadDecisions;
+    yield* seed();
+    yield* run("r1", 1, "completed");
+    yield* message(
+      "a1",
+      "r1",
+      "assistant",
+      "https://claude.ai/artifact/Hidden1 and https://claude.ai/artifact/Shown1",
+    );
+    yield* decisions.sync(threadId);
+    yield* decisions.setArtifactHidden({ threadId, id: "Hidden1", hidden: true });
+    const rows = yield* decisions.handoffRows(threadId, [MessageId.make("a1")]);
+    assert.isDefined(rows);
+    assert.deepEqual(rows.artifacts.map((a) => [a.linkId, a.hiddenAt]).toSorted(), [
+      ["Hidden1", "1970-01-01T00:00:00.000Z"],
+      ["Shown1", null],
+    ]);
+
+    const there = ThreadId.make("thread:import:hidden");
+    yield* seed(null, there);
+    yield* importedHistory(there, [importedMessage("assistant", "Linked two.")]);
+    yield* receiveRows(there, rows);
+    assert.deepEqual(yield* shownAndHidden(there), {
+      shown: ["Shown1"],
+      count: 1,
+      hidden: ["Hidden1"],
+      hiddenCount: 1,
+    });
+
+    // An older build sends no hiddenAt: the row decodes shown.
+    const [moved] = rows.artifacts;
+    assert.isDefined(moved);
+    const { hiddenAt: _hiddenAt, ...older } = moved;
+    assert.deepEqual(
+      decodeHandoffRows({ ...NO_ROWS, artifacts: [older] }).artifacts.map((a) => a.hiddenAt),
+      [null],
+    );
+  }).pipe(Effect.provide(withDecisions)),
 );
 
 it.effect("(fork) two retries of a move at once write its rows once", () =>
