@@ -36,6 +36,7 @@ import {
   compareExactServiceVersions,
   decodeServiceUnit,
   disabledServiceTask,
+  FORK_GRANT_HOLDER_FILE,
   SERVICE_ENV_FILE,
   SERVICE_LAUNCHER_PROTOCOL,
   SERVICE_STOP_MARKER_FILE,
@@ -995,6 +996,28 @@ if (context.update?.status === "pending") {
         yield* fs.readFileString(`${root}/runtime/launcher/.install-complete`),
         "1.1.0\n",
       );
+      yield* recover();
+      assert.equal(yield* fs.readFileString(unit.path), expected);
+    }),
+  );
+
+  // Fork-only (FORK.md, "The grant holder"): the move onto the fixed launcher keeps the holder first.
+  it.effect("moves a launch agent through the fork's grant holder onto the fixed launcher", () =>
+    Effect.gen(function* () {
+      const render = (plan: Parameters<typeof renderBootServicePlist>[0]) =>
+        renderBootServicePlist(
+          {
+            ...plan,
+            program: [`${plan.baseDir}/runtime/${FORK_GRANT_HOLDER_FILE}`, ...plan.program],
+          },
+          { homeDir: "/Users/test", environmentPath: "/usr/bin" },
+        );
+      const { fs, root, unit, recover } = yield* commitUpdate(render);
+      const expected = render({
+        ...unitPlan(root, "1.1.0"),
+        program: [`${root}/runtime/launcher/t3`, "__service-launcher"],
+      });
+      assert.equal(yield* fs.readFileString(unit.path), expected);
       yield* recover();
       assert.equal(yield* fs.readFileString(unit.path), expected);
     }),
