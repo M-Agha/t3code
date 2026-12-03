@@ -22,8 +22,10 @@ import type * as Workflows from "../../apps/server/src/workflows/Workflows.ts";
 import { type AgentTurnInput, type Case, grade, type World } from "../workflow-authoring/grade.ts";
 
 const file = NodePath.join(import.meta.dirname, "upstream-upgrade.ts");
+const OLDER = "v0.1.12-nightly.20261122.5111";
 const BASE = "v0.1.12-nightly.20261123.5124";
 const NEWER = "v0.1.12-nightly.20261125.5150";
+const LATER = "v0.1.12-nightly.20261126.5160";
 const VERSION = "0.1.12-fork.20261125.5150.1";
 const FIXED_VERSION = "0.1.12-fork.20261125.5150.2";
 // Builds of fork/main on BASE.
@@ -32,6 +34,8 @@ const BASE_OLDER = "0.1.12-fork.20261123.5124.1";
 const BASE_NEWEST = "0.1.12-fork.20261123.5124.3";
 // What the stand-in build.sh builds on the installer.
 const INSTALLER_BUILD = "0.1.12-fork.20261123.5124.9";
+// The workflow's CLAIM_REF.
+const CLAIM_REF = "refs/fork/upgrade-claim";
 
 const macOnly = HostProcess.Platform.defaultValue() !== "darwin";
 // A durable sleep wakes at the engine's next look at its messages, 10 seconds apart on a server;
@@ -100,6 +104,10 @@ const machine = (options: {
   };
   /** osascript exits 1. */
   readonly notifyFails?: boolean;
+  /** Pushes to origin fail: their URL leads nowhere. */
+  readonly pushDenied?: boolean;
+  /** No t3code-fork skill file. */
+  readonly noSkill?: boolean;
 }) => {
   const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-fork-upgrade-"));
   const upstream = NodePath.join(root, "upstream");
@@ -110,7 +118,7 @@ const machine = (options: {
   migration("109_IssueTrackerAccounts");
   git(upstream, "add", ".");
   git(upstream, "commit", "-q", "-m", "older");
-  git(upstream, "tag", "v0.1.12-nightly.20261122.5111");
+  git(upstream, "tag", OLDER);
   migration("110_Workflows");
   write(NodePath.join(upstream, "apps/server/src/persistence/Migrations/legacyKey.ts"), "");
   git(upstream, "add", ".");
@@ -157,6 +165,11 @@ const machine = (options: {
   const checkout = NodePath.join(root, "checkout");
   git(root, "clone", "-q", "--no-tags", "-b", "fork/main", origin, checkout);
   git(checkout, "remote", "add", "upstream", upstream);
+  // The identity fork/main's commits carry, as an installer that may upgrade must have.
+  git(checkout, "config", "user.name", "t");
+  git(checkout, "config", "user.email", "t@example.com");
+  if (options.pushDenied === true)
+    git(checkout, "remote", "set-url", "--push", "origin", "/nonexistent");
   if (options.installedFromCheckout === true && options.installed !== undefined) {
     write(
       NodePath.join(checkout, ".git", "fork-builds"),
@@ -186,6 +199,8 @@ const machine = (options: {
   // Every test, so none shows a real notification: the title and the text, the last two arguments.
   const notifications = NodePath.join(root, "notifications.log");
   const roleFile = NodePath.join(root, "upstream-upgrade.role");
+  const skill = NodePath.join(root, "SKILL.md");
+  if (options.noSkill !== true) write(skill, "the t3code-fork skill\n");
   const role = options.role === undefined ? "upgrader" : options.role;
   if (role !== null) write(roleFile, `${role}\n`);
   tool(
@@ -215,12 +230,16 @@ const machine = (options: {
     T3_FORK_CHECKOUT: checkout,
     T3_FORK_APPLICATIONS_DIR: apps,
     T3_FORK_ROLE_FILE: roleFile,
+    T3_FORK_SKILL: skill,
   });
   return {
     upstream,
     origin,
     checkout,
+    skill,
     log,
+    /** origin's claim's message; "" without one. */
+    claim: () => git(origin, "for-each-ref", "--format=%(contents)", CLAIM_REF),
     launches: () => lines(launches),
     builds: () => lines(builds),
     ssh: () => lines(ssh),
@@ -237,6 +256,52 @@ const machine = (options: {
     notifications: () => lines(notifications),
   };
 };
+
+/**
+ * A claim in origin as another run would push it, `hoursAgo` old, from `base` to `target` (BASE to
+ * NEWER unless named).
+ */
+const claimed = Effect.fn(function* (
+  origin: string,
+  claim: {
+    readonly role: string;
+    readonly run: string;
+    readonly base?: string;
+    readonly target?: string;
+    readonly hoursAgo?: number;
+  },
+) {
+  const message = [
+    "upgrade-claim",
+    "",
+    `base: ${claim.base ?? BASE}`,
+    `fork-main: ${git(origin, "rev-parse", "fork/main")}`,
+    `target: ${claim.target ?? NEWER}`,
+    `role: ${claim.role}`,
+    `run: ${claim.run}`,
+  ].join("\n");
+  const seconds =
+    Math.floor(DateTime.toEpochMillis(yield* DateTime.now) / 1000) -
+    Math.round((claim.hoursAgo ?? 0) * 3600);
+  const sha = NodeChildProcess.execFileSync(
+    "git",
+    ["commit-tree", git(origin, "hash-object", "-w", "-t", "tree", "/dev/null"), "-m", message],
+    {
+      cwd: origin,
+      env: {
+        ...process.env,
+        ...gitEnv,
+        GIT_AUTHOR_NAME: "t",
+        GIT_AUTHOR_EMAIL: "t@example.com",
+        GIT_COMMITTER_NAME: "t",
+        GIT_COMMITTER_EMAIL: "t@example.com",
+        GIT_COMMITTER_DATE: `@${seconds} +0000`,
+      },
+      encoding: "utf8",
+    },
+  ).trim();
+  git(origin, "update-ref", CLAIM_REF, sha);
+});
 
 /**
  * Q75: each question in `asks` (name → its notification's text) is announced by the step just
@@ -310,7 +375,10 @@ const finding = (severity: "P1" | "P3", file: string) => ({
   verified: true,
 });
 
-/** A run of the 08:00 trigger, due `dueAgo` back: a question before the claim ends 23 hours on. */
+/**
+ * A run of the 08:00 trigger, due `dueAgo` back (a negative one: ahead): a question before the claim
+ * ends 23 hours on.
+ */
 const start = (workflows: Workflows.Workflows["Service"], key: string, dueAgo = Duration.zero) =>
   Effect.gen(function* () {
     const due = DateTime.subtractDuration(yield* DateTime.now, dueAgo);
@@ -479,7 +547,7 @@ upgradeIt(
     const skipped = Option.getOrUndefined(
       yield* world.reaches(workflows, third, "skipped", "waiting", "paused"),
     );
-    if (skipped?.detail !== `run ${second} of upstream-upgrade is upgrading the fork`) {
+    if (skipped?.detail !== `run ${second} of upstream-upgrade holds the checkout`) {
       problems.push(`The third run ended ${skipped?.status}: ${skipped?.detail}`);
     }
 
@@ -609,7 +677,7 @@ upgradeIt(
     const m = machine({ newer: false });
     // The checkout too: a local `clone --no-tags -b` still copies the tag its branch is on.
     for (const repository of [m.upstream, m.origin, m.checkout]) {
-      git(repository, "tag", "-d", BASE, "v0.1.12-nightly.20261122.5111");
+      git(repository, "tag", "-d", BASE, OLDER);
     }
     const runId = yield* start(workflows, "a");
     const ended = Option.getOrUndefined(
@@ -856,7 +924,7 @@ upgradeIt(
     }
     // W9, W5: the skill by path, what the workflow adds, and no review of its own.
     for (const words of [
-      `Run /t3code-fork upgrade ${NEWER} steps 1-5 (~/repos/agent-skills/t3code-fork/SKILL.md)`,
+      `Run /t3code-fork upgrade ${NEWER} steps 1-5 (${m.skill})`,
       "STOP BEFORE",
       "start no review yourself",
     ]) {
@@ -892,6 +960,10 @@ upgradeIt(
     // The installed app is the first build, not the fixed one: launched once.
     if (m.launches().length !== 1) {
       problems.push(`auto-install.sh ran ${m.launches().length} times.`);
+    }
+    // The claim on origin names this machine's role and this run.
+    if (!m.claim().includes("role: upgrader") || !m.claim().includes(`run: ${runId}`)) {
+      problems.push(`origin's claim is ${JSON.stringify(m.claim())}`);
     }
     problems.push(
       ...(yield* announced(workflows, runId, m.notifications(), {
@@ -1027,8 +1099,9 @@ upgradeIt(
     if (git(m.origin, "rev-parse", "fork/main") !== head)
       problems.push("origin's fork/main moved.");
     const { steps } = yield* workflows.get(runId);
-    if (steps.some((one) => one.name === "approve" || one.name === "read")) {
-      problems.push("It read or offered the upstream upgrade.");
+    // Its first sighting of fork/main behind: no upgrade offered yet.
+    if (steps.some((one) => one.name === "approve" || one.name === "upgrade-here")) {
+      problems.push("It offered the upstream upgrade.");
     }
     problems.push(
       ...(yield* announced(workflows, runId, m.notifications(), {
@@ -1095,7 +1168,7 @@ upgradeIt(
     const committed = yield* builtAfter("committed");
     if (
       committed?.detail !==
-      `not built: ${m.checkout}'s fork/main is at ${local.slice(0, 10)}, which neither this clone built nor origin's held; once nothing on it matters, run: git -C ${m.checkout} reset --hard origin/fork/main`
+      `not built: ${m.checkout}'s fork/main has 1 commit(s) origin never held, the first ${local.slice(0, 10)}: push or move them first, or origin's reflog no longer holds these (expired after 30 days); if they are an old fork/main, \`git -C ${m.checkout} reset --hard origin/fork/main\` is safe`
     ) {
       problems.push(`With a local commit it ended ${committed?.status}: ${committed?.detail}`);
     }
@@ -1116,14 +1189,13 @@ upgradeIt(
   }),
 );
 
-// R2: a head origin's reflog has forgotten (its entries expire) is still known when this clone
-// built it.
+// R2: a head origin's reflog has forgotten (its entries expire) still moves when origin's fork/main
+// contains it: no commit of it is one origin never held.
 upgradeIt(
-  "as an installer, builds from a head this clone built once origin's reflog has forgotten it",
+  "as an installer, builds from a head origin's fork/main contains once its reflog has forgotten it",
   () => ({}),
   Effect.fn(function* (workflows, world) {
     const m = machine({ newer: false, role: "installer", forkMainAhead: true });
-    const old = git(m.checkout, "rev-parse", "HEAD");
     // fork/main moved on twice, and the reflog of the first move is gone: only the second's is left.
     git(m.checkout, "fetch", "-q", "origin", "fork/main");
     NodeFS.rmSync(
@@ -1132,32 +1204,14 @@ upgradeIt(
     write(NodePath.join(m.origin, "FORK.md"), "fork, reviewed again\n");
     git(m.origin, "commit", "-q", "-am", "(fork) a third change");
     const head = git(m.origin, "rev-parse", "fork/main");
-    const problems: Array<string> = [];
-    const buildAnswered = function* (key: string) {
-      const runId = yield* start(workflows, key);
-      if (Option.isNone(yield* asked(workflows, runId, "build"))) return undefined;
-      yield* answer(workflows, runId, "build", { choice: "Build" });
-      return Option.getOrUndefined(
-        yield* world.reaches(workflows, runId, "stopped", "completed", "paused"),
-      );
-    };
-
-    const unknown = yield* buildAnswered("unknown");
-    if (
-      unknown?.detail?.startsWith(
-        `not built: ${m.checkout}'s fork/main is at ${old.slice(0, 10)}, `,
-      ) !== true
-    ) {
-      problems.push(`Unrecorded, it ended ${unknown?.status}: ${unknown?.detail}`);
-    }
-
-    write(NodePath.join(m.checkout, ".git", "fork-builds"), `${BASE_BUILD} ${old}\n`);
-    const recorded = yield* buildAnswered("recorded");
-    if (recorded?.status !== "completed") {
-      problems.push(`Recorded, it ended ${recorded?.status}: ${recorded?.detail}`);
-    }
+    const runId = yield* start(workflows, "a");
+    if (Option.isNone(yield* asked(workflows, runId, "build"))) return ["It never asked."];
+    yield* answer(workflows, runId, "build", { choice: "Build" });
+    const ended = Option.getOrUndefined(
+      yield* world.reaches(workflows, runId, "stopped", "completed", "paused"),
+    );
     return [
-      ...problems,
+      ...(ended?.status === "completed" ? [] : [`It ended ${ended?.status}: ${ended?.detail}`]),
       ...(git(m.checkout, "rev-parse", "HEAD") === head ? [] : ["The checkout did not move."]),
       ...(JSON.stringify(m.builds()) === JSON.stringify([head])
         ? []
@@ -1222,5 +1276,653 @@ upgradeIt(
       }
     }
     return problems;
+  }),
+);
+
+/** The run's step `name`'s result, as step.try records it. */
+const attempt = Effect.fn(function* (
+  workflows: Workflows.Workflows["Service"],
+  runId: string,
+  name: string,
+) {
+  const { steps } = yield* workflows.get(runId);
+  return steps.find((one) => one.name === name)?.result as
+    | { outcome?: string; reason?: string }
+    | null
+    | undefined;
+});
+
+// The installer's offer (FORK.md, "Roles"): a run on an earlier day must have seen fork/main behind,
+// so the upgrader had that morning's run and its question first.
+upgradeIt(
+  "as an installer, offers the upgrade only once an earlier day's run saw fork/main behind",
+  () => ({}),
+  Effect.fn(function* (workflows) {
+    const m = machine({ newer: true, role: "installer", forkMainAhead: true });
+    const problems: Array<string> = [];
+    const first = yield* start(workflows, "first");
+    if (Option.isNone(yield* asked(workflows, first, "build")))
+      return ["The first run never asked."];
+    if ((yield* workflows.get(first)).steps.some((one) => one.name === "upgrade-here")) {
+      problems.push("The first run offered the upgrade.");
+    }
+    const shown = m.notifications().length;
+    const next = yield* start(workflows, "next", Duration.days(-1));
+    const title = titleOf(yield* asked(workflows, next, "upgrade-here"))?.title ?? "";
+    for (const words of [
+      `The personal Mac hasn't upgraded the fork: fork/main has been on ${BASE} since `,
+      `Upgrade here from ${BASE} to ${NEWER}? (2 upstream commits, migrations 111-112) This Mac rebases, verifies, runs the Fable and Opus reviews`,
+    ]) {
+      if (!title.includes(words)) problems.push(`The next day it asked "${title}"`);
+    }
+    problems.push(
+      ...(yield* announced(workflows, next, m.notifications().slice(shown), {
+        "upgrade-here": `The personal Mac hasn't upgraded to nightly ${NEWER}. Upgrade here?`,
+      })),
+    );
+    return problems;
+  }),
+);
+
+upgradeIt(
+  "as an installer, Upgrade here claims origin, moves the checkout, upgrades, reviews with Fable and Opus, and launches the install",
+  clean,
+  Effect.fn(function* (workflows, world) {
+    const m = machine({
+      newer: true,
+      role: "installer",
+      forkMainAhead: true,
+      installed: BASE_BUILD,
+      release: VERSION,
+    });
+    const head = git(m.origin, "rev-parse", "fork/main");
+    const first = yield* start(workflows, "first");
+    if (Option.isNone(yield* asked(workflows, first, "build")))
+      return ["The first run never asked."];
+    const runId = yield* start(workflows, "next", Duration.days(-1));
+    if (Option.isNone(yield* asked(workflows, runId, "upgrade-here"))) return ["It never offered."];
+    yield* answer(workflows, runId, "upgrade-here", { choice: "Upgrade here" });
+    if (Option.isNone(yield* asked(workflows, runId, "install"))) {
+      return [`It never asked to install: ${JSON.stringify((yield* workflows.get(runId)).run)}`];
+    }
+    yield* answer(workflows, runId, "install", { choice: "Install" });
+    const ended = Option.getOrUndefined(
+      yield* world.reaches(workflows, runId, "completed", "stopped", "paused"),
+    );
+    const problems: Array<string> = [];
+    if (ended?.status !== "completed") problems.push(`It ended ${ended?.status}: ${ended?.detail}`);
+    if (!m.claim().includes("role: installer") || !m.claim().includes(`run: ${runId}`)) {
+      problems.push(`origin's claim is ${JSON.stringify(m.claim())}`);
+    }
+    if (git(m.checkout, "rev-parse", "HEAD") !== head) problems.push("The checkout did not move.");
+    const models = Object.fromEntries(world.turns.map((turn) => [step(turn), turn.model?.model]));
+    const expected = {
+      upgrade: "claude-opus-5-5",
+      "review-correctness": "claude-fable-5-2",
+      "review-simplicity": "claude-opus-5-5",
+    };
+    if (JSON.stringify(models) !== JSON.stringify(expected)) {
+      problems.push(`Its agents ran on ${JSON.stringify(models)}.`);
+    }
+    if (m.launches().length !== 1) problems.push(`It launched ${m.launches().length} times.`);
+    return problems;
+  }),
+);
+
+upgradeIt(
+  "as an installer, Wait goes on to the build question and asks again the next morning",
+  () => ({}),
+  Effect.fn(function* (workflows) {
+    machine({ newer: true, role: "installer", forkMainAhead: true });
+    const problems: Array<string> = [];
+    const first = yield* start(workflows, "first");
+    if (Option.isNone(yield* asked(workflows, first, "build")))
+      return ["The first run never asked."];
+    const second = yield* start(workflows, "second", Duration.days(-1));
+    if (Option.isNone(yield* asked(workflows, second, "upgrade-here")))
+      return ["It never offered."];
+    yield* answer(workflows, second, "upgrade-here", { choice: "Wait" });
+    if (Option.isNone(yield* asked(workflows, second, "build"))) {
+      problems.push("After Wait it never asked to build.");
+    } else {
+      yield* answer(workflows, second, "build", { choice: "Not now" });
+    }
+    const third = yield* start(workflows, "third", Duration.days(-2));
+    if (Option.isNone(yield* asked(workflows, third, "upgrade-here"))) {
+      problems.push("The next morning it did not offer again.");
+    }
+    return problems;
+  }),
+);
+
+// A claim holds from its base, and to its target once its upgrade pushed: its fix round may push
+// again.
+upgradeIt(
+  "skips a Nightly the work Mac claimed, from fork/main's base or to it",
+  () => ({}),
+  Effect.fn(function* (workflows, world) {
+    const problems: Array<string> = [];
+    for (const [key, claim, from, to] of [
+      ["from", { role: "installer", run: "work-run", hoursAgo: 1 }, BASE, NEWER],
+      [
+        "to",
+        { role: "installer", run: "work-run", base: OLDER, target: BASE, hoursAgo: 1 },
+        OLDER,
+        BASE,
+      ],
+    ] as const) {
+      const m = machine({ newer: true });
+      yield* claimed(m.origin, claim);
+      const runId = yield* start(workflows, key);
+      const run = Option.getOrUndefined(
+        yield* world.reaches(workflows, runId, "skipped", "stopped", "waiting", "paused"),
+      );
+      if (
+        run?.status !== "skipped" ||
+        run.detail !==
+          `the work Mac is upgrading from ${from} to ${to} (claimed 1h ago, run work-run)`
+      ) {
+        problems.push(`A claim ${key} the base: it ended ${run?.status}: ${run?.detail}`);
+      }
+    }
+    return [...problems, ...(world.turns.length === 0 ? [] : ["It started an agent."])];
+  }),
+);
+
+upgradeIt(
+  "of two claims within seconds, one wins",
+  clean,
+  Effect.fn(function* (workflows, world) {
+    const m = machine({ newer: true });
+    const problems: Array<string> = [];
+    const runId = yield* start(workflows, "a");
+    if (Option.isNone(yield* asked(workflows, runId, "approve"))) return ["It never asked."];
+    // The work Mac claims after this run read origin, before the owner answers here.
+    yield* claimed(m.origin, { role: "installer", run: "work-run" });
+    yield* answer(workflows, runId, "approve", { choice: "Upgrade" });
+    const ended = Option.getOrUndefined(
+      yield* world.reaches(workflows, runId, "stopped", "completed", "paused"),
+    );
+    if (ended?.detail !== `the work Mac took the upgrade from ${BASE} first (run work-run)`) {
+      problems.push(`It ended ${ended?.status}: ${ended?.detail}`);
+    }
+    if (world.turns.length > 0) problems.push("It started an agent.");
+
+    return problems;
+  }),
+);
+
+// A push that landed before its step's result was recorded is pushed again on replay: the lease
+// then fails, and origin names this run.
+upgradeIt(
+  "takes a claim on origin that names its own run as its own",
+  clean,
+  Effect.fn(function* (workflows, world) {
+    const m = machine({ newer: true, installed: VERSION, release: VERSION });
+    const runId = yield* start(workflows, "a");
+    if (Option.isNone(yield* asked(workflows, runId, "approve"))) return ["It never asked."];
+    yield* claimed(m.origin, { role: "upgrader", run: runId });
+    const install = yield* upgradeThenInstall(workflows, runId);
+    const ended = Option.getOrUndefined(
+      yield* world.reaches(workflows, runId, "completed", "stopped", "paused"),
+    );
+    return Option.isSome(install) && ended?.status === "completed"
+      ? []
+      : [`It ended ${ended?.status}: ${ended?.detail}`];
+  }),
+);
+
+upgradeIt(
+  "offers a stale claim for takeover, and overwrites a moot or finished one",
+  clean,
+  Effect.fn(function* (workflows, world) {
+    const problems: Array<string> = [];
+    for (const [key, claim, takeover] of [
+      [
+        "stale",
+        { role: "installer", run: "work-run", hoursAgo: 25 },
+        " The work Mac claimed this upgrade 1d 1h ago (run work-run) and fork/main has not moved; Upgrade takes the claim over.",
+      ],
+      ["moot", { role: "installer", run: "old-run", base: OLDER, hoursAgo: 1 }, ""],
+      // To this base, and past live: its upgrade is done, so nothing is taken over.
+      [
+        "finished",
+        { role: "installer", run: "done-run", base: OLDER, target: BASE, hoursAgo: 21 },
+        "",
+      ],
+    ] as const) {
+      const m = machine({ newer: true, installed: VERSION, release: VERSION });
+      yield* claimed(m.origin, claim);
+      const runId = yield* start(workflows, key);
+      const title = titleOf(yield* asked(workflows, runId, "approve"))?.title;
+      const expected = `Upgrade the fork from ${BASE} to ${NEWER}? (2 upstream commits, migrations 111-112)${takeover}`;
+      if (title !== expected) {
+        problems.push(`With a ${key} claim it asked ${title}`);
+        continue;
+      }
+      yield* upgradeThenInstall(workflows, runId);
+      yield* world.reaches(workflows, runId, "completed", "stopped", "paused");
+      if (!m.claim().includes(`run: ${runId}`)) {
+        problems.push(`After a ${key} claim origin's is ${JSON.stringify(m.claim())}`);
+      }
+    }
+    return problems;
+  }),
+);
+
+upgradeIt(
+  "stops before any agent when its claim cannot be pushed",
+  clean,
+  Effect.fn(function* (workflows, world) {
+    machine({ newer: true, pushDenied: true });
+    const runId = yield* start(workflows, "a");
+    yield* upgradeThenInstall(workflows, runId);
+    const ended = Option.getOrUndefined(
+      yield* world.reaches(workflows, runId, "stopped", "completed", "paused"),
+    );
+    return [
+      ...(ended?.status === "stopped" &&
+      ended.detail?.startsWith("could not claim the upgrade on origin: ") === true
+        ? []
+        : [`It ended ${ended?.status}: ${ended?.detail}`]),
+      ...(world.turns.length === 0 ? [] : ["It started an agent."]),
+    ];
+  }),
+);
+
+upgradeIt(
+  "as an installer, offers no upgrade it cannot finish, and says why",
+  () => ({}),
+  Effect.fn(function* (workflows, world) {
+    const problems: Array<string> = [];
+    const cases = [
+      {
+        key: "push",
+        options: { forkMainAhead: true, pushDenied: true },
+        reason: () => "no push access to origin: ",
+      },
+      {
+        key: "identity",
+        options: { forkMainAhead: true },
+        config: "user.email",
+        reason: () =>
+          "the checkout commits as other@example.com, fork/main's commits as t@example.com",
+      },
+      // user.email alone would pass: a commit takes committer.email over it.
+      {
+        key: "committer",
+        options: { forkMainAhead: true },
+        config: "committer.email",
+        reason: () =>
+          "the checkout commits as other@example.com, fork/main's commits as t@example.com",
+      },
+      // Quiet otherwise: the reason is in the run's detail.
+      {
+        key: "skill",
+        options: { noSkill: true, installedFromCheckout: true, installed: BASE_BUILD },
+        reason: (skill: string) => `no t3code-fork skill at ${skill}`,
+      },
+    ];
+    for (const [at, { key, options, reason, ...rest }] of cases.entries()) {
+      const m = machine({ newer: true, role: "installer", ...options });
+      if ("config" in rest) git(m.checkout, "config", rest.config, "other@example.com");
+      const first = yield* start(workflows, `${key}-first`);
+      yield* world.reaches(workflows, first, "waiting", "skipped", "stopped", "paused");
+      const runId = yield* start(workflows, key, Duration.days(-(at + 1)));
+      const run = Option.getOrUndefined(
+        yield* world.reaches(workflows, runId, "waiting", "skipped", "stopped", "paused"),
+      );
+      const why = reason(m.skill);
+      const able = yield* attempt(workflows, runId, "can-upgrade");
+      if (able?.outcome !== "failed" || able.reason?.includes(why) !== true) {
+        problems.push(`${key}: can-upgrade recorded ${JSON.stringify(able)}`);
+      }
+      if ((yield* workflows.get(runId)).steps.some((one) => one.name === "upgrade-here")) {
+        problems.push(`${key}: it offered the upgrade.`);
+      }
+      if (options.forkMainAhead === true) {
+        if (Option.isNone(yield* asked(workflows, runId, "build"))) {
+          problems.push(`${key}: it ended ${run?.status} without asking to build: ${run?.detail}`);
+        }
+      } else if (
+        run?.status !== "skipped" ||
+        run.detail?.endsWith(` (no upgrade offer: ${why})`) !== true
+      ) {
+        problems.push(`${key}: it ended ${run?.status}: ${run?.detail}`);
+      }
+    }
+    return problems;
+  }),
+);
+
+upgradeIt(
+  "as the upgrader, offers to build fork/main upgraded on the other machine",
+  () => ({}),
+  Effect.fn(function* (workflows) {
+    const m = machine({ newer: true, installedFromCheckout: true, installed: BASE_BUILD });
+    // The work Mac's upgrade: fork/main rebased onto the newest Nightly.
+    git(m.origin, "rebase", "-q", NEWER);
+    const short = git(m.origin, "rev-parse", "fork/main").slice(0, 10);
+    const runId = yield* start(workflows, "a");
+    const title = titleOf(yield* asked(workflows, runId, "build"))?.title;
+    if (title?.startsWith(`Build and install fork/main ${short} (upstream ${NEWER})?`) !== true) {
+      return [`It asked ${title}`];
+    }
+    yield* answer(workflows, runId, "build", { choice: "Not now" });
+    return [];
+  }),
+);
+
+// upstream-sync.ts's rebase carries local commits on top of origin's fork/main, so the move before
+// an upgrade keeps them, built or not.
+upgradeIt(
+  "keeps a local commit on top of origin's fork/main through an Upgrade",
+  clean,
+  Effect.fn(function* (workflows, world) {
+    const problems: Array<string> = [];
+    for (const key of ["built", "unbuilt"]) {
+      const m = machine({ newer: true, installed: VERSION, release: VERSION });
+      write(NodePath.join(m.checkout, "FORK.md"), `${key}\n`);
+      git(m.checkout, "commit", "-q", "-am", key);
+      const local = git(m.checkout, "rev-parse", "HEAD");
+      if (key === "built")
+        write(NodePath.join(m.checkout, ".git", "fork-builds"), `${VERSION} ${local}\n`);
+      const runId = yield* start(workflows, key);
+      yield* upgradeThenInstall(workflows, runId);
+      const ended = Option.getOrUndefined(
+        yield* world.reaches(workflows, runId, "completed", "stopped", "paused"),
+      );
+      if (ended?.status !== "completed") {
+        problems.push(`${key}: it ended ${ended?.status}: ${ended?.detail}`);
+      }
+      if (git(m.checkout, "rev-parse", "HEAD") !== local)
+        problems.push(`${key}: the commit left fork/main.`);
+    }
+    return problems;
+  }),
+);
+
+// The morning's read can be hours old by the answer: the move takes origin's fork/main as it is then.
+upgradeIt(
+  "upgrades from origin's fork/main as it is at the answer, and stops once its base moved",
+  clean,
+  Effect.fn(function* (workflows, world) {
+    const problems: Array<string> = [];
+    const m = machine({ newer: true, installed: VERSION, release: VERSION });
+    const runId = yield* start(workflows, "forward");
+    if (Option.isNone(yield* asked(workflows, runId, "approve"))) return ["It never asked."];
+    write(NodePath.join(m.origin, "FORK.md"), "fork, reviewed\n");
+    git(m.origin, "commit", "-q", "-am", "(fork) another change");
+    const head = git(m.origin, "rev-parse", "fork/main");
+    yield* upgradeThenInstall(workflows, runId);
+    yield* world.reaches(workflows, runId, "completed", "stopped", "paused");
+    if (git(m.checkout, "rev-parse", "HEAD") !== head)
+      problems.push("It upgraded from the morning's fork/main.");
+    if (!m.claim().includes(`fork-main: ${head}`))
+      problems.push(`origin's claim is ${JSON.stringify(m.claim())}`);
+
+    const n = machine({ newer: true });
+    const moved = yield* start(workflows, "moved");
+    if (Option.isNone(yield* asked(workflows, moved, "approve")))
+      return [...problems, "It never asked."];
+    // A Nightly tagged after the morning's fetch, and fork/main upgraded onto it.
+    write(NodePath.join(n.upstream, "apps/server/src/persistence/Migrations/113_C.ts"), "");
+    git(n.upstream, "add", ".");
+    git(n.upstream, "commit", "-q", "-m", "c");
+    git(n.upstream, "tag", LATER);
+    git(n.origin, "fetch", "-q", "origin", "--tags");
+    git(n.origin, "rebase", "-q", LATER);
+    yield* answer(workflows, moved, "approve", { choice: "Upgrade" });
+    const ended = Option.getOrUndefined(
+      yield* world.reaches(workflows, moved, "stopped", "completed", "paused"),
+    );
+    if (
+      ended?.detail !==
+      `not upgraded: origin's fork/main moved from ${BASE} to ${LATER} since this run read it`
+    ) {
+      problems.push(`With its base moved it ended ${ended?.status}: ${ended?.detail}`);
+    }
+    if (world.turns.filter((turn) => step(turn) === "upgrade").length !== 1) {
+      problems.push(`${world.turns.length} agents ran.`);
+    }
+    return problems;
+  }),
+);
+
+upgradeIt(
+  "holds a claim under 20 hours old, and offers one past that for takeover",
+  () => ({}),
+  Effect.fn(function* (workflows, world) {
+    const problems: Array<string> = [];
+    const live = machine({ newer: true });
+    yield* claimed(live.origin, { role: "installer", run: "work-run", hoursAgo: 19 + 59 / 60 });
+    const held = yield* start(workflows, "live");
+    const run = Option.getOrUndefined(
+      yield* world.reaches(workflows, held, "skipped", "stopped", "waiting", "paused"),
+    );
+    if (run?.status !== "skipped")
+      problems.push(`At 19h 59m it ended ${run?.status}: ${run?.detail}`);
+    const stale = machine({ newer: true });
+    yield* claimed(stale.origin, { role: "installer", run: "work-run", hoursAgo: 20 + 1 / 60 });
+    const asks = yield* start(workflows, "stale");
+    const title = titleOf(yield* asked(workflows, asks, "approve"))?.title;
+    if (
+      title?.endsWith(
+        "The work Mac claimed this upgrade 20h 1m ago (run work-run) and fork/main has not moved; Upgrade takes the claim over.",
+      ) !== true
+    ) {
+      problems.push(`At 20h 1m it asked ${title}`);
+    } else {
+      yield* answer(workflows, asks, "approve", { choice: "Not now" });
+    }
+    return problems;
+  }),
+);
+
+// Only fork/main on another base than the checkout's, unbuilt here, is offered: not one pushed from
+// a worktree while the checkout lags on the same base, local work on top of it, one a failed build
+// left the checkout on, or one this clone built.
+upgradeIt(
+  "as the upgrader, offers no build of a fork/main this clone holds or built",
+  () => ({}),
+  Effect.fn(function* (workflows, world) {
+    const problems: Array<string> = [];
+    const cases: ReadonlyArray<
+      readonly [string, boolean, string, (m: ReturnType<typeof machine>) => void]
+    > = [
+      ["same base", true, BASE, () => {}],
+      [
+        "ahead",
+        false,
+        BASE,
+        (m) => {
+          write(NodePath.join(m.checkout, "FORK.md"), "mine\n");
+          git(m.checkout, "commit", "-q", "-am", "mine");
+        },
+      ],
+      [
+        "failed build",
+        true,
+        BASE,
+        (m) => {
+          git(m.checkout, "fetch", "-q", "origin", "fork/main");
+          git(m.checkout, "reset", "-q", "--hard", "origin/fork/main");
+        },
+      ],
+      [
+        "built",
+        false,
+        NEWER,
+        (m) => {
+          git(m.origin, "rebase", "-q", NEWER);
+          git(m.checkout, "fetch", "-q", "origin", "fork/main");
+          write(
+            NodePath.join(m.checkout, ".git", "fork-builds"),
+            `${BASE_BUILD} ${git(m.checkout, "rev-parse", "origin/fork/main")}\n`,
+          );
+        },
+      ],
+    ];
+    for (const [key, forkMainAhead, base, setUp] of cases) {
+      const m = machine({ newer: key === "built", forkMainAhead, installed: BASE_OLDER });
+      setUp(m);
+      const runId = yield* start(workflows, key);
+      const run = Option.getOrUndefined(
+        yield* world.reaches(workflows, runId, "skipped", "stopped", "waiting", "paused"),
+      );
+      if (run?.detail !== `the fork is on the newest Nightly, ${base}`) {
+        problems.push(`${key}: it ended ${run?.status}: ${run?.detail}`);
+      }
+    }
+    return problems;
+  }),
+);
+
+// A payload with no time would record no day ("NaN-NaN-NaN" sorts after every date, so the offer
+// would never come).
+upgradeIt(
+  "as an installer, records no sighting for a run due at no time",
+  () => ({}),
+  Effect.fn(function* (workflows, world) {
+    machine({ newer: true, role: "installer", forkMainAhead: true });
+    const { runId: timeless } = yield* workflows.start(
+      "upstream-upgrade",
+      { scheduledAt: "no time" },
+      { idempotencyKey: "timeless" },
+    );
+    yield* world.reaches(workflows, timeless, "stopped", "skipped", "waiting", "paused");
+    const first = yield* start(workflows, "first");
+    if (Option.isNone(yield* asked(workflows, first, "build")))
+      return ["The first run never asked."];
+    const next = yield* start(workflows, "next", Duration.days(-1));
+    return Option.isSome(yield* asked(workflows, next, "upgrade-here"))
+      ? []
+      : ["The next day it did not offer."];
+  }),
+);
+
+upgradeIt(
+  "as an installer, offers nothing while the personal Mac's claim is live",
+  () => ({}),
+  Effect.fn(function* (workflows, world) {
+    const m = machine({
+      newer: true,
+      role: "installer",
+      installedFromCheckout: true,
+      installed: BASE_BUILD,
+    });
+    const first = yield* start(workflows, "first");
+    yield* world.reaches(workflows, first, "skipped", "stopped", "waiting", "paused");
+    yield* claimed(m.origin, { role: "upgrader", run: "home-run", hoursAgo: 1 });
+    const runId = yield* start(workflows, "next", Duration.days(-1));
+    const run = Option.getOrUndefined(
+      yield* world.reaches(workflows, runId, "skipped", "stopped", "waiting", "paused"),
+    );
+    const expected = ` (no upgrade offer: the personal Mac is upgrading from ${BASE} to ${NEWER} (claimed 1h ago, run home-run))`;
+    return run?.status === "skipped" && run.detail?.endsWith(expected) === true
+      ? []
+      : [`It ended ${run?.status}: ${run?.detail}`];
+  }),
+);
+
+upgradeIt(
+  "reads no claim origin no longer has",
+  () => ({}),
+  Effect.fn(function* (workflows) {
+    const m = machine({ newer: true });
+    yield* claimed(m.origin, { role: "installer", run: "work-run", hoursAgo: 1 });
+    git(m.checkout, "fetch", "-q", "origin", "+refs/fork/*:refs/fork/*");
+    git(m.origin, "update-ref", "-d", CLAIM_REF);
+    const runId = yield* start(workflows, "a");
+    if (Option.isNone(yield* asked(workflows, runId, "approve"))) {
+      return ["It read the checkout's stale copy of the claim."];
+    }
+    yield* answer(workflows, runId, "approve", { choice: "Not now" });
+    return [];
+  }),
+);
+
+// A build of local commits on top of fork/main would be installed as fork/main's: none is offered,
+// and one committed while the question waits stops the build.
+upgradeIt(
+  "as an installer, builds nothing when local commits sit on top of fork/main",
+  () => ({}),
+  Effect.fn(function* (workflows, world) {
+    const problems: Array<string> = [];
+    const commit = (m: ReturnType<typeof machine>) => {
+      write(NodePath.join(m.checkout, "FORK.md"), "mine\n");
+      git(m.checkout, "commit", "-q", "-am", "mine");
+      return git(m.checkout, "rev-parse", "HEAD");
+    };
+    const m = machine({ newer: false, role: "installer" });
+    const local = commit(m);
+    const short = git(m.origin, "rev-parse", "fork/main").slice(0, 10);
+    const before = yield* start(workflows, "before");
+    const run = Option.getOrUndefined(
+      yield* world.reaches(workflows, before, "skipped", "stopped", "waiting", "paused"),
+    );
+    if (
+      run?.status !== "skipped" ||
+      run.detail !==
+        `fork/main ${short} not built: ${m.checkout}'s fork/main has local commits on top of it`
+    ) {
+      problems.push(`With a local commit it ended ${run?.status}: ${run?.detail}`);
+    }
+
+    const n = machine({ newer: false, role: "installer" });
+    const during = yield* start(workflows, "during");
+    if (Option.isNone(yield* asked(workflows, during, "build")))
+      return [...problems, "It never asked."];
+    const later = commit(n);
+    yield* answer(workflows, during, "build", { choice: "Build" });
+    const ended = Option.getOrUndefined(
+      yield* world.reaches(workflows, during, "stopped", "completed", "paused"),
+    );
+    if (
+      ended?.detail !==
+      `not built: ${n.checkout}'s fork/main has local commits on top of ${git(n.origin, "rev-parse", "fork/main").slice(0, 10)}`
+    ) {
+      problems.push(
+        `With a commit made while it asked it ended ${ended?.status}: ${ended?.detail}`,
+      );
+    }
+    return [
+      ...problems,
+      ...(m.builds().length + n.builds().length === 0 ? [] : ["It built."]),
+      ...(git(m.checkout, "rev-parse", "HEAD") === local &&
+      git(n.checkout, "rev-parse", "HEAD") === later
+        ? []
+        : ["A local commit left fork/main."]),
+    ];
+  }),
+);
+
+// A commit this clone built but never pushed is not origin's: once origin's fork/main is rebased past
+// it, a reset would leave it only in the reflog.
+upgradeIt(
+  "refuses to reset over a built, unpushed commit that origin's rebased fork/main left behind",
+  clean,
+  Effect.fn(function* (workflows, world) {
+    const m = machine({ newer: true });
+    write(NodePath.join(m.checkout, "FORK.md"), "mine\n");
+    git(m.checkout, "commit", "-q", "-am", "mine");
+    const local = git(m.checkout, "rev-parse", "HEAD");
+    write(NodePath.join(m.checkout, ".git", "fork-builds"), `${BASE_BUILD} ${local}\n`);
+    git(m.origin, "commit", "-q", "--amend", "-m", "(fork) a change, reworded");
+    const runId = yield* start(workflows, "a");
+    if (Option.isNone(yield* asked(workflows, runId, "approve"))) return ["It never asked."];
+    yield* answer(workflows, runId, "approve", { choice: "Upgrade" });
+    const ended = Option.getOrUndefined(
+      yield* world.reaches(workflows, runId, "stopped", "completed", "paused"),
+    );
+    return [
+      ...(ended?.detail?.startsWith(
+        `not upgraded: ${m.checkout}'s fork/main has 1 commit(s) origin never held, the first ${local.slice(0, 10)}: push or move them first`,
+      ) === true
+        ? []
+        : [`It ended ${ended?.status}: ${ended?.detail}`]),
+      ...(git(m.checkout, "rev-parse", "HEAD") === local ? [] : ["It reset over the commit."]),
+      ...(world.turns.length === 0 ? [] : ["It started an agent."]),
+    ];
   }),
 );
