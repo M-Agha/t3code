@@ -68,6 +68,8 @@ const question = (
   oneWay: false,
   matchedOption: null,
   askedInRun: null,
+  settledHow: null,
+  staleAfter: null,
 });
 
 const snapshot = {

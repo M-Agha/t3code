@@ -12,7 +12,9 @@ import {
   sentToFinder,
   splitQuestion,
   type OpenQuestion,
+  parseWithdrawn,
   unreadLabelLines,
+  withdrawalCandidates,
 } from "./decisions.ts";
 
 const REPLY = [
@@ -387,5 +389,99 @@ describe("finderReading", () => {
       "Q6",
     ]);
     expect(finderReading([], lines).unread.map((line) => line.label)).toEqual(["Q7", "Q8", "Q9"]);
+  });
+});
+
+describe("withdrawalCandidates", () => {
+  const OPEN = ["Q557", "Q558", "Q574", "Q6", "Q4", "Q5", "Q7"];
+  it.each([
+    ["Q558 is withdrawn: the cache moved.", ["Q558"]],
+    ["Asked it again below: this replaces Q574.", ["Q574"]],
+    ["Skipped the migration, dropping Q557.", ["Q557"]],
+    ["Q574 was superseded by the new plan.", ["Q574"]],
+    ["Q574 is moot now.", ["Q574"]],
+    ["Q574 is no longer needed.", ["Q574"]],
+    ["Q574 is cancelled.", ["Q574"]],
+    // The model tells a conditional from a withdrawal: the prefilter passes it on.
+    ["If Q574 is withdrawn, the build skips the cache.", ["Q574"]],
+    // Opening with a label and a comma or colon, but withdrawing: no re-ask.
+    ["Q4, Q5 and Q6 are all moot now.", ["Q6", "Q4", "Q5"]],
+    ["Q4, which I asked earlier, is withdrawn.", ["Q4"]],
+    ["- **Q4:** withdrawn; no longer needed.", ["Q4"]],
+    // The replacing question is never a candidate.
+    ["Q4: withdrawn, superseded by Q7.", ["Q4"]],
+    ["Q4 is withdrawn in favour of Q7.", ["Q4"]],
+  ])("passes %j on", (reply, labels) => {
+    expect(withdrawalCandidates(reply, OPEN)).toEqual({ labels, sentences: [reply] });
+  });
+
+  it.each([
+    "Q574 is still open.",
+    "See Q574 for the cache.",
+    "I won't drop Q574 yet.",
+    // A label of no open question here (another thread's, or closed).
+    "Q900 is withdrawn: it belongs elsewhere.",
+    // Q6 is not Q60.
+    "Q60 is moot.",
+    // A re-ask, unshaped or shaped, is no withdrawal.
+    "Q574: should the cache stay now that the old flow is gone?",
+    "Q4: should we replace the cache?",
+    "Q4: should we cancel the migration?",
+    "Q4: is the old flow moot?",
+    "- **Q574, cache plan:** Is the old flow superseded? My pick is yes: it is gone.",
+    "```\nQ558 is withdrawn: an example.\n```",
+  ])("passes %j by", (reply) => {
+    expect(withdrawalCandidates(reply, OPEN)).toEqual({ labels: [], sentences: [] });
+  });
+
+  it.each(["Q7 replaces Q4.", "Q7 supersedes Q4."])(
+    "never offers the replacing question in %j: only the one it replaces",
+    (reply) => {
+      expect(withdrawalCandidates(reply, ["Q7"])).toEqual({ labels: [], sentences: [] });
+      expect(withdrawalCandidates(reply, ["Q4", "Q7"])).toEqual({
+        labels: ["Q4"],
+        sentences: [reply],
+      });
+    },
+  );
+
+  it("leaves out a label the same reply asks again, though another sentence withdraws it", () => {
+    expect(withdrawalCandidates("Q558 is withdrawn.\n\nQ558: which cache, then?", OPEN)).toEqual({
+      labels: [],
+      sentences: [],
+    });
+  });
+});
+
+describe("parseWithdrawn", () => {
+  const SENTENCES = ["Q558 is withdrawn: the cache moved.", "If Q574 is withdrawn, skip it."];
+  const LABELS = [{ label: "Q558" }, { label: "Q574" }];
+  it("keeps the reply's own sentence for a label it names", () => {
+    expect(
+      parseWithdrawn(
+        '```json\n[{"label":"Q558","sentence":"q558 is  withdrawn"}]\n```',
+        LABELS,
+        SENTENCES,
+      ),
+    ).toEqual([{ label: "Q558", sentence: "Q558 is withdrawn: the cache moved." }]);
+  });
+
+  it("drops a label it was not sent, a quote in no sentence naming it, and an empty quote", () => {
+    expect(
+      parseWithdrawn(
+        JSON.stringify([
+          { label: "Q9", sentence: "Q558 is withdrawn" },
+          { label: "Q574", sentence: "Q558 is withdrawn" },
+          { label: "Q558", sentence: " " },
+        ]),
+        LABELS,
+        SENTENCES,
+      ),
+    ).toEqual([]);
+  });
+
+  it("is undefined for an answer that is not the asked list", () => {
+    expect(parseWithdrawn("Q558 is withdrawn.", LABELS, SENTENCES)).toBeUndefined();
+    expect(parseWithdrawn('{"label":"Q558"}', LABELS, SENTENCES)).toBeUndefined();
   });
 });
