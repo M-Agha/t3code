@@ -547,7 +547,7 @@ it.layer(NodeServices.layer)("scripts/fork/install.sh", (it) => {
   // The two scripts, a release/, a HOME with a database, and stand-ins: pgrep (an app runs while
   // $HOME/app-running exists), launchctl (logged; loaded while $HOME/service-loaded exists), mise
   // (APP_STARTS=seed starts an app first), open and lsregister (logged; OPEN_FAILS or
-  // LSREGISTER_FAILS=1 fails), mv (KILL_AFTER_ASIDE=1 kills install.sh once the old app is trashed).
+  // LSREGISTER_FAILS=1 fails), mv (KILL_AFTER_ASIDE=1 kills on the trash move), security, codesign.
   const machine = Effect.fn(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -595,6 +595,23 @@ it.layer(NodeServices.layer)("scripts/fork/install.sh", (it) => {
     yield* tool("open", 'echo "open $*" >>"$HOME/events.log"\n[ "${OPEN_FAILS:-}" != 1 ]');
     // CLANG_FAILS=1 fails the grant holder's build; otherwise the system's clang builds it.
     yield* tool("clang", '[ "${CLANG_FAILS:-}" != 1 ] || exit 1\nexec /usr/bin/clang "$@"');
+    // Never the system's: it would list the Mac's own identities, and signing with one may prompt.
+    yield* tool(
+      "security",
+      'cat "$HOME/identities" 2>/dev/null || echo "     0 valid identities found"',
+    );
+    // Logged, then the system's, ad hoc in place of a listed identity's hash, so the bundle is
+    // really signed in that order; CODESIGN_FAILS=1 fails the app's own call (with --identifier).
+    yield* tool(
+      "codesign",
+      [
+        'echo "$*" >>"$HOME/codesign.log"',
+        '[ "${CODESIGN_FAILS:-}" != 1 ] || [[ " $* " != *" --identifier "* ]] || exit 1',
+        "args=()",
+        'for a in "$@"; do [[ $a =~ ^[0-9A-F]{40}$ ]] && a=-; args+=("$a"); done',
+        'exec /usr/bin/codesign "${args[@]}"',
+      ].join("\n"),
+    );
     yield* tool(
       "lsregister",
       'echo "$*" >>"$HOME/lsregister.log"\n[ "${LSREGISTER_FAILS:-}" != 1 ]',
@@ -667,6 +684,27 @@ it.layer(NodeServices.layer)("scripts/fork/install.sh", (it) => {
         yield* fs.makeDirectory(path.join(app, "Contents", "Resources"), { recursive: true });
         yield* fs.writeFileString(path.join(app, "Contents", "Info.plist"), plist(version));
         yield* fs.writeFileString(path.join(app, "Contents", "Resources", "env"), "pk_live_test\n");
+        // Nested code as Electron's: a helper app and a framework, for install.sh to sign first.
+        const helper = path.join(app, "Contents", "Frameworks", "T3 Code (Fork) Helper.app");
+        yield* fs.makeDirectory(path.join(helper, "Contents"), { recursive: true });
+        yield* fs.writeFileString(
+          path.join(helper, "Contents", "Info.plist"),
+          plistOf("<key>CFBundleIdentifier</key><string>com.t3tools.t3code.fork.helper</string>"),
+        );
+        const framework = path.join(app, "Contents", "Frameworks", "Mantle.framework");
+        yield* fs.makeDirectory(path.join(framework, "Versions", "A", "Resources"), {
+          recursive: true,
+        });
+        yield* fs.copyFile("/usr/bin/true", path.join(framework, "Versions", "A", "Mantle"));
+        yield* fs.writeFileString(
+          path.join(framework, "Versions", "A", "Resources", "Info.plist"),
+          plistOf(
+            "<key>CFBundleIdentifier</key><string>org.mantle.Mantle</string><key>CFBundleExecutable</key><string>Mantle</string>",
+          ),
+        );
+        yield* fs.symlink("A", path.join(framework, "Versions", "Current"));
+        yield* fs.symlink("Versions/Current/Mantle", path.join(framework, "Mantle"));
+        yield* fs.symlink("Versions/Current/Resources", path.join(framework, "Resources"));
         yield* runner.run({
           command: "ditto",
           args: [
@@ -786,6 +824,7 @@ it.layer(NodeServices.layer)("scripts/fork/install.sh", (it) => {
       launchctlLog: lines(path.join(home, "launchctl.log")),
       serviceLog: lines(path.join(home, "service.log")),
       lsregisterLog: lines(path.join(home, "lsregister.log")),
+      codesignLog: lines(path.join(home, "codesign.log")),
       events: lines(path.join(home, "events.log")),
       appQuits: fs.remove(path.join(home, "app-running"), { force: true }),
       loaded,
@@ -1249,6 +1288,128 @@ it.layer(NodeServices.layer)("scripts/fork/install.sh", (it) => {
         assert.lengthOf(yield* m.lsregisterLog, 2);
         assert.include(unregistered.stderr, "could not register");
         assert.equal(yield* m.installedVersion, versions.current);
+      }).pipe(Effect.provide(ProcessRunner.layer)),
+  );
+
+  // FORK.md, "Stable app signing": the app's designated requirement stays the same across builds
+  // only when this Mac's identity signs it.
+  const signer = "T3 Fork Code Signing";
+  const identity = (hash: string, name: string) => `  1) ${hash} "${name}"`;
+  const firstHash = "1A".repeat(20);
+  const secondHash = "2B".repeat(20);
+  const otherHash = "3C".repeat(20);
+  it.effect.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
+    "signs the app with this Mac's identity by its hash, nested code first, or leaves it ad hoc and says so",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const runner = yield* ProcessRunner.ProcessRunner;
+        const m = yield* machine();
+        const dest = path.join(m.apps, appName);
+        const appCalls = m.codesignLog.pipe(
+          Effect.map((log) => log.filter((line) => line.includes(dest))),
+        );
+        yield* m.shim(versions.earlier);
+        yield* m.release(versions.earlier);
+
+        // No identity: no call for the app, and the line says so.
+        const adHoc = yield* m.install();
+        assert.equal(adHoc.code, 0, adHoc.stderr);
+        assert.include(
+          adHoc.stdout,
+          `Signed ad hoc: Keychain will ask again after this install (no '${signer}' identity)`,
+        );
+        assert.deepEqual(yield* appCalls, []);
+
+        // Listed with others, one only a prefix of its name: signed with its hash alone.
+        yield* fs.writeFileString(
+          path.join(m.home, "identities"),
+          [
+            identity(otherHash, "Apple Development: Someone (TEAM)"),
+            identity(secondHash, `${signer} 2`),
+            identity(firstHash, signer),
+            "     3 valid identities found",
+            "",
+          ].join("\n"),
+        );
+        yield* m.release(versions.current);
+        const signed = yield* m.install();
+        assert.equal(signed.code, 0, signed.stderr);
+        assert.include(signed.stdout, `Signed ${dest} with '${signer}' (${firstHash}).`);
+        const calls = (yield* appCalls).filter((line) => line.startsWith("--force"));
+        assert.deepEqual(
+          calls.map((line) => line.slice(line.indexOf(dest) + dest.length)),
+          [
+            "/Contents/Frameworks/T3 Code (Fork) Helper.app",
+            "/Contents/Frameworks/Mantle.framework",
+            "",
+          ],
+        );
+        for (const line of calls) {
+          assert.include(line, `--sign ${firstHash} `);
+          assert.notInclude(line, "runtime");
+          assert.notInclude(line, "--entitlements");
+        }
+        // The app's own identifier on the app's call alone: the helpers keep theirs.
+        assert.deepEqual(
+          calls.map((line) => line.includes("--identifier com.t3tools.t3code.fork ")),
+          [false, false, true],
+        );
+        // The shim signed for real (ad hoc for the hash), in that order: the bundle verifies.
+        const verified = yield* runner.run({
+          command: "/usr/bin/codesign",
+          args: ["--verify", "--deep", "--strict", dest],
+        });
+        assert.equal(verified.code, 0, verified.stderr);
+
+        // Two with the name: the first by hash, and it says which.
+        yield* fs.writeFileString(
+          path.join(m.home, "identities"),
+          [identity(secondHash, signer), identity(firstHash, signer), ""].join("\n"),
+        );
+        const twice = yield* m.install();
+        assert.equal(twice.code, 0, twice.stderr);
+        assert.include(
+          twice.stderr,
+          `2 identities are named '${signer}'; signing with ${firstHash}, the first by hash.`,
+        );
+        assert.include(twice.stdout, `Signed ${dest} with '${signer}' (${firstHash}).`);
+      }).pipe(Effect.provide(ProcessRunner.layer)),
+  );
+
+  it.effect.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
+    "signs the app ad hoc again when signing with the identity fails, and installs it",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const runner = yield* ProcessRunner.ProcessRunner;
+        const m = yield* machine();
+        const dest = path.join(m.apps, appName);
+        yield* fs.writeFileString(
+          path.join(m.home, "identities"),
+          `${identity(firstHash, signer)}\n`,
+        );
+        yield* m.shim(versions.earlier);
+        yield* m.release(versions.current);
+
+        // The nested code is signed, the app's own call fails: half-signed until the fallback.
+        const result = yield* m.install({ CODESIGN_FAILS: "1" });
+        assert.equal(result.code, 0, result.stderr);
+        assert.include(
+          result.stderr,
+          `could not sign ${dest} with '${signer}' (${firstHash}); signed it ad hoc`,
+        );
+        assert.notInclude(result.stdout, "Signed ");
+        assert.equal(yield* m.installedVersion, versions.current);
+        const verified = yield* runner.run({
+          command: "/usr/bin/codesign",
+          args: ["--verify", "--deep", "--strict", dest],
+        });
+        assert.equal(verified.code, 0, verified.stderr);
+        const shown = yield* runner.run({ command: "/usr/bin/codesign", args: ["-dv", dest] });
+        assert.include(shown.stderr, "Signature=adhoc");
       }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 

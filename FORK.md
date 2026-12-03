@@ -1596,6 +1596,85 @@ the fork's program is the grant holder, `t3-grant-holder`: the name the owner se
   needs that install and grant); and macOS 27's Device Control and Data Access, since the probe ran
   on 26.6.2.
 
+### Stable app signing
+
+Keychain asks for the app's own item again after every install, unless the owner's "Always Allow"
+outlives a build. So `scripts/fork/install.sh` signs the installed app with a local identity whose
+designated requirement stays the same from build to build.
+
+- **The evidence:** T3 Code's only Keychain item is `t3code Safe Storage` (account `t3code Key`),
+  Electron's safeStorage key (`apps/desktop/src/electron/ElectronSafeStorage.ts`), read by the app's
+  own process. The build signs ad hoc (`T3CODE_DESKTOP_SIGNED=false`, then the fuse flip's ad hoc
+  re-sign), so the app's designated requirement is its cdhash, which every build changes; the ACL
+  entry "Always Allow" adds names that requirement (inferred from how Keychain ACLs work). Signed
+  with the identity, the requirement is `identifier "<id>" and certificate leaf = H"<hash>"`
+  (measured on the personal Mac, 2026-12-03), which names nothing a build changes.
+- **Identity (the owner's Q118):** a self-signed code-signing identity named `T3 Fork Code Signing`,
+  one per Mac. _Rejected:_ one certificate shared by the Macs (copying a private key between them,
+  for no gain: Keychain items are per Mac); a paid Developer ID (only notarization and distribution
+  need one).
+- **What is signed (Q119):** the app bundle only. The runtime `t3` reads no Keychain item, and the
+  grant holder stays ad hoc and is never rebuilt ("The grant holder"). _Rejected:_ signing the
+  runtime too.
+- **Where (Q120):** install.sh, in place, right after it moves the new app into `/Applications` and
+  before `lsregister` and the first launch, with that Mac's identity, so the build stays as upstream
+  makes it. _Rejected:_ `build.sh` before packaging (the identity on the building Mac, and a re-zip);
+  upstream's signed path (`scripts/sign-macos.ts` also needs notarization keys and Clerk passkey
+  settings, the owner's Q91).
+- **How:** `sign_app` in install.sh signs, inside-out, the bundles the build's `codesign --deep`
+  re-signs (the Helper apps and frameworks in `Contents/Frameworks`, each keeping its own
+  identifier), then the app with `--identifier com.t3tools.t3code.fork` (`DESKTOP_APP_ID`), and
+  checks `codesign --verify --deep --strict`. The identity is passed by the SHA-1 hash
+  `security find-identity -v -p codesigning` lists for that exact name, since codesign refuses a
+  name two certificates share; with two, the first by hash, and install.sh says which. No hardened
+  runtime and no entitlements, as the build has none, so library validation and the app's
+  behaviour do not change. Mach-O files in `Contents/Resources` (the server's native modules, the
+  resource monitor) keep their own signatures and are sealed as resources, as in the build.
+  _Rejected:_ `codesign --deep` with the identity (Apple discourages it for signing, and the app's
+  call needs its own `--identifier`). Measured on a copy of the installed app, ad hoc in place of
+  the identity (2026-12-03): the sequence rewrote the same 11 Mach-O files as the build's
+  `codesign --deep`, and the bundle verified.
+- **A failure** (signing, or the check after it) re-signs the app ad hoc with `codesign --force
+  --deep --sign -`, so no half-signed app is left, and warns; the install goes on. If that fails too
+  the install fails and puts the previous app back.
+- **Unattended (Q121):** auto-install.sh's launchd job signs with nobody at the Mac, so the owner
+  grants codesign the key once per Mac (Owner, below). The code assumes that. _Rejected:_ leaving it
+  to codesign's own prompt at an install, which stalls an unattended one until someone answers it.
+- **No identity (Q122):** the app stays ad hoc, as before, and install.sh prints one line, "Signed ad
+  hoc: Keychain will ask again after this install (no 'T3 Fork Code Signing' identity)". The doctor's
+  warning for an ad hoc app is a dotfiles change. _Rejected:_ refusing to install without one (a Mac
+  whose MDM blocks the certificate could not install at all).
+- **Owner, once per Mac:**
+  1. Make the certificate: steps 1–5 of §1 in the dotfiles checkout's untracked
+     `.local/.execution/t3-native-board/notes/signing/plan.md` (Keychain Access → Certificate
+     Assistant, Self Signed Root, Code Signing, then Always Trust for Code Signing).
+  2. Let codesign use that key without asking, in Terminal:
+     `security set-key-partition-list -S apple-tool:,apple:,codesign: -s -t private -l "T3 Fork Code Signing" ~/Library/Keychains/login.keychain-db`.
+     No `-k`: a password there reaches shell history and the process list, and `security` marks it
+     deprecated; `-t private -l` leaves the owner's other signing keys alone. _Unverified:_ that
+     `security` then asks for the password itself, and that Keychain Access names the private key
+     after the certificate (the `-l` match).
+  3. At the Mac, sign once by hand, and click Always Allow at "codesign wants to sign using key":
+     `cp /usr/bin/true /tmp/t3-sign-test && codesign --force --sign "T3 Fork Code Signing" /tmp/t3-sign-test`.
+     The partition list alone did not stop that first prompt (the personal Mac, 2026-12-03); after
+     Always Allow, a signing from a session the T3 service started ran with no prompt.
+  4. The next install prints "Signed … with 'T3 Fork Code Signing' (<hash>)". At the app's first
+     launch after it, Keychain asks once for `t3code Safe Storage`: enter the password and click
+     Always Allow. Later installs do not ask. T3 Code (Nightly) keeps its own entry.
+- **Seams:** install.sh only (`sign_app`, the lookup and the fallback after the move into
+  `/Applications`). On conflict: if upstream's unsigned build gains entitlements or a hardened
+  runtime, this re-sign drops them; carry them into `sign_app` or ask the owner.
+- **Tests:** in `forkServiceRuntime.test.ts`, "signs the app with this Mac's identity by its hash,
+  nested code first, or leaves it ad hoc and says so" and "signs the app ad hoc again when signing
+  with the identity fails, and installs it". Their `codesign` stand-in signs ad hoc for real in
+  place of the identity, so the order is checked by `codesign --verify --deep --strict`.
+- _Unverified:_ that the ACL entry holds across installs (the live proof is two installs in a row
+  with no second prompt, and the same `codesign -d -r-` text for both); that `codesign --verify
+  --deep --strict` accepts a self-signed identity's signature (if not, every install falls back to
+  ad hoc, with the warning); that auto-install.sh's own launchd job signs with no prompt (measured
+  from a T3 service session, step 3); and macOS 27 under MDM (the work Mac), where a user may not
+  be allowed to trust the certificate.
+
 ### Mark unread from here
 
 The owner asked for "a mark unread from a specific message similar to the mark unread on the thread
@@ -2824,6 +2903,8 @@ _unverified_; a refusal ends the run with `FAILED` and nothing installed.
 4. Read the doctor's "T3 Code" step install.sh printed (or run `./doctor.sh` in the dotfiles repo).
 5. The first install that prints "Placed the grant holder": grant it once ("The grant holder",
    Owner).
+6. The first install that prints "Signed … with 'T3 Fork Code Signing'": Always Allow at the app's
+   Keychain prompt ("Stable app signing", Owner). One that prints "Signed ad hoc" has no identity.
 
 If the app will not open after a first service install: `~/.t3/runtime/versions/<version>/t3 service
 uninstall`, then reopen it.

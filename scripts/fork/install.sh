@@ -9,6 +9,8 @@
 # checks the copy, and only then installs.
 # It never overwrites an app: an existing "T3 Code (Fork).app" is moved to ~/.claude/trash first, and
 # put back if the new one cannot be put in place; a service it stopped is started again then.
+# It signs the new app with this Mac's "T3 Fork Code Signing" identity, or leaves it ad hoc and says
+# so (FORK.md, "Stable app signing").
 # Installed, it registers the app with LaunchServices, copies the daily upgrade workflow into
 # ~/.t3/workflows (a differing copy goes to the trash first), moves a service it stopped to this
 # build through this build's own runtime (a failure there starts the unit on disk again; an app
@@ -192,6 +194,38 @@ fi
 apps_running && fail "a T3 Code app started during the install; quit it, then run this again."
 moved_in=yes
 mv "$built" "$dest"
+# Signed with this Mac's own identity, so the designated requirement that Keychain's "Always Allow"
+# records stays the same across builds (FORK.md, "Stable app signing"). The bundles the build's
+# `codesign --deep` re-signs, nested first; no hardened runtime or entitlements, as the build has none.
+signer="T3 Fork Code Signing"
+sign_app() {
+  local code
+  for code in "$dest"/Contents/Frameworks/*.app "$dest"/Contents/Frameworks/*.framework; do
+    codesign --force --sign "$1" "$code" || return
+  done
+  # The build's appId (DESKTOP_APP_ID): the requirement names it.
+  codesign --force --sign "$1" --identifier com.t3tools.t3code.fork "$dest" &&
+    codesign --verify --deep --strict "$dest"
+}
+# By hash, not name: codesign refuses a name two certificates share as ambiguous.
+ids="$(security find-identity -v -p codesigning 2>/dev/null |
+  sed -n "s/^ *[0-9]*) \([0-9A-F]\{40\}\) \"$signer\"\$/\1/p" | sort -u || true)"
+if [ -z "$ids" ]; then
+  echo "Signed ad hoc: Keychain will ask again after this install (no '$signer' identity)"
+else
+  id="$(head -1 <<<"$ids")"
+  [ "$id" = "$ids" ] ||
+    echo "install: $(wc -l <<<"$ids" | tr -d ' ') identities are named '$signer'; signing with $id, the first by hash." >&2
+  if sign_app "$id"; then
+    echo "Signed $dest with '$signer' ($id)."
+  else
+    # A half-signed bundle fails verification; the build's own ad hoc signing makes it whole again,
+    # and a failure there too puts the previous app back.
+    { codesign --force --deep --sign - "$dest" && codesign --verify --deep --strict "$dest"; } ||
+      fail "could not sign $dest with '$signer' ($id), nor ad hoc, so it might not open."
+    echo "install: could not sign $dest with '$signer' ($id); signed it ad hoc, so Keychain will ask again after this install." >&2
+  fi
+fi
 # Keeps the new runtime from prune (FORK.md, "Background service", "Kept from prune").
 runtime_t3="$t3_home/runtime/versions/$built_version/t3"
 fork_bin="$t3_home/runtime/fork-bin"
