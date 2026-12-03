@@ -15,6 +15,7 @@ import ForkMigration0009 from "./ForkMigrations/009_ThreadPinnedMessages.ts";
 import ForkMigration0010 from "./ForkMigrations/010_ThreadDecisionFinderLines.ts";
 import ForkMigration0011 from "./ForkMigrations/011_ThreadDecisionToolAsks.ts";
 import ForkMigration0012 from "./ForkMigrations/012_ThreadHandoffRows.ts";
+import ForkMigration0013 from "./ForkMigrations/013_ThreadArtifactHidden.ts";
 
 // Fork-only schema, kept out of effect_sql_migrations: the Migrator skips every id up to the highest
 // recorded, so a fork id there would make an official build skip its own migration with that id.
@@ -33,6 +34,7 @@ const forkMigrationEntries = [
   [10, "ThreadDecisionFinderLines", ForkMigration0010],
   [11, "ThreadDecisionToolAsks", ForkMigration0011],
   [12, "ThreadHandoffRows", ForkMigration0012],
+  [13, "ThreadArtifactHidden", ForkMigration0013],
 ] as const;
 
 const UPSTREAM_MIGRATION_HEAD = Math.max(...migrationManifest.map(([id]) => id));

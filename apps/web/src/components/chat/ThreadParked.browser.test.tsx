@@ -109,6 +109,8 @@ const snapshotOf = (parked: ReadonlyArray<ThreadParkedItem>): ThreadDecisionsSna
   parkedOpenCount: parked.length,
   artifacts: [],
   artifactCount: 0,
+  hiddenArtifacts: [],
+  hiddenArtifactCount: 0,
   lastTypedMessageRead: null,
   readBackCount: 0,
   readBack: null,

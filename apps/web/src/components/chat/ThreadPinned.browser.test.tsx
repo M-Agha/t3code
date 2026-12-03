@@ -89,6 +89,8 @@ const snapshotOf = (pinned: ReadonlyArray<ThreadPinnedMessage>): ThreadDecisions
   parkedOpenCount: 0,
   artifacts: [],
   artifactCount: 0,
+  hiddenArtifacts: [],
+  hiddenArtifactCount: 0,
   lastTypedMessageRead: null,
   readBackCount: 0,
   readBack: null,
