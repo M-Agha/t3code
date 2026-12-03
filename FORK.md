@@ -76,6 +76,7 @@ reasons are the ones they accepted.
 | `(fork) artifacts: hide a published or mentioned artifact from its thread; re-reads keep it hidden`   | Artifacts                     |
 | `(fork) decisions: ask replaces, a reply withdraws, and a question open 3 days asks Drop or Keep`     | Questions and decisions       |
 | `(fork) decisions: a restated asked question with no pick is quiet; warnings end with their question` | Questions and decisions       |
+| `(fork) service: the service starts through a grant holder built once, so upgrades keep its grant`    | The grant holder              |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -1523,6 +1524,78 @@ and keep working after every fork rebuild.
   now insists on a published release, stop and ask the owner. If upstream's `status` starts
   reading launchd in a new way, extend the harness's read-only filter (its comment says why).
 
+### The grant holder
+
+The background service's Accessibility grant (Device Control and Data Access on macOS 27), which the
+dotfiles doctor's `t3_click_access` check needs, must survive fork upgrades. "Service launcher"
+already means upstream's `t3 __service-launcher` process (and `runtime/launchers` its bin shims), so
+the fork's program is the grant holder, `t3-grant-holder`: the name the owner sees and grants.
+
+- **The problem:** the grant sits on the program launchd starts, `ProgramArguments[0]`, which was
+  `~/.t3/runtime/versions/<version>/t3`. Every fork build is a new version (a new path) and a new
+  ad hoc signature (a new cdhash), so every install lost the grant.
+- **Evidence** (the owner's probe, one launchd job per case, macOS 26.6.2, 2026-12-03; the probe and
+  its results are in the dotfiles checkout's untracked
+  `.local/.execution/t3-native-board/notes/signing/experiment.md` and `probe/`): a new build at the
+  granted path loses the grant (`direct2` false); a granted program that is never rebuilt keeps it
+  for builds it starts from another path, by `posix_spawn` (`spawn1`, `spawn2` true) and by `exec`
+  (`exec2` true). _Gap:_ every case asked from the started program itself. The service acts further
+  down (holder, exec'd into `t3`, which spawns the server, whose agents act); that a descendant of
+  an exec'd image counts as the holder is inferred from the spawn cases, not measured.
+- **Decision (the owner's Q116, "Launcher prepended"):** `scripts/fork/t3-grant-holder.c`, built
+  once and never rebuilt, sits in front of the runtime:
+  `[~/.t3/runtime/t3-grant-holder, ~/.t3/runtime/versions/<version>/t3, __service-launcher]`. It
+  `exec`s its arguments, so no process of its own stays: launchd's KeepAlive, ExitTimeOut and
+  signals reach the runtime as before, and `t3 update`'s check that it runs inside the service (the
+  parent's command line holds `__service-launcher`, `update.ts`) still holds. Under launchd the
+  runtime's parent is launchd itself (a one-shot job, 2026-12-03: `ppid=1`). _Rejected:_ a
+  code-signing certificate (not needed: the probe shows the holder keeps the grant); a stable
+  runtime path (upstream's repoint regex then no longer matches, and pinned and rollback runtimes
+  lose their per-version path); `posix_spawn` and wait (an extra parent that must forward signals
+  and exit codes, for no gain the probe showed).
+- **Where:** `~/.t3/runtime/t3-grant-holder`, beside `versions/`, which is all the seed writes and
+  the prune removes from. The exception is `t3 uninstall`, which removes `runtime/` whole: the holder
+  goes with it, and the install after that places a new one that needs a new grant.
+- **When it is built:** by `scripts/fork/install.sh`, after the seed, only when no executable holder
+  is there, and never over any file at that name (its comments say how). A rebuild has a new cdhash (the
+  bytes differ build to build) and loses the grant, so a change to the source reaches no Mac that
+  has one. A build failure only warns. Replacing it is deliberate: quit every T3 Code app, move the
+  file to `~/.claude/trash`, run the install, and grant the new one. If that install stops before
+  its service step, the unit still names the holder that is gone, and launchd fails to start it
+  (below) until an install or `~/.t3/runtime/versions/<version>/t3 service install` rewrites it.
+- **Per Mac:** `t3 service install` puts the holder first on darwin only when the file is executable
+  (`bootService.ts`, `make`); a unit that disagrees reads as not current, so the next install
+  rewrites it. Linux and Windows render as upstream does: a systemd `ExecStart` starting with the
+  holder would read as the runtime to prune and `systemdUnsafeValue`.
+- **Every path keeps it first:** `t3 service install` (install.sh's, so auto-install.sh's, and by
+  hand) and `t3 update` render the plist from the plan; the service's own repoint on an update's
+  commit, a recovery and a rollback (`serviceLauncher.ts`, `SERVICE_UNIT_PROGRAMS`) rewrites only the
+  version segment of the string before `__service-launcher`, which is the runtime's, not argument 0.
+  install.sh restarts a service already on the build it installs only when its unit agrees with the
+  holder on disk, else it runs `service install`. Upstream code renders without the holder (an
+  official app's `~/.t3/bin/t3 service install`), which leaves the fork anyway ("Leaving the fork").
+- **A missing runtime:** the holder exits 127 with a line naming the program, and launchd starts it
+  again every ~5 s (`ThrottleInterval`), so the service log gains a line each time. Accepted: a
+  missing runtime fails the same way without the holder.
+- **Seams:** `serviceProtocol.ts` (`FORK_GRANT_HOLDER_FILE`, and a fork branch above upstream's in
+  `serviceUnitProgramOf`, so prune's reference is the runtime, not the holder); `bootService.ts`
+  `make` (the program list); `scripts/fork/install.sh`. On conflict keep upstream's code and put the
+  holder back in front of the runtime in the plan's `program`.
+- **Tests:** in `forkServiceRuntime.test.ts`, "runs the runtime through an executable grant holder,
+  and drops a holder that is gone", "builds the grant holder only when it is missing, and never
+  replaces it", "restarts a same-build service only when its unit agrees with the grant holder,
+  else installs it" and "execs its arguments with the environment, and says why when it cannot";
+  in `serviceLauncher.test.ts`, "commits and repoints launchd through the fork's grant holder …";
+  in `bootService.test.ts`, "leaves a systemd unit's ExecStart alone when the fork's grant holder is
+  present".
+- **Owner, once per Mac:** after the first install that prints "Placed the grant holder", add
+  `~/.t3/runtime/t3-grant-holder` in System Settings → Privacy & Security → Accessibility (Device
+  Control and Data Access on macOS 27). The service may need `t3 service restart` before it sees the
+  grant (_unverified_). The grant then holds across installs.
+- _Unverified:_ that the real service, through the holder, is trusted for what doctor checks (it
+  needs that install and grant); and macOS 27's Device Control and Data Access, since the probe ran
+  on 26.6.2.
+
 ### Mark unread from here
 
 The owner asked for "a mark unread from a specific message similar to the mark unread on the thread
@@ -2733,6 +2806,8 @@ _unverified_; a refusal ends the run with `FAILED` and nothing installed.
    command install.sh's last lines name (`~/.t3/runtime/versions/<version>/t3 service install`).
 3. Pair the app with `http://127.0.0.1:3773` (the first time only).
 4. Read the doctor's "T3 Code" step install.sh printed (or run `./doctor.sh` in the dotfiles repo).
+5. The first install that prints "Placed the grant holder": grant it once ("The grant holder",
+   Owner).
 
 If the app will not open after a first service install: `~/.t3/runtime/versions/<version>/t3 service
 uninstall`, then reopen it.
