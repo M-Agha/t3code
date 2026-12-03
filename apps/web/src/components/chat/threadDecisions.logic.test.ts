@@ -83,6 +83,8 @@ const snapshot = {
   parkedOpenCount: 0,
   artifacts: [],
   artifactCount: 0,
+  hiddenArtifacts: [],
+  hiddenArtifactCount: 0,
   lastTypedMessageRead: null,
   readBackCount: 0,
   readBack: null,
