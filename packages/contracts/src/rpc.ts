@@ -503,6 +503,7 @@ import {
 } from "./homeWidget.ts";
 import {
   ThreadDecisionQuestionInput,
+  ThreadDecisionKeepInput,
   ThreadDecisionsReadBackInput,
   ThreadDecisionsError,
   ThreadDecisionsSnapshot,
@@ -740,6 +741,7 @@ export const WS_METHODS = {
   threadDecisionsSubscribe: "threadDecisions.subscribe",
   threadDecisionsReopen: "threadDecisions.reopen",
   threadDecisionsDismiss: "threadDecisions.dismiss",
+  threadDecisionsKeepQuestion: "threadDecisions.keepQuestion",
   threadDecisionsReadBack: "threadDecisions.readBack",
   threadDecisionsPark: "threadDecisions.park",
   threadDecisionsUpdateParked: "threadDecisions.updateParked",
@@ -2694,6 +2696,12 @@ const WsThreadDecisionsDismissRpc = Rpc.make(WS_METHODS.threadDecisionsDismiss, 
   error: Schema.Union([ThreadDecisionsError, EnvironmentAuthorizationError]),
 });
 
+const WsThreadDecisionsKeepQuestionRpc = Rpc.make(WS_METHODS.threadDecisionsKeepQuestion, {
+  payload: ThreadDecisionKeepInput,
+  success: Schema.Void,
+  error: Schema.Union([ThreadDecisionsError, EnvironmentAuthorizationError]),
+});
+
 const WsThreadDecisionsReadBackRpc = Rpc.make(WS_METHODS.threadDecisionsReadBack, {
   payload: ThreadDecisionsReadBackInput,
   // Starts it; its progress and outcome come in the snapshot (`readBack`).
@@ -2970,6 +2978,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadDecisionsSubscribeRpc,
   WsThreadDecisionsReopenRpc,
   WsThreadDecisionsDismissRpc,
+  WsThreadDecisionsKeepQuestionRpc,
   WsThreadDecisionsReadBackRpc,
   WsThreadDecisionsParkRpc,
   WsThreadDecisionsUpdateParkedRpc,

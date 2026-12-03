@@ -29,6 +29,16 @@ export type ThreadDecisionState = typeof ThreadDecisionState.Type;
 export const ThreadDecisionOrigin = Schema.Literals(["reply", "tool"]);
 export type ThreadDecisionOrigin = typeof ThreadDecisionOrigin.Type;
 
+/**
+ * How its agent closed a question it did not answer: `replaced` by a question its `ask` named it in
+ * `replaces`, or `withdrawn` in a reply. Only on a question its agent settled.
+ */
+export const ThreadDecisionSettledHow = Schema.Literals(["replaced", "withdrawn"]);
+export type ThreadDecisionSettledHow = typeof ThreadDecisionSettledHow.Type;
+
+/** An open question reads as stale this long after it was asked, or kept (Keep), with no answer. */
+export const THREAD_DECISION_STALE_AFTER_MS = 3 * 24 * 60 * 60 * 1000;
+
 /** One answer an agent offered for a question it asked through `t3_question`. */
 export const ThreadDecisionOption = Schema.Struct({
   label: Schema.String,
@@ -82,6 +92,15 @@ export const ThreadDecisionQuestion = Schema.Struct({
   askedInRun: Schema.NullOr(Schema.String).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(null)),
   ),
+  /** With `settledByAgent`, how it closed one it did not answer; null otherwise, and from an older server. */
+  settledHow: Schema.NullOr(ThreadDecisionSettledHow).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(null)),
+  ),
+  /**
+   * While open: when it reads as stale (`THREAD_DECISION_STALE_AFTER_MS` past its current wording's
+   * asking or its Keep, whichever is later); the client compares it with its clock. Null when closed.
+   */
+  staleAfter: Schema.NullOr(IsoDateTime).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
 });
 export type ThreadDecisionQuestion = typeof ThreadDecisionQuestion.Type;
 
@@ -301,6 +320,13 @@ export const ThreadDecisionQuestionInput = Schema.Struct({
 });
 export type ThreadDecisionQuestionInput = typeof ThreadDecisionQuestionInput.Type;
 
+/** Keep on a stale question: it reads as stale again only `THREAD_DECISION_STALE_AFTER_MS` from now. */
+export const ThreadDecisionKeepInput = Schema.Struct({
+  threadId: ThreadId,
+  label: ThreadDecisionLabel,
+});
+export type ThreadDecisionKeepInput = typeof ThreadDecisionKeepInput.Type;
+
 /** The Tracker's one-time read-back of a thread's messages from before the judge took over. */
 export const ThreadDecisionsReadBackInput = Schema.Struct({ threadId: ThreadId });
 export type ThreadDecisionsReadBackInput = typeof ThreadDecisionsReadBackInput.Type;
@@ -484,6 +510,11 @@ export const ThreadHandoffRows = Schema.Struct({
       blocks: Schema.NullOr(HandoffText),
       oneWay: Schema.NullOr(Schema.Int),
       matchedOption: Schema.NullOr(HandoffText),
+      /** Absent from a build before them; the version stays 1, so such a row reads as settled, never kept. */
+      settledHow: Schema.NullOr(ThreadDecisionSettledHow).pipe(
+        Schema.withDecodingDefaultKey(Effect.succeed(null)),
+      ),
+      keptAt: Schema.NullOr(HandoffTime).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
     }),
   ),
   revisions: handoffTable(
