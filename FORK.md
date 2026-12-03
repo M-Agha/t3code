@@ -77,7 +77,7 @@ reasons are the ones they accepted.
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
 upstream release the fork sits on (`git merge-base fork/main upstream/main`). Today that is
-`v0.1.14-nightly.20261130.5479`, whose last upstream migration is 120.
+`v0.1.14-nightly.20261202.5624`, whose last upstream migration is 125.
 
 ### Questions and decisions
 
@@ -1522,7 +1522,7 @@ Upstream translates the app with `gt-react` (present at 4825; the app-wide rollo
 copy in `apps/web/src`, `apps/mobile/src` and `packages/client-runtime/src`, minus its excludes in
 `vite.config.ts` (tests, `packages/client-runtime/src/rpc/**`).
 
-- Fork copy inside upstream files uses the helper its neighbours use: `gt()` in components, `msg()`
+- Fork copy inside upstream files uses the helper its neighbours use: `` gt`…` `` in components, `msg()`
   in tables that are resolved later (surface labels, keybinding labels, settings search), and
   `resolve(msg())` / `m(msg())` outside React (`composerParkDecision` takes upstream's optional
   `resolve` argument, as `approvalRedirectNotice` does). `DecisionJudgeModelRow.tsx` follows
@@ -1533,15 +1533,20 @@ copy in `apps/web/src`, `apps/mobile/src` and `packages/client-runtime/src`, min
   and hold no fork strings, so wrapping its ~110 strings would show the same English in every locale.
   A string the catalogs already hold (upstream uses the same words) is wrapped all the same, since it
   then translates, and every such string in `ThreadDecisions.tsx` and `ThreadParked.tsx` is wrapped,
-  in the form the catalog holds it: `gt()` (or `msg()` in a table) for an ICU entry, `<T>` for a
+  in the form the catalog holds it: `` gt`…` `` (or `msg()` in a table) for an ICU entry, `<T>` for a
   string held in JSX form only (Edit, Remove, Review). Found by hashing each string literal and JSX
   text with `generaltranslation`'s `hashSource` (ICU and JSX formats) against `fr.json`; a JSX text
   that is part of a longer sentence ("Add {n} to draft") is not the catalog's string and stays bare.
   A wrap is one call and is not tested; the one test is the path that resolves later, a status from
   `ThreadParked.tsx`'s `msg()` table through `useMessages` (`ThreadParked.browser.test.tsx`'s last
   case).
-  Upgrade path if the fork ever needs another language: wrap them (`<T>`, `gt()`, `msg()`), drop the
+  Upgrade path if the fork ever needs another language: wrap them (`<T>`, `` gt`…` ``, `msg()`), drop the
   disable comment, and generate the fork's catalog entries. (2026-11-18, the 4864 rebase.)
+- Since 5624 (upstream's General Translation v12, b4b58d231c) `gt` is a tagged template only and a
+  message with values is `` msg`…${{ name }}…` ``, its plurals `plural()` with `part`
+  (`docs/internals/14_i18n.md`). A `gt("…")` call no longer typechecks (it would return a tag, not
+  text), and `msg("…{n}…", { n })` neither; the fork's calls were rewritten in each commit that wrote
+  them, with their English unchanged.
 - Wrapped fork copy has no catalog entries either, so `vp run i18n:check` (CI runs it;
   `check:changed` does not) lists only fork keys and exits 1; they render in English. That is
   expected. Do not run `vp run i18n:generate` to silence it: it writes fork keys into every
@@ -1638,7 +1643,11 @@ The owner's parked note asked for a "pin messages panel"; they approved this des
   `historyControls.onLoadEarlier(messageId)` once per loaded page and waits for that page until the
   message is loaded, then scrolls to its row (or the fold that holds it, `rowHoldingEntry`) as the
   minimap does (`scrollToRowIndex`, which the minimap's `onSelect` now calls too), and once history
-  has run out or failed to load it says the message is not in the chat. _Known limit:_ an agent's
+  has run out it says the message is not in the chat. Since 5580 a jump loads the page around its
+  target (`detach`), which can leave a gap with `hasMoreHistory` false, so the jump follows
+  `useThreadFindNavigation`'s gap handling: a message is still unloaded while `historyControls.gaps`
+  holds one, and a failed page is not asked again: the jump ends with its error, once that page
+  has begun loading (an error from before it is not read as its). _Known limit:_ an agent's
   first line that occurs twice in its reply still scrolls there but shows T3's "The quoted text has
   changed", as Show in the chat does.
 - _Rejected:_ no pinning; a separate side panel (a right-panel surface of its own, as Parked and
@@ -2517,12 +2526,12 @@ uninstall`, then reopen it.
 - `apps/server/src/cloud/pinnedRuntime.test.ts` "removes a runtime only its own entry names when its
   real directory in a symlinked home …" fails on this Mac on the plain
   `v0.1.12-nightly.20261121.5024`, `…5038`, `…5124`, `…5191`, `v0.1.12-nightly.20261124.5209`,
-  `v0.1.13-nightly.20261125.5258`, `v0.1.14-nightly.20261127.5332`, `…5345`, `…5399` and `…5479` tags too (it returns
+  `v0.1.13-nightly.20261125.5258`, `v0.1.14-nightly.20261127.5332`, `…5345`, `…5399`, `…5479`, `…5580` and `…5624` tags too (it returns
   no removed runtime), so `check:changed` fails on it whenever the fork changes `pinnedRuntime.ts`.
 - `apps/server/src/environmentTheme.test.ts` "publishes themes when a linked theme directory's
   original grandparent is restored between probes" fails on this Mac on the plain
   `v0.1.12-nightly.20261124.5191`, `v0.1.12-nightly.20261124.5209`,
-  `v0.1.13-nightly.20261125.5258`, `v0.1.14-nightly.20261127.5332`, `…5345`, `…5399` and `…5479` tags; "publishes later edits after a linked theme directory's
+  `v0.1.13-nightly.20261125.5258`, `v0.1.14-nightly.20261127.5332`, `…5345`, `…5399`, `…5479`, `…5580` and `…5624` tags; "publishes later edits after a linked theme directory's
   grandparent is restored" fails beside it on `…5191` and `…5209`.
 - `apps/server/src/provider/AntigravityInstallation.test.ts` "explains that the linux-arm64 runtime
   needs 4 KiB pages when it aborts on a 16 KiB kernel" failed once in the 5332 full suite (its
@@ -2535,6 +2544,13 @@ uninstall`, then reopen it.
   `scripts/build-desktop-artifact.test.ts` failed 3 tests there only because that shell used mise's
   `vp` shim (the entry above), and passed alone with the repo's `node_modules/.bin` on PATH. Run
   them again before reading it as a failure.
+- Three upstream tests failed once in the 5580 verify's full suite and not in its baseline, with the
+  fork leaving the tests and their sources unchanged: `apps/web/src/browser/recordingCompositor.browser.test.ts`
+  "keeps the starting size and letterboxes a resized source",
+  `apps/server/src/orchestration-v2/ThreadLaunchService.test.ts` "launches from stable with the
+  fetched commit and remote PR base" and `apps/server/src/pullRequest/PullRequestService.test.ts`
+  "fills in the line counts for the rows it is given". Run again alone on the rebased head, all
+  three passed (3 files, 233 tests).
 - Run tests by hand from a shell T3 Code started (an agent's terminal) with
   `env -u T3CODE_PORT -u T3CODE_HOST`: with the service's values inherited, every web browser test
   that renders `AppRoot` over the fake environment hangs to its 15 s timeout (checked on the plain
