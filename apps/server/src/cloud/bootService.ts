@@ -41,6 +41,7 @@ import {
   SERVICE_UNIT_ENV,
   compareExactServiceVersions,
   decodeServiceUnit,
+  FORK_GRANT_HOLDER_FILE,
   disabledServiceTask,
   encodeServiceTask,
   serviceTaskIsDisabled,
@@ -994,6 +995,16 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     });
   });
   const logPath = path.join(input.logsDir, BOOT_SERVICE_LOG_FILE);
+  // Fork-only (FORK.md, "The grant holder"): where install.sh placed an executable holder, the plist
+  // runs the runtime through it, as the program that holds the Accessibility grant. darwin only: a
+  // systemd ExecStart that starts with it would read as the runtime to prune and systemdUnsafeValue.
+  const grantHolder = path.join(input.baseDir, "runtime", FORK_GRANT_HOLDER_FILE);
+  const holderFirst =
+    platform === "darwin" &&
+    (yield* fs.stat(grantHolder).pipe(
+      Effect.map((info) => info.type === "File" && (info.mode & 0o111) !== 0),
+      Effect.orElseSucceed(() => false),
+    ));
   const resolveTarget = (systemdUnitDir: string | undefined) => {
     const manager = selectBootServiceManager({
       platform,
@@ -1018,7 +1029,11 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     });
     const unitPath = manager?.unitPath ?? "";
     const plan: BootServicePlan = {
-      program: [runtimePaths.entryPath, "__service-launcher"],
+      program: [
+        ...(holderFirst ? [grantHolder] : []),
+        runtimePaths.entryPath,
+        "__service-launcher",
+      ],
       baseDir: input.baseDir,
       logPath,
       unitPath,

@@ -26,6 +26,7 @@ import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
 import {
   decodeServiceUnit,
   disabledServiceTask,
+  FORK_GRANT_HOLDER_FILE,
   parseServiceState,
   serviceTaskIsDisabled,
   SERVICE_ENV_FILE,
@@ -566,6 +567,21 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       });
       yield* service.install();
       expect((yield* service.status).current).toBe(true);
+    }),
+  );
+
+  // Fork-only (FORK.md, "The grant holder"): only a launch agent starts the runtime through it.
+  it.effect("leaves a systemd unit's ExecStart alone when the fork's grant holder is present", () =>
+    Effect.gen(function* () {
+      const { makeService, fs, baseDir, runtime } = yield* makeHarness("linux");
+      const holder = `${baseDir}/runtime/${FORK_GRANT_HOLDER_FILE}`;
+      yield* fs.writeFileString(holder, "#!/bin/sh\n");
+      yield* fs.chmod(holder, 0o755);
+      const plan = yield* (yield* makeService()).install();
+      expect(plan.program).toEqual([runtime.entryPath, "__service-launcher"]);
+      expect(yield* fs.readFileString(plan.unitPath)).toContain(
+        `ExecStart=${runtime.entryPath} __service-launcher`,
+      );
     }),
   );
 

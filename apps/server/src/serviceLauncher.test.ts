@@ -40,6 +40,7 @@ import {
   isExactServiceVersion,
   decodeServiceUnit,
   disabledServiceTask,
+  FORK_GRANT_HOLDER_FILE,
   SERVICE_ENV_FILE,
   SERVICE_LAUNCHER_PROTOCOL,
   SERVICE_RESTART_PENDING_FILE,
@@ -1440,6 +1441,19 @@ if (context.update?.status === "pending") {
           homeDir: "/Users/test & <user>",
           environmentPath: "/usr/bin:/custom/runtime/versions/1.0.0",
         }),
+    },
+    // Fork-only (FORK.md, "The grant holder"): the repoint leaves the holder in front.
+    {
+      name: "launchd through the fork's grant holder",
+      legacyInstall: false,
+      render: (plan: Parameters<typeof renderBootServicePlist>[0]) =>
+        renderBootServicePlist(
+          {
+            ...plan,
+            program: [`${plan.baseDir}/runtime/${FORK_GRANT_HOLDER_FILE}`, ...plan.program],
+          },
+          { homeDir: "/Users/test", environmentPath: "/usr/bin" },
+        ),
     },
     {
       name: "Task Scheduler",
