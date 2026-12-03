@@ -17,6 +17,8 @@ export interface ToolAskQuestion {
   readonly oneWay?: boolean | undefined;
   /** A re-ask of a question this thread's agent asked through `ask` before. */
   readonly label?: string | undefined;
+  /** Labels of this thread's open questions this one replaces; each closes as replaced by it. */
+  readonly replaces?: ReadonlyArray<string> | undefined;
 }
 
 const ASK_LIMITS = {
@@ -67,6 +69,7 @@ export const askProblem = (questions: ReadonlyArray<ToolAskQuestion>): string | 
   }
   const problems: string[] = [];
   const labels = new Set<string>();
+  const replaced = new Set<string>();
   questions.forEach((q, index) => {
     const at = `questions[${index}]`;
     const before = problems.length;
@@ -128,6 +131,12 @@ export const askProblem = (questions: ReadonlyArray<ToolAskQuestion>): string | 
         `${at}: the line "Q<n>, <key>: <question> My pick is <pick>: <reason>" would read back as another pick or question; keep "my pick is" out of the question, however written, and give the pick in words.`,
       );
     }
+    q.replaces?.forEach((label, replacesIndex) => {
+      if (replaced.has(label)) {
+        problems.push(`${at}.replaces[${replacesIndex}]: ${label} is named twice in this call.`);
+      }
+      replaced.add(label);
+    });
     if (q.options === undefined) return;
     const { min, max } = ASK_LIMITS.options;
     if (q.options.length < min || q.options.length > max) {
@@ -168,6 +177,11 @@ export const askProblem = (questions: ReadonlyArray<ToolAskQuestion>): string | 
       problems.push(`${at}.pick: must be one of the options' labels, as written there.`);
     }
   });
+  // After every question: a label this call asks again would be closed and reopened in one call.
+  for (const label of replaced) {
+    if (labels.has(label))
+      problems.push(`replaces: ${label} is asked in this call; it cannot be replaced by it.`);
+  }
   return problems.length === 0 ? undefined : problems.join("\n");
 };
 
