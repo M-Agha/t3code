@@ -3,20 +3,23 @@
 //
 // Each morning it looks for an upstream Nightly newer than the one the fork sits on, asks the
 // owner whether to upgrade, and on yes runs `/t3code-fork upgrade <tag>` (agent-skills'
-// t3code-fork skill) through push and build in the checkout, two read-only Opus reviews (MAIN-85),
+// t3code-fork skill) through push and build in the checkout, two read-only reviews (MAIN-85),
 // one fix round, and then asks before launching scripts/fork/auto-install.sh. With no newer
 // Nightly it offers fork/main's build when the installed Fork app is older (an install that was
-// launched and failed), unless the owner answered Not now to that build.
+// launched and failed), and a fork/main on another base than the checkout's that this clone never
+// built (upgraded on the other machine), unless the owner answered Not now to that build.
 //
-// That is the upgrader role; the installer role, and why there are two, are FORK.md's "Roles".
+// That is the upgrader role. An installer builds fork/main, and offers the upgrade itself only
+// once an earlier day's run saw fork/main behind; a claim on origin (`CLAIM_REF`) lets one machine
+// upgrade at a time. The roles, and why there are two, are FORK.md's "Roles".
 //
 // The server loads this with type stripping and does not type-check it; evals' typecheck does, and
 // upstream-upgrade.test.ts beside it drives it in the real engine. Rule 3 of the workflow skill
 // holds: once a run is unfinished, a changed body is a new `version` (the note at `version:` below).
 //
 // T3_FORK_CHECKOUT (the fork checkout, ~/repos/t3code by default), T3_FORK_APPLICATIONS_DIR
-// (install.sh's), T3_FORK_ROLE_FILE, T3_FORK_FETCH_TIMEOUT_MS and T3_FORK_UPSTREAM_RETRY_AFTER_MS
-// are for that test and a live check.
+// (install.sh's), T3_FORK_ROLE_FILE, T3_FORK_SKILL, T3_FORK_FETCH_TIMEOUT_MS and
+// T3_FORK_UPSTREAM_RETRY_AFTER_MS are for that test and a live check.
 //
 // A workflow file may not import effect (the workflow skill, rule 4), so Node is its only way to
 // run a process or read the environment and the disk.
@@ -40,18 +43,45 @@ const OWNER = store.entry(`${NAME}/checkout`, Schema.String);
 const DECLINED = store.entry(`${NAME}/declined-build`, Schema.String);
 // The installer's: the fork/main commit the owner answered Not now to building.
 const DECLINED_COMMIT = store.entry(`${NAME}/declined-commit`, Schema.String);
+// The installer's: the base origin's fork/main was first seen behind the newest Nightly on, and the
+// local day of that run. The upgrade is offered once that day is past (FORK.md, "Roles").
+const BEHIND_SINCE = store.entry(
+  `${NAME}/behind-since`,
+  Schema.Struct({ base: Schema.String, day: Schema.String }),
+);
+// The claim between machines, on origin: the store above is each machine's own. One ref, moved only
+// by a leased push, so of two machines claiming at once one wins.
+const CLAIM_REF = "refs/fork/upgrade-claim";
+// A claim this old may be taken over, only through the owner's question (a run can wait 23 hours on
+// each, so age cannot tell crashed from waiting). Claims come after an 08:00 question: 20 hours lets
+// the other machine's next 08:00 run ask about one made before noon.
+const CLAIM_LIVE_MS = 20 * 60 * 60 * 1000;
 const Role = Schema.Literals(["upgrader", "installer"]);
+type Role = typeof Role.Type;
 // install.sh's record of this machine's role (FORK.md, "Roles"). The server loads only .ts files
 // from this folder.
 const roleFile = () =>
   process.env.T3_FORK_ROLE_FILE ??
   NodePath.join(NodeOS.homedir(), ".t3", "workflows", `${NAME}.role`);
+// The t3code-fork skill, where Claude Code finds it on every machine (a link into its repo).
+const skillFile = () =>
+  process.env.T3_FORK_SKILL ??
+  NodePath.join(NodeOS.homedir(), ".claude", "skills", "t3code-fork", "SKILL.md");
 // The owner's default model; MAIN-85 asks for Opus reviews, and the upgrade is the same model.
 const OPUS = {
   instanceId: "claudeAgent",
   model: "claude-opus-5-5",
   options: [{ id: "effort", value: "high" }],
 };
+const FABLE = { ...OPUS, model: "claude-fable-5-2" };
+// MAIN-85's two reviews, by role: Sol has no credits on the work Mac (Q547), so Fable checks
+// correctness there.
+const REVIEWERS = {
+  upgrader: { correctness: OPUS, simplicity: OPUS, names: "two Opus" },
+  installer: { correctness: FABLE, simplicity: OPUS, names: "Fable and Opus" },
+};
+// How each machine is named to the owner, by its role (FORK.md, "Roles").
+const macOf = (role: string) => (role === "installer" ? "work Mac" : "personal Mac");
 // How long a question after the claim waits. The stored owner already makes the next morning's run
 // skip, so this only ends a run nobody answers.
 const ANSWER_WITHIN = "23 hours";
@@ -145,12 +175,14 @@ const exec = (
     }),
   );
 };
-const gitFetch = (checkout: string, ...args: ReadonlyArray<string>) =>
-  exec("git", ["fetch", "--quiet", ...args], {
+const network = (checkout: string, ...args: ReadonlyArray<string>) =>
+  exec("git", args, {
     cwd: checkout,
     timeoutMs: Number(process.env.T3_FORK_FETCH_TIMEOUT_MS ?? 2 * 60_000),
     env: FETCH_ENV,
   });
+const gitFetch = (checkout: string, ...args: ReadonlyArray<string>) =>
+  network(checkout, "fetch", "--quiet", ...args);
 
 // Q75 (MAIN-116): T3 raises no notification or badge when a workflow asks, so each question is
 // announced on macOS first. The words go in as argv, never into the AppleScript source. A
@@ -262,10 +294,32 @@ const releaseVersion = (checkout: string) =>
   }).pipe(Effect.orElseSucceed(() => null));
 
 const BuildVersion = Schema.String.check(Schema.isPattern(FORK_VERSION));
+// What `CLAIM_REF` says: a commit of the empty tree whose message holds the fields below, one
+// `name: value` a line. A field it lacks is "", so a ref that is no claim is moot and overwritten.
+const Claim = Schema.Struct({
+  sha: Schema.String,
+  /** The Nightly fork/main sat on when it was claimed. */
+  base: Schema.String,
+  target: Schema.String,
+  /** The claiming machine's role. */
+  role: Schema.String,
+  run: Schema.String,
+  /** Its committer date, in milliseconds. */
+  at: Schema.Number,
+});
 const Upstream = Schema.Struct({
   checkout: Schema.String,
   /** The Nightly the fork sits on. */
   base: Schema.String,
+  /** origin's fork/main. */
+  forkMain: Schema.String,
+  /**
+   * With no target: `forkMain` sits on another base than the checkout's head and this clone never
+   * built it, as once fork/main was upgraded on the other machine.
+   */
+  upgradedElsewhere: Schema.Boolean,
+  /** origin's claim, as the fetch found it. */
+  claim: Schema.NullOr(Claim),
   /** The newest Nightly, when it is newer than `base`. */
   target: Schema.NullOr(Schema.String),
   commits: Schema.Number,
@@ -285,27 +339,64 @@ const findCheckout = Effect.suspend(() => {
     process.env.T3_FORK_CHECKOUT ?? NodePath.join(NodeOS.homedir(), "repos", "t3code");
   return Effect.as(exec("git", ["rev-parse", "--git-dir"], { cwd: checkout }), checkout);
 });
+// origin's claim into the checkout's copy of `CLAIM_REF`, pruned when origin has none, so a stale
+// copy is never read. A glob, as an exact refspec fails (exit 128) when origin has no claim.
+const fetchClaim = (checkout: string) => {
+  const refs = `${NodePath.posix.dirname(CLAIM_REF)}/*`;
+  return gitFetch(checkout, "--prune", "origin", `+${refs}:${refs}`);
+};
 // The only part that reaches the network, and so the only part tried again. Fetches move only tags
 // and remote refs, never the checkout's branches or files.
 const fetchUpstream = (checkout: string) =>
   Effect.as(
-    Effect.andThen(
+    Effect.all([
       gitFetch(checkout, "upstream", "--tags"),
       gitFetch(checkout, "origin", "fork/main"),
-    ),
+      fetchClaim(checkout),
+    ]),
     null,
   );
+// The checkout's copy of the claim, or null without one.
+const readClaim = Effect.fn("readClaim")(function* (checkout: string) {
+  const out = yield* exec(
+    "git",
+    [
+      "for-each-ref",
+      "--format=sha: %(objectname)%0aat: %(committerdate:unix)%0a%(contents)",
+      CLAIM_REF,
+    ],
+    { cwd: checkout },
+  );
+  if (out === "") return null;
+  // The first match: the two lines the format puts first, then the message's.
+  const field = (name: string) => new RegExp(`^${name}: (.*)$`, "m").exec(out)?.[1] ?? "";
+  return {
+    sha: field("sha"),
+    base: field("base"),
+    target: field("target"),
+    role: field("role"),
+    run: field("run"),
+    at: Number(field("at")) * 1000,
+  } satisfies typeof Claim.Type;
+});
 
 // The Nightly origin's fork/main sits on.
-const forkBase = (checkout: string) =>
-  exec("git", ["describe", "--tags", "--abbrev=0", "--match", NIGHTLY, "origin/fork/main"], {
-    cwd: checkout,
-  });
+const forkBase = (checkout: string, ref = "origin/fork/main") =>
+  exec("git", ["describe", "--tags", "--abbrev=0", "--match", NIGHTLY, ref], { cwd: checkout });
+
+// Whether commit `older` is in `newer`'s history (git exits 1 when it is not).
+const contains = (checkout: string, newer: string, older: string) =>
+  exec("git", ["merge-base", "--is-ancestor", older, newer], { cwd: checkout }).pipe(
+    Effect.as(true),
+    Effect.orElseSucceed(() => false),
+  );
 
 // Local and read-only: what the fetches brought.
 const readUpstream = Effect.fn("readUpstream")(function* (checkout: string) {
   const git = (...args: ReadonlyArray<string>) => exec("git", args, { cwd: checkout });
   const base = yield* forkBase(checkout);
+  const forkMain = yield* git("rev-parse", "origin/fork/main");
+  const claim = yield* readClaim(checkout);
   const newest = (yield* git("tag", "-l", NIGHTLY, "--sort=-version:refname")).split("\n")[0];
   if (newest === undefined || newest === "" || newest === base) {
     // Ceiling: the build in release/ is taken for fork/main's when it is of fork/main's base; one
@@ -321,9 +412,16 @@ const readUpstream = Effect.fn("readUpstream")(function* (checkout: string) {
       Option.getOrNull(declined) !== build
         ? { build, installed }
         : null;
+    // The same base is fork/main pushed from a worktree while the checkout lags, as v4 skipped.
+    const upgradedElsewhere =
+      (yield* forkBase(checkout, "HEAD")) !== base &&
+      !(yield* forkBuilds(checkout)).some(([, commit]) => commit === forkMain);
     return {
       checkout,
       base,
+      forkMain,
+      upgradedElsewhere,
+      claim,
       target: null,
       commits: 0,
       migrations: null,
@@ -336,6 +434,9 @@ const readUpstream = Effect.fn("readUpstream")(function* (checkout: string) {
   return {
     checkout,
     base,
+    forkMain,
+    upgradedElsewhere: false,
+    claim,
     target: newest,
     commits,
     migrations: to >= from ? { from, to } : null,
@@ -373,6 +474,8 @@ const ForkMain = Schema.Struct({
   installedCommit: Schema.NullOr(Schema.String),
   /** Whether the owner answered Not now to building `sha`. */
   declined: Schema.Boolean,
+  /** Whether the checkout's fork/main has local commits on top of `sha`, which a build refuses. */
+  ahead: Schema.Boolean,
 });
 type ForkMain = typeof ForkMain.Type;
 
@@ -389,12 +492,15 @@ const readForkMain = Effect.fn("readForkMain")(function* (checkout: string) {
       ? null
       : (builds.findLast(([version]) => version === installed)?.[1] ?? null);
   const declined = Option.getOrNull(yield* DECLINED_COMMIT.get) === sha;
-  return { checkout, sha, base, installed, installedCommit, declined } satisfies ForkMain;
+  const head = yield* exec("git", ["rev-parse", "HEAD"], { cwd: checkout });
+  const ahead = head !== sha && (yield* contains(checkout, "HEAD", sha));
+  return { checkout, sha, base, installed, installedCommit, declined, ahead } satisfies ForkMain;
 });
 
-// The checkout, on a clean fork/main whose head is not a local commit, moved to `sha` without
-// a checkout of anything else: a reset, which a fast-forward is one case of (fork/main is rebased, so
-// it seldom is). The old head stays in the reflog. Anything else stops the run rather than lose work.
+// The checkout, on a clean fork/main, moved to `sha` without a checkout of anything else: a reset,
+// which a fast-forward is one case of (fork/main is rebased, so it seldom is). A head that holds
+// `sha` already stays, local commits and all; a reset never drops a commit origin's fork/main never
+// held, and anything else stops the run rather than lose work. Its head afterwards.
 const moveCheckout = Effect.fn("moveCheckout")(function* (checkout: string, sha: string) {
   const git = (...args: ReadonlyArray<string>) => exec("git", args, { cwd: checkout });
   const branch = yield* git("symbolic-ref", "--quiet", "--short", "HEAD").pipe(
@@ -409,12 +515,11 @@ const moveCheckout = Effect.fn("moveCheckout")(function* (checkout: string, sha:
       new Error(`${checkout} has changes: ${dirty.split("\n").slice(0, 5).join("; ")}`),
     );
   }
-  // A head is known when it is `sha`, a commit this clone built (an installer's is, once it has
-  // built), or one origin's fork/main held per its reflog (old and new values: a clone writes none).
-  // Not "on a remote branch", which no head is once fork/main is rebased; the reflog alone forgets
-  // a head after gc's 30 days. No reflog (reftable) leaves the first two.
-  const head = yield* git("rev-parse", "HEAD");
-  const built = yield* forkBuilds(checkout);
+  // upstream-sync.ts's rebase carries commits on top of origin's fork/main.
+  if (yield* contains(checkout, "HEAD", sha)) return yield* git("rev-parse", "HEAD");
+  // What origin's fork/main held, per its reflog (old and new values; zeros: none). Without one
+  // (reftable, or entries gc expired, after 30 days for commits it no longer holds) only `sha`
+  // counts, so a head origin held but no longer contains is refused too.
   const reflog = yield* readOrEmpty(
     yield* git(
       "rev-parse",
@@ -423,15 +528,17 @@ const moveCheckout = Effect.fn("moveCheckout")(function* (checkout: string, sha:
       "logs/refs/remotes/origin/fork/main",
     ),
   );
-  const known = [
-    sha,
-    ...built.map(([, commit]) => commit),
-    ...reflog.split("\n").flatMap((line) => line.split(" ").slice(0, 2)),
-  ];
-  if (!known.includes(head)) {
+  const held = reflog
+    .split("\n")
+    .flatMap((line) => line.split(" ").slice(0, 2))
+    .filter((commit) => /^[0-9a-f]+$/.test(commit) && !/^0+$/.test(commit));
+  const unheld = (yield* git("rev-list", "--reverse", "HEAD", "--not", ...new Set(held), sha))
+    .split("\n")
+    .filter((commit) => commit !== "");
+  if (unheld.length > 0) {
     return yield* Effect.fail(
       new Error(
-        `${checkout}'s fork/main is at ${head.slice(0, 10)}, which neither this clone built nor origin's held; once nothing on it matters, run: git -C ${checkout} reset --hard origin/fork/main`,
+        `${checkout}'s fork/main has ${unheld.length} commit(s) origin never held, the first ${unheld[0]?.slice(0, 10)}: push or move them first, or origin's reflog no longer holds these (expired after 30 days); if they are an old fork/main, \`git -C ${checkout} reset --hard origin/fork/main\` is safe`,
       ),
     );
   }
@@ -510,20 +617,20 @@ const scope = ({ commits, migrations }: Upstream) =>
 const upgradeQuestion = (upstream: Upstream, target: string) =>
   `Upgrade the fork from ${upstream.base} to ${target}? (${scope(upstream)})`;
 
-const NO_REVIEW =
-  "The workflow runs MAIN-85's two Opus reviews after your push; start no review yourself.";
+const noReview = (role: Role) =>
+  `The workflow runs MAIN-85's ${REVIEWERS[role].names} reviews after your push; start no review yourself.`;
 const WHEN_DONE =
   "You may end a turn while a background task runs; submit your result only when you are done.";
 
-const upgradeBrief = (upstream: Upstream, target: string) =>
+const upgradeBrief = (role: Role, upstream: Upstream, target: string) =>
   [
-    `The owner answered Upgrade to "${upgradeQuestion(upstream, target)}". Run /t3code-fork upgrade ${target} steps 1-5 (~/repos/agent-skills/t3code-fork/SKILL.md) in ${upstream.checkout}.`,
+    `The owner answered Upgrade to "${upgradeQuestion(upstream, target)}". Run /t3code-fork upgrade ${target} steps 1-5 (${skillFile()}) in ${upstream.checkout}.`,
     "",
     "What this workflow adds to the skill:",
     `- The target is fixed at ${target}: do not chase a newer Nightly.`,
     "- STOP BEFORE step 6, Install: the workflow asks the owner and installs. Hand over no install steps.",
     "- Judge verify against FORK.md's Known noise, not by its exit code (it exits 1 when only Known noise fails).",
-    `- ${NO_REVIEW}`,
+    `- ${noReview(role)}`,
     `- ${WHEN_DONE}`,
     "",
     "Your result (t3_submit_output):",
@@ -538,7 +645,7 @@ const reviewBrief = (
   built: typeof Built.Type,
 ) =>
   [
-    `Read-only ${focus === "correctness" ? "CORRECTNESS" : "SIMPLICITY AND THE OWNER'S RULES"} review of an upstream rebase (a second Opus reviewer covers ${focus === "correctness" ? "simplicity and the owner's rules" : "correctness"}).`,
+    `Read-only ${focus === "correctness" ? "CORRECTNESS" : "SIMPLICITY AND THE OWNER'S RULES"} review of an upstream rebase (a second reviewer covers ${focus === "correctness" ? "simplicity and the owner's rules" : "correctness"}).`,
     "",
     `Under review: the rebase of the owner's T3 Code fork (M-Agha/t3code, checkout ${upstream.checkout}) from upstream ${upstream.base} onto ${target} (${scope(upstream)}). fork/main = ${built.pushedSha}, pushed; the old head is ${built.backupBranch}. Built as ${built.buildVersion}, not yet installed: the install waits on this review.`,
     "Read only: do not switch branches, fetch, push or change files; start no app; ~/.t3 read-only (sqlite3 -readonly). Run focused tests with `cd <checkout> && env -u T3CODE_PORT -u T3CODE_HOST mise exec node@<engines.node> -- node_modules/.bin/vp test run <paths>`.",
@@ -551,13 +658,13 @@ const reviewBrief = (
     "",
     focus === "correctness"
       ? "Look hardest at: each conflict resolution (lost or misplaced entries in lists that grew on both sides), every fix the rebase added (right, complete, tested), the migrations the target adds against the fork's reads and scripts/fork/auto-install.sh's SQL, and upstream changes to the seams FORK.md lists."
-      : "The owner's rules: /Users/magha/repos/dotfiles/.claude/rules.global/minimal.md and engineering-standards.md beside it. Look for: resolutions that grew a seam more than needed, duplicated code from keep-both merges, FORK.md accuracy (base line, seams by full path, Known noise tags), and each fork commit whole (fixups squashed into the right commit).",
+      : `The owner's rules: ${NodePath.join(NodeOS.homedir(), ".claude", "rules", "minimal.md")} and engineering-standards.md beside it. Look for: resolutions that grew a seam more than needed, duplicated code from keep-both merges, FORK.md accuracy (base line, seams by full path, Known noise tags), and each fork commit whole (fixups squashed into the right commit).`,
     "",
     WHEN_DONE,
     "Your result (t3_submit_output): every finding, most severe first, with severity P1 (blocks the install), P2 or P3, file and line (line null when none applies), a concrete failure scenario, the fix, and whether you verified it or inferred it. No findings is an empty list.",
   ].join("\n");
 
-const fixBrief = (findings: ReadonlyArray<{ readonly id: string } & Finding>) =>
+const fixBrief = (role: Role, findings: ReadonlyArray<{ readonly id: string } & Finding>) =>
   [
     "Two read-only reviews of your upgrade found the following. Fix each finding or answer it with the reason it is wrong.",
     "",
@@ -567,7 +674,7 @@ const fixBrief = (findings: ReadonlyArray<{ readonly id: string } & Finding>) =>
     ),
     "",
     "Fold each fix into the fork commit it belongs to (`git commit --fixup=<commit>`, then FORK.md step 4's autosquash), run verify again, rebuild with scripts/fork/build.sh, and push fork/main with the leased command verify prints. Stop before Install, as before.",
-    NO_REVIEW,
+    noReview(role),
     WHEN_DONE,
     "",
     'Your result (t3_submit_output): the pushed fork/main SHA (the same one when nothing changed), the build version, verify\'s failures as before, and one answer per finding id: "fixed", "wrong" (the note says why), or "open" (the note says what the owner must decide).',
@@ -597,6 +704,132 @@ const claim = (self: string) =>
       Effect.tap(otherOwner(self), (owner) => (owner === null ? OWNER.set(self) : Effect.void)),
     ),
   );
+
+const Held = Schema.Struct({ ...Claim.fields, age: Schema.Number });
+type Held = typeof Held.Type;
+// The claim another machine holds on fork/main's base, with its age; null when there is none, it is
+// moot, or a run here made it, which the store's claim covers. One to this base (its upgrade pushed,
+// and its fix round may push again) holds only while live: past that, the upgrade is done.
+const heldClaim = (upstream: Upstream) =>
+  step(
+    "held",
+    { returns: Schema.NullOr(Held) },
+    Effect.gen(function* () {
+      const claim = upstream.claim;
+      if (claim === null || (claim.base !== upstream.base && claim.target !== upstream.base)) {
+        return null;
+      }
+      const here = yield* runs({ workflow: NAME });
+      if (here.some((run) => run.id === claim.run)) return null;
+      const now = yield* Effect.clockWith((clock) => clock.currentTimeMillis);
+      const age = now - claim.at;
+      if (claim.base !== upstream.base && age >= CLAIM_LIVE_MS) return null;
+      return { ...claim, age };
+    }),
+  );
+const ago = (held: Held) =>
+  Duration.format(Duration.minutes(Math.max(1, Math.round(held.age / 60_000))));
+const upgrading = (held: Held) =>
+  `the ${macOf(held.role)} is upgrading from ${held.base} to ${held.target} (claimed ${ago(held)} ago, run ${held.run})`;
+const takesOver = (held: Held, choice: string) =>
+  `The ${macOf(held.role)} claimed this upgrade ${ago(held)} ago (run ${held.run}) and fork/main has not moved; ${choice} takes the claim over.`;
+
+// The claim on origin, after the store's: a commit naming this run, pushed with a lease on the
+// claim the fetch read (none: the ref must not exist), so of two machines at once one wins.
+const claimOrigin = Effect.fn("claimOrigin")(function* (
+  self: string,
+  role: Role,
+  upstream: Upstream,
+  target: string,
+  forkMain: string,
+) {
+  const git = (...args: ReadonlyArray<string>) => exec("git", args, { cwd: upstream.checkout });
+  const message = [
+    "upgrade-claim",
+    "",
+    `base: ${upstream.base}`,
+    `fork-main: ${forkMain}`,
+    `target: ${target}`,
+    `role: ${role}`,
+    `run: ${self}`,
+  ].join("\n");
+  const commit = yield* step(
+    "claim-commit",
+    { returns: Schema.String },
+    Effect.flatMap(git("hash-object", "-w", "-t", "tree", "/dev/null"), (tree) =>
+      git("commit-tree", tree, "-m", message),
+    ),
+  );
+  const expected = upstream.claim?.sha ?? "";
+  const pushed = yield* step.try(
+    "claim-origin",
+    { returns: Schema.NullOr(Claim) },
+    network(
+      upstream.checkout,
+      "push",
+      "--porcelain",
+      `--force-with-lease=${CLAIM_REF}:${expected}`,
+      "origin",
+      `${commit}:${CLAIM_REF}`,
+    ).pipe(
+      Effect.as(null),
+      // Refused: ours when the ref names this run (a replay of a push that landed), another's when
+      // it moved. Unmoved, the push failed for its own reason (the network, access).
+      Effect.catch((pushError) =>
+        Effect.gen(function* () {
+          yield* fetchClaim(upstream.checkout);
+          const now = yield* readClaim(upstream.checkout);
+          if (now?.run === self) return null;
+          if (now === null || now.sha === expected) return yield* Effect.fail(pushError);
+          return now;
+        }),
+      ),
+    ),
+  );
+  if (pushed.outcome === "failed") {
+    return yield* stop(`could not claim the upgrade on origin: ${pushed.reason}`);
+  }
+  if (pushed.value !== null) {
+    return yield* stop(
+      `the ${macOf(pushed.value.role)} took the upgrade from ${upstream.base} first (run ${pushed.value.run})`,
+    );
+  }
+});
+
+// What an installer needs to finish an upgrade, checked before it offers one rather than found
+// hours in (FORK.md, "Installing").
+const canUpgrade = Effect.fn("canUpgrade")(function* (checkout: string) {
+  // origin's own commit, so "up to date": it still reaches receive-pack, which needs write access.
+  yield* network(
+    checkout,
+    "push",
+    "--dry-run",
+    "--porcelain",
+    "origin",
+    "refs/remotes/origin/fork/main:refs/heads/fork/main",
+  ).pipe(Effect.mapError((error) => new Error(`no push access to origin: ${error.message}`)));
+  yield* Effect.tryPromise({
+    try: () => NodeFSP.access(skillFile(), NodeFSP.constants.R_OK),
+    catch: () => new Error(`no t3code-fork skill at ${skillFile()}`),
+  });
+  // A rebase rewrites every fork commit as this identity, into a public repository. git var
+  // resolves it as a commit would: user.email, author/committer.email and the environment.
+  const email = (ident: string) =>
+    Effect.map(exec("git", ["var", ident], { cwd: checkout }), (line) =>
+      line.replace(/^.*<(.*)>.*$/, "$1"),
+    );
+  const forkMain = yield* exec("git", ["log", "-1", "--format=%ce", "origin/fork/main"], {
+    cwd: checkout,
+  });
+  for (const mine of [yield* email("GIT_AUTHOR_IDENT"), yield* email("GIT_COMMITTER_IDENT")]) {
+    if (mine !== forkMain) {
+      return yield* Effect.fail(
+        new Error(`the checkout commits as ${mine}, fork/main's commits as ${forkMain}`),
+      );
+    }
+  }
+  return null;
+});
 
 // Q74 (pending): the install question and the launch, the run's last steps. Without it the run
 // ends with the build, and scripts/fork/auto-install.sh installs it by hand.
@@ -674,6 +907,13 @@ const buildForkMain = Effect.fn("buildForkMain")(function* (
     moveCheckout(forkMain.checkout, forkMain.sha),
   );
   if (moved.outcome === "failed") return yield* stop(`not built: ${moved.reason}`);
+  // Local commits made while the question waited (installForkMain skips ones already there): a
+  // build would install them as fork/main's, and be asked about again each morning.
+  if (moved.value !== forkMain.sha) {
+    return yield* stop(
+      `not built: ${forkMain.checkout}'s fork/main has local commits on top of ${short}`,
+    );
+  }
   const made = yield* step.try(
     "make-build",
     { returns: BuildVersion },
@@ -712,25 +952,189 @@ const launchInstall = Effect.fn("launchInstall")(function* (checkout: string, bu
   return launched.value;
 });
 
-// Version 4 (the installer role, Q77). Version 3 is not kept: the server holds a file back while it
-// drops a version with unfinished runs, and loads it once they end (WorkflowRuntime.ts, HELD_RETRY).
+// origin's fork/main as it is now, not as the morning's read found it, with the checkout moved
+// there; its commit. Another base means an upgrade landed since, which this run does not repeat.
+const moveToOrigin = Effect.fn("moveToOrigin")(function* (checkout: string, base: string) {
+  // The tags too, or a base tagged since the morning's fetch reads as the one before it.
+  yield* gitFetch(checkout, "upstream", "--tags");
+  yield* gitFetch(checkout, "origin", "fork/main");
+  const now = yield* forkBase(checkout);
+  if (now !== base) {
+    return yield* Effect.fail(
+      new Error(`origin's fork/main moved from ${base} to ${now} since this run read it`),
+    );
+  }
+  const sha = yield* exec("git", ["rev-parse", "origin/fork/main"], { cwd: checkout });
+  yield* moveCheckout(checkout, sha);
+  return sha;
+});
+
+// The upgrade, once the owner answered yes: the claims, the checkout moved to origin's fork/main (an
+// upgrade pushed from the other machine is no descendant of the local one), the agent and its
+// questions, both reviews, one fix round, and the install question.
+const upgradeAndInstall = Effect.fn("upgradeAndInstall")(function* (
+  self: string,
+  role: Role,
+  upstream: Upstream,
+  target: string,
+) {
+  yield* title(`Upgrading the fork ${upstream.base} → ${target}`);
+  const taken = yield* claim(self);
+  if (taken !== null) return yield* stop(`run ${taken} took the checkout first`);
+  // Before the claim on origin, so a checkout that cannot move leaves no claim to hold the other
+  // machine back.
+  const moved = yield* step.try(
+    "move-checkout",
+    { returns: Schema.String },
+    moveToOrigin(upstream.checkout, upstream.base),
+  );
+  if (moved.outcome === "failed") return yield* stop(`not upgraded: ${moved.reason}`);
+  yield* claimOrigin(self, role, upstream, target, moved.value);
+
+  const working = {
+    returns: Schema.Union([Built, NeedsOwner]),
+    timeout: "8 hours",
+    quiet: "45 minutes",
+  } as const;
+  let upgrade = yield* agent("upgrade", {
+    ...working,
+    project: upstream.checkout,
+    model: OPUS,
+    runtimeMode: "full-access",
+    title: `Fork upgrade to ${target}`,
+    brief: upgradeBrief(role, upstream, target),
+  });
+  for (let round = 1; upgrade.value.outcome === "needs-owner"; round++) {
+    if (round > OWNER_ROUNDS) {
+      return yield* stop(
+        `the upgrade still asks after ${OWNER_ROUNDS} answers: ${upgrade.value.question}`,
+      );
+    }
+    const answer = yield* askAnnounced(
+      `owner-${round}`,
+      `The upgrade to ${target} has a question for you.`,
+      {
+        title: `The upgrade to ${target} asks: ${upgrade.value.question} (Go on takes its pick; a reason is your answer.)`,
+        choices: ["Go on", "Stop"],
+        timeout: ANSWER_WITHIN,
+      },
+    );
+    if (Option.isNone(answer) || answer.value.choice !== "Go on") {
+      return yield* stop(
+        `the upgrade to ${target} stopped at: ${upgrade.value.question} (the checkout is as thread ${upgrade.thread.threadId} left it)`,
+      );
+    }
+    upgrade = yield* agent(`upgrade-${round}`, {
+      ...working,
+      thread: upgrade.thread,
+      brief: `The owner answered: ${answer.value.reason ?? "go with your pick"}. Carry on with the upgrade, under the same brief and result.`,
+    });
+  }
+  const built = upgrade.value;
+
+  const reviewing = {
+    project: upstream.checkout,
+    runtimeMode: "full-access",
+    returns: Review,
+    timeout: "3 hours",
+    quiet: "45 minutes",
+  } as const;
+  const [correctness, simplicity] = yield* Effect.all(
+    [
+      agent("review-correctness", {
+        ...reviewing,
+        model: REVIEWERS[role].correctness,
+        title: `Fork upgrade to ${target}: correctness review`,
+        brief: reviewBrief("correctness", upstream, target, built),
+      }),
+      agent("review-simplicity", {
+        ...reviewing,
+        model: REVIEWERS[role].simplicity,
+        title: `Fork upgrade to ${target}: simplicity review`,
+        brief: reviewBrief("simplicity", upstream, target, built),
+      }),
+    ],
+    { concurrency: 2 },
+  );
+  const findings = [
+    ...correctness.value.findings.map((finding, at) => ({ ...finding, id: `C${at + 1}` })),
+    ...simplicity.value.findings.map((finding, at) => ({ ...finding, id: `S${at + 1}` })),
+  ];
+
+  // One fix round. A P1 not fixed (still open, or argued wrong) goes to the owner.
+  const shipped: typeof Fixed.Type =
+    findings.length === 0
+      ? { ...built, answers: [] }
+      : (yield* agent("fix", {
+          thread: upgrade.thread,
+          returns: Fixed,
+          timeout: "4 hours",
+          quiet: "45 minutes",
+          brief: fixBrief(role, findings),
+        })).value;
+  const answered = new Map(shipped.answers.map((answer) => [answer.id, answer]));
+  const blockers = [
+    ...shipped.verify.newFailures.map((failure) => `verify: ${failure}`),
+    ...findings
+      .filter(
+        (finding) => finding.severity === "P1" && answered.get(finding.id)?.outcome !== "fixed",
+      )
+      .map(
+        (finding) =>
+          `${finding.id} ${finding.file}: ${answered.get(finding.id)?.note ?? "not answered"}`,
+      ),
+  ];
+  if (blockers.length > 0) {
+    const goOn = yield* askAnnounced(
+      "blockers",
+      `The fork on ${target} has ${blockers.length} blocker(s) left: go on anyway?`,
+      {
+        title: `The fork on ${target} (build ${shipped.buildVersion}) still has ${blockers.length} blocker(s) after the fix round: ${blockers.join("; ")}. Go on anyway?`,
+        choices: ["Go on", "Stop"],
+        data: { blockers },
+        timeout: ANSWER_WITHIN,
+      },
+    );
+    if (Option.isNone(goOn) || goOn.value.choice !== "Go on") {
+      return yield* stop(
+        `not installed: ${blockers.length} blocker(s) left on ${shipped.pushedSha}`,
+      );
+    }
+  }
+
+  const { pushedSha, buildVersion, verify } = shipped;
+  return {
+    target,
+    pushedSha,
+    buildVersion,
+    verify,
+    install: yield* install(upstream.checkout, buildVersion, ANSWER_WITHIN),
+  };
+});
+
+/** The local day of an ISO time, as YYYY-MM-DD, which sorts as it counts. */
+const localDay = (iso: string) => {
+  // @effect-diagnostics-next-line globalDate:off -- a workflow file is handed no DateTime (api.ts).
+  const at = new Date(iso);
+  const two = (value: number) => String(value).padStart(2, "0");
+  return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`;
+};
+
+// Version 5 (the installer's upgrade offer, and the claim on origin). Version 4 is not kept: the
+// server holds a file back while it drops a version with unfinished runs, and loads it once they end
+// (WorkflowRuntime.ts, HELD_RETRY).
 export default workflow(
   NAME,
-  { version: 4, payload: Tick, triggers: [daily("08:00")] },
+  { version: 5, payload: Tick, triggers: [daily("08:00")] },
   Effect.fn(function* (tick, self) {
     const role = yield* step.try("role", { returns: Role }, readRole);
     if (role.outcome === "failed") return yield* stop(`no role: ${role.reason}`);
-    const installer = role.value === "installer";
     const earlier = yield* step(
       "earlier-run",
       { returns: Schema.NullOr(Schema.String) },
       otherOwner(self.id),
     );
-    if (earlier !== null) {
-      return yield* skip(
-        `run ${earlier} of ${NAME} is ${installer ? "building fork/main" : "upgrading the fork"}`,
-      );
-    }
+    if (earlier !== null) return yield* skip(`run ${earlier} of ${NAME} holds the checkout`);
 
     const found = yield* step.try("checkout", { returns: Schema.String }, findCheckout);
     if (found.outcome === "failed") return yield* stop(`no fork checkout: ${found.reason}`);
@@ -746,12 +1150,12 @@ export default workflow(
         `could not fetch upstream in ${UPSTREAM_TRIES} tries, ${Duration.format(upstreamRetryAfter())} apart: ${fetched.reason}`,
       );
     }
-    // The timeout of a question before the claim, read off the clock in a step so a replay gets
-    // the same one. A run already past it (or whose payload's `scheduledAt` is no time: NaN) leaves
-    // the question to the next morning's.
-    const beforeNextRun = Effect.gen(function* () {
+    // The timeout of `question`, asked before the claim, read off the clock in a step just before it
+    // so a replay gets the same one. A run already past it (or whose payload's `scheduledAt` is no
+    // time: NaN) leaves the question to the next morning's.
+    const beforeNextRun = Effect.fn("beforeNextRun")(function* (question: string) {
       const left = yield* step(
-        "ask-within",
+        `ask-within-${question}`,
         { returns: Schema.Number },
         Effect.clockWith((clock) =>
           Effect.map(
@@ -767,7 +1171,9 @@ export default workflow(
       }
       return Duration.millis(left);
     });
-    if (installer) {
+    // An installer's run, and an upgrader's once fork/main was upgraded elsewhere: fork/main's build,
+    // when the Fork app was not built from it. `note` says why no upgrade is offered.
+    const installForkMain = Effect.fn("installForkMain")(function* (note?: string) {
       const read = yield* step.try(
         "read-fork-main",
         { returns: ForkMain },
@@ -776,19 +1182,83 @@ export default workflow(
       if (read.outcome === "failed") return yield* stop(`could not read fork/main: ${read.reason}`);
       const forkMain = read.value;
       const short = forkMain.sha.slice(0, 10);
+      const why = note === undefined ? "" : ` (${note})`;
       if (forkMain.installedCommit === forkMain.sha) {
-        return yield* skip(`T3 Code (Fork) ${forkMain.installed} is fork/main's ${short}`);
+        return yield* skip(`T3 Code (Fork) ${forkMain.installed} is fork/main's ${short}${why}`);
       }
-      if (forkMain.declined) return yield* skip(`fork/main ${short} was answered Not now`);
-      return yield* buildForkMain(self.id, forkMain, yield* beforeNextRun);
-    }
+      if (forkMain.declined) return yield* skip(`fork/main ${short} was answered Not now${why}`);
+      if (forkMain.ahead) {
+        return yield* skip(
+          `fork/main ${short} not built: ${forkMain.checkout}'s fork/main has local commits on top of it${why}`,
+        );
+      }
+      return yield* buildForkMain(self.id, forkMain, yield* beforeNextRun("build"));
+    });
 
     const read = yield* step.try("read", { returns: Upstream }, readUpstream(found.value));
+    if (role.value === "installer") {
+      if (read.outcome === "failed") {
+        return yield* installForkMain(`no upgrade offer: could not read upstream: ${read.reason}`);
+      }
+      const upstream = read.value;
+      const target = upstream.target;
+      if (target === null) return yield* installForkMain();
+      // A payload with no time has no day to record, and its question ends before it is asked.
+      if (Number.isNaN(Date.parse(tick.scheduledAt))) return yield* installForkMain();
+      // Only a run on an earlier day that saw the same base behind means the upgrader had a morning
+      // run, its tries and its question since: a tag carries no time it was published.
+      const today = localDay(tick.scheduledAt);
+      const since = yield* step(
+        "behind",
+        { returns: Schema.String },
+        Effect.gen(function* () {
+          const seen = Option.getOrNull(yield* BEHIND_SINCE.get);
+          if (seen?.base === upstream.base) return seen.day;
+          yield* BEHIND_SINCE.set({ base: upstream.base, day: today });
+          return today;
+        }),
+      );
+      if (since >= today) return yield* installForkMain();
+      const held = yield* heldClaim(upstream);
+      if (held !== null && held.age < CLAIM_LIVE_MS) {
+        return yield* installForkMain(`no upgrade offer: ${upgrading(held)}`);
+      }
+      const able = yield* step.try(
+        "can-upgrade",
+        { returns: Schema.Null },
+        canUpgrade(upstream.checkout),
+      );
+      if (able.outcome === "failed") {
+        return yield* installForkMain(`no upgrade offer: ${able.reason}`);
+      }
+      const short = `The personal Mac hasn't upgraded to nightly ${target}. Upgrade here?`;
+      yield* title(short);
+      const here = yield* askAnnounced("upgrade-here", short, {
+        title: [
+          `The personal Mac hasn't upgraded the fork: fork/main has been on ${upstream.base} since ${since}'s run.`,
+          `Upgrade here from ${upstream.base} to ${target}? (${scope(upstream)})`,
+          `This Mac rebases, verifies, runs the ${REVIEWERS.installer.names} reviews and pushes fork/main, then asks before installing.`,
+          ...(held === null ? [] : [takesOver(held, "Upgrade here")]),
+        ].join(" "),
+        choices: ["Upgrade here", "Wait"],
+        data: upstream,
+        timeout: yield* beforeNextRun("upgrade-here"),
+      });
+      // Wait, or no answer, goes on to the build and is asked again the next morning.
+      if (Option.isNone(here) || here.value.choice !== "Upgrade here") {
+        return yield* installForkMain();
+      }
+      return yield* upgradeAndInstall(self.id, "installer", upstream, target);
+    }
+
     if (read.outcome === "failed") return yield* stop(`could not read upstream: ${read.reason}`);
     const upstream = read.value;
     const target = upstream.target;
     if (target === null) {
       if (upstream.uninstalled === null) {
+        // fork/main upgraded on the other machine is offered as an installer's is. Not whenever the
+        // Fork app differs: that re-asks a Not now.
+        if (upstream.upgradedElsewhere) return yield* installForkMain();
         return yield* skip(`the fork is on the newest Nightly, ${upstream.base}`);
       }
       const { build, installed } = upstream.uninstalled;
@@ -798,143 +1268,27 @@ export default workflow(
         install: yield* install(
           upstream.checkout,
           build,
-          yield* beforeNextRun,
+          yield* beforeNextRun("install"),
           `It is fork/main's build; T3 Code (Fork) is still ${installed}.`,
         ),
       };
     }
+    const held = yield* heldClaim(upstream);
+    if (held !== null && held.age < CLAIM_LIVE_MS) return yield* skip(upgrading(held));
     yield* title(`Upgrade the fork to ${target}?`);
 
     const approved = yield* askAnnounced("approve", `Upgrade the fork to ${target}?`, {
-      title: upgradeQuestion(upstream, target),
+      title: [
+        upgradeQuestion(upstream, target),
+        ...(held === null ? [] : [takesOver(held, "Upgrade")]),
+      ].join(" "),
       choices: ["Upgrade", "Not now"],
       data: upstream,
-      timeout: yield* beforeNextRun,
+      timeout: yield* beforeNextRun("approve"),
     });
     if (Option.isNone(approved) || approved.value.choice !== "Upgrade") {
       return yield* stop(`not upgraded to ${target}`);
     }
-    yield* title(`Upgrading the fork ${upstream.base} → ${target}`);
-    const taken = yield* claim(self.id);
-    if (taken !== null) return yield* stop(`run ${taken} took the checkout first`);
-
-    const working = {
-      returns: Schema.Union([Built, NeedsOwner]),
-      timeout: "8 hours",
-      quiet: "45 minutes",
-    } as const;
-    let upgrade = yield* agent("upgrade", {
-      ...working,
-      project: upstream.checkout,
-      model: OPUS,
-      runtimeMode: "full-access",
-      title: `Fork upgrade to ${target}`,
-      brief: upgradeBrief(upstream, target),
-    });
-    for (let round = 1; upgrade.value.outcome === "needs-owner"; round++) {
-      if (round > OWNER_ROUNDS) {
-        return yield* stop(
-          `the upgrade still asks after ${OWNER_ROUNDS} answers: ${upgrade.value.question}`,
-        );
-      }
-      const answer = yield* askAnnounced(
-        `owner-${round}`,
-        `The upgrade to ${target} has a question for you.`,
-        {
-          title: `The upgrade to ${target} asks: ${upgrade.value.question} (Go on takes its pick; a reason is your answer.)`,
-          choices: ["Go on", "Stop"],
-          timeout: ANSWER_WITHIN,
-        },
-      );
-      if (Option.isNone(answer) || answer.value.choice !== "Go on") {
-        return yield* stop(
-          `the upgrade to ${target} stopped at: ${upgrade.value.question} (the checkout is as thread ${upgrade.thread.threadId} left it)`,
-        );
-      }
-      upgrade = yield* agent(`upgrade-${round}`, {
-        ...working,
-        thread: upgrade.thread,
-        brief: `The owner answered: ${answer.value.reason ?? "go with your pick"}. Carry on with the upgrade, under the same brief and result.`,
-      });
-    }
-    const built = upgrade.value;
-
-    const reviewing = {
-      project: upstream.checkout,
-      model: OPUS,
-      runtimeMode: "full-access",
-      returns: Review,
-      timeout: "3 hours",
-      quiet: "45 minutes",
-    } as const;
-    const [correctness, simplicity] = yield* Effect.all(
-      [
-        agent("review-correctness", {
-          ...reviewing,
-          title: `Fork upgrade to ${target}: correctness review`,
-          brief: reviewBrief("correctness", upstream, target, built),
-        }),
-        agent("review-simplicity", {
-          ...reviewing,
-          title: `Fork upgrade to ${target}: simplicity review`,
-          brief: reviewBrief("simplicity", upstream, target, built),
-        }),
-      ],
-      { concurrency: 2 },
-    );
-    const findings = [
-      ...correctness.value.findings.map((finding, at) => ({ ...finding, id: `C${at + 1}` })),
-      ...simplicity.value.findings.map((finding, at) => ({ ...finding, id: `S${at + 1}` })),
-    ];
-
-    // One fix round. A P1 not fixed (still open, or argued wrong) goes to the owner.
-    const shipped: typeof Fixed.Type =
-      findings.length === 0
-        ? { ...built, answers: [] }
-        : (yield* agent("fix", {
-            thread: upgrade.thread,
-            returns: Fixed,
-            timeout: "4 hours",
-            quiet: "45 minutes",
-            brief: fixBrief(findings),
-          })).value;
-    const answered = new Map(shipped.answers.map((answer) => [answer.id, answer]));
-    const blockers = [
-      ...shipped.verify.newFailures.map((failure) => `verify: ${failure}`),
-      ...findings
-        .filter(
-          (finding) => finding.severity === "P1" && answered.get(finding.id)?.outcome !== "fixed",
-        )
-        .map(
-          (finding) =>
-            `${finding.id} ${finding.file}: ${answered.get(finding.id)?.note ?? "not answered"}`,
-        ),
-    ];
-    if (blockers.length > 0) {
-      const goOn = yield* askAnnounced(
-        "blockers",
-        `The fork on ${target} has ${blockers.length} blocker(s) left: go on anyway?`,
-        {
-          title: `The fork on ${target} (build ${shipped.buildVersion}) still has ${blockers.length} blocker(s) after the fix round: ${blockers.join("; ")}. Go on anyway?`,
-          choices: ["Go on", "Stop"],
-          data: { blockers },
-          timeout: ANSWER_WITHIN,
-        },
-      );
-      if (Option.isNone(goOn) || goOn.value.choice !== "Go on") {
-        return yield* stop(
-          `not installed: ${blockers.length} blocker(s) left on ${shipped.pushedSha}`,
-        );
-      }
-    }
-
-    const { pushedSha, buildVersion, verify } = shipped;
-    return {
-      target,
-      pushedSha,
-      buildVersion,
-      verify,
-      install: yield* install(upstream.checkout, buildVersion, ANSWER_WITHIN),
-    };
+    return yield* upgradeAndInstall(self.id, "upgrader", upstream, target);
   }),
 );
