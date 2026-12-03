@@ -84,6 +84,8 @@ const open = (label: string, pick: string, reason: string): ThreadDecisionQuesti
   oneWay: false,
   matchedOption: null,
   askedInRun: null,
+  settledHow: null,
+  staleAfter: null,
 });
 
 const snapshotFor = (
@@ -1931,4 +1933,105 @@ it("Show in the chat finds a reply's question, choice, unread line and agent's p
   await page.getByRole("button", { name: /^Pinned/ }).click();
   await page.getByRole("button", { name: /^Show in the chat: Branch: feature\/<key>-web/ }).click();
   await revealed("Branch: feature/-web, cut from dev.");
+});
+
+it("a question the agent replaced or withdrew says so where it says Settled by the agent, with Undo", async () => {
+  const reopened: unknown[] = [];
+  using _reopen = answerRpc(WS_METHODS.threadDecisionsReopen, (input: never) => {
+    reopened.push(input);
+    return Effect.void;
+  });
+  const closed = (label: string, answerText: string, settledHow: "replaced" | "withdrawn") => ({
+    ...open(label, "yes", "why"),
+    state: "dropped" as const,
+    answerText,
+    resolvedAt: "2026-01-01T00:01:00.000Z",
+    settledByAgent: true,
+    settledHow,
+  });
+  await using _app = await openThread(
+    threadWithHistory("thread-decision-replaced-withdrawn", 1),
+    undefined,
+    {
+      questions: [
+        open("Q7", "yes", "a"),
+        closed("Q3", "Replaced by Q7", "replaced"),
+        closed("Q2", "Q2 is withdrawn: the cache moved.", "withdrawn"),
+      ],
+    },
+  );
+  await openTracker();
+  await page.getByRole("button", { name: "Decisions", exact: true }).click();
+  const row = (label: string) =>
+    document.querySelector(`li[data-thread-decision="${label}"]`)?.textContent ?? "";
+  await vi.waitFor(() => expect(row("Q3")).toContain("Replaced by Q7"));
+  expect(row("Q3")).not.toContain("Settled by the agent");
+  expect(row("Q2")).toContain("Withdrawn by the agentQ2 is withdrawn: the cache moved.");
+  expect(row("Q2")).not.toContain("Settled by the agent");
+  await expect
+    .element(option("Undo the agent's settling of Q3 (reopens it)"))
+    .toHaveTextContent("Undo");
+
+  using _timers = fakeTimers();
+  await option("Undo the agent's settling of Q2 (reopens it)").click();
+  await vi.advanceTimersByTimeAsync(9_000);
+  await vi.waitFor(() => expect(reopened).toHaveLength(1), { timeout: 5_000 });
+  expect(reopened[0]).toMatchObject({ label: "Q2", sourceMessageId: "reply" });
+});
+
+it("an open question past its staleAfter shows stale? on the card and its row; Drop dismisses, Keep holds it", async () => {
+  const dismissed: unknown[] = [];
+  const kept: unknown[] = [];
+  using _dismiss = answerRpc(WS_METHODS.threadDecisionsDismiss, (input: never) => {
+    dismissed.push(input);
+    return Effect.void;
+  });
+  using _keep = answerRpc(WS_METHODS.threadDecisionsKeepQuestion, (input: never) => {
+    kept.push(input);
+    return Effect.void;
+  });
+  // The page's timers and clock, faked from before the first render (running on with real time, so the
+  // app still starts), so Q5's staleAfter passes on demand.
+  const now = Date.parse("2026-06-01T00:00:00.000Z");
+  using _timers = fakeTimers({ now, shouldAdvanceTime: true });
+  const at = (ms: number) => new Date(now + ms).toISOString();
+  const thread = threadWithHistory("thread-decision-stale", 1);
+  const rows = {
+    questions: [
+      { ...open("Q4", "yes", "a"), staleAfter: at(-1_000) },
+      { ...open("Q5", "no", "b"), staleAfter: at(30_000) },
+    ],
+  };
+  await using app = await openThread(thread, { acceptCommands: true }, rows);
+  await openTracker();
+  const keep = (label: string) => option(`Keep ${label} open for 3 more days`);
+  const drop = (label: string) =>
+    option(`Drop ${label}, stale (dismisses it; tells the agent nothing)`);
+  const card = page.getByRole("group", { name: "Question Q4" });
+  // Q4 on the card, which shows it first, and on its Tracker row.
+  await vi.waitFor(() => expect(keep("Q4").elements()).toHaveLength(2));
+  await expect.element(card.getByText("stale?")).toBeVisible();
+  // Not before its time: Q5 turns stale once the clock passes its staleAfter.
+  expect(keep("Q5").elements()).toHaveLength(0);
+  await vi.advanceTimersByTimeAsync(61_000);
+  await vi.waitFor(() => expect(keep("Q5").elements()).toHaveLength(1));
+
+  await drop("Q5").click();
+  await vi.waitFor(() =>
+    expect(dismissed).toEqual([{ threadId: thread.id, label: "Q5", sourceMessageId: "reply" }]),
+  );
+
+  await card.getByRole("button", { name: /^Keep Q4/ }).click();
+  await vi.waitFor(() => expect(kept).toEqual([{ threadId: thread.id, label: "Q4" }]));
+  expect(sentTexts()).toEqual([]);
+  // The server's next snapshot moves Q4's staleAfter on: its badges go.
+  const after = snapshotFor(thread, rows);
+  await app.push({
+    ...after,
+    questions: after.questions.map((question) =>
+      question.label === "Q4" ? { ...question, staleAfter: at(3 * 86_400_000) } : question,
+    ),
+  });
+  await vi.waitFor(() => expect(keep("Q4").elements()).toHaveLength(0));
+  expect(page.getByText("stale?").elements()).toHaveLength(1);
 });
