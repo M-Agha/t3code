@@ -79,7 +79,7 @@ reasons are the ones they accepted.
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
 upstream release the fork sits on (`git merge-base fork/main upstream/main`). Today that is
-`v0.1.14-nightly.20261202.5624`, whose last upstream migration is 125.
+`v0.1.14-nightly.20261203.5651`, whose last upstream migration is 126.
 
 ### Questions and decisions
 
@@ -2741,12 +2741,12 @@ uninstall`, then reopen it.
 - `apps/server/src/cloud/pinnedRuntime.test.ts` "removes a runtime only its own entry names when its
   real directory in a symlinked home …" fails on this Mac on the plain
   `v0.1.12-nightly.20261121.5024`, `…5038`, `…5124`, `…5191`, `v0.1.12-nightly.20261124.5209`,
-  `v0.1.13-nightly.20261125.5258`, `v0.1.14-nightly.20261127.5332`, `…5345`, `…5399`, `…5479`, `…5580` and `…5624` tags too (it returns
+  `v0.1.13-nightly.20261125.5258`, `v0.1.14-nightly.20261127.5332`, `…5345`, `…5399`, `…5479`, `…5580`, `…5624` and `…5651` tags too (it returns
   no removed runtime), so `check:changed` fails on it whenever the fork changes `pinnedRuntime.ts`.
 - `apps/server/src/environmentTheme.test.ts` "publishes themes when a linked theme directory's
   original grandparent is restored between probes" fails on this Mac on the plain
   `v0.1.12-nightly.20261124.5191`, `v0.1.12-nightly.20261124.5209`,
-  `v0.1.13-nightly.20261125.5258`, `v0.1.14-nightly.20261127.5332`, `…5345`, `…5399`, `…5479`, `…5580` and `…5624` tags; "publishes later edits after a linked theme directory's
+  `v0.1.13-nightly.20261125.5258`, `v0.1.14-nightly.20261127.5332`, `…5345`, `…5399`, `…5479`, `…5580`, `…5624` and `…5651` tags; "publishes later edits after a linked theme directory's
   grandparent is restored" fails beside it on `…5191` and `…5209`.
 - `apps/server/src/provider/AntigravityInstallation.test.ts` "explains that the linux-arm64 runtime
   needs 4 KiB pages when it aborts on a 16 KiB kernel" failed once in the 5332 full suite (its
@@ -2766,6 +2766,11 @@ uninstall`, then reopen it.
   fetched commit and remote PR base" and `apps/server/src/pullRequest/PullRequestService.test.ts`
   "fills in the line counts for the rows it is given". Run again alone on the rebased head, all
   three passed (3 files, 233 tests).
+- `apps/server/src/watchDirectoryReplacements.test.ts` "rebuilds when a probe sees a tree other than
+  the one the watches were acquired on" timed out (120 s) in the 5651 verify's full suite and not in
+  its baseline; the fork changes neither the test nor its source. Run twice alone on the rebased
+  head, it timed out once and passed once. Its two "backs off stopped watches …" siblings fail on
+  the plain `v0.1.14-nightly.20261203.5651` tag too.
 - Run tests by hand from a shell T3 Code started (an agent's terminal) with
   `env -u T3CODE_PORT -u T3CODE_HOST`: with the service's values inherited, every web browser test
   that renders `AppRoot` over the fake environment hangs to its 15 s timeout (checked on the plain
