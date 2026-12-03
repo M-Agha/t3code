@@ -6,6 +6,7 @@ import {
   type ThreadArtifact,
   type ThreadArtifactLinkInput,
   type ThreadArtifactUnlinkInput,
+  type ThreadArtifactHiddenInput,
   ThreadDecisionOption,
   type ThreadDecisionQuestion,
   type ThreadDecisionQuestionInput,
@@ -254,6 +255,18 @@ const artifactType = (row: ArtifactRow): ThreadArtifact["type"] => {
     ? { kind: "page", format: row.pageFormat }
     : null;
 };
+
+const toThreadArtifact = (row: ArtifactRow): ThreadArtifact => ({
+  id: row.id,
+  url: row.url,
+  title: row.title,
+  description: row.description,
+  mentionedOnly: row.mentionedOnly === 1,
+  updatedAt: row.updatedAt,
+  linkedByUser: row.linkedByUser === 1,
+  type: artifactType(row),
+  notFoundAt: row.notFoundAt,
+});
 
 export const NOT_AN_ARTIFACT_LINK =
   "Not a claude.ai artifact link. Paste one like https://claude.ai/artifact/… or https://claude.ai/code/artifact/….";
@@ -565,6 +578,10 @@ export class ThreadDecisions extends Context.Service<
     /** Removes an artifact the user linked; other rows come from the thread itself. */
     readonly unlinkArtifact: (
       input: ThreadArtifactUnlinkInput,
+    ) => Effect.Effect<void, ThreadDecisionsError>;
+    /** Hides a published or mentioned artifact from the thread's list, or shows any hidden one again. */
+    readonly setArtifactHidden: (
+      input: ThreadArtifactHiddenInput,
     ) => Effect.Effect<void, ThreadDecisionsError>;
     /**
      * Pins or unpins one of the thread's messages (MAIN-144); pinning one already pinned, or unpinning
@@ -1653,11 +1670,15 @@ export const layer = Layer.effect(
         const [linked] =
           artifactId === null || artifactId === id
             ? []
-            : yield* sql<{ readonly firstSeenAt: string; readonly title: string | null }>`
+            : yield* sql<{
+                readonly firstSeenAt: string;
+                readonly title: string | null;
+                readonly hiddenAt: string | null;
+              }>`
                 DELETE FROM fork_thread_artifacts
                 WHERE thread_id = ${threadId} AND link_id = ${artifactId}
                   AND source IN ('mention', 'manual')
-                RETURNING first_seen_at AS "firstSeenAt", title
+                RETURNING first_seen_at AS "firstSeenAt", title, hidden_at AS "hiddenAt"
               `;
         // A title the user gave the link folded in here stands when the publish names none.
         const title = call.title ?? linked?.title ?? null;
@@ -1692,6 +1713,15 @@ export const layer = Layer.effect(
           RETURNING link_id
         `;
         changed ||= upserted.length > 0 || linked !== undefined;
+        // The folded row's hide carries over in a statement of its own: 006's replay meets a tool row
+        // a later publish wrote, which the upsert skips.
+        const hiddenAt = linked?.hiddenAt ?? null;
+        if (hiddenAt !== null) {
+          yield* sql`
+            UPDATE fork_thread_artifacts SET hidden_at = COALESCE(hidden_at, ${hiddenAt})
+            WHERE thread_id = ${threadId} AND link_id = ${id}
+          `;
+        }
         // An Artifact type is for good (the upsert's COALESCE), so an older call naming it still
         // types the row the upsert skipped: migration 006's replay meets a row a later untyped
         // publish already wrote.
@@ -1989,7 +2019,7 @@ export const layer = Layer.effect(
           kind: OLDER_KIND_WORD[parkKind(row.kind) ?? "me"],
         }));
         // Type names join here, so a name learned after a row was written still names it.
-        const artifacts = yield* sql<ArtifactRow>`
+        const artifactRows = (hidden: boolean) => sql<ArtifactRow>`
           SELECT artifact.link_id AS id, artifact.url, artifact.title, artifact.description,
             artifact.source <> 'tool' AS "mentionedOnly",
             artifact.source = 'manual' AS "linkedByUser",
@@ -2002,11 +2032,15 @@ export const layer = Layer.effect(
             AND NOT (artifact.source = 'mention' AND (artifact.url IN ${sql.in([...CORE_ARTIFACT_TYPE_NAMES.keys()])}
               OR EXISTS (SELECT 1 FROM fork_artifact_type_names AS known
                 WHERE known.type_url = artifact.url)))
+            AND ${hidden ? sql`artifact.hidden_at IS NOT NULL` : sql`artifact.hidden_at IS NULL`}
           ORDER BY artifact.updated_at DESC, artifact.link_id ASC
           LIMIT ${THREAD_ARTIFACTS_LIMIT}
         `;
-        const [artifactCount] = yield* sql<{ readonly count: number }>`
-          SELECT COUNT(*) AS count FROM fork_thread_artifacts AS artifact
+        const artifacts = yield* artifactRows(false);
+        const hiddenArtifacts = yield* artifactRows(true);
+        const [artifactCount] = yield* sql<{ readonly count: number; readonly hidden: number }>`
+          SELECT COUNT(*) - COUNT(artifact.hidden_at) AS count, COUNT(artifact.hidden_at) AS hidden
+          FROM fork_thread_artifacts AS artifact
           WHERE artifact.thread_id = ${threadId}
             AND NOT (artifact.source = 'mention' AND (artifact.url IN ${sql.in([...CORE_ARTIFACT_TYPE_NAMES.keys()])}
               OR EXISTS (SELECT 1 FROM fork_artifact_type_names AS known
@@ -2108,18 +2142,10 @@ export const layer = Layer.effect(
           openCount: questions.filter((row) => row.state === "open").length,
           parked,
           parkedOpenCount: parked.filter((item) => item.state === "open").length,
-          artifacts: artifacts.map((row): ThreadArtifact => ({
-            id: row.id,
-            url: row.url,
-            title: row.title,
-            description: row.description,
-            mentionedOnly: row.mentionedOnly === 1,
-            updatedAt: row.updatedAt,
-            linkedByUser: row.linkedByUser === 1,
-            type: artifactType(row),
-            notFoundAt: row.notFoundAt,
-          })),
+          artifacts: artifacts.map(toThreadArtifact),
           artifactCount: artifactCount?.count ?? 0,
+          hiddenArtifacts: hiddenArtifacts.map(toThreadArtifact),
+          hiddenArtifactCount: artifactCount?.hidden ?? 0,
           lastTypedMessageRead:
             lastTypedRead === undefined ? null : MessageId.make(lastTypedRead.messageId),
           readBackCount: readBack?.count ?? 0,
@@ -2867,27 +2893,29 @@ export const layer = Layer.effect(
               WHERE thread_id = ${input.threadId} AND deleted_at IS NULL
             `;
             if (thread === undefined) return false;
-            // Either link form finds a listed artifact: its own id, or its publish's uuid.
+            // Either link form finds a listed artifact: its own id first, else its publish's uuid.
             const [listed] = yield* sql<{ readonly linkId: string; readonly source: string }>`
               SELECT link_id AS "linkId", source FROM fork_thread_artifacts
               WHERE thread_id = ${input.threadId}
                 AND (link_id = ${link.id} OR artifact_id = ${link.id})
+              ORDER BY link_id = ${link.id} DESC
             `;
             if (listed !== undefined) {
               // A mention becomes the user's link (their title, and Unlink), dated now so it lists
               // among the newest rows; a published row keeps its own, and a title the user gives
               // fills one it lacks. The message watermark is not reset, so an unlinked mention stays
-              // gone.
+              // gone. Either shows again if hidden: the user named it.
               yield* listed.source === "mention"
                 ? sql`
                     UPDATE fork_thread_artifacts
-                    SET source = 'manual', title = COALESCE(${title}, title), updated_at = ${now}
+                    SET source = 'manual', title = COALESCE(${title}, title), updated_at = ${now},
+                      hidden_at = NULL
                     WHERE thread_id = ${input.threadId} AND link_id = ${listed.linkId}
                   `
                 : sql`
-                    UPDATE fork_thread_artifacts SET title = ${title}
+                    UPDATE fork_thread_artifacts
+                    SET title = COALESCE(title, ${title}), hidden_at = NULL
                     WHERE thread_id = ${input.threadId} AND link_id = ${listed.linkId}
-                      AND title IS NULL
                   `;
               return true;
             }
@@ -2926,6 +2954,37 @@ export const layer = Layer.effect(
       if (removed.length === 0) {
         return yield* new ThreadDecisionsError({
           message: "Only an artifact you linked can be unlinked from this thread.",
+        });
+      }
+      yield* PubSub.publish(changes, input.threadId);
+    });
+
+    const setArtifactHidden = Effect.fn("ThreadDecisions.setArtifactHidden")(function* (
+      input: ThreadArtifactHiddenInput,
+    ) {
+      const now = DateTime.formatIso(yield* DateTime.now);
+      const hidden = input.hidden ? 1 : 0;
+      // A manual link is unlinked, not hidden: linking it again brings it back. Hiding twice keeps the
+      // first time.
+      const changed = yield* locks
+        .withLock(
+          input.threadId,
+          sql`
+            UPDATE fork_thread_artifacts
+            SET hidden_at = CASE WHEN ${hidden} THEN COALESCE(hidden_at, ${now}) END
+            WHERE thread_id = ${input.threadId} AND link_id = ${input.id}
+              AND (source <> 'manual' OR NOT ${hidden})
+            RETURNING link_id
+          `,
+        )
+        .pipe(
+          Effect.mapError(
+            fail(input.hidden ? "Could not hide this artifact." : "Could not show this artifact."),
+          ),
+        );
+      if (changed.length === 0) {
+        return yield* new ThreadDecisionsError({
+          message: "Only an artifact this thread published or mentioned can be hidden or shown.",
         });
       }
       yield* PubSub.publish(changes, input.threadId);
@@ -3067,6 +3126,7 @@ export const layer = Layer.effect(
       updateParked,
       linkArtifact,
       unlinkArtifact,
+      setArtifactHidden,
       setPinned,
       dismissUnreadLine,
     });
