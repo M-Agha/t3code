@@ -12,6 +12,7 @@ import {
   type ThreadDecisionsError,
   ThreadHandoffRows,
   THREAD_DECIDED_WITHOUT_ASKING_LIMIT,
+  THREAD_DECISION_STALE_AFTER_MS,
   ThreadId,
 } from "@t3tools/contracts";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
@@ -44,7 +45,7 @@ import {
   formatComposerContextReference,
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
-import { FIND_SYSTEM } from "@t3tools/shared/sessionKit/decisions";
+import { FIND_SYSTEM, WITHDRAW_SYSTEM } from "@t3tools/shared/sessionKit/decisions";
 import { parkKind } from "@t3tools/shared/sessionKit/parks";
 
 const threadId = ThreadId.make("thread-decisions");
@@ -5121,8 +5122,8 @@ it.effect("numbers asked questions after every label the thread holds, asked in 
     const askedIn = first[0]?.askedIn ?? "";
     assert.match(askedIn, /^ask-/);
     assert.deepEqual(first, [
-      { label: "Q6", askedIn, state: "open", answer: null },
-      { label: "Q7", askedIn, state: "open", answer: null },
+      { label: "Q6", askedIn, state: "open", answer: null, replaced: [] },
+      { label: "Q7", askedIn, state: "open", answer: null, replaced: [] },
     ]);
     const q6 = yield* question("Q6");
     assert.deepEqual(
@@ -5375,6 +5376,8 @@ it.effect(
       yield* run("r3", 3, "completed", nextAt());
       yield* decisions.sync(threadId);
       assert.strictEqual((yield* question("Q1"))?.state, "answered");
+      // A question the kept re-ask below names in `replaces`: it stays open, as nothing asks in its place.
+      const [other] = yield* askNow([{ ...ASKED, key: "other cache" }]);
       // Re-asked then, it stays as it is, wording and all, with no revision: the answer was to that wording.
       const rowOf = () =>
         sql`SELECT * FROM fork_thread_decision_questions WHERE thread_id = ${threadId} AND label = 'Q1'`;
@@ -5390,6 +5393,7 @@ it.effect(
           question: "Which database now?",
           options: [{ label: "Postgres" }, { label: "MySQL" }],
           pick: "Postgres",
+          replaces: [other?.label ?? ""],
         },
       ]);
       assert.deepEqual(kept, {
@@ -5397,7 +5401,9 @@ it.effect(
         askedIn: again?.askedIn ?? "",
         state: "answered",
         answer: "Q1: SQLite",
+        replaced: [],
       });
+      assert.deepEqual(yield* settledOf(other?.label ?? ""), ["open", null, false, null]);
       assert.deepEqual(yield* rowOf(), before);
       assert.deepEqual(yield* revisionsOf(), revisionsBefore);
       // So with no run running: the queued answer was still never seen.
@@ -6793,3 +6799,448 @@ it.effect("(fork) a retry whose history starts earlier than the import's writes 
   }).pipe(Effect.provide(withDecisions)),
 );
 
+// Stale questions (FORK.md, "Stale questions"): `replaces` on ask, Keep, withdrawals in a reply.
+
+const settledOf = Effect.fn("settledOf")(function* (label: string) {
+  const shown = yield* question(label);
+  return [shown?.state, shown?.answerText, shown?.settledByAgent, shown?.settledHow];
+});
+
+it.effect("(fork) ask's replaces closes each named question as replaced by the new label", () =>
+  Effect.gen(function* () {
+    const decisions = yield* ThreadDecisions.ThreadDecisions;
+    yield* seed();
+    yield* run("r0", 0, "completed");
+    yield* message("a0", "r0", "assistant", REPLY);
+    yield* decisions.sync(threadId);
+    yield* run("r1", 1, "running", nextAt());
+    const asked = yield* askNow([{ ...ASKED, replaces: ["Q4", "Q5"] }]);
+    assert.deepEqual(
+      asked.map((q) => [q.label, q.state]),
+      [["Q6", "open"]],
+    );
+    assert.deepEqual(yield* settledOf("Q4"), ["dropped", "Replaced by Q6", true, "replaced"]);
+    assert.deepEqual(yield* settledOf("Q5"), ["dropped", "Replaced by Q6", true, "replaced"]);
+    const listedQ4 = (yield* decisions.agentQuestions(threadId)).find((q) => q.label === "Q4");
+    assert.deepEqual([listedQ4?.answeredBy, listedQ4?.answer], ["agent", "Replaced by Q6"]);
+    // Undo is Reopen, and it clears how the agent closed it.
+    yield* decisions.reopen(yield* target("Q4"));
+    assert.deepEqual(yield* settledOf("Q4"), ["open", null, false, null]);
+  }).pipe(Effect.provide(withDecisions)),
+);
+
+it.effect(
+  "(fork) ask refuses replaces naming another thread's, a closed, its own or a repeated label, writing nothing",
+  () =>
+    Effect.gen(function* () {
+      const decisions = yield* ThreadDecisions.ThreadDecisions;
+      const sql = yield* SqlClient.SqlClient;
+      yield* seed();
+      const other = ThreadId.make("thread-decisions-other");
+      yield* seed(null, other);
+      yield* run("r0", 0, "completed");
+      yield* message("a0", "r0", "assistant", REPLY);
+      yield* decisions.sync(threadId);
+      yield* decisions.dismiss(yield* target("Q5"));
+      yield* run("r1", 1, "running", nextAt());
+      yield* askNow([ASKED]);
+      // Another thread's question has a label this thread never asked.
+      const [elsewhere] = yield* decisions.ask({ threadId: other, questions: [ASKED] });
+      assert.equal(elsewhere?.label, "Q1");
+      const refused = (questions: ReadonlyArray<Parameters<typeof askNow>[0][number]>) =>
+        Effect.flip(askNow(questions)).pipe(Effect.map((error) => error.message.split("\n")));
+      const before = yield* rowsOf(threadId);
+      // One good replace beside a bad one: nothing is written, the good one included.
+      assert.deepEqual(
+        yield* refused([
+          { ...ASKED, replaces: ["Q4"] },
+          { ...ASKED, replaces: ["Q1", "Q5"] },
+        ]),
+        [
+          "not asked:",
+          "replaces: Q1 is not a question in this thread; name only this thread's open questions.",
+          "replaces: Q5 is already dismissed; it needs no replacing.",
+        ],
+      );
+      assert.deepEqual(
+        yield* refused([
+          { ...ASKED, label: "Q6", replaces: ["Q6"] },
+          { ...ASKED, replaces: ["Q4", "Q4"] },
+        ]),
+        [
+          "not asked:",
+          "questions[1].replaces[1]: Q4 is named twice in this call.",
+          "replaces: Q6 is asked in this call; it cannot be replaced by it.",
+        ],
+      );
+      assert.deepEqual(yield* rowsOf(threadId), before);
+      assert.deepEqual(yield* states(), { Q6: "open", Q4: "open", Q5: "dismissed" });
+      assert.equal((yield* decisions.snapshot(other)).questions[0]?.state, "open");
+
+      // A write failing part way leaves no question replaced: the ask is one transaction.
+      yield* sql`
+        CREATE TRIGGER refuse_q8 BEFORE INSERT ON fork_thread_decision_questions
+        WHEN NEW.label = 'Q8' BEGIN SELECT RAISE(ABORT, 'refused'); END
+      `;
+      yield* Effect.flip(askNow([{ ...ASKED, replaces: ["Q4"] }, ASKED]));
+      assert.deepEqual(yield* states(), { Q6: "open", Q4: "open", Q5: "dismissed" });
+    }).pipe(Effect.provide(withDecisions)),
+);
+
+it.effect("(fork) an open question reads stale N after its newest asking or its Keep", () =>
+  Effect.gen(function* () {
+    const decisions = yield* ThreadDecisions.ThreadDecisions;
+    yield* seed();
+    yield* run("r1", 1, "running", nextAt());
+    const plus = (time: string, ms: number) =>
+      DateTime.formatIso(DateTime.makeUnsafe(Date.parse(time) + ms));
+    yield* askNow([ASKED]);
+    const first = yield* question("Q1");
+    assert.equal(first?.staleAfter, plus(first?.askedAt ?? "", THREAD_DECISION_STALE_AFTER_MS));
+    // A re-ask is the newest revision: N runs from it.
+    yield* askNow([{ ...ASKED, label: "Q1", question: "Which database now?" }]);
+    const reaskedAt = DateTime.formatIso(yield* DateTime.now);
+    assert.notEqual(reaskedAt, first?.askedAt);
+    assert.equal(
+      (yield* question("Q1"))?.staleAfter,
+      plus(reaskedAt, THREAD_DECISION_STALE_AFTER_MS),
+    );
+    // Keep, five days on: N from then.
+    const keptAt = plus(reaskedAt, 5 * 86_400_000);
+    yield* TestClock.setTime(Date.parse(keptAt));
+    yield* decisions.keepQuestion({ threadId, label: "Q1" });
+    assert.equal((yield* question("Q1"))?.staleAfter, plus(keptAt, THREAD_DECISION_STALE_AFTER_MS));
+    // Closed, it is no longer stale, and there is nothing to keep.
+    yield* decisions.dismiss(yield* target("Q1"));
+    assert.isNull((yield* question("Q1"))?.staleAfter);
+    const refused = yield* Effect.flip(decisions.keepQuestion({ threadId, label: "Q1" }));
+    assert.equal(refused.message, "Q1 is no longer open; nothing was kept.");
+    // Reopened (Dismiss's Undo) a week on, it is kept from then, not stale at once.
+    const reopenedAt = plus(keptAt, 7 * 86_400_000);
+    yield* TestClock.setTime(Date.parse(reopenedAt));
+    yield* decisions.reopen(yield* target("Q1"));
+    assert.equal(
+      (yield* question("Q1"))?.staleAfter,
+      plus(reopenedAt, THREAD_DECISION_STALE_AFTER_MS),
+    );
+  }).pipe(Effect.provide(withDecisions)),
+);
+
+const isWithdraw = (prompt: string) => prompt.startsWith(WITHDRAW_SYSTEM);
+const SENTENCES = "Sentences:\n<<<\n";
+const sentSentences = (prompt: string) =>
+  prompt.slice(prompt.indexOf(SENTENCES) + SENTENCES.length, prompt.indexOf("\n>>>")).split("\n");
+// A model reading the plain forms: a label before "withdrawn", "replaced", "superseded" or "moot" in its
+// clause, or after "replaces" or "dropping"; never in a conditional ("If …") or a refusal. It closes a
+// re-ask that says "superseded", so the re-ask rule must hold against it.
+const plainReading = (prompt: string) =>
+  JSON.stringify(
+    sentSentences(prompt).flatMap((sentence) =>
+      /^if\b|won't/i.test(sentence)
+        ? []
+        : [
+            ...sentence.matchAll(
+              /\b(Q\d+)\b[^.;]*?\b(?:withdrawn|replaced|superseded|moot)\b|\b(?:replaces|dropping)\s+(Q\d+)/gi,
+            ),
+          ].map(([, before, after]) => ({ label: before ?? after, sentence })),
+    ),
+  );
+// A model that closes every question it is sent, with the first sentence naming it: only the prefilter
+// keeps anything open.
+const OPEN_LINE = /^(Q\d+)[,:]/gm;
+const closesAll = (prompt: string) =>
+  JSON.stringify(
+    [...prompt.slice(0, prompt.indexOf(SENTENCES)).matchAll(OPEN_LINE)].map(([, label]) => ({
+      label,
+      sentence: sentSentences(prompt).find((sentence) => sentence.includes(label ?? "")),
+    })),
+  );
+
+it.effect("(fork) closes what a reply explicitly withdraws, and nothing a near miss names", () => {
+  const withdrawals: string[] = [];
+  return Effect.gen(function* () {
+    const decisions = yield* ThreadDecisions.ThreadDecisions;
+    yield* firstPass();
+    const other = ThreadId.make("thread-decisions-other");
+    yield* seed(null, other);
+    const [elsewhere] = yield* decisions.ask({ threadId: other, questions: [ASKED] });
+    assert.equal(elsewhere?.label, "Q1");
+    yield* run("r2", 2, "completed");
+    yield* message("a2", "r2", "assistant", asks("Q557", "Q558", "Q574"));
+    yield* decisions.sync(threadId);
+    const reply = Effect.fn("reply")(function* (runId: string, ordinal: number, text: string) {
+      yield* run(runId, ordinal, "completed");
+      yield* message(`a-${runId}`, runId, "assistant", text);
+      yield* decisions.sync(threadId);
+    });
+
+    // Near misses: no withdrawal word, a refusal, another thread's label, and a conditional, which
+    // alone reaches the model, and the model keeps open.
+    yield* reply(
+      "r3",
+      3,
+      [
+        "Q574 is still open.",
+        "See Q574 for the cache.",
+        "I won't drop Q574 yet.",
+        "Q1 is withdrawn: it belongs to the other thread.",
+        "If Q574 is withdrawn, the build skips the cache.",
+      ].join("\n\n"),
+    );
+    assert.deepEqual(withdrawals.map(sentSentences), [
+      ["If Q574 is withdrawn, the build skips the cache."],
+    ]);
+    assert.deepEqual(yield* states(), { Q557: "open", Q558: "open", Q574: "open" });
+    assert.equal((yield* decisions.snapshot(other)).questions[0]?.state, "open");
+
+    // A line asking Q574 again is a re-ask, never a withdrawal: the model is not asked.
+    yield* reply(
+      "r4",
+      4,
+      "Q574, cache plan: Is the old flow superseded now? My pick is yes: it is gone.",
+    );
+    assert.lengthOf(withdrawals, 1);
+    assert.deepEqual(yield* states(), { Q557: "open", Q558: "open", Q574: "open" });
+
+    // Mixed: the model reads both labels in the one sentence; only the withdrawn one closes, with it.
+    yield* reply("r5", 5, "Q574 is still open; Q558 is withdrawn: the cache moved into the build.");
+    assert.deepEqual(yield* settledOf("Q558"), [
+      "dropped",
+      "Q574 is still open; Q558 is withdrawn: the cache moved into the build.",
+      true,
+      "withdrawn",
+    ]);
+    assert.equal((yield* question("Q574"))?.state, "open");
+
+    yield* reply("r6", 6, "Asked the cache question again below: this replaces Q574.");
+    yield* reply("r7", 7, "Skipped the migration, dropping Q557.");
+    assert.deepEqual(yield* settledOf("Q574"), [
+      "dropped",
+      "Asked the cache question again below: this replaces Q574.",
+      true,
+      "withdrawn",
+    ]);
+    assert.deepEqual(yield* settledOf("Q557"), [
+      "dropped",
+      "Skipped the migration, dropping Q557.",
+      true,
+      "withdrawn",
+    ]);
+    // Undo reopens it, and how it closed goes with it.
+    yield* decisions.reopen(yield* target("Q557"));
+    assert.deepEqual(yield* settledOf("Q557"), ["open", null, false, null]);
+  }).pipe(
+    Effect.provide(
+      decisionsWith((prompt) =>
+        Effect.sync(() => {
+          if (isFind(prompt)) return finding();
+          if (!isWithdraw(prompt)) return verdict([]);
+          withdrawals.push(prompt);
+          return plainReading(prompt);
+        }),
+      ),
+    ),
+  );
+});
+
+it.effect("(fork) a withdrawal the model gives no usable answer for closes nothing", () =>
+  Effect.gen(function* () {
+    const decisions = yield* ThreadDecisions.ThreadDecisions;
+    yield* firstPass();
+    yield* run("r2", 2, "completed");
+    yield* message("a2", "r2", "assistant", asks("Q558"));
+    yield* decisions.sync(threadId);
+    yield* run("r3", 3, "completed");
+    yield* message("a3", "r3", "assistant", "Q558 is withdrawn: the cache moved.");
+    yield* decisions.sync(threadId);
+    assert.equal((yield* question("Q558"))?.state, "open");
+  }).pipe(Effect.provide(withDecisions)),
+);
+
+it.effect("(fork) how the agent closed a question and its Keep move with a thread", () =>
+  Effect.gen(function* () {
+    const decisions = yield* ThreadDecisions.ThreadDecisions;
+    yield* seed();
+    yield* run("r1", 1, "completed");
+    yield* message("a1", "r1", "assistant", REPLY);
+    yield* decisions.sync(threadId);
+    yield* askNow([{ ...ASKED, replaces: ["Q4"] }]);
+    yield* TestClock.setTime(Date.parse(nextAt()));
+    const keptAt = DateTime.formatIso(yield* DateTime.now);
+    yield* decisions.keepQuestion({ threadId, label: "Q5" });
+    const rows = yield* decisions.handoffRows(threadId, [MessageId.make("a1")]);
+    assert.isDefined(rows);
+    assert.deepEqual(
+      rows.questions.map((q) => [q.label, q.settledHow, q.keptAt]),
+      [
+        ["Q4", "replaced", null],
+        ["Q5", null, keptAt],
+        ["Q6", null, null],
+      ],
+    );
+
+    const there = ThreadId.make("thread:import:stale");
+    yield* seed(null, there);
+    yield* importedHistory(there, [{ role: "assistant", text: REPLY, createdAt: nextAt() }]);
+    yield* TestClock.setTime(Date.parse(nextAt()));
+    yield* receiveRows(there, rows);
+    const moved = (yield* decisions.snapshot(there)).questions;
+    assert.deepEqual(
+      moved.map((q) => [q.label, q.answerText, q.settledHow, q.staleAfter]),
+      [
+        [
+          "Q6",
+          null,
+          null,
+          DateTime.formatIso(
+            DateTime.makeUnsafe(
+              Date.parse(moved[0]?.askedAt ?? "") + THREAD_DECISION_STALE_AFTER_MS,
+            ),
+          ),
+        ],
+        ["Q4", "Replaced by Q6", "replaced", null],
+        [
+          "Q5",
+          null,
+          null,
+          DateTime.formatIso(
+            DateTime.makeUnsafe(Date.parse(keptAt) + THREAD_DECISION_STALE_AFTER_MS),
+          ),
+        ],
+      ],
+    );
+
+    // A build from before them sends neither: the row reads settled by the agent, never kept.
+    const [replaced] = rows.questions;
+    assert.isDefined(replaced);
+    const { settledHow: _settledHow, keptAt: _keptAt, ...older } = replaced;
+    assert.deepEqual(
+      decodeHandoffRows({ ...NO_ROWS, questions: [older] }).questions.map((q) => [
+        q.settledBy,
+        q.settledHow,
+        q.keptAt,
+      ]),
+      [["agent", null, null]],
+    );
+  }).pipe(Effect.provide(withDecisions)),
+);
+
+// Withdrawals under a model that closes whatever it is sent: the prefilter alone keeps these open.
+const withdrawingThread = Effect.fn("withdrawingThread")(function* (
+  ...labels: ReadonlyArray<string>
+) {
+  const decisions = yield* ThreadDecisions.ThreadDecisions;
+  yield* firstPass();
+  yield* run("r2", 2, "completed");
+  yield* message("a2", "r2", "assistant", asks(...labels));
+  yield* decisions.sync(threadId);
+  return Effect.fn("reply")(function* (runId: string, ordinal: number, text: string) {
+    yield* run(runId, ordinal, "completed");
+    yield* message(`a-${runId}`, runId, "assistant", text);
+    yield* decisions.sync(threadId);
+  });
+});
+
+it.effect("(fork) never withdraws the question that replaces another", () => {
+  const withdrawals: string[] = [];
+  return Effect.gen(function* () {
+    const decisions = yield* ThreadDecisions.ThreadDecisions;
+    const reply = yield* withdrawingThread("Q4", "Q7");
+    yield* decisions.dismiss(yield* target("Q4"));
+    yield* reply("r3", 3, "Q7 replaces Q4.");
+    assert.deepEqual(withdrawals, []);
+    assert.equal((yield* question("Q7"))?.state, "open");
+    yield* decisions.reopen(yield* target("Q4"));
+    yield* reply("r4", 4, "Q4: withdrawn, superseded by Q7.");
+    assert.deepEqual(yield* settledOf("Q4"), [
+      "dropped",
+      "Q4: withdrawn, superseded by Q7.",
+      true,
+      "withdrawn",
+    ]);
+    assert.equal((yield* question("Q7"))?.state, "open");
+  }).pipe(
+    Effect.provide(
+      decisionsWith((prompt) =>
+        Effect.sync(() => {
+          if (isFind(prompt)) return finding();
+          if (!isWithdraw(prompt)) return verdict([]);
+          withdrawals.push(prompt);
+          return closesAll(prompt);
+        }),
+      ),
+    ),
+  );
+});
+
+it.effect(
+  "(fork) a rewind reopens what the rewound reply withdrew or the rewound ask replaced",
+  () =>
+    Effect.gen(function* () {
+      const reply = yield* withdrawingThread("Q4", "Q5");
+      yield* reply("r3", 3, "Q4 is withdrawn: the cache moved.");
+      assert.deepEqual((yield* settledOf("Q4"))[3], "withdrawn");
+      yield* run("r4", 4, "running", nextAt());
+      const [asked] = yield* askNow([{ ...ASKED, replaces: ["Q5"] }]);
+      assert.deepEqual(yield* settledOf("Q5"), [
+        "dropped",
+        `Replaced by ${asked?.label}`,
+        true,
+        "replaced",
+      ]);
+      yield* run("r4", 4, "completed", nextAt());
+      yield* rewind("r3", "r4");
+      // A month on: reopened, they are kept from then, not stale at once.
+      yield* TestClock.setTime(Date.parse("2026-02-02T00:00:00.000Z"));
+      yield* (yield* ThreadDecisions.ThreadDecisions).sync(threadId);
+      assert.deepEqual(yield* settledOf("Q4"), ["open", null, false, null]);
+      assert.equal((yield* question("Q4"))?.staleAfter, "2026-02-05T00:00:00.000Z");
+      assert.deepEqual(yield* settledOf("Q5"), ["open", null, false, null]);
+      assert.isUndefined(yield* question(asked?.label ?? ""));
+    }).pipe(
+      Effect.provide(
+        decisionsWith((prompt) =>
+          Effect.sync(() =>
+            isWithdraw(prompt) ? closesAll(prompt) : isFind(prompt) ? finding() : verdict([]),
+          ),
+        ),
+      ),
+    ),
+);
+
+it.effect("(fork) a closing by the user never reads as the agent's withdrawal", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const reply = yield* withdrawingThread("Q4", "Q5");
+    yield* reply("r3", 3, "Q4 is withdrawn: the cache moved.");
+    // An older build's reopen clears settled_by and leaves settled_how; the user's answer then closes it.
+    yield* sql`
+      UPDATE fork_thread_decision_questions
+      SET state = 'open', answer_text = NULL, resolved_at = NULL, settled_by = NULL
+      WHERE thread_id = ${threadId} AND label = 'Q4'
+    `;
+    yield* run("r4", 4, "completed");
+    yield* message("u4", "r4", "user", "Q4: yes");
+    yield* (yield* ThreadDecisions.ThreadDecisions).sync(threadId);
+    assert.deepEqual(yield* settledOf("Q4"), ["answered", "Q4: yes", false, null]);
+    const [stored] = yield* sql<{ readonly how: string | null }>`
+      SELECT settled_how AS how FROM fork_thread_decision_questions
+      WHERE thread_id = ${threadId} AND label = 'Q4'
+    `;
+    assert.isNull(stored?.how);
+    // A row an older build closed so reads as the user's too.
+    yield* sql`
+      UPDATE fork_thread_decision_questions SET state = 'answered', settled_how = 'withdrawn'
+      WHERE thread_id = ${threadId} AND label = 'Q5'
+    `;
+    assert.isNull((yield* question("Q5"))?.settledHow);
+  }).pipe(
+    Effect.provide(
+      decisionsWith((prompt) =>
+        Effect.sync(() =>
+          isWithdraw(prompt) ? closesAll(prompt) : isFind(prompt) ? finding() : verdict([]),
+        ),
+      ),
+    ),
+  ),
+);

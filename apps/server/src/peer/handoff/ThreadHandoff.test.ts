@@ -83,17 +83,22 @@ const box = descriptorOf("environment-box", "Box", {
 const officialBox = descriptorOf("environment-box", "Box");
 
 // (fork) Each environment's Tracker, on its own database; nothing here reaches the judge.
-const layerDecisions = ThreadDecisions.layer.pipe(
-  Layer.provide(
-    Layer.succeed(
-      DecisionJudge.DecisionJudge,
-      DecisionJudge.DecisionJudge.of({
-        judge: () => Effect.succeed(undefined),
-        find: () => Effect.succeed(undefined),
-      }),
+// Fresh: the test's layers share one memo map, and each environment has a database of its own.
+const layerDecisions = () =>
+  Layer.fresh(
+    ThreadDecisions.layer.pipe(
+      Layer.provide(
+        Layer.succeed(
+          DecisionJudge.DecisionJudge,
+          DecisionJudge.DecisionJudge.of({
+            judge: () => Effect.undefined,
+            find: () => Effect.undefined,
+            withdrawn: () => Effect.undefined,
+          }),
+        ),
+      ),
     ),
-  ),
-);
+  );
 const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
 
 const git = (cwd: string, args: ReadonlyArray<string>) =>
@@ -248,7 +253,7 @@ const serveBox = (
 ) =>
   Effect.gen(function* () {
     const core = yield* Layer.mergeAll(
-      Layer.merge(ThreadImportService.layer, layerDecisions).pipe(
+      Layer.merge(ThreadImportService.layer, layerDecisions()).pipe(
         Layer.provideMerge(layerOrchestration("box", boxRepo, captured)),
       ),
       VcsProcess.layer,
@@ -435,7 +440,7 @@ const makeLaptop = (
       Layer.provideMerge(forwarding),
       Layer.provide(handoffGit),
       // On the orchestrator's database, not the link store's, which is provided first.
-      Layer.provideMerge(layerDecisions.pipe(Layer.provide(Layer.succeedContext(core)))),
+      Layer.provideMerge(layerDecisions().pipe(Layer.provide(Layer.succeedContext(core)))),
       Layer.provide(layerTaskFolders),
       Layer.provide(McpToolkitSupport.layerMcpToolkitSupport),
       Layer.provide(seedProjects(laptopProjects)),
@@ -811,11 +816,11 @@ it.live("a thread whose subagents were stopped moves with their task and their w
         message.text.includes("Task: SUBAGENT_TASK: bisect the flake"),
       );
       const pins = (yield* b.decisions.snapshot(moved.threadId)).pinned;
+      const askedThere = there.messages.find((message) => message.text === asked0!.text);
       expect(pins.map((pin) => [pin.messageId, pin.firstLine])).toEqual([
         [askedThere!.id, asked0!.text],
       ]);
       expect(there.messages.indexOf(askedThere!)).toBeGreaterThan(there.messages.indexOf(reports!));
-      const askedThere = there.messages.find((message) => message.text === asked0!.text);
       expect(reports?.role).toBe("assistant");
       expect(reports?.text).toContain("(interrupted)");
       const branch = `t3code/moved/${moved.handoffId.slice(0, 8)}/1-sub-bisect`;
