@@ -1,3 +1,4 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- a fork test from before upstream banned mocks in new tests (6068); upstream grandfathers its own the same way (legacy-mock-soup-allowlist.json).
 // Fork (Pinned messages, MAIN-144). FORK.md, "Pinned messages".
 import "~/index.css";
 
@@ -89,6 +90,8 @@ const snapshotOf = (pinned: ReadonlyArray<ThreadPinnedMessage>): ThreadDecisions
   parkedOpenCount: 0,
   artifacts: [],
   artifactCount: 0,
+  hiddenArtifacts: [],
+  hiddenArtifactCount: 0,
   lastTypedMessageRead: null,
   readBackCount: 0,
   readBack: null,
