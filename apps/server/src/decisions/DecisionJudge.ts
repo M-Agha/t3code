@@ -10,6 +10,9 @@ import {
   judgedClosing,
   judgeInput,
   parseFound,
+  parseWithdrawn,
+  WITHDRAW_SYSTEM,
+  withdrawPrompt,
 } from "@t3tools/shared/sessionKit/decisions";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -52,6 +55,16 @@ export interface FindRequest {
   readonly excerpts: ReadonlyArray<string>;
 }
 
+export interface WithdrawRequest<Q extends { readonly label: string; readonly text: string }> {
+  readonly threadId: ThreadId;
+  /** The reply's message id, for the log. */
+  readonly messageId: string;
+  /** The open questions the sentences name (`withdrawalCandidates`' labels), with their text. */
+  readonly open: ReadonlyArray<Q>;
+  /** The reply's sentences naming one with a withdrawal word (`withdrawalCandidates`). */
+  readonly sentences: ReadonlyArray<string>;
+}
+
 export class DecisionJudge extends Context.Service<
   DecisionJudge,
   {
@@ -59,6 +72,13 @@ export class DecisionJudge extends Context.Service<
     readonly judge: (request: JudgeRequest) => Effect.Effect<Closing | undefined>;
     /** The questions the reply asks by the model's reading; undefined when it gave none usable. */
     readonly find: (request: FindRequest) => Effect.Effect<ReadonlyArray<Found> | undefined>;
+    /**
+     * Those of `open` the reply explicitly withdraws by the model's reading, each with its sentence;
+     * undefined when it gave none usable.
+     */
+    readonly withdrawn: <Q extends { readonly label: string; readonly text: string }>(
+      request: WithdrawRequest<Q>,
+    ) => Effect.Effect<ReadonlyArray<Q & { readonly sentence: string }> | undefined>;
   }
 >()("t3/decisions/DecisionJudge") {}
 
@@ -160,6 +180,31 @@ export const layer = Layer.effect(
       return found;
     });
 
-    return DecisionJudge.of({ judge, find });
+    // Withdrawals, on the judge's model, timeout and envelope; asked only about a reply whose sentences
+    // the prefilter kept (ThreadDecisions' readWithdrawals), and sent only those. No answer closes nothing.
+    const withdrawn = Effect.fn("DecisionJudge.withdrawn")(function* <
+      Q extends { readonly label: string; readonly text: string },
+    >(request: WithdrawRequest<Q>) {
+      const { text, facts } = yield* answer(
+        `${WITHDRAW_SYSTEM}\n\n${withdrawPrompt(request.open, request.sentences)}${answerField("list")}`,
+      );
+      const read =
+        text === undefined ? undefined : parseWithdrawn(text, request.open, request.sentences);
+      const logged = {
+        threadId: request.threadId,
+        messageId: request.messageId,
+        open: request.open.map((question) => question.label),
+        ...facts,
+      };
+      yield* read === undefined
+        ? Effect.logWarning("Withdrawal reader gave no usable answer; nothing closes", logged)
+        : Effect.logInfo("Withdrawal reader read a reply", {
+            ...logged,
+            withdrawn: read.map((withdrawal) => withdrawal.label),
+          });
+      return read;
+    });
+
+    return DecisionJudge.of({ judge, find, withdrawn });
   }),
 );
