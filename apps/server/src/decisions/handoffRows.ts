@@ -52,7 +52,7 @@ const rowTimes = (rows: ThreadHandoffRows) =>
     ...rows.decided.map((d) => d.createdAt),
     rows.readBackAt,
     ...rows.parked.flatMap((p) => [p.createdAt, p.updatedAt, p.resolvedAt]),
-    ...rows.artifacts.flatMap((a) => [a.firstSeenAt, a.updatedAt, a.notFoundAt]),
+    ...rows.artifacts.flatMap((a) => [a.firstSeenAt, a.updatedAt, a.notFoundAt, a.hiddenAt]),
     ...rows.artifactTypeNames.map((name) => name.learnedAt),
     ...rows.pins.map((pin) => pin.pinnedAt),
   ].filter((time) => time !== null);
@@ -153,7 +153,7 @@ export const readHandoffRows = Effect.fn("readHandoffRows")(function* (
   const artifacts = yield* sql`
     SELECT link_id AS "linkId", artifact_id AS "artifactId", url, title, description, source,
       first_seen_at AS "firstSeenAt", updated_at AS "updatedAt", type_url AS "typeUrl",
-      page_format AS "pageFormat", not_found_at AS "notFoundAt"
+      page_format AS "pageFormat", not_found_at AS "notFoundAt", hidden_at AS "hiddenAt"
     FROM fork_thread_artifacts WHERE thread_id = ${threadId}
   `;
   // The names the snapshot joins on: a row's type, and a mention of a type's own URL, which it hides.
@@ -306,6 +306,7 @@ const admitHandoffRows = Effect.fn("admitHandoffRows")(function* (
       firstSeenAt: before(a.firstSeenAt),
       updatedAt: before(a.updatedAt),
       notFoundAt: beforeOrNull(a.notFoundAt),
+      hiddenAt: beforeOrNull(a.hiddenAt),
     })),
     artifactTypeNames: artifactTypeNames.map((name) => ({
       ...name,
@@ -482,10 +483,10 @@ export const writeHandoffRows = Effect.fn("writeHandoffRows")(function* (
     yield* sql`
       INSERT INTO fork_thread_artifacts (
         thread_id, link_id, artifact_id, url, title, description, source, first_seen_at, updated_at,
-        type_url, page_format, not_found_at
+        type_url, page_format, not_found_at, hidden_at
       ) VALUES (
         ${threadId}, ${a.linkId}, ${a.artifactId}, ${a.url}, ${a.title}, ${a.description}, ${a.source},
-        ${a.firstSeenAt}, ${a.updatedAt}, ${a.typeUrl}, ${a.pageFormat}, ${a.notFoundAt}
+        ${a.firstSeenAt}, ${a.updatedAt}, ${a.typeUrl}, ${a.pageFormat}, ${a.notFoundAt}, ${a.hiddenAt}
       )
     `;
   }
