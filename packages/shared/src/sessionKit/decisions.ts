@@ -388,3 +388,119 @@ export const judgedClosing = (
     ? undefined
     : settledBy(withVerdict(readReply(message), verdict), open);
 };
+
+// Withdrawals (FORK.md, "Stale questions"): the agent saying in a reply that a question of its own is
+// gone. Fork-only, as session-kit has no such reading; the model's prompt lives here, beside the copy.
+
+// The words a withdrawal is said in: withdraw(n), replace(s|d), supersede(s|d), drop(ping|ped), moot, no
+// longer needed, cancel(led). A bare "drop" is left out: "I won't drop Q4" says the opposite.
+const WITHDRAW_WORD =
+  /\b(?:withdrawn?|replace[sd]?|supersede[sd]?|drop(?:ping|ped)|moot|no longer needed|cancel(?:l?ed)?)\b/i;
+// A line opening with its label and a colon or comma ("Q4: which cache, then?"): a re-ask, never a
+// withdrawal, when it asks (a `?`) or has no withdrawal word; "Q4, Q5 and Q6 are moot." withdraws.
+const REASK_LINE = /^\s*(?:[-*]\s+|\d+\.\s+)?(?:\*\*)?(Q\d+)\**\s*[:,]/;
+// Sentences end at . ! or ? before a space, and at a line's end; never at ";": the model judges each
+// label in its whole sentence, and a clause cut from what it refers to misleads. Ceiling: "e.g. Q4" is cut
+// after "e.g.", which only shortens the stored reason.
+const SENTENCE_END = /(?<=[.!?])\s+/;
+// The question that replaces another: "replaced by Q7", "superseded by Q7", "in favour of Q7", "Q7
+// replaces Q4". It is the new one, never withdrawn by that sentence.
+const REPLACER =
+  /\b(?:(?:replaced|superseded)\s+by|in\s+favou?r\s+of)\s+\**(Q\d+)|\b(Q\d+)\**\s+(?:replaces|supersedes)\b/gi;
+
+const namesLabel = (sentence: string, label: string) =>
+  labelMentions(sentence).some((mention) => mention.labels.includes(label));
+
+/**
+ * What the withdrawal model is sent of a reply, by pattern, so most replies cost no call: each sentence
+ * (outside a code fence) naming one of `open` with a withdrawal word, and the labels of `open` those
+ * name. A label the reply asks again is left out: a re-ask is not a withdrawal.
+ */
+export const withdrawalCandidates = (
+  reply: string,
+  open: ReadonlyArray<string>,
+): { readonly labels: ReadonlyArray<string>; readonly sentences: ReadonlyArray<string> } => {
+  const lines = fenceFree(reply);
+  const reasked = new Set([
+    ...lines.flatMap((line) =>
+      WITHDRAW_WORD.test(line) && !line.includes("?") ? [] : (REASK_LINE.exec(line)?.[1] ?? []),
+    ),
+    ...askedQuestions(lines.join("\n")).asked.map((question) => question.label),
+  ]);
+  const worded = lines
+    .flatMap((line) => line.split(SENTENCE_END))
+    .map((sentence) => sentence.trim())
+    .filter((sentence) => WITHDRAW_WORD.test(sentence));
+  const replacers = new Set(
+    worded.flatMap((sentence) =>
+      [...sentence.matchAll(REPLACER)].flatMap(([, by, subject]) => by ?? subject ?? []),
+    ),
+  );
+  const eligible = open.filter((label) => !reasked.has(label) && !replacers.has(label));
+  const sentences = worded.filter((sentence) =>
+    eligible.some((label) => namesLabel(sentence, label)),
+  );
+  return {
+    labels: eligible.filter((label) => sentences.some((sentence) => namesLabel(sentence, label))),
+    sentences,
+  };
+};
+
+// Unmeasured: no eval set (no API key, MAIN-15); its precision rests on the near-miss tests and a live run.
+export const WITHDRAW_SYSTEM = `You read sentences from one reply an assistant wrote to a person, and the decision questions the assistant asked the person earlier that are still open, each with a label such as Q4.
+
+List the open questions the assistant itself explicitly withdraws in these sentences: it states, as done, that the question is withdrawn, dropped, moot, cancelled, no longer needed, or replaced or superseded by another question.
+
+A question is NOT withdrawn by a sentence that: names it as the question replacing or superseding another ("Q4 replaces Q2", "superseded by Q4": Q4 is the new one); says it is still open or still needed; only refers to it ("see Q4", "as Q4 asks"); is conditional, hypothetical or a proposal ("if Q4 is withdrawn", "we could drop Q4"); says the assistant will not drop it; asks it again; reports that the person answered or dropped it; or leaves you unsure. Only labels among the open questions.
+
+Output only JSON: [{"label":"Q4","sentence":"the sentence that withdraws it, exactly as given"}], or [] when none is withdrawn. No prose.`;
+
+/** The withdrawal model's input: the open questions the sentences name, then the sentences. */
+export const withdrawPrompt = (
+  open: ReadonlyArray<{ readonly label: string; readonly text: string }>,
+  sentences: ReadonlyArray<string>,
+): string => {
+  const questions = open.map(({ label, text }) => {
+    const parts = splitQuestion(text);
+    return `${label}${parts.keyWords === "" ? "" : `, ${parts.keyWords}`}: ${parts.question}`;
+  });
+  return `Open questions:\n${questions.join("\n")}\n\nSentences:\n<<<\n${sentences.join("\n")}\n>>>`;
+};
+
+/**
+ * The model's answer as withdrawals, or undefined when it is not the asked JSON list: each of `open` it
+ * names, with the sentence of `sentences` that names it and holds the model's quote. What closes the
+ * question is the agent's own sentence, never the model's words.
+ */
+export const parseWithdrawn = <Q extends { readonly label: string }>(
+  answer: string,
+  open: ReadonlyArray<Q>,
+  sentences: ReadonlyArray<string>,
+): Array<Q & { readonly sentence: string }> | undefined => {
+  // A copy of judge.ts's private `jsonIn` (judge.ts is session-kit's verbatim copy; exporting it is a
+  // dotfiles change).
+  const start = answer.indexOf("[");
+  const end = answer.lastIndexOf("]");
+  if (start === -1 || end < start) return undefined;
+  let listed: unknown;
+  try {
+    listed = JSON.parse(answer.slice(start, end + 1));
+  } catch {
+    return undefined;
+  }
+  if (!Array.isArray(listed)) return undefined;
+  const read = new Map<Q, string>();
+  for (const item of listed) {
+    if (typeof item !== "object" || item === null || !("label" in item) || !("sentence" in item))
+      continue;
+    const { label, sentence: quoted } = item;
+    const question = open.find((candidate) => candidate.label === label);
+    if (question === undefined || typeof quoted !== "string" || read.has(question)) continue;
+    const quote = comparable(quoted);
+    const sentence = sentences.find(
+      (own) => namesLabel(own, question.label) && quote !== "" && comparable(own).includes(quote),
+    );
+    if (sentence !== undefined) read.set(question, sentence);
+  }
+  return [...read].map(([question, sentence]) => ({ ...question, sentence }));
+};

@@ -7,6 +7,8 @@ import {
   type ThreadArtifactLinkInput,
   type ThreadArtifactUnlinkInput,
   type ThreadArtifactHiddenInput,
+  THREAD_DECISION_STALE_AFTER_MS,
+  type ThreadDecisionKeepInput,
   ThreadDecisionOption,
   type ThreadDecisionQuestion,
   type ThreadDecisionQuestionInput,
@@ -53,6 +55,7 @@ import {
   readReplyDecisions,
   splitQuestion,
   unreadLabelLines,
+  withdrawalCandidates,
 } from "@t3tools/shared/sessionKit/decisions";
 import {
   isPlaceholder,
@@ -96,11 +99,22 @@ const VETO_LINE = /^\s*Veto: /m;
 // The full answer stays in the database; the snapshot carries a preview of the question's own part.
 const ANSWER_TEXT_LIMIT = 300;
 
+const preview = (text: string) =>
+  text.length > ANSWER_TEXT_LIMIT ? `${text.slice(0, ANSWER_TEXT_LIMIT - 1)}…` : text;
+
 /** A question's own part of the message that answered it (answerPart), cut to a preview. */
-const answerPreview = (message: string, label: string) => {
-  const part = answerPart(message, label);
-  return part.length > ANSWER_TEXT_LIMIT ? `${part.slice(0, ANSWER_TEXT_LIMIT - 1)}…` : part;
-};
+const answerPreview = (message: string, label: string) => preview(answerPart(message, label));
+
+/**
+ * When an open question reads as stale: N past its current wording's asking (`asked_at`, which a re-ask
+ * moves to its newest revision) or past Keep, whichever is later.
+ */
+const staleAfter = (askedAt: string, keptAt: string | null) =>
+  DateTime.formatIso(
+    DateTime.add(DateTime.makeUnsafe(keptAt !== null && keptAt > askedAt ? keptAt : askedAt), {
+      milliseconds: THREAD_DECISION_STALE_AFTER_MS,
+    }),
+  );
 
 /**
  * A closed question's answer as its agent reads it: a message's answer is the whole message, so its own part;
@@ -176,6 +190,10 @@ interface QuestionRow {
   readonly resolvedAt: string | null;
   /** 'agent' when t3_question settled it (fork migration 008); NULL otherwise. */
   readonly settledBy: string | null;
+  /** Beside settled_by 'agent': 'replaced' or 'withdrawn' (fork migration 014); NULL otherwise. */
+  readonly settledHow: ThreadDecisionQuestion["settledHow"];
+  /** When the owner pressed Keep on it while stale (fork migration 014). */
+  readonly keptAt: string | null;
   /** The columns fork migration 011 added: a tool-asked question's parts, NULL on a reply's. */
   readonly origin: "reply" | "tool";
   readonly optionsJson: string | null;
@@ -187,6 +205,13 @@ interface QuestionRow {
   readonly matchedOption: string | null;
   /** The run whose `ask` asked its current wording (`askingRun`); NULL for a reply's. */
   readonly askedInRun: string | null;
+}
+
+/** A question a reply withdraws, with the asking it was read in and the reply's sentence saying so. */
+interface ReadWithdrawal {
+  readonly label: string;
+  readonly askedIn: string;
+  readonly sentence: string;
 }
 
 /** A message's closing as applied: each question it closes, with the asking it was read in. */
@@ -459,6 +484,8 @@ export interface AskedQuestion {
   readonly state: ThreadDecisionQuestion["state"];
   /** The answer that keeps a re-ask closed (`answerForAgent`); null when it is open. */
   readonly answer: string | null;
+  /** The labels its `replaces` closed; none when the re-ask stayed closed. */
+  readonly replaced: ReadonlyArray<string>;
 }
 
 /** Whether `text` says `words`, ignoring case and how whitespace runs: an answer must quote the owner. */
@@ -534,6 +561,10 @@ export class ThreadDecisions extends Context.Service<
     /** Closes an open question as `dismissed`; nothing reaches the agent. */
     readonly dismiss: (
       input: ThreadDecisionQuestionInput,
+    ) => Effect.Effect<void, ThreadDecisionsError>;
+    /** Keep on a stale open question: it reads as stale again N from now; nothing reaches the agent. */
+    readonly keepQuestion: (
+      input: ThreadDecisionKeepInput,
     ) => Effect.Effect<void, ThreadDecisionsError>;
     /** The thread's questions for its agent (t3_question's `list`): open first, in asking order. */
     readonly agentQuestions: (
@@ -788,7 +819,8 @@ export const layer = Layer.effect(
           const rows = yield* sql`
             UPDATE fork_thread_decision_questions
             SET state = ${state}, answer_text = ${row.text},
-              answer_message_id = ${row.messageId}, resolved_at = ${row.createdAt}, settled_by = NULL
+              answer_message_id = ${row.messageId}, resolved_at = ${row.createdAt}, settled_by = NULL,
+              settled_how = NULL, settled_in = NULL
             WHERE thread_id = ${threadId} AND state = 'open' AND label = ${question.label}
               AND source_message_id = ${question.askedIn}
             RETURNING label
@@ -854,6 +886,8 @@ export const layer = Layer.effect(
     // undoes a closing a rewound message or card made, and a Dismiss, an agent's drop or an agent's answer
     // citing a message still there stays. The state before the rewound re-ask is not recorded.
     const pruneRewound = Effect.fn("ThreadDecisions.pruneRewound")(function* (threadId: ThreadId) {
+      // A question it reopens is kept from now, as Reopen keeps one: an old one is not stale at once.
+      const now = DateTime.formatIso(yield* DateTime.now);
       const gone = yield* sql<{ readonly label: string }>`
         SELECT label FROM fork_thread_decision_questions
         WHERE thread_id = ${threadId} AND source_message_id IN (${rewoundMessages(threadId)})
@@ -912,17 +946,20 @@ export const layer = Layer.effect(
               WHERE thread_id = ${threadId} AND label = ${label}
             `;
       }
-      // A card's closing records no item (answer_message_id NULL, resolved at the card's updated_at, which a
-      // rewind leaves as it was), so it is found by that time among the rewound runs' answered cards.
+      // A question a rewound `ask` replaced, or a rewound reply withdrew, names it in `settled_in`. A card's
+      // closing records no item, so it is found by its updated_at among the rewound runs' answered cards.
       // Ceiling: a card in the transcript resolved at the same millisecond in the same thread reopens too;
       // a column naming the card (a fork migration) is the upgrade path.
       const reopened = yield* sql`
         UPDATE fork_thread_decision_questions
         SET state = 'open', answer_text = NULL, answer_message_id = NULL, resolved_at = NULL,
-          settled_by = NULL, matched_option = NULL
+          settled_by = NULL, settled_how = NULL, settled_in = NULL, matched_option = NULL,
+          kept_at = ${now}
         WHERE thread_id = ${threadId} AND state IN ('answered', 'dropped')
           AND (
             answer_message_id IN (${rewoundMessages(threadId)})
+            OR settled_in IN (${rewoundMessages(threadId)})
+            ${rewoundAsks.length === 0 ? sql`` : sql`OR ${sql.in("settled_in", rewoundAsks)}`}
             OR (answer_message_id IS NULL AND settled_by IS NULL AND resolved_at IN (
               SELECT item.updated_at
               FROM orchestration_v2_projection_runs AS run
@@ -977,14 +1014,15 @@ export const layer = Layer.effect(
     }, sql.withTransaction);
 
     // Rows in order, in one transaction: the questions a run's reply asks (the pattern's, then the finder's
-    // in `found`, with the reply's unread label lines), the closing found for each user message among them,
-    // then the watermark past the last row.
+    // in `found`, with the reply's unread label lines) and what it withdraws (`withdrawn`), the closing found
+    // for each user message among them, then the watermark past the last row.
     const applyRows = Effect.fn("ThreadDecisions.applyRows")(function* (
       threadId: ThreadId,
       rows: ReadonlyArray<MessageRow>,
       replies: ReadonlySet<string>,
       closings: ReadonlyMap<string, ReadClosing>,
       found: ReadonlyMap<string, FinderReading> = new Map(),
+      withdrawn: ReadonlyMap<string, ReadonlyArray<ReadWithdrawal>> = new Map(),
     ) {
       const last = rows.at(-1);
       if (last === undefined) return false;
@@ -1073,7 +1111,9 @@ export const layer = Layer.effect(
                 answer_text = NULL,
                 answer_message_id = NULL,
                 resolved_at = NULL,
-                settled_by = NULL
+                settled_by = NULL,
+                settled_how = NULL,
+                settled_in = NULL
               WHERE ${shaped ? sql`source_message_id <> excluded.source_message_id` : sql`0`}
                 ${unlessAnsweredLater}
               RETURNING label
@@ -1117,6 +1157,19 @@ export const layer = Layer.effect(
                 )
               `;
             }
+          }
+          // Each only while still asked as it was read, as applyClosing closes: `ask` re-asks unlocked.
+          for (const withdrawal of withdrawn.get(row.messageId) ?? []) {
+            const closed = yield* sql`
+              UPDATE fork_thread_decision_questions
+              SET state = 'dropped', answer_text = ${withdrawal.sentence}, answer_message_id = NULL,
+                resolved_at = ${row.createdAt}, settled_by = 'agent', settled_how = 'withdrawn',
+                settled_in = ${row.messageId}
+              WHERE thread_id = ${threadId} AND state = 'open' AND label = ${withdrawal.label}
+                AND source_message_id = ${withdrawal.askedIn}
+              RETURNING label
+            `;
+            changed ||= closed.length > 0;
           }
           yield* sql`
             DELETE FROM fork_thread_decided_without_asking
@@ -1277,6 +1330,45 @@ export const layer = Layer.effect(
       return readings;
     });
 
+    // What each reply among `rows` withdraws of this thread's questions open before it (FORK.md, "Stale
+    // questions"): the prefilter's sentences, read by the model; nothing when it is unsure or gives no
+    // answer. Outside any transaction, as the finder. Ceiling: a question a reply earlier in the same rows
+    // asked has no row yet, so it is not withdrawn; one asked in an earlier sync is.
+    const readWithdrawals = Effect.fn("ThreadDecisions.readWithdrawals")(function* (
+      threadId: ThreadId,
+      rows: ReadonlyArray<MessageRow>,
+      replies: ReadonlySet<string>,
+      useModel: (row: MessageRow) => boolean,
+    ) {
+      const withdrawals = new Map<string, ReadonlyArray<ReadWithdrawal>>();
+      for (const row of rows) {
+        if (row.text === null || !replies.has(row.messageId) || !useModel(row)) continue;
+        const open = yield* sql<{
+          readonly label: string;
+          readonly text: string;
+          readonly askedIn: string;
+        }>`
+          SELECT label, text, source_message_id AS "askedIn"
+          FROM fork_thread_decision_questions
+          WHERE thread_id = ${threadId} AND state = 'open' AND asked_at < ${row.createdAt}
+        `;
+        const candidates = withdrawalCandidates(
+          row.text,
+          open.map((question) => question.label),
+        );
+        if (candidates.sentences.length === 0) continue;
+        const named = open.filter((question) => candidates.labels.includes(question.label));
+        const read = yield* judge.withdrawn({
+          threadId,
+          messageId: row.messageId,
+          open: named,
+          sentences: candidates.sentences,
+        });
+        if (read !== undefined) withdrawals.set(row.messageId, read);
+      }
+      return withdrawals;
+    });
+
     // A watermark naming a message the thread lacks marks a re-import's restore (only the purge deletes
     // one). Returns where it moves so the copies' assistant tail (T3 stamps a reply as it starts, the
     // transcript as it ends) is not read again: up to the first user message, where a terminal continuation
@@ -1401,6 +1493,7 @@ export const layer = Layer.effect(
             replies,
             new Map(),
             yield* readUnreadLines(threadId, before, replies, useFinder),
+            yield* readWithdrawals(threadId, before, replies, useFinder),
           )) || changed;
         const closing = (yield* closingOf(
           threadId,
@@ -1428,6 +1521,7 @@ export const layer = Layer.effect(
           replies,
           new Map(),
           yield* readUnreadLines(threadId, rest, replies, useFinder),
+          yield* readWithdrawals(threadId, rest, replies, useFinder),
         )) || changed;
       // `heldBack`: it stopped before a message that may still grow, so its watermark is short of the
       // thread's end.
@@ -1506,7 +1600,7 @@ export const layer = Layer.effect(
           yield* sql`
             UPDATE fork_thread_decision_questions
             SET state = ${state}, answer_text = ${text}, answer_message_id = NULL,
-              resolved_at = ${card.updatedAt}, settled_by = NULL
+              resolved_at = ${card.updatedAt}, settled_by = NULL, settled_how = NULL, settled_in = NULL
             WHERE thread_id = ${threadId} AND state = 'open' AND label = ${label}
           `;
           changed = true;
@@ -1948,6 +2042,7 @@ export const layer = Layer.effect(
               answer_message_id AS "answerMessageId",
               resolved_at AS "resolvedAt",
               settled_by AS "settledBy",
+              CASE WHEN settled_by = 'agent' THEN settled_how END AS "settledHow", kept_at AS "keptAt",
               origin, options_json AS "optionsJson", pick, reason, context, blocks,
               one_way AS "oneWay", matched_option AS "matchedOption", ${askingRun()} AS "askedInRun",
               label_number
@@ -2118,7 +2213,13 @@ export const layer = Layer.effect(
             sourceMessageId: MessageId.make(row.sourceMessageId),
             askedAt: row.askedAt,
             state: row.state,
-            answerText: row.answerText === null ? null : answerPreview(row.answerText, row.label),
+            // A withdrawal's sentence, or "Replaced by Q<n>", is shown whole, never cut at a label it names.
+            answerText:
+              row.answerText === null
+                ? null
+                : row.settledHow === null
+                  ? answerPreview(row.answerText, row.label)
+                  : preview(row.answerText),
             answerMessageId:
               row.answerMessageId === null ? null : MessageId.make(row.answerMessageId),
             resolvedAt: row.resolvedAt,
@@ -2130,6 +2231,8 @@ export const layer = Layer.effect(
             oneWay: row.oneWay === 1,
             matchedOption: row.matchedOption,
             askedInRun: row.askedInRun,
+            settledHow: row.settledHow,
+            staleAfter: row.state === "open" ? staleAfter(row.askedAt, row.keptAt) : null,
           })),
           decidedWithoutAsking: decided.map((row) => ({
             ...row,
@@ -2199,10 +2302,13 @@ export const layer = Layer.effect(
         .withLock(
           input.threadId,
           Effect.gen(function* () {
+            // Kept from now: Undo on a question asked long ago must not show it stale at once.
+            const now = DateTime.formatIso(yield* DateTime.now);
             const reopened = yield* sql`
               UPDATE fork_thread_decision_questions
               SET state = 'open', answer_text = NULL, answer_message_id = NULL, resolved_at = NULL,
-                settled_by = NULL, matched_option = NULL
+                settled_by = NULL, settled_how = NULL, settled_in = NULL, matched_option = NULL,
+                kept_at = ${now}
               WHERE thread_id = ${input.threadId} AND label = ${input.label}
                 AND source_message_id = ${input.sourceMessageId} AND state <> 'open'
               RETURNING label
@@ -2245,7 +2351,7 @@ export const layer = Layer.effect(
       const dismissed = yield* sql`
         UPDATE fork_thread_decision_questions
         SET state = 'dismissed', answer_text = NULL, answer_message_id = NULL, resolved_at = ${now},
-          settled_by = NULL
+          settled_by = NULL, settled_how = NULL, settled_in = NULL
         WHERE thread_id = ${input.threadId} AND label = ${input.label}
           AND source_message_id = ${input.sourceMessageId} AND state = 'open'
         RETURNING label
@@ -2253,6 +2359,25 @@ export const layer = Layer.effect(
       if (dismissed.length === 0) {
         return yield* new ThreadDecisionsError({
           message: `${input.label} is no longer open as shown (closed, or asked again); nothing was dismissed.`,
+        });
+      }
+      yield* PubSub.publish(changes, input.threadId);
+    });
+
+    // Not under the thread's lock, as Dismiss. Only an open question is kept: one closed since the badge
+    // showed has nothing to keep.
+    const keepQuestion = Effect.fn("ThreadDecisions.keepQuestion")(function* (
+      input: ThreadDecisionKeepInput,
+    ) {
+      const now = DateTime.formatIso(yield* DateTime.now);
+      const kept = yield* sql`
+        UPDATE fork_thread_decision_questions SET kept_at = ${now}
+        WHERE thread_id = ${input.threadId} AND label = ${input.label} AND state = 'open'
+        RETURNING label
+      `.pipe(Effect.mapError(fail(`Could not keep ${input.label}.`)));
+      if (kept.length === 0) {
+        return yield* new ThreadDecisionsError({
+          message: `${input.label} is no longer open; nothing was kept.`,
         });
       }
       yield* PubSub.publish(changes, input.threadId);
@@ -2408,7 +2533,7 @@ export const layer = Layer.effect(
         yield* sql`
           UPDATE fork_thread_decision_questions
           SET state = ${state}, answer_text = ${text}, answer_message_id = ${source},
-            resolved_at = ${now}, settled_by = 'agent'
+            resolved_at = ${now}, settled_by = 'agent', settled_how = NULL, settled_in = NULL
           WHERE thread_id = ${input.threadId} AND label = ${input.label}
         `;
         yield* matchOptions(input.threadId);
@@ -2468,26 +2593,46 @@ export const layer = Layer.effect(
       const outcome = yield* Effect.gen(function* () {
         const run = yield* callerRun(threadId);
         const reasked = input.questions.flatMap((q) => (q.label === undefined ? [] : [q.label]));
+        // `replaces` names only this thread's open questions; askProblem refused a repeat and a label the
+        // call asks itself. Refused here, before any write, so no call ends half-replaced.
+        const replaced = input.questions.flatMap((q) => q.replaces ?? []);
+        const named = [...reasked, ...replaced];
         const known = new Map(
-          (reasked.length === 0
+          (named.length === 0
             ? []
-            : yield* sql<{ readonly label: string; readonly origin: string }>`
-                SELECT label, origin FROM fork_thread_decision_questions
-                WHERE thread_id = ${threadId} AND ${sql.in("label", reasked)}
+            : yield* sql<{
+                readonly label: string;
+                readonly origin: string;
+                readonly state: string;
+              }>`
+                SELECT label, origin, state FROM fork_thread_decision_questions
+                WHERE thread_id = ${threadId} AND ${sql.in("label", named)}
               `
-          ).map((row) => [row.label, row.origin]),
+          ).map((row) => [row.label, row]),
         );
-        const refused = reasked.flatMap((label) =>
-          known.get(label) === "tool"
-            ? []
-            : known.has(label)
+        const refused = [
+          ...reasked.flatMap((label) =>
+            known.get(label)?.origin === "tool"
+              ? []
+              : known.has(label)
+                ? [
+                    `${label} was asked in a reply; ask it again there, or ask a new question without \`label\`.`,
+                  ]
+                : [
+                    `${label} is not a question you asked in this thread; leave \`label\` out to ask a new one.`,
+                  ],
+          ),
+          ...replaced.flatMap((label) => {
+            const state = known.get(label)?.state;
+            return state === undefined
               ? [
-                  `${label} was asked in a reply; ask it again there, or ask a new question without \`label\`.`,
+                  `replaces: ${label} is not a question in this thread; name only this thread's open questions.`,
                 ]
-              : [
-                  `${label} is not a question you asked in this thread; leave \`label\` out to ask a new one.`,
-                ],
-        );
+              : state === "open"
+                ? []
+                : [`replaces: ${label} is already ${state}; it needs no replacing.`];
+          }),
+        ];
         if (refused.length > 0) return { refused: refused.join("\n") } as const;
         const [highest] = yield* sql<{ readonly number: number | null }>`
           SELECT MAX(number) AS number FROM (
@@ -2526,15 +2671,27 @@ export const layer = Layer.effect(
                       OR answer_run.status = 'queued')
                 )
             `;
+            // Its `replaces` close nothing: no new wording asks in their place.
             if (kept !== undefined) {
               asked.push({
                 label,
                 askedIn: kept.askedIn,
                 state: kept.state,
                 answer: answerForAgent({ label, ...kept }),
+                replaced: [],
               });
               continue;
             }
+          }
+          // `settled_in` names this call, so a rewind of its run reopens them (pruneRewound).
+          for (const old of question.replaces ?? []) {
+            yield* sql`
+              UPDATE fork_thread_decision_questions
+              SET state = 'dropped', answer_text = ${`Replaced by ${label}`}, answer_message_id = NULL,
+                resolved_at = ${now}, settled_by = 'agent', settled_how = 'replaced',
+                settled_in = ${askedIn}
+              WHERE thread_id = ${threadId} AND label = ${old}
+            `;
           }
           const text = askedText(label, q);
           const optionsJson = q.options === null ? null : encodeOptions(q.options);
@@ -2563,7 +2720,13 @@ export const layer = Layer.effect(
                 'tool', ${optionsJson}, ${q.pick}, ${q.reason}, ${q.context}, ${q.blocks}, ${oneWay}
               )
             `;
-            asked.push({ label, askedIn, state: "open", answer: null });
+            asked.push({
+              label,
+              askedIn,
+              state: "open",
+              answer: null,
+              replaced: question.replaces ?? [],
+            });
             continue;
           }
           // Any other re-ask takes the new wording and reopens the question.
@@ -2573,7 +2736,7 @@ export const layer = Layer.effect(
               options_json = ${optionsJson}, pick = ${q.pick}, reason = ${q.reason},
               context = ${q.context}, blocks = ${q.blocks}, one_way = ${oneWay}, state = 'open',
               answer_text = NULL, answer_message_id = NULL, resolved_at = NULL, settled_by = NULL,
-              matched_option = NULL
+              settled_how = NULL, settled_in = NULL, matched_option = NULL
             WHERE thread_id = ${threadId} AND label = ${label}
           `;
           // A warning of a line asking this label is answered by this asking, as a reply's asking clears it.
@@ -2581,7 +2744,13 @@ export const layer = Layer.effect(
             UPDATE fork_thread_decision_finder_lines SET state = 'cleared', cleared_by = ${askedIn}
             WHERE thread_id = ${threadId} AND label = ${label} AND state = 'unread'
           `;
-          asked.push({ label, askedIn, state: "open", answer: null });
+          asked.push({
+            label,
+            askedIn,
+            state: "open",
+            answer: null,
+            replaced: question.replaces ?? [],
+          });
         }
         return { asked } as const;
       }).pipe(sql.withTransaction, Effect.mapError(fail("Could not record these questions.")));
@@ -3117,6 +3286,7 @@ export const layer = Layer.effect(
       subscribe,
       reopen,
       dismiss,
+      keepQuestion,
       agentQuestions,
       settle,
       ask,
