@@ -192,7 +192,7 @@ export const ThreadArtifact = Schema.Struct({
 });
 export type ThreadArtifact = typeof ThreadArtifact.Type;
 
-/** The snapshot carries at most this many artifacts, most recently updated first. */
+/** The snapshot carries at most this many artifacts, and as many hidden ones, most recently updated first. */
 export const THREAD_ARTIFACTS_LIMIT = 50;
 
 /** The one-time read-back of a thread's messages from before the judge took over (MAIN-129). */
@@ -249,9 +249,16 @@ export const ThreadDecisionsSnapshot = Schema.Struct({
   /** Open items oldest first, then resolved ones newest first. */
   parked: ForwardCompatibleArray(ThreadParkedItem),
   parkedOpenCount: Schema.Int,
+  /** The artifacts the thread lists: every one the user has not hidden. */
   artifacts: ForwardCompatibleArray(ThreadArtifact),
-  /** Every artifact of the thread, including those past the snapshot's limit. */
+  /** Every artifact of the thread not hidden, including those past the snapshot's limit. */
   artifactCount: Schema.Int,
+  /** Artifacts the user hid from the list (threadDecisions.setArtifactHidden); empty from an older server. */
+  hiddenArtifacts: ForwardCompatibleArray(ThreadArtifact).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed([])),
+  ),
+  /** Every hidden artifact, including those past the snapshot's limit. */
+  hiddenArtifactCount: Schema.Int.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
   /**
    * The newest message a person typed that the message watermark has passed, so the judge (or the
    * rules) has read it; null before one. The composer holds questions back until it names the
@@ -372,6 +379,15 @@ export const ThreadArtifactUnlinkInput = Schema.Struct({
   id: TrimmedNonEmptyString,
 });
 export type ThreadArtifactUnlinkInput = typeof ThreadArtifactUnlinkInput.Type;
+
+/** Hides a published or mentioned artifact from the thread's list, or shows a hidden one again. */
+export const ThreadArtifactHiddenInput = Schema.Struct({
+  threadId: ThreadId,
+  /** The row's `id`. */
+  id: TrimmedNonEmptyString,
+  hidden: Schema.Boolean,
+});
+export type ThreadArtifactHiddenInput = typeof ThreadArtifactHiddenInput.Type;
 
 export class ThreadDecisionsError extends Schema.TaggedError<ThreadDecisionsError>()(
   "ThreadDecisionsError",
@@ -533,6 +549,10 @@ export const ThreadHandoffRows = Schema.Struct({
       typeUrl: Schema.NullOr(HandoffKey),
       pageFormat: Schema.NullOr(HandoffKey),
       notFoundAt: Schema.NullOr(HandoffTime),
+      /** Absent from a build that predates hiding; the version stays 1, so such a row shows there. */
+      hiddenAt: Schema.NullOr(HandoffTime).pipe(
+        Schema.withDecodingDefaultKey(Effect.succeed(null)),
+      ),
     }),
   ),
   /** The names of the Artifact types those rows name, which the destination may not have learned. */
