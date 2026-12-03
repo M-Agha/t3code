@@ -26,6 +26,7 @@ import ForkMigration0010 from "./ForkMigrations/010_ThreadDecisionFinderLines.ts
 import ForkMigration0011 from "./ForkMigrations/011_ThreadDecisionToolAsks.ts";
 import ForkMigration0012 from "./ForkMigrations/012_ThreadHandoffRows.ts";
 import ForkMigration0013 from "./ForkMigrations/013_ThreadArtifactHidden.ts";
+import ForkMigration0014 from "./ForkMigrations/014_ThreadDecisionStaleQuestions.ts";
 import { FORK_MIGRATIONS_TABLE, runForkMigrations } from "./ForkMigrations.ts";
 import { migrationManifest, runMigrations } from "./Migrations.ts";
 import * as SqlitePersistence from "./Sqlite.ts";
@@ -51,6 +52,7 @@ it.effect("runs fork migrations from their own ledger after upstream's", () =>
       [11, "ThreadDecisionToolAsks"],
       [12, "ThreadHandoffRows"],
       [13, "ThreadArtifactHidden"],
+      [14, "ThreadDecisionStaleQuestions"],
     ]);
     assert.deepEqual(yield* runForkMigrations(), []);
 
@@ -59,7 +61,7 @@ it.effect("runs fork migrations from their own ledger after upstream's", () =>
     );
     assert.deepEqual(
       forkLedger.map((row) => row.migration_id),
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13],
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14],
     );
     const upstream = yield* sql<{ readonly latest: number; readonly forkRows: number }>`
       SELECT MAX(migration_id) AS latest, SUM(name = 'ThreadDecisions') AS forkRows
@@ -120,6 +122,7 @@ it.effect("runs only the later migrations on a database that already has 001 and
       [11, "ThreadDecisionToolAsks"],
       [12, "ThreadHandoffRows"],
       [13, "ThreadArtifactHidden"],
+      [14, "ThreadDecisionStaleQuestions"],
     ]);
     // A thread's message watermark stays; its card watermark starts empty, so every card is read once.
     // 004 checks for its columns first, so running it again changes nothing.
@@ -182,6 +185,7 @@ it.effect("006 keeps artifact rows and has every thread's Artifact calls read ag
       [11, "ThreadDecisionToolAsks"],
       [12, "ThreadHandoffRows"],
       [13, "ThreadArtifactHidden"],
+      [14, "ThreadDecisionStaleQuestions"],
     ]);
     // 006 checks for its columns first, so running it again only resets the position once more.
     yield* ForkMigration0006;
@@ -240,6 +244,7 @@ it.effect("007 maps the old parked kinds to who acts on them and adds what marks
       [11, "ThreadDecisionToolAsks"],
       [12, "ThreadHandoffRows"],
       [13, "ThreadArtifactHidden"],
+      [14, "ThreadDecisionStaleQuestions"],
     ]);
     // 007 checks for its column first, and the old kinds are gone, so a re-run changes nothing.
     yield* ForkMigration0007;
@@ -297,6 +302,7 @@ it.effect("008 marks no existing question settled by the agent, nor any thread r
       [11, "ThreadDecisionToolAsks"],
       [12, "ThreadHandoffRows"],
       [13, "ThreadArtifactHidden"],
+      [14, "ThreadDecisionStaleQuestions"],
     ]);
     // 008 checks for its columns first, so running it again changes nothing.
     yield* ForkMigration0008;
@@ -332,6 +338,7 @@ it.effect("009 adds the pins table to a database at 008, and running it again ke
       [11, "ThreadDecisionToolAsks"],
       [12, "ThreadHandoffRows"],
       [13, "ThreadArtifactHidden"],
+      [14, "ThreadDecisionStaleQuestions"],
     ]);
     yield* sql`
       INSERT INTO fork_thread_pinned_messages (thread_id, message_id, pinned_at)
@@ -375,6 +382,7 @@ it.effect(
         [11, "ThreadDecisionToolAsks"],
         [12, "ThreadHandoffRows"],
         [13, "ThreadArtifactHidden"],
+        [14, "ThreadDecisionStaleQuestions"],
       ]);
       yield* sql`
       INSERT INTO fork_thread_decision_finder_lines (
@@ -451,6 +459,7 @@ it.effect(
         [11, "ThreadDecisionToolAsks"],
         [12, "ThreadHandoffRows"],
         [13, "ThreadArtifactHidden"],
+        [14, "ThreadDecisionStaleQuestions"],
       ]);
       const read = Effect.all([
         sql`
@@ -524,7 +533,10 @@ it.effect(
         thread_id, link_id, url, source, first_seen_at, updated_at
       ) VALUES ('t', 'Plan1', 'https://claude.ai/artifact/Plan1', 'tool', 'x', 'x')
     `;
-      assert.deepEqual(yield* runForkMigrations(), [[13, "ThreadArtifactHidden"]]);
+      assert.deepEqual(yield* runForkMigrations(), [
+        [13, "ThreadArtifactHidden"],
+        [14, "ThreadDecisionStaleQuestions"],
+      ]);
       assert.deepEqual(yield* sql`SELECT link_id, hidden_at FROM fork_thread_artifacts`, [
         { link_id: "Plan1", hidden_at: null },
       ]);
@@ -532,6 +544,58 @@ it.effect(
       yield* ForkMigration0013;
       assert.deepEqual(yield* sql`SELECT link_id, hidden_at FROM fork_thread_artifacts`, [
         { link_id: "Plan1", hidden_at: "2026-01-01T00:00:00.000Z" },
+      ]);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+
+it.effect(
+  "014 leaves every question at 013 unsettled-how and unkept, and running it again keeps both",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations();
+      yield* Migrator.make({})({
+        table: FORK_MIGRATIONS_TABLE,
+        loader: Migrator.fromRecord({
+          "1_ThreadDecisions": ForkMigration0001,
+          "2_ThreadParked": ForkMigration0002,
+          "3_ThreadArtifacts": ForkMigration0003,
+          "4_ThreadDecisionCardSync": ForkMigration0004,
+          "5_DecisionJudgeCutoff": ForkMigration0005,
+          "6_ThreadArtifactTypes": ForkMigration0006,
+          "7_ThreadParkedSends": ForkMigration0007,
+          "8_ThreadDecisionAgentSettlements": ForkMigration0008,
+          "9_ThreadPinnedMessages": ForkMigration0009,
+          "10_ThreadDecisionFinderLines": ForkMigration0010,
+          "11_ThreadDecisionToolAsks": ForkMigration0011,
+          "12_ThreadHandoffRows": ForkMigration0012,
+          "13_ThreadArtifactHidden": ForkMigration0013,
+        }),
+      });
+      yield* sql`
+      INSERT INTO fork_thread_decision_questions (
+        thread_id, label, label_number, text, source_message_id, asked_at, state, settled_by
+      ) VALUES ('t', 'Q1', 1, 'Q1, a b: c?', 'm', 'x', 'dropped', 'agent')
+    `;
+      assert.deepEqual(yield* runForkMigrations(), [[14, "ThreadDecisionStaleQuestions"]]);
+      const read = sql`
+        SELECT label, settled_how, settled_in, kept_at FROM fork_thread_decision_questions
+      `;
+      assert.deepEqual(yield* read, [
+        { label: "Q1", settled_how: null, settled_in: null, kept_at: null },
+      ]);
+      yield* sql`
+      UPDATE fork_thread_decision_questions
+      SET settled_how = 'replaced', settled_in = 'ask-1', kept_at = '2026-01-01T00:00:00.000Z'
+    `;
+      yield* ForkMigration0014;
+      assert.deepEqual(yield* read, [
+        {
+          label: "Q1",
+          settled_how: "replaced",
+          settled_in: "ask-1",
+          kept_at: "2026-01-01T00:00:00.000Z",
+        },
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );

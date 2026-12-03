@@ -74,6 +74,7 @@ reasons are the ones they accepted.
 | `(fork) tracker: text on the card and the Tracker shows <key> as written, not as a tag`               | Questions and decisions       |
 | `(fork) decisions: t3_question reports a closed question first and gives message ids to cite`         | Questions and decisions       |
 | `(fork) artifacts: hide a published or mentioned artifact from its thread; re-reads keep it hidden`   | Artifacts                     |
+| `(fork) decisions: ask replaces, a reply withdraws, and a question open 3 days asks Drop or Keep`     | Questions and decisions       |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -264,10 +265,11 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   dropped (`ForwardCompatibleArray`), and the read-back's record needed a migration anyway. The
   Decisions tab's row says "Settled by the agent" before the words or the reason, and its Reopen
   reads Undo ("Undo the agent's settling of Q4 (reopens it)"): the same held Reopen
-  (`useReopenWithUndo`, `ThreadDecisions.reopen`). Only `settle` sets `settled_by`; Reopen, a re-ask
-  and every other closing (a message's, a card's, Dismiss) clear it, so a row an older server
-  reopened without clearing it does not read as the agent's once closed again. The
-  tool's description grew `mcpToolListJsonBytes` (`agentContextBudget.json`); its eval cases
+  (`useReopenWithUndo`, `ThreadDecisions.reopen`). Only `settle`, `ask`'s `replaces` and the
+  withdrawal reader ("Stale questions" below) set `settled_by`; Reopen, a re-ask and every other
+  closing (a message's, a card's, Dismiss) clear it, and every write of it writes `settled_how` too,
+  so a row an older server reopened without clearing it does not read as the agent's once closed
+  again. The tool's description grew `mcpToolListJsonBytes` (`agentContextBudget.json`); its eval cases
   (`evals/mcp-tool-use/cases/questions.ndjson`) have only run with `--dry-run`. _Rejected:_ Dismiss
   by the owner alone (a click per question, 51 here); new state values (above); a source message of
   any author; a source that must follow the question (asked for in PR #22's review: an earlier
@@ -450,6 +452,95 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   the Tracker, …", "a neighbour's Dismiss puts focus on an asked row's first answer", "while T3's own
   question is answered, an asked row's drafted answers wait" and "an asked group in the Tracker has
   no reply to show in the chat".
+- **Stale questions** (the owner's Q578 "All three", plan in the work lead's notes, 2026-12-03): an
+  open question nobody closes stays open forever, so three ways out, none of which closes anything
+  without either the agent saying so or the owner pressing a button.
+  - **`replaces` on `ask`:** each asked question may name labels of this thread's open questions it
+    supersedes. In `ask`'s one transaction each is closed `dropped`, `settled_by = 'agent'`,
+    `settled_how = 'replaced'`, `settled_in` the call's id, `answer_text` "Replaced by Q<n>" (the
+    label the new question got), once its question is written (new, or a re-ask). A re-ask that stays
+    closed (a later run's answer keeps it, "Asked through t3_question") closes none: nothing new asks
+    in their place. Each asked entry of the result lists the labels it `replaced`. The whole call is
+    refused, writing nothing and naming each bad label, for a label this thread does not have
+    (another thread's included: labels are per thread), one already closed, one the same call asks
+    (its own `label` included) and one named twice; `askProblem` checks the last two, `ask` the first
+    two in its transaction before any write, from one read of the labels it names. The tool's
+    description gained one sentence (`mcpToolListJsonBytes` 66148 to 66286, `agentContextBudget.json`;
+    the PR needs the `agent-context-increase` label). Eval case `question-ask-replaces`
+    (`evals/mcp-tool-use/cases/questions.ndjson`) has only run with `--dry-run` (no API key, MAIN-15).
+  - **Withdrawals in a reply:** a reply that says one of this thread's open questions is withdrawn
+    closes it `dropped`, `settled_by = 'agent'`, `settled_how = 'withdrawn'`, `settled_in` the reply,
+    `answer_text` the reply's own sentence. First a pattern prefilter, so most replies cost no call
+    (`withdrawalCandidates` in `decisions.ts`): a sentence (`SENTENCE_END`; fenced lines blank) that
+    names a label open in this thread before the reply (`labelMentions`, so Q6 is not Q60) and holds a
+    withdrawal word (`WITHDRAW_WORD`). Not eligible: a label the reply asks again (a shaped asking, or
+    a `REASK_LINE` with no withdrawal word: a re-ask is not a withdrawal), and a label a candidate
+    sentence names as the replacing question (`REPLACER`: "superseded by Q7", "Q7 replaces Q4").
+    Then the model (`DecisionJudge.withdrawn`: the judge's model setting, envelope and 20 s timeout),
+    sent only those sentences and the open questions they name, under `WITHDRAW_SYSTEM`; it lists
+    explicit withdrawals each with the quoted sentence, and `parseWithdrawn` keeps one only for a
+    question it was sent and only with the reply's sentence that names it and holds the quote, so the
+    stored text is the agent's, never the model's. Unsure, failed, timed out or unparsed closes
+    nothing (a warning is logged). It runs in the reply-reading pass (`readWithdrawals` beside
+    `readUnreadLines`, outside any transaction, under the thread's lock, gated as the finder is on
+    judged messages), and `applyRows` closes in message order, each only while still asked as read
+    (`askedIn`), as `applyClosing` does. Sentences never split at `;`: the model judges each label in
+    its whole sentence ("Q4 is still open; Q5 is withdrawn: …" is one, stored whole).
+  - **After an edit:** `pruneRewound` reopens a question whose `settled_in` names a rewound reply or
+    a rewound run's `ask` call, clearing `settled_by` and `settled_how`, as it reopens one a rewound
+    message answered; any question it reopens is kept from then (`kept_at`), as Reopen keeps one.
+  - **Age badge:** `THREAD_DECISION_STALE_AFTER_MS` (contracts) is 3 days. The snapshot carries
+    `staleAfter` on each open question: N past the later of its `asked_at` (its current wording's
+    asking, which a re-ask moves to its newest revision) and `kept_at`; null when closed. The web
+    re-renders once its clock passes it (upstream's `useDeadlinePassed`), and shows "stale?" with
+    Drop (the existing Dismiss, same focus hand-off) and Keep (`threadDecisions.keepQuestion {
+    threadId, label }`, wired as Dismiss is: contracts `rpc.ts`, `clientRpcPermissions.ts`, `ws.ts`,
+    `RpcInstrumentation.ts`, the client runtime's `keepThreadDecision`) on the Tracker row and the
+    card. Keep sets `kept_at = now` on an open question (refused on a closed one) outside the lock,
+    as Dismiss; nothing reaches the agent. Reopen (Undo included) sets `kept_at = now` too, so an old
+    question undone is not stale at once. Counts are unchanged: a stale question is open.
+  - **Display:** the Decisions tab says "Replaced by Q<n>" (the whole line) or "Withdrawn by the
+    agent" before the sentence where it says "Settled by the agent", with the same Undo (Reopen,
+    which clears `settled_how`). The snapshot gives `settledHow` only beside `settled_by = 'agent'`.
+    Their `answerText` is cut to the preview length but never at a label it names (`answerPart` is
+    for an owner's message).
+  - **Choices:** (A) nullable `settled_how` beside `settled_by = 'agent'` (with `settled_in` and
+    `kept_at`), fork migration 014; _rejected:_ new `settled_by` values, which the handoff contract's
+    `Literal("agent")` would make an older receiver refuse with the whole row set; the new handoff
+    fields decode to null, so an older peer shows "Settled by the agent". (B) a bad label in
+    `replaces` refuses the whole `ask`; _rejected:_ ask anyway and report the bad labels, which
+    leaves the agent unsure what closed. (C) pattern prefilter, then the model only on candidate
+    sentences; _rejected:_ the model on every reply (a call per turn), patterns alone (they cannot
+    tell "Q574 is withdrawn" from "if Q574 is withdrawn"). (D) N = 3 days as one constant.
+    `WITHDRAW_SYSTEM` sits in the fork's `decisions.ts`, not beside `FIND_SYSTEM` in `judge.ts` as
+    planned: `judge.ts` is a verbatim copy of session-kit ("Shared logic with session-kit"), and
+    session-kit has no such reading to copy.
+  - **Seams:** `DecisionJudge` gains `withdrawn` (a mock of it gives `{}`); `applyRows` takes a
+    `withdrawn` map beside `found`; `ToolAskQuestion.replaces`; `AskedQuestion.replaced`;
+    `ThreadDecisionQuestion.settledHow` and `staleAfter`, both defaulting to null from an older
+    server.
+  - _Known limits:_ (a) the withdrawal prompt is unmeasured (no eval set; MAIN-15): its precision
+    rests on the near-miss tests and a live run; (b) a question asked by a reply earlier in the same
+    sync batch has no row yet when withdrawals are read, so it is not withdrawn there; (c) Keep names
+    the label, not `askedIn`, so a re-ask racing the click is kept too (harmless: the re-ask restarts
+    N anyway); (d) an abbreviation cuts a sentence ("e.g. Q4 is moot" stores "Q4 is moot"), which
+    only shortens the stored reason; (e) `REPLACER` takes one replacing label per phrase, so in
+    "replaced by Q7 and Q8", "Q7 and Q8 replace Q4" or "Replaced Q4 with Q7" the withdraw prompt
+    alone keeps the replacing question open.
+  - Tests: `ThreadDecisions.test.ts` "(fork) ask's replaces closes each named question as replaced
+    by the new label" (Undo clears `settled_how`), "(fork) ask refuses replaces naming another
+    thread's, a closed, its own or a repeated label, writing nothing" (a trigger failing the second
+    insert proves the transaction), "re-asks an asked question as a new revision …" (a kept re-ask
+    replaces nothing), "(fork) an open question reads stale N after its newest asking or its Keep"
+    (Reopen keeps it from then), "(fork) closes what a reply explicitly withdraws, and nothing a near
+    miss names", "(fork) never withdraws the question that replaces another" (a fake that closes
+    whatever it is sent), "(fork) a rewind reopens what the rewound reply withdrew or the rewound ask
+    replaced" (kept from then), "(fork) a closing by the user never reads as the agent's
+    withdrawal", "(fork) a withdrawal the model gives no usable answer for closes nothing" and "(fork)
+    how the agent closed a question and its Keep move with a thread"; `decisions.test.ts`
+    "withdrawalCandidates" and "parseWithdrawn"; `ForkMigrations.test.ts` "014 …"; the browser tests
+    "a question the agent replaced or withdrew says so …" and "an open question past its staleAfter
+    shows stale? …".
 - **Read-back** (MAIN-129, the owner's Q83, 2026-11-26): the Tracker's Questions tab shows a bar,
   "N questions asked before the judge took over", with Check earlier messages, while the snapshot's
   `readBackCount` is above 0: open questions asked before `fork_decision_judge_cutoff.judged_from`,
@@ -802,8 +893,9 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
     words.
 - **Code:** `apps/server/src/decisions/ThreadDecisions.ts` (one service for ws.ts and MCP; its
   `agentQuestions`, `settle` and `readBack` serve `t3_question` and the read-back),
-  `apps/server/src/decisions/DecisionJudge.ts` (the model calls: `judge`, and `find` for label lines
-  the pattern cannot read), `apps/server/src/decisions/toolAsks.ts` (what `t3_question`'s `ask` and
+  `apps/server/src/decisions/DecisionJudge.ts` (the model calls: `judge`, `find` for label lines
+  the pattern cannot read, and `withdrawn` for a reply's withdrawals),
+  `apps/server/src/decisions/toolAsks.ts` (what `t3_question`'s `ask` and
   `decided` accept, and the text a tool-asked row stores),
   `apps/web/src/components/chat/ThreadDecisions.tsx` with its rules in `threadDecisions.logic.ts`,
   `ThreadParked.tsx` and `ThreadArtifacts.tsx` beside it (the two surfaces, on the same snapshot;
@@ -1296,7 +1388,9 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   `parkKind` in `threadDecisions.logic.ts` and `KIND_LABEL` in `ThreadParked.tsx`); `decisions.ts`'s
   `splitQuestion` maps reply.ts's `shapeOf` to the contract's strings, `readReplyDecisions` and
   `unreadLabelLines` read reply.ts's `askedQuestions` and `unreadExcerpts` after the fork's fence rule
-  (`fenceFree`), `closingFor` and `judgedClosing` run `readReply`, `withVerdict` and `settles` over the
+  (`fenceFree`), `withdrawalCandidates`, `WITHDRAW_SYSTEM`, `withdrawPrompt` and `parseWithdrawn`
+  are the fork's own (session-kit reads no withdrawals: "Stale questions", where the prompt sits
+  beside the copy, not in it), `closingFor` and `judgedClosing` run `readReply`, `withVerdict` and `settles` over the
   server's rows (`judgeInput` maps them to session-kit's `Question`), and `sentToFinder` and
   `finderReading` apply judge.ts's `findPrompt` to the finder's `parseFound` reading. `trailingQuestions`
   (asked lines plus unread ones as asked) is for a caller without a finder; the fork has one and does not
@@ -1829,7 +1923,9 @@ finder lines and Decided without asking), Parked items, Artifacts and pins.
     is the loss the Tracker exists to prevent, fable on #33); an `ask`'s call id is kept.
     `answer_message_id` is remapped, or NULL when the answering message did not travel (its text
     stays, as a card's). `label_number` is not carried but taken from the label, as every local
-    writer's is: a carried one could set every later label there.
+    writer's is: a carried one could set every later label there. `settled_how` and `kept_at` move
+    as `settledHow` and `keptAt`, which decode to null from a sender that predates them (version
+    still 1, as `hiddenAt`); `settled_in` stays behind, as nothing there rewinds what it names.
   - `fork_thread_decision_question_revisions`: moves; `asked_in` (call ids) kept, `run_id` NULL.
   - `fork_thread_decided_without_asking`: moves; a reply's `message_id` remapped (to the untravelled
     id when the reply did not travel), a `decided` call id kept; `run_id` NULL.
@@ -2127,6 +2223,10 @@ the sidebar until the next full snapshot.
    - 013 (`ThreadArtifactHidden`, the owner's Q565) adds `fork_thread_artifacts.hidden_at`
      (Artifacts, "Manual links and hiding"); every existing row reads null, shown. No ledger was
      read (the brief kept this work off `~/.t3`), and no branch of this checkout had a 013.
+   - 014 (`ThreadDecisionStaleQuestions`, the owner's Q578) adds `fork_thread_decision_questions`'s
+     `settled_how`, `settled_in` and `kept_at` (Questions and decisions, "Stale questions"); every
+     existing row reads null, neither. No ledger was read (the brief kept this work off `~/.t3`), and no branch of this
+     checkout had a 014.
    - A new value in a TEXT state column needs no migration: `dismissed` (Questions and decisions,
      Dismissing) went into `fork_thread_decision_questions.state`, which has no CHECK.
    - _Rejected:_ new orchestration event types, since official builds reject unknown events on

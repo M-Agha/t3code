@@ -5,6 +5,7 @@ import {
   type ParkedContextRecord,
   type ScopedThreadRef,
   THREAD_DECIDED_WITHOUT_ASKING_LIMIT,
+  THREAD_DECISION_STALE_AFTER_MS,
   type ThreadDecidedWithoutAsking,
   type ThreadDecisionQuestion,
   type ThreadDecisionsSnapshot,
@@ -53,6 +54,7 @@ import { formatInlineContextReference } from "~/lib/composerContextReferences";
 import { readThreadShell } from "~/state/entities";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { m } from "~/i18n/messages";
+import { useDeadlinePassed } from "~/hooks/useDeadline";
 import { useRelativeTimeState } from "~/hooks/useRelativeTimeState";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import ChatMarkdown from "~/components/ChatMarkdown";
@@ -525,6 +527,12 @@ function QuestionPanel(props: {
           {choice === undefined ? null : (
             <span className="px-1.5 text-muted-foreground">In draft</span>
           )}
+          <StaleControls
+            question={question}
+            threadRef={props.threadRef}
+            canOperate={actions.canOperate && choice === undefined}
+            onDrop={dismiss}
+          />
           {yesToAllShown ? (
             <Button
               size="xs"
@@ -667,6 +675,55 @@ function OneWayBadge() {
     <span className="shrink-0 rounded-sm bg-warning-surface px-1 text-xs font-medium text-warning-foreground">
       One-way
     </span>
+  );
+}
+
+const STALE_DAYS = THREAD_DECISION_STALE_AFTER_MS / 86_400_000;
+
+/**
+ * "stale?" on an open question past its `staleAfter`, on the card and its Tracker row: Drop is the
+ * row's Dismiss (`onDrop`), Keep holds it open N more days. Neither reaches the agent.
+ */
+function StaleControls(props: {
+  readonly question: ThreadDecisionQuestion;
+  readonly threadRef: ScopedThreadRef;
+  readonly canOperate: boolean;
+  readonly onDrop: () => void;
+}) {
+  const { question, threadRef } = props;
+  // The snapshot says when; the page re-renders once its clock gets there.
+  const stale = useDeadlinePassed(
+    question.staleAfter === null ? null : Date.parse(question.staleAfter),
+  );
+  const keep = useAtomCommand(serverEnvironment.keepThreadDecision, { reportFailure: true });
+  if (!stale) return null;
+  return (
+    <>
+      <span className="shrink-0 text-xs font-medium text-warning-foreground">stale?</span>
+      <Button
+        size="xs"
+        variant="ghost"
+        disabled={!props.canOperate}
+        aria-label={`Drop ${question.label}, stale (dismisses it; tells the agent nothing)`}
+        onClick={props.onDrop}
+      >
+        Drop
+      </Button>
+      <Button
+        size="xs"
+        variant="ghost"
+        disabled={!props.canOperate}
+        aria-label={`Keep ${question.label} open for ${STALE_DAYS} more days`}
+        onClick={() =>
+          void keep({
+            environmentId: threadRef.environmentId,
+            input: { threadId: threadRef.threadId, label: question.label },
+          })
+        }
+      >
+        Keep
+      </Button>
+    </>
   );
 }
 
@@ -1132,6 +1189,16 @@ function QuestionRow(props: {
       </span>
     </div>
   );
+  const dismissRow = () => {
+    actions.dismiss.start(props.threadRef, question);
+    // The row leaves with the snapshot; its neighbour takes focus, or the composer, as the card.
+    const next = neighbourOf(props.order, question.label);
+    if (next === null) {
+      actions.focusLine(null);
+      return;
+    }
+    focusAfter({ row: next, controls: ["accept", "answer", "edit", "edit-in-composer"] });
+  };
   const dismiss = (
     <Button
       size="xs"
@@ -1139,16 +1206,7 @@ function QuestionRow(props: {
       className="ms-auto"
       disabled={!actions.canOperate || actions.dismiss.isPending(props.threadRef, question)}
       aria-label={`Dismiss ${question.label} without answering (tells the agent nothing)`}
-      onClick={() => {
-        actions.dismiss.start(props.threadRef, question);
-        // The row leaves with the snapshot; its neighbour takes focus, or the composer, as the card.
-        const next = neighbourOf(props.order, question.label);
-        if (next === null) {
-          actions.focusLine(null);
-          return;
-        }
-        focusAfter({ row: next, controls: ["accept", "answer", "edit", "edit-in-composer"] });
-      }}
+      onClick={dismissRow}
     >
       {gt`Dismiss`}
     </Button>
@@ -1165,7 +1223,18 @@ function QuestionRow(props: {
         {question.oneWay ? <OneWayBadge /> : null}
         {drafted ? (
           <span className="ms-auto shrink-0 text-xs font-medium text-tracker-draft">In draft</span>
-        ) : null}
+        ) : (
+          <span className="ms-auto flex shrink-0 items-center">
+            <StaleControls
+              question={question}
+              threadRef={props.threadRef}
+              canOperate={
+                actions.canOperate && !actions.dismiss.isPending(props.threadRef, question)
+              }
+              onDrop={dismissRow}
+            />
+          </span>
+        )}
       </div>
       {question.origin === "tool" ? (
         <>
@@ -2083,10 +2152,17 @@ function ResolvedRow(props: {
         lineBreaks
         className="mt-1 text-sm text-muted-foreground"
       />
-      {question.answerText === null ? null : (
+      {question.answerText === null ? null : question.settledHow === "replaced" ? (
+        // "Replaced by Q<n>" is the whole of it.
+        <p className="mt-0.5 text-xs font-semibold text-foreground">{question.answerText}</p>
+      ) : (
         <p className="mt-0.5 text-sm whitespace-pre-wrap wrap-anywhere">
           <span className="me-1.5 text-xs font-semibold text-foreground">
-            {byAgent ? "Settled by the agent" : "You"}
+            {question.settledHow === "withdrawn"
+              ? "Withdrawn by the agent"
+              : byAgent
+                ? "Settled by the agent"
+                : "You"}
           </span>
           {question.answerText}
         </p>

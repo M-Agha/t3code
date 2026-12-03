@@ -2614,6 +2614,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:thread-decisions:dismiss",
       tag: WS_METHODS.threadDecisionsDismiss,
     }),
+    keepThreadDecision: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:thread-decisions:keep-question",
+      tag: WS_METHODS.threadDecisionsKeepQuestion,
+    }),
     readBackThreadDecisions: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:thread-decisions:read-back",
       tag: WS_METHODS.threadDecisionsReadBack,
