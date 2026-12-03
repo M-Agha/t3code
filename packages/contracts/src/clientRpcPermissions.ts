@@ -93,6 +93,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.threadDecisionsUpdateParked]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadDecisionsLinkArtifact]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadDecisionsUnlinkArtifact]: AuthOrchestrationOperateScope,
+  [WS_METHODS.threadDecisionsSetArtifactHidden]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadDecisionsSetPinned]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadDecisionsDismissUnreadLine]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: AuthOrchestrationOperateScope,

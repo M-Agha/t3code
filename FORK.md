@@ -73,6 +73,7 @@ reasons are the ones they accepted.
 | `(fork) client: a saved thread list is resumed only by the app version that saved it`                 | A shared shell cache          |
 | `(fork) tracker: text on the card and the Tracker shows <key> as written, not as a tag`               | Questions and decisions       |
 | `(fork) decisions: t3_question reports a closed question first and gives message ids to cite`         | Questions and decisions       |
+| `(fork) artifacts: hide a published or mentioned artifact from its thread; re-reads keep it hidden`   | Artifacts                     |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -1185,12 +1186,42 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   `input.url` names a listed row (by its own id or its publish's uuid) marks it not found at that
   time; a later completed read or publish of it clears that. It never adds a row, and no other
   failure counts. The exact error text is a fixture in `ThreadDecisions.test.ts`.
-- **Manual links** (MAIN-63): `threadDecisions.linkArtifact` (a URL and an optional title; an
-  artifact already listed, by either id, keeps its row and only gains a title it lacks, except a
-  mention, which becomes the user's link with their title, dated now so it lists among the newest
-  rows however old the mention, so it can be unlinked) and
+- **Manual links and hiding** (MAIN-63; hiding, the owner's Q565): `threadDecisions.linkArtifact`
+  (a URL and an optional title; an artifact already listed, by either id, keeps its row and only
+  gains a title it lacks, except a mention, which becomes the user's link with their title, dated
+  now so it lists among the newest rows however old the mention, so it can be unlinked) and
   `threadDecisions.unlinkArtifact`, for rows the user linked only: a published or mentioned row
-  comes from the thread itself.
+  comes from the thread itself, so it is hidden instead. `threadDecisions.setArtifactHidden`
+  (`ThreadArtifactHiddenInput`, under the thread lock Unlink takes) sets or clears the row's
+  `hidden_at` (fork migration 013) in one statement, keeping the first time when hidden twice, and
+  refuses a manual row or one the thread does not list. The owner's picks:
+  - A. A re-publish or a later mention of a hidden artifact keeps it hidden: no upsert in
+    `syncArtifacts` names `hidden_at`, so every re-read, 006's replay included, keeps it; the Hidden
+    group shows the publish's new title and time. _Rejected:_ unhiding a publish newer than the hide.
+  - B. A manual link keeps Unlink alone, and hiding one is refused: unlinking already removes it,
+    and linking it again brings it back. Unhide takes any hidden row. Linking a hidden artifact
+    again clears the hide: the user named it. A link by an id two rows match (one artifact published
+    under both link forms) takes the row whose own id it is. _Rejected:_ Hide beside Unlink on a
+    manual row, a second near-identical action.
+  - C. The handoff row carries `hiddenAt` (null by decoding default) under
+    `THREAD_HANDOFF_ROWS_VERSION` 1. An older receiver strips it and shows the row, which loses
+    nothing. _Rejected:_ bumping `THREAD_HANDOFF_ROWS_VERSION`, which would send a move between
+    mismatched builds no rows at all: no parked items, no questions.
+  - A publish that folds in a hidden mention keeps the tool row hidden: the fold's DELETE returns
+    `hidden_at`, and an UPDATE of its own sets it where the row has none. Not in the upsert, which
+    skips a tool row a later publish wrote, as 006's replay meets one.
+  - Counts: the snapshot's `artifacts` and `artifactCount` cover rows not hidden, so the tab, its
+    groups and the Tracker's tab count leave hidden rows out; `hiddenArtifacts` (its own list, also
+    capped at `THREAD_ARTIFACTS_LIMIT`) and `hiddenArtifactCount` carry them, defaulting to `[]` and
+    0 from an older server. A hidden Not found row counts as hidden only.
+  - The sweep and a rewind need no change: both act on whole rows, and no rewind path touches
+    artifact rows.
+    No t3 MCP tool lists a thread's artifacts; one that ever does leaves hidden rows out.
+  - Wired as `unlinkArtifact` is: `packages/contracts/src/rpc.ts`,
+    `packages/contracts/src/clientRpcPermissions.ts`,
+    `apps/server/src/observability/RpcInstrumentation.ts`, `apps/server/src/ws.ts`,
+    `packages/client-runtime/src/state/server.ts` (`setThreadArtifactHidden`) and
+    `packages/client-runtime/src/state/commandPermissions.test.ts`.
 - **Surface** (`ThreadArtifacts.tsx`, its own right-panel tab), the owner's approved boards
   (`NativeArtifacts.dc.html`, `NativeArtifactsEmpty.dc.html`, `NativeArtifactsLink.dc.html` in the
   dotfiles repo's `.local/.execution/t3-native-board/notes/tracker-design/project/`), built from T3's
@@ -1198,12 +1229,20 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   under Not found); rows on `PULL_REQUEST_ROW_CLASS` and `PullRequestRowLines` with a type icon whose
   accessible name is the type, the title, then "<Type> · description" and the time at the right (the
   not-found time on a Not found row, whose title is muted, never struck through). The row opens the
-  artifact (`useOpenLink`); Open in browser, Copy link and "…" (Open, Copy link, and Unlink from
-  thread on a row the user linked; right-click opens it too) show on hover and on keyboard focus,
-  and always on a touch screen. Once the snapshot drops an unlinked row, focus goes to the next row
-  (else the nearest before, `rowFocusAfter`), else to the empty state's Link artifact button. The
-  Link dialog's line says a link's type stays unknown until this thread publishes it: a read names
-  no row's type.
+  artifact (`useOpenLink`); Open in browser, Copy link and "…" (Open, Copy link, then Unlink from
+  thread on a row the user linked or Hide from thread on any other; right-click opens it too) show
+  on hover and on keyboard focus, and always on a touch screen. Below the groups, a Hidden group
+  whose heading is a disclosure button (`aria-expanded`, collapsed on open, absent with none
+  hidden) lists hidden rows muted, their "…" offering Open, Copy link and Unhide; with every row
+  hidden the panel still shows it, not the empty state. "Older artifacts are not shown." sits under
+  the groups it belongs to, above Hidden, and Hidden has its own note past the snapshot's limit. The
+  group headings' accessible names have a space before the count ("Published here 1"; before hiding
+  they read "Published here1"). The panel is keyed per thread, as Parked's is, so the Hidden group's
+  open state and a pending focus move stay with their thread. Once the snapshot drops an unlinked or
+  hidden row, focus goes to the next row (else the nearest before, `rowFocusAfter`), else to the
+  Link button; an unhidden row's goes to the next hidden row, else to that row where it now lists.
+  The Link dialog's line says a link's type stays unknown until this thread publishes it: a read
+  names no row's type.
   The footer counts the groups beside a ghost Link button; the empty state has an outline Link
   artifact button. `LinkArtifactDialog` is built like `LinkPullRequestDialog`: inline validation, a
   line naming the artifact the link reads as, an optional title, and focus back on the Link button
@@ -1211,7 +1250,8 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   rendered once outside both states, so an artifact arriving while it is open keeps what was typed.
   No embedding, no claude.ai API.
 - An edit that rewinds the thread (Questions and decisions, "After an edit") leaves artifact rows as
-  they are: a publish in a rewound run still exists on claude.ai, and the rows hold what the user made.
+  they are, hides included: a publish in a rewound run still exists on claude.ai, and the rows hold
+  what the user made.
 
 ### Shared logic with session-kit
 
@@ -1747,7 +1787,8 @@ finder lines and Decided without asking), Parked items, Artifacts and pins.
   - `fork_thread_parked_set_aside`: not carried, for the same reason: it sets aside messages that
     carry a chip's record, and none there does.
   - `fork_thread_artifacts`: moves (no message references); `link_id` and `url` come from
-    `parseArtifactLink` there, as every local writer's do.
+    `parseArtifactLink` there, as every local writer's do. `hidden_at` moves as `hiddenAt`, which
+    decodes to null from a sender that predates hiding (Artifacts, "Manual links and hiding", C).
   - `fork_thread_artifact_sync`: rebuilt at the end of the history, as the decision sync.
   - `fork_thread_pinned_messages`: moves; `message_id` remapped, left behind when it did not travel.
   - `fork_thread_handoff_rows` (fork migration 012): one row per thread a move's rows were written to,
@@ -1813,7 +1854,7 @@ finder lines and Decided without asking), Parked items, Artifacts and pins.
   time as there are distinct times above it, which moves down to keep the order. The row times: a
   question's `asked_at` and `resolved_at`, a revision's `asked_at`, a Decided row's `created_at`,
   `read_back_at`, a parked item's `created_at`, `updated_at` and `resolved_at`, an Artifact's
-  `first_seen_at`, `updated_at` and `not_found_at`, a type name's `learned_at`, a pin's
+  `first_seen_at`, `updated_at`, `not_found_at` and `hidden_at`, a type name's `learned_at`, a pin's
   `pinned_at`; finder lines carry none. A payload the contract refuses adds no times (the receiver
   drops it whole). Without it the continuation's messages would sort before the history's end, an
   answer there could not close a carried open question (`closingOf` closes those asked before the
@@ -1851,7 +1892,7 @@ finder lines and Decided without asking), Parked items, Artifacts and pins.
   `importedMessageEvents`), not time (read in `ProjectionStore.ts`'s turn-item queries and
   `threadHistoryMerge.ts`; not run in a browser). In the retry window only a run, pin, park or
   linked Artifact counts as the thread's own: a question a first sync read there and the user
-  dismissed is replaced by the carried rows. A sync on the source that does not finish (above)
+  dismissed, or an Artifact they hid, is replaced by the carried rows. A sync on the source that does not finish (above)
   costs every row a sync there cannot rebuild, not only the unread tail: parked items, pins,
   `t3_question` rows (questions, revisions and Decided rows an agent recorded), user-linked
   Artifacts, dismissals, and answers the judge closed stay on the hidden source, since a first read
@@ -2021,6 +2062,9 @@ the sidebar until the next full snapshot.
    - 012 (`ThreadHandoffRows`, MAIN-152) creates `fork_thread_handoff_rows`, the record that a move's
      rows were written to a thread ("Tracker rows on a handoff"). No branch in `~/repos` had a 012
      (checked 2026-11-30); no ledger was read (the brief kept this work off `~/.t3`).
+   - 013 (`ThreadArtifactHidden`, the owner's Q565) adds `fork_thread_artifacts.hidden_at`
+     (Artifacts, "Manual links and hiding"); every existing row reads null, shown. No ledger was
+     read (the brief kept this work off `~/.t3`), and no branch of this checkout had a 013.
    - A new value in a TEXT state column needs no migration: `dismissed` (Questions and decisions,
      Dismissing) went into `fork_thread_decision_questions.state`, which has no CHECK.
    - _Rejected:_ new orchestration event types, since official builds reject unknown events on
