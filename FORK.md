@@ -1487,36 +1487,88 @@ stops before the install".
 - **Roles** (the owner's Q77, 2026-11-24, MAIN-121): one machine, the personal Mac, is the
   `upgrader` and does all of the above. Every other machine (the work Mac) is an `installer`: when
   origin's fork/main is not the commit the installed Fork app was built from, it asks to build and
-  install it, and on Build moves its clean checkout there, builds and launches the install. It never
-  rebases, reviews or pushes: two upgraders would both force-push fork/main, as the checkout's claim
-  is per machine. Each machine's first install names its role (`--role`, see "Installing"); later
-  installs keep it. With none recorded, install.sh copies no workflow (and moves a copy from before
-  roles to the trash) and the workflow stops rather than guess. The comparison is "differs", not
-  "newer": fork/main is rebased, so its commits are not ancestors of each other. The code: `readRole`, `readForkMain` and `buildForkMain` (with
+  install it, and on Build moves its clean checkout there, builds and launches the install. It
+  rebases, reviews and pushes only when the owner answers its upgrade offer (below), under the claim
+  on origin: the checkout's claim is per machine. Each machine's first install names its role
+  (`--role`, see "Installing"); later installs keep it. With none recorded, install.sh copies no
+  workflow (and moves a copy from before roles to the trash) and the workflow stops rather than
+  guess. The comparison is "differs", not "newer": fork/main is rebased, so its commits are not
+  ancestors of each other. The code: `readRole`, `readForkMain` and `buildForkMain` (with
   `moveCheckout` and `buildCheckout`) in the file, the role in install.sh, the build's commit at the
   end of build.sh. _Rejected:_ the upgrader driving the installer's machine through an agent on a
   linked environment (couples the two machines' uptime); recording the commit in `release/` and
   again in the T3 home on install (two writers; the version the app carries is already the key);
   upgrading when no role is recorded (an agent's plain first install on a new machine would make a
   second upgrader).
+- **When the upgrader has not upgraded** (the owner's Q543 and Q106, 2026-12-03): an installer whose
+  run on an earlier day saw origin's fork/main on the same base, behind the newest Nightly
+  (`upstream-upgrade/behind-since`), asks `upgrade-here` (Upgrade here / Wait) before its build
+  question. An earlier day means the upgrader had that morning's run, its tries and its question
+  first, with no clocks compared across machines. Upgrade here runs the upgrader's path
+  (`upgradeAndInstall`), reviewed by Fable for correctness and Opus for simplicity (`REVIEWERS`: Sol
+  has no credits there, Q547). Wait goes on to the build question and is asked again the next
+  morning, as the upgrader asks again after Not now; a Not now there is not shared. It offers only
+  what it can finish (`canUpgrade`, see "Installing"), and otherwise names the reason in its
+  `can-upgrade` step and its skip. An upgrade-here left unanswered can leave the run no time to ask
+  the build question; the next morning asks both again. Once fork/main was upgraded from the work
+  Mac, the upgrader, with no newer Nightly, offers fork/main's build as an installer does, but only
+  for a fork/main on another base than its checkout's head that this clone never built
+  (`upgradedElsewhere`): not one pushed from a worktree while the checkout lags on the same base (v4
+  skipped that too), local work on top of it, one this clone built, or a build that failed after the
+  move (the move left the checkout on it, so the upgrader does not offer it again; an installer
+  does). Every upgrade first moves the checkout to origin's fork/main as it is at the answer
+  (`moveToOrigin`, which fetches upstream's tags too and stops if its base moved since the morning),
+  since the other machine's rebase is no descendant of the local one; a head that already holds it
+  stays, local commits and all, as upstream-sync.ts's rebase carries them. A build would install
+  such a head's local commits as fork/main's, so an installer skips with that reason rather than
+  ask, and a build refuses commits made while it asked. A reset (`moveCheckout`) never drops a
+  commit origin's fork/main never held per its reflog; without that reflog (reftable, or entries gc
+  expired) it refuses any head origin's fork/main does not contain, which errs on keeping work. This
+  replaced an allowance for any commit this clone built, which let a reset drop a built, unpushed
+  commit once origin was rebased past it. _Rejected:_ the Nightly tag's date (tags are lightweight,
+  so only the commit's date, not when it was tagged); a heartbeat ref the upgrader pushes each
+  morning (a daily push of its own that can fail, and online but unanswered is the same to the
+  owner); sharing a Not now as a declined claim (a push on every Not now, to save one click); the
+  upgrader offering a build whenever the Fork app differs from fork/main (it would re-ask an install
+  answered Not now).
+- **The claim between machines:** after the store's `claim` and the checkout's move, `claimOrigin`
+  pushes a commit naming the base, target, role and run to `CLAIM_REF` on origin, leased on what the
+  morning's fetch read there (nothing: the ref must not exist). Of two machines answered within
+  seconds one wins; the other stops with "the <Mac> took the upgrade from <base> first". A refused
+  push whose re-read names this run is its own (a replay of a push that landed). A claim applies
+  while fork/main's base is its base, or, while it is live, its target (once its upgrade pushed, its
+  fix round may push again; past that the upgrade is done); any other is moot and overwritten. One a
+  run here made is the store's to judge. Another machine's skips the upgrader and withholds the
+  installer's offer until it is `CLAIM_LIVE_MS` (20 hours) old, after which the question says so and
+  answering takes it over. Claims come after an 08:00 question, so the other machine's next 08:00
+  run asks to take over one made before noon. Nothing deletes a claim: a stopped upgrade holds the
+  other machine back until then. fork/main's own leased push (upstream-sync.ts `verify`) stays the
+  backstop. _Rejected:_ a ref per Nightly (the Macs could claim different Nightlies and upgrade at
+  once); the backup branch `fork/main-pre-<N>` (both push the same commit, so the second push
+  succeeds); a GitHub issue or gist (gh write access, a second system); pushing the claim atomically
+  with fork/main (a ref a push leaves unchanged is not checked against its lease, so it would move
+  into upstream-sync.ts's push command); taking over by age alone (a run can wait 23 hours on each
+  question, so age cannot tell crashed from waiting). GitHub takes `refs/fork/*` pushes and deletes,
+  and refuses a leased push on a stale create or swap ("stale info"): the owner's probe, Q107,
+  2026-12-03.
 - **Decisions:** a run owns the checkout only once `approve` is answered Upgrade (its title then
   starts with `Upgrading the fork`), until it ends: a run that only asks holds nothing, and every
-  question times out within the day. Its `claim` step records it as the owner in the workflow
-  store (`upstream-upgrade/checkout`), in a transaction, so of two runs answered Upgrade only the
-  first answered goes on. _Rejected:_ the earlier-started run wins (the review's first pick): a
-  run started earlier and answered later would upgrade beside the one already upgrading. A build
-  whose install the owner answered Not now (`upstream-upgrade/declined-build`) is not offered
-  again; a newer build is, and an unanswered question is asked again the next morning: a
-  question before the claim ends an hour before that run (`ASK_BEFORE_NEXT_RUN_MS`). A step that
-  can fail on the outside world ends the run with its reason instead of pausing it:
-  `launch-install` and the local reads at once, the upstream fetch only after its last try
-  (`UPSTREAM_TRIES`, `upstreamRetryAfter` apart, for a Mac asleep at 08:00; a sleeping run holds no
-  install). Fetches run with a timeout and ssh in batch mode, so a hung network never leaves a run
-  holding the checkout. The launch installs only the build it asked about (`release/` must hold
-  that version) and nothing when the Fork app already has it; a second launch while the first
-  waits is refused by `auto-install.sh`'s lock, and the run stops with that reason. With no newer
-  Nightly the next morning's run offers fork/main's build when the Fork app is older (an install
-  that was launched and failed).
+  question times out within the day. Its `claim` step records it as the owner in the workflow store
+  (`upstream-upgrade/checkout`), in a transaction, so of two runs answered Upgrade only the first
+  answered goes on; between machines the claim on origin follows it (above). _Rejected:_ the
+  earlier-started run wins (the review's first pick): a run started earlier and answered later would
+  upgrade beside the one already upgrading. A build whose install the owner answered Not now
+  (`upstream-upgrade/declined-build`) is not offered again; a newer build is, and an unanswered
+  question is asked again the next morning: a question before the claim ends an hour before that run
+  (`ASK_BEFORE_NEXT_RUN_MS`). A step that can fail on the outside world ends the run with its reason
+  instead of pausing it: `launch-install` and the local reads at once, the upstream fetch only after
+  its last try (`UPSTREAM_TRIES`, `upstreamRetryAfter` apart, for a Mac asleep at 08:00; a sleeping
+  run holds no install). Fetches run with a timeout and ssh in batch mode, so a hung network never
+  leaves a run holding the checkout. The launch installs only the build it asked about (`release/`
+  must hold that version) and nothing when the Fork app already has it; a second launch while the
+  first waits is refused by `auto-install.sh`'s lock, and the run stops with that reason. With no
+  newer Nightly the next morning's run offers fork/main's build when the Fork app is older (an
+  install that was launched and failed).
 - **Installed as a copy:** `install.sh` copies the file into `~/.t3/workflows` once the app is in
   place (a differing copy, an edit in the Workflows page, goes to `~/.claude/trash` first), so a
   branch switched in the checkout never changes what runs. A body changed while a run is unfinished
@@ -1541,7 +1593,17 @@ stops before the install".
   drives it in the real engine on a throwaway database through `evals/workflow-authoring/grade.ts`,
   with stand-in agents, a checkout whose remotes are local repositories, stand-in `auto-install.sh`
   and `build.sh`, and an ssh that fails or hangs on its first N connections (macOS only: it reads
-  the app's version with PlistBuddy); the "as an installer, …" tests cover the installer.
+  the app's version with PlistBuddy). The "as an installer, …" tests cover the installer and its
+  upgrade offer (among them "… records no sighting for a run due at no time", "… offers nothing
+  while the personal Mac's claim is live" and "… builds nothing when local commits sit on top of
+  fork/main"); "skips a Nightly the work Mac claimed, …", "of two claims within seconds, one wins",
+  "takes a claim on origin that names its own run as its own", "offers a stale claim for takeover,
+  …", "holds a claim under 20 hours old, …", "reads no claim origin no longer has" and "stops before
+  any agent when its claim cannot be pushed" put claims into the fake origin; "keeps a local commit
+  on top of origin's fork/main through an Upgrade", "refuses to reset over a built, unpushed commit
+  …", "upgrades from origin's fork/main as it is at the answer, …", "as the upgrader, offers to
+  build fork/main upgraded on the other machine" and "… offers no build of a fork/main this clone
+  holds or built" cover the move and the build offer.
   `apps/server/src/cloud/forkServiceRuntime.test.ts`: "counts a workflow run only while code of it
   runs, …" and "passes --role through the launchd job …" (auto-install.sh), "copies the upgrade
   workflow into the T3 home …" and "records the --role it is given …" (install.sh), and "stamps
@@ -2522,6 +2584,15 @@ under the background service is its launch agent's: after the first install, che
 -extract EnvironmentVariables.PATH raw ~/Library/LaunchAgents/com.t3tools.t3code.service.plist` finds
 `mise`, `jq` and `cargo`. A fresh clone needs nothing more: it has no `vp` yet, so
 `scripts/fork/build.sh` installs the dependencies itself first (OPEN #19).
+
+To be offered the upgrade ("The daily upgrade workflow", When the upgrader has not upgraded), an
+installer also needs what the workflow's `canUpgrade` checks before each offer: push access to
+origin, the t3code-fork skill at `~/.claude/skills/t3code-fork/SKILL.md` (a link into its repo), and
+a checkout whose author and committer emails (`git var`, so `user.email`, `author.email`,
+`committer.email` and the environment) are fork/main's committer's, as a rebase rewrites every fork
+commit with them into a public repository. The upgrade also needs, unchecked: `gh` logged in (`upstream-sync.ts
+plan` reads upstream's releases), `~/.claude/rules/` for the simplicity review, and the Fable and
+Opus models in the `claudeAgent` instance.
 
 Whether macOS asks before osascript, run by the job, may quit an app (Automation consent) is
 _unverified_; a refusal ends the run with `FAILED` and nothing installed.
