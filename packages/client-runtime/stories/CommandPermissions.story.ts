@@ -75,6 +75,7 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
         WS_METHODS.threadDecisionsSetPinned,
         WS_METHODS.threadDecisionsDismissUnreadLine,
         WS_METHODS.threadDecisionsSetArtifactHidden,
+        WS_METHODS.threadDecisionsKeepQuestion,
       ] as const;
 
       return Story.make({

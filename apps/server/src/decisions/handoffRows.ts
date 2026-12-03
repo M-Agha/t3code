@@ -47,7 +47,7 @@ const timesBefore = (times: ReadonlyArray<string>, now: number) => {
 /** Every time a move's rows carry: what the receiver times before its now. Finder lines carry none. */
 const rowTimes = (rows: ThreadHandoffRows) =>
   [
-    ...rows.questions.flatMap((q) => [q.askedAt, q.resolvedAt]),
+    ...rows.questions.flatMap((q) => [q.askedAt, q.resolvedAt, q.keptAt]),
     ...rows.revisions.map((r) => r.askedAt),
     ...rows.decided.map((d) => d.createdAt),
     rows.readBackAt,
@@ -110,6 +110,8 @@ export const readHandoffRows = Effect.fn("readHandoffRows")(function* (
   const ref = (origin: string, id: string): ThreadHandoffRef =>
     origin === "tool" ? id : messageRef(id);
 
+  // `settled_in` stays behind: what it names (an `ask` of a run, a reply) is never rewound there, as the
+  // moved history and revisions have no runs.
   const questions = yield* sql<{
     readonly askedIn: string;
     readonly answerMessageId: string | null;
@@ -119,7 +121,7 @@ export const readHandoffRows = Effect.fn("readHandoffRows")(function* (
       asked_at AS "askedAt", state, answer_text AS "answerText",
       answer_message_id AS "answerMessageId", resolved_at AS "resolvedAt", settled_by AS "settledBy",
       origin, options_json AS "optionsJson", pick, reason, context, blocks, one_way AS "oneWay",
-      matched_option AS "matchedOption"
+      matched_option AS "matchedOption", settled_how AS "settledHow", kept_at AS "keptAt"
     FROM fork_thread_decision_questions WHERE thread_id = ${threadId}
     ORDER BY label_number
   `;
@@ -284,6 +286,7 @@ const admitHandoffRows = Effect.fn("admitHandoffRows")(function* (
       ...q,
       askedAt: before(q.askedAt),
       resolvedAt: beforeOrNull(q.resolvedAt),
+      keptAt: beforeOrNull(q.keptAt),
     })),
     revisions: revisions.map((r) => ({ ...r, askedAt: before(r.askedAt) })),
     decided: decided.map((d) => ({ ...d, createdAt: before(d.createdAt) })),
@@ -428,12 +431,12 @@ export const writeHandoffRows = Effect.fn("writeHandoffRows")(function* (
       INSERT INTO fork_thread_decision_questions (
         thread_id, label, label_number, text, source_message_id, asked_at, state, answer_text,
         answer_message_id, resolved_at, settled_by, origin, options_json, pick, reason, context,
-        blocks, one_way, matched_option
+        blocks, one_way, matched_option, settled_how, kept_at
       ) VALUES (
         ${threadId}, ${q.label}, ${labelNumber}, ${q.text}, ${resolve(q.askedIn)}, ${q.askedAt},
         ${q.state}, ${q.answerText}, ${answerMessageId}, ${q.resolvedAt}, ${q.settledBy},
         ${q.origin}, ${q.optionsJson}, ${q.pick}, ${q.reason}, ${q.context}, ${q.blocks},
-        ${q.oneWay}, ${q.matchedOption}
+        ${q.oneWay}, ${q.matchedOption}, ${q.settledHow}, ${q.keptAt}
       )
     `;
   }
