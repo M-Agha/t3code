@@ -2270,7 +2270,8 @@ export default function ChatView(props: ChatViewProps) {
     editingQueuedRun: queuedRunEdit.isEditing,
     parked: threadDecisions?.parked,
   });
-  // The strip's Parked and Artifacts tabs count what their surface lists (open items, every row).
+  // The strip's Parked and Artifacts tabs count what their surface lists (open items, every row not
+  // hidden).
   const trackerSurfaceCounts = {
     parked: threadDecisions?.parkedOpenCount ?? 0,
     artifacts: threadDecisions?.artifactCount ?? 0,

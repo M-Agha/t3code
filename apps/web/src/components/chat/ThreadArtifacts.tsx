@@ -8,8 +8,11 @@ import { parseArtifactLink } from "@t3tools/shared/sessionKit/artifacts";
 import {
   ArrowUpRightIcon,
   ChartColumnIcon,
+  ChevronDownIcon,
   CircleSlashIcon,
   ClapperboardIcon,
+  EyeIcon,
+  EyeOffIcon,
   FileTextIcon,
   LayoutDashboardIcon,
   Link2Icon,
@@ -145,14 +148,17 @@ interface ArtifactRowActions {
   readonly copyLink: (artifact: ThreadArtifact) => void;
   /** Null when this client may not change the thread. */
   readonly unlink: ((artifact: ThreadArtifact) => void) | null;
+  /** Null when this client may not change the thread. */
+  readonly setHidden: ((artifact: ThreadArtifact, hidden: boolean) => void) | null;
 }
 
 /** One artifact, built like the pull-request panel's rows: the row opens it, actions on hover and focus. */
 function ArtifactRow(props: {
   readonly artifact: ThreadArtifact;
   readonly actions: ArtifactRowActions;
+  readonly hidden: boolean;
 }) {
-  const { artifact, actions } = props;
+  const { artifact, actions, hidden } = props;
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
   const menuAnchor = menuPosition
@@ -162,6 +168,22 @@ function ArtifactRow(props: {
   const typeLabel = artifactTypeLabel(artifact.type);
   const detail = artifactDetail(artifact);
   const notFound = artifact.notFoundAt !== null;
+  const muted = notFound || hidden;
+  const { setHidden, unlink } = actions;
+  // The menu's one change: Unhide a hidden row, Unlink the user's own link, else Hide.
+  const change = hidden
+    ? setHidden && { Icon: EyeIcon, label: "Unhide", run: () => setHidden(artifact, false) }
+    : artifact.linkedByUser
+      ? unlink && {
+          Icon: PullRequestGlyph.unlink,
+          label: "Unlink from thread",
+          run: () => unlink(artifact),
+        }
+      : setHidden && {
+          Icon: EyeOffIcon,
+          label: "Hide from thread",
+          run: () => setHidden(artifact, true),
+        };
   return (
     <li
       data-thread-artifact={artifact.id}
@@ -187,11 +209,11 @@ function ArtifactRow(props: {
       >
         <PullRequestRowLines
           number={null}
-          title={<span className={cn(notFound && "text-muted-foreground")}>{title}</span>}
+          title={<span className={cn(muted && "text-muted-foreground")}>{title}</span>}
           meta={
             <span className="min-w-0 truncate">
               <span
-                className={cn(artifact.type !== null && !notFound && "font-medium text-foreground")}
+                className={cn(artifact.type !== null && !muted && "font-medium text-foreground")}
               >
                 {typeLabel}
               </span>
@@ -209,7 +231,7 @@ function ArtifactRow(props: {
           "pointer-events-none opacity-0 group-hover/pr-row:pointer-events-auto group-hover/pr-row:opacity-100",
           "has-[[data-popup-open]]:pointer-events-auto has-[[data-popup-open]]:opacity-100",
           "has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100",
-          // No hover on touch: the actions stay shown, or Unlink would hide behind a long press.
+          // No hover on touch: the actions stay shown, or Unlink and Hide would sit behind a long press.
           "pointer-coarse:pointer-events-auto pointer-coarse:opacity-100",
         )}
       >
@@ -275,15 +297,15 @@ function ArtifactRow(props: {
               <LinkIcon className="size-3.5" />
               Copy link
             </MenuItem>
-            {artifact.linkedByUser && actions.unlink !== null ? (
+            {change === null ? null : (
               <>
                 <MenuSeparator />
-                <MenuItem onClick={() => actions.unlink?.(artifact)}>
-                  <PullRequestGlyph.unlink className="size-3.5" />
-                  Unlink from thread
+                <MenuItem onClick={change.run}>
+                  <change.Icon className="size-3.5" />
+                  {change.label}
                 </MenuItem>
               </>
-            ) : null}
+            )}
           </MenuPopup>
         </Menu>
       </span>
@@ -295,23 +317,61 @@ function ArtifactGroup(props: {
   readonly title: string;
   readonly artifacts: ReadonlyArray<ThreadArtifact>;
   readonly actions: ArtifactRowActions;
+  /** The Hidden group: collapsible, its rows muted, counted by the server past the snapshot's limit. */
+  readonly hidden?: { readonly count: number; readonly open: boolean; readonly toggle: () => void };
 }) {
   const id = useId();
   if (props.artifacts.length === 0) return null;
+  const heading = (
+    <>
+      {/* The space keeps the count a word of its own in the heading's accessible name. */}
+      {props.title}{" "}
+      <span className="font-normal tabular-nums">
+        {props.hidden?.count ?? props.artifacts.length}
+      </span>
+    </>
+  );
+  const open = props.hidden?.open ?? true;
   return (
     <section aria-labelledby={id}>
       <h3
         id={id}
         className="flex items-center gap-1 px-2 pt-2.5 pb-1 text-2xs font-medium text-muted-foreground"
       >
-        {props.title}
-        <span className="font-normal tabular-nums">{props.artifacts.length}</span>
+        {props.hidden === undefined ? (
+          heading
+        ) : (
+          <button
+            type="button"
+            aria-expanded={open}
+            className="-mx-1 flex items-center gap-1 rounded-sm px-1 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+            onClick={props.hidden.toggle}
+          >
+            <ChevronDownIcon
+              aria-hidden
+              className={cn("size-3 transition-transform", !open && "-rotate-90")}
+            />
+            {heading}
+          </button>
+        )}
       </h3>
-      <ul className="flex flex-col">
-        {props.artifacts.map((artifact) => (
-          <ArtifactRow key={artifact.id} artifact={artifact} actions={props.actions} />
-        ))}
-      </ul>
+      {open ? (
+        <ul className="flex flex-col">
+          {props.artifacts.map((artifact) => (
+            <ArtifactRow
+              key={artifact.id}
+              artifact={artifact}
+              actions={props.actions}
+              hidden={props.hidden !== undefined}
+            />
+          ))}
+        </ul>
+      ) : null}
+      {open && props.hidden !== undefined && props.hidden.count > props.artifacts.length ? (
+        <p className="px-2 pt-2 text-xs text-muted-foreground">
+          Older hidden artifacts are not shown.
+        </p>
+      ) : null}
     </section>
   );
 }
@@ -464,33 +524,64 @@ export function ThreadArtifactsPanel(props: { readonly threadRef: ScopedThreadRe
   // Failures show inside the dialog, so it reports none itself.
   const link = useAtomCommand(serverEnvironment.linkThreadArtifact, { reportFailure: false });
   const unlink = useAtomCommand(serverEnvironment.unlinkThreadArtifact, { reportFailure: true });
+  const canHide = useAtomValue(
+    serverEnvironment.setThreadArtifactHidden.permissionAtom(environmentId),
+  );
+  const setHidden = useAtomCommand(serverEnvironment.setThreadArtifactHidden, {
+    reportFailure: true,
+  });
   const [linking, setLinking] = useState(false);
+  const [showHidden, setShowHidden] = useState(false);
   const linkButtonRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const artifacts = snapshot?.artifacts ?? [];
+  const hiddenArtifacts = snapshot?.hiddenArtifacts ?? [];
   const groups = artifactGroups(artifacts);
-  // Rows in the order they show, and where focus goes once the snapshot drops the one unlinked.
+  // Rows in the order they show, and where focus goes once the snapshot drops the one unlinked,
+  // hidden or unhidden from its list.
   const shownIds = [...groups.published, ...groups.linked, ...groups.notFound].map((row) => row.id);
+  const hiddenIds = hiddenArtifacts.map((row) => row.id);
   const focusAfterRef = useRef<{
     readonly leaving: string;
     readonly order: ReadonlyArray<string>;
+    readonly fromHidden: boolean;
   } | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves DOM focus off the row the snapshot removed
   useLayoutEffect(() => {
     const pending = focusAfterRef.current;
-    if (pending === null || shownIds.includes(pending.leaving)) return;
+    const list = pending?.fromHidden ? hiddenIds : shownIds;
+    if (pending === null || list.includes(pending.leaving)) return;
     focusAfterRef.current = null;
     // Focus fell to the body with the removed row; anywhere else, the user moved it.
     if (document.activeElement !== null && document.activeElement !== document.body) return;
-    const next = rowFocusAfter(pending.order, pending.leaving, shownIds);
-    // None left: the Link button the empty state shows.
-    (next === null
-      ? linkButtonRef.current
-      : listRef.current?.querySelector<HTMLElement>(
-          `[data-thread-artifact="${CSS.escape(next)}"] a`,
-        )
+    const row = (id: string) =>
+      listRef.current?.querySelector<HTMLElement>(`[data-thread-artifact="${CSS.escape(id)}"] a`);
+    const next = rowFocusAfter(pending.order, pending.leaving, list);
+    // None left: the Link button on screen, or the unhidden row where it now lists.
+    (next !== null
+      ? row(next)
+      : pending.fromHidden
+        ? row(pending.leaving)
+        : linkButtonRef.current
     )?.focus();
-  }, [shownIds, focusAfterRef, linkButtonRef, listRef]);
+  }, [shownIds, hiddenIds, focusAfterRef, linkButtonRef, listRef]);
+  // Focus waits for the snapshot without the row; a refused change leaves the row where it was.
+  const leaving = (
+    artifact: ThreadArtifact,
+    fromHidden: boolean,
+    sent: Promise<{ readonly _tag: string }>,
+  ) => {
+    focusAfterRef.current = {
+      leaving: artifact.id,
+      order: fromHidden ? hiddenIds : shownIds,
+      fromHidden,
+    };
+    void sent.then((result) => {
+      if (result._tag !== "Success" && focusAfterRef.current?.leaving === artifact.id) {
+        focusAfterRef.current = null;
+      }
+    });
+  };
 
   const report = (error: unknown) => {
     console.error(error);
@@ -516,14 +607,16 @@ export function ThreadArtifactsPanel(props: { readonly threadRef: ScopedThreadRe
         failureMessage: msg("Failed to copy link to the clipboard."),
       }),
     unlink: canUnlink
-      ? (artifact) => {
-          focusAfterRef.current = { leaving: artifact.id, order: shownIds };
-          void unlink({ environmentId, input: { threadId, id: artifact.id } }).then((result) => {
-            if (result._tag !== "Success" && focusAfterRef.current?.leaving === artifact.id) {
-              focusAfterRef.current = null;
-            }
-          });
-        }
+      ? (artifact) =>
+          leaving(artifact, false, unlink({ environmentId, input: { threadId, id: artifact.id } }))
+      : null,
+    setHidden: canHide
+      ? (artifact, hidden) =>
+          leaving(
+            artifact,
+            !hidden,
+            setHidden({ environmentId, input: { threadId, id: artifact.id, hidden } }),
+          )
       : null,
   };
   const onLink = async (input: { url: string; title?: string }) => {
@@ -561,6 +654,16 @@ export function ThreadArtifactsPanel(props: { readonly threadRef: ScopedThreadRe
               Older artifacts are not shown.
             </p>
           ) : null}
+          <ArtifactGroup
+            title="Hidden"
+            artifacts={hiddenArtifacts}
+            actions={actions}
+            hidden={{
+              count: snapshot?.hiddenArtifactCount ?? 0,
+              open: showHidden,
+              toggle: () => setShowHidden(!showHidden),
+            }}
+          />
         </div>
       </ScrollArea>
       <footer className="flex items-center justify-between border-t border-border/60 px-2 py-1.5 text-2xs text-muted-foreground">
@@ -586,7 +689,7 @@ export function ThreadArtifactsPanel(props: { readonly threadRef: ScopedThreadRe
   );
   return (
     <>
-      {artifacts.length === 0 ? emptyState : list}
+      {artifacts.length === 0 && hiddenArtifacts.length === 0 ? emptyState : list}
       {dialog}
     </>
   );
