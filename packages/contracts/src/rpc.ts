@@ -511,6 +511,7 @@ import {
   ThreadParkedUpdateInput,
   ThreadArtifactLinkInput,
   ThreadArtifactUnlinkInput,
+  ThreadArtifactHiddenInput,
   ThreadPinInput,
   ThreadDecisionUnreadLineInput,
 } from "./threadDecisions.ts";
@@ -750,6 +751,7 @@ export const WS_METHODS = {
   threadDecisionsUpdateParked: "threadDecisions.updateParked",
   threadDecisionsLinkArtifact: "threadDecisions.linkArtifact",
   threadDecisionsUnlinkArtifact: "threadDecisions.unlinkArtifact",
+  threadDecisionsSetArtifactHidden: "threadDecisions.setArtifactHidden",
   threadDecisionsSetPinned: "threadDecisions.setPinned",
   threadDecisionsDismissUnreadLine: "threadDecisions.dismissUnreadLine",
 
@@ -2738,6 +2740,15 @@ const WsThreadDecisionsUnlinkArtifactRpc = Rpc.make(WS_METHODS.threadDecisionsUn
   error: Schema.Union([ThreadDecisionsError, EnvironmentAuthorizationError]),
 });
 
+const WsThreadDecisionsSetArtifactHiddenRpc = Rpc.make(
+  WS_METHODS.threadDecisionsSetArtifactHidden,
+  {
+    payload: ThreadArtifactHiddenInput,
+    success: Schema.Void,
+    error: Schema.Union([ThreadDecisionsError, EnvironmentAuthorizationError]),
+  },
+);
+
 const WsThreadDecisionsSetPinnedRpc = Rpc.make(WS_METHODS.threadDecisionsSetPinned, {
   payload: ThreadPinInput,
   success: Schema.Void,
@@ -2986,6 +2997,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadDecisionsUpdateParkedRpc,
   WsThreadDecisionsLinkArtifactRpc,
   WsThreadDecisionsUnlinkArtifactRpc,
+  WsThreadDecisionsSetArtifactHiddenRpc,
   WsThreadDecisionsSetPinnedRpc,
   WsThreadDecisionsDismissUnreadLineRpc,
   WsServerReportClientActivityRpc,
