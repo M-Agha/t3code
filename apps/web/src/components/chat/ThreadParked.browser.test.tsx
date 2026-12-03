@@ -1,3 +1,4 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- a fork test from before upstream banned mocks in new tests (6068); upstream grandfathers its own the same way (legacy-mock-soup-allowlist.json).
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ThreadDecisionsSnapshot, ThreadParkedItem } from "@t3tools/contracts/threadDecisions";
 import * as Cause from "effect/Cause";
@@ -105,6 +106,8 @@ const snapshotOf = (parked: ReadonlyArray<ThreadParkedItem>): ThreadDecisionsSna
   parkedOpenCount: parked.length,
   artifacts: [],
   artifactCount: 0,
+  hiddenArtifacts: [],
+  hiddenArtifactCount: 0,
   lastTypedMessageRead: null,
   readBackCount: 0,
   readBack: null,
