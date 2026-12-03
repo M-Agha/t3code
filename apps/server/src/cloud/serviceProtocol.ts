@@ -98,10 +98,19 @@ export function serviceUnitLogPathOf(contents: string): string | undefined {
   return plist === undefined ? undefined : unescapeXmlText(plist);
 }
 
+/** Fork-only (FORK.md, "The grant holder"): in `<T3 home>/runtime`, placed by
+    scripts/fork/install.sh; a plist starts the runtime through it when it is executable. */
+export const FORK_GRANT_HOLDER_FILE = "t3-grant-holder";
+
 /** The executable an installed unit, plist, or task starts: the launcher's runtime. */
 export function serviceUnitProgramOf(contents: string): string | undefined {
   const systemd = /^ExecStart=("(?:\\.|[^"\\])*"|\S+)/m.exec(contents)?.[1];
   if (systemd !== undefined) return unquoteSystemdValue(systemd);
+  // Fork-only: a plist that starts the runtime through the grant holder names the runtime second.
+  const held = new RegExp(
+    String.raw`<key>ProgramArguments</key>\s*<array>\s*<string>[^<]*/runtime/${FORK_GRANT_HOLDER_FILE}</string>\s*<string>([^<]*)</string>`,
+  ).exec(contents)?.[1];
+  if (held !== undefined) return unescapeXmlText(held);
   const plist = /<key>ProgramArguments<\/key>\s*<array>\s*<string>([^<]*)<\/string>/.exec(
     contents,
   )?.[1];
