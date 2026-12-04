@@ -81,7 +81,7 @@ reasons are the ones they accepted.
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
 upstream release the fork sits on (`git merge-base fork/main upstream/main`). Today that is
-`v0.1.14-nightly.20261203.5651`, whose last upstream migration is 126.
+`v0.1.14-nightly.20261204.5706`, whose last upstream migration is 127.
 
 ### Questions and decisions
 
@@ -1615,8 +1615,10 @@ menu item" and answered Q64 "yes, with the divider" (2026-11-21; _rejected:_ the
   watermark as it was at open. Ordinary unread (the menu's mark, the run's end less 1 ms) shows it
   at the start of that run's reply; another watermark with no agent message after it, at the
   message being written then (updated after it, in any run), else at the latest run's first entry
-  that has a row. A watermark older than the loaded history shows no divider until the user pages
-  back to it.
+  that has a row. Only an agent message a row holds counts: since 5706 upstream draws none for a
+  blank reply once its run has a real one (`withoutSupersededBlankReplies`), so a trailing blank
+  Codex reply is passed over. A watermark older than the loaded history shows no divider until the
+  user pages back to it.
 - **The jump:** on the opening whose first decision found a divider, upstream's
   `startTimelinePositionRestore` scrolls its row below the top fade, once, after upstream's own
   opening restore; not while the latest run is under way, nor after the user's own navigation.
@@ -1924,8 +1926,9 @@ The owner's parked note asked for a "pin messages panel"; they approved this des
   its age, and its first line with text: on the server as the minimap reads a message
   (`firstLineOf`, cut to `PINNED_LINE_LIMIT`), chips as their labels, a quote of the agent as its
   quoted text, and code fence lines skipped; on the client its markdown as plain text with raw HTML
-  as written (`markdownPlainText` with `escapeHtml`; the minimap parses it), so `<key>` stays. The
-  row is one button that names the line, author and age, with Unpin beside it. Unpin moves focus to
+  as written (upstream's `markdownPlainText` with `escapeHtml`, #48246; its case is in
+  `threadDecisions.logic.test.ts`), so `<key>` stays. The row is one button that names the line,
+  author and age, with Unpin beside it. Unpin moves focus to
   the next row, else the one before, else the Pinned tab (the
   Tracker's `useFocusAfter`, cancelled when the Unpin fails; the tab bar is
   `data-tracker-row="tabs"`). With no pins it says how to pin. The draft bar stays under it, as under
@@ -2539,10 +2542,6 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/web/src/components/chat/TimelineAssistantRows.tsx`,
        `apps/web/src/components/chat/TimelineUserMessageRow.tsx` and
        `apps/web/src/components/chat/MessagesTimeline.tsx`.
-     - A pin's line shows raw HTML as written (Questions and decisions, 2026-11-30):
-       `apps/web/src/markdown/wordsHast.ts`'s `markdownTree` takes `escapeHtml` beside `skipHtml` and
-       passes it to the parser, and `apps/web/src/components/chat/timelineMinimapItems.ts`'s
-       `markdownPlainText` takes `markdownTree`'s options.
      - Tracker rows on a handoff (its section, "Seams in upstream files"):
        `packages/contracts/src/environment.ts`, `packages/contracts/src/orchestratorMcp.ts`,
        `apps/server/src/environment/ServerEnvironment.ts`,
@@ -2845,18 +2844,23 @@ uninstall`, then reopen it.
 - `apps/server/src/cloud/pinnedRuntime.test.ts` "removes a runtime only its own entry names when its
   real directory in a symlinked home …" fails on this Mac on the plain
   `v0.1.12-nightly.20261121.5024`, `…5038`, `…5124`, `…5191`, `v0.1.12-nightly.20261124.5209`,
-  `v0.1.13-nightly.20261125.5258`, `v0.1.14-nightly.20261127.5332`, `…5345`, `…5399`, `…5479`, `…5580`, `…5624` and `…5651` tags too (it returns
+  `v0.1.13-nightly.20261125.5258`, `v0.1.14-nightly.20261127.5332`, `…5345`, `…5399`, `…5479`, `…5580`, `…5624`, `…5651` and `…5706` tags too (it returns
   no removed runtime), so `check:changed` fails on it whenever the fork changes `pinnedRuntime.ts`.
 - `apps/server/src/environmentTheme.test.ts` "publishes themes when a linked theme directory's
   original grandparent is restored between probes" fails on this Mac on the plain
   `v0.1.12-nightly.20261124.5191`, `v0.1.12-nightly.20261124.5209`,
-  `v0.1.13-nightly.20261125.5258`, `v0.1.14-nightly.20261127.5332`, `…5345`, `…5399`, `…5479`, `…5580`, `…5624` and `…5651` tags; "publishes later edits after a linked theme directory's
-  grandparent is restored" fails beside it on `…5191` and `…5209`.
+  `v0.1.13-nightly.20261125.5258`, `v0.1.14-nightly.20261127.5332`, `…5345`, `…5399`, `…5479`, `…5580`, `…5624`, `…5651` and `…5706` tags; "publishes later edits after a linked theme directory's
+  grandparent is restored" fails beside it on `…5191` and `…5209`. "publishes themes when a linked
+  theme tree vanishes after listing and returns between probes" timed out (120 s) in the second 5706
+  verify's full suite and not in its baseline or the first; run alone on that head it passed three
+  times out of three.
 - `apps/server/src/provider/AntigravityInstallation.test.ts` "explains that the linux-arm64 runtime
   needs 4 KiB pages when it aborts on a 16 KiB kernel" failed once in the 5332 full suite (its
   phase was `cancelled`, not `failed`) and passed three runs alone; the fork does not touch it. On
   2026-11-29 it passed in the 5399 baseline and the first two 5399 verify runs, then failed the same
   way in the third and in every run alone, on the plain `v0.1.14-nightly.20261128.5399` tag too.
+  It fails on the plain `v0.1.14-nightly.20261204.5706` tag as well (that upgrade's baseline); the
+  5479 to 5651 baselines were not kept, so those tags are unrecorded.
 - `vp test run` over the fork's test files (the 55 the fork adds or changes) once lost its browser
   mid-run in the 5479 verify ("Browser connection was closed while running tests", first seen in
   `ThreadPinned.browser.test.tsx`), so 11 files reported nothing. Run again by hand, 54 passed;
@@ -2874,7 +2878,11 @@ uninstall`, then reopen it.
   the one the watches were acquired on" timed out (120 s) in the 5651 verify's full suite and not in
   its baseline; the fork changes neither the test nor its source. Run twice alone on the rebased
   head, it timed out once and passed once. Its two "backs off stopped watches …" siblings fail on
-  the plain `v0.1.14-nightly.20261203.5651` tag too.
+  the plain `v0.1.14-nightly.20261203.5651` and `v0.1.14-nightly.20261204.5706` tags too.
+- `apps/web/src/components/settings/IntegrationsSettings.browser.test.tsx` "saves a typed default
+  viewport size on Enter" timed out (15 s, its "Advanced" click took 33 s) in the 5706 verify's full
+  suite and not in its baseline; the fork changes neither the test nor its source. Run alone on the
+  rebased head, it passed three times out of three.
 - Run tests by hand from a shell T3 Code started (an agent's terminal) with
   `env -u T3CODE_PORT -u T3CODE_HOST`: with the service's values inherited, every web browser test
   that renders `AppRoot` over the fake environment hangs to its 15 s timeout (checked on the plain
