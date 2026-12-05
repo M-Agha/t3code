@@ -955,6 +955,55 @@ export const releaseNote = (
   return { say: `### ${tag}\n\n${body === "" ? "(no notes)" : body}` };
 };
 
+/** check:changed's failed steps, read from its summary lines ("  FAIL  i18n  14.7s"). */
+export const failedCheckSteps = (output: string): string[] =>
+  [...output.matchAll(/^ {2}FAIL {2}(.+?) {2}[\d.]+m?s$/gm)].map((match) => match[1] ?? "");
+
+// A GT catalog entry's own words: its strings and plural branches, not the variable names.
+const entryWords = (value: unknown): string[] => {
+  if (typeof value === "string") return [value];
+  if (Array.isArray(value))
+    return value.flatMap((part) =>
+      Array.isArray(part)
+        ? part.slice(1).flatMap((arg) => (typeof arg === "string" ? [] : entryWords(arg)))
+        : entryWords(part),
+    );
+  if (typeof value === "object" && value !== null) return Object.values(value).flatMap(entryWords);
+  return [];
+};
+
+/**
+ * Why a regenerated en.json is not drift the fork alone causes (FORK.md, "Translation"), or null:
+ * the fork never edits a catalog, so the only expected drift is keys whose words its own lines add.
+ * An entry with no word of three letters (variables and punctuation only) cannot be traced, and passes.
+ */
+export const catalogDriftProblem = (
+  committed: Readonly<Record<string, unknown>>,
+  generated: Readonly<Record<string, unknown>>,
+  forkAdded: string,
+): string | null => {
+  const removed = Object.keys(committed).filter((key) => !(key in generated));
+  if (removed.length > 0)
+    return `the source no longer has ${removed.length} catalog key(s): ${removed.join(", ")}`;
+  const changed = Object.keys(committed).filter(
+    (key) => JSON.stringify(committed[key]) !== JSON.stringify(generated[key]),
+  );
+  if (changed.length > 0)
+    return `${changed.length} catalog entry(s) changed: ${changed.join(", ")}`;
+  const foreign = Object.keys(generated)
+    .filter((key) => !(key in committed))
+    .filter((key) =>
+      entryWords(generated[key])
+        .map((word) => word.trim())
+        .some((word) => word.length >= 3 && !forkAdded.includes(word)),
+    );
+  return foreign.length === 0
+    ? null
+    : `${foreign.length} new catalog entry(s) whose words no fork line adds: ${foreign
+        .map((key) => JSON.stringify(generated[key]))
+        .join("; ")}`;
+};
+
 /** Test files `vp test list --filesOnly` did not place in any project: `vp test run` skips them silently. */
 export const undiscovered = (listing: string, wanted: ReadonlyArray<string>): string[] => {
   const found = new Set([...listing.matchAll(/^\[.+\] (\S+)$/gm)].map((m) => m[1]));
@@ -1404,6 +1453,81 @@ const nodeEnv = (): NodeJS.ProcessEnv => {
 };
 const spawnIn = (dir: string, command: string, args: string[]): number | null =>
   NodeChildProcess.spawnSync(command, args, { cwd: dir, stdio: "inherit", env: nodeEnv() }).status;
+const GT_APPS = ["apps/web", "apps/mobile", "apps/desktop"];
+const catalogDir = (app: string) => `${app}/src/i18n/translations`;
+const readCatalog = (path: string): Record<string, unknown> =>
+  JSON.parse(NodeFS.readFileSync(NodePath.join(ROOT_DIR, path), "utf8"));
+
+/**
+ * Whether the catalogs drift only by the fork's own untranslated copy: each app's en.json is
+ * regenerated, compared with the committed one, and restored, whatever the outcome.
+ */
+const forkOnlyCatalogDrift = (target: string): boolean => {
+  const touched = git("diff", "--name-only", target, "HEAD", "--", ...GT_APPS.map(catalogDir));
+  if (touched !== "") {
+    console.log(
+      `upstream-sync: the fork changes committed catalogs, which it never should:\n${touched}`,
+    );
+    return false;
+  }
+  const forkAdded = lines(git("diff", "--no-color", "-U0", target, "HEAD"))
+    .filter((line) => line.startsWith("+") && !line.startsWith("+++"))
+    .join("\n");
+  let clean = true;
+  for (const app of GT_APPS) {
+    const enJson = `${catalogDir(app)}/en.json`;
+    const committed = readCatalog(enJson);
+    try {
+      const gt = NodeChildProcess.spawnSync(
+        process.execPath,
+        ["node_modules/gt/bin/main.js", "generate"],
+        {
+          cwd: NodePath.join(ROOT_DIR, app),
+          encoding: "utf8",
+          env: nodeEnv(),
+        },
+      );
+      const problem =
+        gt.status === 0
+          ? catalogDriftProblem(committed, readCatalog(enJson), forkAdded)
+          : `gt generate failed: ${gt.stderr.trim() || gt.stdout.trim()}`;
+      const added = Object.keys(readCatalog(enJson)).length - Object.keys(committed).length;
+      console.log(
+        `upstream-sync: ${app}: ${problem ?? `${added} new catalog key(s), each the fork's own copy`}`,
+      );
+      if (problem !== null) clean = false;
+    } finally {
+      git("checkout", "--", catalogDir(app));
+    }
+  }
+  const left = git("status", "--porcelain", "--", ...GT_APPS.map(catalogDir));
+  if (left !== "") {
+    console.log(`upstream-sync: generating left catalog files behind; remove them:\n${left}`);
+    return false;
+  }
+  return clean;
+};
+
+/**
+ * check:changed, passing when it fails only on its i18n step and that drift is the fork's own
+ * untranslated copy (FORK.md, "Translation"); its output streams through tee so its steps can be read.
+ */
+const checkChanged = (vp: string, target: string): boolean => {
+  const log = NodePath.join(
+    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "upstream-sync-check-")),
+    "out.txt",
+  );
+  const status = NodeChildProcess.spawnSync(
+    "bash",
+    ["-o", "pipefail", "-c", '"$0" run check:changed "$1" 2>&1 | tee "$2"', vp, target, log],
+    { cwd: ROOT_DIR, stdio: "inherit", env: nodeEnv() },
+  ).status;
+  if (status === 0) return true;
+  const failedSteps = failedCheckSteps(NodeFS.readFileSync(log, "utf8"));
+  if (failedSteps.length !== 1 || failedSteps[0] !== "i18n") return false;
+  console.log("\nupstream-sync: check:changed failed only on i18n; reading which keys drift:");
+  return forkOnlyCatalogDrift(target);
+};
 /** The checkout's vp, once it starts under this Node; a missing or broken one refuses before any step. */
 const requireVp = (root: string): string => {
   const vp = NodePath.join(root, "node_modules", ".bin", "vp");
@@ -1685,7 +1809,7 @@ const verify = async (args: Args): Promise<void> => {
     );
   const packages = suitePackages("HEAD");
   const steps: ReadonlyArray<readonly [string, () => boolean]> = [
-    ["check:changed", () => spawnIn(ROOT_DIR, vp, ["run", "check:changed", target]) === 0],
+    ["check:changed", () => checkChanged(vp, target)],
     [
       `${tests.length} fork test files`,
       () => spawnIn(ROOT_DIR, vp, ["test", "run", ...tests]) === 0,

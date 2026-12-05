@@ -11,9 +11,11 @@ import {
   WIDE,
   baselineAt,
   baselineText,
+  catalogDriftProblem,
   changedPatches,
   createdTables,
   diffBodies,
+  failedCheckSteps,
   forkTablesIn,
   grepHits,
   headOf,
@@ -961,6 +963,42 @@ describe("release notes", () => {
     ).toEqual({
       flag: "`gh release view v1` failed: HTTP 401: Bad credentials",
     });
+  });
+});
+
+describe("check:changed's i18n step", () => {
+  it("reads the failed steps from check:changed's summary", () => {
+    const output = [
+      "> vp i18n  FAIL  13.5s",
+      "  pass  format  0.2s",
+      "  FAIL  i18n  14.7s",
+      "  FAIL  test (105 files)  221.3s",
+      "  pass  typecheck (53 packages)  1.2s",
+    ].join("\n");
+    expect(failedCheckSteps(output)).toEqual(["i18n", "test (105 files)"]);
+    expect(failedCheckSteps("  pass  i18n  1.0s")).toEqual([]);
+  });
+
+  it("accepts only new entries whose words the fork's own lines add", () => {
+    const committed = { a: "Settings", b: ["Sign in to ", ["product"], "."] };
+    const forkAdded = "+  title: msg`Show parked items`,\n+  count: msg`Parked ${{ count }} items`";
+    const plural = [
+      ["count", "plural", { one: "Parked", other: ["Parked ", ["count"], " items"] }],
+    ];
+    expect(
+      catalogDriftProblem(
+        committed,
+        { ...committed, c: "Show parked items", d: plural, e: [["title"], ", ", ["count"]] },
+        forkAdded,
+      ),
+    ).toBeNull();
+    expect(
+      catalogDriftProblem(committed, { ...committed, c: "Open the inbox" }, forkAdded),
+    ).toContain("no fork line adds");
+    expect(catalogDriftProblem(committed, { a: "Settings" }, forkAdded)).toContain("no longer has");
+    expect(catalogDriftProblem(committed, { ...committed, a: "Preferences" }, forkAdded)).toContain(
+      "changed",
+    );
   });
 });
 
