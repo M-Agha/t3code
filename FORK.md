@@ -81,7 +81,7 @@ reasons are the ones they accepted.
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
 upstream release the fork sits on (`git merge-base fork/main upstream/main`). Today that is
-`v0.1.14-nightly.20261204.5706`, whose last upstream migration is 127.
+`v0.1.14-nightly.20261205.5772`, whose last upstream migration is 130.
 
 ### Questions and decisions
 
@@ -1645,8 +1645,8 @@ menu item" and answered Q64 "yes, with the divider" (2026-11-21; _rejected:_ the
   `apps/server/src/orchestration-v2/Orchestrator.ts` (the clamp),
   `packages/client-runtime/src/operations/commands.ts` (`MarkThreadUnreadInput.from`),
   `apps/web/src/hooks/useThreadActions.ts` (`useMarkThreadUnread` exported, with `from`, returning
-  the command's result), `apps/web/src/components/Sidebar.logic.ts` (`hasUnseenCompletion`'s
-  parameter narrowed to the run and the watermark, so the divider calls it),
+  the command's result), `packages/client-runtime/src/state/threadStatus.ts` (`hasUnseenCompletion`'s
+  parameter narrowed to the run's status and end and the watermark, so the divider calls it),
   `apps/web/src/components/chat/TimelineAssistantRows.tsx` (the button in `AssistantMessageMeta`),
   `apps/web/src/components/chat/MessagesTimeline.tsx` (the `unreadMarker` prop, the
   `useUnreadDivider` call, the divider in `renderItem`, its row in `listExtraData`),
@@ -1847,10 +1847,14 @@ copy in `apps/web/src`, `apps/mobile/src` and `packages/client-runtime/src`, min
   (`docs/internals/14_i18n.md`). A `gt("…")` call no longer typechecks (it would return a tag, not
   text), and `msg("…{n}…", { n })` neither; the fork's calls were rewritten in each commit that wrote
   them, with their English unchanged.
-- Wrapped fork copy has no catalog entries either, so `vp run i18n:check` (CI runs it;
-  `check:changed` does not) lists only fork keys and exits 1; they render in English. That is
-  expected. Do not run `vp run i18n:generate` to silence it: it writes fork keys into every
-  upstream-generated catalog, which then conflicts at each rebase.
+- Wrapped fork copy has no catalog entries either, so `vp run i18n:check` (CI runs it, and so does
+  `check:changed`) reports the web and mobile catalogs out of date over fork keys and exits 1; they
+  render in English. `verify` passes a `check:changed` whose only failed step is i18n when that drift
+  is the fork's alone (`checkChanged` and `catalogDriftProblem` in `upstream-sync.ts`): it regenerates
+  each app's `en.json`, restores the catalogs, and fails on a committed catalog the fork changed, a
+  key the source lost or changed, or a new entry whose words no fork-added line holds. Do not run
+  `vp run i18n:generate` to silence it: it writes fork keys into every upstream-generated catalog,
+  which then conflicts at each rebase.
 
 ### Tooltips
 
@@ -2345,7 +2349,9 @@ the sidebar until the next full snapshot.
 4. **The reply.ts and judge.ts copies stay byte-identical** (see Shared logic). If upstream's tooling
    starts formatting them, keep them exempt in `vite.config.ts` and `knip.jsonc`.
 5. **Mobile stays untouched** except the `/park` refusals in `use-thread-composer-state.ts` and
-   their test.
+   their test, and the same refusals in upstream's second mobile client, `apps/mobile-nitro`
+   (`composerParkRefusal.ts`, called first in `Composer.tsx`'s `send`, and its test): `/park` must
+   never reach the provider from any client, and neither has a Parked tab.
 
 ## Rebasing onto upstream
 
@@ -2449,14 +2455,14 @@ it fails instead. The steps below are what the script encodes and what stays a p
        in `packages/shared/src/t3McpToolPresentation.test.ts` and
        `packages/client-runtime/src/t3ToolSummary.test.ts`.
      - Storage: `apps/server/src/persistence/Sqlite.ts` (fork migrations after upstream's, and the
-       ahead-of-fork guard; rule 1) and `apps/server/src/persistence/Sqlite.test.ts`; and
-       `apps/server/src/binCli.test.ts`, whose "keeps migration warnings out of JSON thread output"
-       migrates a database past upstream's head, which the fork refuses (rule 2): its assertions
-       expect that refusal (MAIN-104).
+       ahead-of-fork guard; rule 1) and `apps/server/src/persistence/Sqlite.test.ts`. Rule 2's refusal
+       is held by `ForkMigrations.test.ts` "refuses to start on a database a newer official build
+       migrated".
      - The deleted-thread sweep on each compaction pass (Parked items):
        `apps/server/src/persistence/DatabaseStorage.ts` calls `sweepDeletedThreads` right after
        upstream's `pruneEventStore` in `compact`, with its case at the end of
-       `apps/server/src/persistence/DatabaseStorage.test.ts`. If upstream moves the pass, follow it.
+       `apps/server/src/persistence/DatabaseStorage.test.ts`, which declares its own `minute` and
+       `startupTime`. If upstream moves the pass, follow it.
      - `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts`: the `T3CODE_OWNS_BOARD` line,
        in the query `env` beside `PortScanner.AGENT_THREAD_ENV`.
      - `/park` in the composer send path: `apps/web/src/composer-logic.ts`,
@@ -2469,8 +2475,10 @@ it fails instead. The steps below are what the script encodes and what stays a p
        (a send's right before upstream's `/side` handling, which 5024 moved below the attachment and
        context checks; a queued message's save right before its `/side` check in
        `saveQueuedRunEdit`), with their case in `apps/mobile/src/state/thread-task-permissions.test.ts`
-       (its `queued-run-edit` mock reads `state.queuedEdit`, and since 5580 gives the
-       `keptQueuedEditAttachments` the save now calls before its checks).
+       (upstream's `queued-run-edit` mock reads its `state.queuedEdit`; the fork's case sets a whole
+       `QueuedRunEdit` there and points `startQueuedRunEditSave` at its `state.startSave`); and
+       `apps/mobile-nitro/src/features/thread/Composer.tsx`, whose `send` asks the fork's
+       `composerParkRefusal.ts` first (rule 5).
      - The right panel's surfaces: `apps/web/src/rightPanelStore.ts`,
        `apps/web/src/rightPanelStore.test.ts`, `apps/web/src/closedViewStore.ts`,
        `apps/web/src/closedViewStore.test.ts`, `apps/web/src/components/RightPanelTabs.tsx`,
@@ -2488,9 +2496,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
        among the singletons (after `pull-requests`) in `closedViewStore.ts`'s check and
        `rightPanelStore.ts`'s `singletonSurface`.
      - The `decisions.toggle` shortcut: `packages/contracts/src/keybindings.ts`,
-       `packages/shared/src/keybindings.ts`, `apps/web/src/components/settings/KeybindingsSettings.logic.ts`,
-       and `apps/web/src/keybindings.test.ts`, whose "fills missing number shortcuts…" expects
-       `mod+shift+y` unbound upstream and `decisions.toggle` here (MAIN-104 kept the chord).
+       `packages/shared/src/keybindings.ts` and `apps/web/src/components/settings/KeybindingsSettings.logic.ts`
+       (MAIN-104 kept the chord, `mod+shift+y`).
      - The composer seams below: `apps/web/src/components/chat/ComposerBannerStack.tsx`,
        `apps/web/src/components/chat/ComposerPendingUserInputPanel.tsx`,
        `apps/web/src/components/chat/ChatComposer.tsx`, `apps/web/src/components/ChatView.tsx`,
@@ -2505,7 +2512,7 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/web/src/components/contextPresentationRegistry.ts`,
        `apps/web/src/components/ContextChip.tsx`, `apps/web/src/components/composerInlineTokenPaste.ts`,
        `apps/web/src/components/ComposerPromptEditorTiptap.tsx`,
-       `apps/web/src/components/ChatView.logic.ts`, `apps/web/src/components/ChatView.logic.test.ts`,
+       `apps/web/src/components/ChatView.logic.ts`,
        `apps/web/src/components/chat/UserMessageContextChips.tsx`,
        `apps/web/src/components/chat/CollapsedComposerPromptPreview.tsx`,
        `apps/web/src/components/chat/chatViewSend.ts`,
@@ -2519,7 +2526,11 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/mobile/src/components/ComposerEditor.ios.test.tsx`,
        `apps/mobile/src/components/ComposerContextSheet.tsx`.
      - The background service ("Background service" above): `apps/server/src/cloud/pinnedRuntime.ts`
-       and its test seam, `apps/server/src/cloud/selfUpdate.test.ts`.
+       and its test seam, `apps/server/src/cloud/selfUpdate.test.ts`; and the grant holder (its
+       section, Seams): `apps/server/src/cloud/serviceProtocol.ts`, `apps/server/src/cloud/bootService.ts`,
+       `apps/server/src/cloud/bootService.test.ts`, `apps/server/src/serviceLauncher.test.ts`.
+     - A shared shell cache (its section): `apps/web/src/connection/storage.ts` and
+       `apps/web/src/connection/storage.browser.test.ts`.
      - The decision judge's setting (below): `packages/contracts/src/settings.ts`,
        `packages/shared/src/serverSettings.ts`, `packages/shared/src/serverSettings.test.ts`,
        `apps/web/src/components/settings/settingsSearch.ts`,
@@ -2534,7 +2545,7 @@ it fails instead. The steps below are what the script encodes and what stays a p
      - Mark unread from here (its section above): `packages/contracts/src/orchestrationV2.ts`,
        `apps/server/src/orchestration-v2/Orchestrator.ts`,
        `packages/client-runtime/src/operations/commands.ts`, `apps/web/src/hooks/useThreadActions.ts`,
-       `apps/web/src/components/Sidebar.logic.ts`,
+       `packages/client-runtime/src/state/threadStatus.ts`,
        `apps/web/src/components/chat/TimelineAssistantRows.tsx`,
        `apps/web/src/components/chat/MessagesTimeline.tsx`,
        `apps/web/src/components/chat/useTimelineFollow.ts`, and `apps/web/src/components/ChatView.tsx`.
@@ -2652,12 +2663,12 @@ it fails instead. The steps below are what the script encodes and what stays a p
      `thread/tools.ts` takes `ThreadParkedKindWord`. In tests: `apps/web/test/fakeEnvironment.ts` has
      `answerStreamRpc` (a subscription the test pushes snapshots into), `runningRun` and the
      `userItem` export (upstream dropped both as unused in 5305; the Tracker's hold case uses them),
+     `threadWithQuestion` (upstream dropped it as unused; the question panel's cases use it),
      and a thread's `delegateOf`
      (a subagent `delegate_task` started, which has a composer, unlike `providerSubagentOf`),
      `core.test.ts`'s `t3_park` case holds its own refusal (a delegated child) and the server's it passes on (a side chat, a
-     placeholder), and reads the stored kind through `parkKind`, and `ChatView.logic.test.ts`,
-     `composerSend.logic.test.ts` and `useQueuedRunEdit.browser.test.tsx` carry the `parkedContexts`
-     slot.
+     placeholder), and reads the stored kind through `parkKind`, and `composerSend.logic.test.ts` and
+     `useQueuedRunEdit.browser.test.tsx` carry the `parkedContexts` slot.
    - Most conflicts are two lists growing at once (imports, surface kinds, layers, test cases):
      keep both.
    - `apps/server/src/provider/agentContextBudget.json` must equal the measured size exactly; the fork's
@@ -2883,6 +2894,20 @@ uninstall`, then reopen it.
   viewport size on Enter" timed out (15 s, its "Advanced" click took 33 s) in the 5706 verify's full
   suite and not in its baseline; the fork changes neither the test nor its source. Run alone on the
   rebased head, it passed three times out of three.
+- Thirteen `t3` tests fail on this Mac on the plain `v0.1.14-nightly.20261205.5772` tag (its
+  baseline) and in that upgrade's verify alike, none in a file the fork changes:
+  `apps/server/src/cli/invocation.test.ts` "requires the npm prefix's bin to point to the running
+  package"; `apps/server/src/cli/triage.test.ts`'s two "launches … with the triage prompt" cases;
+  `apps/server/src/process/SpawnWorker.test.ts` "preserves stdin, large output, env, cwd, literal
+  args and additional descriptors"; `apps/server/src/usage/UsageService.test.ts` "returns other
+  providers' usage while Muse home discovery is still pending" and "retains Codex reconciliation and
+  partial coverage …"; `apps/server/src/vcs/GitVcsDriver.test.ts`'s three "checkpoint bulk staging
+  cleans operation-owned packs after …" cases; `apps/server/src/vcs/GitVcsDriverCore.test.ts` "runs
+  background Git in its own lane …" and "fetches the selected worktree base for Changes";
+  `apps/server/src/orchestration-v2/Adapters/ClaudeAgentSdkQueryRunner.test.ts` "stops a job the CLI
+  detached before a poll saw it when the session closes"; and
+  `apps/server/src/provider/Drivers/ClaudeSkills.test.ts` "merges plugin enablement and selects
+  installs in native registry order". `t3`'s test script exits 1 on them.
 - Run tests by hand from a shell T3 Code started (an agent's terminal) with
   `env -u T3CODE_PORT -u T3CODE_HOST`: with the service's values inherited, every web browser test
   that renders `AppRoot` over the fake environment hangs to its 15 s timeout (checked on the plain
