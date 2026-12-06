@@ -19,7 +19,8 @@
 //
 // T3_FORK_CHECKOUT (the fork checkout, ~/repos/t3code by default), T3_FORK_APPLICATIONS_DIR
 // (install.sh's), T3_FORK_ROLE_FILE, T3_FORK_SKILL, T3_FORK_FETCH_TIMEOUT_MS and
-// T3_FORK_UPSTREAM_RETRY_AFTER_MS are for that test and a live check.
+// T3_FORK_UPSTREAM_RETRY_AFTER_MS are for that test and a live check; it sets the server's own
+// T3CODE_HOME too, for the projects it reads (`projectAt`).
 //
 // A workflow file may not import effect (the workflow skill, rule 4), so Node is its only way to
 // run a process or read the environment and the disk.
@@ -29,6 +30,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
 
 const { workflow, step, agent, ask, sleep, skip, stop, title, runs, store, daily, Tick } = T3;
 
@@ -232,6 +234,49 @@ const forkBuilds = (checkout: string) =>
         text.split("\n").map((line) => line.split(" ")),
       ),
   );
+
+// The version build.sh last recorded for `sha`: the build that is the pushed fork/main. Not the
+// agents' account: run d3941d57's fix round rebuilt, and the install still asked for the upgrade's.
+const builtFrom = Effect.fn("builtFrom")(function* (checkout: string, sha: string) {
+  const version = (yield* forkBuilds(checkout)).findLast(([, commit]) => commit === sha)?.[0];
+  // Checked here for buildCheckout's reason: a bad `returns` value pauses the run.
+  if (version === undefined || !FORK_VERSION.test(version)) {
+    return yield* Effect.fail(new Error(`build.sh recorded no fork build of ${sha}`));
+  }
+  return version;
+});
+
+// Whether T3 has a project at `checkout`, which `agent`'s `project` needs. The workflow API has no
+// lookup, so this reads the server's table as ProjectStore.ts's findActiveByWorkspaceRoot does.
+const projectAt = Effect.fn("projectAt")(function* (checkout: string) {
+  const found = yield* Effect.try({
+    try: () => {
+      const home = process.env.T3CODE_HOME ?? NodePath.join(NodeOS.homedir(), ".t3");
+      const db = new NodeSqlite.DatabaseSync(NodePath.join(home, "userdata", "statev2.sqlite"), {
+        readOnly: true,
+        timeout: 5_000,
+      });
+      try {
+        return db
+          .prepare(
+            "SELECT 1 FROM projection_projects WHERE workspace_root = ? AND deleted_at IS NULL",
+          )
+          .get(checkout);
+      } finally {
+        db.close();
+      }
+    },
+    catch: (error) => new Error(`could not read T3's projects: ${String(error)}`),
+  });
+  if (found === undefined) {
+    return yield* Effect.fail(
+      new Error(
+        `no T3 project is registered at ${checkout}: add it in T3 Code, or \`t3 project add ${checkout}\``,
+      ),
+    );
+  }
+  return null;
+});
 
 // The highest numbered migration at `ref`: upstream's own head, as FORK.md's step 1 reads it.
 const migrationHead = (checkout: string, ref: string) =>
@@ -595,7 +640,6 @@ type Finding = typeof Finding.Type;
 const Review = Schema.Struct({ findings: Schema.Array(Finding) });
 const Fixed = Schema.Struct({
   pushedSha: Schema.String,
-  buildVersion: BuildVersion,
   verify: Verify,
   answers: Schema.Array(
     Schema.Struct({
@@ -635,7 +679,7 @@ const upgradeBrief = (role: Role, upstream: Upstream, target: string) =>
     `- ${WHEN_DONE}`,
     "",
     "Your result (t3_submit_output):",
-    "- Done: outcome \"built\", the pushed fork/main SHA, the backup branch, the build version, verify's failures split into Known noise (each with the entry that covers it) and new ones, and `report`: what plan listed and how each item was settled, each conflict and how it was resolved (FORK.md seams file by file), verify's result quoted with the baseline comparison, the live check, and where the plan, verify and build logs are.",
+    "- Done: outcome \"built\", the pushed fork/main's full SHA, the backup branch, the build version, verify's failures split into Known noise (each with the entry that covers it) and new ones, and `report`: what plan listed and how each item was settled, each conflict and how it was resolved (FORK.md seams file by file), verify's result quoted with the baseline comparison, the live check, and where the plan, verify and build logs are.",
     '- At every point the skill or FORK.md says to ask the owner: outcome "needs-owner" with the question in plain words and your pick. The owner\'s answer comes back in this thread.',
   ].join("\n");
 
@@ -678,7 +722,7 @@ const fixBrief = (role: Role, findings: ReadonlyArray<{ readonly id: string } & 
     noReview(role),
     WHEN_DONE,
     "",
-    'Your result (t3_submit_output): the pushed fork/main SHA (the same one when nothing changed), the build version, verify\'s failures as before, and one answer per finding id: "fixed", "wrong" (the note says why), or "open" (the note says what the owner must decide).',
+    'Your result (t3_submit_output): the pushed fork/main\'s full SHA (the same one when nothing changed), verify\'s failures as before, and one answer per finding id: "fixed", "wrong" (the note says why), or "open" (the note says what the owner must decide).',
   ].join("\n");
 
 // The skill's step 6, for the owner once the install is launched.
@@ -800,6 +844,7 @@ const claimOrigin = Effect.fn("claimOrigin")(function* (
 // What an installer needs to finish an upgrade, checked before it offers one rather than found
 // hours in (FORK.md, "Installing").
 const canUpgrade = Effect.fn("canUpgrade")(function* (checkout: string) {
+  yield* projectAt(checkout);
   // origin's own commit, so "up to date": it still reaches receive-pack, which needs write access.
   yield* network(
     checkout,
@@ -1073,6 +1118,13 @@ const upgradeAndInstall = Effect.fn("upgradeAndInstall")(function* (
           quiet: "45 minutes",
           brief: fixBrief(role, findings),
         })).value;
+  const recorded = yield* step.try(
+    "build-version",
+    { returns: BuildVersion },
+    builtFrom(upstream.checkout, shipped.pushedSha),
+  );
+  if (recorded.outcome === "failed") return yield* stop(`not installed: ${recorded.reason}`);
+  const buildVersion = recorded.value;
   const answered = new Map(shipped.answers.map((answer) => [answer.id, answer]));
   const blockers = [
     ...shipped.verify.newFailures.map((failure) => `verify: ${failure}`),
@@ -1090,7 +1142,7 @@ const upgradeAndInstall = Effect.fn("upgradeAndInstall")(function* (
       "blockers",
       `The fork on ${target} has ${blockers.length} blocker(s) left: go on anyway?`,
       {
-        title: `The fork on ${target} (build ${shipped.buildVersion}) still has ${blockers.length} blocker(s) after the fix round: ${blockers.join("; ")}. Go on anyway?`,
+        title: `The fork on ${target} (build ${buildVersion}) still has ${blockers.length} blocker(s) after the fix round: ${blockers.join("; ")}. Go on anyway?`,
         choices: ["Go on", "Stop"],
         data: { blockers },
         timeout: ANSWER_WITHIN,
@@ -1103,7 +1155,7 @@ const upgradeAndInstall = Effect.fn("upgradeAndInstall")(function* (
     }
   }
 
-  const { pushedSha, buildVersion, verify } = shipped;
+  const { pushedSha, verify } = shipped;
   return {
     target,
     pushedSha,
@@ -1121,12 +1173,12 @@ const localDay = (iso: string) => {
   return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`;
 };
 
-// Version 5 (the installer's upgrade offer, and the claim on origin). Version 4 is not kept: the
-// server holds a file back while it drops a version with unfinished runs, and loads it once they end
-// (WorkflowRuntime.ts, HELD_RETRY).
+// Version 6 (the install takes build.sh's record of the pushed fork/main; a project before any
+// claim). Version 5 is not kept: the server holds a file back while it drops a version with
+// unfinished runs, and loads it once they end (WorkflowRuntime.ts, HELD_RETRY).
 export default workflow(
   NAME,
-  { version: 5, payload: Tick, triggers: [daily("08:00")] },
+  { version: 6, payload: Tick, triggers: [daily("08:00")] },
   Effect.fn(function* (tick, self) {
     const role = yield* step.try("role", { returns: Role }, readRole);
     if (role.outcome === "failed") return yield* stop(`no role: ${role.reason}`);
@@ -1276,6 +1328,14 @@ export default workflow(
     }
     const held = yield* heldClaim(upstream);
     if (held !== null && held.age < CLAIM_LIVE_MS) return yield* skip(upgrading(held));
+    // Before the question, as the installer's can-upgrade: an upgrade with no project to start its
+    // agent in would pause there holding both claims.
+    const project = yield* step.try(
+      "project",
+      { returns: Schema.Null },
+      projectAt(upstream.checkout),
+    );
+    if (project.outcome === "failed") return yield* stop(`not upgraded: ${project.reason}`);
     yield* title(`Upgrade the fork to ${target}?`);
 
     const approved = yield* askAnnounced("approve", `Upgrade the fork to ${target}?`, {
