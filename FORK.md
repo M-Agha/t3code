@@ -1767,6 +1767,22 @@ stops before the install".
   first waits is refused by `auto-install.sh`'s lock, and the run stops with that reason. With no
   newer Nightly the next morning's run offers fork/main's build when the Fork app is older (an
   install that was launched and failed).
+- **The build an upgrade installs** (2026-12-06, run d3941d57): the last one build.sh recorded for
+  the fork/main the run finally pushed (`builtFrom`, read from `fork-builds` after the fix round in
+  the `build-version` step), never the agents' account of it; none recorded stops the run before the
+  install question. d3941d57's fix round rebuilt, and its install asked for the upgrade step's
+  build, which `release/` no longer held. _Rejected:_ the build version the agents report (v5, which
+  that run showed can be stale); the newest build in `release/` (a build from another branch would
+  pass as fork/main's).
+- **A T3 project before any claim** (2026-12-06, run d3941d57): the upgrade's agents start in a T3
+  project at the checkout, and d3941d57 paused there, holding both claims, on a Mac with none.
+  `projectAt` checks it before the offer: the upgrader in a `project` step before `approve`, an
+  installer in `canUpgrade`; with none the upgrader stops, an installer offers no upgrade, both
+  naming the path. The workflow API has no project lookup, so `projectAt` reads
+  `projection_projects` in the server's state database read-only, as ProjectStore.ts's
+  `findActiveByWorkspaceRoot` does. _Rejected:_ checking after the answer (a question the run cannot
+  finish); adding a lookup to the workflow API (a seam in upstream's `WorkflowAgents` and each of its
+  stand-ins); the `t3` CLI (no project listing).
 - **Installed as a copy:** `install.sh` copies the file into `~/.t3/workflows` once the app is in
   place (a differing copy, an edit in the Workflows page, goes to `~/.claude/trash` first), so a
   branch switched in the checkout never changes what runs. A body changed while a run is unfinished
@@ -1801,7 +1817,10 @@ stops before the install".
   on top of origin's fork/main through an Upgrade", "refuses to reset over a built, unpushed commit
   …", "upgrades from origin's fork/main as it is at the answer, …", "as the upgrader, offers to
   build fork/main upgraded on the other machine" and "… offers no build of a fork/main this clone
-  holds or built" cover the move and the build offer.
+  holds or built" cover the move and the build offer; "installs the fix round's rebuild of fork/main,
+  …" and "stops before the install question when build.sh recorded no build …" the build an upgrade
+  installs; "stops before asking, and claims nothing, when no T3 project is at the checkout" and
+  "as an installer, offers no upgrade it cannot finish, …" the project.
   `apps/server/src/cloud/forkServiceRuntime.test.ts`: "counts a workflow run only while code of it
   runs, …" and "passes --role through the launchd job …" (auto-install.sh), "copies the upgrade
   workflow into the T3 home …" and "records the --role it is given …" (install.sh), and "stamps
@@ -1813,7 +1832,8 @@ stops before the install".
 - **Conflict guidance:** a change to upstream's workflow API reaches the file only when it loads
   (each call refuses an option it does not take), so the test fails first; follow it. If upstream
   changes `workflow_runs`' or `workflow_steps`' statuses, kinds or columns, follow them in
-  `active_runs`.
+  `active_runs`; if it changes `projection_projects`' `workspace_root` or `deleted_at`, or how
+  `findActiveByWorkspaceRoot` matches a path, follow it in `projectAt`.
 
 ### Translation
 
@@ -2829,7 +2849,8 @@ under the background service is its launch agent's: after the first install, che
 `scripts/fork/build.sh` installs the dependencies itself first (OPEN #19).
 
 To be offered the upgrade ("The daily upgrade workflow", When the upgrader has not upgraded), an
-installer also needs what the workflow's `canUpgrade` checks before each offer: push access to
+installer also needs what the workflow's `canUpgrade` checks before each offer: a T3 project at
+the checkout (the upgrade's agents start in it; the upgrader checks this too), push access to
 origin, the t3code-fork skill at `~/.claude/skills/t3code-fork/SKILL.md` (a link into its repo), and
 a checkout whose author and committer emails (`git var`, so `user.email`, `author.email`,
 `committer.email` and the environment) are fork/main's committer's, as a rebase rewrites every fork

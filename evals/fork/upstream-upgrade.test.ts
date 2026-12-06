@@ -8,6 +8,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
@@ -108,6 +109,8 @@ const machine = (options: {
   readonly pushDenied?: boolean;
   /** No t3code-fork skill file. */
   readonly noSkill?: boolean;
+  /** No T3 project at the checkout. */
+  readonly noProject?: boolean;
 }) => {
   const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-fork-upgrade-"));
   const upstream = NodePath.join(root, "upstream");
@@ -201,6 +204,17 @@ const machine = (options: {
   const roleFile = NodePath.join(root, "upstream-upgrade.role");
   const skill = NodePath.join(root, "SKILL.md");
   if (options.noSkill !== true) write(skill, "the t3code-fork skill\n");
+  // The server's projects, with only the columns the workflow reads (ProjectStore.ts has them all).
+  const home = NodePath.join(root, "t3");
+  NodeFS.mkdirSync(NodePath.join(home, "userdata"), { recursive: true });
+  const db = new NodeSqlite.DatabaseSync(NodePath.join(home, "userdata", "statev2.sqlite"));
+  db.exec("CREATE TABLE projection_projects (workspace_root TEXT NOT NULL, deleted_at TEXT)");
+  // A deleted project at the checkout is none.
+  db.prepare("INSERT INTO projection_projects VALUES (?, ?)").run(checkout, "2026-12-01T00:00:00Z");
+  if (options.noProject !== true) {
+    db.prepare("INSERT INTO projection_projects VALUES (?, NULL)").run(checkout);
+  }
+  db.close();
   const role = options.role === undefined ? "upgrader" : options.role;
   if (role !== null) write(roleFile, `${role}\n`);
   tool(
@@ -231,6 +245,7 @@ const machine = (options: {
     T3_FORK_APPLICATIONS_DIR: apps,
     T3_FORK_ROLE_FILE: roleFile,
     T3_FORK_SKILL: skill,
+    T3CODE_HOME: home,
   });
   return {
     upstream,
@@ -358,14 +373,24 @@ const answer = (
 ) => workflows.signal({ runId, wait: name }, value, { id: `${runId}/${name}` });
 
 const step = (turn: AgentTurnInput) => turn.origin.step;
-const built = (pushedSha: string, buildVersion = VERSION) => ({
-  outcome: "built",
-  pushedSha,
-  backupBranch: "fork/main-pre-5150",
-  buildVersion,
-  verify: { knownNoise: ["DesktopLinuxUrlHandler.test.ts (Known noise: APFS)"], newFailures: [] },
-  report: "plan: two migrations, no conflicts",
-});
+/** The line build.sh adds to the record of machine()'s checkout for a build of `commit`. */
+const recordBuild = (version: string, commit: string) => {
+  const checkout = process.env.T3_FORK_CHECKOUT;
+  if (checkout === undefined) throw new Error("no machine() to build in");
+  NodeFS.appendFileSync(NodePath.join(checkout, ".git", "fork-builds"), `${version} ${commit}\n`);
+};
+/** The upgrade's result, once its build.sh recorded `buildVersion`. */
+const built = (pushedSha: string, buildVersion = VERSION) => {
+  recordBuild(buildVersion, pushedSha);
+  return {
+    outcome: "built",
+    pushedSha,
+    backupBranch: "fork/main-pre-5150",
+    buildVersion,
+    verify: { knownNoise: ["DesktopLinuxUrlHandler.test.ts (Known noise: APFS)"], newFailures: [] },
+    report: "plan: two migrations, no conflicts",
+  };
+};
 const finding = (severity: "P1" | "P3", file: string) => ({
   severity,
   file,
@@ -846,10 +871,10 @@ upgradeIt(
       case "review-simplicity":
         return { output: { findings: [finding("P3", "FORK.md")] } };
       case "fix":
+        recordBuild(FIXED_VERSION, "bbb222");
         return {
           output: {
             pushedSha: "bbb222",
-            buildVersion: FIXED_VERSION,
             verify: { knownNoise: [], newFailures: [] },
             answers: [
               { id: "C1", outcome: "open", note: "needs the owner's call" },
@@ -1014,6 +1039,67 @@ upgradeIt(
     const expected = `not installed: release/ holds ${FIXED_VERSION}, not ${VERSION}; nothing launched`;
     return [
       ...(ended?.status === "stopped" && ended.detail?.includes(expected) === true
+        ? []
+        : [`It ended ${ended?.status}: ${ended?.detail}`]),
+      ...(m.launches().length === 0 ? [] : ["It launched auto-install.sh."]),
+    ];
+  }),
+);
+
+// Run d3941d57: the fix round rebuilt fork/main, and the install asked for the upgrade's build.
+const rebuilt = (pushedSha: string) => (turn: AgentTurnInput) => {
+  switch (step(turn)) {
+    case "upgrade":
+      return { output: built("aaa111") };
+    case "review-correctness":
+      return { output: { findings: [finding("P3", "FORK.md")] } };
+    case "fix":
+      recordBuild(FIXED_VERSION, "aaa111");
+      return {
+        output: {
+          pushedSha,
+          verify: { knownNoise: [], newFailures: [] },
+          answers: [{ id: "C1", outcome: "fixed", note: "done" }],
+        },
+      };
+    default:
+      return { output: { findings: [] } };
+  }
+};
+upgradeIt(
+  "installs the fix round's rebuild of fork/main, not the upgrade's build",
+  rebuilt("aaa111"),
+  Effect.fn(function* (workflows, world) {
+    const m = machine({ newer: true, installed: BASE_BUILD, release: FIXED_VERSION });
+    const runId = yield* start(workflows, "a");
+    const install = titleOf(yield* upgradeThenInstall(workflows, runId));
+    const ended = Option.getOrUndefined(
+      yield* world.reaches(workflows, runId, "completed", "stopped", "paused"),
+    );
+    return [
+      ...(install?.title.startsWith(`Install the fork build ${FIXED_VERSION} now?`) === true
+        ? []
+        : [`It asked ${install?.title}`]),
+      ...(ended?.status === "completed" ? [] : [`It ended ${ended?.status}: ${ended?.detail}`]),
+      ...(m.launches().length === 1 ? [] : [`It launched ${m.launches().length} times.`]),
+    ];
+  }),
+);
+
+upgradeIt(
+  "stops before the install question when build.sh recorded no build of the pushed fork/main",
+  rebuilt("ccc333"),
+  Effect.fn(function* (workflows, world) {
+    const m = machine({ newer: true, installed: BASE_BUILD, release: FIXED_VERSION });
+    const runId = yield* start(workflows, "a");
+    yield* asked(workflows, runId, "approve");
+    yield* answer(workflows, runId, "approve", { choice: "Upgrade" });
+    const ended = Option.getOrUndefined(
+      yield* world.reaches(workflows, runId, "stopped", "completed", "paused"),
+    );
+    const expected = "not installed: build.sh recorded no fork build of ccc333";
+    return [
+      ...(ended?.status === "stopped" && ended.detail === expected
         ? []
         : [`It ended ${ended?.status}: ${ended?.detail}`]),
       ...(m.launches().length === 0 ? [] : ["It launched auto-install.sh."]),
@@ -1530,6 +1616,37 @@ upgradeIt(
   }),
 );
 
+// Run d3941d57 paused at its agent, with no project to start it in, holding both claims.
+upgradeIt(
+  "stops before asking, and claims nothing, when no T3 project is at the checkout",
+  clean,
+  Effect.fn(function* (workflows, world) {
+    const m = machine({ newer: true, noProject: true });
+    const runId = yield* start(workflows, "a");
+    let ended = Option.getOrUndefined(
+      yield* world.reaches(workflows, runId, "stopped", "waiting", "completed", "paused"),
+    );
+    // Asked anyway: answered, so a check after the claims shows.
+    if (ended?.status === "waiting") {
+      yield* answer(workflows, runId, "approve", { choice: "Upgrade" });
+      ended = Option.getOrUndefined(
+        yield* world.reaches(workflows, runId, "stopped", "completed", "paused"),
+      );
+    }
+    const stored = yield* workflows.stored("upstream-upgrade/checkout");
+    return [
+      ...(ended?.status === "stopped" &&
+      ended.detail?.startsWith(`not upgraded: no T3 project is registered at ${m.checkout}:`) ===
+        true
+        ? []
+        : [`It ended ${ended?.status}: ${ended?.detail}`]),
+      ...(m.claim() === "" ? [] : [`origin's claim is ${JSON.stringify(m.claim())}`]),
+      ...(stored.length === 0 ? [] : [`The store holds ${JSON.stringify(stored)}`]),
+      ...(world.turns.length === 0 ? [] : ["It started an agent."]),
+    ];
+  }),
+);
+
 upgradeIt(
   "as an installer, offers no upgrade it cannot finish, and says why",
   () => ({}),
@@ -1560,7 +1677,13 @@ upgradeIt(
       {
         key: "skill",
         options: { noSkill: true, installedFromCheckout: true, installed: BASE_BUILD },
-        reason: (skill: string) => `no t3code-fork skill at ${skill}`,
+        reason: (m: { skill: string }) => `no t3code-fork skill at ${m.skill}`,
+      },
+      {
+        key: "project",
+        options: { noProject: true, installedFromCheckout: true, installed: BASE_BUILD },
+        reason: (m: { checkout: string }) =>
+          `no T3 project is registered at ${m.checkout}: add it in T3 Code, or \`t3 project add ${m.checkout}\``,
       },
     ];
     for (const [at, { key, options, reason, ...rest }] of cases.entries()) {
@@ -1572,7 +1695,7 @@ upgradeIt(
       const run = Option.getOrUndefined(
         yield* world.reaches(workflows, runId, "waiting", "skipped", "stopped", "paused"),
       );
-      const why = reason(m.skill);
+      const why = reason(m);
       const able = yield* attempt(workflows, runId, "can-upgrade");
       if (able?.outcome !== "failed" || able.reason?.includes(why) !== true) {
         problems.push(`${key}: can-upgrade recorded ${JSON.stringify(able)}`);
