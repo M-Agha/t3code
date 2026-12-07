@@ -81,7 +81,7 @@ reasons are the ones they accepted.
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
 upstream release the fork sits on (`git merge-base fork/main upstream/main`). Today that is
-`v0.1.14-nightly.20261205.5772`, whose last upstream migration is 130.
+`v0.1.15-nightly.20261207.5864`, whose last upstream migration is 133.
 
 ### Questions and decisions
 
@@ -2443,7 +2443,9 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `ThreadDecisions` or lists the methods: `apps/server/src/ws.test.ts`,
        `apps/server/src/peer/PeerForwarding.test.ts`, `apps/server/src/mcp/linkOrigin.test.ts`,
        `apps/server/src/mcp/toolkits/core.test.ts`,
-       `packages/client-runtime/src/state/commandPermissions.test.ts`.
+       `packages/client-runtime/src/state/commandPermissions.test.ts`, and upstream's wire benchmark
+       harness, `apps/server/integration/wireTransferBenchmark.integration.test.ts` (since 5864; the typecheck
+       and the full suite's t3 run read it).
      - `t3_park` and `t3_question`, the MCP thread toolkit:
        `apps/server/src/mcp/toolkits/thread/tools.ts`,
        `apps/server/src/mcp/toolkits/thread/handlers.ts`, and the budget they grow,
@@ -2494,7 +2496,9 @@ it fails instead. The steps below are what the script encodes and what stays a p
        saved `side-chat`). The fork's kinds `decisions`, `parked` and `artifacts` sit right after
        `issue` (before `thread`) in `RIGHT_PANEL_KINDS`, the surface union and the tab switches, and
        among the singletons (after `pull-requests`) in `closedViewStore.ts`'s check and
-       `rightPanelStore.ts`'s `singletonSurface`.
+       `rightPanelStore.ts`'s `singletonSurface`. Since 5864 upstream lazy-loads its panels in
+       `RightPanelSurfaceContent.tsx` behind `Suspense` (`apps/web/src/components/chat/rightPanelSurfacePreload.ts`); the fork's
+       panels stay eager imports, and `preloadRightPanelSurface` leaves their kinds to its default.
      - The `decisions.toggle` shortcut: `packages/contracts/src/keybindings.ts`,
        `packages/shared/src/keybindings.ts` and `apps/web/src/components/settings/KeybindingsSettings.logic.ts`
        (MAIN-104 kept the chord, `mod+shift+y`).
@@ -2667,8 +2671,10 @@ it fails instead. The steps below are what the script encodes and what stays a p
      and a thread's `delegateOf`
      (a subagent `delegate_task` started, which has a composer, unlike `providerSubagentOf`),
      `core.test.ts`'s `t3_park` case holds its own refusal (a delegated child) and the server's it passes on (a side chat, a
-     placeholder), and reads the stored kind through `parkKind`, and `composerSend.logic.test.ts` and
-     `useQueuedRunEdit.browser.test.tsx` carry the `parkedContexts` slot.
+     placeholder), and reads the stored kind through `parkKind`, and `composerSend.logic.test.ts`,
+     `useQueuedRunEdit.browser.test.tsx` and `apps/web/src/components/ChatView.logic.test.ts`'s
+     `snapshotComposerSend` case
+     (since 5864) carry the `parkedContexts` slot.
    - Most conflicts are two lists growing at once (imports, surface kinds, layers, test cases):
      keep both.
    - `apps/server/src/provider/agentContextBudget.json` must equal the measured size exactly; the fork's
@@ -2907,7 +2913,22 @@ uninstall`, then reopen it.
   `apps/server/src/orchestration-v2/Adapters/ClaudeAgentSdkQueryRunner.test.ts` "stops a job the CLI
   detached before a poll saw it when the session closes"; and
   `apps/server/src/provider/Drivers/ClaudeSkills.test.ts` "merges plugin enablement and selects
-  installs in native registry order". `t3`'s test script exits 1 on them.
+  installs in native registry order". `t3`'s test script exits 1 on them. On the plain
+  `v0.1.15-nightly.20261207.5864` tag (its baseline) and in that upgrade's verify, the same fail
+  except "runs background Git in its own lane …" (it failed again in the second 5864 verify), and
+  `apps/server/src/workflows/WorkflowRuntime.test.ts` "a load that cannot find a helper counts it
+  among the files it imports" fails beside them (its helper path comes back relative through
+  `/private/var`, the temp dir's real path).
+- `apps/web/src/components/Sidebar.search.browser.test.tsx` "keeps the search query and results
+  after opening a result" (a click timeout) fails on the plain `v0.1.15-nightly.20261207.5864` tag
+  and in that upgrade's verify; `apps/web/src/components/settings/ProviderModelsSection.browser.test.tsx`
+  "keeps custom model drafts until they save …" failed in that baseline only.
+- The fork's `apps/web/src/components/chat/UnreadFromHere.browser.test.tsx` "does not jump after the
+  user scrolled to the end before the divider was decided" failed once (the divider was at the top)
+  in the second 5864 verify's full suite, and passed in that verify's fork test files, in the first
+  5864 verify and three times out of three alone (16 tests). Why the load lets the jump through is
+  _unverified_; a guess is that the scroll-to-end command lands before upstream's opening restore
+  settles and reads as that restore.
 - Run tests by hand from a shell T3 Code started (an agent's terminal) with
   `env -u T3CODE_PORT -u T3CODE_HOST`: with the service's values inherited, every web browser test
   that renders `AppRoot` over the fake environment hangs to its 15 s timeout (checked on the plain
