@@ -218,6 +218,45 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
     }),
   );
 
+  // Fork: off unless opted in (FORK.md, "Telemetry off by default").
+  it.effect("sends nothing without T3CODE_TELEMETRY_ENABLED outside CI, and sends when true", () =>
+    Effect.gen(function* () {
+      const unset = yield* sendFor(1, respondWithStatus(204), recordTwentyEvents, undefined, {});
+      assert.deepEqual(unset, []);
+      const optedIn = yield* sendFor(1, respondWithStatus(204), recordTwentyEvents, undefined, {
+        T3CODE_TELEMETRY_ENABLED: true,
+      });
+      assert.equal(optedIn.length, 1);
+    }).pipe(Effect.provideService(HostProcess.Environment, {})),
+  );
+
+  it.effect("under the desktop, only the login shell's T3CODE_TELEMETRY_ENABLED=true sends", () =>
+    Effect.gen(function* () {
+      const env: NodeJS.ProcessEnv = { T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1" };
+      const batches = yield* sendFor(
+        0,
+        respondWithStatus(204),
+        Effect.gen(function* () {
+          const analytics = yield* AnalyticsService.AnalyticsService;
+          yield* analytics.record("test.before-discovery");
+          yield* analytics.flush;
+          delete env.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING;
+          yield* analytics.record("test.shell-unset");
+          yield* analytics.flush;
+          env.T3CODE_TELEMETRY_ENABLED = "true";
+          yield* analytics.record("test.shell-opted-in");
+          yield* analytics.flush;
+        }),
+        undefined,
+        {},
+      ).pipe(Effect.provideService(HostProcess.Environment, env));
+      assert.deepEqual(
+        batches.flat().map((event) => event.event),
+        ["test.shell-opted-in"],
+      );
+    }),
+  );
+
   it.effect("sends an anonymous event under its own id and without the install id", () =>
     Effect.gen(function* () {
       const batches = yield* sendFor(

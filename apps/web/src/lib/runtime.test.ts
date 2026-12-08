@@ -44,6 +44,20 @@ describe("web runtime relay telemetry policy", () => {
       server: false,
       exports: false,
     },
+    // Fork: the hosted app too waits for its server (FORK.md, "Telemetry off by default").
+    {
+      surface: "hosted app before its server has answered",
+      desktopBridge: undefined,
+      location: new URL("https://app.example.test/"),
+      exports: false,
+    },
+    {
+      surface: "hosted app whose server opted in",
+      desktopBridge: undefined,
+      location: new URL("https://app.example.test/"),
+      server: true,
+      exports: true,
+    },
   ])("applies $surface before the first relay span", async (surface) => {
     const { desktopBridge, exports } = surface;
     vi.resetModules();
