@@ -79,6 +79,7 @@ reasons are the ones they accepted.
 | `(fork) service: the service starts through a grant holder built once, so upgrades keep its grant`    | The grant holder              |
 | `(fork) workflows: T3 notifies each open workflow question, and a click opens its run`                | Workflow notifications        |
 | `(fork) workflows: Run now starts a scheduled workflow from the Workflows page`                       | Run now                       |
+| `(fork) telemetry: every sender is off unless T3CODE_TELEMETRY_ENABLED=true`                          | Telemetry off by default      |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -2576,6 +2577,67 @@ by hand only from the CLI (`t3 workflow start`); the Workflows page has no start
 - **When it goes:** when upstream can start a workflow from its own page. If upstream's start
   passes a payload of its own, give the upgrade workflow another way to tell a hand run, and drop
   the rest.
+### Telemetry off by default
+
+The owner's ask (2026-12-08): nothing leaves the machine for T3 or its vendors unless the owner turns
+it on, whatever the environment. Upstream sends product analytics and relay traces by default
+outside CI. The fork makes every such sender off by default; the opt-in is upstream's own switch,
+`T3CODE_TELEMETRY_ENABLED=true`, and the off switches stay (`DO_NOT_TRACK=1`,
+`T3CODE_TELEMETRY_ENABLED=false`, a managed policy's `limits.telemetry: false`, and for OTLP
+`T3CODE_OTEL_SDK_DISABLED`). The official and Nightly apps, which run upstream's code, are switched
+off by the dotfiles' environment instead.
+
+**Inventory** (swept 2026-12-08 at upstream 5864 for PostHog, ingest, Sentry, `crashReporter`,
+OTLP exporters, `sendBeacon`, telemetry, analytics and T3's hosts):
+
+| Sender (where)                                                                                                                                                                                          | Before                                                    | After                                    | Turned on by                                                                                 |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- | ---------------------------------------- | -------------------------------------------------------------------------------------------- |
+| Product analytics: PostHog batches to `ingest.t3.codes` with a built-in key (`apps/server/src/telemetry/AnalyticsService.ts`); carries every `record` call, clients' reported events and agent feedback | on outside CI                                             | off                                      | `T3CODE_TELEMETRY_ENABLED=true` in the server's environment, or in the desktop's login shell |
+| Relay connection traces: OTLP to Axiom with a build-time token (`isRelayTracingEnabled` in `packages/shared/src/otelEnvironment.ts`, read by the server, the desktop's IPC and, through them, the web)  | on outside CI, when the build has a token                 | off                                      | `T3CODE_TELEMETRY_ENABLED=true` in the process's environment at start (not the login shell)  |
+| The same traces from a hosted web build before its server answers (`relayTelemetryEnabled` in `apps/web/src/cloud/publicConfig.ts`)                                                                     | on                                                        | off until the server says                | the server it pairs with opting in                                                           |
+| Your own OTLP export: server traces, metrics and logs (`Observability.ts`, `serverLogger.ts`), desktop traces and logs (`DesktopObservability.ts`), browser traces relayed by the server (`http.ts`)    | off: no built-in endpoint                                 | unchanged                                | `T3CODE_OTLP_*_URL`, `OTEL_EXPORTER_OTLP_*`, or a URL in Settings → Diagnostics              |
+| Agent feedback reports (`FeedbackStore.ts`, sent as anonymous analytics events)                                                                                                                         | off (setting)                                             | off; analytics must be on too            | Settings → Labs → Agent feedback, plus `T3CODE_TELEMETRY_ENABLED=true`                       |
+| Mobile crash reports through the relay (`apps/mobile/.../observe.ts`, `RenderErrorBoundary.tsx`) and connection traces (`diagnosticsSetting.ts`)                                                        | on in a build with a relay URL (traces: with a token too) | **unchanged** (rule 5: mobile untouched) | the app's Diagnostics switches                                                               |
+
+`apps/mobile-nitro` has a connection-traces setting (default on) that nothing reads; the fork never
+builds either mobile app (install.sh builds the desktop only). Not senders, or not the fork's to
+switch: `packages/contracts/src/relay.ts` (the relay's ingest route, which runs on T3's servers in
+`infra/relay`); the desktop's resource monitor (local IPC); the dev runner, which already sets
+`T3CODE_TELEMETRY_ENABLED=false`; and the provider CLIs' own telemetry (Claude Code, Codex, the
+Cursor SDK). Functional traffic, left on: the model manifest from raw.githubusercontent.com, update
+checks (electron-updater, `t3 update`), T3 Connect (relay, Clerk sign-in, Publish agent activity,
+each behind its own sign-in or setting), provider sign-in and usage limits, MCP OAuth, speech and
+devices.
+
+- **Desktop opt-in:** the desktop starts its server before it has read the login shell. Analytics
+  then waits for the shell's value when the app's own environment has none (`enabledAtStartup`), so
+  `T3CODE_TELEMETRY_ENABLED=true` in a shell profile works as upstream's docs say. Relay tracing
+  resolves its config once at start, so it needs the variable in the app's environment; fork builds
+  carry no relay-tracing token anyway (the repo's `.env` has none), so it sends nothing either way.
+- **Seams:** `packages/shared/src/otelEnvironment.ts` (`?? false` in `isRelayTracingEnabled`;
+  `isCiEnvironment` and `CI_VARIABLES` deleted, as nothing else read them);
+  `apps/server/src/telemetry/AnalyticsService.ts` (`enabledByDefault` and `enabledAtStartup`);
+  `apps/web/src/cloud/publicConfig.ts` (`relayTelemetryEnabled` returns the server's answer alone);
+  the docs `docs/user/telemetry.md` and `docs/internals/08_product-analytics.md`. Each code seam
+  carries a `Fork:` comment naming this section.
+- **Tests:** `AnalyticsService.test.ts` "sends nothing without T3CODE_TELEMETRY_ENABLED outside CI,
+  and sends when true" and "under the desktop, only the login shell's T3CODE_TELEMETRY_ENABLED=true
+  sends"; `otelEnvironment.test.ts` "is off by default and on with T3CODE_TELEMETRY_ENABLED=true";
+  `apps/server/src/cloud/relayTracing.test.ts` "reports the server's relay tracing policy";
+  `apps/desktop/src/ipc/methods/window.test.ts` "reads the desktop host opt-out"; the hosted-app
+  cases in `apps/web/src/lib/runtime.test.ts`. Each fails with its seam reverted (2026-12-08).
+  Upstream's tests that assumed default-on were given the opt-in rather than changed in meaning.
+- **Tripwire:** `scripts/fork/telemetry-senders.test.ts` greps the apps' and packages' sources for
+  sender markers (OTLP exporter constructors, PostHog, the ingest host, Sentry, `crashReporter`,
+  `expo-observe`, `sendBeacon`) and fails when the list of files differs from its own. It catches a
+  new file, not a new sender inside a listed one.
+- **Conflict guidance:** when upstream changes a seam, keep its default off and its opt-in on
+  `T3CODE_TELEMETRY_ENABLED`. When upstream adds a sender (the tripwire fails, or a listed file's
+  diff in the rebase shows one), re-apply the fork's default to it: off unless the existing variable
+  or a setting turns it on, a test that fails without that, a row above, and the file in the
+  tripwire's list. If upstream brings back a reader of `isCiEnvironment` for a default, give that
+  reader `false` instead. A new upstream test expecting default-on gets the opt-in in its
+  environment. On each rebase, read `git diff <old>..<new>` of the inventory's files.
 
 ## Rules a rebase must keep
 
@@ -2639,6 +2701,8 @@ by hand only from the CLI (`t3 workflow start`); the Workflows page has no start
    their test, and the same refusals in upstream's second mobile client, `apps/mobile-nitro`
    (`composerParkRefusal.ts`, called first in `Composer.tsx`'s `send`, and its test): `/park` must
    never reach the provider from any client, and neither has a Parked tab.
+6. **Every telemetry and trace sender stays off by default** ("Telemetry off by default"):
+   `T3CODE_TELEMETRY_ENABLED=true` or a setting the owner turns on is the only way on.
 
 ## Rebasing onto upstream
 
