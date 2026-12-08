@@ -601,12 +601,15 @@ it.layer(NodeServices.layer)("scripts/fork/install.sh", (it) => {
       'cat "$HOME/identities" 2>/dev/null || echo "     0 valid identities found"',
     );
     // Logged, then the system's, ad hoc in place of a listed identity's hash, so the bundle is
-    // really signed in that order; CODESIGN_FAILS=1 fails the app's own call (with --identifier).
+    // really signed in that order; CODESIGN_FAILS=1 fails the app's own call (with --identifier),
+    // CODESIGN_FAILS=nested the helper's, CODESIGN_VERIFY_FAILS=1 every --verify.
     yield* tool(
       "codesign",
       [
         'echo "$*" >>"$HOME/codesign.log"',
         '[ "${CODESIGN_FAILS:-}" != 1 ] || [[ " $* " != *" --identifier "* ]] || exit 1',
+        '[ "${CODESIGN_FAILS:-}" != nested ] || [[ "$*" != *Helper.app* ]] || exit 1',
+        '[ "${CODESIGN_VERIFY_FAILS:-}" != 1 ] || [[ " $* " != *" --verify "* ]] || exit 1',
         "args=()",
         'for a in "$@"; do [[ $a =~ ^[0-9A-F]{40}$ ]] && a=-; args+=("$a"); done',
         'exec /usr/bin/codesign "${args[@]}"',
@@ -1298,6 +1301,7 @@ it.layer(NodeServices.layer)("scripts/fork/install.sh", (it) => {
   const firstHash = "1A".repeat(20);
   const secondHash = "2B".repeat(20);
   const otherHash = "3C".repeat(20);
+  const lastHash = "9F".repeat(20);
   it.effect.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
     "signs the app with this Mac's identity by its hash, nested code first, or leaves it ad hoc and says so",
     () =>
@@ -1328,7 +1332,7 @@ it.layer(NodeServices.layer)("scripts/fork/install.sh", (it) => {
           [
             identity(otherHash, "Apple Development: Someone (TEAM)"),
             identity(secondHash, `${signer} 2`),
-            identity(firstHash, signer),
+            identity(lastHash, signer),
             "     3 valid identities found",
             "",
           ].join("\n"),
@@ -1336,7 +1340,9 @@ it.layer(NodeServices.layer)("scripts/fork/install.sh", (it) => {
         yield* m.release(versions.current);
         const signed = yield* m.install();
         assert.equal(signed.code, 0, signed.stderr);
-        assert.include(signed.stdout, `Signed ${dest} with '${signer}' (${firstHash}).`);
+        // Its hash sorts after the others', so only the exact name can pick it.
+        assert.include(signed.stdout, `Signed ${dest} with '${signer}' (${lastHash}).`);
+        assert.notInclude(signed.stderr, "identities are named");
         const calls = (yield* appCalls).filter((line) => line.startsWith("--force"));
         assert.deepEqual(
           calls.map((line) => line.slice(line.indexOf(dest) + dest.length)),
@@ -1347,7 +1353,7 @@ it.layer(NodeServices.layer)("scripts/fork/install.sh", (it) => {
           ],
         );
         for (const line of calls) {
-          assert.include(line, `--sign ${firstHash} `);
+          assert.include(line, `--sign ${lastHash} `);
           assert.notInclude(line, "runtime");
           assert.notInclude(line, "--entitlements");
         }
@@ -1410,6 +1416,47 @@ it.layer(NodeServices.layer)("scripts/fork/install.sh", (it) => {
         assert.equal(verified.code, 0, verified.stderr);
         const shown = yield* runner.run({ command: "/usr/bin/codesign", args: ["-dv", dest] });
         assert.include(shown.stderr, "Signature=adhoc");
+      }).pipe(Effect.provide(ProcessRunner.layer)),
+  );
+
+  it.effect.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
+    "keeps the previous app when nothing verifies, and falls back to ad hoc when a helper fails to sign",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const m = yield* machine();
+        const dest = path.join(m.apps, appName);
+        yield* fs.writeFileString(
+          path.join(m.home, "identities"),
+          `${identity(firstHash, signer)}\n`,
+        );
+        yield* m.shim(versions.earlier);
+        yield* m.release(versions.earlier);
+        const first = yield* m.install();
+        assert.equal(first.code, 0, first.stderr);
+
+        // A bundle that does not verify after signing, ad hoc included: the previous app stays.
+        yield* m.release(versions.current);
+        const unverified = yield* m.install({ CODESIGN_VERIFY_FAILS: "1" });
+        assert.notEqual(unverified.code, 0);
+        assert.include(
+          unverified.stderr,
+          `could not sign ${dest} with '${signer}' (${firstHash}), nor ad hoc`,
+        );
+        assert.equal(yield* m.installedVersion, versions.earlier);
+
+        // A helper that fails to sign stops the identity's signing before the app's own call.
+        const before = (yield* m.codesignLog).length;
+        const nested = yield* m.install({ CODESIGN_FAILS: "nested" });
+        const appCall = (yield* m.codesignLog)
+          .slice(before)
+          .some((line) => line.includes(`--sign ${firstHash} --identifier`));
+        assert.isFalse(appCall);
+        assert.equal(nested.code, 0, nested.stderr);
+        assert.include(nested.stderr, `could not sign ${dest} with '${signer}' (${firstHash})`);
+        assert.notInclude(nested.stdout, "Signed ");
+        assert.equal(yield* m.installedVersion, versions.current);
       }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 
