@@ -19,7 +19,7 @@ import {
 import { PROJECT_FAVICON_EXTENSIONS } from "@t3tools/shared/projectFavicon";
 import { resolveEditorCommand } from "@t3tools/shared/editor";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { isRelayTracingEnabled } from "@t3tools/shared/otelEnvironment";
+import { isDoNotTrackSet, isRelayTracingEnabled } from "@t3tools/shared/otelEnvironment";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Effect from "effect/Effect";
@@ -150,9 +150,15 @@ export const installRelayTelemetryEnabled = Effect.fn("desktop.ipc.window.instal
         result: Schema.NullOr(Schema.Boolean),
         handler: () =>
           shellEnvironment.discoveryFinished.pipe(
-            Effect.map((known) =>
-              !policyAllows || !isRelayTracingEnabled(env) ? false : known ? true : null,
-            ),
+            Effect.map((known) => {
+              if (!policyAllows) return false;
+              if (isRelayTracingEnabled(env)) return known ? true : null;
+              // Fork: unset, the login shell decides, as it did under upstream's default on; an
+              // explicit opt-out answers at once (FORK.md, "Telemetry off by default").
+              const optedOut =
+                Boolean(env.T3CODE_TELEMETRY_ENABLED?.trim()) || isDoNotTrackSet(env);
+              return known || optedOut ? false : null;
+            }),
           ),
       }),
     );
