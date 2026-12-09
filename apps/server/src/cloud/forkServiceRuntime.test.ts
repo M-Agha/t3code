@@ -1704,6 +1704,17 @@ it.layer(NodeServices.layer)("scripts/fork/auto-install.sh", (it) => {
       }
       assert.deepEqual(yield* m.launchctl, []);
 
+      // No zip for it: refused at once, before the lock and before launchd.
+      const missing = yield* m.run(["--version", versions.current]);
+      assert.equal(missing.code, 1);
+      assert.include(
+        missing.stderr,
+        `auto-install: no build ${versions.current} in ${m.repo}/release; nothing was installed.`,
+      );
+      assert.deepEqual(yield* m.launchctl, []);
+
+      yield* fs.makeDirectory(`${m.repo}/release`);
+      yield* fs.writeFileString(`${m.repo}/release/T3-Code-${versions.current}-arm64.zip`, "");
       const started = yield* m.run(["--version", versions.current]);
       assert.equal(started.code, 0, started.stderr);
       const plist =
@@ -1714,8 +1725,6 @@ it.layer(NodeServices.layer)("scripts/fork/auto-install.sh", (it) => {
       });
       assert.deepEqual(JSON.parse(args.stdout).slice(4), ["--version", versions.current]);
 
-      yield* fs.makeDirectory(`${m.repo}/release`);
-      yield* fs.writeFileString(`${m.repo}/release/T3-Code-${versions.current}-arm64.zip`, "");
       const done = yield* m.run(["--run", "job.label", "--version", versions.current]);
       assert.equal(m.lastLine(done.stdout), "auto-install: SUCCESS: install.sh finished");
       assert.deepEqual(yield* m.installs, [
