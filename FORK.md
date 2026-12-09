@@ -2633,7 +2633,9 @@ devices.
     answer that is not `null`; a reload asks again, so it can take a value the shell has since
     resolved.
     So after a cached `T3CODE_TELEMETRY_ENABLED=false`, an opt-in added to the profile reaches
-    analytics and the server's relay on the next launch, and a renderer on its next reload.
+    analytics on the next launch, and a renderer on its next reload. The server's relay tracing
+    needs the opt-in in its own environment at startup: it can resolve before the shell answers, and
+    a cached opt-in is withheld, so a profile opt-in alone can miss it.
 - **Fallback shells:** when the user's own shell does not answer, a fallback shell's PATH and
   opt-outs are used, never an opt-in it brings (`DesktopShellEnvironment.ts`, the `probe`); the
   app's own opt-in stays. Only the app's environment or the user's own shell can turn telemetry on.
@@ -2641,8 +2643,14 @@ devices.
   `T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN` or `VITE_RELAY_OTLP_TRACES_TOKEN` resolves non-blank, as it
   asks the build's own loader (`loadRepoEnv` in `scripts/lib/public-config.ts`) under the build's
   mise: the environment, mise's `[env]`, `.env.local` and `.env`, each parsed as the build parses
-  it. The packager's own command, inside `mise exec` (after mise applies its `[env]`), unsets
+  it. It asks twice: first, so a token stops the build before anything is touched, and again inside
+  the packager's own `mise exec`, right before the packager in the same command, so the packager
+  gets exactly the environment that passed, after the dependencies are in. That command also unsets
   `T3CODE_DESKTOP_SKIP_BUILD`, so it never reuses an older bundle, and the update-feed variables.
+  Limits, _unverified_: a mise shim further down the packager (one was seen re-applying `[env]`
+  after the unsets) could bring those variables back, or a token an `[env]` sets only later; vite or
+  `vp` loading `.env` or `.env.local` into `process.env` could bring the variables back (a token
+  there is refused). Neither was traced through every step of the real packager.
   The web app's relay answer is a boolean from the server it pairs with, and an upstream server
   answers `true` by default; without a token no relay exporter exists, whatever that answer.
 - **Seams:** `packages/shared/src/otelEnvironment.ts` (`?? false` in `isRelayTracingEnabled`;
@@ -2664,7 +2672,8 @@ devices.
   `DesktopShellEnvironment.test.ts` "holds back a cached telemetry opt-in until the user's shell
   answers" and "takes PATH and opt-outs from a fallback shell, never its opt-in";
   `forkServiceRuntime.test.ts` "refuses to build with a relay traces token in the environment,
-  .env.local or .env"; `runtime.test.ts` "exports only the spans after the desktop's undecided
+  .env.local or .env" and "refuses a relay traces token a mise [env] sets only once the
+  dependencies are in, before the packager"; `runtime.test.ts` "exports only the spans after the desktop's undecided
   answer turns into an opt-in"; `apps/web/src/state/server.test.ts` "reads a config without a relay tracing answer as
   off"; `publicConfig.test.ts` "gives no relay tracing answer without a window"; the hosted-app
   cases in `apps/web/src/lib/runtime.test.ts`. Each fails with its seam reverted (2026-12-08).
