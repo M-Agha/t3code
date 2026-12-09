@@ -46,7 +46,8 @@ node="node@$(jq -r .engines.node package.json)"
 # own loader under the build's mise, so every source it reads counts (the environment, mise's [env],
 # .env.local, .env) and each value is parsed as the build parses it.
 tokens="$(mise exec "$node" -- node --input-type=module -e '
-const { loadRepoEnv } = await import(process.argv[1]);
+const { pathToFileURL } = await import("node:url");
+const { loadRepoEnv } = await import(pathToFileURL(process.argv[1]).href);
 const env = loadRepoEnv();
 const names = ["T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN", "VITE_RELAY_OTLP_TRACES_TOKEN"];
 console.log(names.filter((name) => env[name]?.trim()).join(" "));
@@ -98,9 +99,10 @@ fi
 
 echo "Building T3 Code (Fork) $version from $tag with $node."
 # No update feed: an inherited repository variable would give the fork an updater pointed at upstream.
-# Nor a reused bundle (T3CODE_DESKTOP_SKIP_BUILD): it may predate the token check above.
-env -u GITHUB_REPOSITORY -u T3CODE_DESKTOP_UPDATE_REPOSITORY -u T3CODE_DESKTOP_SKIP_BUILD T3CODE_DESKTOP_VERSION="$version" \
-  mise exec "$node" -- node_modules/.bin/vp run dist:desktop:dmg:arm64
+# Nor a reused bundle (T3CODE_DESKTOP_SKIP_BUILD): it may predate the token check above. Unset inside
+# mise exec, as mise applies its [env] after anything outside it.
+mise exec "$node" -- env -u GITHUB_REPOSITORY -u T3CODE_DESKTOP_UPDATE_REPOSITORY -u T3CODE_DESKTOP_SKIP_BUILD \
+  T3CODE_DESKTOP_VERSION="$version" node_modules/.bin/vp run dist:desktop:dmg:arm64
 
 # The background service's runtime (FORK.md, "Background service"). APP_VERSION stamps the executable
 # (apps/server/vite.config.ts), so `t3 --version` reports the app's version. The scripts spawn `vp`,
