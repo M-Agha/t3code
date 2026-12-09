@@ -81,7 +81,7 @@ reasons are the ones they accepted.
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
 upstream release the fork sits on (`git merge-base fork/main upstream/main`). Today that is
-`v0.1.15-nightly.20261207.5864`, whose last upstream migration is 133.
+`v0.1.16-nightly.20261208.5941`, whose last upstream migration is 133.
 
 ### Questions and decisions
 
@@ -2065,7 +2065,8 @@ finder lines and Decided without asking), Parked items, Artifacts and pins.
     type's own URL, which the snapshot hides) are upserted, the newer `learned_at` winning (timed
     as every carried row is, under Clock skew); `fork_decision_judge_cutoff` stays each server's own.
   - Messages that do not travel are those `conversation()` skips (streaming, notifications,
-    delegated completions, blank) and those past its caps (the newest 2 000, 4 MiB).
+    delegated completions, blank) and those past its caps, which since 5941 also count upstream's
+    subagent reports (`conversation()` in `ThreadHandoff.ts` holds them).
 - **Read after a sync, under the lock:** `handoffRows` runs the thread's sync first, then reads under
   the Tracker's per-thread lock, so a sync already running (a judge's verdict on the last message, a
   finder reading the last reply) finishes before the read, and what the last messages answer or ask
@@ -2105,8 +2106,12 @@ finder lines and Decided without asking), Parked items, Artifacts and pins.
   an older parser: the first stands, rather than the key failing the whole write), and type names no
   carried Artifact names are dropped and their counts logged.
   The history is the one the import wrote (its `<thread>:<index>` messages there), not the length of
-  the call that brings the rows: a retry may name another. The sender decodes against the same
-  schema, so a source past a cap sends no rows.
+  the call that brings the rows: a retry may name another. Since 5941 a retry can also name it
+  shifted (its subagent reports, packed without the checkout, change what fits the caps), so before
+  the replace the stored history must hold this call's messages, by role and text, at every place
+  up to the highest a row names; otherwise nothing is written (`mismatched`, logged) and the thread
+  reads its own history. The sender decodes against the same schema, so a source past a cap sends
+  no rows.
 - **Clock skew** (sol and fable on #33): imported history and the rows keep the source's times, while
   the continuation's messages take the destination's, and both watermarks start at the history's
   end. One clamp, `handoffClock`, which the `t3_thread_import` handler runs on every import, rows or
@@ -2133,6 +2138,13 @@ finder lines and Decided without asking), Parked items, Artifacts and pins.
   the sender leaves behind (pins and finder lines on messages that do not travel) and what the
   receiver drops are logged with their counts.
 - **The source keeps its rows:** nothing is deleted on the departed copy, which stays readable.
+- **Limit, a move without rows reads the subagent reports (since 5941):** upstream imports each
+  subagent report as an assistant message after the history. With rows the watermarks start past
+  them, so they are never read. Without rows (the source's sync did not finish, the rows were
+  refused or failed to write, or the peer reads none), the thread there reads its whole history,
+  reports included, as replies, so a report ending in Q-lines or a Decided block shows as that
+  thread's own questions and choices, which on the source lived in the child thread. Dismiss
+  clears them. Not fixed: the receiver would need to know where the reports start without rows.
 - _Rejected:_ refusing parks on a moved thread (the owner's veto, MAIN-152; superseded by their
   Q101: such a park is refused, Parked items, "Moved threads"); a key nested in `source` (an
   official peer strips it silently, and it rides a struct upstream may tighten); a separate fork tool
@@ -2182,7 +2194,10 @@ finder lines and Decided without asking), Parked items, Artifacts and pins.
     last in `OrchestratorMcpThreadImportInput`.
   - `apps/server/src/peer/handoff/ThreadHandoff.ts`: `decisions` in `make`; `conversation()` also
     returns `messageIds`; in `departOnce`, the conversation read before the call, the link resolved,
-    and `forkThreadRows` spread last into the import input.
+    and `forkThreadRows` spread last into the import input (`importArgs`, which upstream's
+    group retry reuses). Since 5941 `conversation()` also takes the subagent reports upstream adds;
+    they come first in its list and last after its `reverse()`, so `messageIds` covers the places
+    before them and needs no entry for them.
   - `apps/server/src/orchestration-v2/ThreadImportService.ts`: `afterHistory` in the input type, and
     its call after the retry's project and link checks, just before `return landed === null`.
   - `apps/server/src/mcp/toolkits/project/handlers.ts` (`Clock`, `decisions`, `messages` and `clock`
@@ -2193,8 +2208,7 @@ finder lines and Decided without asking), Parked items, Artifacts and pins.
     provide, so both ThreadHandoff and `/mcp` get it (a `Layer.provide` reaches only what is above
     it); one reference, so one instance, one lock map and one change feed.
   - Tests: `apps/server/src/peer/handoff/ThreadHandoff.test.ts` (each side has a real Tracker,
-    `layerDecisions`; the box advertises the flag, `officialBox` does not; `serveBox` takes the
-    descriptor), `apps/server/src/orchestration-v2/ThreadImportService.test.ts` (the last case) and
+    `layerDecisions`; the box advertises the flag, `officialBox` does not), `apps/server/src/orchestration-v2/ThreadImportService.test.ts` (the last case) and
     `apps/server/src/mcp/toolkits/project/handlers.test.ts` (a `ThreadDecisions` mock beside the
     import's other mocks, and "an import writes no message later than now, and takes rows it cannot
     read").
@@ -2234,11 +2248,17 @@ finder lines and Decided without asking), Parked items, Artifacts and pins.
   machine's input" also refuses times without three fraction digits and labels past six digits (on
   a question, a revision, a finder line, and a finder label that is no label), accepts six, and
   keeps the first of two Artifact rows of one link. Each was broken and seen to fail (MAIN-152's
-  reports).
+  reports). Since 5941: upstream's `ThreadHandoff.test.ts` "a thread whose subagents were stopped
+  moves …" also pins the thread's first message and expects the pin at `<moved>:000000`, before
+  the reports (seen to fail with the reports moved ahead of the conversation), and
+  `ThreadDecisions.test.ts` "a retry whose history starts earlier than the import's writes no rows"
+  (seen to fail with the `mismatched` return taken out).
 - **Conflict guidance:** if upstream changes how `importedMessageEvents` names an imported message,
   change `importedMessageId` in `handoffRows.ts` to match (the handoff test's pin ids fail when they
   drift). If upstream changes what `conversation()` keeps or how it caps, keep `messageIds` built in
-  the same loop as `messages`. If upstream adds an extension field or a post-import hook to
+  the same loop as `messages`; if it moves the subagent reports ahead of the conversation or among
+  it, keep `messageIds` index for index with `messages`, a report taking a place that names no
+  message (the stopped-subagents case's pin fails until then). If upstream adds an extension field or a post-import hook to
   `t3_thread_import`, move the rows onto it, keeping the capability gate unless upstream's peers
   then accept unknown arguments. If upstream moves the import's write, keep `afterHistory` after the
   history write and the retry's checks, inside the import lock, before `startContinuation`, on every
@@ -2900,6 +2920,10 @@ uninstall`, then reopen it.
   viewport size on Enter" timed out (15 s, its "Advanced" click took 33 s) in the 5706 verify's full
   suite and not in its baseline; the fork changes neither the test nor its source. Run alone on the
   rebased head, it passed three times out of three.
+- `apps/server/src/vcs/VcsStatusBroadcaster.test.ts` "a terminal commit or soft reset refreshes
+  local-only Changes totals" failed once ("the row kept the committed change counts") in the second
+  5941 verify's full suite and not in its baseline or the first; the fork changes nothing under
+  `apps/server/src/vcs/`. Run alone on that head, its file passed three times out of three.
 - Thirteen `t3` tests fail on this Mac on the plain `v0.1.14-nightly.20261205.5772` tag (its
   baseline) and in that upgrade's verify alike, none in a file the fork changes:
   `apps/server/src/cli/invocation.test.ts` "requires the npm prefix's bin to point to the running
@@ -2918,7 +2942,16 @@ uninstall`, then reopen it.
   except "runs background Git in its own lane …" (it failed again in the second 5864 verify), and
   `apps/server/src/workflows/WorkflowRuntime.test.ts` "a load that cannot find a helper counts it
   among the files it imports" fails beside them (its helper path comes back relative through
-  `/private/var`, the temp dir's real path).
+  `/private/var`, the temp dir's real path). On the plain `v0.1.16-nightly.20261208.5941` tag (its
+  baseline) and in that upgrade's verify, all fourteen fail, and four more beside them, each
+  failing again alone on the rebased head: `apps/server/src/telemetry/AnalyticsService.test.ts`'s
+  "sends an anonymous event under its own id …", "sends nothing when a managed policy turns
+  telemetry off …" and "flush drains all buffered events …" (each sends nothing: "expected +0 to
+  equal 2". The shell's `DO_NOT_TRACK=1`, from `~/.shellenv`, reaches the test through
+  `HostProcess.Environment`, which it does not provide, and `isDoNotTrackSet` turns telemetry off;
+  with `env -u DO_NOT_TRACK` all 7 of the file's tests pass), and
+  `apps/server/src/vcs/GitVcsDriver.test.ts` "restores empty checkpoints without changing paths
+  outside the workspace" (git exits 128 in its nested repository).
 - `apps/web/src/components/Sidebar.search.browser.test.tsx` "keeps the search query and results
   after opening a result" (a click timeout) fails on the plain `v0.1.15-nightly.20261207.5864` tag
   and in that upgrade's verify; `apps/web/src/components/settings/ProviderModelsSection.browser.test.tsx`
