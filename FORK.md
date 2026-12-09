@@ -2629,9 +2629,11 @@ devices.
     lets an opted-in launch send from then on;
   - the server's relay config once, at start (no opt-in then, no exporter for the launch); per span
     it rereads the same switches;
-  - the desktop IPC rereads the environment on each call, and the renderer keeps the first answer
-    that is not `null` for the launch.
-    An opt-in added to the profile after a cached opt-out therefore takes effect on the next launch.
+  - the desktop IPC rereads the environment on each call, and each renderer instance keeps the first
+    answer that is not `null`; a reload asks again, so it can take a value the shell has since
+    resolved.
+    So after a cached `T3CODE_TELEMETRY_ENABLED=false`, an opt-in added to the profile reaches
+    analytics and the server's relay on the next launch, and a renderer on its next reload.
 - **Fallback shells:** when the user's own shell does not answer, a fallback shell's PATH and
   opt-outs are used, never an opt-in it brings (`DesktopShellEnvironment.ts`, the `probe`); the
   app's own opt-in stays. Only the app's environment or the user's own shell can turn telemetry on.
@@ -2639,7 +2641,8 @@ devices.
   `T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN` or `VITE_RELAY_OTLP_TRACES_TOKEN` resolves non-blank, as it
   asks the build's own loader (`loadRepoEnv` in `scripts/lib/public-config.ts`) under the build's
   mise: the environment, mise's `[env]`, `.env.local` and `.env`, each parsed as the build parses
-  it. It also drops `T3CODE_DESKTOP_SKIP_BUILD`, so the packager never reuses an older bundle.
+  it. The packager's own command, inside `mise exec` (after mise applies its `[env]`), unsets
+  `T3CODE_DESKTOP_SKIP_BUILD`, so it never reuses an older bundle, and the update-feed variables.
   The web app's relay answer is a boolean from the server it pairs with, and an upstream server
   answers `true` by default; without a token no relay exporter exists, whatever that answer.
 - **Seams:** `packages/shared/src/otelEnvironment.ts` (`?? false` in `isRelayTracingEnabled`;
