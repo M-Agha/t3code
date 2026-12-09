@@ -77,6 +77,7 @@ reasons are the ones they accepted.
 | `(fork) decisions: ask replaces, a reply withdraws, and a question open 3 days asks Drop or Keep`     | Questions and decisions       |
 | `(fork) decisions: a restated asked question with no pick is quiet; warnings end with their question` | Questions and decisions       |
 | `(fork) service: the service starts through a grant holder built once, so upgrades keep its grant`    | The grant holder              |
+| `(fork) workflows: T3 notifies each open workflow question, and a click opens its run`                | Workflow notifications        |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -1837,6 +1838,8 @@ stops before the install".
   `notify-<question>` step before the `ask`; one that fails is noted on its step and the run still
   asks. macOS credits them to Script Editor, which must be allowed in System Settings →
   Notifications: osascript exits 0 even when nothing is shown.
+  _Superseded_ (2026-12-09, "Workflow notifications" below, version 7): the workflow no longer
+  announces; T3 does, for every workflow, so each question calls `ask` directly.
 - **The install's idle check:** a workflow run holds an install only while code of it runs, never
   while it only waits; `active_runs` in `scripts/fork/auto-install.sh` says why.
 - **Where it lives:** in `evals/`, so `check:changed` typechecks it (evals' own typecheck, under the
@@ -2383,6 +2386,80 @@ the sidebar until the next full snapshot.
   `canResumeFrom`, drop the fork's `writer` for it. If upstream moves the origin check out of
   `loadShell`, move the `writer` comparison with it.
 
+### Workflow notifications
+
+T3 raises no toast, banner or badge when a workflow asks a question (upstream at 5941), so a question
+waits unseen until someone opens Workflows. The owner's answers (2026-12-05, _unverified_: the date
+plan v2 was written at 5772): Q702, "Every workflow. When upstream adds its own, then we remove
+ours"; Q608 (the lead's pick), the Fork app posts the notifications itself; Q700, a click opens All
+runs with the run selected. Q609 (2026-12-09, MAIN-186): its own switch, on by default, apart from
+Thread notifications.
+
+- **What fires:** `startWorkflowNotifications`
+  (`apps/web/src/components/workflows/WorkflowNotificationCoordinator.tsx`), started in `appInit.tsx`
+  after upstream's guide coordinator, whose shape it follows. For each environment in
+  `workflowEnvironmentIdsAtom` it subscribes to `serverEnvironment.workflowsLive` (the atom the
+  Workflows page reads, so the server subscription is shared) and announces each open question
+  once: a warning toast ("Input needed", the question's title, "Open run") while T3 is in front and
+  not on Workflows; otherwise a silent system `Notification` when permission is granted. On
+  Workflows it shows nothing, since the page shows the question live. No sound.
+- **Once per question:** the announced keys (`workflowQuestionKey`) are kept per environment in
+  `localStorage` (`t3code:fork:announced-workflow-questions:<env>`), the newest 200, so a reload or
+  a reconnect announces nothing again, and a question asked while T3 was closed is announced once
+  when it opens. Ceilings: a question still open after 200 newer ones is announced again; without
+  storage (a private browser window) every load announces the open questions again. Only a success
+  value counts: a reconnect's initial or failed state is not "the question closed".
+- **Click:** the toast's action or the banner closes it, focuses and reveals the window, and
+  navigates to `/workflows?env=<env>&run=<run>`, which is All runs with the run selected and its
+  question in place (`WorkflowInbox`'s `named`).
+- **Close:** a question that leaves a success snapshot (answered, timed out, run ended) closes its
+  banner and toast.
+- **Its setting** (Q609): `workflowNotifications`, a client setting on by default, a "Workflow
+  notifications" row after "Thread notifications" in Settings → General → Notifications. Off: no
+  subscription and nothing shown, and turning it off closes what is open. `notificationMode` and
+  `inAppNotificationsEnabled` play no part: on the work Mac both are off.
+- **Decisions:** no dock badge (the thread coordinator owns `setNotificationBadge`, and two
+  writers would fight); the upgrade workflow's own banner is dropped (version 7; the server cannot
+  tell whether a T3 window is open, so kept, every question would show twice while the app is
+  open); no deep link (the click is handled in the renderer). The gap Q608 accepts, no banner while
+  every T3 window is closed, is narrowed by announcing on open. Mobile is not touched.
+- _Rejected:_ terminal-notifier and a custom notifier app (Q608: the app posts its own; a
+  notifier outside the app would need the `t3code://workflows` link back for its click); a
+  server-side announcement (the server cannot tell whether a window is open, so questions would
+  show twice); the `t3code://workflows` link (the renderer's `router.navigate` handles the click);
+  following Thread notifications' setting (Q609).
+- **Tests:** `WorkflowNotificationCoordinator.browser.test.ts` (browser project: it reads
+  `document`, `Notification` and `localStorage`): "announces each open question once, across a
+  restart", "presents while thread notifications and in-app notifications are both off", "opens the
+  run in All runs on a click", "shows a toast while T3 is focused, and nothing on the Workflows
+  page", "closes a question's notification once it is no longer open", "stays quiet while workflow
+  notifications are off, and turning them off closes what is open". `settings.test.ts`: "are on for
+  settings saved before the switch, …". `upstream-sync.test.ts`: "flags workflow notifications, in
+  either order, but not a thread's".
+- **Live check** (on each Mac, after install; not yet run): with T3 in the background, the next
+  workflow question gives a banner credited to T3 Code (Fork) (macOS must allow it in System
+  Settings → Notifications; unverified on either Mac); a click opens its run; a reload while it is
+  open shows no second banner; answering it removes the banner; a question asked while T3 is quit
+  is announced once when it reopens.
+- **Seams in upstream files:** `appInit.tsx` (the import, and the call after
+  `startGuideRunNotifications`); `useWorkflowEnvironmentIds.ts` (`export` on
+  `workflowEnvironmentIdsAtom`); the setting in `packages/contracts/src/settings.ts` (schema and
+  patch, beside `inAppNotificationsEnabled`) and its test lines in `settings.test.ts` and
+  `DesktopClientSettings.test.ts`; `settingsSearch.ts` (the `workflow-notifications` entry) and
+  `SettingsPanels.tsx` (the row after `<NotificationSettings />`, and the setting in
+  `useSettingsRestore`'s changed list and reset). If upstream moves the guide coordinator's start,
+  or renames `workflowsLive` or `workflowEnvironmentIdsAtom`, follow it.
+- **When it goes:** when an upstream release raises a toast or a system notification for an open
+  workflow question. `plan`'s overlap list flags candidates through `FEATURE_WORDS` and
+  `FEATURE_PATH` in `upstream-sync.ts`; reading the commit confirms. The owner already answered
+  (Q702), so step 4 needs no new question when upstream's covers every workflow's questions with a
+  click that opens the run; if it covers less, ask the owner.
+- **Removing it:** delete `WorkflowNotificationCoordinator.tsx` and its test; drop the appInit
+  import and call, the `export`, the setting with its row, search entry and test lines; drop the
+  words from `FEATURE_WORDS` and `FEATURE_PATH` and their test; drop the table row and mark this
+  section superseded. The announced sets' `localStorage` keys and the saved setting are harmless
+  leftovers.
+
 ## Rules a rebase must keep
 
 1. **Storage never touches upstream's migration ids.** Fork tables are created by a second
@@ -2664,6 +2741,12 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/server/src/peer/handoff/ThreadHandoff.test.ts`,
        `apps/server/src/orchestration-v2/ThreadImportService.test.ts`,
        `apps/server/src/mcp/toolkits/project/handlers.test.ts`.
+     - Workflow notifications (its section, "Seams in upstream files"): `apps/web/src/appInit.tsx`,
+       `apps/web/src/components/workflows/useWorkflowEnvironmentIds.ts`,
+       `packages/contracts/src/settings.ts`, `packages/contracts/src/settings.test.ts`,
+       `apps/desktop/src/settings/DesktopClientSettings.test.ts`,
+       `apps/web/src/components/settings/settingsSearch.ts`,
+       `apps/web/src/components/settings/SettingsPanels.tsx`.
      - Tooling: `vite.config.ts` and `knip.jsonc` (rule 4's exemptions; `knip.jsonc` also lists the
        upgrade workflow as an entry of `evals`), and `AGENTS.md` (the pointer to this file).
    - Seams the fork added to upstream files: `ComposerBannerStack.tsx`'s optional `content` on a
