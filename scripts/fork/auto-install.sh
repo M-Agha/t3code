@@ -83,6 +83,11 @@ if [ -z "$label" ]; then
     echo "auto-install: install.sh installs for ~/.t3 only; unset T3CODE_HOME (it is $T3CODE_HOME)." >&2
     exit 1
   }
+  # The build asked about, before anything waits on it (the job checks again before it quits).
+  [ -z "$version" ] || [ -f "$repo/release/T3-Code-$version-arm64.zip" ] || {
+    echo "auto-install: no build $version in $repo/release; nothing was installed." >&2
+    exit 1
+  }
   pid="$(holder)"
   if alive "$pid"; then
     echo "auto-install: another one runs (pid $pid, holding $lock); its log is in $logs. If pid $pid is not an auto-install, remove $lock." >&2
