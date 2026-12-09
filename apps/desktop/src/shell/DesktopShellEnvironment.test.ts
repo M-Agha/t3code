@@ -557,6 +557,32 @@ describe("DesktopShellEnvironment", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  // Fork: the app's own value wins over a shell's (FORK.md, "Telemetry off by default").
+  it.effect("keeps the app's own opt-in when only a fallback shell answers", () =>
+    Effect.gen(function* () {
+      const env: NodeJS.ProcessEnv = {
+        SHELL: "/opt/homebrew/bin/fish",
+        PATH: "/usr/bin",
+        T3CODE_TELEMETRY_ENABLED: "true",
+      };
+      const prepared = yield* runShellEnvironment({
+        env,
+        platform: "darwin",
+        handler: (command) =>
+          command._tag === "StandardCommand" && command.command === "/bin/zsh"
+            ? envOutput({ PATH: "/fallback/bin" })
+            : { output: "", exitCode: 7 },
+        use: (service) =>
+          Effect.gen(function* () {
+            yield* service.installIntoProcess;
+            return yield* service.awaitDiscovery;
+          }),
+      });
+      assert.isTrue(prepared);
+      assert.equal(env.T3CODE_TELEMETRY_ENABLED, "true");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("rejects PATH output from a failed shell and tries the next candidate", () =>
     Effect.gen(function* () {
       const env: NodeJS.ProcessEnv = { SHELL: "/bin/failing", PATH: "/usr/bin" };
