@@ -235,38 +235,6 @@ const forkBuilds = (checkout: string) =>
       ),
   );
 
-// Whether this checkout's release/ holds the app build.sh built as `version`.
-const releaseHolds = (checkout: string, version: string) =>
-  Effect.promise(() =>
-    NodeFSP.access(NodePath.join(checkout, "release", `T3-Code-${version}-arm64.zip`)).then(
-      () => true,
-      () => false,
-    ),
-  );
-
-// The last build build.sh recorded for `sha` (origin's fork/main) whose app this checkout's release/
-// holds: the build the install can launch. Not the agents' account (run d3941d57), nor a sibling
-// worktree's build: fork-builds is the clone's, release/ each worktree's own (FORK.md).
-const builtFrom = Effect.fn("builtFrom")(function* (checkout: string, sha: string) {
-  const versions = (yield* forkBuilds(checkout))
-    .filter(([, commit]) => commit === sha)
-    .map(([version]) => version);
-  for (const version of versions.toReversed()) {
-    // Checked here for buildCheckout's reason: a bad `returns` value pauses the run.
-    if (
-      version !== undefined &&
-      FORK_VERSION.test(version) &&
-      (yield* releaseHolds(checkout, version))
-    )
-      return version;
-  }
-  return yield* Effect.fail(
-    new Error(
-      `build.sh recorded no fork build of ${sha} that release/ holds: run scripts/fork/build.sh in ${checkout}, then scripts/fork/auto-install.sh`,
-    ),
-  );
-});
-
 // origin's fork/main as it is now, after a fetch: what the agents pushed, whatever they report.
 const originForkMain = (checkout: string) =>
   Effect.andThen(
@@ -275,7 +243,8 @@ const originForkMain = (checkout: string) =>
   );
 
 // Whether T3 has a project at `checkout`, which `agent`'s `project` needs: the server's table read as
-// ProjectStore.ts's findActiveByWorkspaceRoot reads it, on the resolved path (the API has no lookup).
+// ProjectStore.ts's findActiveByWorkspaceRoot reads it, on findCheckout's resolved path (the API has
+// no lookup).
 // Ceiling: the home is T3CODE_HOME or ~/.t3; a server on --base-dir or a dev URL keeps another.
 const projectAt = Effect.fn("projectAt")(function* (checkout: string) {
   const found = yield* Effect.try({
@@ -290,7 +259,7 @@ const projectAt = Effect.fn("projectAt")(function* (checkout: string) {
           .prepare(
             "SELECT 1 FROM projection_projects WHERE workspace_root = ? AND deleted_at IS NULL",
           )
-          .get(NodePath.resolve(checkout));
+          .get(checkout);
       } finally {
         db.close();
       }
@@ -319,8 +288,6 @@ const migrationHead = (checkout: string, ref: string) =>
     ),
   );
 
-/** The fork's version of upstream Nightly `tag`, without the build number. */
-const forkVersionOf = (tag: string) => `${tag.replace(/^v/, "").replace("-nightly.", "-fork.")}.`;
 /** Whether fork version `a` is older than `b`; false when either is not one. */
 const olderThan = (a: string, b: string) => {
   const [x, y] = [FORK_VERSION.exec(a), FORK_VERSION.exec(b)];
@@ -367,6 +334,26 @@ const releaseVersion = (checkout: string) =>
     catch: (error) => new Error(String(error)),
   }).pipe(Effect.orElseSucceed(() => null));
 
+// The build install.sh would install, when build.sh recorded it as a build of `sha` (origin's
+// fork/main): the build the install can launch. Not the agents' account (run d3941d57), a sibling
+// worktree's build (fork-builds is the clone's, release/ each worktree's own: FORK.md), nor one of
+// another commit on the same Nightly, as when another Mac moved fork/main since this one built.
+const builtFrom = Effect.fn("builtFrom")(function* (checkout: string, sha: string) {
+  const pick = yield* releaseVersion(checkout);
+  // Checked here for buildCheckout's reason: a bad `returns` value pauses the run.
+  if (
+    pick !== null &&
+    FORK_VERSION.test(pick) &&
+    (yield* forkBuilds(checkout)).some(([version, commit]) => version === pick && commit === sha)
+  )
+    return pick;
+  return yield* Effect.fail(
+    new Error(
+      `release/'s newest build (${pick ?? "none"}) is no fork build of ${sha} that build.sh recorded: in ${checkout}, run git merge --ff-only ${sha}, then scripts/fork/build.sh, then scripts/fork/auto-install.sh`,
+    ),
+  );
+});
+
 const BuildVersion = Schema.String.check(Schema.isPattern(FORK_VERSION));
 // What `CLAIM_REF` says: a commit of the empty tree whose message holds the fields below, one
 // `name: value` a line. A field it lacks is "", so a ref that is no claim is moot and overwritten.
@@ -409,8 +396,10 @@ type Upstream = typeof Upstream.Type;
 
 // The checkout, once git finds it: a local failure, so the run stops at once rather than retry.
 const findCheckout = Effect.suspend(() => {
-  const checkout =
-    process.env.T3_FORK_CHECKOUT ?? NodePath.join(NodeOS.homedir(), "repos", "t3code");
+  // Resolved once here, so every step, the project lookup and the agents get the same absolute path.
+  const checkout = NodePath.resolve(
+    process.env.T3_FORK_CHECKOUT ?? NodePath.join(NodeOS.homedir(), "repos", "t3code"),
+  );
   return Effect.as(exec("git", ["rev-parse", "--git-dir"], { cwd: checkout }), checkout);
 });
 // origin's claim into the checkout's copy of `CLAIM_REF`, pruned when origin has none, so a stale
@@ -473,14 +462,12 @@ const readUpstream = Effect.fn("readUpstream")(function* (checkout: string) {
   const claim = yield* readClaim(checkout);
   const newest = (yield* git("tag", "-l", NIGHTLY, "--sort=-version:refname")).split("\n")[0];
   if (newest === undefined || newest === "" || newest === base) {
-    // Ceiling: the build in release/ is taken for fork/main's when it is of fork/main's base; one
-    // built from another branch on the same base would be offered too.
-    const build = yield* releaseVersion(checkout);
+    // Only build.sh's own build of fork/main: a build of another commit on the same Nightly is not.
+    const build = Option.getOrNull(yield* Effect.option(builtFrom(checkout, forkMain)));
     const installed = yield* installedVersion;
     const declined = yield* DECLINED.get;
     const uninstalled =
       build !== null &&
-      build.startsWith(forkVersionOf(base)) &&
       installed !== null &&
       olderThan(installed, build) &&
       Option.getOrNull(declined) !== build
