@@ -1,3 +1,4 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- a fork test from before upstream banned mocks in new tests (6068); upstream grandfathers its own the same way (legacy-mock-soup-allowlist.json).
 // Fork-only (FORK.md, "Background service"). `t3 service install` must work from the fork app and keep
 // working after every fork rebuild, with no "-fork." release to download.
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -583,8 +584,9 @@ it.layer(NodeServices.layer)("scripts/fork/build.sh", (it) => {
         const built = yield* buildRepo();
         const refused =
           "T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN VITE_RELAY_OTLP_TRACES_TOKEN set for this build";
-        const from = (n: number) =>
-          build(built, { stepEnv: { env: { VITE_RELAY_OTLP_TRACES_TOKEN: "xaat-6" }, from: n } });
+        // Either name: the loader copies one to both, but each step must refuse what it is given.
+        const from = (n: number, name = "VITE_RELAY_OTLP_TRACES_TOKEN") =>
+          build(built, { stepEnv: { env: { [name]: "xaat-6" }, from: n } });
 
         // From the packager's exec on: the first check passed (vp i ran), the packager never ran.
         const packager = yield* from(1);
@@ -597,7 +599,7 @@ it.layer(NodeServices.layer)("scripts/fork/build.sh", (it) => {
         assert.deepEqual(packager.release, []);
 
         // From build-exe's exec on: the packager ran without it, build-exe never ran.
-        const exe = yield* from(2);
+        const exe = yield* from(2, "T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN");
         assert.notEqual(exe.result.code, 0);
         assert.include(exe.result.stderr, refused);
         const beforeExe = exe.log.join("\n");
@@ -606,7 +608,8 @@ it.layer(NodeServices.layer)("scripts/fork/build.sh", (it) => {
         assert.notInclude(beforeExe, "TOKEN");
         assert.deepEqual(exe.release, []);
 
-        // From a third exec on: there is none, as each step is one command with its check.
+        // From a third exec on: there is none, as each step is one command with its check. A new
+        // checked step adds an exec, and a case here.
         const none = yield* from(3);
         assert.equal(none.result.code, 0, none.result.stderr);
         assert.notInclude(none.log.join("\n"), "TOKEN");
