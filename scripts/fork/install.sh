@@ -15,7 +15,9 @@
 # started meanwhile leaves it stopped), opens T3 Code (Fork), and runs the dotfiles doctor's T3 Code
 # step when ~/.config is a dotfiles checkout.
 #
-# Usage: install.sh [--service-stopped] [--role upgrader|installer]
+# Usage: install.sh [--service-stopped] [--role upgrader|installer] [--version <v>]
+#   --version          install exactly release/T3-Code-<v>-arm64.zip, the build asked about, and refuse
+#                      when it is gone; without it, release/'s newest zip
 #   --service-stopped  the caller (auto-install.sh) stopped the service, and this run treats it as one
 #                      it stopped
 #   --role             this machine's part in the daily upgrade workflow (FORK.md, "Roles"), recorded
@@ -25,16 +27,23 @@
 # for forkServiceRuntime.test.ts.
 # macOS only. Written for /bin/bash 3.2.
 set -euo pipefail
-usage="usage: install.sh [--service-stopped] [--role upgrader|installer]"
+usage="usage: install.sh [--service-stopped] [--role upgrader|installer] [--version <v>]"
 # A failure starts again only a service this run (or its caller) stopped: one the owner stopped
 # stays stopped.
 stopped=""
 role=""
+version=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --service-stopped) stopped=yes ;;
     --role)
       case "${2:-}" in upgrader | installer) role="$2" ;; *) echo "$usage" >&2; exit 2 ;; esac
+      shift
+      ;;
+    --version)
+      # A fork version, so it names one file under release/ and nothing else.
+      [[ ${2:-} =~ ^[0-9]+\.[0-9]+\.[0-9]+-fork\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "$usage" >&2; exit 2; }
+      version="$2"
       shift
       ;;
     *) echo "$usage" >&2; exit 2 ;;
@@ -101,8 +110,15 @@ trap on_exit EXIT
 node="node@$(jq -r .engines.node "$repo/package.json")"
 db="$t3_home/userdata/statev2.sqlite"
 
-zip="$(ls -t "$repo"/release/T3-Code-*-arm64.zip 2>/dev/null | head -1 || true)"
-[ -n "$zip" ] || fail "no build in $repo/release; run: scripts/fork/build.sh"
+if [ -n "$version" ]; then
+  # The build the owner was asked about (the upgrade workflow's launchInstall), never a newer one a
+  # rebuild left while this waited.
+  zip="$repo/release/T3-Code-$version-arm64.zip"
+  [ -f "$zip" ] || fail "no build $version in $repo/release; nothing was installed."
+else
+  zip="$(ls -t "$repo"/release/T3-Code-*-arm64.zip 2>/dev/null | head -1 || true)"
+  [ -n "$zip" ] || fail "no build in $repo/release; run: scripts/fork/build.sh"
+fi
 
 # Any T3 Code app (official or fork) holding the database would race the backup and the migration.
 # The pattern avoids `+` and `\(`: macOS pgrep does not read them as an extended regex would.
@@ -157,6 +173,8 @@ built_version="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "
 # FORK.md's fork version rule (forkLeaveGuard.ts).
 [[ $built_version =~ ^[^-+]+-fork\. ]] ||
   fail "$(basename "$zip") has version $built_version, not a fork version: build with scripts/fork/build.sh."
+[ -z "$version" ] || [ "$built_version" = "$version" ] ||
+  fail "$(basename "$zip") holds version $built_version, not $version; nothing was installed."
 # `t3 service install` pins a runtime at the app's exact version and downloads it from upstream, which
 # has no fork release (404, 2026-11-20); build.sh builds it beside the app, and this puts it where the
 # service install finds it first (FORK.md, "Background service").
