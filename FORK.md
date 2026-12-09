@@ -2383,10 +2383,11 @@ devices.
   which bakes the token into the `t3` runtime install.sh seeds as the service
   (`apps/server/vite.config.ts`). The packager's command also unsets `T3CODE_DESKTOP_SKIP_BUILD`, so
   it never reuses an older bundle, and the update-feed variables.
-  Limits, _unverified_: a mise shim further down the packager (one was seen re-applying `[env]`
-  after the unsets) could bring those variables back, or a token an `[env]` sets only later; vite or
-  `vp` loading `.env` or `.env.local` into `process.env` could bring the variables back (a token
-  there is refused). Neither was traced through every step of the real packager.
+  Limits, _unverified_: a mise shim further down a step (the packager, or build-exe's `vp pack`;
+  one was seen re-applying `[env]` after the unsets) could bring those variables back, or a token an
+  `[env]` sets only later; vite or `vp` loading `.env` or `.env.local` into `process.env` could bring
+  the variables back (a token there is refused). Neither was traced through a real packager or
+  build-exe.
   The web app's relay answer is a boolean from the server it pairs with, and an upstream server
   answers `true` by default; without a token no relay exporter exists, whatever that answer.
 - **Seams:** `packages/shared/src/otelEnvironment.ts` (`?? false` in `isRelayTracingEnabled`;
@@ -2412,9 +2413,9 @@ devices.
   answer turns into an opt-in"; `apps/web/src/state/server.test.ts` "reads a config without a relay tracing answer as
   off"; `publicConfig.test.ts` "gives no relay tracing answer without a window"; the hosted-app
   cases in `apps/web/src/lib/runtime.test.ts`. Each fails with its seam reverted (2026-12-08), and so
-  do the two late-token tests in `forkServiceRuntime.test.ts`, "refuses a relay traces token a mise
-  [env] sets only in the packager's own command, before the packager" and "… once the packager has
-  run, before build-exe" (2026-12-09).
+  do `forkServiceRuntime.test.ts`'s "refuses a relay traces token a mise [env] adds from a step's
+  own mise exec on, before that step" and "refuses a relay traces token in a fresh clone before its
+  dependencies are installed" (2026-12-09).
   Upstream's tests that assumed default-on were given the opt-in rather than changed in meaning.
 - **Tripwire:** `scripts/fork/telemetry-senders.test.ts` greps the apps' and packages' sources for
   sender markers (OTLP exporter constructors and deep imports, `RelayTracing.layer`, Axiom's header and host, PostHog,
