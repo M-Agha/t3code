@@ -1097,8 +1097,14 @@ it.layer(NodeServices.layer)("scripts/fork/install.sh", (it) => {
           path.join(m.repo, "release", `T3-Code-${version}-arm64.zip`);
         const later = `${versions.tag}.20261121000000`;
 
-        // Only a fork version, so it names one file under release/.
-        for (const args of [["--version"], ["--version", "../x"], ["--version", "0.1.11"]]) {
+        // Only a fork version, so it names one file under release/: both anchors hold.
+        for (const args of [
+          ["--version"],
+          ["--version", "../x"],
+          ["--version", "0.1.11"],
+          ["--version", `${versions.current}/../x`],
+          ["--version", `x${versions.current}`],
+        ]) {
           const refused = yield* m.install({}, args);
           assert.equal(refused.code, 2, args.join(" "));
           assert.include(refused.stderr, "usage: install.sh");
@@ -1119,14 +1125,15 @@ it.layer(NodeServices.layer)("scripts/fork/install.sh", (it) => {
         assert.equal(yield* m.installedVersion, versions.current);
         assert.include(exact.stdout, `from T3-Code-${versions.current}-arm64.zip`);
 
-        // A rebuild while the install waited took the approved zip away: nothing is installed.
-        const backups = (yield* m.backups).length;
+        // A rebuild while the install waited took the approved zip away: nothing is installed, and
+        // nothing is backed up.
         const gone = yield* m.install({}, ["--version", later]);
         assert.notEqual(gone.code, 0);
         assert.include(
           gone.stderr,
           `no build ${later} in ${m.repo}/release; nothing was installed.`,
         );
+        assert.notInclude(gone.stdout, "Backed up the live database to");
         // A zip under the approved name that holds another build: refused too.
         yield* fs.copyFile(zip(versions.current), zip(later));
         const other = yield* m.install({}, ["--version", later]);
@@ -1136,7 +1143,8 @@ it.layer(NodeServices.layer)("scripts/fork/install.sh", (it) => {
           `T3-Code-${later}-arm64.zip holds version ${versions.current}, not ${later}; nothing was installed.`,
         );
         assert.equal(yield* m.installedVersion, versions.current);
-        assert.lengthOf(yield* m.backups, backups + 1);
+        // Refused after extraction, so after the backup, which goes to the trash.
+        assert.include(other.stdout, "Backed up the live database to");
       }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 
@@ -1670,8 +1678,15 @@ it.layer(NodeServices.layer)("scripts/fork/auto-install.sh", (it) => {
   it.effect.skipIf(skip)("passes --version through the launchd job to install.sh", () =>
     Effect.gen(function* () {
       const runner = yield* ProcessRunner.ProcessRunner;
+      const fs = yield* FileSystem.FileSystem;
       const m = yield* machine();
-      for (const args of [["--version"], ["--version", "../x"], ["--version", "0.1.11"]]) {
+      for (const args of [
+        ["--version"],
+        ["--version", "../x"],
+        ["--version", "0.1.11"],
+        ["--version", `${versions.current}/../x`],
+        ["--version", `x${versions.current}`],
+      ]) {
         const refused = yield* m.run(args);
         assert.equal(refused.code, 2, args.join(" "));
         assert.include(refused.stderr, "usage: auto-install.sh");
@@ -1688,11 +1703,31 @@ it.layer(NodeServices.layer)("scripts/fork/auto-install.sh", (it) => {
       });
       assert.deepEqual(JSON.parse(args.stdout).slice(4), ["--version", versions.current]);
 
+      yield* fs.makeDirectory(`${m.repo}/release`);
+      yield* fs.writeFileString(`${m.repo}/release/T3-Code-${versions.current}-arm64.zip`, "");
       const done = yield* m.run(["--run", "job.label", "--version", versions.current]);
       assert.equal(m.lastLine(done.stdout), "auto-install: SUCCESS: install.sh finished");
       assert.deepEqual(yield* m.installs, [
         `install.sh [--version ${versions.current}]; apps running: []; service down`,
       ]);
+
+      // The approved zip is gone: nothing quits, the service keeps running, install.sh never runs.
+      const later = `${versions.tag}.20261121000000`;
+      yield* m.running(fork);
+      yield* m.serviceLoaded;
+      const launchctl = (yield* m.launchctl).length;
+      const gone = yield* m.run(["--run", "job.label", "--version", later]);
+      assert.equal(
+        m.lastLine(gone.stdout),
+        `auto-install: FAILED: no build ${later} in ${m.repo}/release; nothing was installed`,
+      );
+      assert.deepEqual(yield* m.osascript, []);
+      // Its own job is still removed; the background service is not stopped.
+      assert.deepEqual(
+        (yield* m.launchctl).slice(launchctl).filter((line) => /^bootout .*\.service$/.test(line)),
+        [],
+      );
+      assert.lengthOf(yield* m.installs, 1);
     }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 

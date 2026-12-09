@@ -282,6 +282,11 @@ while :; do
     pause
   done
 
+  # The approved build, before anything is quit or stopped: install.sh would refuse it only then.
+  if [ -n "$version" ] && [ ! -f "$repo/release/T3-Code-$version-arm64.zip" ]; then
+    result="FAILED: no build $version in $repo/release; nothing was installed"
+    exit 1
+  fi
   for id in $bundles; do
     app_running "$id" || continue
     say "Quitting $id."
