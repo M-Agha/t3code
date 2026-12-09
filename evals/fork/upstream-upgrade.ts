@@ -82,12 +82,17 @@ const REVIEWERS = {
   upgrader: { correctness: OPUS, simplicity: OPUS, names: "two Opus" },
   installer: { correctness: FABLE, simplicity: OPUS, names: "Fable and Opus" },
 };
+// A test's milliseconds from the environment, or `fallback` unless it is a positive finite number:
+// "" reads as 0 (every question timed out at once) and a non-number as NaN (no deadline).
+const msFromEnv = (name: string, fallback: number) => {
+  const ms = Number(process.env[name]);
+  return Number.isFinite(ms) && ms > 0 ? ms : fallback;
+};
 // How each machine is named to the owner, by its role (FORK.md, "Roles").
 const macOf = (role: string) => (role === "installer" ? "work Mac" : "personal Mac");
 // How long a question after the claim waits. The stored owner already makes the next morning's run
 // skip, so this only ends a run nobody answers.
-const answerWithin = () =>
-  Duration.millis(Number(process.env.T3_FORK_ANSWER_WITHIN_MS ?? 23 * 60 * 60_000));
+const answerWithin = () => Duration.millis(msFromEnv("T3_FORK_ANSWER_WITHIN_MS", 23 * 60 * 60_000));
 // A question before the claim ends this long after the run was due: an hour before the next
 // morning's run, however late the upstream fetch's tries let it be asked, so that run never finds
 // the same question still open.
@@ -106,7 +111,7 @@ const FETCH_ENV = {
 // and a restart starts it over. A `sleep` holds no step running.
 const UPSTREAM_TRIES = 8;
 const upstreamRetryAfter = () =>
-  Duration.millis(Number(process.env.T3_FORK_UPSTREAM_RETRY_AFTER_MS ?? 60 * 60_000));
+  Duration.millis(msFromEnv("T3_FORK_UPSTREAM_RETRY_AFTER_MS", 60 * 60_000));
 // build.sh's version: the upstream tag's with "nightly" swapped for "fork", plus a build number.
 const FORK_VERSION = /^(\d+)\.(\d+)\.(\d+)-fork\.(\d+)\.(\d+)\.(\d+)$/;
 
@@ -498,12 +503,15 @@ const readUpstream = Effect.fn("readUpstream")(function* (checkout: string) {
     // Only build.sh's own build of fork/main: a build of another commit on the same Nightly is not.
     const { build } = yield* recordedBuild(checkout, forkMain);
     const installed = yield* installedVersion;
-    const declined = yield* DECLINED.get;
+    const declined = Option.getOrNull(yield* DECLINED.get);
+    // A declined commit's build too: one made by hand after a decline would not name its blockers.
+    const declinedCommit = Option.getOrNull(yield* DECLINED_COMMIT.get);
     const uninstalled =
       build !== null &&
       installed !== null &&
       olderThan(installed, build) &&
-      Option.getOrNull(declined) !== build
+      declined !== build &&
+      declinedCommit !== forkMain
         ? { build, installed }
         : null;
     // The same base is fork/main pushed from a worktree while the checkout lags, as v4 skipped.
@@ -928,13 +936,17 @@ const canUpgrade = Effect.fn("canUpgrade")(function* (checkout: string) {
 });
 
 // A build answered Not now, never offered again on this Mac, and its commit, which an installer's
-// run (installForkMain) would otherwise offer to build. A newer build or commit is offered.
+// run (installForkMain) would otherwise offer to build, or the retry a rebuild of. A newer commit's
+// build is offered.
 // Limit: the store is this Mac's, so the other Mac can still offer the commit.
 const decline = (build: string, commit: string) =>
   step(
     "declined",
     { returns: Schema.String },
-    Effect.as(Effect.andThen(DECLINED.set(build), DECLINED_COMMIT.set(commit)), build),
+    Effect.as(
+      store.transaction(Effect.andThen(DECLINED.set(build), DECLINED_COMMIT.set(commit))),
+      build,
+    ),
   );
 
 // Q74 (pending): the install question and the launch, the run's last steps. Without it the run
@@ -1200,23 +1212,35 @@ const upgradeAndInstall = Effect.fn("upgradeAndInstall")(function* (
           `${finding.id} ${finding.file}: ${answered.get(finding.id)?.note ?? "not answered"}`,
       ),
   ];
+  // Its own step, so a run with no build still knows the commit its blockers are on.
+  const pushed = yield* step.try(
+    "pushed",
+    { returns: Schema.String },
+    originForkMain(upstream.checkout),
+  );
+  if (pushed.outcome === "failed") {
+    return yield* stop(`not installed: could not read fork/main: ${pushed.reason}`);
+  }
+  const pushedSha = pushed.value;
   const recorded = yield* step.try(
     "build-version",
-    { returns: Schema.Struct({ pushedSha: Schema.String, buildVersion: BuildVersion }) },
-    Effect.gen(function* () {
-      const pushedSha = yield* originForkMain(upstream.checkout);
-      const buildVersion = yield* builtFrom(upstream.checkout, pushedSha, blockers.length === 0);
-      return { pushedSha, buildVersion };
-    }),
+    { returns: BuildVersion },
+    builtFrom(upstream.checkout, pushedSha, blockers.length === 0),
   );
-  // With blockers left, the stop names them and no install. Limit: a build made by hand after it is
-  // offered by the next morning's retry (readUpstream's `uninstalled`) without them.
+  // With blockers left, the stop names them and no install, and the commit is declined: an
+  // installer's next morning would otherwise offer to build it without them (Opus r6 F3).
   if (recorded.outcome === "failed") {
-    const left =
-      blockers.length === 0 ? "" : `; ${blockers.length} blocker(s) left: ${blockers.join("; ")}`;
-    return yield* stop(`not installed: ${recorded.reason}${left}`);
+    if (blockers.length === 0) return yield* stop(`not installed: ${recorded.reason}`);
+    yield* step(
+      "declined-commit",
+      { returns: Schema.String },
+      Effect.as(DECLINED_COMMIT.set(pushedSha), pushedSha),
+    );
+    return yield* stop(
+      `not installed: ${recorded.reason}; ${blockers.length} blocker(s) left: ${blockers.join("; ")}; fork/main ${pushedSha} is not offered again`,
+    );
   }
-  const { pushedSha, buildVersion } = recorded.value;
+  const buildVersion = recorded.value;
   if (blockers.length > 0) {
     const goOn = yield* askAnnounced(
       "blockers",
@@ -1233,7 +1257,7 @@ const upgradeAndInstall = Effect.fn("upgradeAndInstall")(function* (
       // morning's run would offer it without the blockers.
       yield* decline(buildVersion, pushedSha);
       return yield* stop(
-        `not installed: ${blockers.length} blocker(s) left on ${pushedSha}; build ${buildVersion} is not offered again (scripts/fork/auto-install.sh --version ${buildVersion} installs it by hand)`,
+        `not installed: ${blockers.length} blocker(s) left on ${pushedSha}; build ${buildVersion} is not offered again`,
       );
     }
   }
