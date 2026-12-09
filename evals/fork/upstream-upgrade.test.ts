@@ -29,6 +29,7 @@ const NEWER = "v0.1.12-nightly.20261125.5150";
 const LATER = "v0.1.12-nightly.20261126.5160";
 const VERSION = "0.1.12-fork.20261125.5150.1";
 const FIXED_VERSION = "0.1.12-fork.20261125.5150.2";
+const LATER_BUILD = "0.1.12-fork.20261125.5150.3";
 // Builds of fork/main on BASE.
 const BASE_BUILD = "0.1.12-fork.20261123.5124.2";
 const BASE_OLDER = "0.1.12-fork.20261123.5124.1";
@@ -113,8 +114,8 @@ const machine = (options: {
   readonly noProject?: boolean;
   /** No statev2.sqlite in the T3 home's userdata. */
   readonly noDatabase?: boolean;
-  /** T3_FORK_CHECKOUT names the checkout with a trailing slash. */
-  readonly checkoutSlash?: boolean;
+  /** T3_FORK_CHECKOUT names the checkout relative to the cwd, with a trailing slash. */
+  readonly checkoutRelative?: boolean;
 }) => {
   const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-fork-upgrade-"));
   const upstream = NodePath.join(root, "upstream");
@@ -251,7 +252,10 @@ const machine = (options: {
     process.env.T3_FORK_UPSTREAM_RETRY_AFTER_MS = String(retryAfterMs);
   }
   Object.assign(process.env, gitEnv, {
-    T3_FORK_CHECKOUT: options.checkoutSlash === true ? `${checkout}/` : checkout,
+    T3_FORK_CHECKOUT:
+      options.checkoutRelative === true
+        ? `${NodePath.relative(process.cwd(), checkout)}/`
+        : checkout,
     T3_FORK_APPLICATIONS_DIR: apps,
     T3_FORK_ROLE_FILE: roleFile,
     T3_FORK_SKILL: skill,
@@ -420,6 +424,11 @@ const built = (pushedSha: string, buildVersion = VERSION, recorded = buildVersio
     report: "plan: two migrations, no conflicts",
   };
 };
+/** The run's stop when release/'s newest build, `pick`, is no recorded build of origin's fork/main. */
+const noBuildOf = (pick: string) => {
+  const sha = originHead();
+  return `not installed: release/'s newest build (${pick}) is no fork build of ${sha} that build.sh recorded: in ${forkCheckout()}, run git merge --ff-only ${sha}, then scripts/fork/build.sh, then scripts/fork/auto-install.sh`;
+};
 const finding = (severity: "P1" | "P3", file: string) => ({
   severity,
   file,
@@ -505,6 +514,7 @@ upgradeIt(
   () => ({}),
   Effect.fn(function* (workflows, world) {
     const m = machine({ newer: false, installed: BASE_OLDER, release: BASE_BUILD });
+    recordOnly(BASE_BUILD);
     const runId = yield* start(workflows, "a");
     const problems: Array<string> = [];
     const question = titleOf(yield* asked(workflows, runId, "install"));
@@ -530,6 +540,7 @@ upgradeIt(
   () => ({}),
   Effect.fn(function* (workflows, world) {
     const m = machine({ newer: false, installed: BASE_OLDER, release: BASE_BUILD });
+    recordOnly(BASE_BUILD);
     const problems: Array<string> = [];
     const first = yield* start(workflows, "first");
     if (Option.isNone(yield* asked(workflows, first, "install"))) return ["It never asked."];
@@ -549,6 +560,7 @@ upgradeIt(
     write(zip, "");
     // Newer than the first by mtime even within the same millisecond: 2100-01-01.
     NodeFS.utimesSync(zip, 4_102_444_800, 4_102_444_800);
+    recordOnly(BASE_NEWEST);
     const third = yield* start(workflows, "third");
     const question = titleOf(yield* asked(workflows, third, "install"));
     if (question?.title.startsWith(`Install the fork build ${BASE_NEWEST} now?`) !== true) {
@@ -556,6 +568,31 @@ upgradeIt(
     }
     yield* answer(workflows, third, "install", { choice: "Not now" });
     return problems;
+  }),
+);
+
+// Sol r2 F1: another Mac moved fork/main from A to B on the same Nightly after this one built A.
+upgradeIt(
+  "with no newer Nightly offers no build of another commit as fork/main's",
+  () => ({}),
+  Effect.fn(function* (workflows, world) {
+    const m = machine({
+      newer: false,
+      installed: BASE_OLDER,
+      release: BASE_BUILD,
+      forkMainAhead: true,
+    });
+    recordOnly(BASE_BUILD, git(m.checkout, "rev-parse", "HEAD"));
+    const runId = yield* start(workflows, "a");
+    const run = Option.getOrUndefined(
+      yield* world.reaches(workflows, runId, "skipped", "waiting", "stopped", "paused"),
+    );
+    return [
+      ...(run?.status === "skipped" && run.detail === `the fork is on the newest Nightly, ${BASE}`
+        ? []
+        : [`It ended ${run?.status}: ${run?.detail}`]),
+      ...((yield* workflows.questions).length === 0 ? [] : ["It asked a question."]),
+    ];
   }),
 );
 
@@ -857,6 +894,7 @@ gradeIt(
   () => ({}),
   Effect.fn(function* (world) {
     const m = machine({ newer: false, installed: BASE_OLDER, release: BASE_BUILD });
+    recordOnly(BASE_BUILD);
     const runId = yield* world.server(
       Effect.fn(function* (workflows) {
         const runId = yield* start(workflows, "a");
@@ -1157,33 +1195,53 @@ upgradeIt(
   }),
 );
 
-// Sol r1 F4, Mythos r1 F7: the server resolves the path before it looks the project up.
+// Sol r1 F4, Mythos r1 F7, Sol r2 F3: the checkout is resolved once, so the project lookup and the
+// agent both get the absolute path the server keys its projects on.
 upgradeIt(
-  "finds the project for a checkout path given with a trailing slash",
+  "finds the project and starts the agent there for a relative checkout path with a trailing slash",
   clean,
   Effect.fn(function* (workflows, world) {
-    machine({ newer: true, checkoutSlash: true });
+    const m = machine({ newer: true, checkoutRelative: true });
     const runId = yield* start(workflows, "a");
+    const install = yield* upgradeThenInstall(workflows, runId);
     const ended = Option.getOrUndefined(
-      yield* world.reaches(workflows, runId, "stopped", "waiting", "completed", "paused"),
+      yield* world.reaches(workflows, runId, "stopped", "completed", "paused"),
     );
-    return ended?.status === "waiting" ? [] : [`It ended ${ended?.status}: ${ended?.detail}`];
+    const projects = [...new Set(world.turns.map((turn) => turn.project))];
+    return [
+      ...(Option.isSome(install) ? [] : [`It ended ${ended?.status}: ${ended?.detail}`]),
+      ...(JSON.stringify(projects) === JSON.stringify([m.checkout])
+        ? []
+        : [`Its agents started in ${JSON.stringify(projects)}, not ${m.checkout}.`]),
+    ];
   }),
 );
 
 // Mythos r1 F4: projectAt reads the server's table by hand, so a rename upstream must fail here.
+// Each part is looked for in the method it belongs to, so a change to that method's own arguments
+// (an includeDeleted: true) fails too.
 it("reads projection_projects as ProjectStore.ts's findActiveByWorkspaceRoot does", () => {
   const store = NodeFS.readFileSync(
     NodePath.join(import.meta.dirname, "../../apps/server/src/orchestration-v2/ProjectStore.ts"),
     "utf8",
   );
+  // A method's text: from its `const` to the next one at the same indent.
+  const body = (name: string) => {
+    const from = store.indexOf(`\n  const ${name}`);
+    expect(from).toBeGreaterThan(-1);
+    const to = store.indexOf("\n  const ", from + 1);
+    return store.slice(from, to === -1 ? undefined : to);
+  };
+  expect(body("findActiveByWorkspaceRoot")).toContain(
+    "selectRows({ workspaceRoot, includeDeleted: false })",
+  );
+  const select = body("selectRows");
   for (const part of [
     "FROM projection_projects",
     "sql`deleted_at IS NULL`",
     "sql`workspace_root = ${request.workspaceRoot}`",
-    "const findActiveByWorkspaceRoot",
   ]) {
-    expect(store).toContain(part);
+    expect(select).toContain(part);
   }
 });
 
@@ -1209,9 +1267,23 @@ const rebuilt =
         return { output: { findings: [] } };
     }
   };
+// Sol r2 F4: the fix round pushes again, and the checkout's origin/fork/main is left stale; the
+// build and the SHA are the new head's, which only the workflow's own fetch can see.
 upgradeIt(
   "installs the fix round's rebuild of fork/main, not the upgrade's build",
-  rebuilt("aaa111"),
+  (turn) => {
+    if (step(turn) === "fix") {
+      git(
+        git(forkCheckout(), "remote", "get-url", "origin"),
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "(fork) fix",
+      );
+    }
+    return rebuilt("aaa111")(turn);
+  },
   Effect.fn(function* (workflows, world) {
     const m = machine({ newer: true, installed: BASE_BUILD, release: FIXED_VERSION });
     const runId = yield* start(workflows, "a");
@@ -1219,12 +1291,49 @@ upgradeIt(
     const ended = Option.getOrUndefined(
       yield* world.reaches(workflows, runId, "completed", "stopped", "paused"),
     );
+    const result = ended?.result as { pushedSha?: string; buildVersion?: string } | undefined;
+    const head = originHead();
     return [
       ...(install?.title.startsWith(`Install the fork build ${FIXED_VERSION} now?`) === true
         ? []
         : [`It asked ${install?.title}`]),
       ...(ended?.status === "completed" ? [] : [`It ended ${ended?.status}: ${ended?.detail}`]),
+      ...(result?.pushedSha === head && result.buildVersion === FIXED_VERSION
+        ? []
+        : [`It returned ${JSON.stringify(result)}, not ${head}'s ${FIXED_VERSION}`]),
       ...(m.launches().length === 1 ? [] : [`It launched ${m.launches().length} times.`]),
+    ];
+  }),
+);
+
+// Sol r2 F2: install.sh takes release/'s newest zip, so a newer one beside fork/main's build stops the
+// run before it asks, not after.
+upgradeIt(
+  "stops before the install question when release/'s newest build is not the pushed fork/main's",
+  (turn) => {
+    const out = rebuilt("aaa111")(turn);
+    if (step(turn) === "fix") {
+      const zip = NodePath.join(forkCheckout(), "release", `T3-Code-${LATER_BUILD}-arm64.zip`);
+      write(zip, "");
+      // Newer by mtime even within the same millisecond: 2100-01-01.
+      NodeFS.utimesSync(zip, 4_102_444_800, 4_102_444_800);
+    }
+    return out;
+  },
+  Effect.fn(function* (workflows, world) {
+    const m = machine({ newer: true, installed: BASE_BUILD, release: FIXED_VERSION });
+    const runId = yield* start(workflows, "a");
+    yield* asked(workflows, runId, "approve");
+    yield* answer(workflows, runId, "approve", { choice: "Upgrade" });
+    const ended = Option.getOrUndefined(
+      yield* world.reaches(workflows, runId, "stopped", "completed", "paused"),
+    );
+    const expected = noBuildOf(LATER_BUILD);
+    return [
+      ...(ended?.status === "stopped" && ended.detail === expected
+        ? []
+        : [`It ended ${ended?.status}: ${ended?.detail}`]),
+      ...(m.launches().length === 0 ? [] : ["It launched auto-install.sh."]),
     ];
   }),
 );
@@ -1240,9 +1349,9 @@ upgradeIt(
     const ended = Option.getOrUndefined(
       yield* world.reaches(workflows, runId, "stopped", "completed", "paused"),
     );
-    const expected = `not installed: build.sh recorded no fork build of ${originHead()} that release/ holds: `;
+    const expected = noBuildOf(FIXED_VERSION);
     return [
-      ...(ended?.status === "stopped" && ended.detail?.startsWith(expected) === true
+      ...(ended?.status === "stopped" && ended.detail === expected
         ? []
         : [`It ended ${ended?.status}: ${ended?.detail}`]),
       ...(m.launches().length === 0 ? [] : ["It launched auto-install.sh."]),
@@ -1261,9 +1370,9 @@ upgradeIt(
     const ended = Option.getOrUndefined(
       yield* world.reaches(workflows, runId, "stopped", "completed", "paused"),
     );
-    const expected = `not installed: build.sh recorded no fork build of ${originHead()} that release/ holds: `;
+    const expected = noBuildOf("0.1.12-nightly.20261125.5150");
     return [
-      ...(ended?.status === "stopped" && ended.detail?.startsWith(expected) === true
+      ...(ended?.status === "stopped" && ended.detail === expected
         ? []
         : [`It ended ${ended?.status}: ${ended?.detail}`]),
       ...(m.launches().length === 0 ? [] : ["It launched auto-install.sh."]),
