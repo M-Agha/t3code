@@ -117,4 +117,30 @@ describe("web runtime relay telemetry policy", () => {
       expect(fetchFn).not.toHaveBeenCalled();
     }
   });
+
+  // Fork: the desktop's "undecided" waits for the login shell (FORK.md, "Telemetry off by default").
+  it("exports only the spans after the desktop's undecided answer turns into an opt-in", async () => {
+    vi.resetModules();
+    vi.stubEnv("VITE_RELAY_OTLP_TRACES_URL", "https://telemetry.example.test/v1/traces");
+    vi.stubEnv("VITE_RELAY_OTLP_TRACES_DATASET", "relay-test");
+    vi.stubEnv("VITE_RELAY_OTLP_TRACES_TOKEN", "test-token");
+    let answer: boolean | null = null;
+    vi.stubGlobal("window", { desktopBridge: { getRelayTelemetryEnabled: () => answer } });
+    const fetchFn = vi.fn<typeof fetch>(async () => new Response(null, { status: 202 }));
+    vi.stubGlobal("fetch", fetchFn);
+    const { runtime: freshRuntime } = await import("./runtime");
+    const relaySpan = (name: string) =>
+      freshRuntime.runPromise(Effect.void.pipe(Effect.withSpan(name), withRelayClientTracing));
+    try {
+      await relaySpan("relay.before-the-shell");
+      answer = true;
+      await relaySpan("relay.after-the-shell");
+    } finally {
+      await freshRuntime.dispose();
+    }
+    expect(fetchFn).toHaveBeenCalledOnce();
+    const payload = new TextDecoder().decode(fetchFn.mock.calls[0]?.[1]?.body as Uint8Array);
+    expect(payload).toContain('"name":"relay.after-the-shell"');
+    expect(payload).not.toContain("relay.before-the-shell");
+  });
 });

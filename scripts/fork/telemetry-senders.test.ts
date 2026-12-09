@@ -11,7 +11,7 @@ import { expect, it } from "vite-plus/test";
 const REPO_ROOT = NodePath.resolve(NodeURL.fileURLToPath(import.meta.url), "../../..");
 
 const SENDER =
-  "Otlp(Tracer|Logger|Metrics|Exporter)?\\.(make|layer)|RelayTracing\\.layer|X-Axiom|api\\.axiom\\.co|phc_|posthog|ingest\\.t3\\.codes|crashReporter|@sentry/|expo-observe|sendBeacon";
+  "Otlp(Tracer|Logger|Metrics|Exporter)?\\.(make|layer)|effect/observability/Otlp(Tracer|Logger|Metrics|Exporter)|RelayTracing\\.layer|X-Axiom|api\\.axiom\\.co|phc_|posthog|ingest\\.t3\\.codes|crashReporter|@sentry/|expo-observe|sendBeacon";
 
 const KNOWN_SENDERS = [
   "apps/desktop/src/app/DesktopObservability.ts",
