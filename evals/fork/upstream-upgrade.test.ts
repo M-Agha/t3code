@@ -83,7 +83,7 @@ const lines = (path: string) =>
 
 /**
  * Upstream with Nightly tags (`NEWER` adds migrations 111-112), fork/main on `BASE`, the checkout,
- * and logging stand-ins for auto-install.sh, build.sh (builds `INSTALLER_BUILD`) and osascript.
+ * and logging stand-ins for auto-install.sh and build.sh (builds `INSTALLER_BUILD`).
  */
 const machine = (options: {
   readonly newer: boolean;
@@ -105,8 +105,6 @@ const machine = (options: {
     /** "" as an unset value reads. */
     readonly retryAfterMs?: number | string;
   };
-  /** osascript exits 1. */
-  readonly notifyFails?: boolean;
   /** Pushes to origin fail: their URL leads nowhere. */
   readonly pushDenied?: boolean;
   /** No t3code-fork skill file. */
@@ -209,8 +207,6 @@ const machine = (options: {
     NodeFS.chmodSync(NodePath.join(bin, name), 0o755);
   };
   process.env.PATH = `${bin}:${process.env.PATH}`;
-  // Every test, so none shows a real notification: the title and the text, the last two arguments.
-  const notifications = NodePath.join(root, "notifications.log");
   const roleFile = NodePath.join(root, "upstream-upgrade.role");
   const skill = NodePath.join(root, "SKILL.md");
   if (options.noSkill !== true) write(skill, "the t3code-fork skill\n");
@@ -233,10 +229,6 @@ const machine = (options: {
   }
   const role = options.role === undefined ? "upgrader" : options.role;
   if (role !== null) write(roleFile, `${role}\n`);
-  tool(
-    "osascript",
-    `printf '%s|%s\\n' "$7" "$8" >>"${notifications}"\n${options.notifyFails === true ? 'echo "not allowed" >&2\nexit 1\n' : ""}`,
-  );
   const ssh = NodePath.join(root, "ssh.log");
   const sleepers = NodePath.join(root, "sleepers.log");
   if (options.unreachable !== undefined) {
@@ -294,7 +286,6 @@ const machine = (options: {
           return false;
         }
       }),
-    notifications: () => lines(notifications),
   };
 };
 
@@ -342,38 +333,6 @@ const claimed = Effect.fn(function* (
     },
   ).trim();
   git(origin, "update-ref", CLAIM_REF, sha);
-});
-
-/**
- * Q75: each question in `asks` (name → its notification's text) is announced by the step just
- * before it, which the stand-in osascript showed.
- */
-const announced = Effect.fn(function* (
-  workflows: Workflows.Workflows["Service"],
-  runId: string,
-  shownBy: ReadonlyArray<string>,
-  asks: Readonly<Record<string, string>>,
-) {
-  const { steps } = yield* workflows.get(runId);
-  const problems: Array<string> = [];
-  for (const [name, text] of Object.entries(asks)) {
-    const at = steps.findIndex((one) => one.kind === "ask" && one.name === name);
-    const before = steps[at - 1];
-    if (
-      at < 1 ||
-      before?.name !== `notify-${name}` ||
-      JSON.stringify(before.result) !== JSON.stringify({ outcome: "done", value: text })
-    ) {
-      problems.push(`${name} came after ${before?.name}: ${JSON.stringify(before?.result)}`);
-    }
-  }
-  const expected = Object.values(asks).map(
-    (question) => `T3 Code (Fork)|${question} ⌘K → Open workflows`,
-  );
-  if (JSON.stringify(shownBy) !== JSON.stringify(expected)) {
-    problems.push(`osascript showed ${JSON.stringify(shownBy)}, not ${JSON.stringify(expected)}`);
-  }
-  return problems;
 });
 
 /** The question the run asks under `name`, once it asks it, or nothing after ten seconds. */
@@ -985,7 +944,7 @@ upgradeIt(
   "ends a question before the claim an hour before the next morning's run",
   () => ({}),
   Effect.fn(function* (workflows, world) {
-    const m = machine({ newer: true, unreachable: { tries: 1 } });
+    machine({ newer: true, unreachable: { tries: 1 } });
     // Due 23 hours less 6 seconds ago: its question has 6 seconds, less the retry, to be answered.
     const late = yield* start(workflows, "late", Duration.millis(23 * 60 * 60 * 1000 - 6_000));
     const problems: Array<string> = [];
@@ -1008,9 +967,6 @@ upgradeIt(
     );
     if (stopped?.status !== "stopped" || stopped.detail?.startsWith("too late to ask") !== true) {
       problems.push(`Past the hour it ended ${stopped?.status}: ${stopped?.detail}`);
-    }
-    if (m.notifications().length !== 1) {
-      problems.push(`osascript ran ${m.notifications().length} times.`);
     }
     return problems;
   }),
@@ -1046,74 +1002,6 @@ upgradeIt(
         ? ["It slept after its last try."]
         : []),
     ];
-  }),
-);
-
-// Q75: a notification that cannot be shown is noted on its step; the run still asks.
-upgradeIt(
-  "asks even when the notification fails, and notes why on its step",
-  () => ({}),
-  Effect.fn(function* (workflows, world) {
-    const m = machine({ newer: true, notifyFails: true });
-    const runId = yield* start(workflows, "a");
-    if (Option.isNone(yield* asked(workflows, runId, "approve"))) {
-      return [`It never asked: ${JSON.stringify(yield* workflows.get(runId))}`];
-    }
-    const { steps } = yield* workflows.get(runId);
-    const result = steps.find((one) => one.name === "notify-approve")?.result as
-      | { outcome?: string; reason?: string }
-      | null
-      | undefined;
-    yield* answer(workflows, runId, "approve", { choice: "Not now" });
-    const ended = Option.getOrUndefined(
-      yield* world.reaches(workflows, runId, "stopped", "completed", "paused"),
-    );
-    return [
-      ...(result?.outcome === "failed" && result.reason?.includes("not allowed") === true
-        ? []
-        : [`notify-approve recorded ${JSON.stringify(result)}`]),
-      ...(m.notifications().length === 1
-        ? []
-        : [`osascript ran ${m.notifications().length} times.`]),
-      ...(ended?.status === "stopped" && ended.detail === `not upgraded to ${NEWER}`
-        ? []
-        : [`It ended ${ended?.status}: ${ended?.detail}`]),
-    ];
-  }),
-);
-
-// Q75: a notify step's result is kept, so a server restart that replays the run shows none again.
-gradeIt(
-  "shows a question's notification once, across a restart while it waits",
-  () => ({}),
-  Effect.fn(function* (world) {
-    const m = machine({ newer: false, installed: BASE_OLDER, release: BASE_BUILD });
-    recordOnly(BASE_BUILD);
-    const runId = yield* world.server(
-      Effect.fn(function* (workflows) {
-        const runId = yield* start(workflows, "a");
-        yield* asked(workflows, runId, "install");
-        return runId;
-      }),
-    );
-    const before = m.notifications();
-    return yield* world.server(
-      Effect.fn(function* (workflows) {
-        yield* answer(workflows, runId, "install", { choice: "Not now" });
-        const ended = Option.getOrUndefined(
-          yield* world.reaches(workflows, runId, "stopped", "completed", "paused"),
-        );
-        return [
-          ...(before.length === 1 ? [] : [`osascript ran ${before.length} times before.`]),
-          ...(JSON.stringify(m.notifications()) === JSON.stringify(before)
-            ? []
-            : [`After the restart osascript showed ${JSON.stringify(m.notifications())}.`]),
-          ...(ended?.status === "stopped" && ended.detail?.includes("not installed") === true
-            ? []
-            : [`It ended ${ended?.status}: ${ended?.detail}`]),
-        ];
-      }),
-    );
   }),
 );
 
@@ -1251,14 +1139,6 @@ upgradeIt(
     if (!m.claim().includes("role: upgrader") || !m.claim().includes(`run: ${runId}`)) {
       problems.push(`origin's claim is ${JSON.stringify(m.claim())}`);
     }
-    problems.push(
-      ...(yield* announced(workflows, runId, m.notifications(), {
-        approve: `Upgrade the fork to ${NEWER}?`,
-        "owner-1": `The upgrade to ${NEWER} has a question for you.`,
-        blockers: `The fork on ${NEWER} has 1 blocker(s) left: go on anyway?`,
-        install: `Install the fork build ${FIXED_VERSION}?`,
-      })),
-    );
     return problems;
   }),
 );
@@ -2130,11 +2010,6 @@ upgradeIt(
     if (steps.some((one) => one.name === "approve" || one.name === "upgrade-here")) {
       problems.push("It offered the upstream upgrade.");
     }
-    problems.push(
-      ...(yield* announced(workflows, runId, m.notifications(), {
-        build: `Build and install fork/main ${short} (upstream ${BASE})?`,
-      })),
-    );
     return problems;
   }),
 );
@@ -2159,7 +2034,6 @@ upgradeIt(
       run.detail === `T3 Code (Fork) ${BASE_BUILD} is fork/main's ${head.slice(0, 10)}`
         ? []
         : [`It ended ${run?.status}: ${run?.detail}`]),
-      ...(m.notifications().length === 0 ? [] : ["It showed a notification."]),
       ...(m.builds().length === 0 ? [] : ["It built."]),
     ];
   }),
@@ -2325,7 +2199,7 @@ upgradeIt(
   "as an installer, offers the upgrade only once an earlier day's run saw fork/main behind",
   () => ({}),
   Effect.fn(function* (workflows) {
-    const m = machine({ newer: true, role: "installer", forkMainAhead: true });
+    machine({ newer: true, role: "installer", forkMainAhead: true });
     const problems: Array<string> = [];
     const first = yield* start(workflows, "first");
     if (Option.isNone(yield* asked(workflows, first, "build")))
@@ -2333,7 +2207,6 @@ upgradeIt(
     if ((yield* workflows.get(first)).steps.some((one) => one.name === "upgrade-here")) {
       problems.push("The first run offered the upgrade.");
     }
-    const shown = m.notifications().length;
     const next = yield* start(workflows, "next", Duration.days(-1));
     const title = titleOf(yield* asked(workflows, next, "upgrade-here"))?.title ?? "";
     for (const words of [
@@ -2342,11 +2215,6 @@ upgradeIt(
     ]) {
       if (!title.includes(words)) problems.push(`The next day it asked "${title}"`);
     }
-    problems.push(
-      ...(yield* announced(workflows, next, m.notifications().slice(shown), {
-        "upgrade-here": `The personal Mac hasn't upgraded to nightly ${NEWER}. Upgrade here?`,
-      })),
-    );
     return problems;
   }),
 );

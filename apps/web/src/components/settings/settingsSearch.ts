@@ -831,6 +831,13 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/general",
     searchTerms: [msg("notification sound alert completion input approval desktop")],
   },
+  // Fork-only.
+  {
+    id: "workflow-notifications",
+    title: msg("Workflow notifications"),
+    to: "/settings/general",
+    searchTerms: [msg("notification toast banner workflow question ask run")],
+  },
   {
     id: "in-app-notifications",
     title: msg("In-app notifications"),
