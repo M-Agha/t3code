@@ -155,7 +155,7 @@ const machine = (options: {
   };
   script(
     "scripts/fork/auto-install.sh",
-    `echo launched >>"${launches}"\necho "Started the install job."\necho "the fork installs. Log: ${log}"\n`,
+    `echo "launched $*" >>"${launches}"\necho "Started the install job."\necho "the fork installs. Log: ${log}"\n`,
   );
   script(
     "scripts/fork/build.sh",
@@ -424,10 +424,17 @@ const built = (pushedSha: string, buildVersion = VERSION, recorded = buildVersio
     report: "plan: two migrations, no conflicts",
   };
 };
-/** The run's stop when release/'s newest build, `pick`, is no recorded build of origin's fork/main. */
-const noBuildOf = (pick: string) => {
+/**
+ * The run's stop when release/'s newest build, `pick`, is no recorded build of origin's fork/main;
+ * with `blockers` left it names them and no install.
+ */
+const noBuildOf = (pick: string, blockers: ReadonlyArray<string> = []) => {
   const sha = originHead();
-  return `not installed: release/'s newest build (${pick}) is no fork build of ${sha} that build.sh recorded: in ${forkCheckout()}, run git merge --ff-only ${sha}, then scripts/fork/build.sh, then scripts/fork/auto-install.sh`;
+  const checkout = forkCheckout();
+  const next = `build.sh builds ${checkout}'s HEAD, which must be ${sha} (once any local commits are pushed or moved, git -C ${checkout} switch -C fork/main ${sha}), then run scripts/fork/build.sh`;
+  return blockers.length === 0
+    ? `not installed: release/'s newest build (${pick}) is no fork build of ${sha} that build.sh recorded: ${next}, then scripts/fork/auto-install.sh`
+    : `not installed: release/'s newest build (${pick}) is no fork build of ${sha} that build.sh recorded: ${next}; ${blockers.length} blocker(s) left: ${blockers.join("; ")}`;
 };
 const finding = (severity: "P1" | "P3", file: string) => ({
   severity,
@@ -568,6 +575,24 @@ upgradeIt(
     }
     yield* answer(workflows, third, "install", { choice: "Not now" });
     return problems;
+  }),
+);
+
+// Sol r3 F4: a record build.sh left that cannot be read stops the run; it is not "no build".
+upgradeIt(
+  "stops when build.sh's record cannot be read, rather than offer nothing",
+  () => ({}),
+  Effect.fn(function* (workflows, world) {
+    const m = machine({ newer: false, installed: BASE_OLDER, release: BASE_BUILD });
+    NodeFS.mkdirSync(NodePath.join(m.checkout, ".git", "fork-builds"));
+    const runId = yield* start(workflows, "a");
+    const run = Option.getOrUndefined(
+      yield* world.reaches(workflows, runId, "skipped", "waiting", "stopped", "paused"),
+    );
+    return run?.status === "stopped" &&
+      run.detail?.startsWith("could not read upstream: could not read ") === true
+      ? []
+      : [`It ended ${run?.status}: ${run?.detail}`];
   }),
 );
 
@@ -1235,10 +1260,12 @@ it("reads projection_projects as ProjectStore.ts's findActiveByWorkspaceRoot doe
   expect(body("findActiveByWorkspaceRoot")).toContain(
     "selectRows({ workspaceRoot, includeDeleted: false })",
   );
+  // Ceiling: a string tripwire catches a rename or a changed argument, and the conditionals pinned
+  // below, not every logic change; running the real store here was ruled out (LEAD-61).
   const select = body("selectRows");
   for (const part of [
     "FROM projection_projects",
-    "sql`deleted_at IS NULL`",
+    "...(request.includeDeleted ? [] : [sql`deleted_at IS NULL`]),",
     "sql`workspace_root = ${request.workspaceRoot}`",
   ]) {
     expect(select).toContain(part);
@@ -1301,7 +1328,44 @@ upgradeIt(
       ...(result?.pushedSha === head && result.buildVersion === FIXED_VERSION
         ? []
         : [`It returned ${JSON.stringify(result)}, not ${head}'s ${FIXED_VERSION}`]),
-      ...(m.launches().length === 1 ? [] : [`It launched ${m.launches().length} times.`]),
+      // Sol r3 F1/F2: install.sh is handed the version asked about, so it installs that zip or none.
+      ...(JSON.stringify(m.launches()) === JSON.stringify([`launched --version ${FIXED_VERSION}`])
+        ? []
+        : [`It launched ${JSON.stringify(m.launches())}.`]),
+    ];
+  }),
+);
+
+// Sol r3 F6: the fetch after the fix round fails while the checkout's stale origin/fork/main has a
+// matching build; the run stops rather than ask about the cached ref's build.
+upgradeIt(
+  "stops before the install question when the fetch after the fix round fails",
+  (turn) => {
+    const out = rebuilt("aaa111")(turn);
+    if (step(turn) === "fix") {
+      git(forkCheckout(), "remote", "set-url", "origin", "/nonexistent/origin.git");
+    }
+    return out;
+  },
+  Effect.fn(function* (workflows, world) {
+    const m = machine({ newer: true, installed: BASE_BUILD, release: FIXED_VERSION });
+    const runId = yield* start(workflows, "a");
+    yield* asked(workflows, runId, "approve");
+    yield* answer(workflows, runId, "approve", { choice: "Upgrade" });
+    const ended = Option.getOrUndefined(
+      yield* world.reaches(workflows, runId, "stopped", "completed", "paused"),
+    );
+    const { steps } = yield* workflows.get(runId);
+    return [
+      ...(ended?.status === "stopped" &&
+      ended.detail?.startsWith("not installed: ") === true &&
+      ended.detail.includes("/nonexistent/origin.git") === true
+        ? []
+        : [`It ended ${ended?.status}: ${ended?.detail}`]),
+      ...(steps.some((one) => one.kind === "ask" && one.name === "install")
+        ? ["It asked about the install."]
+        : []),
+      ...(m.launches().length === 0 ? [] : ["It launched auto-install.sh."]),
     ];
   }),
 );
@@ -1354,6 +1418,53 @@ upgradeIt(
       ...(ended?.status === "stopped" && ended.detail === expected
         ? []
         : [`It ended ${ended?.status}: ${ended?.detail}`]),
+      ...(m.launches().length === 0 ? [] : ["It launched auto-install.sh."]),
+    ];
+  }),
+);
+
+// Mythos r3 F2: a stop with a P1 left open names it and no install, so following the stop never
+// skips the blockers question.
+upgradeIt(
+  "stops with the blockers and no install command when the fix round left a P1 and no build",
+  (turn) => {
+    switch (step(turn)) {
+      case "upgrade":
+        return { output: built("aaa111") };
+      case "review-correctness":
+        return { output: { findings: [finding("P1", "FORK.md")] } };
+      case "fix":
+        recordBuild(FIXED_VERSION, "ccc333");
+        return {
+          output: {
+            pushedSha: "aaa111",
+            verify: { knownNoise: [], newFailures: ["ThreadDecisions.test.ts"] },
+            answers: [{ id: "C1", outcome: "open", note: "needs the owner" }],
+          },
+        };
+      default:
+        return { output: { findings: [] } };
+    }
+  },
+  Effect.fn(function* (workflows, world) {
+    const m = machine({ newer: true, installed: BASE_BUILD, release: FIXED_VERSION });
+    const runId = yield* start(workflows, "a");
+    yield* asked(workflows, runId, "approve");
+    yield* answer(workflows, runId, "approve", { choice: "Upgrade" });
+    const ended = Option.getOrUndefined(
+      yield* world.reaches(workflows, runId, "stopped", "completed", "paused"),
+    );
+    const expected = noBuildOf(FIXED_VERSION, [
+      "verify: ThreadDecisions.test.ts",
+      "C1 FORK.md: needs the owner",
+    ]);
+    return [
+      ...(ended?.status === "stopped" && ended.detail === expected
+        ? []
+        : [`It ended ${ended?.status}: ${ended?.detail}`]),
+      ...(ended?.detail?.includes("auto-install.sh") === true
+        ? ["Its stop names auto-install.sh."]
+        : []),
       ...(m.launches().length === 0 ? [] : ["It launched auto-install.sh."]),
     ];
   }),
