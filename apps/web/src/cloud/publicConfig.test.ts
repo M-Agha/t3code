@@ -1,10 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { hasCloudPublicConfig, resolveCloudPublicConfig } from "./publicConfig.ts";
+import {
+  hasCloudPublicConfig,
+  relayTelemetryEnabled,
+  resolveCloudPublicConfig,
+} from "./publicConfig.ts";
 
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
+});
+
+// Fork: off unless opted in (FORK.md, "Telemetry off by default").
+it("gives no relay tracing answer without a window", () => {
+  vi.stubGlobal("window", undefined);
+  expect(relayTelemetryEnabled()).toBeNull();
 });
 
 describe("hasCloudPublicConfig", () => {
