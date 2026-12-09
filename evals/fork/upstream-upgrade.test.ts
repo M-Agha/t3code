@@ -1047,25 +1047,27 @@ upgradeIt(
 );
 
 // Run d3941d57: the fix round rebuilt fork/main, and the install asked for the upgrade's build.
-const rebuilt = (pushedSha: string) => (turn: AgentTurnInput) => {
-  switch (step(turn)) {
-    case "upgrade":
-      return { output: built("aaa111") };
-    case "review-correctness":
-      return { output: { findings: [finding("P3", "FORK.md")] } };
-    case "fix":
-      recordBuild(FIXED_VERSION, "aaa111");
-      return {
-        output: {
-          pushedSha,
-          verify: { knownNoise: [], newFailures: [] },
-          answers: [{ id: "C1", outcome: "fixed", note: "done" }],
-        },
-      };
-    default:
-      return { output: { findings: [] } };
-  }
-};
+const rebuilt =
+  (pushedSha: string, fixVersion = FIXED_VERSION) =>
+  (turn: AgentTurnInput) => {
+    switch (step(turn)) {
+      case "upgrade":
+        return { output: built("aaa111") };
+      case "review-correctness":
+        return { output: { findings: [finding("P3", "FORK.md")] } };
+      case "fix":
+        recordBuild(fixVersion, "aaa111");
+        return {
+          output: {
+            pushedSha,
+            verify: { knownNoise: [], newFailures: [] },
+            answers: [{ id: "C1", outcome: "fixed", note: "done" }],
+          },
+        };
+      default:
+        return { output: { findings: [] } };
+    }
+  };
 upgradeIt(
   "installs the fix round's rebuild of fork/main, not the upgrade's build",
   rebuilt("aaa111"),
@@ -1098,6 +1100,27 @@ upgradeIt(
       yield* world.reaches(workflows, runId, "stopped", "completed", "paused"),
     );
     const expected = "not installed: build.sh recorded no fork build of ccc333";
+    return [
+      ...(ended?.status === "stopped" && ended.detail === expected
+        ? []
+        : [`It ended ${ended?.status}: ${ended?.detail}`]),
+      ...(m.launches().length === 0 ? [] : ["It launched auto-install.sh."]),
+    ];
+  }),
+);
+
+upgradeIt(
+  "stops before the install question when build.sh's record of the pushed fork/main is not a fork version",
+  rebuilt("aaa111", "0.1.12-nightly.20261125.5150"),
+  Effect.fn(function* (workflows, world) {
+    const m = machine({ newer: true, installed: BASE_BUILD, release: FIXED_VERSION });
+    const runId = yield* start(workflows, "a");
+    yield* asked(workflows, runId, "approve");
+    yield* answer(workflows, runId, "approve", { choice: "Upgrade" });
+    const ended = Option.getOrUndefined(
+      yield* world.reaches(workflows, runId, "stopped", "completed", "paused"),
+    );
+    const expected = "not installed: build.sh recorded no fork build of aaa111";
     return [
       ...(ended?.status === "stopped" && ended.detail === expected
         ? []
