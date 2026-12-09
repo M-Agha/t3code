@@ -235,19 +235,48 @@ const forkBuilds = (checkout: string) =>
       ),
   );
 
-// The version build.sh last recorded for `sha`: the build that is the pushed fork/main. Not the
-// agents' account: run d3941d57's fix round rebuilt, and the install still asked for the upgrade's.
+// Whether this checkout's release/ holds the app build.sh built as `version`.
+const releaseHolds = (checkout: string, version: string) =>
+  Effect.promise(() =>
+    NodeFSP.access(NodePath.join(checkout, "release", `T3-Code-${version}-arm64.zip`)).then(
+      () => true,
+      () => false,
+    ),
+  );
+
+// The last build build.sh recorded for `sha` (origin's fork/main) whose app this checkout's release/
+// holds: the build the install can launch. Not the agents' account (run d3941d57), nor a sibling
+// worktree's build: fork-builds is the clone's, release/ each worktree's own (FORK.md).
 const builtFrom = Effect.fn("builtFrom")(function* (checkout: string, sha: string) {
-  const version = (yield* forkBuilds(checkout)).findLast(([, commit]) => commit === sha)?.[0];
-  // Checked here for buildCheckout's reason: a bad `returns` value pauses the run.
-  if (version === undefined || !FORK_VERSION.test(version)) {
-    return yield* Effect.fail(new Error(`build.sh recorded no fork build of ${sha}`));
+  const versions = (yield* forkBuilds(checkout))
+    .filter(([, commit]) => commit === sha)
+    .map(([version]) => version);
+  for (const version of versions.toReversed()) {
+    // Checked here for buildCheckout's reason: a bad `returns` value pauses the run.
+    if (
+      version !== undefined &&
+      FORK_VERSION.test(version) &&
+      (yield* releaseHolds(checkout, version))
+    )
+      return version;
   }
-  return version;
+  return yield* Effect.fail(
+    new Error(
+      `build.sh recorded no fork build of ${sha} that release/ holds: run scripts/fork/build.sh in ${checkout}, then scripts/fork/auto-install.sh`,
+    ),
+  );
 });
 
-// Whether T3 has a project at `checkout`, which `agent`'s `project` needs. The workflow API has no
-// lookup, so this reads the server's table as ProjectStore.ts's findActiveByWorkspaceRoot does.
+// origin's fork/main as it is now, after a fetch: what the agents pushed, whatever they report.
+const originForkMain = (checkout: string) =>
+  Effect.andThen(
+    gitFetch(checkout, "origin", "fork/main"),
+    exec("git", ["rev-parse", "origin/fork/main"], { cwd: checkout }),
+  );
+
+// Whether T3 has a project at `checkout`, which `agent`'s `project` needs: the server's table read as
+// ProjectStore.ts's findActiveByWorkspaceRoot reads it, on the resolved path (the API has no lookup).
+// Ceiling: the home is T3CODE_HOME or ~/.t3; a server on --base-dir or a dev URL keeps another.
 const projectAt = Effect.fn("projectAt")(function* (checkout: string) {
   const found = yield* Effect.try({
     try: () => {
@@ -261,7 +290,7 @@ const projectAt = Effect.fn("projectAt")(function* (checkout: string) {
           .prepare(
             "SELECT 1 FROM projection_projects WHERE workspace_root = ? AND deleted_at IS NULL",
           )
-          .get(checkout);
+          .get(NodePath.resolve(checkout));
       } finally {
         db.close();
       }
@@ -623,6 +652,8 @@ const Built = Schema.Struct({
   outcome: Schema.Literal("built"),
   pushedSha: Schema.String,
   backupBranch: Schema.String,
+  // Only the reviewers' brief reads it now (the install takes build.sh's record); a value that is not
+  // a fork version still pauses the run. For v7: make it optional or drop it.
   buildVersion: BuildVersion,
   verify: Verify,
   /** The upgrade's account, for the reviewers. */
@@ -1025,6 +1056,13 @@ const upgradeAndInstall = Effect.fn("upgradeAndInstall")(function* (
   target: string,
 ) {
   yield* title(`Upgrading the fork ${upstream.base} → ${target}`);
+  // The answer can come hours after the question, so the project is checked again before any claim.
+  const project = yield* step.try(
+    "project-at-answer",
+    { returns: Schema.Null },
+    projectAt(upstream.checkout),
+  );
+  if (project.outcome === "failed") return yield* stop(`not upgraded: ${project.reason}`);
   const taken = yield* claim(self);
   if (taken !== null) return yield* stop(`run ${taken} took the checkout first`);
   // Before the claim on origin, so a checkout that cannot move leaves no claim to hold the other
@@ -1120,11 +1158,14 @@ const upgradeAndInstall = Effect.fn("upgradeAndInstall")(function* (
         })).value;
   const recorded = yield* step.try(
     "build-version",
-    { returns: BuildVersion },
-    builtFrom(upstream.checkout, shipped.pushedSha),
+    { returns: Schema.Struct({ pushedSha: Schema.String, buildVersion: BuildVersion }) },
+    Effect.gen(function* () {
+      const pushedSha = yield* originForkMain(upstream.checkout);
+      return { pushedSha, buildVersion: yield* builtFrom(upstream.checkout, pushedSha) };
+    }),
   );
   if (recorded.outcome === "failed") return yield* stop(`not installed: ${recorded.reason}`);
-  const buildVersion = recorded.value;
+  const { pushedSha, buildVersion } = recorded.value;
   const answered = new Map(shipped.answers.map((answer) => [answer.id, answer]));
   const blockers = [
     ...shipped.verify.newFailures.map((failure) => `verify: ${failure}`),
@@ -1149,13 +1190,11 @@ const upgradeAndInstall = Effect.fn("upgradeAndInstall")(function* (
       },
     );
     if (Option.isNone(goOn) || goOn.value.choice !== "Go on") {
-      return yield* stop(
-        `not installed: ${blockers.length} blocker(s) left on ${shipped.pushedSha}`,
-      );
+      return yield* stop(`not installed: ${blockers.length} blocker(s) left on ${pushedSha}`);
     }
   }
 
-  const { pushedSha, verify } = shipped;
+  const { verify } = shipped;
   return {
     target,
     pushedSha,
