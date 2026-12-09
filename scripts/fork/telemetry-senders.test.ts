@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - The test lists source files with git grep.
+// oxlint-disable effecttsgo/node-builtin-import -- The test lists source files with git grep.
 // FORK.md, "Telemetry off by default": every file that builds a telemetry, trace or crash-report
 // sender is named here. A new one fails this test until its default is checked to be off and the
 // inventory there names it; a removed one fails it until both drop it.
@@ -10,8 +10,9 @@ import { expect, it } from "vite-plus/test";
 
 const REPO_ROOT = NodePath.resolve(NodeURL.fileURLToPath(import.meta.url), "../../..");
 
-const SENDER =
+const BUILDS_SENDER =
   "Otlp(Tracer|Logger|Metrics|Exporter)?\\.(make|layer)|RelayTracing\\.layer|X-Axiom|api\\.axiom\\.co|phc_|posthog|ingest\\.t3\\.codes|crashReporter|@sentry/|expo-observe|sendBeacon";
+const SENDER = `effect/observability/Otlp(Tracer|Logger|Metrics|Exporter)|${BUILDS_SENDER}`;
 
 const KNOWN_SENDERS = [
   "apps/desktop/src/app/DesktopObservability.ts",
@@ -20,6 +21,8 @@ const KNOWN_SENDERS = [
   "apps/mobile/src/features/observability/tracing.ts",
   "apps/server/src/cli/connect.ts",
   "apps/server/src/cloud/relayTracing.ts",
+  // Forwards the browser's traces to your own collector, only when its URL is configured.
+  "apps/server/src/http.ts",
   "apps/server/src/observability/Observability.ts",
   "apps/server/src/server.ts",
   "apps/server/src/serverLogger.ts",
@@ -31,8 +34,11 @@ const KNOWN_SENDERS = [
   "packages/shared/src/relayTracing.ts",
 ];
 
-it("names every telemetry sender in the fork's inventory", () => {
-  const found = NodeChildProcess.execFileSync(
+// Decodes and types OTLP payloads, and must build no sender.
+const READS_OTLP = ["packages/shared/src/observability.ts"];
+
+const filesMatching = (pattern: string) =>
+  NodeChildProcess.execFileSync(
     "git",
     [
       "grep",
@@ -40,7 +46,7 @@ it("names every telemetry sender in the fork's inventory", () => {
       "-l",
       "-i",
       "-E",
-      SENDER,
+      pattern,
       "--",
       ":(glob)apps/*/src/**",
       ":(glob)packages/*/src/**",
@@ -49,6 +55,11 @@ it("names every telemetry sender in the fork's inventory", () => {
       ":(exclude,glob)**/*.test.*",
     ],
     { cwd: REPO_ROOT, encoding: "utf8" },
-  );
-  expect(found.trim().split("\n").toSorted()).toEqual(KNOWN_SENDERS);
+  )
+    .trim()
+    .split("\n");
+
+it("names every telemetry sender in the fork's inventory", () => {
+  expect(filesMatching(SENDER).toSorted()).toEqual([...KNOWN_SENDERS, ...READS_OTLP].toSorted());
+  expect(filesMatching(BUILDS_SENDER).filter((file) => READS_OTLP.includes(file))).toEqual([]);
 });
