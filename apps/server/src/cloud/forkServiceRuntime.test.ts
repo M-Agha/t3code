@@ -273,11 +273,26 @@ it.layer(NodeServices.layer)("scripts/fork/build.sh", (it) => {
       fs
         .writeFileString(path.join(bin, name), `#!/bin/bash\n${body}`)
         .pipe(Effect.andThen(fs.chmod(path.join(bin, name), 0o755)));
-    // What pnpm install leaves: the repo's vp.
+    // What pnpm install leaves: the repo's vp, a stand-in packager that logs its arguments and the
+    // environment it got. build.sh launches it through the real env, inside mise exec.
     const vp = "node_modules/.bin/vp";
+    const packager = path.join(root, "packager");
+    yield* fs.writeFileString(
+      packager,
+      [
+        "#!/bin/bash",
+        'echo "desktop=${T3CODE_DESKTOP_VERSION-} app=${APP_VERSION-} $0 $*" >>"$MISE_LOG"',
+        '[ -z "${T3CODE_DESKTOP_SKIP_BUILD-}" ] || echo "SKIP_BUILD=$T3CODE_DESKTOP_SKIP_BUILD" >>"$MISE_LOG"',
+        '[ -z "${GITHUB_REPOSITORY-}${T3CODE_DESKTOP_UPDATE_REPOSITORY-}" ] || echo "REPOSITORY=${GITHUB_REPOSITORY-}|${T3CODE_DESKTOP_UPDATE_REPOSITORY-}" >>"$MISE_LOG"',
+        '[ -z "${VITE_RELAY_OTLP_TRACES_TOKEN-}${T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN-}" ] || echo "TOKEN" >>"$MISE_LOG"',
+        '[ -z "${MOVE_HEAD-}" ] || git -c user.name=t -c user.email=t@t commit -q --allow-empty -m moved',
+        "",
+      ].join("\n"),
+    );
+    yield* fs.chmod(packager, 0o755);
     if (options.fresh !== true) {
       yield* fs.makeDirectory(path.join(repo, "node_modules/.bin"), { recursive: true });
-      yield* fs.writeFileString(path.join(repo, vp), "");
+      yield* fs.copyFile(packager, path.join(repo, vp));
       yield* fs.chmod(path.join(repo, vp), 0o755);
     }
     yield* tool(
@@ -285,6 +300,8 @@ it.layer(NodeServices.layer)("scripts/fork/build.sh", (it) => {
       'case "$2" in .packageManager) echo "${PACKAGE_MANAGER-pnpm@12.14.0+sha512.abc}" ;; *) echo 26.13.1 ;; esac\n',
     );
     yield* tool("date", 'case "$1" in -u) echo "$FAKE_UTC" ;; *) echo 20261120_120000 ;; esac\n');
+    // The node mise puts on PATH, for the token check inside the packager's mise exec.
+    yield* tool("node", 'exec "$REAL_NODE" "$@"\n');
     // `mise exec <node> pnpm@<v> -- pnpm install` (the fresh clone's bootstrap) puts vp in place,
     // unless PNPM_FAILS.
     yield* tool(
@@ -293,21 +310,19 @@ it.layer(NodeServices.layer)("scripts/fork/build.sh", (it) => {
         'case "$3" in pnpm@*)',
         '  echo "CI=${CI-} $2 $3 ${*:5}" >>"$MISE_LOG"',
         '  [ -z "${PNPM_FAILS-}" ] || exit 1',
-        `  mkdir -p node_modules/.bin && touch ${vp} && chmod +x ${vp} && exit ;;`,
+        `  mkdir -p node_modules/.bin && cp "$PACKAGER" ${vp} && exit ;;`,
         "esac",
         "shift 3",
-        // What a mise [env] sets (MISE_ENV: NAME=value words), applied after anything outside mise.
+        // What a mise [env] sets (MISE_ENV: NAME=value words), applied after anything outside mise;
+        // MISE_ENV_ONCE_INSTALLED's only once the dependencies are in.
         '[ -z "${MISE_ENV-}" ] || export $MISE_ENV',
+        `[ -z "\${MISE_ENV_ONCE_INSTALLED-}" ] || [ ! -x ${vp} ] || export $MISE_ENV_ONCE_INSTALLED`,
         '[ "$1 $2" != "node --input-type=module" ] || { shift; exec "$REAL_NODE" "$@"; }',
-        // `env -u NAME… NAME=value… command`, as env applies it.
-        'if [ "$1" = env ]; then shift; while [ "$1" = -u ]; do unset "$2"; shift 2; done; while [[ $1 == *=* ]]; do export "$1"; shift; done; fi',
+        // The packager's command runs for real: sh, the token check, /usr/bin/env, the packager.
+        '[ "$1" != sh ] || exec "$@"',
         'echo "desktop=${T3CODE_DESKTOP_VERSION-} app=${APP_VERSION-} $*" >>"$MISE_LOG"',
         'case "$*" in',
         '  *"vp i"*) echo "CI=${CI-}" >>"$MISE_LOG"; [ -z "${VP_I_FAILS-}" ] || exit 1 ;;',
-        "  *dist:desktop*)",
-        '    [ -z "${T3CODE_DESKTOP_SKIP_BUILD-}" ] || echo "SKIP_BUILD=$T3CODE_DESKTOP_SKIP_BUILD" >>"$MISE_LOG"',
-        '    [ -z "${GITHUB_REPOSITORY-}${T3CODE_DESKTOP_UPDATE_REPOSITORY-}" ] || echo "REPOSITORY=${GITHUB_REPOSITORY-}|${T3CODE_DESKTOP_UPDATE_REPOSITORY-}" >>"$MISE_LOG"',
-        '    [ -z "${MOVE_HEAD-}" ] || git -c user.name=t -c user.email=t@t commit -q --allow-empty -m moved ;;',
         "  *build-cli-archive.ts*)",
         '    while [ $# -gt 0 ]; do case "$1" in --version) v="$2" ;; --output-dir) o="$2" ;; esac; shift; done',
         '    mkdir -p "$o/t3-$v-darwin-arm64" && tar -czf "$o/t3-$v-darwin-arm64.tar.gz" -C "$o" "t3-$v-darwin-arm64" ;;',
@@ -326,11 +341,11 @@ it.layer(NodeServices.layer)("scripts/fork/build.sh", (it) => {
     yield* git("add", "-A");
     yield* git("commit", "-q", "-m", "x");
     yield* git("tag", `v${versions.tag.replace("-fork.", "-nightly.")}`);
-    return { root, repo, bin };
+    return { root, repo, bin, packager };
   });
 
   const build = Effect.fn(function* (
-    built: { root: string; repo: string; bin: string },
+    built: { root: string; repo: string; bin: string; packager: string },
     options: {
       utc?: string;
       moveHead?: boolean;
@@ -340,6 +355,8 @@ it.layer(NodeServices.layer)("scripts/fork/build.sh", (it) => {
       env?: Readonly<Record<string, string>>;
       /** What a mise [env] sets. */
       miseEnv?: Readonly<Record<string, string>>;
+      /** What a mise [env] sets once node_modules/.bin/vp exists. */
+      miseEnvOnceInstalled?: Readonly<Record<string, string>>;
     } = {},
   ) {
     const fs = yield* FileSystem.FileSystem;
@@ -373,6 +390,10 @@ it.layer(NodeServices.layer)("scripts/fork/build.sh", (it) => {
         MISE_ENV: Object.entries(options.miseEnv ?? {})
           .map(([name, value]) => `${name}=${value}`)
           .join(" "),
+        MISE_ENV_ONCE_INSTALLED: Object.entries(options.miseEnvOnceInstalled ?? {})
+          .map(([name, value]) => `${name}=${value}`)
+          .join(" "),
+        PACKAGER: built.packager,
         ...options.env,
       },
       timeout: Duration.seconds(60),
@@ -408,8 +429,10 @@ it.layer(NodeServices.layer)("scripts/fork/build.sh", (it) => {
           ["desktop= app= node_modules/.bin/vp i --frozen-lockfile", "CI=true"],
           steps,
         );
-        assert.isTrue(
-          log.some((line) => line.startsWith(`desktop=${version} app= `)),
+        // The packager, as the real env launched it: its arguments and only the version set.
+        assert.include(
+          log,
+          `desktop=${version} app= node_modules/.bin/vp run dist:desktop:dmg:arm64`,
           steps,
         );
         assert.isTrue(
@@ -468,6 +491,9 @@ it.layer(NodeServices.layer)("scripts/fork/build.sh", (it) => {
         });
         assert.notEqual(fromMise.result.code, 0);
         assert.include(fromMise.result.stderr, refused);
+        // Refused before the packager ran, and before release/ was touched.
+        for (const refusedRun of [fromEnv, fromLocal, fromEnvFile, fromMise])
+          assert.notInclude(refusedRun.log.join("\n"), "dist:desktop");
         assert.deepEqual(
           [...fromEnv.release, ...fromLocal.release, ...fromEnvFile.release, ...fromMise.release],
           [],
@@ -518,8 +544,32 @@ it.layer(NodeServices.layer)("scripts/fork/build.sh", (it) => {
           refused.result.stderr,
           "T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN VITE_RELAY_OTLP_TRACES_TOKEN set for this build",
         );
+        assert.notInclude(refused.log.join("\n"), "dist:desktop");
         const clean = yield* build(built);
         assert.equal(clean.result.code, 0, clean.result.stderr);
+      }).pipe(Effect.provide(ProcessRunner.layer)),
+  );
+
+  // Fork: FORK.md, "Telemetry off by default". The check the packager's own mise exec runs.
+  it.effect.skipIf(skipOnWindows)(
+    "refuses a relay traces token a mise [env] sets only once the dependencies are in, before the packager",
+    () =>
+      Effect.gen(function* () {
+        const built = yield* buildRepo({ fresh: true });
+        const refused = yield* build(built, {
+          miseEnvOnceInstalled: { VITE_RELAY_OTLP_TRACES_TOKEN: "xaat-6" },
+        });
+        assert.notEqual(refused.result.code, 0);
+        assert.include(
+          refused.result.stderr,
+          "T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN VITE_RELAY_OTLP_TRACES_TOKEN set for this build",
+        );
+        const steps = refused.log.join("\n");
+        // The first check passed (vp i ran), the one right before the packager refused.
+        assert.include(steps, "vp i --frozen-lockfile");
+        assert.notInclude(steps, "dist:desktop");
+        assert.notInclude(steps, "TOKEN");
+        assert.deepEqual(refused.release, []);
       }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 
@@ -538,7 +588,7 @@ it.layer(NodeServices.layer)("scripts/fork/build.sh", (it) => {
         assert.notEqual(failed.result.code, 0);
         assert.include(
           failed.result.stderr,
-          "build: could not resolve the build's environment to check it for a relay traces token.",
+          "build: could not resolve the build's environment to check it for a relay traces token: Error: broken loader",
         );
         assert.deepEqual(
           failed.log.filter((line) => line !== ""),
