@@ -535,6 +535,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.inAppNotificationsEnabled !== DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled
       ? [gt`In-app notifications`]
       : []),
+    ...(settings.workflowNotifications !== DEFAULT_UNIFIED_SETTINGS.workflowNotifications
+      ? [gt`Workflow notifications`]
+      : []),
     ...(settings.sidebarProjectGroupingMode !== DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode
       ? [gt`Project Grouping`]
       : []),
@@ -733,6 +736,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       notificationMode: DEFAULT_UNIFIED_SETTINGS.notificationMode,
       inAppNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled,
       notificationsOnlyWhenNeeded: DEFAULT_UNIFIED_SETTINGS.notificationsOnlyWhenNeeded,
+      workflowNotifications: DEFAULT_UNIFIED_SETTINGS.workflowNotifications,
       wordWrap: DEFAULT_UNIFIED_SETTINGS.wordWrap,
       persistComposerContextStrip: DEFAULT_UNIFIED_SETTINGS.persistComposerContextStrip,
       sharedPanelWidth: DEFAULT_UNIFIED_SETTINGS.sharedPanelWidth,
@@ -897,6 +901,20 @@ export function GeneralSettingsPanel() {
                 updateSettings({ notificationsOnlyWhenNeeded: checked })
               }
               aria-label={gt`Only when a thread needs you`}
+            />
+          }
+        />
+        {/* Fork-only: FORK.md, "Workflow notifications". */}
+        <SettingsRow
+          {...setting("workflow-notifications")}
+          description={
+            <T>A banner, or a toast while T3 is in front, when a workflow asks you something.</T>
+          }
+          control={
+            <Switch
+              checked={settings.workflowNotifications}
+              onCheckedChange={(checked) => updateSettings({ workflowNotifications: checked })}
+              aria-label={gt`Workflow notifications`}
             />
           }
         />
