@@ -2643,10 +2643,12 @@ devices.
   `T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN` or `VITE_RELAY_OTLP_TRACES_TOKEN` resolves non-blank, as it
   asks the build's own loader (`loadRepoEnv` in `scripts/lib/public-config.ts`) under the build's
   mise: the environment, mise's `[env]`, `.env.local` and `.env`, each parsed as the build parses
-  it. It asks twice: first, so a token stops the build before anything is touched, and again inside
-  the packager's own `mise exec`, right before the packager in the same command, so the packager
-  gets exactly the environment that passed, after the dependencies are in. That command also unsets
-  `T3CODE_DESKTOP_SKIP_BUILD`, so it never reuses an older bundle, and the update-feed variables.
+  it. It asks first, so a token stops the build before anything is touched, and again (`checked`)
+  inside each step's own `mise exec` when it reads that environment, right before the step in the
+  same command, so the step gets exactly the environment that passed: the packager, and `build-exe`,
+  which bakes the token into the `t3` runtime install.sh seeds as the service
+  (`apps/server/vite.config.ts`). The packager's command also unsets `T3CODE_DESKTOP_SKIP_BUILD`, so
+  it never reuses an older bundle, and the update-feed variables.
   Limits, _unverified_: a mise shim further down the packager (one was seen re-applying `[env]`
   after the unsets) could bring those variables back, or a token an `[env]` sets only later; vite or
   `vp` loading `.env` or `.env.local` into `process.env` could bring the variables back (a token
@@ -2672,11 +2674,13 @@ devices.
   `DesktopShellEnvironment.test.ts` "holds back a cached telemetry opt-in until the user's shell
   answers" and "takes PATH and opt-outs from a fallback shell, never its opt-in";
   `forkServiceRuntime.test.ts` "refuses to build with a relay traces token in the environment,
-  .env.local or .env" and "refuses a relay traces token a mise [env] sets only once the
-  dependencies are in, before the packager"; `runtime.test.ts` "exports only the spans after the desktop's undecided
+  .env.local or .env"; `runtime.test.ts` "exports only the spans after the desktop's undecided
   answer turns into an opt-in"; `apps/web/src/state/server.test.ts` "reads a config without a relay tracing answer as
   off"; `publicConfig.test.ts` "gives no relay tracing answer without a window"; the hosted-app
-  cases in `apps/web/src/lib/runtime.test.ts`. Each fails with its seam reverted (2026-12-08).
+  cases in `apps/web/src/lib/runtime.test.ts`. Each fails with its seam reverted (2026-12-08), and so
+  do the two late-token tests in `forkServiceRuntime.test.ts`, "refuses a relay traces token a mise
+  [env] sets only in the packager's own command, before the packager" and "… once the packager has
+  run, before build-exe" (2026-12-09).
   Upstream's tests that assumed default-on were given the opt-in rather than changed in meaning.
 - **Tripwire:** `scripts/fork/telemetry-senders.test.ts` greps the apps' and packages' sources for
   sender markers (OTLP exporter constructors and deep imports, `RelayTracing.layer`, Axiom's header and host, PostHog,
