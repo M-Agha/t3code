@@ -197,38 +197,6 @@ const network = (checkout: string, ...args: ReadonlyArray<string>) =>
 const gitFetch = (checkout: string, ...args: ReadonlyArray<string>) =>
   network(checkout, "fetch", "--quiet", ...args);
 
-// Q75 (MAIN-116): T3 raises no notification or badge when a workflow asks, so each question is
-// announced on macOS first. The words go in as argv, never into the AppleScript source. A
-// notification that fails is noted on its step and the run goes on to ask anyway.
-const notify = (name: string, question: string) =>
-  step.try(
-    `notify-${name}`,
-    { returns: Schema.String },
-    Effect.as(
-      exec(
-        "osascript",
-        [
-          "-e",
-          "on run argv",
-          "-e",
-          "display notification (item 2 of argv) with title (item 1 of argv)",
-          "-e",
-          "end run",
-          "T3 Code (Fork)",
-          `${question} ⌘K → Open workflows`,
-        ],
-        { cwd: NodeOS.homedir(), timeoutMs: 10_000 },
-      ),
-      question,
-    ),
-  );
-/** `ask`, announced first by a notification that says `short`. */
-const askAnnounced = <const Choices extends ReadonlyArray<string>>(
-  name: string,
-  short: string,
-  options: Parameters<typeof ask<Choices>>[1],
-) => Effect.andThen(notify(name, short), ask(name, options));
-
 // Whether a failed read found nothing there, rather than something it could not read.
 const isMissing = (error: unknown) =>
   error instanceof Error && "code" in error && error.code === "ENOENT";
@@ -971,7 +939,7 @@ const install = Effect.fn("install")(function* (
   within: Parameters<typeof Duration.toMillis>[0],
   why?: string,
 ) {
-  const answer = yield* askAnnounced("install", `Install the fork build ${build}?`, {
+  const answer = yield* ask("install", {
     title: [
       `Install the fork build ${build} now?`,
       ...(why === undefined ? [] : [why]),
@@ -1005,7 +973,7 @@ const buildForkMain = Effect.fn("buildForkMain")(function* (
     forkMain.installedCommit === null
       ? "no recorded commit"
       : forkMain.installedCommit.slice(0, 10);
-  const build = yield* askAnnounced("build", question, {
+  const build = yield* ask("build", {
     title: [
       question,
       forkMain.installed === null
@@ -1150,15 +1118,11 @@ const upgradeAndInstall = Effect.fn("upgradeAndInstall")(function* (
         `the upgrade still asks after ${OWNER_ROUNDS} answers: ${upgrade.value.question}`,
       );
     }
-    const answer = yield* askAnnounced(
-      `owner-${round}`,
-      `The upgrade to ${target} has a question for you.`,
-      {
-        title: `The upgrade to ${target} asks: ${upgrade.value.question} (Go on takes its pick; a reason is your answer.)`,
-        choices: ["Go on", "Stop"],
-        timeout: answerWithin(),
-      },
-    );
+    const answer = yield* ask(`owner-${round}`, {
+      title: `The upgrade to ${target} asks: ${upgrade.value.question} (Go on takes its pick; a reason is your answer.)`,
+      choices: ["Go on", "Stop"],
+      timeout: answerWithin(),
+    });
     if (Option.isNone(answer) || answer.value.choice !== "Go on") {
       return yield* stop(
         `the upgrade to ${target} stopped at: ${upgrade.value.question} (the checkout is as thread ${upgrade.thread.threadId} left it)`,
@@ -1277,16 +1241,12 @@ const upgradeAndInstall = Effect.fn("upgradeAndInstall")(function* (
   }
   const buildVersion = recorded.value;
   if (blockers.length > 0) {
-    const goOn = yield* askAnnounced(
-      "blockers",
-      `The fork on ${target} has ${blockers.length} blocker(s) left: go on anyway?`,
-      {
-        title: `The fork on ${target} (build ${buildVersion}) still has ${blockers.length} blocker(s) after the fix round: ${blockers.join("; ")}. Go on anyway?`,
-        choices: ["Go on", "Stop"],
-        data: { blockers },
-        timeout: answerWithin(),
-      },
-    );
+    const goOn = yield* ask("blockers", {
+      title: `The fork on ${target} (build ${buildVersion}) still has ${blockers.length} blocker(s) after the fix round: ${blockers.join("; ")}. Go on anyway?`,
+      choices: ["Go on", "Stop"],
+      data: { blockers },
+      timeout: answerWithin(),
+    });
     if (Option.isNone(goOn) || goOn.value.choice !== "Go on") {
       // Stopped or unanswered, the build is declined as a Not now to the install is: the next
       // morning's run would offer it without the blockers.
@@ -1315,12 +1275,12 @@ const localDay = (iso: string) => {
   return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`;
 };
 
-// Version 6 (the install takes build.sh's record of the pushed fork/main; a project before any
-// claim). Version 5 is not kept: the server holds a file back while it drops a version with
-// unfinished runs, and loads it once they end (WorkflowRuntime.ts, HELD_RETRY).
+// Version 7 (no `notify-*` step before a question: T3 announces every workflow question itself,
+// FORK.md "Workflow notifications"). Version 6 is not kept: the server holds a file back while it
+// drops a version with unfinished runs, and loads it once they end (WorkflowRuntime.ts, HELD_RETRY).
 export default workflow(
   NAME,
-  { version: 6, payload: Tick, triggers: [daily("08:00")] },
+  { version: 7, payload: Tick, triggers: [daily("08:00")] },
   Effect.fn(function* (tick, self) {
     const role = yield* step.try("role", { returns: Role }, readRole);
     if (role.outcome === "failed") return yield* stop(`no role: ${role.reason}`);
@@ -1428,7 +1388,7 @@ export default workflow(
       }
       const short = `The personal Mac hasn't upgraded to nightly ${target}. Upgrade here?`;
       yield* title(short);
-      const here = yield* askAnnounced("upgrade-here", short, {
+      const here = yield* ask("upgrade-here", {
         title: [
           `The personal Mac hasn't upgraded the fork: fork/main has been on ${upstream.base} since ${since}'s run.`,
           `Upgrade here from ${upstream.base} to ${target}? (${scope(upstream)})`,
@@ -1481,7 +1441,7 @@ export default workflow(
     if (project.outcome === "failed") return yield* stop(`not upgraded: ${project.reason}`);
     yield* title(`Upgrade the fork to ${target}?`);
 
-    const approved = yield* askAnnounced("approve", `Upgrade the fork to ${target}?`, {
+    const approved = yield* ask("approve", {
       title: [
         upgradeQuestion(upstream, target),
         ...(held === null ? [] : [takesOver(held, "Upgrade")]),
