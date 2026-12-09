@@ -950,6 +950,27 @@ describe("overlap with fork features", () => {
       true,
     );
   });
+
+  it("flags workflow notifications, in either order, but not a thread's", () => {
+    const fork = new Set(["apps/web/src/appInit.tsx"]);
+    expect(
+      overlapsFork(
+        "feat: desktop notifications for workflow questions",
+        ["apps/web/src/appInit.tsx"],
+        fork,
+      ),
+    ).toBe(true);
+    expect(
+      overlapsFork(
+        "feat: notify when a workflow asks",
+        ["apps/web/src/components/workflows/WorkflowNotificationCoordinator.tsx"],
+        new Set(),
+      ),
+    ).toBe(true);
+    expect(overlapsFork("fix: thread notification sound", ["apps/web/src/appInit.tsx"], fork)).toBe(
+      false,
+    );
+  });
 });
 
 describe("release notes", () => {
