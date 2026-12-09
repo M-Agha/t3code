@@ -244,12 +244,12 @@ it.layer(NodeServices.layer)("scripts/fork/seed-runtime.sh", (it) => {
 it.layer(NodeServices.layer)("scripts/fork/build.sh", (it) => {
   // A repo with only what build.sh reads (its dependencies installed, unless `fresh`: a fresh clone), a
   // mise that logs each step instead of building, and a clock that says what the test says.
-  const buildRepo = Effect.fn(function* (options: { fresh?: boolean } = {}) {
+  const buildRepo = Effect.fn(function* (options: { fresh?: boolean; name?: string } = {}) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const runner = yield* ProcessRunner.ProcessRunner;
     const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-fork-build-" });
-    const repo = path.join(root, "repo");
+    const repo = path.join(root, options.name ?? "repo");
     const bin = path.join(root, "bin");
     yield* fs.makeDirectory(path.join(repo, "scripts", "fork"), { recursive: true });
     yield* fs.copyFile(
@@ -296,12 +296,17 @@ it.layer(NodeServices.layer)("scripts/fork/build.sh", (it) => {
         `  mkdir -p node_modules/.bin && touch ${vp} && chmod +x ${vp} && exit ;;`,
         "esac",
         "shift 3",
+        // What a mise [env] sets (MISE_ENV: NAME=value words), applied after anything outside mise.
+        '[ -z "${MISE_ENV-}" ] || export $MISE_ENV',
         '[ "$1 $2" != "node --input-type=module" ] || { shift; exec "$REAL_NODE" "$@"; }',
+        // `env -u NAME… NAME=value… command`, as env applies it.
+        'if [ "$1" = env ]; then shift; while [ "$1" = -u ]; do unset "$2"; shift 2; done; while [[ $1 == *=* ]]; do export "$1"; shift; done; fi',
         'echo "desktop=${T3CODE_DESKTOP_VERSION-} app=${APP_VERSION-} $*" >>"$MISE_LOG"',
         'case "$*" in',
         '  *"vp i"*) echo "CI=${CI-}" >>"$MISE_LOG"; [ -z "${VP_I_FAILS-}" ] || exit 1 ;;',
         "  *dist:desktop*)",
         '    [ -z "${T3CODE_DESKTOP_SKIP_BUILD-}" ] || echo "SKIP_BUILD=$T3CODE_DESKTOP_SKIP_BUILD" >>"$MISE_LOG"',
+        '    [ -z "${GITHUB_REPOSITORY-}${T3CODE_DESKTOP_UPDATE_REPOSITORY-}" ] || echo "REPOSITORY=${GITHUB_REPOSITORY-}|${T3CODE_DESKTOP_UPDATE_REPOSITORY-}" >>"$MISE_LOG"',
         '    [ -z "${MOVE_HEAD-}" ] || git -c user.name=t -c user.email=t@t commit -q --allow-empty -m moved ;;',
         "  *build-cli-archive.ts*)",
         '    while [ $# -gt 0 ]; do case "$1" in --version) v="$2" ;; --output-dir) o="$2" ;; esac; shift; done',
@@ -333,6 +338,8 @@ it.layer(NodeServices.layer)("scripts/fork/build.sh", (it) => {
       pnpmFails?: boolean;
       packageManager?: string;
       env?: Readonly<Record<string, string>>;
+      /** What a mise [env] sets. */
+      miseEnv?: Readonly<Record<string, string>>;
     } = {},
   ) {
     const fs = yield* FileSystem.FileSystem;
@@ -360,7 +367,12 @@ it.layer(NodeServices.layer)("scripts/fork/build.sh", (it) => {
         T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN: undefined,
         VITE_RELAY_OTLP_TRACES_TOKEN: undefined,
         T3CODE_DESKTOP_SKIP_BUILD: undefined,
+        GITHUB_REPOSITORY: undefined,
+        T3CODE_DESKTOP_UPDATE_REPOSITORY: undefined,
         REAL_NODE: process.execPath,
+        MISE_ENV: Object.entries(options.miseEnv ?? {})
+          .map(([name, value]) => `${name}=${value}`)
+          .join(" "),
         ...options.env,
       },
       timeout: Duration.seconds(60),
@@ -450,7 +462,16 @@ it.layer(NodeServices.layer)("scripts/fork/build.sh", (it) => {
         const fromEnvFile = yield* build(built);
         assert.notEqual(fromEnvFile.result.code, 0);
         assert.include(fromEnvFile.result.stderr, refused);
-        assert.deepEqual([...fromEnv.release, ...fromLocal.release, ...fromEnvFile.release], []);
+        yield* fs.writeFileString(`${built.repo}/.env`, "T3_CONNECT_KEY=pk_live_test\n");
+        const fromMise = yield* build(built, {
+          miseEnv: { VITE_RELAY_OTLP_TRACES_TOKEN: "xaat-4" },
+        });
+        assert.notEqual(fromMise.result.code, 0);
+        assert.include(fromMise.result.stderr, refused);
+        assert.deepEqual(
+          [...fromEnv.release, ...fromLocal.release, ...fromEnvFile.release, ...fromMise.release],
+          [],
+        );
         // An empty value is no token.
         yield* fs.writeFileString(
           `${built.repo}/.env`,
@@ -462,6 +483,68 @@ it.layer(NodeServices.layer)("scripts/fork/build.sh", (it) => {
         assert.equal(empty.result.code, 0, empty.result.stderr);
         // An inherited T3CODE_DESKTOP_SKIP_BUILD never reaches the packager: it would reuse a bundle.
         assert.notInclude(empty.log.join("\n"), "SKIP_BUILD=");
+      }).pipe(Effect.provide(ProcessRunner.layer)),
+  );
+
+  // Fork: FORK.md, "Telemetry off by default". mise applies its [env] after an outer `env -u`.
+  it.effect.skipIf(skipOnWindows)(
+    "keeps a mise [env]'s bundle reuse and update feed from the packager",
+    () =>
+      Effect.gen(function* () {
+        const built = yield* buildRepo();
+        const result = yield* build(built, {
+          miseEnv: {
+            T3CODE_DESKTOP_SKIP_BUILD: "1",
+            GITHUB_REPOSITORY: "pingdotgg/t3code",
+            T3CODE_DESKTOP_UPDATE_REPOSITORY: "pingdotgg/t3code",
+          },
+        });
+        assert.equal(result.result.code, 0, result.result.stderr);
+        assert.include(result.log.join("\n"), "dist:desktop");
+        assert.notInclude(result.log.join("\n"), "SKIP_BUILD=");
+        assert.notInclude(result.log.join("\n"), "REPOSITORY=");
+      }).pipe(Effect.provide(ProcessRunner.layer)),
+  );
+
+  // Fork: a path is no URL; `#`, `?` and `%` in it would break a bare import().
+  it.effect.skipIf(skipOnWindows)(
+    "checks for a relay traces token in a checkout whose path has a #",
+    () =>
+      Effect.gen(function* () {
+        const built = yield* buildRepo({ name: "re#po" });
+        const refused = yield* build(built, { env: { VITE_RELAY_OTLP_TRACES_TOKEN: "xaat-5" } });
+        assert.notEqual(refused.result.code, 0);
+        assert.include(
+          refused.result.stderr,
+          "T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN VITE_RELAY_OTLP_TRACES_TOKEN set for this build",
+        );
+        const clean = yield* build(built);
+        assert.equal(clean.result.code, 0, clean.result.stderr);
+      }).pipe(Effect.provide(ProcessRunner.layer)),
+  );
+
+  // Fork: a loader that fails is never read as "no token".
+  it.effect.skipIf(skipOnWindows)(
+    "refuses to build when the token check's loader fails, before vp i and the packager",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const built = yield* buildRepo();
+        yield* fs.writeFileString(
+          `${built.repo}/scripts/lib/public-config.ts`,
+          'throw new Error("broken loader");\n',
+        );
+        const failed = yield* build(built);
+        assert.notEqual(failed.result.code, 0);
+        assert.include(
+          failed.result.stderr,
+          "build: could not resolve the build's environment to check it for a relay traces token.",
+        );
+        assert.deepEqual(
+          failed.log.filter((line) => line !== ""),
+          [],
+        );
+        assert.deepEqual(failed.release, []);
       }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 
