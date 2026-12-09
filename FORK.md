@@ -2577,6 +2577,7 @@ by hand only from the CLI (`t3 workflow start`); the Workflows page has no start
 - **When it goes:** when upstream can start a workflow from its own page. If upstream's start
   passes a payload of its own, give the upgrade workflow another way to tell a hand run, and drop
   the rest.
+
 ### Telemetry off by default
 
 The owner's ask (2026-12-08): nothing leaves the machine for T3 or its vendors unless the owner turns
