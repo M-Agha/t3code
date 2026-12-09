@@ -281,7 +281,8 @@ it.layer(NodeServices.layer)("scripts/fork/build.sh", (it) => {
       packager,
       [
         "#!/bin/bash",
-        'echo "desktop=${T3CODE_DESKTOP_VERSION-} app=${APP_VERSION-} $0 $*" >>"$MISE_LOG"',
+        'echo "packager: desktop=${T3CODE_DESKTOP_VERSION-} app=${APP_VERSION-} $0 $*" >>"$MISE_LOG"',
+        ': >"$HOME/packaged"',
         '[ -z "${T3CODE_DESKTOP_SKIP_BUILD-}" ] || echo "SKIP_BUILD=$T3CODE_DESKTOP_SKIP_BUILD" >>"$MISE_LOG"',
         '[ -z "${GITHUB_REPOSITORY-}${T3CODE_DESKTOP_UPDATE_REPOSITORY-}" ] || echo "REPOSITORY=${GITHUB_REPOSITORY-}|${T3CODE_DESKTOP_UPDATE_REPOSITORY-}" >>"$MISE_LOG"',
         '[ -z "${VITE_RELAY_OTLP_TRACES_TOKEN-}${T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN-}" ] || echo "TOKEN" >>"$MISE_LOG"',
@@ -300,8 +301,19 @@ it.layer(NodeServices.layer)("scripts/fork/build.sh", (it) => {
       'case "$2" in .packageManager) echo "${PACKAGE_MANAGER-pnpm@12.14.0+sha512.abc}" ;; *) echo 26.13.1 ;; esac\n',
     );
     yield* tool("date", 'case "$1" in -u) echo "$FAKE_UTC" ;; *) echo 20261120_120000 ;; esac\n');
-    // The node mise puts on PATH, for the token check inside the packager's mise exec.
-    yield* tool("node", 'exec "$REAL_NODE" "$@"\n');
+    // The node mise puts on PATH: the real one for the token check inside a step's mise exec, a
+    // stand-in for build-exe that logs what it got.
+    yield* tool(
+      "node",
+      [
+        'if [ "$1" = apps/server/scripts/cli.ts ]; then',
+        '  echo "build-exe: app=${APP_VERSION-} vp=$(command -v vp) $*" >>"$MISE_LOG"',
+        "  exit",
+        "fi",
+        'exec "$REAL_NODE" "$@"',
+        "",
+      ].join("\n"),
+    );
     // `mise exec <node> pnpm@<v> -- pnpm install` (the fresh clone's bootstrap) puts vp in place,
     // unless PNPM_FAILS.
     yield* tool(
@@ -314,9 +326,9 @@ it.layer(NodeServices.layer)("scripts/fork/build.sh", (it) => {
         "esac",
         "shift 3",
         // What a mise [env] sets (MISE_ENV: NAME=value words), applied after anything outside mise;
-        // MISE_ENV_ONCE_INSTALLED's only once the dependencies are in.
+        // MISE_ENV_FOR_SH's only in a step's own command (sh), and once MISE_ENV_FOR_SH_ONCE exists.
         '[ -z "${MISE_ENV-}" ] || export $MISE_ENV',
-        `[ -z "\${MISE_ENV_ONCE_INSTALLED-}" ] || [ ! -x ${vp} ] || export $MISE_ENV_ONCE_INSTALLED`,
+        '[ "$1" != sh ] || [ -z "${MISE_ENV_FOR_SH-}" ] || [ ! -e "${MISE_ENV_FOR_SH_ONCE:-/}" ] || export $MISE_ENV_FOR_SH',
         '[ "$1 $2" != "node --input-type=module" ] || { shift; exec "$REAL_NODE" "$@"; }',
         // The packager's command runs for real: sh, the token check, /usr/bin/env, the packager.
         '[ "$1" != sh ] || exec "$@"',
@@ -355,8 +367,8 @@ it.layer(NodeServices.layer)("scripts/fork/build.sh", (it) => {
       env?: Readonly<Record<string, string>>;
       /** What a mise [env] sets. */
       miseEnv?: Readonly<Record<string, string>>;
-      /** What a mise [env] sets once node_modules/.bin/vp exists. */
-      miseEnvOnceInstalled?: Readonly<Record<string, string>>;
+      /** What a mise [env] sets only in a step's own command, once `once` exists if given. */
+      stepEnv?: { env: Readonly<Record<string, string>>; once?: string };
     } = {},
   ) {
     const fs = yield* FileSystem.FileSystem;
@@ -364,6 +376,7 @@ it.layer(NodeServices.layer)("scripts/fork/build.sh", (it) => {
     const runner = yield* ProcessRunner.ProcessRunner;
     const log = path.join(built.root, "mise.log");
     yield* fs.writeFileString(log, "");
+    yield* fs.remove(path.join(built.root, "packaged"), { force: true });
     const result = yield* runner.run({
       command: path.join(built.repo, "scripts/fork/build.sh"),
       args: [],
@@ -390,9 +403,10 @@ it.layer(NodeServices.layer)("scripts/fork/build.sh", (it) => {
         MISE_ENV: Object.entries(options.miseEnv ?? {})
           .map(([name, value]) => `${name}=${value}`)
           .join(" "),
-        MISE_ENV_ONCE_INSTALLED: Object.entries(options.miseEnvOnceInstalled ?? {})
+        MISE_ENV_FOR_SH: Object.entries(options.stepEnv?.env ?? {})
           .map(([name, value]) => `${name}=${value}`)
           .join(" "),
+        MISE_ENV_FOR_SH_ONCE: options.stepEnv?.once,
         PACKAGER: built.packager,
         ...options.env,
       },
@@ -432,11 +446,15 @@ it.layer(NodeServices.layer)("scripts/fork/build.sh", (it) => {
         // The packager, as the real env launched it: its arguments and only the version set.
         assert.include(
           log,
-          `desktop=${version} app= node_modules/.bin/vp run dist:desktop:dmg:arm64`,
+          `packager: desktop=${version} app= node_modules/.bin/vp run dist:desktop:dmg:arm64`,
           steps,
         );
+        // build-exe, run through its own check: the version, and the repo's vp first on PATH.
+        const exe = new RegExp(
+          `^build-exe: app=${version.replaceAll(".", "\\.")} vp=/.+/node_modules/\\.bin/vp apps/server/scripts/cli\\.ts build-exe$`,
+        );
         assert.isTrue(
-          log.some((line) => line.includes(`app=${version} `) && line.includes("build-exe")),
+          log.some((line) => exe.test(line)),
           steps,
         );
         assert.isTrue(
@@ -550,14 +568,15 @@ it.layer(NodeServices.layer)("scripts/fork/build.sh", (it) => {
       }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 
-  // Fork: FORK.md, "Telemetry off by default". The check the packager's own mise exec runs.
+  // Fork: FORK.md, "Telemetry off by default". The check in each step's own mise exec, in the same
+  // command: a check in a mise exec of its own would not see this [env].
   it.effect.skipIf(skipOnWindows)(
-    "refuses a relay traces token a mise [env] sets only once the dependencies are in, before the packager",
+    "refuses a relay traces token a mise [env] sets only in the packager's own command, before the packager",
     () =>
       Effect.gen(function* () {
-        const built = yield* buildRepo({ fresh: true });
+        const built = yield* buildRepo();
         const refused = yield* build(built, {
-          miseEnvOnceInstalled: { VITE_RELAY_OTLP_TRACES_TOKEN: "xaat-6" },
+          stepEnv: { env: { VITE_RELAY_OTLP_TRACES_TOKEN: "xaat-6" } },
         });
         assert.notEqual(refused.result.code, 0);
         assert.include(
@@ -565,9 +584,34 @@ it.layer(NodeServices.layer)("scripts/fork/build.sh", (it) => {
           "T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN VITE_RELAY_OTLP_TRACES_TOKEN set for this build",
         );
         const steps = refused.log.join("\n");
-        // The first check passed (vp i ran), the one right before the packager refused.
+        // The first check passed (vp i ran), the one in the packager's command refused.
         assert.include(steps, "vp i --frozen-lockfile");
+        assert.notInclude(steps, "packager:");
         assert.notInclude(steps, "dist:desktop");
+        assert.deepEqual(refused.release, []);
+      }).pipe(Effect.provide(ProcessRunner.layer)),
+  );
+
+  // Fork: build-exe bakes the token into the t3 runtime install.sh seeds as the service.
+  it.effect.skipIf(skipOnWindows)(
+    "refuses a relay traces token a mise [env] sets once the packager has run, before build-exe",
+    () =>
+      Effect.gen(function* () {
+        const built = yield* buildRepo();
+        const refused = yield* build(built, {
+          stepEnv: {
+            env: { T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN: "xaat-7" },
+            once: `${built.root}/packaged`,
+          },
+        });
+        assert.notEqual(refused.result.code, 0);
+        assert.include(
+          refused.result.stderr,
+          "T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN VITE_RELAY_OTLP_TRACES_TOKEN set for this build",
+        );
+        const steps = refused.log.join("\n");
+        assert.include(steps, "packager: ");
+        assert.notInclude(steps, "build-exe");
         assert.notInclude(steps, "TOKEN");
         assert.deepEqual(refused.release, []);
       }).pipe(Effect.provide(ProcessRunner.layer)),
