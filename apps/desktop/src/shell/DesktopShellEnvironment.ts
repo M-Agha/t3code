@@ -9,6 +9,7 @@ import {
   setWindowsPath,
   windowsEnvironmentValueCommand,
 } from "@t3tools/shared/shell";
+import { isTelemetryOptIn } from "@t3tools/shared/otelEnvironment";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -880,6 +881,10 @@ export const make = Effect.gen(function* () {
         const cached = Object.fromEntries(
           CACHED_ENV_NAMES.flatMap((name) => {
             const value = cache.value.environment[name];
+            // Fork: a cached opt-in is an earlier shell's answer; it waits for the current one,
+            // while a cached opt-out applies at once (FORK.md, "Telemetry off by default").
+            if (name === "T3CODE_TELEMETRY_ENABLED" && isTelemetryOptIn(cache.value.environment))
+              return [];
             // mise's metadata must describe the cached PATH entries restored alongside it.
             if (name !== "PATH" && name !== "__MISE_DIFF" && inherited[name] !== undefined)
               return [];

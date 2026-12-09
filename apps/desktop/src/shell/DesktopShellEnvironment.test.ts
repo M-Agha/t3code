@@ -496,6 +496,42 @@ describe("DesktopShellEnvironment", () => {
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  // Fork: off unless opted in (FORK.md, "Telemetry off by default").
+  it.effect("holds back a cached telemetry opt-in until the user's shell answers", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const stateDir = yield* fs.makeTempDirectoryScoped();
+      yield* fs.writeFileString(
+        `${stateDir}/shell-environment-cache.json`,
+        encodeCache({
+          version: 1,
+          key: '["darwin","/test-home","/opt/homebrew/bin/fish",""]',
+          environment: { PATH: "/cached/bin", T3CODE_TELEMETRY_ENABLED: "true" },
+          fromUserShell: true,
+        }),
+      );
+      const env: NodeJS.ProcessEnv = { SHELL: "/opt/homebrew/bin/fish", PATH: "/usr/bin" };
+      const prepared = yield* runShellEnvironment({
+        env,
+        stateDir,
+        platform: "darwin",
+        handler: (command) =>
+          command._tag === "StandardCommand" && command.command === "/bin/zsh"
+            ? envOutput({ PATH: "/fallback/bin" })
+            : { output: "", exitCode: 7 },
+        use: (service) =>
+          Effect.gen(function* () {
+            yield* service.installIntoProcess;
+            assert.isUndefined(env.T3CODE_TELEMETRY_ENABLED);
+            return yield* service.awaitDiscovery;
+          }),
+      });
+      assert.isTrue(prepared);
+      assert.equal(env.PATH, "/cached/bin:/usr/bin:/fallback/bin");
+      assert.isUndefined(env.T3CODE_TELEMETRY_ENABLED);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("rejects PATH output from a failed shell and tries the next candidate", () =>
     Effect.gen(function* () {
       const env: NodeJS.ProcessEnv = { SHELL: "/bin/failing", PATH: "/usr/bin" };

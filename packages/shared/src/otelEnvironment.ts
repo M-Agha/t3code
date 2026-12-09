@@ -322,6 +322,10 @@ export const load: Effect.Effect<OtelEnvironment> = Config.all({
 export const isDoNotTrackSet = (env: Readonly<Record<string, string | undefined>>) =>
   T3CODE_TRUE.includes(env.DO_NOT_TRACK?.trim().toLowerCase() ?? "");
 
+/** Fork: whether `T3CODE_TELEMETRY_ENABLED` opts in (FORK.md, "Telemetry off by default"). */
+export const isTelemetryOptIn = (env: Readonly<Record<string, string | null | undefined>>) =>
+  T3CODE_TRUE.includes(env.T3CODE_TELEMETRY_ENABLED?.trim().toLowerCase() ?? "");
+
 export const isRelayTracingEnabled = (env: Readonly<Record<string, string | undefined>>) =>
   Config.all({
     ...sdkFlags,
