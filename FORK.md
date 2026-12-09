@@ -1772,14 +1772,21 @@ stops before the install".
   build.sh recorded that version for origin's fork/main as the workflow reads it after a fetch
   (`builtFrom`, from the clone's `fork-builds`). The `build-version` step checks it after the fix
   round, before the install question, and the next morning's retry (no newer Nightly) offers only
-  such a build too. Only an absent or unrecorded build counts as none: a git or read error stops the
-  run. `launchInstall` checks the pick again after the answer and hands its version to
+  such a build too. Only an absent or unrecorded build counts as none (a zip build.sh moves to the
+  trash between the listing and its stat included): a git or read error stops the run.
+  `launchInstall` checks the pick again after the answer and hands its version to
   `auto-install.sh --version`, which passes it through its launchd job to `install.sh --version`.
-  That installs exactly `release/T3-Code-<v>-arm64.zip`, holding that version, or nothing. So a
-  rebuild while the install waits, or an mtime tie that `ls -t` breaks another way, never installs
-  another build than the one asked about. Without a build, the run stops before asking. The stop says the checkout's HEAD must be that SHA, gives a `git switch -C
-  fork/main <sha>` to get there, then build.sh. It adds auto-install.sh only when no blockers are
-  left; with blockers it names them instead. d3941d57's fix round rebuilt, and its install asked for
+  The job checks that the zip is still there before it quits an app or stops the service, and
+  install.sh installs exactly `release/T3-Code-<v>-arm64.zip`, holding that version, or nothing. So
+  a rebuild while the install waits, or an mtime tie that `ls -t` breaks another way, never installs
+  another build than the one asked about; a Not now's stop names the `--version` to install by hand.
+  Without a build, the run stops before asking. The stop says the checkout's HEAD must be that SHA,
+  gives a `git switch -C fork/main <sha>` to get there on a clean tree (it carries uncommitted
+  changes that do not conflict, which build.sh would then record as the SHA's build), then build.sh.
+  It adds auto-install.sh only when no blockers are left; with blockers it names them instead. A
+  build whose blockers question is answered Stop, or not answered, is declined as a Not now to the
+  install is, so the next morning's retry does not offer it without them; a newer build is offered.
+  Limit: a build made by hand after the blockers stop is offered by that retry without them. d3941d57's fix round rebuilt, and its install asked for
   the upgrade step's build, which `release/` no longer held. _Rejected:_
   - the build version the agents report (v5, which that run showed can be stale);
   - the last recorded build of the SHA whatever `release/`'s newest is (r2: install.sh would
