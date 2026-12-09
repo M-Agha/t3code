@@ -18,9 +18,9 @@
 // holds: once a run is unfinished, a changed body is a new `version` (the note at `version:` below).
 //
 // T3_FORK_CHECKOUT (the fork checkout, ~/repos/t3code by default), T3_FORK_APPLICATIONS_DIR
-// (install.sh's), T3_FORK_ROLE_FILE, T3_FORK_SKILL, T3_FORK_FETCH_TIMEOUT_MS and
-// T3_FORK_UPSTREAM_RETRY_AFTER_MS are for that test and a live check; it sets the server's own
-// T3CODE_HOME too, for the projects it reads (`projectAt`).
+// (install.sh's), T3_FORK_ROLE_FILE, T3_FORK_SKILL, T3_FORK_FETCH_TIMEOUT_MS,
+// T3_FORK_UPSTREAM_RETRY_AFTER_MS and T3_FORK_ANSWER_WITHIN_MS are for that test and a live check;
+// it sets the server's own T3CODE_HOME too, for the projects it reads (`projectAt`).
 //
 // A workflow file may not import effect (the workflow skill, rule 4), so Node is its only way to
 // run a process or read the environment and the disk.
@@ -86,7 +86,8 @@ const REVIEWERS = {
 const macOf = (role: string) => (role === "installer" ? "work Mac" : "personal Mac");
 // How long a question after the claim waits. The stored owner already makes the next morning's run
 // skip, so this only ends a run nobody answers.
-const ANSWER_WITHIN = "23 hours";
+const answerWithin = () =>
+  Duration.millis(Number(process.env.T3_FORK_ANSWER_WITHIN_MS ?? 23 * 60 * 60_000));
 // A question before the claim ends this long after the run was due: an hour before the next
 // morning's run, however late the upstream fetch's tries let it be asked, so that run never finds
 // the same question still open.
@@ -926,11 +927,23 @@ const canUpgrade = Effect.fn("canUpgrade")(function* (checkout: string) {
   return null;
 });
 
+// A build answered Not now, never offered again on this Mac, and its commit, which an installer's
+// run (installForkMain) would otherwise offer to build. A newer build or commit is offered.
+// Limit: the store is this Mac's, so the other Mac can still offer the commit.
+const decline = (build: string, commit: string) =>
+  step(
+    "declined",
+    { returns: Schema.String },
+    Effect.as(Effect.andThen(DECLINED.set(build), DECLINED_COMMIT.set(commit)), build),
+  );
+
 // Q74 (pending): the install question and the launch, the run's last steps. Without it the run
 // ends with the build, and scripts/fork/auto-install.sh installs it by hand.
+// `commit`: fork/main's commit `build` is of, declined with it.
 const install = Effect.fn("install")(function* (
   checkout: string,
   build: string,
+  commit: string,
   within: Parameters<typeof Duration.toMillis>[0],
   why?: string,
 ) {
@@ -946,9 +959,7 @@ const install = Effect.fn("install")(function* (
   });
   if (Option.isNone(answer) || answer.value.choice !== "Install") {
     // An unanswered question is asked again the next morning; a Not now is not.
-    if (Option.isSome(answer)) {
-      yield* step("declined", { returns: Schema.String }, Effect.as(DECLINED.set(build), build));
-    }
+    if (Option.isSome(answer)) yield* decline(build, commit);
     return yield* stop(
       `built ${build}, not installed: run scripts/fork/auto-install.sh --version ${build} to install it`,
     );
@@ -1121,7 +1132,7 @@ const upgradeAndInstall = Effect.fn("upgradeAndInstall")(function* (
       {
         title: `The upgrade to ${target} asks: ${upgrade.value.question} (Go on takes its pick; a reason is your answer.)`,
         choices: ["Go on", "Stop"],
-        timeout: ANSWER_WITHIN,
+        timeout: answerWithin(),
       },
     );
     if (Option.isNone(answer) || answer.value.choice !== "Go on") {
@@ -1214,18 +1225,16 @@ const upgradeAndInstall = Effect.fn("upgradeAndInstall")(function* (
         title: `The fork on ${target} (build ${buildVersion}) still has ${blockers.length} blocker(s) after the fix round: ${blockers.join("; ")}. Go on anyway?`,
         choices: ["Go on", "Stop"],
         data: { blockers },
-        timeout: ANSWER_WITHIN,
+        timeout: answerWithin(),
       },
     );
     if (Option.isNone(goOn) || goOn.value.choice !== "Go on") {
       // Stopped or unanswered, the build is declined as a Not now to the install is: the next
-      // morning's retry would offer it without the blockers. A newer build is offered.
-      yield* step(
-        "declined",
-        { returns: Schema.String },
-        Effect.as(DECLINED.set(buildVersion), buildVersion),
+      // morning's run would offer it without the blockers.
+      yield* decline(buildVersion, pushedSha);
+      return yield* stop(
+        `not installed: ${blockers.length} blocker(s) left on ${pushedSha}; build ${buildVersion} is not offered again (scripts/fork/auto-install.sh --version ${buildVersion} installs it by hand)`,
       );
-      return yield* stop(`not installed: ${blockers.length} blocker(s) left on ${pushedSha}`);
     }
   }
 
@@ -1235,7 +1244,7 @@ const upgradeAndInstall = Effect.fn("upgradeAndInstall")(function* (
     pushedSha,
     buildVersion,
     verify,
-    install: yield* install(upstream.checkout, buildVersion, ANSWER_WITHIN),
+    install: yield* install(upstream.checkout, buildVersion, pushedSha, answerWithin()),
   };
 });
 
@@ -1395,6 +1404,7 @@ export default workflow(
         install: yield* install(
           upstream.checkout,
           build,
+          upstream.forkMain,
           yield* beforeNextRun("install"),
           `It is fork/main's build; T3 Code (Fork) is still ${installed}.`,
         ),
