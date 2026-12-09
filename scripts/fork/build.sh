@@ -43,16 +43,30 @@ version="${version/-nightly./-fork.}"
 node="node@$(jq -r .engines.node package.json)"
 # FORK.md, "Telemetry off by default": a fork build carries no relay traces token, so neither its server
 # nor its web app can trace to T3's Axiom whatever a server it pairs with answers. Asked of the build's
-# own loader under the build's mise, so every source it reads counts (the environment, mise's [env],
-# .env.local, .env) and each value is parsed as the build parses it.
-tokens="$(mise exec "$node" -- node --input-type=module -e '
+# own loader, so every source it reads counts (the environment, mise's [env], .env.local, .env) and
+# each value is parsed as the build parses it. Asked twice under the build's mise: here, so a token
+# stops the build before anything is touched, and in the packager's own mise exec, so the packager
+# gets exactly the environment that passed (an [env] can change once the dependencies are in).
+loader="$repo/scripts/lib/public-config.ts"
+token_check="$(cat <<'JS'
 const { pathToFileURL } = await import("node:url");
-const { loadRepoEnv } = await import(pathToFileURL(process.argv[1]).href);
-const env = loadRepoEnv();
+let env;
+try {
+  const { loadRepoEnv } = await import(pathToFileURL(process.argv[1]).href);
+  env = loadRepoEnv();
+} catch (error) {
+  console.error(`build: could not resolve the build's environment to check it for a relay traces token: ${error}`);
+  process.exit(1);
+}
 const names = ["T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN", "VITE_RELAY_OTLP_TRACES_TOKEN"];
-console.log(names.filter((name) => env[name]?.trim()).join(" "));
-' "$repo/scripts/lib/public-config.ts")" || fail "could not resolve the build's environment to check it for a relay traces token."
-[ -z "$tokens" ] || fail "$tokens set for this build: a fork build carries no relay traces token (FORK.md, \"Telemetry off by default\")."
+const tokens = names.filter((name) => env[name]?.trim());
+if (tokens.length > 0) {
+  console.error(`build: ${tokens.join(" ")} set for this build: a fork build carries no relay traces token (FORK.md, "Telemetry off by default").`);
+  process.exit(1);
+}
+JS
+)"
+mise exec "$node" -- node --input-type=module -e "$token_check" "$loader"
 # A fresh clone has no vp yet (OPEN #19): pnpm at packageManager's version (its "+sha512…" suffix
 # dropped) installs it, as vp i would; vp i below then finds them in place.
 if [ ! -x node_modules/.bin/vp ]; then
@@ -99,10 +113,11 @@ fi
 
 echo "Building T3 Code (Fork) $version from $tag with $node."
 # No update feed: an inherited repository variable would give the fork an updater pointed at upstream.
-# Nor a reused bundle (T3CODE_DESKTOP_SKIP_BUILD): it may predate the token check above. Unset inside
-# mise exec, as mise applies its [env] after anything outside it.
-mise exec "$node" -- env -u GITHUB_REPOSITORY -u T3CODE_DESKTOP_UPDATE_REPOSITORY -u T3CODE_DESKTOP_SKIP_BUILD \
-  T3CODE_DESKTOP_VERSION="$version" node_modules/.bin/vp run dist:desktop:dmg:arm64
+# Nor a reused bundle (T3CODE_DESKTOP_SKIP_BUILD): it may predate the token check. Unset inside mise
+# exec, as mise applies its [env] after anything outside it, right after the token check there.
+mise exec "$node" -- sh -c 'node --input-type=module -e "$1" "$2" || exit; shift 2
+exec env -u GITHUB_REPOSITORY -u T3CODE_DESKTOP_UPDATE_REPOSITORY -u T3CODE_DESKTOP_SKIP_BUILD "$@"' \
+  sh "$token_check" "$loader" T3CODE_DESKTOP_VERSION="$version" node_modules/.bin/vp run dist:desktop:dmg:arm64
 
 # The background service's runtime (FORK.md, "Background service"). APP_VERSION stamps the executable
 # (apps/server/vite.config.ts), so `t3 --version` reports the app's version. The scripts spawn `vp`,
