@@ -9,9 +9,11 @@
 # and logs to $logs/auto-install_<stamp>.log, whose last line starts "auto-install: SUCCESS" or
 # "auto-install: FAILED".
 #
-# Usage: auto-install.sh [--role <r>]                hands the work to launchd (below) and returns at once
-#        auto-install.sh --run <label> [--role <r>]  the work, as launchd runs it
+# Usage: auto-install.sh [--role <r>] [--version <v>]                hands the work to launchd (below)
+#                                                                    and returns at once
+#        auto-install.sh --run <label> [--role <r>] [--version <v>]  the work, as launchd runs it
 # --role (upgrader or installer) goes on to install.sh, which records it (its header says how).
+# --version goes on to install.sh too, which then installs exactly that build or nothing.
 #
 # Why launchd: the agent that starts this runs inside T3, under the app or under the background
 # service's launchd job. Quitting the app ends what it started, and install.sh's `launchctl bootout`
@@ -48,9 +50,10 @@ holder() { readlink "$lock" 2>/dev/null || true; }
 alive() { [ -n "$1" ] && kill -0 "$1" 2>/dev/null; }
 
 # Checked here, so a bad role fails before launchd is involved.
-usage="usage: auto-install.sh [--run <label>] [--role upgrader|installer]"
+usage="usage: auto-install.sh [--run <label>] [--role upgrader|installer] [--version <v>]"
 label=""
 role=""
+version=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --run)
@@ -60,6 +63,12 @@ while [ $# -gt 0 ]; do
       ;;
     --role)
       case "${2:-}" in upgrader | installer) role="$2" ;; *) echo "$usage" >&2; exit 2 ;; esac
+      shift
+      ;;
+    --version)
+      # install.sh's own check, so a bad one fails before launchd is involved.
+      [[ ${2:-} =~ ^[0-9]+\.[0-9]+\.[0-9]+-fork\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "$usage" >&2; exit 2; }
+      version="$2"
       shift
       ;;
     *) echo "$usage" >&2; exit 2 ;;
@@ -93,7 +102,7 @@ if [ -z "$label" ]; then
 <dict>
   <key>Label</key><string>$label</string>
   <key>ProgramArguments</key>
-  <array><string>/bin/bash</string><string>$repo/scripts/fork/auto-install.sh</string><string>--run</string><string>$label</string>${role:+<string>--role</string><string>$role</string>}</array>
+  <array><string>/bin/bash</string><string>$repo/scripts/fork/auto-install.sh</string><string>--run</string><string>$label</string>${role:+<string>--role</string><string>$role</string>}${version:+<string>--version</string><string>$version</string>}</array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><false/>
   <key>StandardOutPath</key><string>$log</string>
@@ -311,7 +320,7 @@ done
 
 say "Running install.sh."
 status=0
-"$repo/scripts/fork/install.sh" ${stopped:+--service-stopped} ${role:+--role "$role"} || status=$?
+"$repo/scripts/fork/install.sh" ${stopped:+--service-stopped} ${role:+--role "$role"} ${version:+--version "$version"} || status=$?
 if [ "$status" -eq 0 ]; then
   result="SUCCESS: install.sh finished"
   # install.sh copies the workflow only once a role is recorded, and says so in the lines above.

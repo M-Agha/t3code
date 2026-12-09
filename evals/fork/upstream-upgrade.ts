@@ -218,12 +218,18 @@ const askAnnounced = <const Choices extends ReadonlyArray<string>>(
   options: Parameters<typeof ask<Choices>>[1],
 ) => Effect.andThen(notify(name, short), ask(name, options));
 
-// The file's text, or "" without one.
+// Whether a failed read found nothing there, rather than something it could not read.
+const isMissing = (error: unknown) =>
+  error instanceof Error && "code" in error && error.code === "ENOENT";
+// The file's text, or "" without one; a file it cannot read fails.
 const readOrEmpty = (path: string) =>
   Effect.tryPromise({
-    try: () => NodeFSP.readFile(path, "utf8"),
-    catch: (error) => new Error(String(error)),
-  }).pipe(Effect.orElseSucceed(() => ""));
+    try: () =>
+      NodeFSP.readFile(path, "utf8").catch((error) =>
+        isMissing(error) ? "" : Promise.reject(error),
+      ),
+    catch: (error) => new Error(`could not read ${path}: ${String(error)}`),
+  });
 // build.sh's record of each build in the checkout's clone, `<version> <commit>` a line (build.sh
 // says why it is there), as [version, commit] pairs.
 const forkBuilds = (checkout: string) =>
@@ -316,13 +322,18 @@ const installedVersion = Effect.suspend(() =>
   ),
 ).pipe(Effect.orElseSucceed(() => null));
 
-// The version of the zip install.sh would install (its `ls -t`, install.sh:85), or null without one.
+// The newest zip in release/, by mtime as install.sh's `ls -t` picks one, or null without one; a
+// release/ it cannot read fails. The install is handed this version (launchInstall), so a tie that
+// `ls -t` breaks otherwise never installs another build than the one asked about.
 const releaseVersion = (checkout: string) =>
   Effect.tryPromise({
     try: async () => {
       const release = NodePath.join(checkout, "release");
+      const names = await NodeFSP.readdir(release).catch((error) =>
+        isMissing(error) ? [] : Promise.reject(error),
+      );
       const builds = await Promise.all(
-        (await NodeFSP.readdir(release))
+        names
           .filter((name) => /^T3-Code-.+-arm64\.zip$/.test(name))
           .map(async (name) => ({
             version: name.slice("T3-Code-".length, -"-arm64.zip".length),
@@ -331,25 +342,32 @@ const releaseVersion = (checkout: string) =>
       );
       return builds.toSorted((a, b) => b.at - a.at)[0]?.version ?? null;
     },
-    catch: (error) => new Error(String(error)),
-  }).pipe(Effect.orElseSucceed(() => null));
+    catch: (error) => new Error(`could not read ${checkout}/release: ${String(error)}`),
+  });
 
-// The build install.sh would install, when build.sh recorded it as a build of `sha` (origin's
-// fork/main): the build the install can launch. Not the agents' account (run d3941d57), a sibling
-// worktree's build (fork-builds is the clone's, release/ each worktree's own: FORK.md), nor one of
-// another commit on the same Nightly, as when another Mac moved fork/main since this one built.
-const builtFrom = Effect.fn("builtFrom")(function* (checkout: string, sha: string) {
+// release/'s newest build when build.sh recorded it as a build of `sha`, else null (and the pick, for
+// a message). A git or read error fails, so it is never taken for "no build".
+const recordedBuild = Effect.fn("recordedBuild")(function* (checkout: string, sha: string) {
   const pick = yield* releaseVersion(checkout);
   // Checked here for buildCheckout's reason: a bad `returns` value pauses the run.
-  if (
+  const build =
     pick !== null &&
     FORK_VERSION.test(pick) &&
     (yield* forkBuilds(checkout)).some(([version, commit]) => version === pick && commit === sha)
-  )
-    return pick;
+      ? pick
+      : null;
+  return { pick, build };
+});
+
+// recordedBuild's build, or a stop naming the way to one (FORK.md, "The build an upgrade installs"):
+// never the agents' account (run d3941d57), a sibling worktree's build, nor another commit's.
+// `install`: whether the stop may name auto-install.sh as a next step (no blockers are left).
+const builtFrom = Effect.fn("builtFrom")(function* (checkout: string, sha: string, install = true) {
+  const { pick, build } = yield* recordedBuild(checkout, sha);
+  if (build !== null) return build;
   return yield* Effect.fail(
     new Error(
-      `release/'s newest build (${pick ?? "none"}) is no fork build of ${sha} that build.sh recorded: in ${checkout}, run git merge --ff-only ${sha}, then scripts/fork/build.sh, then scripts/fork/auto-install.sh`,
+      `release/'s newest build (${pick ?? "none"}) is no fork build of ${sha} that build.sh recorded: build.sh builds ${checkout}'s HEAD, which must be ${sha} (once any local commits are pushed or moved, git -C ${checkout} switch -C fork/main ${sha}), then run scripts/fork/build.sh${install ? ", then scripts/fork/auto-install.sh" : ""}`,
     ),
   );
 });
@@ -463,7 +481,7 @@ const readUpstream = Effect.fn("readUpstream")(function* (checkout: string) {
   const newest = (yield* git("tag", "-l", NIGHTLY, "--sort=-version:refname")).split("\n")[0];
   if (newest === undefined || newest === "" || newest === base) {
     // Only build.sh's own build of fork/main: a build of another commit on the same Nightly is not.
-    const build = Option.getOrNull(yield* Effect.option(builtFrom(checkout, forkMain)));
+    const { build } = yield* recordedBuild(checkout, forkMain);
     const installed = yield* installedVersion;
     const declined = yield* DECLINED.get;
     const uninstalled =
@@ -1005,9 +1023,12 @@ const launchInstall = Effect.fn("launchInstall")(function* (checkout: string, bu
           new Error(`release/ holds ${release ?? "no build"}, not ${build}; nothing launched`),
         );
       }
-      const out = yield* exec(NodePath.join(checkout, "scripts", "fork", "auto-install.sh"), [], {
-        cwd: checkout,
-      });
+      // The version asked about: install.sh installs exactly its zip, or nothing.
+      const out = yield* exec(
+        NodePath.join(checkout, "scripts", "fork", "auto-install.sh"),
+        ["--version", build],
+        { cwd: checkout },
+      );
       return `launched, not confirmed: ${/Log: (.+)$/m.exec(out)?.[1] ?? out}`;
     }),
   );
@@ -1142,16 +1163,6 @@ const upgradeAndInstall = Effect.fn("upgradeAndInstall")(function* (
           quiet: "45 minutes",
           brief: fixBrief(role, findings),
         })).value;
-  const recorded = yield* step.try(
-    "build-version",
-    { returns: Schema.Struct({ pushedSha: Schema.String, buildVersion: BuildVersion }) },
-    Effect.gen(function* () {
-      const pushedSha = yield* originForkMain(upstream.checkout);
-      return { pushedSha, buildVersion: yield* builtFrom(upstream.checkout, pushedSha) };
-    }),
-  );
-  if (recorded.outcome === "failed") return yield* stop(`not installed: ${recorded.reason}`);
-  const { pushedSha, buildVersion } = recorded.value;
   const answered = new Map(shipped.answers.map((answer) => [answer.id, answer]));
   const blockers = [
     ...shipped.verify.newFailures.map((failure) => `verify: ${failure}`),
@@ -1164,6 +1175,22 @@ const upgradeAndInstall = Effect.fn("upgradeAndInstall")(function* (
           `${finding.id} ${finding.file}: ${answered.get(finding.id)?.note ?? "not answered"}`,
       ),
   ];
+  const recorded = yield* step.try(
+    "build-version",
+    { returns: Schema.Struct({ pushedSha: Schema.String, buildVersion: BuildVersion }) },
+    Effect.gen(function* () {
+      const pushedSha = yield* originForkMain(upstream.checkout);
+      const buildVersion = yield* builtFrom(upstream.checkout, pushedSha, blockers.length === 0);
+      return { pushedSha, buildVersion };
+    }),
+  );
+  // With blockers left, the stop names them and no install: following it must not skip their question.
+  if (recorded.outcome === "failed") {
+    const left =
+      blockers.length === 0 ? "" : `; ${blockers.length} blocker(s) left: ${blockers.join("; ")}`;
+    return yield* stop(`not installed: ${recorded.reason}${left}`);
+  }
+  const { pushedSha, buildVersion } = recorded.value;
   if (blockers.length > 0) {
     const goOn = yield* askAnnounced(
       "blockers",

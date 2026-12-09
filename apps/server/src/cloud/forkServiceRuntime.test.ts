@@ -1084,6 +1084,62 @@ it.layer(NodeServices.layer)("scripts/fork/install.sh", (it) => {
       }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 
+  // The upgrade workflow's launchInstall hands the version asked about: exactly its zip, or nothing,
+  // whatever `ls -t` would pick (mtimes a nanosecond apart read alike in a millisecond clock).
+  it.effect.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
+    "installs exactly the --version asked about, and nothing when its zip is gone or holds another",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const m = yield* machine();
+        const zip = (version: string) =>
+          path.join(m.repo, "release", `T3-Code-${version}-arm64.zip`);
+        const later = `${versions.tag}.20261121000000`;
+
+        // Only a fork version, so it names one file under release/.
+        for (const args of [["--version"], ["--version", "../x"], ["--version", "0.1.11"]]) {
+          const refused = yield* m.install({}, args);
+          assert.equal(refused.code, 2, args.join(" "));
+          assert.include(refused.stderr, "usage: install.sh");
+        }
+
+        // The approved build beside another one ls -t takes first (a millisecond newer).
+        yield* m.release(versions.earlier);
+        const aside = path.join(m.home, "earlier.zip");
+        yield* fs.rename(zip(versions.earlier), aside);
+        yield* m.release(versions.current);
+        yield* fs.rename(aside, zip(versions.earlier));
+        const at = (yield* fs.stat(zip(versions.current))).mtime;
+        const when = Option.getOrThrow(at).getTime();
+        // In seconds, as fs.utimes reads a number.
+        yield* fs.utimes(zip(versions.earlier), (when + 1) / 1000, (when + 1) / 1000);
+        const exact = yield* m.install({}, ["--version", versions.current]);
+        assert.equal(exact.code, 0, exact.stderr);
+        assert.equal(yield* m.installedVersion, versions.current);
+        assert.include(exact.stdout, `from T3-Code-${versions.current}-arm64.zip`);
+
+        // A rebuild while the install waited took the approved zip away: nothing is installed.
+        const backups = (yield* m.backups).length;
+        const gone = yield* m.install({}, ["--version", later]);
+        assert.notEqual(gone.code, 0);
+        assert.include(
+          gone.stderr,
+          `no build ${later} in ${m.repo}/release; nothing was installed.`,
+        );
+        // A zip under the approved name that holds another build: refused too.
+        yield* fs.copyFile(zip(versions.current), zip(later));
+        const other = yield* m.install({}, ["--version", later]);
+        assert.notEqual(other.code, 0);
+        assert.include(
+          other.stderr,
+          `T3-Code-${later}-arm64.zip holds version ${versions.current}, not ${later}; nothing was installed.`,
+        );
+        assert.equal(yield* m.installedVersion, versions.current);
+        assert.lengthOf(yield* m.backups, backups + 1);
+      }).pipe(Effect.provide(ProcessRunner.layer)),
+  );
+
   // Q77: one machine upgrades; the others only install. The role sits beside the workflow's copy.
   it.effect.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
     "records the --role it is given beside the workflow, keeps it when none is given, and copies no workflow without one",
@@ -1607,6 +1663,37 @@ it.layer(NodeServices.layer)("scripts/fork/auto-install.sh", (it) => {
         );
         assert.lengthOf(yield* m.launchctl, 1);
       }).pipe(Effect.provide(ProcessRunner.layer)),
+  );
+
+  // The upgrade workflow's launchInstall: the version asked about reaches install.sh, which installs
+  // exactly its zip or nothing (FORK.md, "The build an upgrade installs").
+  it.effect.skipIf(skip)("passes --version through the launchd job to install.sh", () =>
+    Effect.gen(function* () {
+      const runner = yield* ProcessRunner.ProcessRunner;
+      const m = yield* machine();
+      for (const args of [["--version"], ["--version", "../x"], ["--version", "0.1.11"]]) {
+        const refused = yield* m.run(args);
+        assert.equal(refused.code, 2, args.join(" "));
+        assert.include(refused.stderr, "usage: auto-install.sh");
+      }
+      assert.deepEqual(yield* m.launchctl, []);
+
+      const started = yield* m.run(["--version", versions.current]);
+      assert.equal(started.code, 0, started.stderr);
+      const plist =
+        /^bootstrap gui\/\d+ (.+\.plist)$/.exec((yield* m.launchctl)[0] ?? "")?.[1] ?? "";
+      const args = yield* runner.run({
+        command: "plutil",
+        args: ["-extract", "ProgramArguments", "json", "-o", "-", plist],
+      });
+      assert.deepEqual(JSON.parse(args.stdout).slice(4), ["--version", versions.current]);
+
+      const done = yield* m.run(["--run", "job.label", "--version", versions.current]);
+      assert.equal(m.lastLine(done.stdout), "auto-install: SUCCESS: install.sh finished");
+      assert.deepEqual(yield* m.installs, [
+        `install.sh [--version ${versions.current}]; apps running: []; service down`,
+      ]);
+    }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 
   // Q77: the role reaches install.sh, which records it.
