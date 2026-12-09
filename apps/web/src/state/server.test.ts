@@ -309,6 +309,17 @@ it("clears relay tracing permission when the primary session ends", () => {
   expect(answers).toEqual([true, null, false]);
 });
 
+// Fork: off unless opted in (FORK.md, "Telemetry off by default").
+it("reads a config without a relay tracing answer as off", () => {
+  const sessionConfig = Atom.make<ServerConfig | null>(config([]));
+  using _session = vi
+    .spyOn(environmentSession, "initialConfigValueAtom")
+    .mockReturnValue(sessionConfig);
+  const registry = AtomRegistry.make({ initialValues: [[primaryEnvironmentIdAtom, PRIMARY]] });
+  registries.push(registry);
+  expect(registry.get(primaryRelayTracingAllowedAtom)).toBe(false);
+});
+
 describe("web server config subscription options", () => {
   it("enables on-demand provider catalogs, digests, and status deltas for web and desktop", () => {
     expect(WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS).toMatchObject({

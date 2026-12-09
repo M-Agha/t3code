@@ -79,7 +79,8 @@ export function setServerRelayTelemetry(allowed: boolean | null): void {
 }
 
 export function relayTelemetryEnabled(): boolean | null {
-  if (typeof window === "undefined") return true;
+  // Fork: no window gives no answer, never a yes (FORK.md, "Telemetry off by default").
+  if (typeof window === "undefined") return null;
   if (window.desktopBridge) {
     desktopRelayTelemetry ??= window.desktopBridge.getRelayTelemetryEnabled();
     return desktopRelayTelemetry;
