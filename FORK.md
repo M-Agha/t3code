@@ -1783,10 +1783,14 @@ stops before the install".
   Without a build, the run stops before asking. The stop says the checkout's HEAD must be that SHA,
   gives a `git switch -C fork/main <sha>` to get there on a clean tree (it carries uncommitted
   changes that do not conflict, which build.sh would then record as the SHA's build), then build.sh.
-  It adds auto-install.sh only when no blockers are left; with blockers it names them instead. A
-  build whose blockers question is answered Stop, or not answered, is declined as a Not now to the
-  install is, so the next morning's retry does not offer it without them; a newer build is offered.
-  Limit: a build made by hand after the blockers stop is offered by that retry without them. d3941d57's fix round rebuilt, and its install asked for
+  It adds auto-install.sh only when no blockers are
+  left; with blockers it names them instead. A Not now to the install, and a blockers question
+  answered Stop or not answered, decline the build and its commit (`decline`): neither the next
+  morning's retry nor an installer's build question (`installForkMain`) offers them again, which
+  would not name the blockers, and a newer build or commit is offered. The blockers stop names the
+  build and the `--version` that installs it by hand. Limits: the store is this Mac's, so the other
+  Mac can still offer that commit (as installer, or as upgrader once fork/main moved elsewhere); and
+  a build made by hand after the blockers stop with no build is offered by the retry without them. d3941d57's fix round rebuilt, and its install asked for
   the upgrade step's build, which `release/` no longer held. _Rejected:_
   - the build version the agents report (v5, which that run showed can be stale);
   - the last recorded build of the SHA whatever `release/`'s newest is (r2: install.sh would
