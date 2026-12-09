@@ -321,6 +321,10 @@ describe("installRelayTelemetryEnabled", () => {
         yield* relayTelemetryEnabled({}, undefined, { T3CODE_TELEMETRY_ENABLED: "true" }),
         { beforeDiscovery: null, afterDiscovery: true },
       );
+      assert.deepEqual(
+        yield* relayTelemetryEnabled({}, undefined, { T3CODE_TELEMETRY_ENABLED: "false" }),
+        { beforeDiscovery: null, afterDiscovery: false },
+      );
       const optedIn = { T3CODE_TELEMETRY_ENABLED: "true" };
       // Undecided until the login shell is read, so the renderer asks again instead of opting out.
       assert.deepEqual(yield* relayTelemetryEnabled({ ...optedIn }), {
