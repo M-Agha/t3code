@@ -1767,15 +1767,28 @@ stops before the install".
   first waits is refused by `auto-install.sh`'s lock, and the run stops with that reason. With no
   newer Nightly the next morning's run offers fork/main's build when the Fork app is older (an
   install that was launched and failed).
-- **The build an upgrade installs** (2026-12-06, run d3941d57): the last one build.sh recorded for
-  origin's fork/main, read by the workflow after a fetch, whose app this checkout's `release/` still
-  holds (`builtFrom`, from `fork-builds`, in the `build-version` step after the fix round). Never the
-  agents' account of the SHA or the version, and not a sibling worktree's newer build of the same
-  commit (`fork-builds` is the clone's; each worktree keeps its own `release/`). None stops the run
-  before the install question, naming build.sh and auto-install.sh as the next step. d3941d57's fix round rebuilt, and its install asked for the upgrade step's
-  build, which `release/` no longer held. _Rejected:_ the build version the agents report (v5, which
-  that run showed can be stale); the newest build in `release/` (a build from another branch would
-  pass as fork/main's).
+- **The build an upgrade installs** (2026-12-06, run d3941d57; reworked 2026-12-09): `release/`'s
+  newest zip, the one install.sh itself would pick (`releaseVersion`, its `ls -t`), and only when
+  build.sh recorded that version for origin's fork/main as the workflow reads it after a fetch
+  (`builtFrom`, from the clone's `fork-builds`). The `build-version` step checks it after the fix
+  round, before the install question, and the next morning's retry (no newer Nightly) offers only
+  such a build too. Only an absent or unrecorded build counts as none: a git or read error stops the
+  run. `launchInstall` checks the pick again after the answer and hands its version to
+  `auto-install.sh --version`, which passes it through its launchd job to `install.sh --version`.
+  That installs exactly `release/T3-Code-<v>-arm64.zip`, holding that version, or nothing. So a
+  rebuild while the install waits, or an mtime tie that `ls -t` breaks another way, never installs
+  another build than the one asked about. Without a build, the run stops before asking. The stop says the checkout's HEAD must be that SHA, gives a `git switch -C
+  fork/main <sha>` to get there, then build.sh. It adds auto-install.sh only when no blockers are
+  left; with blockers it names them instead. d3941d57's fix round rebuilt, and its install asked for
+  the upgrade step's build, which `release/` no longer held. _Rejected:_
+  - the build version the agents report (v5, which that run showed can be stale);
+  - the last recorded build of the SHA whatever `release/`'s newest is (r2: install.sh would
+    install the newer zip);
+  - a build of the same Nightly (r1: another Mac moving fork/main makes it another commit's build);
+  - `git merge --ff-only <sha>` as the recovery (a HEAD ahead of `<sha>` passes and is built as
+    fork/main's).
+  - one selector shared by the workflow and install.sh (r3: Node's millisecond mtimes and `ls -t`'s
+    nanoseconds can disagree; the hand-off makes the order not matter).
 - **A T3 project before any claim** (2026-12-06, run d3941d57): the upgrade's agents start in a T3
   project at the checkout, and d3941d57 paused there, holding both claims, on a Mac with none.
   `projectAt` checks it before the offer: the upgrader in a `project` step before `approve`, an
