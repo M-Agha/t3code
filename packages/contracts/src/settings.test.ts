@@ -183,6 +183,20 @@ describe("ClientSettings quit confirmation", () => {
   });
 });
 
+describe("ClientSettings workflow notifications", () => {
+  it("are on for settings saved before the switch, whatever thread notifications say", () => {
+    const settings = decodeClientSettings({
+      notificationMode: "off",
+      inAppNotificationsEnabled: false,
+    });
+
+    expect(settings.workflowNotifications).toBe(true);
+    expect(decodeClientSettings({ workflowNotifications: false }).workflowNotifications).toBe(
+      false,
+    );
+  });
+});
+
 describe("provider enabled defaults", () => {
   it("resolves instance enabled state with explicit false winning", () => {
     const cursor = ProviderDriverKind.make("cursor");
