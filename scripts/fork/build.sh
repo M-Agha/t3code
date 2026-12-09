@@ -44,9 +44,10 @@ node="node@$(jq -r .engines.node package.json)"
 # FORK.md, "Telemetry off by default": a fork build carries no relay traces token, so neither its server
 # nor its web app can trace to T3's Axiom whatever a server it pairs with answers. Asked of the build's
 # own loader, so every source it reads counts (the environment, mise's [env], .env.local, .env) and
-# each value is parsed as the build parses it. Asked twice under the build's mise: here, so a token
-# stops the build before anything is touched, and in the packager's own mise exec, so the packager
-# gets exactly the environment that passed (an [env] can change once the dependencies are in).
+# each value is parsed as the build parses it. Asked under the build's mise: here, so a token stops
+# the build before anything is touched, and again by `checked` in each step's own mise exec when it
+# reads that environment, so the step gets exactly the environment that passed (an [env] can change
+# once the dependencies are in, or once the packager has run).
 loader="$repo/scripts/lib/public-config.ts"
 token_check="$(cat <<'JS'
 const { pathToFileURL } = await import("node:url");
@@ -67,6 +68,10 @@ if (tokens.length > 0) {
 JS
 )"
 mise exec "$node" -- node --input-type=module -e "$token_check" "$loader"
+checked() {
+  mise exec "$node" -- sh -c 'node --input-type=module -e "$1" "$2" || exit; shift 2; exec "$@"' \
+    sh "$token_check" "$loader" "$@"
+}
 # A fresh clone has no vp yet (OPEN #19): pnpm at packageManager's version (its "+sha512…" suffix
 # dropped) installs it, as vp i would; vp i below then finds them in place.
 if [ ! -x node_modules/.bin/vp ]; then
@@ -114,21 +119,20 @@ fi
 echo "Building T3 Code (Fork) $version from $tag with $node."
 # No update feed: an inherited repository variable would give the fork an updater pointed at upstream.
 # Nor a reused bundle (T3CODE_DESKTOP_SKIP_BUILD): it may predate the token check. Unset inside mise
-# exec, as mise applies its [env] after anything outside it, right after the token check there.
-mise exec "$node" -- sh -c 'node --input-type=module -e "$1" "$2" || exit; shift 2
-exec env -u GITHUB_REPOSITORY -u T3CODE_DESKTOP_UPDATE_REPOSITORY -u T3CODE_DESKTOP_SKIP_BUILD "$@"' \
-  sh "$token_check" "$loader" T3CODE_DESKTOP_VERSION="$version" node_modules/.bin/vp run dist:desktop:dmg:arm64
+# exec, as mise applies its [env] after anything outside it.
+checked env -u GITHUB_REPOSITORY -u T3CODE_DESKTOP_UPDATE_REPOSITORY -u T3CODE_DESKTOP_SKIP_BUILD \
+  T3CODE_DESKTOP_VERSION="$version" node_modules/.bin/vp run dist:desktop:dmg:arm64
 
 # The background service's runtime (FORK.md, "Background service"). APP_VERSION stamps the executable
-# (apps/server/vite.config.ts), so `t3 --version` reports the app's version. The scripts spawn `vp`,
-# which must be the repo's own: mise's shim has no version set.
+# (apps/server/vite.config.ts), so `t3 --version` reports the app's version; that config also reads
+# the build's environment, so build-exe is `checked`. The scripts spawn `vp`, which must be the repo's
+# own: mise's shim has no version set.
 echo "Building the t3 $version runtime archive."
 runtime="t3-$version-darwin-arm64.tar.gz"
 work="$(mktemp -d)"
 mkdir -p "$work/monitor/darwin-arm64" "$work/out"
 cp native/resource-monitor/target/aarch64-apple-darwin/release/t3-resource-monitor "$work/monitor/darwin-arm64/"
-PATH="$repo/node_modules/.bin:$PATH" APP_VERSION="$version" \
-  mise exec "$node" -- node apps/server/scripts/cli.ts build-exe
+PATH="$repo/node_modules/.bin:$PATH" APP_VERSION="$version" checked node apps/server/scripts/cli.ts build-exe
 PATH="$repo/node_modules/.bin:$PATH" mise exec "$node" -- node scripts/build-cli-archive.ts \
   --platform mac --arch arm64 --version "$version" --resource-monitor-dir "$work/monitor" --output-dir "$work/out"
 # Unpacks it and runs --version, the service launcher and serve, as upstream's release does. Only an
