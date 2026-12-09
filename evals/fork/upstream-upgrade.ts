@@ -324,7 +324,8 @@ const installedVersion = Effect.suspend(() =>
 
 // The newest zip in release/, by mtime as install.sh's `ls -t` picks one, or null without one; a
 // release/ it cannot read fails. The install is handed this version (launchInstall), so a tie that
-// `ls -t` breaks otherwise never installs another build than the one asked about.
+// `ls -t` breaks otherwise never installs another build than the one asked about. A zip gone before
+// its stat is skipped: build.sh moves the old ones to the trash as it starts.
 const releaseVersion = (checkout: string) =>
   Effect.tryPromise({
     try: async () => {
@@ -334,9 +335,13 @@ const releaseVersion = (checkout: string) =>
       );
       const builds: Array<{ readonly version: string; readonly at: number }> = [];
       for (const name of names.filter((name) => /^T3-Code-.+-arm64\.zip$/.test(name))) {
+        const stats = await NodeFSP.stat(NodePath.join(release, name)).catch((error) =>
+          isMissing(error) ? null : Promise.reject(error),
+        );
+        if (stats === null) continue;
         builds.push({
           version: name.slice("T3-Code-".length, -"-arm64.zip".length),
-          at: (await NodeFSP.stat(NodePath.join(release, name))).mtimeMs,
+          at: stats.mtimeMs,
         });
       }
       return builds.toSorted((a, b) => b.at - a.at)[0]?.version ?? null;
@@ -361,12 +366,16 @@ const recordedBuild = Effect.fn("recordedBuild")(function* (checkout: string, sh
 // recordedBuild's build, or a stop naming the way to one (FORK.md, "The build an upgrade installs"):
 // never the agents' account (run d3941d57), a sibling worktree's build, nor another commit's.
 // `install`: whether the stop may name auto-install.sh as a next step (no blockers are left).
-const builtFrom = Effect.fn("builtFrom")(function* (checkout: string, sha: string, install = true) {
+const builtFrom = Effect.fn("builtFrom")(function* (
+  checkout: string,
+  sha: string,
+  install: boolean,
+) {
   const { pick, build } = yield* recordedBuild(checkout, sha);
   if (build !== null) return build;
   return yield* Effect.fail(
     new Error(
-      `release/'s newest build (${pick ?? "none"}) is no fork build of ${sha} that build.sh recorded: build.sh builds ${checkout}'s HEAD, which must be ${sha} (once any local commits are pushed or moved, git -C ${checkout} switch -C fork/main ${sha}), then run scripts/fork/build.sh${install ? ", then scripts/fork/auto-install.sh" : ""}`,
+      `release/'s newest build (${pick ?? "none"}) is no fork build of ${sha} that build.sh recorded: build.sh builds ${checkout}'s HEAD, which must be ${sha} (on a clean tree, once any local commits are pushed or moved, git -C ${checkout} switch -C fork/main ${sha}), then run scripts/fork/build.sh${install ? ", then scripts/fork/auto-install.sh" : ""}`,
     ),
   );
 });
@@ -935,7 +944,7 @@ const install = Effect.fn("install")(function* (
       yield* step("declined", { returns: Schema.String }, Effect.as(DECLINED.set(build), build));
     }
     return yield* stop(
-      `built ${build}, not installed: run scripts/fork/auto-install.sh to install it`,
+      `built ${build}, not installed: run scripts/fork/auto-install.sh --version ${build} to install it`,
     );
   }
   return yield* launchInstall(checkout, build);
@@ -1183,7 +1192,8 @@ const upgradeAndInstall = Effect.fn("upgradeAndInstall")(function* (
       return { pushedSha, buildVersion };
     }),
   );
-  // With blockers left, the stop names them and no install: following it must not skip their question.
+  // With blockers left, the stop names them and no install. Limit: a build made by hand after it is
+  // offered by the next morning's retry (readUpstream's `uninstalled`) without them.
   if (recorded.outcome === "failed") {
     const left =
       blockers.length === 0 ? "" : `; ${blockers.length} blocker(s) left: ${blockers.join("; ")}`;
@@ -1202,6 +1212,13 @@ const upgradeAndInstall = Effect.fn("upgradeAndInstall")(function* (
       },
     );
     if (Option.isNone(goOn) || goOn.value.choice !== "Go on") {
+      // Stopped or unanswered, the build is declined as a Not now to the install is: the next
+      // morning's retry would offer it without the blockers. A newer build is offered.
+      yield* step(
+        "declined",
+        { returns: Schema.String },
+        Effect.as(DECLINED.set(buildVersion), buildVersion),
+      );
       return yield* stop(`not installed: ${blockers.length} blocker(s) left on ${pushedSha}`);
     }
   }
