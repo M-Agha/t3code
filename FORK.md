@@ -1785,12 +1785,14 @@ stops before the install".
   changes that do not conflict, which build.sh would then record as the SHA's build), then build.sh.
   It adds auto-install.sh only when no blockers are
   left; with blockers it names them instead. A Not now to the install, and a blockers question
-  answered Stop or not answered, decline the build and its commit (`decline`): neither the next
-  morning's retry nor an installer's build question (`installForkMain`) offers them again, which
-  would not name the blockers, and a newer build or commit is offered. The blockers stop names the
-  build and the `--version` that installs it by hand. Limits: the store is this Mac's, so the other
-  Mac can still offer that commit (as installer, or as upgrader once fork/main moved elsewhere); and
-  a build made by hand after the blockers stop with no build is offered by the retry without them. d3941d57's fix round rebuilt, and its install asked for
+  answered Stop or not answered, decline the build and its commit (`decline`); blockers left with no
+  build decline the commit. Neither the next morning's retry, a rebuild of that commit by hand
+  included, nor an installer's build question (`installForkMain`) offers them again, which would not
+  name the blockers; a newer commit's build is offered. The blockers stops name the build or the
+  commit, and no install command while blockers are open. Limits: the store is this Mac's, so the
+  other Mac can still offer that commit (as installer, or as upgrader once fork/main moved
+  elsewhere); and a rebuild of a declined commit is installed only by hand
+  (`auto-install.sh --version`). d3941d57's fix round rebuilt, and its install asked for
   the upgrade step's build, which `release/` no longer held. _Rejected:_
   - the build version the agents report (v5, which that run showed can be stale);
   - the last recorded build of the SHA whatever `release/`'s newest is (r2: install.sh would
@@ -1800,6 +1802,8 @@ stops before the install".
     fork/main's).
   - one selector shared by the workflow and install.sh (r3: Node's millisecond mtimes and `ls -t`'s
     nanoseconds can disagree; the hand-off makes the order not matter).
+  - offering a newer build of a declined commit (r6: a rebuild of a commit declined for its blockers
+    would be offered without them).
 - **A T3 project before any claim** (2026-12-06, run d3941d57): the upgrade's agents start in a T3
   project at the checkout, and d3941d57 paused there, holding both claims, on a Mac with none.
   `projectAt` checks it before the offer: the upgrader in a `project` step before `approve`, an
@@ -1847,7 +1851,8 @@ stops before the install".
   build fork/main upgraded on the other machine" and "… offers no build of a fork/main this clone
   holds or built" cover the move and the build offer; "installs the fix round's rebuild of fork/main,
   …" and "stops before the install question when build.sh recorded no build …" the build an upgrade
-  installs; "stops before asking, and claims nothing, when no T3 project is at the checkout" and
+  installs, "offers fork/main's build no more once answered Not now, …", "declines the build and its
+  commit …" and the installer's "… is not offered again as fork/main's build" its declines; "stops before asking, and claims nothing, when no T3 project is at the checkout" and
   "as an installer, offers no upgrade it cannot finish, …" the project.
   `apps/server/src/cloud/forkServiceRuntime.test.ts`: "counts a workflow run only while code of it
   runs, …" and "passes --role through the launchd job …" (auto-install.sh), "copies the upgrade

@@ -116,8 +116,8 @@ const machine = (options: {
   readonly noDatabase?: boolean;
   /** T3_FORK_CHECKOUT names the checkout relative to the cwd, with a trailing slash. */
   readonly checkoutRelative?: boolean;
-  /** How long a question after the claim waits, instead of 23 hours. */
-  readonly answerWithinMs?: number;
+  /** How long a question after the claim waits, instead of 23 hours ("" as an unset value reads). */
+  readonly answerWithinMs?: number | string;
 }) => {
   const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-fork-upgrade-"));
   const upstream = NodePath.join(root, "upstream");
@@ -401,6 +401,24 @@ const forkCheckout = () => {
 /** origin's fork/main: what the agents pushed, as the workflow reads it. */
 const originHead = () =>
   git(git(forkCheckout(), "remote", "get-url", "origin"), "rev-parse", "fork/main");
+/** A commit on origin's fork/main, as an agent's push or the other Mac's: a new originHead(). */
+const pushToOrigin = () =>
+  git(
+    git(forkCheckout(), "remote", "get-url", "origin"),
+    "commit",
+    "-q",
+    "--allow-empty",
+    "-m",
+    "(fork) pushed",
+  );
+/**
+ * `agent`, whose upgrade pushes: origin's fork/main moves off the commit the run read first
+ * (`upstream.forkMain`), as a rebase does (Opus r6 F1).
+ */
+const pushes = (agent: Case["scenarios"][number]["agent"]) => (turn: AgentTurnInput) => {
+  if (step(turn) === "upgrade") pushToOrigin();
+  return agent(turn);
+};
 /** The line build.sh adds to the clone's record for a build of `commit`; no app in release/. */
 const recordOnly = (version: string, commit = originHead()) =>
   NodeFS.appendFileSync(
@@ -439,7 +457,7 @@ const noBuildOf = (pick: string, blockers: ReadonlyArray<string> = []) => {
   const next = `build.sh builds ${checkout}'s HEAD, which must be ${sha} (on a clean tree, once any local commits are pushed or moved, git -C ${checkout} switch -C fork/main ${sha}), then run scripts/fork/build.sh`;
   return blockers.length === 0
     ? `not installed: release/'s newest build (${pick}) is no fork build of ${sha} that build.sh recorded: ${next}, then scripts/fork/auto-install.sh`
-    : `not installed: release/'s newest build (${pick}) is no fork build of ${sha} that build.sh recorded: ${next}; ${blockers.length} blocker(s) left: ${blockers.join("; ")}`;
+    : `not installed: release/'s newest build (${pick}) is no fork build of ${sha} that build.sh recorded: ${next}; ${blockers.length} blocker(s) left: ${blockers.join("; ")}; fork/main ${sha} is not offered again`;
 };
 const finding = (severity: "P1" | "P3", file: string) => ({
   severity,
@@ -546,9 +564,10 @@ upgradeIt(
   }),
 );
 
-// C2: a build the owner answered Not now is not offered each morning; a newer one is.
+// C2: a build the owner answered Not now is not offered each morning, nor a rebuild of its commit
+// (Opus r6 F7); a newer commit's build is.
 upgradeIt(
-  "offers fork/main's build no more once answered Not now, and offers a newer build",
+  "offers fork/main's build no more once answered Not now, nor its commit's rebuild, and offers a newer commit's build",
   () => ({}),
   Effect.fn(function* (workflows, world) {
     const m = machine({ newer: false, installed: BASE_OLDER, release: BASE_BUILD });
@@ -563,6 +582,13 @@ upgradeIt(
     // Opus r4 F5: by hand, the build answered about, not whichever ls -t picks then.
     const by = `built ${BASE_BUILD}, not installed: run scripts/fork/auto-install.sh --version ${BASE_BUILD} to install it`;
     if (notNow?.detail !== by) problems.push(`Not now stopped with ${notNow?.detail}`);
+    // Mythos r6 F2: the commit too, which an installer's run would offer to build.
+    const commit = (yield* workflows.stored("upstream-upgrade/declined-commit")).map(
+      (row) => row.value,
+    );
+    if (JSON.stringify(commit) !== JSON.stringify([originHead()])) {
+      problems.push(`declined-commit holds ${JSON.stringify(commit)}`);
+    }
 
     const second = yield* start(workflows, "second");
     const quiet = Option.getOrUndefined(
@@ -572,16 +598,32 @@ upgradeIt(
       problems.push(`After Not now it ended ${quiet?.status}: ${quiet?.detail}`);
     }
 
-    // A newer build of fork/main, the one install.sh would take (`ls -t`).
-    const zip = NodePath.join(m.checkout, "release", `T3-Code-${BASE_NEWEST}-arm64.zip`);
-    write(zip, "");
-    // Newer than the first by mtime even within the same millisecond: 2100-01-01.
-    NodeFS.utimesSync(zip, 4_102_444_800, 4_102_444_800);
-    recordOnly(BASE_NEWEST);
+    // A build newer by mtime, the one install.sh would take (`ls -t`), `at` seconds since 1970.
+    const newest = (version: string, at: number) => {
+      const zip = NodePath.join(m.checkout, "release", `T3-Code-${version}-arm64.zip`);
+      write(zip, "");
+      NodeFS.utimesSync(zip, at, at);
+      recordOnly(version);
+    };
+    // A rebuild of the declined commit, as build.sh by hand makes one: a commit declined for its
+    // blockers would be offered without them. 2100-01-01, newer than the first in any millisecond.
+    newest(BASE_NEWEST, 4_102_444_800);
+    const rebuilt = yield* start(workflows, "rebuilt");
+    const still = Option.getOrUndefined(
+      yield* world.reaches(workflows, rebuilt, "skipped", "waiting", "paused"),
+    );
+    if (still?.status !== "skipped") {
+      problems.push(`For a rebuild it ended ${still?.status}: ${still?.detail}`);
+    }
+
+    // A build of a newer commit on fork/main: 2100-01-02.
+    pushToOrigin();
+    const newer = "0.1.12-fork.20261123.5124.4";
+    newest(newer, 4_102_531_200);
     const third = yield* start(workflows, "third");
     const question = titleOf(yield* asked(workflows, third, "install"));
-    if (question?.title.startsWith(`Install the fork build ${BASE_NEWEST} now?`) !== true) {
-      problems.push(`For a newer build it asked ${question?.title}`);
+    if (question?.title.startsWith(`Install the fork build ${newer} now?`) !== true) {
+      problems.push(`For a newer commit's build it asked ${question?.title}`);
     }
     yield* answer(workflows, third, "install", { choice: "Not now" });
     return problems;
@@ -1500,29 +1542,50 @@ upgradeIt(
   }),
 );
 
-// Mythos r3 F2: a stop with a P1 left open names it and no install. A build made by hand after it
-// is offered by the next morning's retry without them (FORK.md names that limit).
+/** The store's declines: `build` (none when null) and `sha`, exactly. */
+const declined = Effect.fn(function* (
+  workflows: Workflows.Workflows["Service"],
+  sha: string,
+  build: string | null,
+) {
+  const stored = Object.fromEntries(
+    [
+      ...(yield* workflows.stored("upstream-upgrade/declined-build")),
+      ...(yield* workflows.stored("upstream-upgrade/declined-commit")),
+    ].map((row) => [row.key, row.value]),
+  );
+  const expected = {
+    ...(build === null ? {} : { "upstream-upgrade/declined-build": build }),
+    "upstream-upgrade/declined-commit": sha,
+  };
+  return JSON.stringify(stored) === JSON.stringify(expected)
+    ? []
+    : [`The store holds ${JSON.stringify(stored)}`];
+});
+// Mythos r3 F2: a stop with a P1 left open names it and no install. Opus r6 F3: and declines the
+// pushed commit, which an installer's next morning would offer to build without them.
+const leftAP1NoBuild = pushes((turn: AgentTurnInput) => {
+  switch (step(turn)) {
+    case "upgrade":
+      return { output: built("aaa111") };
+    case "review-correctness":
+      return { output: { findings: [finding("P1", "FORK.md")] } };
+    case "fix":
+      recordBuild(FIXED_VERSION, "ccc333");
+      return {
+        output: {
+          pushedSha: "aaa111",
+          verify: { knownNoise: [], newFailures: ["ThreadDecisions.test.ts"] },
+          answers: [{ id: "C1", outcome: "open", note: "needs the owner" }],
+        },
+      };
+    default:
+      return { output: { findings: [] } };
+  }
+});
 upgradeIt(
   "stops with the blockers and no install command when the fix round left a P1 and no build",
-  (turn) => {
-    switch (step(turn)) {
-      case "upgrade":
-        return { output: built("aaa111") };
-      case "review-correctness":
-        return { output: { findings: [finding("P1", "FORK.md")] } };
-      case "fix":
-        recordBuild(FIXED_VERSION, "ccc333");
-        return {
-          output: {
-            pushedSha: "aaa111",
-            verify: { knownNoise: [], newFailures: ["ThreadDecisions.test.ts"] },
-            answers: [{ id: "C1", outcome: "open", note: "needs the owner" }],
-          },
-        };
-      default:
-        return { output: { findings: [] } };
-    }
-  },
+  leftAP1NoBuild,
   Effect.fn(function* (workflows, world) {
     const m = machine({ newer: true, installed: BASE_BUILD, release: FIXED_VERSION });
     const runId = yield* start(workflows, "a");
@@ -1539,6 +1602,7 @@ upgradeIt(
       ...(ended?.status === "stopped" && ended.detail === expected
         ? []
         : [`It ended ${ended?.status}: ${ended?.detail}`]),
+      ...(yield* declined(workflows, originHead(), null)),
       ...(ended?.detail?.includes("auto-install.sh") === true
         ? ["Its stop names auto-install.sh."]
         : []),
@@ -1550,7 +1614,7 @@ upgradeIt(
 // Mythos r4 F4, Opus r4 F4: a build stopped at the blockers question, answered Stop or not answered,
 // is declined with its commit, so neither the next morning's retry nor an installer's build question,
 // which would not name them, offers it.
-const leftAP1 = (turn: AgentTurnInput) => {
+const leftAP1 = pushes((turn: AgentTurnInput) => {
   switch (step(turn)) {
     case "upgrade":
       return { output: built("aaa111") };
@@ -1568,24 +1632,9 @@ const leftAP1 = (turn: AgentTurnInput) => {
     default:
       return { output: { findings: [] } };
   }
-};
-const blockersStop = (sha: string) =>
-  `not installed: 1 blocker(s) left on ${sha}; build ${FIXED_VERSION} is not offered again (scripts/fork/auto-install.sh --version ${FIXED_VERSION} installs it by hand)`;
-const declinedBoth = Effect.fn(function* (workflows: Workflows.Workflows["Service"], sha: string) {
-  const stored = Object.fromEntries(
-    [
-      ...(yield* workflows.stored("upstream-upgrade/declined-build")),
-      ...(yield* workflows.stored("upstream-upgrade/declined-commit")),
-    ].map((row) => [row.key, row.value]),
-  );
-  const expected = {
-    "upstream-upgrade/declined-build": FIXED_VERSION,
-    "upstream-upgrade/declined-commit": sha,
-  };
-  return JSON.stringify(stored) === JSON.stringify(expected)
-    ? []
-    : [`The store holds ${JSON.stringify(stored)}`];
 });
+const blockersStop = (sha: string) =>
+  `not installed: 1 blocker(s) left on ${sha}; build ${FIXED_VERSION} is not offered again`;
 upgradeIt(
   "declines the build and its commit when the blockers question is answered Stop",
   leftAP1,
@@ -1603,7 +1652,11 @@ upgradeIt(
       ...(ended?.status === "stopped" && ended.detail === blockersStop(originHead())
         ? []
         : [`It ended ${ended?.status}: ${ended?.detail}`]),
-      ...(yield* declinedBoth(workflows, originHead())),
+      ...(yield* declined(workflows, originHead(), FIXED_VERSION)),
+      // LEAD-68: no install command while blockers are open.
+      ...(ended?.detail?.includes("auto-install.sh") === true
+        ? ["Its stop names auto-install.sh."]
+        : []),
       ...(m.launches().length === 0 ? [] : ["It launched auto-install.sh."]),
     ];
   }),
@@ -1636,16 +1689,43 @@ upgradeIt(
       blockers?.detail === "timed out"
         ? []
         : [`It ended ${ended?.status}: ${ended?.detail}; blockers: ${blockers?.detail}`]),
-      ...(yield* declinedBoth(workflows, originHead())),
+      ...(yield* declined(workflows, originHead(), FIXED_VERSION)),
+      // LEAD-68: no install command while blockers are open.
+      ...(ended?.detail?.includes("auto-install.sh") === true
+        ? ["Its stop names auto-install.sh."]
+        : []),
       ...(m.launches().length === 0 ? [] : ["It launched auto-install.sh."]),
     ];
   }),
 );
 
+// Mythos r6 F4: an empty window ("" reads as 0) is no window at all: the question keeps its 23 hours.
+upgradeIt(
+  "keeps a question's 23 hours when T3_FORK_ANSWER_WITHIN_MS is empty",
+  leftAP1,
+  Effect.fn(function* (workflows) {
+    machine({ newer: true, installed: BASE_BUILD, release: FIXED_VERSION, answerWithinMs: "" });
+    const runId = yield* start(workflows, "a");
+    yield* asked(workflows, runId, "approve");
+    yield* answer(workflows, runId, "approve", { choice: "Upgrade" });
+    if (Option.isNone(yield* asked(workflows, runId, "blockers"))) return ["It never asked."];
+    // Past the engine's 15-second sweep, which would deliver a timeout already due.
+    const ended = yield* workflows
+      .waitFor(runId, (run) => run.endedAt !== null)
+      .pipe(Effect.timeoutOption("20 seconds"));
+    if (Option.isSome(ended)) return [`It ended: ${ended.value.detail}`];
+    yield* answer(workflows, runId, "blockers", { choice: "Stop" });
+    return [];
+  }),
+);
+
 // Opus r5 F1: on the installer's path the next run offers fork/main's commit to build, not a build.
-// An installer's Upgrade here, then `refuse` answered (`choice`); the next morning, after Wait,
-// fork/main's commit is not offered to build.
-const installerDeclines = (refuse: string, choice: string, stopped: () => string) =>
+// An installer's Upgrade here, then `refuse` answered `choice` (none: the run stops by itself); the
+// next morning, after Wait, fork/main's commit is not offered to build.
+const installerDeclines = (
+  stopped: () => string,
+  refuse?: { readonly step: string; readonly choice: string },
+) =>
   Effect.fn(function* (workflows: Workflows.Workflows["Service"], world: World) {
     machine({
       newer: true,
@@ -1660,8 +1740,12 @@ const installerDeclines = (refuse: string, choice: string, stopped: () => string
     const runId = yield* start(workflows, "next", Duration.days(-1));
     if (Option.isNone(yield* asked(workflows, runId, "upgrade-here"))) return ["It never offered."];
     yield* answer(workflows, runId, "upgrade-here", { choice: "Upgrade here" });
-    if (Option.isNone(yield* asked(workflows, runId, refuse))) return [`It never asked ${refuse}.`];
-    yield* answer(workflows, runId, refuse, { choice });
+    if (refuse !== undefined) {
+      if (Option.isNone(yield* asked(workflows, runId, refuse.step))) {
+        return [`It never asked ${refuse.step}.`];
+      }
+      yield* answer(workflows, runId, refuse.step, { choice: refuse.choice });
+    }
     const ended = Option.getOrUndefined(
       yield* world.reaches(workflows, runId, "stopped", "completed", "paused"),
     );
@@ -1684,16 +1768,22 @@ const installerDeclines = (refuse: string, choice: string, stopped: () => string
 upgradeIt(
   "as an installer, a Stop at the blockers question is not offered again as fork/main's build",
   leftAP1,
-  installerDeclines("blockers", "Stop", () => blockersStop(originHead())),
+  installerDeclines(() => blockersStop(originHead()), { step: "blockers", choice: "Stop" }),
+);
+upgradeIt(
+  "as an installer, a P1 left with no build is not offered again as fork/main's build",
+  leftAP1NoBuild,
+  installerDeclines(() =>
+    noBuildOf(FIXED_VERSION, ["verify: ThreadDecisions.test.ts", "C1 FORK.md: needs the owner"]),
+  ),
 );
 upgradeIt(
   "as an installer, a Not now to the install is not offered again as fork/main's build",
-  clean,
+  pushes(clean),
   installerDeclines(
-    "install",
-    "Not now",
     () =>
       `built ${VERSION}, not installed: run scripts/fork/auto-install.sh --version ${VERSION} to install it`,
+    { step: "install", choice: "Not now" },
   ),
 );
 
