@@ -327,12 +327,10 @@ describe("installRelayTelemetryEnabled", () => {
         beforeDiscovery: null,
         afterDiscovery: true,
       });
-      assert.deepEqual(
-        yield* relayTelemetryEnabled({ ...optedIn }, undefined, {
-          T3CODE_TELEMETRY_ENABLED: "false",
-        }),
-        { beforeDiscovery: null, afterDiscovery: false },
-      );
+      assert.deepEqual(yield* relayTelemetryEnabled({ DO_NOT_TRACK: "1" }), {
+        beforeDiscovery: false,
+        afterDiscovery: false,
+      });
       assert.deepEqual(
         yield* relayTelemetryEnabled({ ...optedIn }, undefined, { DO_NOT_TRACK: "1" }),
         { beforeDiscovery: null, afterDiscovery: false },
