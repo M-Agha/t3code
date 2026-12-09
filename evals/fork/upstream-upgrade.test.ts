@@ -109,8 +109,12 @@ const machine = (options: {
   readonly pushDenied?: boolean;
   /** No t3code-fork skill file. */
   readonly noSkill?: boolean;
-  /** No T3 project at the checkout. */
+  /** No T3 project at the checkout (another path has one). */
   readonly noProject?: boolean;
+  /** No statev2.sqlite in the T3 home's userdata. */
+  readonly noDatabase?: boolean;
+  /** T3_FORK_CHECKOUT names the checkout with a trailing slash. */
+  readonly checkoutSlash?: boolean;
 }) => {
   const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-fork-upgrade-"));
   const upstream = NodePath.join(root, "upstream");
@@ -207,14 +211,20 @@ const machine = (options: {
   // The server's projects, with only the columns the workflow reads (ProjectStore.ts has them all).
   const home = NodePath.join(root, "t3");
   NodeFS.mkdirSync(NodePath.join(home, "userdata"), { recursive: true });
-  const db = new NodeSqlite.DatabaseSync(NodePath.join(home, "userdata", "statev2.sqlite"));
-  db.exec("CREATE TABLE projection_projects (workspace_root TEXT NOT NULL, deleted_at TEXT)");
-  // A deleted project at the checkout is none.
-  db.prepare("INSERT INTO projection_projects VALUES (?, ?)").run(checkout, "2026-12-01T00:00:00Z");
-  if (options.noProject !== true) {
-    db.prepare("INSERT INTO projection_projects VALUES (?, NULL)").run(checkout);
+  if (options.noDatabase !== true) {
+    const db = new NodeSqlite.DatabaseSync(NodePath.join(home, "userdata", "statev2.sqlite"));
+    db.exec("CREATE TABLE projection_projects (workspace_root TEXT NOT NULL, deleted_at TEXT)");
+    // A deleted project at the checkout is none, and so is an active one elsewhere.
+    db.prepare("INSERT INTO projection_projects VALUES (?, ?)").run(
+      checkout,
+      "2026-12-01T00:00:00Z",
+    );
+    db.prepare("INSERT INTO projection_projects VALUES (?, NULL)").run(`${checkout}-elsewhere`);
+    if (options.noProject !== true) {
+      db.prepare("INSERT INTO projection_projects VALUES (?, NULL)").run(checkout);
+    }
+    db.close();
   }
-  db.close();
   const role = options.role === undefined ? "upgrader" : options.role;
   if (role !== null) write(roleFile, `${role}\n`);
   tool(
@@ -241,7 +251,7 @@ const machine = (options: {
     process.env.T3_FORK_UPSTREAM_RETRY_AFTER_MS = String(retryAfterMs);
   }
   Object.assign(process.env, gitEnv, {
-    T3_FORK_CHECKOUT: checkout,
+    T3_FORK_CHECKOUT: options.checkoutSlash === true ? `${checkout}/` : checkout,
     T3_FORK_APPLICATIONS_DIR: apps,
     T3_FORK_ROLE_FILE: roleFile,
     T3_FORK_SKILL: skill,
@@ -251,6 +261,7 @@ const machine = (options: {
     upstream,
     origin,
     checkout,
+    home,
     skill,
     log,
     /** origin's claim's message; "" without one. */
@@ -373,15 +384,33 @@ const answer = (
 ) => workflows.signal({ runId, wait: name }, value, { id: `${runId}/${name}` });
 
 const step = (turn: AgentTurnInput) => turn.origin.step;
-/** The line build.sh adds to the record of machine()'s checkout for a build of `commit`. */
-const recordBuild = (version: string, commit: string) => {
+const forkCheckout = () => {
   const checkout = process.env.T3_FORK_CHECKOUT;
   if (checkout === undefined) throw new Error("no machine() to build in");
-  NodeFS.appendFileSync(NodePath.join(checkout, ".git", "fork-builds"), `${version} ${commit}\n`);
+  return checkout;
 };
-/** The upgrade's result, once its build.sh recorded `buildVersion`. */
-const built = (pushedSha: string, buildVersion = VERSION) => {
-  recordBuild(buildVersion, pushedSha);
+/** origin's fork/main: what the agents pushed, as the workflow reads it. */
+const originHead = () =>
+  git(git(forkCheckout(), "remote", "get-url", "origin"), "rev-parse", "fork/main");
+/** The line build.sh adds to the clone's record for a build of `commit`; no app in release/. */
+const recordOnly = (version: string, commit = originHead()) =>
+  NodeFS.appendFileSync(
+    NodePath.join(forkCheckout(), ".git", "fork-builds"),
+    `${version} ${commit}\n`,
+  );
+/** What build.sh leaves for a build of `commit`: release/ holding its app alone, and the record. */
+const recordBuild = (version: string, commit = originHead()) => {
+  const release = NodePath.join(forkCheckout(), "release");
+  NodeFS.rmSync(release, { recursive: true, force: true });
+  write(NodePath.join(release, `T3-Code-${version}-arm64.zip`), "");
+  recordOnly(version, commit);
+};
+/**
+ * The upgrade's result, once its build.sh built `recorded` (`buildVersion` unless the agent's account
+ * is wrong) of origin's fork/main. `pushedSha` is only the agent's account.
+ */
+const built = (pushedSha: string, buildVersion = VERSION, recorded = buildVersion) => {
+  recordBuild(recorded);
   return {
     outcome: "built",
     pushedSha,
@@ -871,7 +900,7 @@ upgradeIt(
       case "review-simplicity":
         return { output: { findings: [finding("P3", "FORK.md")] } };
       case "fix":
-        recordBuild(FIXED_VERSION, "bbb222");
+        recordBuild(FIXED_VERSION);
         return {
           output: {
             pushedSha: "bbb222",
@@ -1004,7 +1033,11 @@ upgradeIt(
 
 upgradeIt(
   "with no findings goes straight to the install question, and launches nothing for a build already installed",
-  clean,
+  // The agent reports FIXED_VERSION; build.sh built VERSION, which the install must take.
+  (turn) =>
+    step(turn) === "upgrade"
+      ? { output: built("aaa111", FIXED_VERSION, VERSION) }
+      : { output: { findings: [] } },
   Effect.fn(function* (workflows, world) {
     const m = machine({ newer: true, installed: VERSION, release: VERSION });
     const runId = yield* start(workflows, "a");
@@ -1030,9 +1063,16 @@ upgradeIt(
   "stops rather than install a release/ build other than the one asked about",
   clean,
   Effect.fn(function* (workflows, world) {
-    const m = machine({ newer: true, installed: BASE_BUILD, release: FIXED_VERSION });
+    const m = machine({ newer: true, installed: BASE_BUILD });
     const runId = yield* start(workflows, "a");
-    yield* upgradeThenInstall(workflows, runId);
+    yield* asked(workflows, runId, "approve");
+    yield* answer(workflows, runId, "approve", { choice: "Upgrade" });
+    yield* asked(workflows, runId, "install");
+    // Another build lands in release/ while the question waits.
+    const release = NodePath.join(m.checkout, "release");
+    NodeFS.rmSync(release, { recursive: true, force: true });
+    write(NodePath.join(release, `T3-Code-${FIXED_VERSION}-arm64.zip`), "");
+    yield* answer(workflows, runId, "install", { choice: "Install" });
     const ended = Option.getOrUndefined(
       yield* world.reaches(workflows, runId, "completed", "stopped", "paused"),
     );
@@ -1046,9 +1086,110 @@ upgradeIt(
   }),
 );
 
+// Sol r1 F3: fork-builds is the clone's; a sibling worktree's newer build of the same commit is in
+// its own release/, not this checkout's.
+upgradeIt(
+  "asks to install the build this checkout's release/ holds, not a sibling worktree's newer one",
+  (turn) => {
+    if (step(turn) !== "upgrade") return { output: { findings: [] } };
+    const output = built("aaa111");
+    recordOnly(FIXED_VERSION);
+    return { output };
+  },
+  Effect.fn(function* (workflows) {
+    machine({ newer: true, installed: BASE_BUILD });
+    const runId = yield* start(workflows, "a");
+    const install = titleOf(yield* upgradeThenInstall(workflows, runId));
+    return install?.title.startsWith(`Install the fork build ${VERSION} now?`) === true
+      ? []
+      : [`It asked ${install?.title}`];
+  }),
+);
+
+// Sol r1 F2: the answer can come hours after the question.
+upgradeIt(
+  "stops, and claims nothing, when the project was removed while the question waited",
+  clean,
+  Effect.fn(function* (workflows, world) {
+    const m = machine({ newer: true });
+    const runId = yield* start(workflows, "a");
+    if (Option.isNone(yield* asked(workflows, runId, "approve"))) return ["It never asked."];
+    const db = new NodeSqlite.DatabaseSync(NodePath.join(m.home, "userdata", "statev2.sqlite"));
+    db.prepare("DELETE FROM projection_projects WHERE workspace_root = ?").run(m.checkout);
+    db.close();
+    yield* answer(workflows, runId, "approve", { choice: "Upgrade" });
+    const ended = Option.getOrUndefined(
+      yield* world.reaches(workflows, runId, "stopped", "completed", "paused"),
+    );
+    const stored = yield* workflows.stored("upstream-upgrade/checkout");
+    return [
+      ...(ended?.status === "stopped" &&
+      ended.detail?.startsWith(`not upgraded: no T3 project is registered at ${m.checkout}:`) ===
+        true
+        ? []
+        : [`It ended ${ended?.status}: ${ended?.detail}`]),
+      ...(m.claim() === "" ? [] : [`origin's claim is ${JSON.stringify(m.claim())}`]),
+      ...(stored.length === 0 ? [] : [`The store holds ${JSON.stringify(stored)}`]),
+      ...(world.turns.length === 0 ? [] : ["It started an agent."]),
+    ];
+  }),
+);
+
+// Mythos r1 F3 and F5, Sol r1 F8: an unreadable database is no project, and is never created.
+upgradeIt(
+  "stops before asking when T3's database cannot be read, and creates none",
+  clean,
+  Effect.fn(function* (workflows, world) {
+    const m = machine({ newer: true, noDatabase: true });
+    const runId = yield* start(workflows, "a");
+    const ended = Option.getOrUndefined(
+      yield* world.reaches(workflows, runId, "stopped", "waiting", "completed", "paused"),
+    );
+    const database = NodePath.join(m.home, "userdata", "statev2.sqlite");
+    return [
+      ...(ended?.status === "stopped" &&
+      ended.detail?.startsWith("not upgraded: could not read T3's projects: ") === true
+        ? []
+        : [`It ended ${ended?.status}: ${ended?.detail}`]),
+      ...(NodeFS.existsSync(database) ? [`It created ${database}.`] : []),
+      ...(m.claim() === "" ? [] : [`origin's claim is ${JSON.stringify(m.claim())}`]),
+    ];
+  }),
+);
+
+// Sol r1 F4, Mythos r1 F7: the server resolves the path before it looks the project up.
+upgradeIt(
+  "finds the project for a checkout path given with a trailing slash",
+  clean,
+  Effect.fn(function* (workflows, world) {
+    machine({ newer: true, checkoutSlash: true });
+    const runId = yield* start(workflows, "a");
+    const ended = Option.getOrUndefined(
+      yield* world.reaches(workflows, runId, "stopped", "waiting", "completed", "paused"),
+    );
+    return ended?.status === "waiting" ? [] : [`It ended ${ended?.status}: ${ended?.detail}`];
+  }),
+);
+
+// Mythos r1 F4: projectAt reads the server's table by hand, so a rename upstream must fail here.
+it("reads projection_projects as ProjectStore.ts's findActiveByWorkspaceRoot does", () => {
+  const store = NodeFS.readFileSync(
+    NodePath.join(import.meta.dirname, "../../apps/server/src/orchestration-v2/ProjectStore.ts"),
+    "utf8",
+  );
+  for (const part of [
+    "FROM projection_projects",
+    "sql`deleted_at IS NULL`",
+    "sql`workspace_root = ${request.workspaceRoot}`",
+    "const findActiveByWorkspaceRoot",
+  ]) {
+    expect(store).toContain(part);
+  }
+});
+
 // Run d3941d57: the fix round rebuilt fork/main, and the install asked for the upgrade's build.
 const rebuilt =
-  (pushedSha: string, fixVersion = FIXED_VERSION) =>
+  (pushedSha: string, fixVersion = FIXED_VERSION, fixCommit?: string) =>
   (turn: AgentTurnInput) => {
     switch (step(turn)) {
       case "upgrade":
@@ -1056,7 +1197,7 @@ const rebuilt =
       case "review-correctness":
         return { output: { findings: [finding("P3", "FORK.md")] } };
       case "fix":
-        recordBuild(fixVersion, "aaa111");
+        recordBuild(fixVersion, fixCommit);
         return {
           output: {
             pushedSha,
@@ -1090,7 +1231,7 @@ upgradeIt(
 
 upgradeIt(
   "stops before the install question when build.sh recorded no build of the pushed fork/main",
-  rebuilt("ccc333"),
+  rebuilt("aaa111", FIXED_VERSION, "ccc333"),
   Effect.fn(function* (workflows, world) {
     const m = machine({ newer: true, installed: BASE_BUILD, release: FIXED_VERSION });
     const runId = yield* start(workflows, "a");
@@ -1099,9 +1240,9 @@ upgradeIt(
     const ended = Option.getOrUndefined(
       yield* world.reaches(workflows, runId, "stopped", "completed", "paused"),
     );
-    const expected = "not installed: build.sh recorded no fork build of ccc333";
+    const expected = `not installed: build.sh recorded no fork build of ${originHead()} that release/ holds: `;
     return [
-      ...(ended?.status === "stopped" && ended.detail === expected
+      ...(ended?.status === "stopped" && ended.detail?.startsWith(expected) === true
         ? []
         : [`It ended ${ended?.status}: ${ended?.detail}`]),
       ...(m.launches().length === 0 ? [] : ["It launched auto-install.sh."]),
@@ -1120,9 +1261,9 @@ upgradeIt(
     const ended = Option.getOrUndefined(
       yield* world.reaches(workflows, runId, "stopped", "completed", "paused"),
     );
-    const expected = "not installed: build.sh recorded no fork build of aaa111";
+    const expected = `not installed: build.sh recorded no fork build of ${originHead()} that release/ holds: `;
     return [
-      ...(ended?.status === "stopped" && ended.detail === expected
+      ...(ended?.status === "stopped" && ended.detail?.startsWith(expected) === true
         ? []
         : [`It ended ${ended?.status}: ${ended?.detail}`]),
       ...(m.launches().length === 0 ? [] : ["It launched auto-install.sh."]),
@@ -1646,16 +1787,9 @@ upgradeIt(
   Effect.fn(function* (workflows, world) {
     const m = machine({ newer: true, noProject: true });
     const runId = yield* start(workflows, "a");
-    let ended = Option.getOrUndefined(
+    const ended = Option.getOrUndefined(
       yield* world.reaches(workflows, runId, "stopped", "waiting", "completed", "paused"),
     );
-    // Asked anyway: answered, so a check after the claims shows.
-    if (ended?.status === "waiting") {
-      yield* answer(workflows, runId, "approve", { choice: "Upgrade" });
-      ended = Option.getOrUndefined(
-        yield* world.reaches(workflows, runId, "stopped", "completed", "paused"),
-      );
-    }
     const stored = yield* workflows.stored("upstream-upgrade/checkout");
     return [
       ...(ended?.status === "stopped" &&

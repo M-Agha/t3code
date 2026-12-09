@@ -1768,9 +1768,11 @@ stops before the install".
   newer Nightly the next morning's run offers fork/main's build when the Fork app is older (an
   install that was launched and failed).
 - **The build an upgrade installs** (2026-12-06, run d3941d57): the last one build.sh recorded for
-  the fork/main the run finally pushed (`builtFrom`, read from `fork-builds` after the fix round in
-  the `build-version` step), never the agents' account of it; none recorded stops the run before the
-  install question. d3941d57's fix round rebuilt, and its install asked for the upgrade step's
+  origin's fork/main, read by the workflow after a fetch, whose app this checkout's `release/` still
+  holds (`builtFrom`, from `fork-builds`, in the `build-version` step after the fix round). Never the
+  agents' account of the SHA or the version, and not a sibling worktree's newer build of the same
+  commit (`fork-builds` is the clone's; each worktree keeps its own `release/`). None stops the run
+  before the install question, naming build.sh and auto-install.sh as the next step. d3941d57's fix round rebuilt, and its install asked for the upgrade step's
   build, which `release/` no longer held. _Rejected:_ the build version the agents report (v5, which
   that run showed can be stale); the newest build in `release/` (a build from another branch would
   pass as fork/main's).
@@ -1778,9 +1780,11 @@ stops before the install".
   project at the checkout, and d3941d57 paused there, holding both claims, on a Mac with none.
   `projectAt` checks it before the offer: the upgrader in a `project` step before `approve`, an
   installer in `canUpgrade`; with none the upgrader stops, an installer offers no upgrade, both
-  naming the path. The workflow API has no project lookup, so `projectAt` reads
-  `projection_projects` in the server's state database read-only, as ProjectStore.ts's
-  `findActiveByWorkspaceRoot` does. _Rejected:_ checking after the answer (a question the run cannot
+  naming the path. The answer can come hours later, so `project-at-answer` checks again before the
+  first claim. The workflow API has no project lookup, so `projectAt` reads `projection_projects` in
+  the server's state database read-only (`T3CODE_HOME` or ~/.t3; a server on `--base-dir` or a dev
+  URL keeps another), on the resolved path, as ProjectStore.ts's `findActiveByWorkspaceRoot` does. A
+  test fails when ProjectStore.ts stops reading those columns that way. _Rejected:_ checking after the answer (a question the run cannot
   finish); adding a lookup to the workflow API (a seam in upstream's `WorkflowAgents` and each of its
   stand-ins); the `t3` CLI (no project listing).
 - **Installed as a copy:** `install.sh` copies the file into `~/.t3/workflows` once the app is in
