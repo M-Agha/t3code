@@ -311,17 +311,28 @@ describe("installRelayTelemetryEnabled", () => {
         beforeDiscovery: false,
         afterDiscovery: false,
       });
-      // Fork: off unless the app's own environment opts in (FORK.md, "Telemetry off by default").
+      // Fork: unset is off once the login shell is read, and its opt-in turns it on (FORK.md,
+      // "Telemetry off by default").
       assert.deepEqual(yield* relayTelemetryEnabled({}), {
-        beforeDiscovery: false,
+        beforeDiscovery: null,
         afterDiscovery: false,
       });
+      assert.deepEqual(
+        yield* relayTelemetryEnabled({}, undefined, { T3CODE_TELEMETRY_ENABLED: "true" }),
+        { beforeDiscovery: null, afterDiscovery: true },
+      );
       const optedIn = { T3CODE_TELEMETRY_ENABLED: "true" };
       // Undecided until the login shell is read, so the renderer asks again instead of opting out.
       assert.deepEqual(yield* relayTelemetryEnabled({ ...optedIn }), {
         beforeDiscovery: null,
         afterDiscovery: true,
       });
+      assert.deepEqual(
+        yield* relayTelemetryEnabled({ ...optedIn }, undefined, {
+          T3CODE_TELEMETRY_ENABLED: "false",
+        }),
+        { beforeDiscovery: null, afterDiscovery: false },
+      );
       assert.deepEqual(
         yield* relayTelemetryEnabled({ ...optedIn }, undefined, { DO_NOT_TRACK: "1" }),
         { beforeDiscovery: null, afterDiscovery: false },
