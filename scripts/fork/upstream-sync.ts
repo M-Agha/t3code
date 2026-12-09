@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - A one-shot fork tool; synchronous Node APIs keep it small.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- A one-shot fork tool; synchronous Node APIs keep it small.
 // The fork's upstream sync, as FORK.md "Rebasing onto upstream" describes it, made rerunnable:
 //   plan    read-only: what a person must read before moving the fork from its base tag to a target tag
 //   rebase  pushes the old head as a branch, then rebases the fork's commits onto the target tag
@@ -30,11 +30,12 @@ const ROOT_DIR = NodePath.resolve(import.meta.dirname, "..", "..");
 // Words in an upstream commit subject that may mean upstream shipped its own version of a fork
 // feature (FORK.md: "stop and ask the owner"). A subject alone is not enough: the commit must also
 // touch a file the fork changes or a path named for a fork feature.
+// Workflow notifications in either order: a subject is one line.
 const FEATURE_WORDS =
-  /\b(park(ed|ing)?|tracker|artifacts?|decisions?|judge|session board|questions? panel)\b/i;
+  /\b(park(ed|ing)?|tracker|artifacts?|decisions?|judge|session board|questions? panel|workflows?\b.*\bnotif\w*|notif\w*\b.*\bworkflows?)\b/i;
 // A path segment or camelCase word, so `sparkline` is not `park`.
 const FEATURE_PATH =
-  /(?:^|[^A-Za-z])(?:[Pp]ark|[Tt]racker|[Aa]rtifact|[Dd]ecision|[Jj]udge)|[a-z](?:Park|Tracker|Artifact|Decision|Judge)/;
+  /(?:^|[^A-Za-z])(?:[Pp]ark|[Tt]racker|[Aa]rtifact|[Dd]ecision|[Jj]udge|WorkflowNotification)|[a-z](?:Park|Tracker|Artifact|Decision|Judge)/;
 // Upstream's own issue tracker (Linear, GitHub, Jira issues) is not the fork's Tracker panel.
 const ISSUE_TRACKER = /issue[-_ ]?trackers?/gi;
 
