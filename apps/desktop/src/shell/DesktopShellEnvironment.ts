@@ -811,9 +811,9 @@ export const make = Effect.gen(function* () {
       const { prepared } = discovery;
       const final = settled(discovery);
       stripAppImagePaths(fresh);
-      // Fork: only the user's own shell can opt in; a fallback adds PATH and opt-outs (FORK.md,
-      // "Telemetry off by default").
-      if (!discovery.fromUserShell && isTelemetryOptIn(fresh))
+      // Fork: only the user's own shell can opt in; a fallback adds PATH and opt-outs, and the app's
+      // own opt-in stays (FORK.md, "Telemetry off by default").
+      if (!discovery.fromUserShell && isTelemetryOptIn(fresh) && !isTelemetryOptIn(inherited))
         delete fresh.T3CODE_TELEMETRY_ENABLED;
       const patch: ShellEnvironmentPatch = Object.fromEntries(
         Object.keys(ShellEnvironmentPatch.fields).map((name) => [name, fresh[name] ?? null]),

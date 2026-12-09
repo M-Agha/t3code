@@ -257,6 +257,12 @@ it.layer(NodeServices.layer)("scripts/fork/build.sh", (it) => {
       path.join(repo, "scripts/fork/build.sh"),
     );
     yield* fs.writeFileString(path.join(repo, ".env"), "T3_CONNECT_KEY=pk_live_test\n");
+    // The loader build.sh asks for the build's environment, run by the real node (mise below).
+    yield* fs.makeDirectory(path.join(repo, "scripts", "lib"), { recursive: true });
+    yield* fs.copyFile(
+      `${repoRoot}scripts/lib/public-config.ts`,
+      path.join(repo, "scripts/lib/public-config.ts"),
+    );
     yield* fs.writeFileString(path.join(repo, ".gitignore"), "release/\nnode_modules/\n");
     const monitor = path.join(repo, "native/resource-monitor/target/aarch64-apple-darwin/release");
     yield* fs.makeDirectory(monitor, { recursive: true });
@@ -290,10 +296,13 @@ it.layer(NodeServices.layer)("scripts/fork/build.sh", (it) => {
         `  mkdir -p node_modules/.bin && touch ${vp} && chmod +x ${vp} && exit ;;`,
         "esac",
         "shift 3",
+        '[ "$1 $2" != "node --input-type=module" ] || { shift; exec "$REAL_NODE" "$@"; }',
         'echo "desktop=${T3CODE_DESKTOP_VERSION-} app=${APP_VERSION-} $*" >>"$MISE_LOG"',
         'case "$*" in',
         '  *"vp i"*) echo "CI=${CI-}" >>"$MISE_LOG"; [ -z "${VP_I_FAILS-}" ] || exit 1 ;;',
-        '  *dist:desktop*) [ -z "${MOVE_HEAD-}" ] || git -c user.name=t -c user.email=t@t commit -q --allow-empty -m moved ;;',
+        "  *dist:desktop*)",
+        '    [ -z "${T3CODE_DESKTOP_SKIP_BUILD-}" ] || echo "SKIP_BUILD=$T3CODE_DESKTOP_SKIP_BUILD" >>"$MISE_LOG"',
+        '    [ -z "${MOVE_HEAD-}" ] || git -c user.name=t -c user.email=t@t commit -q --allow-empty -m moved ;;',
         "  *build-cli-archive.ts*)",
         '    while [ $# -gt 0 ]; do case "$1" in --version) v="$2" ;; --output-dir) o="$2" ;; esac; shift; done',
         '    mkdir -p "$o/t3-$v-darwin-arm64" && tar -czf "$o/t3-$v-darwin-arm64.tar.gz" -C "$o" "t3-$v-darwin-arm64" ;;',
@@ -350,6 +359,8 @@ it.layer(NodeServices.layer)("scripts/fork/build.sh", (it) => {
         T3CODE_DESKTOP_VERSION: undefined,
         T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN: undefined,
         VITE_RELAY_OTLP_TRACES_TOKEN: undefined,
+        T3CODE_DESKTOP_SKIP_BUILD: undefined,
+        REAL_NODE: process.execPath,
         ...options.env,
       },
       timeout: Duration.seconds(60),
@@ -417,16 +428,20 @@ it.layer(NodeServices.layer)("scripts/fork/build.sh", (it) => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const built = yield* buildRepo();
+        // The build's loader copies a token found under either name to both.
+        const refused =
+          "T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN VITE_RELAY_OTLP_TRACES_TOKEN set for this build";
         const fromEnv = yield* build(built, { env: { VITE_RELAY_OTLP_TRACES_TOKEN: "xaat-1" } });
         assert.notEqual(fromEnv.result.code, 0);
-        assert.include(fromEnv.result.stderr, "VITE_RELAY_OTLP_TRACES_TOKEN is set");
+        assert.include(fromEnv.result.stderr, refused);
+        // An export line with a quoted, space-led value: the parser keeps the spaces, the loader trims.
         yield* fs.writeFileString(
           `${built.repo}/.env.local`,
-          'export T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN="xaat-2"\n',
+          'export T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN="  xaat-2"\n',
         );
         const fromLocal = yield* build(built);
         assert.notEqual(fromLocal.result.code, 0);
-        assert.include(fromLocal.result.stderr, "T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN is set in");
+        assert.include(fromLocal.result.stderr, refused);
         yield* fs.writeFileString(`${built.repo}/.env.local`, "");
         yield* fs.writeFileString(
           `${built.repo}/.env`,
@@ -434,15 +449,19 @@ it.layer(NodeServices.layer)("scripts/fork/build.sh", (it) => {
         );
         const fromEnvFile = yield* build(built);
         assert.notEqual(fromEnvFile.result.code, 0);
-        assert.include(fromEnvFile.result.stderr, "VITE_RELAY_OTLP_TRACES_TOKEN is set in");
+        assert.include(fromEnvFile.result.stderr, refused);
         assert.deepEqual([...fromEnv.release, ...fromLocal.release, ...fromEnvFile.release], []);
         // An empty value is no token.
         yield* fs.writeFileString(
           `${built.repo}/.env`,
           "T3_CONNECT_KEY=pk_live_test\nVITE_RELAY_OTLP_TRACES_TOKEN=\n",
         );
-        const empty = yield* build(built, { env: { T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN: " " } });
+        const empty = yield* build(built, {
+          env: { T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN: " ", T3CODE_DESKTOP_SKIP_BUILD: "1" },
+        });
         assert.equal(empty.result.code, 0, empty.result.stderr);
+        // An inherited T3CODE_DESKTOP_SKIP_BUILD never reaches the packager: it would reuse a bundle.
+        assert.notInclude(empty.log.join("\n"), "SKIP_BUILD=");
       }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 
