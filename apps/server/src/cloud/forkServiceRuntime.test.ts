@@ -323,6 +323,7 @@ it.layer(NodeServices.layer)("scripts/fork/build.sh", (it) => {
       vpIFails?: boolean;
       pnpmFails?: boolean;
       packageManager?: string;
+      env?: Readonly<Record<string, string>>;
     } = {},
   ) {
     const fs = yield* FileSystem.FileSystem;
@@ -347,6 +348,9 @@ it.layer(NodeServices.layer)("scripts/fork/build.sh", (it) => {
         // The test runner sets APP_VERSION; a shell running build.sh does not.
         APP_VERSION: undefined,
         T3CODE_DESKTOP_VERSION: undefined,
+        T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN: undefined,
+        VITE_RELAY_OTLP_TRACES_TOKEN: undefined,
+        ...options.env,
       },
       timeout: Duration.seconds(60),
     });
@@ -403,6 +407,42 @@ it.layer(NodeServices.layer)("scripts/fork/build.sh", (it) => {
           yield* fs.readFileString(`${built.repo}/.git/fork-builds`),
           `${version} ${head}\n`,
         );
+      }).pipe(Effect.provide(ProcessRunner.layer)),
+  );
+
+  // Fork: FORK.md, "Telemetry off by default".
+  it.effect.skipIf(skipOnWindows)(
+    "refuses to build with a relay traces token in the environment, .env.local or .env",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const built = yield* buildRepo();
+        const fromEnv = yield* build(built, { env: { VITE_RELAY_OTLP_TRACES_TOKEN: "xaat-1" } });
+        assert.notEqual(fromEnv.result.code, 0);
+        assert.include(fromEnv.result.stderr, "VITE_RELAY_OTLP_TRACES_TOKEN is set");
+        yield* fs.writeFileString(
+          `${built.repo}/.env.local`,
+          'export T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN="xaat-2"\n',
+        );
+        const fromLocal = yield* build(built);
+        assert.notEqual(fromLocal.result.code, 0);
+        assert.include(fromLocal.result.stderr, "T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN is set in");
+        yield* fs.writeFileString(`${built.repo}/.env.local`, "");
+        yield* fs.writeFileString(
+          `${built.repo}/.env`,
+          "T3_CONNECT_KEY=pk_live_test\nVITE_RELAY_OTLP_TRACES_TOKEN=xaat-3\n",
+        );
+        const fromEnvFile = yield* build(built);
+        assert.notEqual(fromEnvFile.result.code, 0);
+        assert.include(fromEnvFile.result.stderr, "VITE_RELAY_OTLP_TRACES_TOKEN is set in");
+        assert.deepEqual([...fromEnv.release, ...fromLocal.release, ...fromEnvFile.release], []);
+        // An empty value is no token.
+        yield* fs.writeFileString(
+          `${built.repo}/.env`,
+          "T3_CONNECT_KEY=pk_live_test\nVITE_RELAY_OTLP_TRACES_TOKEN=\n",
+        );
+        const empty = yield* build(built, { env: { T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN: " " } });
+        assert.equal(empty.result.code, 0, empty.result.stderr);
       }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 

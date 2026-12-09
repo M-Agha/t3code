@@ -2620,7 +2620,17 @@ devices.
 - **Cached shell values:** the desktop restores the last shell's environment from a cache before the
   shell answers, and a fallback shell's answer keeps cached values it lacks. A cached opt-in is not
   restored (`isTelemetryOptIn` in `DesktopShellEnvironment.ts`): it waits for the current shell, so
-  an opt-in the owner has since removed sends nothing. A cached opt-out still applies at once.
+  an opt-in the owner has since removed sends nothing. A cached opt-out still applies at once, and
+  holds for that launch: the server and the renderer read it at start, so an opt-in added to the
+  profile takes effect on the next launch.
+- **Fallback shells:** when the user's own shell does not answer, a fallback shell's PATH and
+  opt-outs are used, never its opt-in (`DesktopShellEnvironment.ts`, the `probe`): only the user's
+  own shell can turn telemetry on.
+- **No relay token in a fork build:** `scripts/fork/build.sh` refuses to build when
+  `T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN` or `VITE_RELAY_OTLP_TRACES_TOKEN` is set in the
+  environment, `.env.local` or `.env` (the names and files `scripts/lib/public-config.ts` reads).
+  The web app's relay answer is a boolean from the server it pairs with, and an upstream server
+  answers `true` by default; without a token no relay exporter exists, whatever that answer.
 - **Seams:** `packages/shared/src/otelEnvironment.ts` (`?? false` in `isRelayTracingEnabled`;
   `isCiEnvironment` and `CI_VARIABLES` deleted, as nothing else read them);
   `apps/server/src/telemetry/AnalyticsService.ts` (`enabledByDefault` and `enabledAtStartup`);
@@ -2628,7 +2638,8 @@ devices.
   and `null` with no window); `apps/web/src/state/server.ts` (`=== true` in
   `primaryRelayTracingAllowedAtom`); `apps/desktop/src/ipc/methods/window.ts` (`null` before the
   shell is read); `apps/desktop/src/shell/DesktopShellEnvironment.ts` (a cached opt-in is not
-  restored); `isTelemetryOptIn` in `otelEnvironment.ts`;
+  restored, and a fallback shell's opt-in is dropped); `isTelemetryOptIn` in `otelEnvironment.ts`;
+  `scripts/fork/build.sh` (the relay-token refusal);
   the docs `docs/user/telemetry.md` and `docs/internals/08_product-analytics.md`. Each code seam
   carries a `Fork:` comment naming this section.
 - **Tests:** `AnalyticsService.test.ts` "sends nothing without T3CODE_TELEMETRY_ENABLED outside CI,
@@ -2637,12 +2648,15 @@ devices.
   `apps/server/src/cloud/relayTracing.test.ts` "reports the server's relay tracing policy";
   `apps/desktop/src/ipc/methods/window.test.ts` "reads the desktop host opt-out";
   `DesktopShellEnvironment.test.ts` "holds back a cached telemetry opt-in until the user's shell
-  answers"; `apps/web/src/state/server.test.ts` "reads a config without a relay tracing answer as
+  answers" and "takes PATH and opt-outs from a fallback shell, never its opt-in";
+  `forkServiceRuntime.test.ts` "refuses to build with a relay traces token in the environment,
+  .env.local or .env"; `runtime.test.ts` "exports only the spans after the desktop's undecided
+  answer turns into an opt-in"; `apps/web/src/state/server.test.ts` "reads a config without a relay tracing answer as
   off"; `publicConfig.test.ts` "gives no relay tracing answer without a window"; the hosted-app
   cases in `apps/web/src/lib/runtime.test.ts`. Each fails with its seam reverted (2026-12-08).
   Upstream's tests that assumed default-on were given the opt-in rather than changed in meaning.
 - **Tripwire:** `scripts/fork/telemetry-senders.test.ts` greps the apps' and packages' sources for
-  sender markers (OTLP exporter constructors, `RelayTracing.layer`, Axiom's header and host, PostHog,
+  sender markers (OTLP exporter constructors and imports, `RelayTracing.layer`, Axiom's header and host, PostHog,
   the ingest host, Sentry, `crashReporter`, `expo-observe`, `sendBeacon`) and fails when the list of
   files differs from its own. It catches a new file, not a new sender inside a listed one, nor a
   sender built some other way (a plain HTTP post to a new host).
