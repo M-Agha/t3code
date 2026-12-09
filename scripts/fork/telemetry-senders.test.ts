@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - The test lists source files with git grep.
+// oxlint-disable effecttsgo/node-builtin-import -- The test lists source files with git grep.
 // FORK.md, "Telemetry off by default": every file that builds a telemetry, trace or crash-report
 // sender is named here. A new one fails this test until its default is checked to be off and the
 // inventory there names it; a removed one fails it until both drop it.
@@ -11,7 +11,7 @@ import { expect, it } from "vite-plus/test";
 const REPO_ROOT = NodePath.resolve(NodeURL.fileURLToPath(import.meta.url), "../../..");
 
 const SENDER =
-  "Otlp(Tracer|Logger|Metrics|Exporter)?\\.(make|layer)|RelayTracing\\.layer|X-Axiom|api\\.axiom\\.co|phc_|posthog|ingest\\.t3\\.codes|crashReporter|@sentry/|expo-observe|sendBeacon";
+  "Otlp(Tracer|Logger|Metrics|Exporter)?\\.(make|layer)|effect/observability/Otlp(Tracer|Logger|Metrics|Exporter)|RelayTracing\\.layer|X-Axiom|api\\.axiom\\.co|phc_|posthog|ingest\\.t3\\.codes|crashReporter|@sentry/|expo-observe|sendBeacon";
 
 const KNOWN_SENDERS = [
   "apps/desktop/src/app/DesktopObservability.ts",

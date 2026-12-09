@@ -506,7 +506,7 @@ describe("DesktopShellEnvironment", () => {
         encodeCache({
           version: 1,
           key: '["darwin","/test-home","/opt/homebrew/bin/fish",""]',
-          environment: { PATH: "/cached/bin", T3CODE_TELEMETRY_ENABLED: "true" },
+          environment: { PATH: "/cached/bin", T3CODE_TELEMETRY_ENABLED: "Yes" },
           fromUserShell: true,
         }),
       );
@@ -528,6 +528,30 @@ describe("DesktopShellEnvironment", () => {
       });
       assert.isTrue(prepared);
       assert.equal(env.PATH, "/cached/bin:/usr/bin:/fallback/bin");
+      assert.isUndefined(env.T3CODE_TELEMETRY_ENABLED);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  // Fork: off unless opted in (FORK.md, "Telemetry off by default").
+  it.effect("takes PATH and opt-outs from a fallback shell, never its opt-in", () =>
+    Effect.gen(function* () {
+      const env: NodeJS.ProcessEnv = { SHELL: "/opt/homebrew/bin/fish", PATH: "/usr/bin" };
+      const prepared = yield* runShellEnvironment({
+        env,
+        platform: "darwin",
+        handler: (command) =>
+          command._tag === "StandardCommand" && command.command === "/bin/zsh"
+            ? envOutput({ PATH: "/fallback/bin", T3CODE_TELEMETRY_ENABLED: "1", DO_NOT_TRACK: "1" })
+            : { output: "", exitCode: 7 },
+        use: (service) =>
+          Effect.gen(function* () {
+            yield* service.installIntoProcess;
+            return yield* service.awaitDiscovery;
+          }),
+      });
+      assert.isTrue(prepared);
+      assert.equal(env.PATH, "/fallback/bin:/usr/bin");
+      assert.equal(env.DO_NOT_TRACK, "1");
       assert.isUndefined(env.T3CODE_TELEMETRY_ENABLED);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
