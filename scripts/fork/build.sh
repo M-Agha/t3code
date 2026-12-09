@@ -14,6 +14,17 @@ fail() { echo "build: $*" >&2; exit 1; }
 cd "$repo"
 # The repo's .env carries T3 Connect's public identifiers; without it the app cannot reach linked machines.
 grep -q -E '^[A-Z0-9_]*=pk_live_' .env 2>/dev/null || fail "no T3 Connect key in $repo/.env: run 'cp .env.example .env' first."
+# FORK.md, "Telemetry off by default": a fork build carries no relay traces token, so neither its server
+# nor its web app can trace to T3's Axiom, whatever a server it pairs with answers. These are the names
+# scripts/lib/public-config.ts reads, from the environment, .env.local and .env. Ceiling: a value the
+# grep's shape misses (a name inside a multi-line value) is not caught.
+for name in T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN VITE_RELAY_OTLP_TRACES_TOKEN; do
+  value="${!name-}"
+  [ -z "${value//[[:space:]]/}" ] || fail "$name is set: a fork build carries no relay traces token (FORK.md, \"Telemetry off by default\")."
+  if grep -q -E "^[[:space:]]*(export[[:space:]]+)?$name[[:space:]]*=[[:space:]]*[\"']?[^\"'[:space:]#]" .env .env.local 2>/dev/null; then
+    fail "$name is set in $repo/.env or .env.local: a fork build carries no relay traces token (FORK.md, \"Telemetry off by default\")."
+  fi
+done
 
 # One build at a time in this checkout, for the whole run: the workflow starts this detached, so a
 # build can outlive the server that started it, and a replay would start a second on the same
