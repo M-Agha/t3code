@@ -2391,7 +2391,7 @@ the sidebar until the next full snapshot.
 T3 raises no toast, banner or badge when a workflow asks a question (upstream at 5941), so a question
 waits unseen until someone opens Workflows. The owner's answers (2026-12-05, _unverified_: the date
 plan v2 was written at 5772): Q702, "Every workflow. When upstream adds its own, then we remove
-ours"; Q608 (the lead's pick), the Fork app posts the notifications itself; Q700, a click opens All
+ours"; Q608, "T3 posts them" (LEAD-50), the Fork app posts the notifications itself; Q700, a click opens All
 runs with the run selected. Q609 (2026-12-09, MAIN-186): its own switch, on by default, apart from
 Thread notifications.
 
@@ -2401,22 +2401,36 @@ Thread notifications.
   `workflowEnvironmentIdsAtom` it subscribes to `serverEnvironment.workflowsLive` (the atom the
   Workflows page reads, so the server subscription is shared) and announces each open question
   once: a warning toast ("Input needed", the question's title, "Open run") while T3 is in front and
-  not on Workflows; otherwise a silent system `Notification` when permission is granted. On
-  Workflows it shows nothing, since the page shows the question live. No sound.
-- **Once per question:** the announced keys (`workflowQuestionKey`) are kept per environment in
-  `localStorage` (`t3code:fork:announced-workflow-questions:<env>`), the newest 200, so a reload or
-  a reconnect announces nothing again, and a question asked while T3 was closed is announced once
-  when it opens. Ceilings: a question still open after 200 newer ones is announced again; without
-  storage (a private browser window) every load announces the open questions again. Only a success
-  value counts: a reconnect's initial or failed state is not "the question closed".
+  not on Workflows; otherwise a silent system `Notification` when permission is granted. While T3
+  is in front on Workflows listing that question's environment (`env`, or with none the one the
+  page picks: the primary environment with workflows on, else the first), with neither the
+  definitions nor a file open, it shows nothing, since the page shows the question live; a question
+  from another environment, or with the editor open, is announced. No sound. Nothing is watched
+  until client settings have loaded: before that the switch reads as its default, on, even for a
+  client that turned it off.
+- **Once per question:** a question's key (`workflowQuestionKey`) is recorded once it was shown, or
+  held back on Workflows; with nothing shown (no permission yet, or a `Notification` the browser
+  refuses, which is logged) it is left for the next update. The keys are kept per environment in
+  `localStorage` (`t3code:fork:announced-workflow-questions:<env>`), so a reload or a reconnect
+  announces nothing again, and a question asked while T3 was closed is announced once when it
+  opens. Past 200 keys, closed questions' keys go, oldest first; an open question's never does
+  (evicting one announced it again on every update while more than 200 were open). Only a success
+  value counts: a reconnect's initial or failed state is not "the question closed". Limits: without
+  storage (a private browser window) every load announces the open questions again; two browser
+  tabs each keep their own set and both announce (the desktop app has one window); a question that
+  times out while no T3 window exists is never announced (the upgrade workflow's osascript banner
+  went with version 7).
 - **Click:** the toast's action or the banner closes it, focuses and reveals the window, and
   navigates to `/workflows?env=<env>&run=<run>`, which is All runs with the run selected and its
   question in place (`WorkflowInbox`'s `named`).
 - **Close:** a question that leaves a success snapshot (answered, timed out, run ended) closes its
-  banner and toast.
+  banner and toast, and so does removing its environment (as the thread coordinator does); a
+  reconnect keeps them.
 - **Its setting** (Q609): `workflowNotifications`, a client setting on by default, a "Workflow
   notifications" row after "Thread notifications" in Settings → General → Notifications. Off: no
-  subscription and nothing shown, and turning it off closes what is open. `notificationMode` and
+  subscription and nothing shown, and turning it off closes what is open. Turning it on asks for
+  notification permission while it is undecided (`askWorkflowNotificationPermission`): a click is
+  where a browser lets it be asked. `notificationMode` and
   `inAppNotificationsEnabled` play no part: on the work Mac both are off.
 - **Decisions:** no dock badge (the thread coordinator owns `setNotificationBadge`, and two
   writers would fight); the upgrade workflow's own banner is dropped (version 7; the server cannot
@@ -2433,9 +2447,16 @@ Thread notifications.
   restart", "presents while thread notifications and in-app notifications are both off", "opens the
   run in All runs on a click", "shows a toast while T3 is focused, and nothing on the Workflows
   page", "closes a question's notification once it is no longer open", "stays quiet while workflow
-  notifications are off, and turning them off closes what is open". `settings.test.ts`: "are on for
-  settings saved before the switch, …". `upstream-sync.test.ts`: "flags workflow notifications, in
-  either order, but not a thread's".
+  notifications are off, and turning them off closes what is open", "announces nothing once turned
+  off, before any restart", "waits for client settings to load …", "forgets only closed questions
+  past 200, …", "keeps each environment's questions apart", "closes a removed environment's
+  notifications", "closes a question's toast …", "announces a question once notifications are
+  allowed, …", "asks for notification permission only while it is undecided", "uses a
+  notification, not a toast, while T3 is hidden or on Workflows unfocused", "keeps a question's
+  notification when the list fails after it loaded", "holds a question back only while the
+  Workflows page lists its environment". `settings.test.ts`: "are on for settings saved before the
+  switch, …". `upstream-sync.test.ts`: "flags workflow notifications, in either order, but not a
+  thread's". `upstream-upgrade.test.ts`: "is version 7".
 - **Live check** (on each Mac, after install; not yet run): with T3 in the background, the next
   workflow question gives a banner credited to T3 Code (Fork) (macOS must allow it in System
   Settings → Notifications; unverified on either Mac); a click opens its run; a reload while it is
@@ -2446,7 +2467,8 @@ Thread notifications.
   `workflowEnvironmentIdsAtom`); the setting in `packages/contracts/src/settings.ts` (schema and
   patch, beside `inAppNotificationsEnabled`) and its test lines in `settings.test.ts` and
   `DesktopClientSettings.test.ts`; `settingsSearch.ts` (the `workflow-notifications` entry) and
-  `SettingsPanels.tsx` (the row after `<NotificationSettings />`, and the setting in
+  `SettingsPanels.tsx` (the row after `<NotificationSettings />`, which calls
+  `askWorkflowNotificationPermission`, and the setting in
   `useSettingsRestore`'s changed list and reset). If upstream moves the guide coordinator's start,
   or renames `workflowsLive` or `workflowEnvironmentIdsAtom`, follow it.
 - **When it goes:** when an upstream release raises a toast or a system notification for an open
