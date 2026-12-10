@@ -1,3 +1,4 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- a fork test from before upstream banned mocks in new tests (6068); upstream grandfathers its own the same way (legacy-mock-soup-allowlist.json).
 import type { AnyRouter } from "@tanstack/react-router";
 import type { WorkflowQuestion, WorkflowRunsSnapshot } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
@@ -172,13 +173,15 @@ const setup = () => {
     listOn: (environmentId: string, ...questions: ReadonlyArray<WorkflowQuestion>) =>
       registry.set(liveAtom(environmentId), AsyncResult.success(snapshot(...questions))),
     fail: () => registry.set(liveAtom("env"), AsyncResult.failure(Cause.fail(new Error("gone")))),
-    /** The catalog and the connected ids with workflows on, together. */
+    /** The connected ids with workflows on, then the catalog: a removal's order (registry.ts). */
     environments: (...ids: ReadonlyArray<string>) => {
-      registry.set(state.catalog, ids);
       registry.set(state.ids, ids);
+      registry.set(state.catalog, ids);
     },
     /** The connected ids with workflows on alone, as a reconnect moves them. */
     connected: (...ids: ReadonlyArray<string>) => registry.set(state.ids, ids),
+    /** The catalog alone: an environment removed while it was away. */
+    catalog: (...ids: ReadonlyArray<string>) => registry.set(state.catalog, ids),
     primary: (id: string | null) => registry.set(state.primary, id),
     hydrate: () => {
       state.hydrated = true;
@@ -421,6 +424,35 @@ it("keeps a question's notification through a reconnect, and does not show it ag
   app.list(q1);
   expect(TestNotification.sent).toHaveLength(1);
   expect(TestNotification.sent[0]!.close).not.toHaveBeenCalled();
+  // Opus r3 F2, Mythos r3 R4: answered while away, it closes on the reconnect's first snapshot.
+  app.connected();
+  app.list();
+  app.connected("env");
+  expect(TestNotification.sent[0]!.close).toHaveBeenCalledTimes(1);
+});
+
+// Opus r3 F1: removed from the catalog while away, with no change to the connected ids.
+it("closes an environment's notifications when it is removed while away", () => {
+  using app = setup();
+  app.environments("env", "env2");
+  app.start();
+  app.listOn("env2", q1);
+  app.connected("env");
+  expect(TestNotification.sent[0]!.close).not.toHaveBeenCalled();
+  app.catalog("env");
+  expect(TestNotification.sent[0]!.close).toHaveBeenCalled();
+});
+
+// Mythos r3 R2, Opus r3 F4: a reconnect that lost the announced keys shows no second toast.
+it("shows no second toast for a question whose toast is still up", () => {
+  using app = setup();
+  focused = true;
+  app.start();
+  app.list(q1);
+  localStorage.clear();
+  app.connected();
+  app.connected("env");
+  expect(state.toast).toHaveBeenCalledTimes(1);
 });
 
 it("closes a question's toast once it is no longer open", () => {
@@ -473,6 +505,32 @@ it("asks for notification permission from the toast's click while it is undecide
   const toast = state.toast.mock.calls[0]![0] as { actionProps: { onClick: () => void } };
   toast.actionProps.onClick();
   expect(TestNotification.requestPermission).toHaveBeenCalledTimes(1);
+});
+
+// Opus r3 F3, Mythos r3 R5: a tab coming back sends visibilitychange and no focus.
+it("announces a question nothing could show once T3 is visible again", () => {
+  using app = setup();
+  TestNotification.permission = "default";
+  visibility = "hidden";
+  app.start();
+  app.list(q1);
+  visibility = "visible";
+  focused = true;
+  document.dispatchEvent(new Event("visibilitychange"));
+  expect(state.toast).toHaveBeenCalledTimes(1);
+});
+
+// Mythos r3 R1: old Safari's callback form returns undefined; the click still opens the run.
+it("opens the run from a toast's click when the permission request returns nothing", () => {
+  using app = setup();
+  TestNotification.permission = "default";
+  TestNotification.requestPermission.mockImplementationOnce(() => undefined as never);
+  focused = true;
+  app.start();
+  app.list(q1);
+  const toast = state.toast.mock.calls[0]![0] as { actionProps: { onClick: () => void } };
+  expect(() => toast.actionProps.onClick()).not.toThrow();
+  expect(state.navigate).toHaveBeenCalledWith(opened);
 });
 
 // Mythos r2 N5.
