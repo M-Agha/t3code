@@ -81,7 +81,7 @@ reasons are the ones they accepted.
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
 upstream release the fork sits on (`git merge-base fork/main upstream/main`). Today that is
-`v0.1.16-nightly.20261208.5941`, whose last upstream migration is 133.
+`v0.1.16-nightly.20261209.5980`, whose last upstream migration is 133.
 
 ### Questions and decisions
 
@@ -2515,8 +2515,11 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `linked-thread` (7c6e889ddb renamed `side-chat`, and `decodeThreadSurface` still reads a
        saved `side-chat`). The fork's kinds `decisions`, `parked` and `artifacts` sit right after
        `issue` (before `thread`) in `RIGHT_PANEL_KINDS`, the surface union and the tab switches, and
-       among the singletons (after `pull-requests`) in `closedViewStore.ts`'s check and
-       `rightPanelStore.ts`'s `singletonSurface`. Since 5864 upstream lazy-loads its panels in
+       among the singletons (after `pull-requests` and, since 5967, upstream's `subagents`) in
+       `closedViewStore.ts`'s check and `rightPanelStore.ts`'s `singletonSurface`. Since 5967
+       upstream's `subagents` surface has its own palette action (`activeThread != null`, before
+       the fork's) and a tab activity state, `tabActivityState`; a fork tab's count names it in the
+       tab's accessible name only when that state is null. Since 5864 upstream lazy-loads its panels in
        `RightPanelSurfaceContent.tsx` behind `Suspense` (`apps/web/src/components/chat/rightPanelSurfacePreload.ts`); the fork's
        panels stay eager imports, and `preloadRightPanelSurface` leaves their kinds to its default.
      - The `decisions.toggle` shortcut: `packages/contracts/src/keybindings.ts`,
@@ -2688,6 +2691,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
      `answerStreamRpc` (a subscription the test pushes snapshots into), `runningRun` and the
      `userItem` export (upstream dropped both as unused in 5305; the Tracker's hold case uses them),
      `threadWithQuestion` (upstream dropped it as unused; the question panel's cases use it),
+     `emitThreadEvent` with its `EventId` import and `ThreadEvent` type (upstream dropped them as
+     unused in 5954, #51589; the question panel's cases use it),
      and a thread's `delegateOf`
      (a subagent `delegate_task` started, which has a composer, unlike `providerSubagentOf`),
      `core.test.ts`'s `t3_park` case holds its own refusal (a delegated child) and the server's it passes on (a side chat, a
@@ -2951,7 +2956,11 @@ uninstall`, then reopen it.
   `HostProcess.Environment`, which it does not provide, and `isDoNotTrackSet` turns telemetry off;
   with `env -u DO_NOT_TRACK` all 7 of the file's tests pass), and
   `apps/server/src/vcs/GitVcsDriver.test.ts` "restores empty checkpoints without changing paths
-  outside the workspace" (git exits 128 in its nested repository).
+  outside the workspace" (git exits 128 in its nested repository). The same eighteen fail on the
+  plain `v0.1.16-nightly.20261209.5980` tag (its baseline) and in that upgrade's verify.
+- `apps/desktop/src/backend/DesktopBackendManager.test.ts` "waits out a slow startup and reports one
+  that never becomes ready" failed in the `v0.1.16-nightly.20261209.5980` baseline only (the desktop
+  package exited 1 there) and passed in that upgrade's verify; the fork does not touch it.
 - `apps/web/src/components/Sidebar.search.browser.test.tsx` "keeps the search query and results
   after opening a result" (a click timeout) fails on the plain `v0.1.15-nightly.20261207.5864` tag
   and in that upgrade's verify; `apps/web/src/components/settings/ProviderModelsSection.browser.test.tsx`
@@ -2961,7 +2970,10 @@ uninstall`, then reopen it.
   in the second 5864 verify's full suite, and passed in that verify's fork test files, in the first
   5864 verify and three times out of three alone (16 tests). Why the load lets the jump through is
   _unverified_; a guess is that the scroll-to-end command lands before upstream's opening restore
-  settles and reads as that restore.
+  settles and reads as that restore. In the 5980 upgrade it failed in the full suite and passed in
+  verify's fork test files again, but failed alone three times out of three on both the rebased
+  head and the pre-rebase `fork/main-pre-5980` (5941), on the installer Mac: the rebase did not
+  cause it, and on that Mac it is not load alone.
 - Run tests by hand from a shell T3 Code started (an agent's terminal) with
   `env -u T3CODE_PORT -u T3CODE_HOST`: with the service's values inherited, every web browser test
   that renders `AppRoot` over the fake environment hangs to its 15 s timeout (checked on the plain
