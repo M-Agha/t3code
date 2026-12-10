@@ -119,6 +119,8 @@ const machine = (options: {
   readonly checkoutRelative?: boolean;
   /** How long a question after the claim waits, instead of 23 hours ("" as an unset value reads). */
   readonly answerWithinMs?: number | string;
+  /** A fetch's timeout ("" as an unset value reads). */
+  readonly fetchTimeoutMs?: string;
 }) => {
   const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-fork-upgrade-"));
   const upstream = NodePath.join(root, "upstream");
@@ -256,6 +258,9 @@ const machine = (options: {
   }
   if (options.answerWithinMs !== undefined) {
     process.env.T3_FORK_ANSWER_WITHIN_MS = String(options.answerWithinMs);
+  }
+  if (options.fetchTimeoutMs !== undefined) {
+    process.env.T3_FORK_FETCH_TIMEOUT_MS = options.fetchTimeoutMs;
   }
   Object.assign(process.env, gitEnv, {
     T3_FORK_CHECKOUT:
@@ -412,14 +417,6 @@ const pushToOrigin = () =>
     "-m",
     "(fork) pushed",
   );
-/**
- * `agent`, whose upgrade pushes: origin's fork/main moves off the commit the run read first
- * (`upstream.forkMain`), as a rebase does (Opus r6 F1).
- */
-const pushes = (agent: Case["scenarios"][number]["agent"]) => (turn: AgentTurnInput) => {
-  if (step(turn) === "upgrade") pushToOrigin();
-  return agent(turn);
-};
 /** The line build.sh adds to the clone's record for a build of `commit`; no app in release/. */
 const recordOnly = (version: string, commit = originHead()) =>
   NodeFS.appendFileSync(
@@ -437,7 +434,10 @@ const recordBuild = (version: string, commit = originHead()) => {
  * The upgrade's result, once its build.sh built `recorded` (`buildVersion` unless the agent's account
  * is wrong) of origin's fork/main. `pushedSha` is only the agent's account.
  */
-const built = (pushedSha: string, buildVersion = VERSION, recorded = buildVersion) => {
+const built = (pushedSha: string, buildVersion = VERSION, recorded = buildVersion, push = true) => {
+  // The upgrade pushes: origin's fork/main moves off the commit the run started from, as a rebase
+  // does (Opus r6 F1, r8 F2: a run whose agents pushed nothing stops before any build).
+  if (push) pushToOrigin();
   recordBuild(recorded);
   return {
     outcome: "built",
@@ -960,6 +960,22 @@ upgradeIt(
       .waitFor(runId, (run) => run.detail !== "sleep upstream-wait-1")
       .pipe(Effect.timeoutOption("3 seconds"));
     return Option.isNone(woke) ? [] : [`It went on: ${woke.value.status} ${woke.value.detail}`];
+  }),
+);
+
+// Opus r8 F4: an empty T3_FORK_FETCH_TIMEOUT_MS ("" reads as 0) keeps the two minutes.
+upgradeIt(
+  "fetches with its own timeout when T3_FORK_FETCH_TIMEOUT_MS is empty",
+  () => ({}),
+  Effect.fn(function* (workflows) {
+    machine({ newer: true, fetchTimeoutMs: "" });
+    const runId = yield* start(workflows, "a");
+    const question = titleOf(yield* asked(workflows, runId, "approve"));
+    if (question?.title.startsWith(`Upgrade the fork from ${BASE} to ${NEWER}?`) !== true) {
+      return [`It asked ${question?.title}`];
+    }
+    yield* answer(workflows, runId, "approve", { choice: "Not now" });
+    return [];
   }),
 );
 
@@ -1598,11 +1614,11 @@ const declined = Effect.fn(function* (
 });
 // Mythos r3 F2: a stop with a P1 left open names it and no install. Opus r6 F3: and declines the
 // pushed commit, which an installer's next morning would offer to build without them.
-/** A P1 left open and no build of what was pushed, by agents that push nothing. */
-const leftAP1NoBuildUnpushed = (turn: AgentTurnInput) => {
+/** A P1 left open and no build of what was pushed; with `push` false the agents push nothing. */
+const leftAP1NoBuildBy = (push: boolean) => (turn: AgentTurnInput) => {
   switch (step(turn)) {
     case "upgrade":
-      return { output: built("aaa111") };
+      return { output: built("aaa111", VERSION, VERSION, push) };
     case "review-correctness":
       return { output: { findings: [finding("P1", "FORK.md")] } };
     case "fix":
@@ -1618,7 +1634,7 @@ const leftAP1NoBuildUnpushed = (turn: AgentTurnInput) => {
       return { output: { findings: [] } };
   }
 };
-const leftAP1NoBuild = pushes(leftAP1NoBuildUnpushed);
+const leftAP1NoBuild = leftAP1NoBuildBy(true);
 upgradeIt(
   "stops with the blockers and no install command when the fix round left a P1 and no build",
   leftAP1NoBuild,
@@ -1647,11 +1663,13 @@ upgradeIt(
   }),
 );
 
-// Mythos r7 F3: agents that push nothing leave the commit the run started from, which carries no
-// blockers of its own: the stop names them and declines nothing.
+// Opus r8 F2: agents that pushed nothing leave the commit the run started from, which is not
+// theirs: the run says so before any build, names the blockers, and declines nothing.
+const pushedNothing = (sha: string) =>
+  `not installed: the agents pushed nothing; origin's fork/main is still ${sha}; 2 blocker(s) left: verify: ThreadDecisions.test.ts; C1 FORK.md: needs the owner`;
 upgradeIt(
-  "declines no commit when the fix round left a P1 and no build and nothing was pushed",
-  leftAP1NoBuildUnpushed,
+  "stops when the agents pushed nothing, naming the blockers, and declines nothing",
+  leftAP1NoBuildBy(false),
   Effect.fn(function* (workflows, world) {
     const m = machine({ newer: true, installed: BASE_BUILD, release: FIXED_VERSION });
     const runId = yield* start(workflows, "a");
@@ -1660,14 +1678,9 @@ upgradeIt(
     const ended = Option.getOrUndefined(
       yield* world.reaches(workflows, runId, "stopped", "completed", "paused"),
     );
-    const expected = noBuildOf(
-      FIXED_VERSION,
-      ["verify: ThreadDecisions.test.ts", "C1 FORK.md: needs the owner"],
-      false,
-    );
     const stored = yield* workflows.stored("upstream-upgrade/declined");
     return [
-      ...(ended?.status === "stopped" && ended.detail === expected
+      ...(ended?.status === "stopped" && ended.detail === pushedNothing(originHead())
         ? []
         : [`It ended ${ended?.status}: ${ended?.detail}`]),
       ...(stored.length === 0 ? [] : [`The store holds ${JSON.stringify(stored)}`]),
@@ -1676,10 +1689,34 @@ upgradeIt(
   }),
 );
 
+// Opus r8 F3: "pushed nothing" is against the commit the checkout moved to at the answer, not the
+// one the morning read: the other Mac moving fork/main in between is not the agents' push.
+upgradeIt(
+  "counts a fork/main moved before the answer as nothing pushed",
+  leftAP1NoBuildBy(false),
+  Effect.fn(function* (workflows, world) {
+    machine({ newer: true, installed: BASE_BUILD, release: FIXED_VERSION });
+    const runId = yield* start(workflows, "a");
+    yield* asked(workflows, runId, "approve");
+    pushToOrigin();
+    yield* answer(workflows, runId, "approve", { choice: "Upgrade" });
+    const ended = Option.getOrUndefined(
+      yield* world.reaches(workflows, runId, "stopped", "completed", "paused"),
+    );
+    const stored = yield* workflows.stored("upstream-upgrade/declined");
+    return [
+      ...(ended?.status === "stopped" && ended.detail === pushedNothing(originHead())
+        ? []
+        : [`It ended ${ended?.status}: ${ended?.detail}`]),
+      ...(stored.length === 0 ? [] : [`The store holds ${JSON.stringify(stored)}`]),
+    ];
+  }),
+);
+
 // Mythos r4 F4, Opus r4 F4: a build stopped at the blockers question, answered Stop or not answered,
 // is declined with its commit, so neither the next morning's retry nor an installer's build question,
 // which would not name them, offers it.
-const leftAP1 = pushes((turn: AgentTurnInput) => {
+const leftAP1 = (turn: AgentTurnInput) => {
   switch (step(turn)) {
     case "upgrade":
       return { output: built("aaa111") };
@@ -1697,7 +1734,7 @@ const leftAP1 = pushes((turn: AgentTurnInput) => {
     default:
       return { output: { findings: [] } };
   }
-});
+};
 const blockersStop = (sha: string) =>
   `not installed: 1 blocker(s) left on ${sha}; build ${FIXED_VERSION} is not offered again`;
 upgradeIt(
@@ -1784,13 +1821,16 @@ upgradeIt(
   }),
 );
 
-// Mythos r7 F1, Opus r7 F1: origin unreadable after the fix round. The stop still names the blockers,
-// and with no SHA it declines nothing (FORK.md names that limit).
+// Mythos r7 F1, Opus r7 F1: origin unreadable after the fix round. The stop still names the blockers.
+// Mythos r8 F1 = Opus r8 F1: the agents push from the checkout, so its tracking ref holds their
+// commit though the fetch fails; that commit and its build are declined.
 upgradeIt(
-  "names the blockers when fork/main cannot be read after the fix round",
+  "names the blockers and declines what was pushed when fork/main cannot be read after the fix round",
   (turn) => {
     const out = leftAP1(turn);
     if (step(turn) === "fix") {
+      // The push from the checkout, as the agents make it, leaves its tracking ref on their commit.
+      git(forkCheckout(), "fetch", "-q", "origin", "fork/main");
       git(forkCheckout(), "remote", "set-url", "origin", "/nonexistent/origin.git");
     }
     return out;
@@ -1803,14 +1843,16 @@ upgradeIt(
     const ended = Option.getOrUndefined(
       yield* world.reaches(workflows, runId, "stopped", "completed", "paused"),
     );
-    const stored = yield* workflows.stored("upstream-upgrade/declined");
+    const pushed = git(forkCheckout(), "rev-parse", "origin/fork/main");
     return [
       ...(ended?.status === "stopped" &&
       ended.detail?.startsWith("not installed: could not read fork/main: ") === true &&
-      ended.detail.endsWith("; 1 blocker(s) left: C1 FORK.md: needs the owner")
+      ended.detail.endsWith(
+        `; 1 blocker(s) left: C1 FORK.md: needs the owner; fork/main ${pushed} is not offered again`,
+      )
         ? []
         : [`It ended ${ended?.status}: ${ended?.detail}`]),
-      ...(stored.length === 0 ? [] : [`The store holds ${JSON.stringify(stored)}`]),
+      ...(yield* declined(workflows, pushed, FIXED_VERSION)),
       ...(m.launches().length === 0 ? [] : ["It launched auto-install.sh."]),
     ];
   }),
@@ -1876,7 +1918,7 @@ upgradeIt(
 );
 upgradeIt(
   "as an installer, a Not now to the install is not offered again as fork/main's build",
-  pushes(clean),
+  clean,
   installerDeclines(
     () =>
       `built ${VERSION}, not installed: run scripts/fork/auto-install.sh --version ${VERSION} to install it`,
