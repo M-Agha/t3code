@@ -41,9 +41,11 @@ const MIGRATIONS = "apps/server/src/persistence/Migrations/";
 // Upgrade. One stored owner, set in a transaction, so of two runs answered Upgrade one goes on,
 // whichever was answered first.
 const OWNER = store.entry(`${NAME}/checkout`, Schema.String);
-// The build whose install the owner answered Not now: never offered again, a newer one is.
+// The build declined (`decline`: a Not now to its install, or a blockers question answered Stop or
+// not answered): never offered again. A store from before DECLINED_COMMIT holds it alone.
 const DECLINED = store.entry(`${NAME}/declined-build`, Schema.String);
-// The installer's: the fork/main commit the owner answered Not now to building.
+// The fork/main commit declined: with its build (`decline`), alone when blockers are left with no
+// build, or an installer's Not now to building it. Neither role offers a build of it again.
 const DECLINED_COMMIT = store.entry(`${NAME}/declined-commit`, Schema.String);
 // The installer's: the base origin's fork/main was first seen behind the newest Nightly on, and the
 // local day of that run. The upgrade is offered once that day is past (FORK.md, "Roles").
@@ -186,7 +188,7 @@ const exec = (
 const network = (checkout: string, ...args: ReadonlyArray<string>) =>
   exec("git", args, {
     cwd: checkout,
-    timeoutMs: Number(process.env.T3_FORK_FETCH_TIMEOUT_MS ?? 2 * 60_000),
+    timeoutMs: msFromEnv("T3_FORK_FETCH_TIMEOUT_MS", 2 * 60_000),
     env: FETCH_ENV,
   });
 const gitFetch = (checkout: string, ...args: ReadonlyArray<string>) =>
@@ -1212,8 +1214,11 @@ const upgradeAndInstall = Effect.fn("upgradeAndInstall")(function* (
     { returns: Schema.String },
     originForkMain(upstream.checkout),
   );
+  const left =
+    blockers.length === 0 ? "" : `; ${blockers.length} blocker(s) left: ${blockers.join("; ")}`;
+  // Declines nothing: with no SHA there is no commit to decline (FORK.md names the limit).
   if (pushed.outcome === "failed") {
-    return yield* stop(`not installed: could not read fork/main: ${pushed.reason}`);
+    return yield* stop(`not installed: could not read fork/main: ${pushed.reason}${left}`);
   }
   const pushedSha = pushed.value;
   const recorded = yield* step.try(
@@ -1221,17 +1226,20 @@ const upgradeAndInstall = Effect.fn("upgradeAndInstall")(function* (
     { returns: BuildVersion },
     builtFrom(upstream.checkout, pushedSha, blockers.length === 0),
   );
-  // With blockers left, the stop names them and no install, and the commit is declined: an
-  // installer's next morning would otherwise offer to build it without them (Opus r6 F3).
+  // With blockers left, the stop names them and no install, and the commit the agents pushed is
+  // declined: an installer's next morning would otherwise offer to build it without them (Opus r6
+  // F3). Not when they pushed nothing: the commit the run started from carries none of its own.
   if (recorded.outcome === "failed") {
-    if (blockers.length === 0) return yield* stop(`not installed: ${recorded.reason}`);
+    if (blockers.length === 0 || pushedSha === moved.value) {
+      return yield* stop(`not installed: ${recorded.reason}${left}`);
+    }
     yield* step(
       "declined-commit",
       { returns: Schema.String },
       Effect.as(DECLINED_COMMIT.set(pushedSha), pushedSha),
     );
     return yield* stop(
-      `not installed: ${recorded.reason}; ${blockers.length} blocker(s) left: ${blockers.join("; ")}; fork/main ${pushedSha} is not offered again`,
+      `not installed: ${recorded.reason}${left}; fork/main ${pushedSha} is not offered again`,
     );
   }
   const buildVersion = recorded.value;
@@ -1340,7 +1348,7 @@ export default workflow(
       if (forkMain.installedCommit === forkMain.sha) {
         return yield* skip(`T3 Code (Fork) ${forkMain.installed} is fork/main's ${short}${why}`);
       }
-      if (forkMain.declined) return yield* skip(`fork/main ${short} was answered Not now${why}`);
+      if (forkMain.declined) return yield* skip(`fork/main ${short} was declined${why}`);
       if (forkMain.ahead) {
         return yield* skip(
           `fork/main ${short} not built: ${forkMain.checkout}'s fork/main has local commits on top of it${why}`,
