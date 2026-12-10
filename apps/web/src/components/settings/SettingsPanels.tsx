@@ -148,6 +148,7 @@ import { downloadLocalUpdate } from "../sidebar/SidebarUpdatePill";
 import { useUpdateEverythingRun } from "../sidebar/updateEverythingRun";
 import { awaitsTrackSwitch, channelSwitchLabel } from "../sidebar/updateEverything.logic";
 import { isHostedByThisApp } from "../sidebar/useUpdateEverything";
+import { askWorkflowNotificationPermission } from "../workflows/WorkflowNotificationCoordinator";
 
 const RESPONSE_STREAMING_MODE_LABELS: Record<ResponseStreamingMode, string> = {
   turn: msg("Wait for the full response"),
@@ -913,7 +914,10 @@ export function GeneralSettingsPanel() {
           control={
             <Switch
               checked={settings.workflowNotifications}
-              onCheckedChange={(checked) => updateSettings({ workflowNotifications: checked })}
+              onCheckedChange={(checked) => {
+                updateSettings({ workflowNotifications: checked });
+                if (checked) askWorkflowNotificationPermission();
+              }}
               aria-label={gt`Workflow notifications`}
             />
           }
