@@ -1801,8 +1801,11 @@ stops before the install".
   starting SHA; otherwise the next morning's retry would offer the fix round's build without them.
   Limits: the store is this Mac's, so the other Mac can still offer that commit (as installer, or as
   upgrader once fork/main moved elsewhere); a rebuild of a declined commit is installed only by hand
-  (`auto-install.sh --version`); and an unreadable origin after a push made from anywhere but the
-  checkout declines nothing. d3941d57's fix round rebuilt, and its install asked for
+  (`auto-install.sh --version`); an unreadable origin after a push made from anywhere but the
+  checkout declines nothing; and who pushed is told from SHAs alone, so a commit someone else put on
+  origin's fork/main during the run (the other Mac, a merged PR), which any fetch in the checkout
+  picks up, is declined as the agents' (the decline lifts once fork/main moves again; no merge-base
+  check). d3941d57's fix round rebuilt, and its install asked for
   the upgrade step's build, which `release/` no longer held. _Rejected:_
   - the build version the agents report (v5, which that run showed can be stale);
   - the last recorded build of the SHA whatever `release/`'s newest is (r2: install.sh would
@@ -1863,8 +1866,11 @@ stops before the install".
   …" and "stops before the install question when build.sh recorded no build …" the build an upgrade
   installs, "offers fork/main's build no more once answered Not now, …", "offers no build a v5 store
   declined, …", "declines the build and its commit …", "stops when the agents pushed nothing, …",
-  "counts a fork/main moved before the answer as nothing pushed", "names the blockers and declines
-  what was pushed when fork/main cannot be read …", "fetches with its own timeout when
+  "stops when the agents pushed nothing and left no blockers, …", "counts a fork/main moved before
+  the answer as nothing pushed", "names the blockers and declines what was pushed when fork/main
+  cannot be read …", "declines only the commit when fork/main cannot be read after a fix round that
+  left no build", the three "declines nothing when …" (the tracking ref unmoved, neither ref
+  readable, no blockers left), "fetches with its own timeout when
   T3_FORK_FETCH_TIMEOUT_MS is empty" and the
   installer's "… is not offered again as fork/main's build" its declines; "stops before asking, and claims nothing, when no T3 project is at the checkout" and
   "as an installer, offers no upgrade it cannot finish, …" the project.
