@@ -16,6 +16,7 @@ import {
 } from "../../hooks/useSettings";
 import { readLocalStorageValue, writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import { m } from "../../i18n/messages";
+import { environmentSummaries } from "../../state/presentation";
 import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { serverEnvironment } from "../../state/server";
 import { toastManager } from "../ui/toast";
@@ -58,9 +59,12 @@ export const startWorkflowNotifications = (
   registry: AtomRegistry.AtomRegistry,
   router: AnyRouter,
 ): (() => void) => {
-  const watched = new Map<EnvironmentId, () => void>();
+  // Each watch's unsubscribe, and its announce pass for the questions it last listed.
+  const watched = new Map<EnvironmentId, { stop: () => void; announce: () => void }>();
   // By environment, then question key; outlives a watch, so a reconnect can still close them.
   const shown = new Map<EnvironmentId, Map<string, Shown>>();
+  // A browser that rejects every Notification would log once per question per update.
+  let warned = false;
 
   const close = (entry: Shown) => {
     entry.notification?.close();
@@ -100,6 +104,8 @@ export const startWorkflowNotifications = (
     shown.set(environmentId, questions);
     const entry: Shown = {};
     const open = () => {
+      // The toast's click is a user gesture, where a browser lets the permission be asked.
+      askWorkflowNotificationPermission();
       close(entry);
       questions.delete(key);
       window.focus();
@@ -138,7 +144,8 @@ export const startWorkflowNotifications = (
       return true;
     } catch (error) {
       // Some browsers expose Notification but reject desktop presentation.
-      console.warn("Could not show a workflow question's notification.", error);
+      if (!warned) console.warn("Could not show a workflow question's notification.", error);
+      warned = true;
       return false;
     }
   };
@@ -147,12 +154,27 @@ export const startWorkflowNotifications = (
     const storageKey = announcedStorageKey(environmentId);
     // Without storage (a private window) this starts empty on each load and announces again.
     const announced = new Set(readLocalStorageValue(storageKey, [], AnnouncedKeys));
-    return registry.subscribe(
+    let asked = new Map<string, WorkflowQuestion>();
+    const announce = () => {
+      let added = false;
+      for (const [key, question] of asked) {
+        if (announced.has(key) || !present(environmentId, question, key)) continue;
+        announced.add(key);
+        added = true;
+      }
+      if (!added) return;
+      for (const key of announced) {
+        if (announced.size <= ANNOUNCED_LIMIT) break;
+        if (!asked.has(key)) announced.delete(key);
+      }
+      writeLocalStorageValue(storageKey, [...announced], [], AnnouncedKeys);
+    };
+    const stop = registry.subscribe(
       serverEnvironment.workflowsLive({ environmentId, input: {} }),
       (result) => {
         // A reconnect's initial or failed state is not "the question closed".
         if (!AsyncResult.isSuccess(result)) return;
-        const asked = new Map(
+        asked = new Map(
           result.value.questions.map((question) => [workflowQuestionKey(question), question]),
         );
         const questions = shown.get(environmentId);
@@ -161,21 +183,17 @@ export const startWorkflowNotifications = (
           close(entry);
           questions?.delete(key);
         }
-        let added = false;
-        for (const [key, question] of asked) {
-          if (announced.has(key) || !present(environmentId, question, key)) continue;
-          announced.add(key);
-          added = true;
-        }
-        if (!added) return;
-        for (const key of announced) {
-          if (announced.size <= ANNOUNCED_LIMIT) break;
-          if (!asked.has(key)) announced.delete(key);
-        }
-        writeLocalStorageValue(storageKey, [...announced], [], AnnouncedKeys);
+        announce();
       },
       { immediate: true },
     );
+    return { stop, announce };
+  };
+
+  // A question nothing could show waits for the next update, and a run waiting on its answer may
+  // send none: coming back to T3 (a toast needs no permission) announces it.
+  const retry = () => {
+    for (const { announce } of watched.values()) announce();
   };
 
   const sync = () => {
@@ -184,14 +202,16 @@ export const startWorkflowNotifications = (
     const on = getClientSettings().workflowNotifications;
     if (!on) closeAll();
     const ids = new Set(on ? registry.get(workflowEnvironmentIdsAtom) : []);
-    for (const [environmentId, stop] of watched) {
+    for (const [environmentId, { stop }] of watched) {
       if (ids.has(environmentId)) continue;
       stop();
       watched.delete(environmentId);
     }
-    // A removed environment's banners and toasts close with it; a reconnect keeps its id.
+    // A removed environment's banners and toasts close with it. Against the catalog, not the
+    // connected ids: a reconnect drops its id for a while, and its questions are still open.
+    const catalog = new Set(registry.get(environmentSummaries.environmentIdsAtom));
     for (const [environmentId, questions] of shown) {
-      if (ids.has(environmentId)) continue;
+      if (catalog.has(environmentId)) continue;
       for (const entry of questions.values()) close(entry);
       shown.delete(environmentId);
     }
@@ -202,12 +222,18 @@ export const startWorkflowNotifications = (
   const unsubscribeSettings = subscribeClientSettings(sync);
   const unsubscribeHydration = subscribeClientSettingsHydration(sync);
   const unsubscribeIds = registry.subscribe(workflowEnvironmentIdsAtom, sync);
+  const unsubscribeCatalog = registry.subscribe(environmentSummaries.environmentIdsAtom, sync);
+  window.addEventListener("focus", retry);
+  document.addEventListener("visibilitychange", retry);
   sync();
   return () => {
     unsubscribeSettings();
     unsubscribeHydration();
     unsubscribeIds();
-    for (const stop of watched.values()) stop();
+    unsubscribeCatalog();
+    window.removeEventListener("focus", retry);
+    document.removeEventListener("visibilitychange", retry);
+    for (const { stop } of watched.values()) stop();
     watched.clear();
     closeAll();
   };
