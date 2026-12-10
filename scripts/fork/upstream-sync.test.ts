@@ -967,6 +967,10 @@ describe("overlap with fork features", () => {
         new Set(),
       ),
     ).toBe(true);
+    // Mythos r1, Opus r1: the other order.
+    expect(
+      overlapsFork("feat: workflow question notifications", ["apps/web/src/appInit.tsx"], fork),
+    ).toBe(true);
     expect(overlapsFork("fix: thread notification sound", ["apps/web/src/appInit.tsx"], fork)).toBe(
       false,
     );
