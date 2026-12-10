@@ -1790,14 +1790,19 @@ stops before the install".
   build decline the commit the agents pushed. Neither the next morning's retry, a rebuild of that
   commit by hand included, nor an installer's build question (`installForkMain`) offers them again,
   which would not name the blockers; a newer commit's build is offered. The retry also skips a build
-  a v5 store declined alone, with no commit beside it. The skip says the commit "was declined". The
-  blockers stops name the build or the commit, and no install command while blockers are open.
+  a v5 store declined alone, with no commit beside it. An installer's skip says the commit "was
+  declined"; the upgrader's retry skips with "the fork is on the newest Nightly". The blockers stops
+  name the build or the commit, and no install command while blockers are open. When the agents
+  pushed nothing (origin's fork/main is still the SHA `move-checkout` returned at the answer), the
+  run stops before any build, "the agents pushed nothing", with the blockers, and declines nothing:
+  that commit is not theirs. When origin's fork/main cannot be read after the fix round, the stop
+  names the blockers, and the checkout's own `origin/fork/main`, which the agents' push from the
+  checkout moved, is declined with release/'s newest build recorded for it, unless it is still the
+  starting SHA; otherwise the next morning's retry would offer the fix round's build without them.
   Limits: the store is this Mac's, so the other Mac can still offer that commit (as installer, or as
   upgrader once fork/main moved elsewhere); a rebuild of a declined commit is installed only by hand
-  (`auto-install.sh --version`); when the agents pushed nothing, the commit the run started from is
-  not declined (it carries no blockers of its own); and when origin's fork/main cannot be read after
-  the fix round, the stop names the blockers but declines nothing (there is no SHA to decline), so an
-  installer can offer that commit without them. d3941d57's fix round rebuilt, and its install asked for
+  (`auto-install.sh --version`); and an unreadable origin after a push made from anywhere but the
+  checkout declines nothing. d3941d57's fix round rebuilt, and its install asked for
   the upgrade step's build, which `release/` no longer held. _Rejected:_
   - the build version the agents report (v5, which that run showed can be stale);
   - the last recorded build of the SHA whatever `release/`'s newest is (r2: install.sh would
@@ -1857,8 +1862,10 @@ stops before the install".
   holds or built" cover the move and the build offer; "installs the fix round's rebuild of fork/main,
   …" and "stops before the install question when build.sh recorded no build …" the build an upgrade
   installs, "offers fork/main's build no more once answered Not now, …", "offers no build a v5 store
-  declined, …", "declines the build and its commit …", "declines no commit when … nothing was
-  pushed", "names the blockers when fork/main cannot be read after the fix round" and the
+  declined, …", "declines the build and its commit …", "stops when the agents pushed nothing, …",
+  "counts a fork/main moved before the answer as nothing pushed", "names the blockers and declines
+  what was pushed when fork/main cannot be read …", "fetches with its own timeout when
+  T3_FORK_FETCH_TIMEOUT_MS is empty" and the
   installer's "… is not offered again as fork/main's build" its declines; "stops before asking, and claims nothing, when no T3 project is at the checkout" and
   "as an installer, offers no upgrade it cannot finish, …" the project.
   `apps/server/src/cloud/forkServiceRuntime.test.ts`: "counts a workflow run only while code of it
