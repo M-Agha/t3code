@@ -41,12 +41,14 @@ interface Shown {
 const looking = () => document.visibilityState === "visible" && document.hasFocus();
 
 /**
- * Asked when the Settings switch is turned on: a banner needs the permission, and a click is where a
- * browser lets it be asked. Granted or refused, the switch stays on (toasts need none).
+ * Asked when the Settings switch is turned on, and from a toast's "Open run": a banner needs the
+ * permission, and a click is where a browser lets it be asked. Granted or refused, the switch stays
+ * on (toasts need none).
  */
 export const askWorkflowNotificationPermission = () => {
   if (typeof Notification === "undefined" || Notification.permission !== "default") return;
-  void Notification.requestPermission().catch((error: unknown) => {
+  // Promise.resolve: old Safari's callback form returns undefined, which has no `catch`.
+  void Promise.resolve(Notification.requestPermission()).catch((error: unknown) => {
     console.warn("Could not ask for notification permission.", error);
   });
 };
@@ -97,6 +99,8 @@ export const startWorkflowNotifications = (
     question: WorkflowQuestion,
     key: string,
   ): boolean => {
+    // Still up from before a reconnect whose announced keys were lost (no storage): not a second.
+    if (shown.get(environmentId)?.has(key) === true) return true;
     if (looking() && inboxShown() === environmentId) return true;
     const title = m(msg("Input needed"));
     const body = readWorkflowQuestion(question).title;
@@ -104,8 +108,6 @@ export const startWorkflowNotifications = (
     shown.set(environmentId, questions);
     const entry: Shown = {};
     const open = () => {
-      // The toast's click is a user gesture, where a browser lets the permission be asked.
-      askWorkflowNotificationPermission();
       close(entry);
       questions.delete(key);
       window.focus();
@@ -115,6 +117,8 @@ export const startWorkflowNotifications = (
         to: "/workflows",
         search: { env: environmentId, run: question.runId },
       });
+      // The toast's click is a user gesture, where a browser lets the permission be asked.
+      askWorkflowNotificationPermission();
     };
     if (looking()) {
       entry.toastId = toastManager.add({

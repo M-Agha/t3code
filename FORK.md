@@ -2411,7 +2411,10 @@ Thread notifications.
 - **Once per question:** a question's key (`workflowQuestionKey`) is recorded once it was shown, or
   held back on Workflows; with nothing shown (no permission yet, or a `Notification` the browser
   refuses, logged once) it is left for the next update, or for T3 coming back to the front (window
-  `focus` or `visibilitychange`), since a run waiting on its answer may send no update. The keys are kept per environment in
+  `focus` or `visibilitychange`), since a run waiting on its answer may send no update. That pass
+  reads the last success snapshot, so a question answered meanwhile can still be toasted, until the
+  next success closes it. A question whose toast or banner is still up counts as shown, so a
+  reconnect that lost the keys shows no second. The keys are kept per environment in
   `localStorage` (`t3code:fork:announced-workflow-questions:<env>`), so a reload or a reconnect
   announces nothing again, and a question asked while T3 was closed is announced once when it
   opens. Past 200 keys, closed questions' keys go, oldest first; an open question's never does
@@ -2427,8 +2430,9 @@ Thread notifications.
 - **Close:** a question that leaves a success snapshot (answered, timed out, run ended) closes its
   banner and toast, and so does removing its environment from the catalog
   (`environmentSummaries.environmentIdsAtom`, as the thread coordinator does). A reconnect keeps
-  them: it drops the id from the connected ones for a while, not from the catalog. Limit: an
-  environment still connected with its workflows turned off keeps them until it is removed.
+  them: it drops the id from the connected ones for a while, not from the catalog. Limits: an
+  environment still connected with its workflows turned off, and one that never reconnects, keep
+  them until removed.
 - **Its setting** (Q609): `workflowNotifications`, a client setting on by default, a "Workflow
   notifications" row after "Thread notifications" in Settings → General → Notifications. Off: no
   subscription and nothing shown, and turning it off closes what is open. Turning it on asks for
@@ -2457,9 +2461,11 @@ Thread notifications.
   off, before any restart", "waits for client settings to load …", "starts watching once client settings load
   with the switch on", "forgets only closed questions past 200, …", "forgets the oldest closed
   question first, …", "keeps each environment's questions apart", "closes a removed environment's
-  notifications, and no other's", "keeps a question's notification through a reconnect, …",
+  notifications, and no other's", "keeps a question's notification through a reconnect, …", "closes an environment's notifications
+  when it is removed while away", "shows no second toast for a question whose toast is still up",
   "closes a question's toast …", "announces a question once notifications are allowed, …",
-  "announces a question nothing could show once T3 is in front again", "asks for notification
+  "announces a question nothing could show once T3 is in front again", "… once T3 is visible again",
+  "opens the run from a toast's click when the permission request returns nothing", "asks for notification
   permission from the toast's click …", "warns once when the browser refuses notifications", "asks
   for notification permission only while it is undecided", "uses a
   notification, not a toast, while T3 is hidden or on Workflows unfocused", "keeps a question's
