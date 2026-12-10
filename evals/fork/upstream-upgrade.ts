@@ -41,11 +41,13 @@ const MIGRATIONS = "apps/server/src/persistence/Migrations/";
 // Upgrade. One stored owner, set in a transaction, so of two runs answered Upgrade one goes on,
 // whichever was answered first.
 const OWNER = store.entry(`${NAME}/checkout`, Schema.String);
-// The build declined (`decline`: a Not now to its install, or a blockers question answered Stop or
-// not answered): never offered again. A store from before DECLINED_COMMIT holds it alone.
+// The build declined (`decline`: a Not now to its install, a blockers question answered Stop or not
+// answered, or fork/main unreadable after the fix round with blockers left): never offered again. A
+// store from before DECLINED_COMMIT holds it alone.
 const DECLINED = store.entry(`${NAME}/declined-build`, Schema.String);
 // The fork/main commit declined: with its build (`decline`), alone when blockers are left with no
-// build, or an installer's Not now to building it. Neither role offers a build of it again.
+// build (`declineCommit`, fork/main unreadable after the fix round included), or an installer's Not
+// now to building it. Neither role offers a build of it again.
 const DECLINED_COMMIT = store.entry(`${NAME}/declined-commit`, Schema.String);
 // The installer's: the base origin's fork/main was first seen behind the newest Nightly on, and the
 // local day of that run. The upgrade is offered once that day is past (FORK.md, "Roles").
@@ -938,10 +940,10 @@ const canUpgrade = Effect.fn("canUpgrade")(function* (checkout: string) {
   return null;
 });
 
-// A build answered Not now, never offered again on this Mac, and its commit, which an installer's
-// run (installForkMain) would otherwise offer to build, or the retry a rebuild of. A newer commit's
-// build is offered.
-// Limit: the store is this Mac's, so the other Mac can still offer the commit.
+// A build answered Not now, or left with blockers (a blockers question answered Stop or not answered,
+// or fork/main unreadable after the fix round), and its commit: never offered again on this Mac, by
+// an installer (installForkMain) or the retry. A newer commit's build is offered. Limit: the store
+// is this Mac's, so the other Mac can still offer the commit.
 const decline = (build: string, commit: string) =>
   step(
     "declined",
