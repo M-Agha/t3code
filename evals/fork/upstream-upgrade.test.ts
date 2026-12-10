@@ -102,7 +102,8 @@ const machine = (options: {
   readonly unreachable?: {
     readonly tries: number;
     readonly hang?: boolean;
-    readonly retryAfterMs?: number;
+    /** "" as an unset value reads. */
+    readonly retryAfterMs?: number | string;
   };
   /** osascript exits 1. */
   readonly notifyFails?: boolean;
@@ -451,13 +452,13 @@ const built = (pushedSha: string, buildVersion = VERSION, recorded = buildVersio
  * The run's stop when release/'s newest build, `pick`, is no recorded build of origin's fork/main;
  * with `blockers` left it names them and no install.
  */
-const noBuildOf = (pick: string, blockers: ReadonlyArray<string> = []) => {
+const noBuildOf = (pick: string, blockers: ReadonlyArray<string> = [], declined = true) => {
   const sha = originHead();
   const checkout = forkCheckout();
   const next = `build.sh builds ${checkout}'s HEAD, which must be ${sha} (on a clean tree, once any local commits are pushed or moved, git -C ${checkout} switch -C fork/main ${sha}), then run scripts/fork/build.sh`;
   return blockers.length === 0
     ? `not installed: release/'s newest build (${pick}) is no fork build of ${sha} that build.sh recorded: ${next}, then scripts/fork/auto-install.sh`
-    : `not installed: release/'s newest build (${pick}) is no fork build of ${sha} that build.sh recorded: ${next}; ${blockers.length} blocker(s) left: ${blockers.join("; ")}; fork/main ${sha} is not offered again`;
+    : `not installed: release/'s newest build (${pick}) is no fork build of ${sha} that build.sh recorded: ${next}; ${blockers.length} blocker(s) left: ${blockers.join("; ")}${declined ? `; fork/main ${sha} is not offered again` : ""}`;
 };
 const finding = (severity: "P1" | "P3", file: string) => ({
   severity,
@@ -627,6 +628,23 @@ upgradeIt(
     }
     yield* answer(workflows, third, "install", { choice: "Not now" });
     return problems;
+  }),
+);
+
+// Mythos r7 F2, Opus r7 F2: a store v5 wrote holds a declined build alone (v5 is installed on both
+// Macs): the retry offers that build no more.
+upgradeIt(
+  "offers no build a v5 store declined, with no commit beside it",
+  () => ({}),
+  Effect.fn(function* (workflows, world) {
+    machine({ newer: false, installed: BASE_OLDER, release: BASE_BUILD });
+    recordOnly(BASE_BUILD);
+    yield* workflows.storeSet("upstream-upgrade/declined-build", BASE_BUILD);
+    const runId = yield* start(workflows, "a");
+    const quiet = Option.getOrUndefined(
+      yield* world.reaches(workflows, runId, "skipped", "waiting", "paused"),
+    );
+    return quiet?.status === "skipped" ? [] : [`It ended ${quiet?.status}: ${quiet?.detail}`];
   }),
 );
 
@@ -926,6 +944,22 @@ upgradeIt(
         : [`It ended ${ended?.status}: ${ended?.detail}`]),
       ...(steps.some((one) => one.kind === "sleep") ? ["It slept to try again."] : []),
     ];
+  }),
+);
+
+// Opus r7 F3: an empty T3_FORK_UPSTREAM_RETRY_AFTER_MS ("" reads as 0) keeps the hour's wait.
+upgradeIt(
+  "sleeps the hour after a failed fetch when T3_FORK_UPSTREAM_RETRY_AFTER_MS is empty",
+  () => ({}),
+  Effect.fn(function* (workflows) {
+    machine({ newer: true, unreachable: { tries: 1, retryAfterMs: "" } });
+    const runId = yield* start(workflows, "a");
+    yield* asleepAt(workflows, runId, "upstream-wait-1");
+    // A 0 ms wait would have woken and asked by now.
+    const woke = yield* workflows
+      .waitFor(runId, (run) => run.detail !== "sleep upstream-wait-1")
+      .pipe(Effect.timeoutOption("3 seconds"));
+    return Option.isNone(woke) ? [] : [`It went on: ${woke.value.status} ${woke.value.detail}`];
   }),
 );
 
@@ -1564,7 +1598,8 @@ const declined = Effect.fn(function* (
 });
 // Mythos r3 F2: a stop with a P1 left open names it and no install. Opus r6 F3: and declines the
 // pushed commit, which an installer's next morning would offer to build without them.
-const leftAP1NoBuild = pushes((turn: AgentTurnInput) => {
+/** A P1 left open and no build of what was pushed, by agents that push nothing. */
+const leftAP1NoBuildUnpushed = (turn: AgentTurnInput) => {
   switch (step(turn)) {
     case "upgrade":
       return { output: built("aaa111") };
@@ -1582,7 +1617,8 @@ const leftAP1NoBuild = pushes((turn: AgentTurnInput) => {
     default:
       return { output: { findings: [] } };
   }
-});
+};
+const leftAP1NoBuild = pushes(leftAP1NoBuildUnpushed);
 upgradeIt(
   "stops with the blockers and no install command when the fix round left a P1 and no build",
   leftAP1NoBuild,
@@ -1606,6 +1642,35 @@ upgradeIt(
       ...(ended?.detail?.includes("auto-install.sh") === true
         ? ["Its stop names auto-install.sh."]
         : []),
+      ...(m.launches().length === 0 ? [] : ["It launched auto-install.sh."]),
+    ];
+  }),
+);
+
+// Mythos r7 F3: agents that push nothing leave the commit the run started from, which carries no
+// blockers of its own: the stop names them and declines nothing.
+upgradeIt(
+  "declines no commit when the fix round left a P1 and no build and nothing was pushed",
+  leftAP1NoBuildUnpushed,
+  Effect.fn(function* (workflows, world) {
+    const m = machine({ newer: true, installed: BASE_BUILD, release: FIXED_VERSION });
+    const runId = yield* start(workflows, "a");
+    yield* asked(workflows, runId, "approve");
+    yield* answer(workflows, runId, "approve", { choice: "Upgrade" });
+    const ended = Option.getOrUndefined(
+      yield* world.reaches(workflows, runId, "stopped", "completed", "paused"),
+    );
+    const expected = noBuildOf(
+      FIXED_VERSION,
+      ["verify: ThreadDecisions.test.ts", "C1 FORK.md: needs the owner"],
+      false,
+    );
+    const stored = yield* workflows.stored("upstream-upgrade/declined");
+    return [
+      ...(ended?.status === "stopped" && ended.detail === expected
+        ? []
+        : [`It ended ${ended?.status}: ${ended?.detail}`]),
+      ...(stored.length === 0 ? [] : [`The store holds ${JSON.stringify(stored)}`]),
       ...(m.launches().length === 0 ? [] : ["It launched auto-install.sh."]),
     ];
   }),
@@ -1719,6 +1784,38 @@ upgradeIt(
   }),
 );
 
+// Mythos r7 F1, Opus r7 F1: origin unreadable after the fix round. The stop still names the blockers,
+// and with no SHA it declines nothing (FORK.md names that limit).
+upgradeIt(
+  "names the blockers when fork/main cannot be read after the fix round",
+  (turn) => {
+    const out = leftAP1(turn);
+    if (step(turn) === "fix") {
+      git(forkCheckout(), "remote", "set-url", "origin", "/nonexistent/origin.git");
+    }
+    return out;
+  },
+  Effect.fn(function* (workflows, world) {
+    const m = machine({ newer: true, installed: BASE_BUILD, release: FIXED_VERSION });
+    const runId = yield* start(workflows, "a");
+    yield* asked(workflows, runId, "approve");
+    yield* answer(workflows, runId, "approve", { choice: "Upgrade" });
+    const ended = Option.getOrUndefined(
+      yield* world.reaches(workflows, runId, "stopped", "completed", "paused"),
+    );
+    const stored = yield* workflows.stored("upstream-upgrade/declined");
+    return [
+      ...(ended?.status === "stopped" &&
+      ended.detail?.startsWith("not installed: could not read fork/main: ") === true &&
+      ended.detail.endsWith("; 1 blocker(s) left: C1 FORK.md: needs the owner")
+        ? []
+        : [`It ended ${ended?.status}: ${ended?.detail}`]),
+      ...(stored.length === 0 ? [] : [`The store holds ${JSON.stringify(stored)}`]),
+      ...(m.launches().length === 0 ? [] : ["It launched auto-install.sh."]),
+    ];
+  }),
+);
+
 // Opus r5 F1: on the installer's path the next run offers fork/main's commit to build, not a build.
 // An installer's Upgrade here, then `refuse` answered `choice` (none: the run stops by itself); the
 // next morning, after Wait, fork/main's commit is not offered to build.
@@ -1760,7 +1857,7 @@ const installerDeclines = (
     const quiet = Option.getOrUndefined(
       yield* world.reaches(workflows, later, "skipped", "stopped", "paused"),
     );
-    if (quiet?.detail !== `fork/main ${originHead().slice(0, 10)} was answered Not now`) {
+    if (quiet?.detail !== `fork/main ${originHead().slice(0, 10)} was declined`) {
       problems.push(`The next morning ended ${quiet?.status}: ${quiet?.detail}`);
     }
     return problems;
@@ -2023,7 +2120,7 @@ upgradeIt(
     const quiet = Option.getOrUndefined(
       yield* world.reaches(workflows, second, "skipped", "waiting", "paused"),
     );
-    if (quiet?.detail !== `fork/main ${head.slice(0, 10)} was answered Not now`) {
+    if (quiet?.detail !== `fork/main ${head.slice(0, 10)} was declined`) {
       problems.push(`After Not now it ended ${quiet?.status}: ${quiet?.detail}`);
     }
 
