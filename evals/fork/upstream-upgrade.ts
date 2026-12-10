@@ -85,7 +85,8 @@ const REVIEWERS = {
   installer: { correctness: FABLE, simplicity: OPUS, names: "Fable and Opus" },
 };
 // A test's milliseconds from the environment, or `fallback` unless it is a positive finite number:
-// "" reads as 0 (every question timed out at once) and a non-number as NaN (no deadline).
+// "" reads as 0 (every question timed out at once), a non-number as NaN and "Infinity" as no
+// deadline. Gap: no test pins the Infinity case; nothing a test can read shows a wait's deadline.
 const msFromEnv = (name: string, fallback: number) => {
   const ms = Number(process.env[name]);
   return Number.isFinite(ms) && ms > 0 ? ms : fallback;
@@ -576,7 +577,7 @@ const ForkMain = Schema.Struct({
   installed: Schema.NullOr(Schema.String),
   /** The commit that version was built from (build.sh's record), or null when none is recorded. */
   installedCommit: Schema.NullOr(Schema.String),
-  /** Whether the owner answered Not now to building `sha`. */
+  /** Whether `sha` was declined (DECLINED_COMMIT). */
   declined: Schema.Boolean,
   /** Whether the checkout's fork/main has local commits on top of `sha`, which a build refuses. */
   ahead: Schema.Boolean,
@@ -950,6 +951,13 @@ const decline = (build: string, commit: string) =>
       build,
     ),
   );
+// A commit declined with no build of it: blockers left and no build to ask about.
+const declineCommit = (commit: string) =>
+  step(
+    "declined-commit",
+    { returns: Schema.String },
+    Effect.as(DECLINED_COMMIT.set(commit), commit),
+  );
 
 // Q74 (pending): the install question and the launch, the run's last steps. Without it the run
 // ends with the build, and scripts/fork/auto-install.sh installs it by hand.
@@ -1222,11 +1230,34 @@ const upgradeAndInstall = Effect.fn("upgradeAndInstall")(function* (
   );
   const left =
     blockers.length === 0 ? "" : `; ${blockers.length} blocker(s) left: ${blockers.join("; ")}`;
-  // Declines nothing: with no SHA there is no commit to decline (FORK.md names the limit).
   if (pushed.outcome === "failed") {
-    return yield* stop(`not installed: could not read fork/main: ${pushed.reason}${left}`);
+    const failed = `not installed: could not read fork/main: ${pushed.reason}${left}`;
+    if (blockers.length === 0) return yield* stop(failed);
+    // The agents push from the checkout, so its tracking ref holds what they pushed though this
+    // fetch failed: that commit, and its build, are declined, or the next morning's retry would
+    // offer them without the blockers (Mythos r8 F1).
+    const local = yield* step.try(
+      "pushed-local",
+      { returns: Schema.Struct({ sha: Schema.String, build: Schema.NullOr(BuildVersion) }) },
+      Effect.gen(function* () {
+        const sha = yield* exec("git", ["rev-parse", "origin/fork/main"], {
+          cwd: upstream.checkout,
+        });
+        return { sha, build: (yield* recordedBuild(upstream.checkout, sha)).build };
+      }),
+    );
+    if (local.outcome === "failed" || local.value.sha === moved.value) return yield* stop(failed);
+    const { sha, build } = local.value;
+    yield* build === null ? declineCommit(sha) : decline(build, sha);
+    return yield* stop(`${failed}; fork/main ${sha} is not offered again`);
   }
   const pushedSha = pushed.value;
+  // Nothing to install or decline: the commit the run started from is not the agents' (Opus r8 F2).
+  if (pushedSha === moved.value) {
+    return yield* stop(
+      `not installed: the agents pushed nothing; origin's fork/main is still ${pushedSha}${left}`,
+    );
+  }
   const recorded = yield* step.try(
     "build-version",
     { returns: BuildVersion },
@@ -1234,16 +1265,10 @@ const upgradeAndInstall = Effect.fn("upgradeAndInstall")(function* (
   );
   // With blockers left, the stop names them and no install, and the commit the agents pushed is
   // declined: an installer's next morning would otherwise offer to build it without them (Opus r6
-  // F3). Not when they pushed nothing: the commit the run started from carries none of its own.
+  // F3).
   if (recorded.outcome === "failed") {
-    if (blockers.length === 0 || pushedSha === moved.value) {
-      return yield* stop(`not installed: ${recorded.reason}${left}`);
-    }
-    yield* step(
-      "declined-commit",
-      { returns: Schema.String },
-      Effect.as(DECLINED_COMMIT.set(pushedSha), pushedSha),
-    );
+    if (blockers.length === 0) return yield* stop(`not installed: ${recorded.reason}`);
+    yield* declineCommit(pushedSha);
     return yield* stop(
       `not installed: ${recorded.reason}${left}; fork/main ${pushedSha} is not offered again`,
     );
