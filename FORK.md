@@ -1756,7 +1756,8 @@ stops before the install".
   answered goes on; between machines the claim on origin follows it (above). _Rejected:_ the
   earlier-started run wins (the review's first pick): a run started earlier and answered later would
   upgrade beside the one already upgrading. A build whose install the owner answered Not now
-  (`upstream-upgrade/declined-build`) is not offered again; a newer build is, and an unanswered
+  (`upstream-upgrade/declined-build`) is not offered again, nor another build of its commit
+  (`upstream-upgrade/declined-commit`); a newer commit's build is, and an unanswered
   question is asked again the next morning: a question before the claim ends an hour before that run
   (`ASK_BEFORE_NEXT_RUN_MS`). A step that can fail on the outside world ends the run with its reason
   instead of pausing it: `launch-install` and the local reads at once, the upstream fetch only after
@@ -1786,13 +1787,17 @@ stops before the install".
   It adds auto-install.sh only when no blockers are
   left; with blockers it names them instead. A Not now to the install, and a blockers question
   answered Stop or not answered, decline the build and its commit (`decline`); blockers left with no
-  build decline the commit. Neither the next morning's retry, a rebuild of that commit by hand
-  included, nor an installer's build question (`installForkMain`) offers them again, which would not
-  name the blockers; a newer commit's build is offered. The blockers stops name the build or the
-  commit, and no install command while blockers are open. Limits: the store is this Mac's, so the
-  other Mac can still offer that commit (as installer, or as upgrader once fork/main moved
-  elsewhere); and a rebuild of a declined commit is installed only by hand
-  (`auto-install.sh --version`). d3941d57's fix round rebuilt, and its install asked for
+  build decline the commit the agents pushed. Neither the next morning's retry, a rebuild of that
+  commit by hand included, nor an installer's build question (`installForkMain`) offers them again,
+  which would not name the blockers; a newer commit's build is offered. The retry also skips a build
+  a v5 store declined alone, with no commit beside it. The skip says the commit "was declined". The
+  blockers stops name the build or the commit, and no install command while blockers are open.
+  Limits: the store is this Mac's, so the other Mac can still offer that commit (as installer, or as
+  upgrader once fork/main moved elsewhere); a rebuild of a declined commit is installed only by hand
+  (`auto-install.sh --version`); when the agents pushed nothing, the commit the run started from is
+  not declined (it carries no blockers of its own); and when origin's fork/main cannot be read after
+  the fix round, the stop names the blockers but declines nothing (there is no SHA to decline), so an
+  installer can offer that commit without them. d3941d57's fix round rebuilt, and its install asked for
   the upgrade step's build, which `release/` no longer held. _Rejected:_
   - the build version the agents report (v5, which that run showed can be stale);
   - the last recorded build of the SHA whatever `release/`'s newest is (r2: install.sh would
@@ -1851,8 +1856,10 @@ stops before the install".
   build fork/main upgraded on the other machine" and "… offers no build of a fork/main this clone
   holds or built" cover the move and the build offer; "installs the fix round's rebuild of fork/main,
   …" and "stops before the install question when build.sh recorded no build …" the build an upgrade
-  installs, "offers fork/main's build no more once answered Not now, …", "declines the build and its
-  commit …" and the installer's "… is not offered again as fork/main's build" its declines; "stops before asking, and claims nothing, when no T3 project is at the checkout" and
+  installs, "offers fork/main's build no more once answered Not now, …", "offers no build a v5 store
+  declined, …", "declines the build and its commit …", "declines no commit when … nothing was
+  pushed", "names the blockers when fork/main cannot be read after the fix round" and the
+  installer's "… is not offered again as fork/main's build" its declines; "stops before asking, and claims nothing, when no T3 project is at the checkout" and
   "as an installer, offers no upgrade it cannot finish, …" the project.
   `apps/server/src/cloud/forkServiceRuntime.test.ts`: "counts a workflow run only while code of it
   runs, …" and "passes --role through the launchd job …" (auto-install.sh), "copies the upgrade
