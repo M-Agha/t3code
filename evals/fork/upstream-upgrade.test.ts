@@ -1005,6 +1005,47 @@ upgradeIt(
   }),
 );
 
+// Q75, kept without its osascript lines (Opus r1 F5): the suite's only run that waits on a question
+// across a server restart and is answered after it.
+gradeIt(
+  "answers a question asked before a restart, after it",
+  () => ({}),
+  Effect.fn(function* (world) {
+    machine({ newer: false, installed: BASE_OLDER, release: BASE_BUILD });
+    recordOnly(BASE_BUILD);
+    const runId = yield* world.server(
+      Effect.fn(function* (workflows) {
+        const runId = yield* start(workflows, "a");
+        yield* asked(workflows, runId, "install");
+        return runId;
+      }),
+    );
+    return yield* world.server(
+      Effect.fn(function* (workflows) {
+        yield* answer(workflows, runId, "install", { choice: "Not now" });
+        const ended = Option.getOrUndefined(
+          yield* world.reaches(workflows, runId, "stopped", "completed", "paused"),
+        );
+        return ended?.status === "stopped" && ended.detail?.includes("not installed") === true
+          ? []
+          : [`It ended ${ended?.status}: ${ended?.detail}`];
+      }),
+    );
+  }),
+);
+
+// Lead r1: v7 drops the notify steps, so a v6 run never replays into this body.
+gradeIt(
+  "is version 7",
+  () => ({}),
+  (world) => {
+    const versions = world.definitions.map((definition) => definition.version);
+    return Effect.succeed(
+      JSON.stringify(versions) === "[7]" ? [] : [`Its versions are ${JSON.stringify(versions)}`],
+    );
+  },
+);
+
 upgradeIt(
   "upgrades, asks the agent's question, reviews, fixes, asks about a P1 left, then launches the install",
   (turn) => {
