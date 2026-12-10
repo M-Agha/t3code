@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - The test checks refs with git, as the script under test does.
+// oxlint-disable effecttsgo/node-builtin-import -- The test checks refs with git, as the script under test does.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -966,6 +966,10 @@ describe("overlap with fork features", () => {
         ["apps/web/src/components/workflows/WorkflowNotificationCoordinator.tsx"],
         new Set(),
       ),
+    ).toBe(true);
+    // Mythos r1, Opus r1: the other order.
+    expect(
+      overlapsFork("feat: workflow question notifications", ["apps/web/src/appInit.tsx"], fork),
     ).toBe(true);
     expect(overlapsFork("fix: thread notification sound", ["apps/web/src/appInit.tsx"], fork)).toBe(
       false,

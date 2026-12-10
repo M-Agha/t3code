@@ -1,6 +1,7 @@
 import type { AnyRouter } from "@tanstack/react-router";
 import type { WorkflowQuestion, WorkflowRunsSnapshot } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
+import * as Cause from "effect/Cause";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -9,10 +10,13 @@ import { stubGlobal } from "../../../test/render";
 const state = vi.hoisted(() => ({
   settings: null as unknown as ClientSettings,
   settingsListeners: new Set<() => void>(),
+  hydrated: true,
+  hydrationListeners: new Set<() => void>(),
   toast: vi.fn(),
   closeToast: vi.fn(),
   live: vi.fn(),
   ids: null as unknown as Atom.Writable<ReadonlyArray<string>>,
+  primary: null as unknown as Atom.Writable<string | null>,
   navigate: vi.fn(),
 }));
 vi.mock(import("../ui/toast"), async (original) => {
@@ -39,19 +43,32 @@ vi.mock(import("./useWorkflowEnvironmentIds"), async (original) => {
   state.ids = Atom.make<ReadonlyArray<string>>([]);
   return { ...(await original()), workflowEnvironmentIdsAtom: state.ids as never };
 });
+vi.mock(import("../../state/primaryEnvironment"), async (original) => {
+  const { Atom } = await import("effect/reactivity");
+  state.primary = Atom.make<string | null>(null);
+  return { ...(await original()), primaryEnvironmentIdAtom: state.primary as never };
+});
 vi.mock(import("../../hooks/useSettings"), async (original) => ({
   ...(await original()),
   subscribeClientSettings: ((listener: () => void) => {
     state.settingsListeners.add(listener);
     return () => state.settingsListeners.delete(listener);
   }) as never,
+  subscribeClientSettingsHydration: ((listener: () => void) => {
+    state.hydrationListeners.add(listener);
+    return () => state.hydrationListeners.delete(listener);
+  }) as never,
+  isClientSettingsHydrated: (() => state.hydrated) as never,
   getClientSettings: (() => state.settings) as never,
 }));
 
-import { startWorkflowNotifications } from "./WorkflowNotificationCoordinator";
+import {
+  askWorkflowNotificationPermission,
+  startWorkflowNotifications,
+} from "./WorkflowNotificationCoordinator";
 
 const liveAtom = Atom.family((_environmentId: string) =>
-  Atom.make<AsyncResult.AsyncResult<WorkflowRunsSnapshot, never>>(AsyncResult.initial()),
+  Atom.make<AsyncResult.AsyncResult<WorkflowRunsSnapshot, Error>>(AsyncResult.initial()),
 );
 state.live.mockImplementation(({ environmentId }: { environmentId: string }) =>
   liveAtom(environmentId),
@@ -60,12 +77,16 @@ state.live.mockImplementation(({ environmentId }: { environmentId: string }) =>
 class TestNotification extends EventTarget {
   static permission = "granted";
   static sent: TestNotification[] = [];
+  /** The constructor throws, as a browser that rejects desktop presentation does. */
+  static refuses = false;
+  static requestPermission = vi.fn(async () => "granted");
   close = vi.fn();
   constructor(
     readonly title: string,
     readonly options: NotificationOptions,
   ) {
     super();
+    if (TestNotification.refuses) throw new TypeError("Illegal constructor");
     TestNotification.sent.push(this);
   }
 }
@@ -86,7 +107,11 @@ const snapshot = (...questions: ReadonlyArray<WorkflowQuestion>): WorkflowRunsSn
 });
 
 let focused = false;
-const route = { routeId: "/_chat/" };
+let visibility: DocumentVisibilityState = "visible";
+const route: { routeId: string; search: Record<string, unknown> } = {
+  routeId: "/_chat/",
+  search: {},
+};
 
 // The mocked modules read `state`, so every test resets it before starting the service.
 const setup = () => {
@@ -99,18 +124,25 @@ const setup = () => {
     inAppNotificationsEnabled: false,
   };
   state.settingsListeners.clear();
+  state.hydrated = true;
+  state.hydrationListeners.clear();
   TestNotification.sent = [];
+  TestNotification.permission = "granted";
+  TestNotification.refuses = false;
   focused = false;
+  visibility = "visible";
   route.routeId = "/_chat/";
+  route.search = {};
   const stack = new DisposableStack();
   stack.defer(() => localStorage.clear());
   const registry = AtomRegistry.make();
   stack.defer(() => registry.dispose());
   registry.set(state.ids, ["env"]);
+  registry.set(state.primary, null);
   stack.use(stubGlobal("Notification", TestNotification));
   stack.use(vi.spyOn(window, "focus").mockImplementation(() => undefined));
   stack.use(vi.spyOn(document, "hasFocus").mockImplementation(() => focused));
-  stack.use(vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible"));
+  stack.use(vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility));
   const router = {
     state: { matches: [route] },
     navigate: state.navigate,
@@ -123,6 +155,15 @@ const setup = () => {
     stop: () => stop(),
     list: (...questions: ReadonlyArray<WorkflowQuestion>) =>
       registry.set(liveAtom("env"), AsyncResult.success(snapshot(...questions))),
+    listOn: (environmentId: string, ...questions: ReadonlyArray<WorkflowQuestion>) =>
+      registry.set(liveAtom(environmentId), AsyncResult.success(snapshot(...questions))),
+    fail: () => registry.set(liveAtom("env"), AsyncResult.failure(Cause.fail(new Error("gone")))),
+    environments: (...ids: ReadonlyArray<string>) => registry.set(state.ids, ids),
+    primary: (id: string | null) => registry.set(state.primary, id),
+    hydrate: () => {
+      state.hydrated = true;
+      for (const listener of state.hydrationListeners) listener();
+    },
     changeSettings: (patch: Partial<ClientSettings>) => {
       state.settings = { ...state.settings, ...patch };
       for (const listener of state.settingsListeners) listener();
@@ -234,4 +275,166 @@ it("stays quiet while workflow notifications are off, and turning them off close
   expect(state.live).not.toHaveBeenCalled();
   expect(TestNotification.sent).toHaveLength(1);
   expect(state.toast).not.toHaveBeenCalled();
+});
+
+// Lead r1 (LEAD-105) 3: turning the setting off ends the watch at once, not on the next start.
+it("announces nothing once turned off, before any restart", () => {
+  using app = setup();
+  app.start();
+  app.list(q1);
+  app.changeSettings({ workflowNotifications: false });
+  app.list(q1, q2);
+  expect(TestNotification.sent).toHaveLength(1);
+  expect(state.toast).not.toHaveBeenCalled();
+});
+
+// Opus r1 F7: before hydration the setting reads as its default, on.
+it("waits for client settings to load before it watches", () => {
+  using app = setup();
+  // Before hydration the store holds the default, on, though this client turned it off.
+  state.hydrated = false;
+  app.start();
+  app.list(q1);
+  expect(state.live).not.toHaveBeenCalled();
+  state.settings = { ...state.settings, workflowNotifications: false };
+  app.hydrate();
+  app.list(q1);
+  expect(TestNotification.sent).toHaveLength(0);
+  app.changeSettings({ workflowNotifications: true });
+  app.list(q1);
+  expect(TestNotification.sent).toHaveLength(1);
+});
+
+const many = (count: number, from = 0) =>
+  Array.from({ length: count }, (_, index) => question(`run-${from + index}`, `Q${from + index}`));
+
+// Opus r1 F8: past 200 keys a closed question's goes, never an open one's. Evicting an open key
+// announced it again on every update while more than 200 were open.
+it("forgets only closed questions past 200, so none open is announced twice", () => {
+  using app = setup();
+  app.start();
+  const [first, ...rest] = many(201);
+  const closed = question("run-closed", "Closed");
+  app.list(first!);
+  app.list(first!, closed);
+  app.list(first!, ...rest);
+  app.list(first!, ...rest);
+  expect(TestNotification.sent).toHaveLength(202);
+  app.stop();
+  app.start();
+  app.list(first!, ...rest);
+  app.list(closed, first!, ...rest);
+  expect(TestNotification.sent.slice(202).map((sent) => sent.options.body)).toEqual(["Closed"]);
+});
+
+it("keeps each environment's questions apart", () => {
+  using app = setup();
+  app.environments("env", "env2");
+  app.start();
+  app.list(q1);
+  app.listOn("env2", q1);
+  expect(TestNotification.sent).toHaveLength(2);
+  expect(
+    ["env", "env2"].map((id) =>
+      localStorage.getItem(`t3code:fork:announced-workflow-questions:${id}`),
+    ),
+  ).toEqual([
+    JSON.stringify([JSON.stringify(["run-1", "approve"])]),
+    JSON.stringify([JSON.stringify(["run-1", "approve"])]),
+  ]);
+  app.listOn("env2");
+  expect(TestNotification.sent.map((sent) => sent.close.mock.calls.length)).toEqual([0, 1]);
+});
+
+// Opus r1 F9: a removed environment closes what it showed.
+it("closes a removed environment's notifications", () => {
+  using app = setup();
+  app.environments("env", "env2");
+  app.start();
+  app.listOn("env2", q1);
+  app.environments("env");
+  expect(TestNotification.sent[0]!.close).toHaveBeenCalled();
+});
+
+it("closes a question's toast once it is no longer open", () => {
+  using app = setup();
+  state.toast.mockReturnValue("toast-1");
+  focused = true;
+  app.start();
+  app.list(q1);
+  app.list();
+  expect(state.closeToast).toHaveBeenCalledWith("toast-1");
+});
+
+// Mythos r1 F1, Opus r1 F2: nothing shown is not announced, so it is shown once it can be.
+it("announces a question once notifications are allowed, not when nothing could be shown", () => {
+  using app = setup();
+  TestNotification.permission = "default";
+  app.start();
+  app.list(q1);
+  TestNotification.permission = "granted";
+  TestNotification.refuses = true;
+  app.list(q1, q2);
+  expect(TestNotification.sent).toHaveLength(0);
+  TestNotification.refuses = false;
+  app.list(q1);
+  expect(TestNotification.sent.map((sent) => sent.options.body)).toEqual(["Upgrade the fork?"]);
+});
+
+it("asks for notification permission only while it is undecided", () => {
+  using _app = setup();
+  TestNotification.permission = "default";
+  askWorkflowNotificationPermission();
+  TestNotification.permission = "denied";
+  askWorkflowNotificationPermission();
+  expect(TestNotification.requestPermission).toHaveBeenCalledTimes(1);
+});
+
+it("uses a notification, not a toast, while T3 is hidden or on Workflows unfocused", () => {
+  using app = setup();
+  focused = true;
+  visibility = "hidden";
+  app.start();
+  app.list(q1);
+  visibility = "visible";
+  focused = false;
+  route.routeId = "/_chat/workflows";
+  app.list(q1, q2);
+  expect(state.toast).not.toHaveBeenCalled();
+  expect(TestNotification.sent).toHaveLength(2);
+});
+
+it("keeps a question's notification when the list fails after it loaded", () => {
+  using app = setup();
+  app.start();
+  app.list(q1);
+  app.fail();
+  expect(TestNotification.sent[0]!.close).not.toHaveBeenCalled();
+});
+
+// Mythos r1 F2, Opus r1 F1: held back only when the page in front lists that question.
+it("holds a question back only while the Workflows page lists its environment", () => {
+  using app = setup();
+  app.environments("env", "env2");
+  focused = true;
+  route.routeId = "/_chat/workflows";
+  app.start();
+  route.search = { env: "env" };
+  app.listOn("env2", q1);
+  expect(state.toast).toHaveBeenCalledTimes(1);
+  route.search = { env: "env", definitions: true };
+  app.list(q1);
+  route.search = { env: "env", file: "upgrade.ts" };
+  app.list(q1, q2);
+  expect(state.toast).toHaveBeenCalledTimes(3);
+  // With no env, the page lists the primary environment with workflows on.
+  route.search = {};
+  app.primary("env2");
+  const q3 = question("run-3", "Third");
+  app.listOn("env2", q1, q3);
+  expect(state.toast).toHaveBeenCalledTimes(3);
+  app.primary(null);
+  const q4 = question("run-4", "Fourth");
+  app.list(q1, q2, q4);
+  expect(state.toast).toHaveBeenCalledTimes(3);
 });
