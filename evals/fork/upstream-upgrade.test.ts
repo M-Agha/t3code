@@ -1713,6 +1713,36 @@ upgradeIt(
   }),
 );
 
+// Opus r9 F2: with no blockers too, a run whose agents pushed nothing installs nothing.
+upgradeIt(
+  "stops when the agents pushed nothing and left no blockers, asking nothing",
+  (turn) =>
+    step(turn) === "upgrade"
+      ? { output: built("aaa111", VERSION, VERSION, false) }
+      : { output: { findings: [] } },
+  Effect.fn(function* (workflows, world) {
+    const m = machine({ newer: true, installed: BASE_BUILD, release: FIXED_VERSION });
+    const runId = yield* start(workflows, "a");
+    yield* asked(workflows, runId, "approve");
+    yield* answer(workflows, runId, "approve", { choice: "Upgrade" });
+    const ended = Option.getOrUndefined(
+      yield* world.reaches(workflows, runId, "stopped", "completed", "paused"),
+    );
+    const { steps } = yield* workflows.get(runId);
+    const expected = `not installed: the agents pushed nothing; origin's fork/main is still ${originHead()}`;
+    return [
+      ...(ended?.status === "stopped" && ended.detail === expected
+        ? []
+        : [`It ended ${ended?.status}: ${ended?.detail}`]),
+      ...(steps.some((one) => one.kind === "ask" && one.name === "install")
+        ? ["It asked about the install."]
+        : []),
+      ...(yield* nothingDeclined(workflows)),
+      ...(m.launches().length === 0 ? [] : ["It launched auto-install.sh."]),
+    ];
+  }),
+);
+
 // Mythos r4 F4, Opus r4 F4: a build stopped at the blockers question, answered Stop or not answered,
 // is declined with its commit, so neither the next morning's retry nor an installer's build question,
 // which would not name them, offers it.
@@ -1823,37 +1853,108 @@ upgradeIt(
 
 // Mythos r7 F1, Opus r7 F1: origin unreadable after the fix round. The stop still names the blockers.
 // Mythos r8 F1 = Opus r8 F1: the agents push from the checkout, so its tracking ref holds their
-// commit though the fetch fails; that commit and its build are declined.
-upgradeIt(
-  "names the blockers and declines what was pushed when fork/main cannot be read after the fix round",
-  (turn) => {
-    const out = leftAP1(turn);
+// commit though the fetch fails; that commit and its build are declined. Mythos r9 F1-F2, Opus r9
+// F1: and each other branch of that path.
+/** `standIn`, with origin unreadable once its fix round ran `first` (git arguments) in the checkout. */
+const unreadableAfterFix =
+  (standIn: Case["scenarios"][number]["agent"], ...first: ReadonlyArray<ReadonlyArray<string>>) =>
+  (turn: AgentTurnInput) => {
+    const out = standIn(turn);
     if (step(turn) === "fix") {
-      // The push from the checkout, as the agents make it, leaves its tracking ref on their commit.
-      git(forkCheckout(), "fetch", "-q", "origin", "fork/main");
+      for (const args of first) git(forkCheckout(), ...args);
       git(forkCheckout(), "remote", "set-url", "origin", "/nonexistent/origin.git");
     }
     return out;
-  },
+  };
+// The push from the checkout, as the agents make it, leaves its tracking ref on their commit.
+const FETCH = ["fetch", "-q", "origin", "fork/main"];
+/** The checkout's tracking ref: the commit the agents pushed from it. */
+const trackedHead = () => git(forkCheckout(), "rev-parse", "origin/fork/main");
+/** `ended`'s problems unless it is the unreadable-origin stop, after git's own text, ending `end`. */
+const unreadableStop = (
+  ended: { status: string; detail: string | null } | undefined,
+  end: string,
+) =>
+  ended?.status === "stopped" &&
+  ended.detail?.startsWith("not installed: could not read fork/main: ") === true &&
+  ended.detail.endsWith(end)
+    ? []
+    : [`It ended ${ended?.status}: ${ended?.detail}`];
+/** The run, answered Upgrade, to its end; and what it launched. */
+const upgradeToEnd = Effect.fn(function* (workflows: Workflows.Workflows["Service"], world: World) {
+  const m = machine({ newer: true, installed: BASE_BUILD, release: FIXED_VERSION });
+  const runId = yield* start(workflows, "a");
+  yield* asked(workflows, runId, "approve");
+  yield* answer(workflows, runId, "approve", { choice: "Upgrade" });
+  const ended = Option.getOrUndefined(
+    yield* world.reaches(workflows, runId, "stopped", "completed", "paused"),
+  );
+  return { ended, launched: m.launches().length === 0 ? [] : ["It launched auto-install.sh."] };
+});
+const nothingDeclined = Effect.fn(function* (workflows: Workflows.Workflows["Service"]) {
+  const stored = yield* workflows.stored("upstream-upgrade/declined");
+  return stored.length === 0 ? [] : [`The store holds ${JSON.stringify(stored)}`];
+});
+const P1_LEFT = "; 1 blocker(s) left: C1 FORK.md: needs the owner";
+upgradeIt(
+  "names the blockers and declines what was pushed when fork/main cannot be read after the fix round",
+  unreadableAfterFix(leftAP1, FETCH),
   Effect.fn(function* (workflows, world) {
-    const m = machine({ newer: true, installed: BASE_BUILD, release: FIXED_VERSION });
-    const runId = yield* start(workflows, "a");
-    yield* asked(workflows, runId, "approve");
-    yield* answer(workflows, runId, "approve", { choice: "Upgrade" });
-    const ended = Option.getOrUndefined(
-      yield* world.reaches(workflows, runId, "stopped", "completed", "paused"),
-    );
-    const pushed = git(forkCheckout(), "rev-parse", "origin/fork/main");
+    const { ended, launched } = yield* upgradeToEnd(workflows, world);
+    const pushed = trackedHead();
+    return [
+      ...unreadableStop(ended, `${P1_LEFT}; fork/main ${pushed} is not offered again`),
+      ...(yield* declined(workflows, pushed, FIXED_VERSION)),
+      ...launched,
+    ];
+  }),
+);
+upgradeIt(
+  "declines only the commit when fork/main cannot be read after a fix round that left no build",
+  unreadableAfterFix(leftAP1NoBuild, FETCH),
+  Effect.fn(function* (workflows, world) {
+    const { ended, launched } = yield* upgradeToEnd(workflows, world);
+    const pushed = trackedHead();
+    const left =
+      "; 2 blocker(s) left: verify: ThreadDecisions.test.ts; C1 FORK.md: needs the owner";
+    return [
+      ...unreadableStop(ended, `${left}; fork/main ${pushed} is not offered again`),
+      ...(yield* declined(workflows, pushed, null)),
+      ...launched,
+    ];
+  }),
+);
+// The stand-in's push lands in origin alone, so the tracking ref stays on the starting commit.
+upgradeIt(
+  "declines nothing when fork/main cannot be read and the checkout's tracking ref has not moved",
+  unreadableAfterFix(leftAP1),
+  Effect.fn(function* (workflows, world) {
+    const { ended, launched } = yield* upgradeToEnd(workflows, world);
+    return [...unreadableStop(ended, P1_LEFT), ...(yield* nothingDeclined(workflows)), ...launched];
+  }),
+);
+upgradeIt(
+  "declines nothing when neither origin nor the checkout's tracking ref can be read",
+  unreadableAfterFix(leftAP1, FETCH, ["update-ref", "-d", "refs/remotes/origin/fork/main"]),
+  Effect.fn(function* (workflows, world) {
+    const { ended, launched } = yield* upgradeToEnd(workflows, world);
+    return [...unreadableStop(ended, P1_LEFT), ...(yield* nothingDeclined(workflows)), ...launched];
+  }),
+);
+upgradeIt(
+  "declines nothing when fork/main cannot be read after a fix round that left no blockers",
+  unreadableAfterFix(rebuilt("aaa111"), FETCH),
+  Effect.fn(function* (workflows, world) {
+    const { ended, launched } = yield* upgradeToEnd(workflows, world);
     return [
       ...(ended?.status === "stopped" &&
       ended.detail?.startsWith("not installed: could not read fork/main: ") === true &&
-      ended.detail.endsWith(
-        `; 1 blocker(s) left: C1 FORK.md: needs the owner; fork/main ${pushed} is not offered again`,
-      )
+      !ended.detail.includes("blocker") &&
+      !ended.detail.includes("not offered again")
         ? []
         : [`It ended ${ended?.status}: ${ended?.detail}`]),
-      ...(yield* declined(workflows, pushed, FIXED_VERSION)),
-      ...(m.launches().length === 0 ? [] : ["It launched auto-install.sh."]),
+      ...(yield* nothingDeclined(workflows)),
+      ...launched,
     ];
   }),
 );
