@@ -16,6 +16,7 @@ const state = vi.hoisted(() => ({
   closeToast: vi.fn(),
   live: vi.fn(),
   ids: null as unknown as Atom.Writable<ReadonlyArray<string>>,
+  catalog: null as unknown as Atom.Writable<ReadonlyArray<string>>,
   primary: null as unknown as Atom.Writable<string | null>,
   navigate: vi.fn(),
 }));
@@ -42,6 +43,18 @@ vi.mock(import("./useWorkflowEnvironmentIds"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   state.ids = Atom.make<ReadonlyArray<string>>([]);
   return { ...(await original()), workflowEnvironmentIdsAtom: state.ids as never };
+});
+vi.mock(import("../../state/presentation"), async (original) => {
+  const actual = await original();
+  const { Atom } = await import("effect/reactivity");
+  state.catalog = Atom.make<ReadonlyArray<string>>([]);
+  return {
+    ...actual,
+    environmentSummaries: {
+      ...actual.environmentSummaries,
+      environmentIdsAtom: state.catalog as never,
+    },
+  };
 });
 vi.mock(import("../../state/primaryEnvironment"), async (original) => {
   const { Atom } = await import("effect/reactivity");
@@ -138,6 +151,7 @@ const setup = () => {
   const registry = AtomRegistry.make();
   stack.defer(() => registry.dispose());
   registry.set(state.ids, ["env"]);
+  registry.set(state.catalog, ["env"]);
   registry.set(state.primary, null);
   stack.use(stubGlobal("Notification", TestNotification));
   stack.use(vi.spyOn(window, "focus").mockImplementation(() => undefined));
@@ -158,7 +172,13 @@ const setup = () => {
     listOn: (environmentId: string, ...questions: ReadonlyArray<WorkflowQuestion>) =>
       registry.set(liveAtom(environmentId), AsyncResult.success(snapshot(...questions))),
     fail: () => registry.set(liveAtom("env"), AsyncResult.failure(Cause.fail(new Error("gone")))),
-    environments: (...ids: ReadonlyArray<string>) => registry.set(state.ids, ids),
+    /** The catalog and the connected ids with workflows on, together. */
+    environments: (...ids: ReadonlyArray<string>) => {
+      registry.set(state.catalog, ids);
+      registry.set(state.ids, ids);
+    },
+    /** The connected ids with workflows on alone, as a reconnect moves them. */
+    connected: (...ids: ReadonlyArray<string>) => registry.set(state.ids, ids),
     primary: (id: string | null) => registry.set(state.primary, id),
     hydrate: () => {
       state.hydrated = true;
@@ -305,6 +325,17 @@ it("waits for client settings to load before it watches", () => {
   expect(TestNotification.sent).toHaveLength(1);
 });
 
+// Opus r2 F3: the real store emits the settings change before it is ready (useSettings.ts), so
+// with the switch left on only the hydration listener starts the watch.
+it("starts watching once client settings load with the switch on", () => {
+  using app = setup();
+  state.hydrated = false;
+  app.start();
+  app.hydrate();
+  app.list(q1);
+  expect(TestNotification.sent).toHaveLength(1);
+});
+
 const many = (count: number, from = 0) =>
   Array.from({ length: count }, (_, index) => question(`run-${from + index}`, `Q${from + index}`));
 
@@ -327,6 +358,23 @@ it("forgets only closed questions past 200, so none open is announced twice", ()
   expect(TestNotification.sent.slice(202).map((sent) => sent.options.body)).toEqual(["Closed"]);
 });
 
+// Opus r2 F4, Mythos r2 N6: only as many closed keys go as the limit needs, oldest first.
+it("forgets the oldest closed question first, and only as many as needed", () => {
+  using app = setup();
+  app.start();
+  const c1 = question("run-c1", "C1");
+  const c2 = question("run-c2", "C2");
+  const open = many(199);
+  app.list(c1);
+  app.list(c2);
+  app.list(...open);
+  expect(TestNotification.sent).toHaveLength(201);
+  app.stop();
+  app.start();
+  app.list(c1, c2, ...open);
+  expect(TestNotification.sent.slice(201).map((sent) => sent.options.body)).toEqual(["C1"]);
+});
+
 it("keeps each environment's questions apart", () => {
   using app = setup();
   app.environments("env", "env2");
@@ -344,16 +392,35 @@ it("keeps each environment's questions apart", () => {
   ]);
   app.listOn("env2");
   expect(TestNotification.sent.map((sent) => sent.close.mock.calls.length)).toEqual([0, 1]);
+  // Mythos r2 N3: each environment's notification is its own, though the keys are the same.
+  app.list();
+  expect(TestNotification.sent.map((sent) => sent.close.mock.calls.length)).toEqual([1, 1]);
 });
 
-// Opus r1 F9: a removed environment closes what it showed.
-it("closes a removed environment's notifications", () => {
+// Opus r1 F9: a removed environment closes what it showed. Opus r2 F2: the others' stay open,
+// through that sync and an unrelated setting's.
+it("closes a removed environment's notifications, and no other's", () => {
   using app = setup();
   app.environments("env", "env2");
   app.start();
+  app.list(q2);
   app.listOn("env2", q1);
   app.environments("env");
-  expect(TestNotification.sent[0]!.close).toHaveBeenCalled();
+  app.changeSettings({ inAppNotificationsEnabled: true });
+  expect(TestNotification.sent.map((sent) => sent.close.mock.calls.length)).toEqual([0, 1]);
+});
+
+// Mythos r2 N1, Opus r2 F1: a reconnect drops the id from the connected ones for a while; the
+// environment is still in the catalog and its question still open.
+it("keeps a question's notification through a reconnect, and does not show it again", () => {
+  using app = setup();
+  app.start();
+  app.list(q1);
+  app.connected();
+  app.connected("env");
+  app.list(q1);
+  expect(TestNotification.sent).toHaveLength(1);
+  expect(TestNotification.sent[0]!.close).not.toHaveBeenCalled();
 });
 
 it("closes a question's toast once it is no longer open", () => {
@@ -379,6 +446,44 @@ it("announces a question once notifications are allowed, not when nothing could 
   TestNotification.refuses = false;
   app.list(q1);
   expect(TestNotification.sent.map((sent) => sent.options.body)).toEqual(["Upgrade the fork?"]);
+});
+
+// Mythos r2 N4, Opus r2 F6: coming back to T3 announces what could not be shown, with no update.
+it("announces a question nothing could show once T3 is in front again", () => {
+  using app = setup();
+  TestNotification.permission = "default";
+  app.start();
+  app.list(q1);
+  expect(state.toast).not.toHaveBeenCalled();
+  focused = true;
+  window.dispatchEvent(new Event("focus"));
+  expect(state.toast).toHaveBeenCalledTimes(1);
+  // Announced, so neither a second return nor the next update shows it again.
+  document.dispatchEvent(new Event("visibilitychange"));
+  app.list(q1);
+  expect(state.toast).toHaveBeenCalledTimes(1);
+});
+
+it("asks for notification permission from the toast's click while it is undecided", () => {
+  using app = setup();
+  TestNotification.permission = "default";
+  focused = true;
+  app.start();
+  app.list(q1);
+  const toast = state.toast.mock.calls[0]![0] as { actionProps: { onClick: () => void } };
+  toast.actionProps.onClick();
+  expect(TestNotification.requestPermission).toHaveBeenCalledTimes(1);
+});
+
+// Mythos r2 N5.
+it("warns once when the browser refuses notifications", () => {
+  using app = setup();
+  using warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  TestNotification.refuses = true;
+  app.start();
+  app.list(q1);
+  app.list(q1, q2);
+  expect(warn).toHaveBeenCalledTimes(1);
 });
 
 it("asks for notification permission only while it is undecided", () => {
@@ -422,6 +527,10 @@ it("holds a question back only while the Workflows page lists its environment", 
   route.search = { env: "env" };
   app.listOn("env2", q1);
   expect(state.toast).toHaveBeenCalledTimes(1);
+  // Mythos r2 N2: the page names env, where every click lands, and lists its questions.
+  const q0 = question("run-0", "Zeroth");
+  app.list(q0);
+  expect(state.toast).toHaveBeenCalledTimes(1);
   route.search = { env: "env", definitions: true };
   app.list(q1);
   route.search = { env: "env", file: "upgrade.ts" };
@@ -436,5 +545,10 @@ it("holds a question back only while the Workflows page lists its environment", 
   app.primary(null);
   const q4 = question("run-4", "Fourth");
   app.list(q1, q2, q4);
+  expect(state.toast).toHaveBeenCalledTimes(3);
+  // Opus r2 F5, Mythos r2 N6: a primary without workflows on is not the page's; the first is.
+  app.primary("env3");
+  const q5 = question("run-5", "Fifth");
+  app.list(q1, q2, q4, q5);
   expect(state.toast).toHaveBeenCalledTimes(3);
 });
