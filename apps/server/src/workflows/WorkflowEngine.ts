@@ -16,6 +16,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as References from "effect/References";
@@ -1029,10 +1030,12 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     (name) => {
       const found = latest(name);
       if (found === undefined) return [];
-      // Fork (Run now): a person may start it when a schedule does and its payload takes none.
-      const takes = Schema.is(found[0].payload);
+      // Fork (Run now): a person may start it when a schedule does and its payload takes none, as
+      // `start` reads it (an Exit, not `Schema.is`, which throws for a check that throws).
+      const takes = Schema.encodeUnknownExit(Schema.toCodecJson(found[0].payload));
       const scheduled =
-        found[0].triggers.some((trigger) => trigger.kind === "schedule") && takes({});
+        found[0].triggers.some((trigger) => trigger.kind === "schedule") &&
+        Exit.isSuccess(takes({}));
       return [
         {
           name,

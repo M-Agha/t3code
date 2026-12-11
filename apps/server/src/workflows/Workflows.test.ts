@@ -20,7 +20,15 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { expect } from "vite-plus/test";
 
-import { daily, every, Tick, type Trigger, webhook, WebhookRequest } from "./triggers.ts";
+import {
+  daily,
+  every,
+  issuesOpened,
+  Tick,
+  type Trigger,
+  webhook,
+  WebhookRequest,
+} from "./triggers.ts";
 import { issues, pullRequests } from "./forgeApi.ts";
 import { cancel, runs, signalAll, start, withdraw } from "./stepServices.ts";
 import {
@@ -2730,6 +2738,34 @@ it.effect(
           () => Effect.void,
         ),
         workflow("unscheduled", { version: 1, payload: noTime }, () => Effect.void),
+        workflow(
+          "hooked",
+          {
+            version: 1,
+            payload: noTime,
+            triggers: [webhook("push") as Trigger<typeof noTime.Type>],
+          },
+          () => Effect.void,
+        ),
+        workflow(
+          "tracked",
+          {
+            version: 1,
+            payload: noTime,
+            triggers: [issuesOpened({ project: "p" }) as Trigger<typeof noTime.Type>],
+          },
+          () => Effect.void,
+        ),
+        // A check that throws on `{}` rather than refusing it: the listing must not throw with it.
+        workflow(
+          "throwing",
+          {
+            version: 1,
+            payload: Schema.declare((u: unknown): u is Tick => (u as Tick).scheduledAt.length > 0),
+            triggers: [daily("09:00")],
+          },
+          () => Effect.void,
+        ),
       ] as never;
       const listed = Effect.flatMap(Workflows.Workflows, (workflows) =>
         Stream.runHead(Workflows.wholeLists(workflows.watch)),
