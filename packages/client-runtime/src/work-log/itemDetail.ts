@@ -64,6 +64,33 @@ export function threadReadTarget(
   };
 }
 
+/**
+ * Fork (Message links): the thread a `t3_thread_send` call reached, in the environment it named,
+ * and the message it left there, for a link that opens the thread at it (FORK.md, "Message links").
+ */
+export function threadSendTarget(
+  item: OrchestrationV2TurnItem | undefined,
+  sourceEnvironmentId: EnvironmentId,
+) {
+  if (item?.type !== "dynamic_tool" || resolveT3McpToolId(item.toolName) !== "t3_thread_send") {
+    return null;
+  }
+  const output = compactDynamicToolOutput(item.output, item.toolName);
+  if (output === undefined || output.isError) return null;
+  if (output.threadId === undefined || output.messageId === undefined) return null;
+  const input = isRecord(item.input) ? item.input : undefined;
+  const args = isRecord(input?.args) ? input.args : input;
+  const inputEnvironment = typeof args?.environmentId === "string" ? args.environmentId.trim() : "";
+  return {
+    ref: {
+      environmentId: inputEnvironment ? EnvironmentId.make(inputEnvironment) : sourceEnvironmentId,
+      threadId: ThreadId.make(output.threadId),
+    },
+    title: null,
+    messageId: output.messageId,
+  };
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }

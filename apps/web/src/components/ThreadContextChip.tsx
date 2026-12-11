@@ -6,6 +6,8 @@ import { useGT } from "gt-react";
 
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { resolveThreadOpenRoute } from "~/lib/sideChatPane";
+import { messageLinkSearch } from "~/messageLinkRoute";
+import { isThreadPoppedOut } from "~/threadPopoutStore";
 import { textDirection } from "~/textDirection";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { useProject, useThreadShell } from "~/state/entities";
@@ -22,6 +24,8 @@ export function ThreadContextChip(props: {
   projectId?: ProjectId | null;
   copyMarkdown?: string;
   unreadable?: boolean;
+  /** Fork (Message links): opens the thread at this message (FORK.md, "Message links"). */
+  messageId?: string | undefined;
 }) {
   const gt = useGT();
   const { environmentId, threadId } = props.record;
@@ -51,16 +55,26 @@ export function ThreadContextChip(props: {
               <Link
                 to="/$environmentId/$threadId"
                 params={{ environmentId, threadId }}
+                {...(props.messageId === undefined ? {} : { search: { message: props.messageId } })}
                 onClick={(event) => {
-                  if (shell?.lineage.sideChat !== true || event.button !== 0) return;
+                  // Fork (Message links): a link into a popped-out thread jumps by its click too.
+                  const poppedOut =
+                    props.messageId !== undefined && isThreadPoppedOut({ environmentId, threadId });
+                  if ((shell?.lineage.sideChat !== true && !poppedOut) || event.button !== 0)
+                    return;
                   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                   // A side chat opens as a tab beside its parent, not as its own page.
                   event.preventDefault();
+                  const opened = resolveThreadOpenRoute(
+                    { environmentId, threadId },
+                    shell,
+                    view !== window,
+                  );
                   void navigate({
                     to: "/$environmentId/$threadId",
-                    params: buildThreadRouteParams(
-                      resolveThreadOpenRoute({ environmentId, threadId }, shell, view !== window),
-                    ),
+                    params: buildThreadRouteParams(opened),
+                    // Fork (Message links): FORK.md, "Message links".
+                    ...messageLinkSearch({ environmentId, threadId }, opened, props.messageId),
                   });
                 }}
                 draggable={false}
