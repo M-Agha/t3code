@@ -2612,6 +2612,11 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.workflowsResume,
       concurrency: workflowRunConcurrency,
     }),
+    // No concurrency key: each Run now press carries a key of its own and is a run of its own.
+    startWorkflowRun: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:workflows:start",
+      tag: WS_METHODS.workflowsStart,
+    }),
     cancelWorkflowRun: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:workflows:cancel",
       tag: WS_METHODS.workflowsCancel,
