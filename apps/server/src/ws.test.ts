@@ -5062,8 +5062,8 @@ it.effect("a session that can operate starts a workflow with no payload and its 
     assert.deepEqual(calls, [
       { start: "release", input: {}, options: { idempotencyKey: "press-1" } },
     ]);
-    // An empty name or key is refused by the contract (the test client checks it before sending;
-    // the server decodes with the same schema) and never reaches the service.
+    // An empty name or key never reaches the service. The refusal here is the test client's
+    // (`payloadSchema.make`); production's server decodes with the same contract schema.
     const refused = yield* Effect.all([
       Effect.exit(client[WS_METHODS.workflowsStart]({ workflow: "", idempotencyKey: "press-2" })),
       Effect.exit(client[WS_METHODS.workflowsStart]({ workflow: "release", idempotencyKey: "" })),

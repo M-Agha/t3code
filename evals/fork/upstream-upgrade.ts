@@ -1280,7 +1280,7 @@ const HandOrTick = Schema.Struct({ scheduledAt: Schema.optionalKey(Schema.String
 // `workflow()` wants payload ⊆ trigger value; here every Tick is a HandOrTick, the sound direction.
 // `TriggerOf` is upstream's `Trigger<F>` rebuilt from `daily`'s type, so the cast changes only the
 // phantom `fires`. Not imported: the installed copy in ~/.t3/workflows has no repo path to import
-// from, and no test would see that break (FORK.md "Run now").
+// from ("loads from a folder outside the repo" in the test fails on such an import).
 type TriggerOf<F> =
   ReturnType<typeof daily> extends infer T
     ? T extends unknown
