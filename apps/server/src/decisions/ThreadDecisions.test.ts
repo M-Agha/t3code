@@ -7137,6 +7137,85 @@ it.effect("(fork) a hidden artifact moves hidden; rows from a build before hidin
   }).pipe(Effect.provide(withDecisions)),
 );
 
+it.effect(
+  "(fork) an agent's pin moves as the agent's; its sent pin stays behind, not moved as a message's",
+  () =>
+    Effect.gen(function* () {
+      const decisions = yield* ThreadDecisions.ThreadDecisions;
+      yield* seed();
+      yield* run("r1", 1, "completed", nextAt());
+      yield* message("u1", "r1", "user", "Ship it.");
+      yield* message("a1", "r1", "assistant", "Shipped.");
+      yield* messageItem("item-a1", "a1", "r1", "assistant");
+      yield* sentItem("s1", "r1", "The release notes.", { pin: true });
+      yield* decisions.sync(threadId);
+      yield* pin("u1");
+      yield* decisions.agentPin({ threadId, itemId: "item-a1" });
+      assert.deepEqual(
+        (yield* pinsBy()).map(([id, kind, by]) => [id, kind, by]),
+        [
+          ["u1", "message", "user"],
+          ["a1", "message", "agent"],
+          ["s1", "sent", "agent"],
+        ],
+      );
+
+      const rows = yield* decisions.handoffRows(
+        threadId,
+        ["u1", "a1"].map((id) => MessageId.make(id)),
+      );
+      assert.isDefined(rows);
+      assert.deepEqual(rows.pins.map((p) => [p.message, p.pinnedBy]).toSorted(), [
+        [0, "user"],
+        [1, "agent"],
+      ]);
+
+      const there = ThreadId.make("thread:import:pins");
+      yield* seed(null, there);
+      yield* importedHistory(there, [
+        importedMessage("user", "Ship it."),
+        importedMessage("assistant", "Shipped."),
+      ]);
+      yield* receiveRows(there, rows);
+      const moved = (yield* decisions.snapshot(there)).pinned;
+      assert.deepEqual(
+        moved.map((row) => [row.messageId, row.kind, row.pinnedBy, row.firstLine]),
+        [
+          [`${there}:000000`, "message", "user", "Ship it."],
+          [`${there}:000001`, "message", "agent", "Shipped."],
+        ],
+      );
+
+      // An older build sends no pinnedBy: its pins are the person's.
+      assert.deepEqual(
+        decodeHandoffRows({
+          ...NO_ROWS,
+          pins: [{ message: 0, pinnedAt: "2026-01-01T00:00:00.000Z" }],
+        }).pins.map((p) => p.pinnedBy),
+        ["user"],
+      );
+    }).pipe(Effect.provide(withDecisions)),
+);
+
+it.effect("(fork) a sent pin whose item id is also a moving message's id stays behind", () =>
+  Effect.gen(function* () {
+    const decisions = yield* ThreadDecisions.ThreadDecisions;
+    yield* seed();
+    yield* run("r1", 1, "completed", nextAt());
+    yield* message("u1", "r1", "user", "Ship it.");
+    // Turn item ids and message ids are separate keys: one string can name both.
+    yield* sentItem("u1", "r1", "The release notes.", { pin: true });
+    yield* decisions.sync(threadId);
+    assert.deepEqual(
+      (yield* pinsBy()).map(([id, kind]) => [id, kind]),
+      [["u1", "sent"]],
+    );
+    const rows = yield* decisions.handoffRows(threadId, [MessageId.make("u1")]);
+    assert.isDefined(rows);
+    assert.deepEqual(rows.pins, []);
+  }).pipe(Effect.provide(withDecisions)),
+);
+
 it.effect("(fork) two retries of a move at once write its rows once", () =>
   Effect.gen(function* () {
     const decisions = yield* ThreadDecisions.ThreadDecisions;

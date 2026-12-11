@@ -1214,6 +1214,30 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    // Fork: t3_message_pin (FORK.md, "Pinned messages").
+    case "message-pin": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Pinned ${{ count }} message`,
+                other: part`Pinned ${{ count }} messages`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to pin ${{ count }} message`,
+                other: part`Tried to pin ${{ count }} messages`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "tracker-questions": {
       const count = selected.length;
       label = done

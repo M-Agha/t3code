@@ -167,8 +167,10 @@ export const readHandoffRows = Effect.fn("readHandoffRows")(function* (
       UNION SELECT url FROM fork_thread_artifacts WHERE thread_id = ${threadId}
     )
   `;
-  const pins = yield* sql<{ readonly messageId: string }>`
-    SELECT message_id AS "messageId", pinned_at AS "pinnedAt"
+  // Fork (Agent pins): a `sent` pin names a send_to_user turn item, and the move carries messages only
+  // (ThreadHandoff's `conversation`; importedHistory.ts makes no tool items): it stays behind, counted.
+  const pins = yield* sql<{ readonly messageId: string; readonly kind: string }>`
+    SELECT message_id AS "messageId", pinned_at AS "pinnedAt", pinned_by AS "pinnedBy", kind
     FROM fork_thread_pinned_messages WHERE thread_id = ${threadId}
   `;
 
@@ -192,16 +194,18 @@ export const readHandoffRows = Effect.fn("readHandoffRows")(function* (
             },
           ];
     }),
-    pins: pins.flatMap(({ messageId, ...row }) => {
-      const message = indexOf.get(messageId);
+    pins: pins.flatMap(({ messageId, kind, ...row }) => {
+      const message = kind === "message" ? indexOf.get(messageId) : undefined;
       return message === undefined ? [] : [{ ...row, message }];
     }),
   };
+  const sentPins = pins.filter((pin) => pin.kind === "sent").length;
   const leftBehind = {
     finderLines: finderLines.length - travelling.finderLines.length,
-    pins: pins.length - travelling.pins.length,
+    pins: pins.length - sentPins - travelling.pins.length,
+    sentPins,
   };
-  if (leftBehind.finderLines > 0 || leftBehind.pins > 0) {
+  if (Object.values(leftBehind).some((count) => count > 0)) {
     yield* Effect.logInfo("A moving thread's rows on messages that do not travel stay behind", {
       threadId,
       ...leftBehind,
@@ -504,8 +508,11 @@ export const writeHandoffRows = Effect.fn("writeHandoffRows")(function* (
   }
   for (const pin of rows.pins) {
     yield* sql`
-      INSERT INTO fork_thread_pinned_messages (thread_id, message_id, pinned_at)
-      VALUES (${threadId}, ${importedMessageId(threadId, pin.message)}, ${pin.pinnedAt})
+      INSERT INTO fork_thread_pinned_messages (thread_id, message_id, pinned_at, pinned_by, kind)
+      VALUES (
+        ${threadId}, ${importedMessageId(threadId, pin.message)}, ${pin.pinnedAt}, ${pin.pinnedBy},
+        'message'
+      )
     `;
   }
 

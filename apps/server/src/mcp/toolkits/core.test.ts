@@ -911,7 +911,8 @@ it.effect(
       expect(own.isError).toBe(false);
       expect(own.structuredContent).toEqual({
         messageId: "message-for-item-1",
-        link: `[${threadId}](t3-thread://v2/mcp-core-environment/${threadId}?message=message-for-item-1)`,
+        link: `[${threadId}](t3-thread://v2/mcp-core-environment/${threadId})`,
+        messageLink: `[${threadId}](t3-thread://v2/mcp-core-environment/${threadId}?message=message-for-item-1)`,
       });
       // The caller's thread asks before every change and is in plan mode (the mock below); it still pins.
       expect((yield* pin(other, scope)).isError).toBe(false);

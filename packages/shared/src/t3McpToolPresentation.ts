@@ -96,7 +96,9 @@ export type T3McpToolSummaryAction =
   // Fork: t3_question (FORK.md, "Asked through t3_question").
   | "tracker-questions"
   | "tracker-ask"
-  | "tracker-decided";
+  | "tracker-decided"
+  // Fork: t3_message_pin (FORK.md, "Pinned messages").
+  | "message-pin";
 
 export interface T3McpToolDefinition {
   readonly displayName: string;
@@ -481,6 +483,8 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     ["Record", "Recording", "Recorded", "choices made without asking"],
     "tracker-decided",
   ),
+  // Fork: an agent's pin (FORK.md, "Pinned messages").
+  t3_message_pin: tool(["Pin", "Pinning", "Pinned", "a message"], "message-pin"),
 };
 
 export const T3_MCP_TOOL_NAMES: ReadonlySet<string> = new Set(Object.keys(T3_MCP_TOOLS));
