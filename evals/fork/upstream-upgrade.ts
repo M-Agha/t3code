@@ -1269,13 +1269,30 @@ const localDay = (iso: string) => {
   return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`;
 };
 
-// Version 7 (no `notify-*` step before a question: T3 announces every workflow question itself,
-// FORK.md "Workflow notifications"). Version 6 is not kept: the server holds a file back while it
-// drops a version with unfinished runs, and loads it once they end (WorkflowRuntime.ts, HELD_RETRY).
+// Version 8 (a run started by hand, with no `scheduledAt`, reads its due time in `started-at` and
+// offers an installer's upgrade at once, FORK.md "Run now"). Version 7 is not kept: the server holds
+// a file back while it drops a version with unfinished runs, and loads it once they end
+// (WorkflowRuntime.ts, HELD_RETRY).
 export default workflow(
   NAME,
-  { version: 7, payload: Tick, triggers: [daily("08:00")] },
+  { version: 8, payload: Tick, triggers: [daily("08:00")] },
   Effect.fn(function* (tick, self) {
+    // Only the schedule says when a run was due; one started by hand (Run now, `t3 workflow start`)
+    // is due when it starts, read in a step so a replay gets the same time.
+    const byHand = tick.scheduledAt === undefined;
+    const due =
+      tick.scheduledAt ??
+      (yield* step(
+        "started-at",
+        { returns: Schema.String },
+        Effect.clockWith((clock) =>
+          Effect.map(
+            clock.currentTimeMillis,
+            // @effect-diagnostics-next-line globalDate:off -- a workflow file is handed no DateTime (api.ts).
+            (now) => new Date(now).toISOString(),
+          ),
+        ),
+      ));
     const role = yield* step.try("role", { returns: Role }, readRole);
     if (role.outcome === "failed") return yield* stop(`no role: ${role.reason}`);
     const earlier = yield* step(
@@ -1301,7 +1318,7 @@ export default workflow(
     }
     // The timeout of `question`, asked before the claim, read off the clock in a step just before it
     // so a replay gets the same one. A run already past it (or whose payload's `scheduledAt` is no
-    // time: NaN) leaves the question to the next morning's.
+    // time: NaN) leaves the question to the next morning's. A run started by hand has its own due.
     const beforeNextRun = Effect.fn("beforeNextRun")(function* (question: string) {
       const left = yield* step(
         `ask-within-${question}`,
@@ -1309,14 +1326,12 @@ export default workflow(
         Effect.clockWith((clock) =>
           Effect.map(
             clock.currentTimeMillis,
-            (now) => Date.parse(tick.scheduledAt) + ASK_BEFORE_NEXT_RUN_MS - now,
+            (now) => Date.parse(due) + ASK_BEFORE_NEXT_RUN_MS - now,
           ),
         ),
       );
       if (!(left > 0)) {
-        return yield* stop(
-          `too late to ask: due at ${tick.scheduledAt}, so the next morning's run asks`,
-        );
+        return yield* stop(`too late to ask: due at ${due}, so the next morning's run asks`);
       }
       return Duration.millis(left);
     });
@@ -1352,11 +1367,13 @@ export default workflow(
       const upstream = read.value;
       const target = upstream.target;
       if (target === null) return yield* installForkMain();
-      // A payload with no time has no day to record, and its question ends before it is asked.
-      if (Number.isNaN(Date.parse(tick.scheduledAt))) return yield* installForkMain();
+      // A `scheduledAt` that is no time has no day to record, and its question ends before it is
+      // asked. (A payload with none at all is a run started by hand: `due` is when it started.)
+      if (Number.isNaN(Date.parse(due))) return yield* installForkMain();
       // Only a run on an earlier day that saw the same base behind means the upgrader had a morning
-      // run, its tries and its question since: a tag carries no time it was published.
-      const today = localDay(tick.scheduledAt);
+      // run, its tries and its question since: a tag carries no time it was published. A person who
+      // starts a run asks for the offer now, so theirs records the sighting and does not wait.
+      const today = localDay(due);
       const since = yield* step(
         "behind",
         { returns: Schema.String },
@@ -1367,7 +1384,7 @@ export default workflow(
           return today;
         }),
       );
-      if (since >= today) return yield* installForkMain();
+      if (!byHand && since >= today) return yield* installForkMain();
       const held = yield* heldClaim(upstream);
       if (held !== null && held.age < CLAIM_LIVE_MS) {
         return yield* installForkMain(`no upgrade offer: ${upgrading(held)}`);
@@ -1380,11 +1397,17 @@ export default workflow(
       if (able.outcome === "failed") {
         return yield* installForkMain(`no upgrade offer: ${able.reason}`);
       }
-      const short = `The personal Mac hasn't upgraded to nightly ${target}. Upgrade here?`;
+      // Seen behind only today, by a run started by hand: the personal Mac may not have had its turn.
+      const firstSeen = since >= today;
+      const short = firstSeen
+        ? `Nightly ${target} is out. Upgrade here?`
+        : `The personal Mac hasn't upgraded to nightly ${target}. Upgrade here?`;
       yield* title(short);
       const here = yield* ask("upgrade-here", {
         title: [
-          `The personal Mac hasn't upgraded the fork: fork/main has been on ${upstream.base} since ${since}'s run.`,
+          firstSeen
+            ? `fork/main is on ${upstream.base}, first seen behind today.`
+            : `The personal Mac hasn't upgraded the fork: fork/main has been on ${upstream.base} since ${since}'s run.`,
           `Upgrade here from ${upstream.base} to ${target}? (${scope(upstream)})`,
           `This Mac rebases, verifies, runs the ${REVIEWERS.installer.names} reviews and pushes fork/main, then asks before installing.`,
           ...(held === null ? [] : [takesOver(held, "Upgrade here")]),
