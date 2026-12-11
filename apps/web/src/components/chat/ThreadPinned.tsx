@@ -67,6 +67,28 @@ const PinToggle = (props: {
 };
 
 /**
+ * Fork (Message links): the turn fold (`runOf` names an entry's) and the superseded attempt that
+ * hold a message's entry, by entry or message id; null when no loaded entry is it.
+ */
+export const foldsHolding = <Run extends string>(
+  entries: ReadonlyArray<TimelineEntry>,
+  messageId: string,
+  runOf: (entryId: string) => Run | undefined,
+): {
+  readonly runId: Run | undefined;
+  readonly attemptId: NonNullable<TimelineEntry["attempt"]>["id"] | undefined;
+} | null => {
+  const entry = entries.find(
+    (candidate) =>
+      candidate.id === messageId ||
+      (candidate.kind === "message" && candidate.message.id === messageId),
+  );
+  if (entry === undefined) return null;
+  const attemptId = entry.attempt?.status === "superseded" ? entry.attempt.id : undefined;
+  return { runId: runOf(entry.id), attemptId };
+};
+
+/**
  * Runs the open thread's pending Pinned jump: pages history back until the message is loaded, then
  * scrolls its row (or the fold that holds it) as the minimap does, and marks it landed. Gives up,
  * saying so, when the history runs out first.
@@ -83,8 +105,11 @@ export const usePinnedJump = (input: {
   readonly ready: boolean;
   /** The minimap's scroll to a row: releases follow, then brings the row near the top. */
   readonly scrollToRowIndex: (index: number) => void;
+  /** Fork (Message links): opens the turn or attempt fold holding a message; false if none did. */
+  readonly openFoldHolding: (messageId: string) => boolean;
 }) => {
-  const { threadKey, entries, rows, historyControls, ready, scrollToRowIndex } = input;
+  const { threadKey, entries, rows, historyControls, ready, scrollToRowIndex, openFoldHolding } =
+    input;
   const jump = usePinnedJumpStore((state) =>
     state.jump?.threadKey === threadKey ? state.jump : null,
   );
@@ -101,10 +126,18 @@ export const usePinnedJump = (input: {
     started: false,
   });
   const rowId = jump === null ? null : rowHoldingEntry(entries, rows, jump.messageId);
+  // The jump that already tried to open a fold: one try, then it lands on the row that holds it.
+  const unfolded = useRef(0);
+  const holder = rows.find((row) => row.id === rowId);
+  const folded = holder?.kind === "turn-fold" || holder?.kind === "attempt-fold";
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls LegendList, an external imperative list, or asks for an earlier history page, once the jump's message is or is not loaded
   useLayoutEffect(() => {
     if (jump === null || !ready) return;
     if (rowId !== null) {
+      if (folded && unfolded.current !== jump.key) {
+        unfolded.current = jump.key;
+        if (openFoldHolding(jump.messageId)) return;
+      }
       end(jump.key);
       scrollToRowIndex(rows.findIndex((row) => row.id === rowId));
       land(threadKey, rowId);
@@ -150,7 +183,20 @@ export const usePinnedJump = (input: {
       title: "This message is not in the chat",
       description: historyControls?.error ?? "It may have been removed.",
     });
-  }, [end, entries, historyControls, jump, land, ready, rowId, rows, scrollToRowIndex, threadKey]);
+  }, [
+    end,
+    entries,
+    folded,
+    historyControls,
+    jump,
+    land,
+    openFoldHolding,
+    ready,
+    rowId,
+    rows,
+    scrollToRowIndex,
+    threadKey,
+  ]);
 };
 
 /**
