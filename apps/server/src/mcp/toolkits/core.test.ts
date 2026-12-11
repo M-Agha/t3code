@@ -24,6 +24,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import { formatAssistantCitationHref } from "@t3tools/shared/assistantCitations";
 import { parkKind } from "@t3tools/shared/sessionKit/parks";
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { FetchHttpClient } from "effect/http";
@@ -963,6 +964,128 @@ it.effect("a read-only client reads threads and is refused every write before it
     ),
   );
 });
+
+// Fork (Agent pins): FORK.md, "Pinned messages" (Q684, LEAD-183).
+it.effect(
+  "t3_message_pin pins in any thread, from a read-only or plan-mode agent too, and links to the message; reads a delegated task's raw id; a read-only client, a fenced link on a thread it did not start and a deleted thread are refused",
+  () => {
+    const other = ThreadId.make("mcp-core-other");
+    const linked = ThreadId.make("mcp-core-linked");
+    const deleted = ThreadId.make("mcp-core-deleted");
+    const fencedThread = ThreadId.make("mcp-core-fenced-thread");
+    const delegated = ThreadId.make("thread:delegated-task:command%3Amcp%3Ax%3A1");
+    const fenced = { sessionId: "link-1", label: "Laptop", access: "auto" as const };
+    const pins: Array<{ threadId: ThreadId; itemId: string }> = [];
+    const support = layerCoreSupport({
+      wrapThreads: () => ({
+        getThreadShell: (id) =>
+          Effect.succeed(
+            id === "missing" || id === "thread:delegated-task:command:mcp:x:1"
+              ? null
+              : id === deleted
+                ? {
+                    ...McpToolAccessTestkit.liveThreadShell(id),
+                    deletedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+                  }
+                : id === threadId
+                  ? McpToolAccessTestkit.liveThreadShell(id, {
+                      runtimeMode: "approval-required",
+                      interactionMode: "plan",
+                    })
+                  : {
+                      ...McpToolAccessTestkit.liveThreadShell(id),
+                      ...(id === linked || id === fencedThread ? { linkOrigin: fenced } : {}),
+                    },
+          ),
+      }),
+    });
+    // The real Tracker, its agent pin recorded instead of stored.
+    const layerPins = Layer.effect(
+      ThreadDecisions.ThreadDecisions,
+      Effect.map(ThreadDecisions.ThreadDecisions, (real) =>
+        ThreadDecisions.ThreadDecisions.of({
+          ...real,
+          agentPin: (input) =>
+            Effect.sync(() => {
+              pins.push(input);
+              return { messageId: MessageId.make(`message-for-${input.itemId}`) };
+            }),
+        }),
+      ),
+    ).pipe(Layer.provide(support));
+    return Effect.gen(function* () {
+      const server = yield* McpServer.McpServer;
+      const pin = (target: ThreadId, invocation: McpInvocationContext.McpInvocationScope) =>
+        server
+          .callTool({ name: "t3_message_pin", arguments: { threadId: target, itemId: "item-1" } })
+          .pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+            Effect.provideService(McpSchema.McpServerClient, client),
+          );
+
+      const own = yield* pin(threadId, scope);
+      expect(own.isError).toBe(false);
+      expect(own.structuredContent).toEqual({
+        messageId: "message-for-item-1",
+        link: `[${threadId}](t3-thread://v2/mcp-core-environment/${threadId}?message=message-for-item-1)`,
+      });
+      // The caller's thread asks before every change and is in plan mode (the mock below); it still pins.
+      expect((yield* pin(other, scope)).isError).toBe(false);
+
+      expect(declaredFailure(yield* pin(other, clientScope("read-only")))).toMatchObject({
+        code: "capability_denied",
+      });
+      const linkedClient = {
+        ...clientScope("auto"),
+        client: { ...fenced, linked: true },
+      };
+      expect(declaredFailure(yield* pin(other, linkedClient))).toMatchObject({
+        code: "capability_denied",
+        message: expect.stringContaining("it may change only threads that link started"),
+      });
+      expect((yield* pin(linked, linkedClient)).isError).toBe(false);
+      // A thread a fenced link started is fenced by its own shell's linkOrigin: it pins itself only.
+      const fencedAgent = {
+        ...scope,
+        thread: {
+          threadId: fencedThread,
+          providerSessionId: "mcp-core-session",
+          providerInstanceId: ProviderInstanceId.make("codex"),
+        },
+      };
+      expect((yield* pin(fencedThread, fencedAgent)).isError).toBe(false);
+      expect(declaredFailure(yield* pin(other, fencedAgent))).toMatchObject({
+        code: "capability_denied",
+        message: expect.stringContaining("it may change only threads that link started"),
+      });
+      expect(declaredFailure(yield* pin(ThreadId.make("missing"), scope))).toMatchObject({
+        code: "thread_not_found",
+      });
+      expect(declaredFailure(yield* pin(deleted, scope))).toMatchObject({
+        code: "thread_not_found",
+      });
+      // A delegated task's id with raw colons, as an agent copies it, names the stored thread.
+      expect(
+        (yield* pin(ThreadId.make("thread:delegated-task:command:mcp:x:1"), scope)).isError,
+      ).toBe(false);
+      expect(pins).toEqual([
+        { threadId, itemId: "item-1" },
+        { threadId: other, itemId: "item-1" },
+        { threadId: linked, itemId: "item-1" },
+        { threadId: fencedThread, itemId: "item-1" },
+        { threadId: delegated, itemId: "item-1" },
+      ]);
+    }).pipe(
+      Effect.provide(
+        McpHttpServer.layerThreadToolkit.pipe(
+          Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+          Layer.provide(layerPins),
+          Layer.provide(support),
+        ),
+      ),
+    );
+  },
+);
 
 it.effect("only a full-access client may change a thread's own agent mode", () => {
   const agentThreadId = ThreadId.make("agent-thread");
