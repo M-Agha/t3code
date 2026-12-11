@@ -227,11 +227,20 @@ export const ThreadDecisionsReadBack = Schema.Struct({
 });
 export type ThreadDecisionsReadBack = typeof ThreadDecisionsReadBack.Type;
 
+/** Who pinned a message: the person, with the Pin button, or an agent (FORK.md, "Pinned messages"). */
+export const ThreadPinnedBy = Schema.Literals(["user", "agent"]);
+export type ThreadPinnedBy = typeof ThreadPinnedBy.Type;
+
+/** What a pin names: a projected chat `message`, or a `sent` send_to_user turn item. */
+export const ThreadPinKind = Schema.Literals(["message", "sent"]);
+export type ThreadPinKind = typeof ThreadPinKind.Type;
+
 /**
  * A message pinned in its thread (MAIN-144): the Tracker's Pinned tab lists it until it is unpinned or
  * a rewind takes it out of the transcript.
  */
 export const ThreadPinnedMessage = Schema.Struct({
+  /** The message's id; for a `sent` pin, the send_to_user turn item's id. */
   messageId: MessageId,
   /** Who wrote it: the person (`user`) or the agent (`assistant`). */
   role: Schema.Literals(["user", "assistant"]),
@@ -239,6 +248,10 @@ export const ThreadPinnedMessage = Schema.Struct({
   firstLine: Schema.String,
   /** When the message was written. */
   createdAt: IsoDateTime,
+  /** Fork (Agent pins, Q686): who pinned it; an older server's pins are all the person's. */
+  pinnedBy: ThreadPinnedBy.pipe(Schema.withDecodingDefaultKey(Effect.succeed("user" as const))),
+  /** Fork (Agent pins): a chat message, or text an agent sent with send_to_user. */
+  kind: ThreadPinKind.pipe(Schema.withDecodingDefaultKey(Effect.succeed("message" as const))),
 });
 export type ThreadPinnedMessage = typeof ThreadPinnedMessage.Type;
 
@@ -368,6 +381,8 @@ export const ThreadPinInput = Schema.Struct({
   threadId: ThreadId,
   messageId: MessageId,
   pinned: Schema.Boolean,
+  /** Fork (Agent pins): `sent` names a send_to_user turn item; an older client sends none. */
+  kind: ThreadPinKind.pipe(Schema.withDecodingDefaultKey(Effect.succeed("message" as const))),
 });
 export type ThreadPinInput = typeof ThreadPinInput.Type;
 
