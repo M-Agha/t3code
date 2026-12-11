@@ -36,6 +36,8 @@ import { isElectron } from "~/env";
 import { m } from "~/i18n/messages";
 import { cn, randomUUID } from "~/lib/utils";
 import { resolveThreadOpenRoute } from "~/lib/sideChatPane";
+// Fork (Message links): FORK.md, "Message links".
+import { messageLinkSearch } from "~/messageLinkRoute";
 import { readThreadShell } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { useTurnItemDetail } from "~/state/queries";
@@ -331,9 +333,12 @@ export function McpAppFrame(props: {
         if (link !== null && (link.environmentId ?? environmentId) === environmentId) {
           const candidates = threadLinkCandidates(link, environmentId);
           const ref = candidates.find((ref) => readThreadShell(ref) !== null) ?? candidates[0]!;
+          const opened = resolveThreadOpenRoute(ref, readThreadShell(ref));
           void readLive().navigate({
             to: "/$environmentId/$threadId",
-            params: buildThreadRouteParams(resolveThreadOpenRoute(ref, readThreadShell(ref))),
+            params: buildThreadRouteParams(opened),
+            // Fork (Message links): FORK.md, "Message links".
+            ...messageLinkSearch(ref, opened, link.messageId),
           });
           return;
         }

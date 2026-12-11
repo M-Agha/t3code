@@ -2,10 +2,9 @@
 import { create } from "zustand";
 
 /**
- * A Pinned row's jump to a message the citation reveal does not take: the user's (it reveals only
- * agent messages), or an agent message with no text to quote. The Tracker starts it; the timeline of
- * that thread runs it (`usePinnedJump`). A module of its own, as decisionsPanelTabStore.ts is, so the
- * Tracker does not import ThreadPinned.tsx, which imports it.
+ * A jump to a message the citation reveal does not take, from a Pinned row or a message link
+ * (FORK.md, "Message links"); the thread's timeline runs it (`usePinnedJump`). Its own module, as
+ * decisionsPanelTabStore.ts is, so the Tracker does not import ThreadPinned.tsx, which imports it.
  */
 interface PinnedJump {
   readonly threadKey: string;
@@ -13,13 +12,63 @@ interface PinnedJump {
   readonly key: number;
 }
 
+/**
+ * Fork (Message links): the row a jump landed on. It keeps focus (`tabIndex`) until the next jump;
+ * `highlight` is its outline pulse, which ends after LANDED_HIGHLIGHT_MS.
+ */
+interface LandedJump {
+  readonly threadKey: string;
+  readonly rowId: string;
+  readonly key: number;
+  readonly highlight: boolean;
+}
+
+export const LANDED_HIGHLIGHT_MS = 1600;
+let landings = 0;
+
 export const usePinnedJumpStore = create<{
   readonly jump: PinnedJump | null;
+  readonly landed: LandedJump | null;
   readonly start: (threadKey: string, messageId: string) => void;
   readonly end: (key: number) => void;
-}>()((set) => ({
+  readonly land: (threadKey: string, rowId: string) => void;
+}>()((set, get) => ({
   jump: null,
+  landed: null,
+  // A new jump clears the last landing, so a jump that finds nothing marks no row.
   start: (threadKey, messageId) =>
-    set((state) => ({ jump: { threadKey, messageId, key: (state.jump?.key ?? 0) + 1 } })),
+    set((state) => ({
+      jump: { threadKey, messageId, key: (state.jump?.key ?? 0) + 1 },
+      landed: null,
+    })),
   end: (key) => set((state) => (state.jump?.key === key ? { jump: null } : state)),
+  land: (threadKey, rowId) => {
+    // Never reused, even after `start` clears the landing, so an older timer ends no newer pulse.
+    const key = ++landings;
+    set({ landed: { threadKey, rowId, key, highlight: true } });
+    setTimeout(() => {
+      const { landed } = get();
+      if (landed?.key === key) set({ landed: { ...landed, highlight: false } });
+    }, LANDED_HIGHLIGHT_MS);
+  },
 }));
+
+// Fork (Message links): the timelines open per thread key. A pending jump whose thread has none
+// left ends, so coming back to that thread later does not jump.
+const openTimelines = new Map<string, number>();
+
+/** Counts a timeline of `threadKey` as open; the function it returns closes it (an effect's cleanup). */
+export const openJumpTimeline = (threadKey: string) => {
+  openTimelines.set(threadKey, (openTimelines.get(threadKey) ?? 0) + 1);
+  return () => {
+    const left = (openTimelines.get(threadKey) ?? 1) - 1;
+    if (left > 0) openTimelines.set(threadKey, left);
+    else openTimelines.delete(threadKey);
+    // A timeline remounted in the same task (StrictMode, a re-keyed list) keeps its jump.
+    setTimeout(() => {
+      if (openTimelines.has(threadKey)) return;
+      const { jump, end } = usePinnedJumpStore.getState();
+      if (jump?.threadKey === threadKey) end(jump.key);
+    }, 0);
+  };
+};

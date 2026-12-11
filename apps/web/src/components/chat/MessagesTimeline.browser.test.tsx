@@ -52,6 +52,10 @@ import { TimelineRowCtx } from "./timelineRowContext";
 import { collectThreadFindRanges } from "./threadFindHighlights";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { rememberTimelinePosition } from "./timelineScrollAnchoring";
+import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
+import { linkedThreadSurface, linkedThreadTimelineKey } from "../../linkedThreadSurface";
+import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
+import { usePinnedJumpStore } from "./pinnedJumpStore";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 
 const environmentQuery = vi.hoisted(() => ({
@@ -104,6 +108,19 @@ vi.mock(import("~/state/query"), async (original) => ({
     refresh: () => {},
   })) as never,
 }));
+
+// Fork (Message links): the links this environment knows, for a sender read through one.
+const linkLabels = vi.hoisted(() => ({ value: new Map<string, string>() }));
+vi.mock(import("~/state/peerLinks"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    useLinkedEnvironments: ((environmentId, wanted) => {
+      const real = actual.useLinkedEnvironments(environmentId, wanted);
+      return environmentId !== null && linkLabels.value.size > 0 ? linkLabels.value : real;
+    }) as typeof actual.useLinkedEnvironments,
+  };
+});
 
 const stubbedAsset = vi.hoisted(() => ({ url: "", failed: false }));
 vi.mock(import("~/assets/assetUrls"), async (original) => {
@@ -396,6 +413,91 @@ describe("MessagesTimeline work rows", () => {
           .toHaveAttribute("href", href);
       } else {
         expect(environmentQuery.titleEnvironments).toEqual([]);
+      }
+    },
+  );
+
+  // Fork (Message links): FORK.md, "Message links".
+  it.each([
+    {
+      environmentId: undefined,
+      name: "Recipient",
+      href: `/${ENVIRONMENT_ID}/recipient-thread?message=sent-message-1`,
+    },
+    // A machine this client does not reach: no title to look up.
+    {
+      environmentId: "linked-machine",
+      name: "Thread",
+      href: `/linked/${ENVIRONMENT_ID}/linked-machine/recipient-thread`,
+    },
+  ])(
+    "names the thread a send reached as a link to the message it left, environment $environmentId",
+    async ({ environmentId, name, href }) => {
+      setup();
+      const titles = Atom.make<AsyncResult.AsyncResult<Record<ThreadId, string>, never>>(
+        AsyncResult.success({ [ThreadId.make("recipient-thread")]: "Recipient" }),
+      );
+      const registry = AtomRegistry.make();
+      using _registry = { [Symbol.dispose]: () => registry.dispose() };
+      environmentQuery.titles = titles;
+      onTestFinished(() => {
+        environmentQuery.titles = null;
+      });
+      const projectedItem = v2Item("dynamic_tool", {
+        runId: null,
+        toolName: "mcp__t3-code__t3_thread_send",
+        input: {
+          threadId: "recipient-thread",
+          message: "Rebase on main",
+          ...(environmentId === undefined ? {} : { environmentId }),
+        },
+        output: {
+          threadId: "recipient-thread",
+          messageId: "sent-message-1",
+          runId: "recipient-run",
+          status: "running",
+          delivery: "started",
+        },
+        updatedAt: DateTime.makeUnsafe(CREATED_AT),
+      });
+      const entries = deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: [projectedItem],
+        optimisticMessages: [],
+      });
+      await using screen = await renderElement(
+        <RegistryContext value={registry}>
+          <MessagesTimeline {...baseProps()} timelineEntries={entries} />
+        </RegistryContext>,
+      );
+      const link = screen.getByRole("link", { name, exact: true });
+      await expect.element(link).toHaveAttribute("href", href);
+      if (environmentId !== undefined) {
+        // A modifier click opens a new tab or window, which runs no jump here. Without its href
+        // the anchor does not navigate, and the Link's handlers still run.
+        usePinnedJumpStore.setState({ jump: null });
+        const anchor = link.element();
+        anchor.removeAttribute("href");
+        for (const modifier of ["metaKey", "ctrlKey", "shiftKey", "altKey"] as const) {
+          anchor.dispatchEvent(
+            new MouseEvent("click", { bubbles: true, cancelable: true, [modifier]: true }),
+          );
+          expect(usePinnedJumpStore.getState().jump, modifier).toBeNull();
+        }
+        anchor.dispatchEvent(
+          new MouseEvent("click", { bubbles: true, cancelable: true, button: 1 }),
+        );
+        expect(usePinnedJumpStore.getState().jump, "middle click").toBeNull();
+        anchor.setAttribute("href", href);
+        // The linked view has no route search: the click starts the jump itself.
+        await link.click();
+        expect(usePinnedJumpStore.getState().jump).toMatchObject({
+          threadKey: linkedThreadTimelineKey({
+            viaEnvironmentId: ENVIRONMENT_ID,
+            environmentId: EnvironmentId.make("linked-machine"),
+            threadId: ThreadId.make("recipient-thread"),
+          }),
+          messageId: "sent-message-1",
+        });
       }
     },
   );
@@ -1396,6 +1498,58 @@ describe("MessagesTimeline agent messages", () => {
     // The linked sender shows the title it sent, and its thread cannot be opened from here.
     await click(screen.button(/^Release lead/));
     expect(screen.buttons("Open thread")).toHaveLength(0);
+  });
+
+  // Fork (Message links): FORK.md, "Message links".
+  it("names the sender as a link to its thread, through the link when this client cannot open it", async () => {
+    setup();
+    const onOpenThread = vi.fn();
+    const linked = {
+      environmentId: EnvironmentId.make("environment-linked"),
+      threadId: SENDER_THREAD_ID,
+      title: "Release lead",
+    };
+    linkLabels.value = new Map([[linked.environmentId, "Laptop"]]);
+    onTestFinished(() => {
+      linkLabels.value = new Map();
+    });
+    const props = baseProps();
+    await using screen = await renderTimeline(
+      [
+        message(AGENT_MESSAGE, { createdBy: "agent", senderThreadId: SENDER_THREAD_ID }),
+        message(
+          "Linked review finished",
+          { createdBy: "agent", linkedSender: linked },
+          "message-linked",
+        ),
+      ],
+      { ...props, onOpenThread },
+    );
+    await click(screen.button("Open thread: Agent"));
+    expect(onOpenThread).toHaveBeenCalledWith(SENDER_THREAD_ID, ENVIRONMENT_ID);
+    // The fold still toggles, and is named for its sender.
+    expect(screen.button(/^Agent, Review finished/).getAttribute("aria-expanded")).toBe("false");
+
+    const here = parseScopedThreadKey(props.routeThreadKey)!;
+    const surface = linkedThreadSurface({
+      viaEnvironmentId: ENVIRONMENT_ID,
+      environmentId: linked.environmentId,
+      threadId: linked.threadId,
+      label: "Laptop",
+      title: "Release lead",
+    });
+    await click(screen.button("Open thread: Release lead"));
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, here).surfaces,
+    ).toEqual([surface]);
+    // Expanded, its Open thread reads through the link too.
+    useRightPanelStore.setState({ byThreadKey: {} });
+    await click(screen.button(/^Release lead, /));
+    await click(screen.button("Open thread"));
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, here).surfaces,
+    ).toEqual([surface]);
+    expect(onOpenThread).toHaveBeenCalledTimes(1);
   });
 
   it("reveals a find match inside a folded agent message", async () => {

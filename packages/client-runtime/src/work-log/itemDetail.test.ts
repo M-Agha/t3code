@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   CheckpointId,
+  EnvironmentId,
   CheckpointScopeId,
   NodeId,
   ProviderDriverKind,
@@ -14,6 +15,7 @@ import * as DateTime from "effect/DateTime";
 import {
   fileReadExcerpt,
   isJsonToolText,
+  threadSendTarget,
   toolArgumentLanguage,
   toolCallLines,
   turnItemHasDetail,
@@ -515,5 +517,35 @@ describe("compacted item detail fetch predicates", () => {
         childThreadId: ThreadId.make("child-thread"),
       }),
     ).toBe(true);
+  });
+});
+
+// Fork (Message links): FORK.md, "Message links".
+describe("threadSendTarget", () => {
+  const here = EnvironmentId.make("here");
+  const sent = (input: unknown, output: unknown) => ({
+    ...toolItem(output),
+    toolName: "mcp__t3-code__t3_thread_send",
+    input,
+  });
+  const result = JSON.stringify({ threadId: "t2", messageId: "m9", runId: "r1" });
+
+  it("names the thread a send reached, in the environment it named, and the message it left", () => {
+    expect(threadSendTarget(sent({ threadId: "t2" }, result), here)).toEqual({
+      ref: { environmentId: here, threadId: "t2" },
+      title: null,
+      messageId: "m9",
+    });
+    expect(
+      threadSendTarget(sent({ environmentId: "laptop", threadId: "t2" }, result), here)?.ref,
+    ).toEqual({ environmentId: "laptop", threadId: "t2" });
+  });
+
+  it("names nothing for a failed or unfinished send, or another tool", () => {
+    expect(threadSendTarget(sent({ threadId: "t2" }, undefined), here)).toBeNull();
+    expect(
+      threadSendTarget(sent({ threadId: "t2" }, [{ type: "text", text: "refused" }]), here),
+    ).toBeNull();
+    expect(threadSendTarget(toolItem(result), here)).toBeNull();
   });
 });

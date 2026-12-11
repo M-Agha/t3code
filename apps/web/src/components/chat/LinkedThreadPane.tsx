@@ -6,7 +6,11 @@ import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
 import { SubagentPaneHeader } from "./SideThreadPane";
 
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { type LinkedThreadSurface, linkedThreadTitle } from "../../linkedThreadSurface";
+import {
+  type LinkedThreadSurface,
+  linkedThreadTimelineKey,
+  linkedThreadTitle,
+} from "../../linkedThreadSurface";
 import { useEnvironment } from "../../state/environments";
 import {
   linkedThreadItemSource,
@@ -227,8 +231,8 @@ export function LinkedThread(props: {
         </>
       ) : (
         <ReadOnlyThreadTimeline
-          // No ":" so the timeline finds no environment thread behind the key.
-          threadKey={`linked-${encodeURIComponent(surface.id)}`}
+          // Fork (Message links): the key a message link's jump names (linkedThreadTimelineKey).
+          threadKey={linkedThreadTimelineKey(surface)}
           projection={projection}
           historyControls={historyControls}
           turnItemSource={turnItemSource}

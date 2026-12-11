@@ -12,6 +12,7 @@ import {
   type ThreadParkedItem,
   type ThreadDecisionsReadBack,
   type ThreadDecisionUnreadLine,
+  type ThreadPinKind,
   type ThreadPinnedMessage,
 } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -20,6 +21,7 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import { useAtomValue } from "@effect/atom-react";
 import {
   ArrowUpRightIcon,
+  BotIcon,
   ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -2444,10 +2446,16 @@ function TabLabel(props: { readonly name: string; readonly count: number }) {
 /** Pins or unpins a message, saying so in a toast when that fails; resolves whether it went through. */
 export function useSetPinned() {
   const setPinned = useAtomCommand(serverEnvironment.setThreadMessagePinned);
-  return async (threadRef: ScopedThreadRef, messageId: MessageId, pinned: boolean) => {
+  return async (
+    threadRef: ScopedThreadRef,
+    messageId: MessageId,
+    pinned: boolean,
+    kind: ThreadPinKind = "message",
+  ) => {
     const result = await setPinned({
       environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId, messageId, pinned },
+      // Fork (Agent pins): a server before `kind` ignores it, as Schema ignores an excess key.
+      input: { threadId: threadRef.threadId, messageId, pinned, kind },
     });
     if (result._tag === "Success") return true;
     toastManager.add({
@@ -2484,7 +2492,8 @@ function PinnedTab(props: {
   const focusAfter = useContext(FocusAfterContext);
   const startJump = usePinnedJumpStore((state) => state.start);
   const show = (pin: ThreadPinnedMessage) => {
-    if (pin.role === "assistant") {
+    // Fork (Agent pins): a sent message has no message id for the citation reveal to find.
+    if (pin.role === "assistant" && pin.kind === "message") {
       showReply(pin.messageId, replyQuote(pin.firstLine));
       return;
     }
@@ -2499,7 +2508,7 @@ function PinnedTab(props: {
     const cancelFocus = focusAfter(
       next === null ? { row: "tabs", controls: ["pinned"] } : { row: next, controls: ["show"] },
     );
-    void setPinned(threadRef, pin.messageId, false).then((done) => {
+    void setPinned(threadRef, pin.messageId, false, pin.kind).then((done) => {
       // The row stays, so focus must not move on some later render.
       if (!done) cancelFocus();
     });
@@ -2547,7 +2556,7 @@ function PinnedRow(props: {
         type="button"
         data-tracker-control="show"
         className="flex min-w-0 flex-1 flex-col gap-0.5 rounded-md px-2 py-1 text-start hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
-        aria-label={`Show in the chat: ${line || "a message with no text"}, by ${AUTHOR_NAME[pin.role]}${time === "" ? "" : `, ${time}`}`}
+        aria-label={`Show in the chat: ${line || "a message with no text"}, by ${AUTHOR_NAME[pin.role]}${time === "" ? "" : `, ${time}`}${pin.pinnedBy === "agent" ? ", pinned by the agent" : ""}`}
         onClick={props.onShow}
       >
         <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -2558,6 +2567,16 @@ function PinnedRow(props: {
               <span>{time}</span>
             </>
           )}
+          {/* Fork (Agent pins, Q686): an agent's pin says so; the person's needs no mark. */}
+          {pin.pinnedBy === "agent" ? (
+            <>
+              <Dot />
+              <span className="inline-flex items-center gap-1">
+                <BotIcon aria-hidden className="size-3" />
+                Pinned by the agent
+              </span>
+            </>
+          ) : null}
         </span>
         <span className="truncate text-sm">
           {line || <span className="text-muted-foreground">No text</span>}

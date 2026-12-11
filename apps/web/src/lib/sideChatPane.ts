@@ -14,7 +14,8 @@ import type { LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
 import type { useNavigate } from "@tanstack/react-router";
 
 import { getClientSettings } from "../hooks/useSettings";
-import { linkedThreadRouteParams } from "../linkedThreadSurface";
+import { usePinnedJumpStore } from "../components/chat/pinnedJumpStore";
+import { linkedThreadRouteParams, linkedThreadTimelineKey } from "../linkedThreadSurface";
 import { isElementOfAnyWindow } from "./ownerWindow";
 import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
 
@@ -96,8 +97,13 @@ export function openLinkedThreadRead(input: {
   readonly target: LinkedThreadTarget;
   readonly intent: SideThreadOpenIntent;
   readonly navigate: ReturnType<typeof useNavigate>;
+  /** Fork (Message links): opens it at this message, in the panel or on its own page alike. */
+  readonly messageId?: string | undefined;
 }) {
   const { panelRef, target } = input;
+  if (input.messageId !== undefined) {
+    usePinnedJumpStore.getState().start(linkedThreadTimelineKey(target), input.messageId);
+  }
   const place = resolveSideThreadOpenTarget({
     preference: getClientSettings().sideThreadOpenTarget,
     intent: input.intent,

@@ -1885,12 +1885,16 @@ it("a reply's questions, answers, choices, parked items and your pins show raw H
         role: "user",
         firstLine: literal("user pin"),
         createdAt: "2026-01-01T00:00:00.000Z",
+        pinnedBy: "user",
+        kind: "message",
       },
       {
         messageId: MessageId.make("pin-agent"),
         role: "assistant",
         firstLine: literal("agent pin"),
         createdAt: "2026-01-01T00:00:00.000Z",
+        pinnedBy: "user",
+        kind: "message",
       },
     ],
   });
@@ -1960,6 +1964,8 @@ it("Show in the chat finds a reply's question, choice, unread line and agent's p
         role: "assistant",
         firstLine: "Branch: feature/<key>-web, cut from dev.",
         createdAt: "2026-01-01T00:00:00.000Z",
+        pinnedBy: "user",
+        kind: "message",
       },
     ],
   };

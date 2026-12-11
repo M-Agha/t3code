@@ -123,7 +123,7 @@ export function SentMessageTimelineRow({
   const ctx = use(TimelineRowCtx);
 
   return (
-    <div className="min-w-0 px-1 py-0.5">
+    <div className="group/sent min-w-0 px-1 py-0.5">
       <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
       {/* Sent messages have no message id; citations name their turn item instead. */}
       <AssistantCitationSource
@@ -146,6 +146,10 @@ export function SentMessageTimelineRow({
           onImageExpand={ctx.onImageExpand}
         />
       </AssistantCitationSource>
+      {/* Fork (Agent pins): a sent message pins as its turn item (FORK.md, "Pinned messages"). */}
+      <div className="mt-1.5 flex opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/sent:opacity-100">
+        <PinMessageButton message={{ id: MessageId.make(row.id), streaming: false }} kind="sent" />
+      </div>
     </div>
   );
 }
