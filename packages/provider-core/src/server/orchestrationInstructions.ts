@@ -1,10 +1,14 @@
 import type { ProviderInteractionMode } from "@t3tools/contracts";
+import { T3_CODE_FORK_TOOLS_SECTION } from "./forkToolsSection.ts";
 import type { McpToolExposureMode } from "./mcpSession.ts";
 
 // In the evals only an OpenAI model (GPT-6 Luna) edited files when asked to restyle T3 Code, so
 // only Codex carries this line.
 const THEME_ROUTING = `- A user who asks by name to restyle T3 Code itself means the app they run: \`t3_theme_read\`, then \`t3_theme_set\`. One who says they are working on T3 Code's source, or on a project's own styles, wants a file edit.
 `;
+
+// Fork (T3 Code (Fork) tools): the section lives in forkToolsSection.ts (FORK.md).
+export { T3_CODE_FORK_TOOLS_SECTION };
 
 // Codex truncates entries over 4,000 bytes; keep each section self-contained and below that limit.
 export const t3CodeOrchestrationSections = (
@@ -36,6 +40,8 @@ ${themeRouting ? THEME_ROUTING : ""}- T3 tools may load late. Try the name once 
 
 - Answer data with a trend or comparison with a chart and show any visual the user asks for here: pass an HTML file path or inline HTML to \`html_preview\`, then \`html_render\`. A screenshot on disk or a text description doesn't show it. Never start a server for it. Page tools write only on user request. Never use them to show results. Asked for an image to post, send or use elsewhere: a \`.png\` file and its path, never \`html_render\`.
 - Never use \`preview_*\` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it.`,
+  // Fork (T3 Code (Fork) tools): the one fork entry, last, so upstream's sections stay as they are.
+  T3_CODE_FORK_TOOLS_SECTION,
 ];
 
 export const T3_CODE_ORCHESTRATION_INSTRUCTIONS = `

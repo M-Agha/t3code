@@ -335,6 +335,43 @@ describe("hosted thread links", () => {
     expect(parseThreadLinkHref("https://evil.test/threads/env-1/thread-1")).toBeNull();
   });
 
+  // Fork (Message links): FORK.md, "Message links".
+  it("carries a message id in a v2 and a hosted link, and still reads a link without one", () => {
+    const thread = ref("env-1", "thread-1");
+    const v2 = formatThreadLink({ ...thread, messageId: "msg:1" });
+    expect(v2).toBe("<t3-thread://v2/env-1/thread-1?message=msg%3A1>");
+    expect(parseThreadLinkHref(v2.slice(1, -1))).toEqual({ ...thread, messageId: "msg:1" });
+    expect(parseThreadLinkHref("t3-thread://v2/env-1/thread-1")).toEqual(thread);
+
+    const hosted = hostedThreadLink({ ...thread, messageId: "item.1" });
+    expect(hosted).toBe("https://app.t3.codes/threads/env-1/thread-1?message=item%2E1");
+    expect(parseThreadLinkHref(hosted)).toEqual({ ...thread, hosted: true, messageId: "item.1" });
+    expect(threadLinkRefs(`See ${hosted} now.`, local)).toEqual([thread]);
+    expect(relabelThreadLinks(hosted, local, titlesIn({ "env-1": { "thread-1": "Build" } }))).toBe(
+      "[Build](t3-thread://v2/env-1/thread-1?message=item%2E1)",
+    );
+  });
+
+  it("refuses a v2 message tail holding another query, a fragment, a second `?`, or an empty, blank or undecodable id, as the hosted form does", () => {
+    for (const tail of ["m1&x=1", "m1#frag", "a?message=b", "", "%20", "%E0%A4%A"]) {
+      expect(parseThreadLinkHref(`t3-thread://v2/env-1/thread-1?message=${tail}`)).toBeNull();
+      expect(
+        parseThreadLinkHref(`https://app.t3.codes/threads/env-1/thread-1?message=${tail}`),
+      ).toBeNull();
+    }
+  });
+
+  it("escapes a v2 message id as a hosted segment, so a `)` keeps its Markdown link whole", () => {
+    const thread = ref("env-1", "thread-1");
+    const link = formatThreadLink({ ...thread, messageId: "a)b.c(" }, "Title");
+    expect(link).toBe("[Title](t3-thread://v2/env-1/thread-1?message=a%29b%2Ec%28)");
+    expect(threadLinkRefs(link, local)).toEqual([thread]);
+    expect(parseThreadLinkHref(link.slice("[Title](".length, -1))).toEqual({
+      ...thread,
+      messageId: "a)b.c(",
+    });
+  });
+
   it("titles hosted links in every Markdown form and writes them as v2 links", () => {
     const title = titlesIn({ there: { t1: "There" }, local: { "task.foo": "Dotted" } });
     expect(

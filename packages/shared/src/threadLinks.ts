@@ -16,7 +16,10 @@ const V1_PREFIX = `${THREAD_LINK_PROTOCOL}://v1/`;
 const V2_PREFIX = `${THREAD_LINK_PROTOCOL}://v2/`;
 const HOSTED_PREFIX = `${DEFAULT_HOSTED_APP_URL}/threads/`;
 const HOSTED_SEGMENT = "[A-Za-z0-9_%-]+(?:\\.+[A-Za-z0-9_%-]+)*";
-const HOSTED_LINK = `${HOSTED_PREFIX.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}${HOSTED_SEGMENT}/${HOSTED_SEGMENT}`;
+// Fork (Message links): `?message=<id>` names one message of the thread (FORK.md, "Message links").
+const MESSAGE_QUERY = "?message=";
+const HOSTED_MESSAGE = `(?:\\?message=${HOSTED_SEGMENT})?`;
+const HOSTED_LINK = `${HOSTED_PREFIX.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}${HOSTED_SEGMENT}/${HOSTED_SEGMENT}${HOSTED_MESSAGE}`;
 const THREAD_HREF = String.raw`t3-thread:\/\/v[12]\/`;
 // Unescaped brackets end a label, so consecutive unclosed brackets cannot restart a long scan.
 // Code spans and autolinks bind tighter than brackets, so a label holding ` or < is left to the parser.
@@ -181,6 +184,8 @@ export interface ThreadLink {
   readonly environmentId: EnvironmentId | null;
   readonly threadId: ThreadId;
   readonly hosted?: boolean;
+  /** Fork (Message links): one message of the thread, or a send_to_user turn item, to open it at. */
+  readonly messageId?: string | undefined;
 }
 
 // Escapes even URL-safe punctuation, so a sentence's closing period never reads as part of an id.
@@ -191,12 +196,20 @@ const hostedSegment = (id: string) =>
   );
 
 /** Opens the thread from anywhere: the hosted app offers the desktop app, the mobile app, or itself. */
-export function hostedThreadLink(ref: ScopedThreadRef, origin = DEFAULT_HOSTED_APP_URL): string {
+export function hostedThreadLink(
+  ref: ScopedThreadRef & { readonly messageId?: string | undefined },
+  origin = DEFAULT_HOSTED_APP_URL,
+): string {
   const path = `/threads/${hostedSegment(ref.environmentId)}/${hostedSegment(ref.threadId)}`;
-  return new URL(path, origin).toString();
+  // Fork (Message links): the hosted app's thread route passes its search on to the thread.
+  const query =
+    ref.messageId === undefined ? "" : `${MESSAGE_QUERY}${hostedSegment(ref.messageId)}`;
+  return new URL(path + query, origin).toString();
 }
 
-const HOSTED_PATH = new RegExp(`^(${HOSTED_SEGMENT})/(${HOSTED_SEGMENT})$`);
+const HOSTED_PATH = new RegExp(
+  `^(${HOSTED_SEGMENT})/(${HOSTED_SEGMENT})(?:\\?message=(${HOSTED_SEGMENT}))?$`,
+);
 
 function parseHostedThreadLinkPath(path: string): ThreadLink | null {
   const match = HOSTED_PATH.exec(path);
@@ -204,9 +217,15 @@ function parseHostedThreadLinkPath(path: string): ThreadLink | null {
   try {
     const environmentId = Option.getOrNull(decodeEnvironmentId(decodeURIComponent(match[1]!)));
     const threadId = Option.getOrNull(decodeThreadId(decodeURIComponent(match[2]!)));
-    return environmentId === null || threadId === null
+    const messageId = match[3] === undefined ? undefined : decodeURIComponent(match[3]).trim();
+    return environmentId === null || threadId === null || messageId === ""
       ? null
-      : { environmentId, threadId, hosted: true };
+      : {
+          environmentId,
+          threadId,
+          hosted: true,
+          ...(messageId === undefined ? {} : { messageId }),
+        };
   } catch {
     return null;
   }
@@ -239,6 +258,27 @@ function parseAppThreadLink(href: string, appOrigins: ReadonlyArray<string>): Th
 }
 
 /**
+ * Fork (Message links): a v2 path's thread id and the message its `?message=` names. A link written
+ * before message links has none, and its whole path is the thread id as before. Null, as the hosted
+ * and app forms refuse them: a tail holding another query, a fragment or a second `?`, and an
+ * empty, blank or undecodable id.
+ */
+function splitMessage(
+  path: string,
+): { readonly threadPart: string; readonly messageId?: string } | null {
+  const query = path.indexOf(MESSAGE_QUERY);
+  if (query < 0) return { threadPart: path };
+  const tail = path.slice(query + MESSAGE_QUERY.length);
+  if (/[&#?]/.test(tail)) return null;
+  try {
+    const messageId = decodeURIComponent(tail).trim();
+    return messageId === "" ? null : { threadPart: path.slice(0, query), messageId };
+  } catch {
+    return null;
+  }
+}
+
+/**
  * The ids as written. Thread ids can hold percent escapes of their own, so they are not decoded,
  * except in a hosted link, which escapes them itself. `appOrigins` are origins serving T3 Code
  * (the page's own, a self-hosted server's), whose thread routes are hosted links too.
@@ -260,8 +300,13 @@ export function parseThreadLinkHref(
   const slash = path.indexOf("/");
   if (slash < 0) return null;
   const environmentId = Option.getOrNull(decodeEnvironmentId(path.slice(0, slash)));
-  const threadId = Option.getOrNull(decodeThreadId(path.slice(slash + 1)));
-  return environmentId === null || threadId === null ? null : { environmentId, threadId };
+  const split = splitMessage(path.slice(slash + 1));
+  if (split === null) return null;
+  const threadId = Option.getOrNull(decodeThreadId(split.threadPart));
+  const { messageId } = split;
+  return environmentId === null || threadId === null
+    ? null
+    : { environmentId, threadId, ...(messageId === undefined ? {} : { messageId }) };
 }
 
 function percentDecodedThreadLinkId(threadId: ThreadId): ThreadId | null {
@@ -308,14 +353,17 @@ export function guessThreadLinkRef(
 // become hosted links, which escape; v1 ids may be escaped because their readers also try decoding.
 const UNSAFE_HREF = /[\s<>\\\p{Cc}]/u;
 
-function threadLinkHref({ environmentId, threadId }: ThreadLink): string {
+function threadLinkHref({ environmentId, threadId, messageId }: ThreadLink): string {
   if (environmentId === null) {
     return V1_PREFIX + (UNSAFE_HREF.test(threadId) ? encodeURIComponent(threadId) : threadId);
   }
   // A v2 link splits at its first slash, so an environment id holding one cannot be written there.
   return environmentId.includes("/") || UNSAFE_HREF.test(environmentId + threadId)
-    ? hostedThreadLink({ environmentId, threadId })
-    : `${V2_PREFIX}${environmentId}/${threadId}`;
+    ? hostedThreadLink({ environmentId, threadId, messageId })
+    : `${V2_PREFIX}${environmentId}/${threadId}${
+        // Escaped as a hosted segment, so a `)` cannot end a `[title](href)` link early.
+        messageId === undefined ? "" : `${MESSAGE_QUERY}${hostedSegment(messageId)}`
+      }`;
 }
 
 // A label is plain text, such as a thread's title: escaped, its brackets, backslashes and inline
