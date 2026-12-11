@@ -32,7 +32,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
-const { workflow, step, agent, ask, sleep, skip, stop, title, runs, store, daily, Tick } = T3;
+const { workflow, step, agent, ask, sleep, skip, stop, title, runs, store, daily } = T3;
 
 const NAME = "upstream-upgrade";
 const NIGHTLY = "v*-nightly.*";
@@ -1269,13 +1269,20 @@ const localDay = (iso: string) => {
   return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`;
 };
 
+/** The 08:00 trigger's `Tick`, or a run a person started (Run now, `t3 workflow start`): no time. */
+const HandOrTick = Schema.Struct({ scheduledAt: Schema.optionalKey(Schema.String) });
+// `daily` is typed for a payload no wider than `Tick` (its `fires` is read as payload ⊆ Tick); this
+// one takes every Tick and also none. Nothing reads `fires` at run time (triggers.ts), so the cast
+// changes no behaviour; upstream's `Tick` stays required for every other workflow.
+const EIGHT_O_CLOCK = daily("08:00") as never;
+
 // Version 8 (a run started by hand, with no `scheduledAt`, reads its due time in `started-at` and
 // offers an installer's upgrade at once, FORK.md "Run now"). Version 7 is not kept: the server holds
 // a file back while it drops a version with unfinished runs, and loads it once they end
 // (WorkflowRuntime.ts, HELD_RETRY).
 export default workflow(
   NAME,
-  { version: 8, payload: Tick, triggers: [daily("08:00")] },
+  { version: 8, payload: HandOrTick, triggers: [EIGHT_O_CLOCK] },
   Effect.fn(function* (tick, self) {
     // Only the schedule says when a run was due; one started by hand (Run now, `t3 workflow start`)
     // is due when it starts, read in a step so a replay gets the same time.
@@ -1372,7 +1379,7 @@ export default workflow(
       if (Number.isNaN(Date.parse(due))) return yield* installForkMain();
       // Only a run on an earlier day that saw the same base behind means the upgrader had a morning
       // run, its tries and its question since: a tag carries no time it was published. A person who
-      // starts a run asks for the offer now, so theirs records the sighting and does not wait.
+      // starts a run asks for the offer now, so theirs does not wait, and records no sighting.
       const today = localDay(due);
       const since = yield* step(
         "behind",
@@ -1380,7 +1387,9 @@ export default workflow(
         Effect.gen(function* () {
           const seen = Option.getOrNull(yield* BEHIND_SINCE.get);
           if (seen?.base === upstream.base) return seen.day;
-          yield* BEHIND_SINCE.set({ base: upstream.base, day: today });
+          // A run started by hand is no morning's run: a first sighting it wrote would open the
+          // next morning's offer before the upgrader's own morning run and question.
+          if (!byHand) yield* BEHIND_SINCE.set({ base: upstream.base, day: today });
           return today;
         }),
       );

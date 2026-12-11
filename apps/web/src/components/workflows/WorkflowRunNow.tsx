@@ -1,9 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts";
+import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { PlayIcon } from "lucide-react";
 
@@ -14,16 +12,15 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { stackedThreadToast, toastManager } from "../ui/toast";
+import { failureText } from "./WorkflowInbox";
 
 /**
  * Fork (FORK.md "Run now"): start a workflow a schedule starts, now, as `t3 workflow start <name>`
- * does. Each press is a run of its own, under a key of its own.
+ * does. Each press is a run of its own, under a key of its own, and opens that run where it is.
  */
-export function WorkflowRunNow(props: {
-  readonly environmentId: EnvironmentId;
-  readonly onStarted: (runId: string) => void;
-}) {
+export function WorkflowRunNow(props: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
+  const navigate = useNavigate();
   const live = useEnvironmentQuery(
     serverEnvironment.workflowsLive({ environmentId: props.environmentId, input: {} }),
   );
@@ -42,13 +39,18 @@ export function WorkflowRunNow(props: {
       environmentId: props.environmentId,
       input: { workflow, idempotencyKey: randomUUID() },
     });
-    if (result._tag === "Success") return props.onStarted(result.value.runId);
+    if (result._tag === "Success") {
+      return void navigate({
+        to: "/workflows",
+        search: { env: props.environmentId, run: result.value.runId },
+      });
+    }
     if (isAtomCommandInterrupted(result)) return;
     toastManager.add(
       stackedThreadToast({
         type: "error",
         title: gt`Could not start ${{ workflow }}`,
-        description: String(squashAtomCommandFailure(result)),
+        description: failureText(result),
       }),
     );
   };

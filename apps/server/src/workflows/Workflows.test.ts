@@ -2314,14 +2314,6 @@ it.effect("a watcher is sent the runs again when one changes", () =>
           version: 1,
           triggers: ["webhook push"],
         });
-        // A schedule starts it, so a person may (Run now); `inbound` above is listed without.
-        assert.deepStrictEqual(
-          first.workflows
-            .filter((listed) => listed.scheduled === true)
-            .map((listed) => listed.name)
-            .toSorted(),
-          ["morning", "nightly"],
-        );
         const { runId } = yield* workflows.start(
           "review",
           { change: "c9", timeout: "1 hour" },
@@ -2740,6 +2732,39 @@ it.effect("a wait on a pull request ends when its checks have, and says how", ()
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+// Run now (fork): it sends `{}`, so only a scheduled workflow whose payload takes that is offered.
+it.effect(
+  "lists a scheduled workflow as one a person may start only when its payload takes none",
+  () =>
+    Effect.gen(function* () {
+      const { boot } = yield* harness();
+      const noTime = Schema.Struct({ scheduledAt: Schema.optionalKey(Schema.String) });
+      const definitions = [
+        workflow(
+          "strict",
+          { version: 1, payload: Tick, triggers: [daily("09:00")] },
+          () => Effect.void,
+        ),
+        workflow(
+          "loose",
+          { version: 1, payload: noTime, triggers: [daily("09:00") as never] },
+          () => Effect.void,
+        ),
+        workflow("unscheduled", { version: 1, payload: noTime }, () => Effect.void),
+      ] as never;
+      const listed = Effect.flatMap(Workflows.Workflows, (workflows) =>
+        Stream.runHead(Workflows.wholeLists(workflows.watch)),
+      ).pipe(
+        Effect.map((first) =>
+          Option.getOrThrow(first)
+            .workflows.filter((summary) => summary.scheduled === true)
+            .map((summary) => summary.name),
+        ),
+      );
+      assert.deepStrictEqual(yield* boot(listed, definitions), ["loose"]);
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
 it.effect("a daily schedule written another way after a restart keeps its next time and runs", () =>
