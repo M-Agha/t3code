@@ -1417,6 +1417,30 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --tracker-agent: var(--warning-foreground);
 }
 
+/* Fork (Message links): the row a message link or a Pinned jump landed on pulses its outline once
+   (LANDED_HIGHLIGHT_MS in pinnedJumpStore.ts); with reduced motion the outline holds still instead. */
+@keyframes jump-landed-pulse {
+  0%,
+  100% {
+    outline-color: transparent;
+  }
+  30% {
+    outline-color: var(--ring);
+  }
+}
+[data-jump-landed="highlight"] {
+  border-radius: var(--radius-md);
+  outline: 2px solid transparent;
+  /* Inside the row: the timeline's row wrappers paint nothing past its box (contain: content). */
+  outline-offset: -2px;
+  animation: jump-landed-pulse 1.6s ease-in-out;
+
+  @media (prefers-reduced-motion: reduce) {
+    outline-color: var(--ring);
+    animation: none;
+  }
+}
+
 /* Blue-orange already spends blue on additions. Same specificity as the dark block above and
    later, so it wins there too. */
 :root[data-diff-color-scheme="blue-orange"] {

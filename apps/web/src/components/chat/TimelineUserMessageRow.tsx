@@ -68,6 +68,8 @@ import {
 import { GuestMessageName, guestBubbleClassName } from "./guestMessageStyle";
 import { MessageCopyButton } from "./MessageCopyButton";
 import { PinMessageButton } from "./ThreadPinned";
+// Fork (Message links): FORK.md, "Message links".
+import { FoldedSenderHeader, type OpenSenderLabel, useOpenSender } from "./FoldedSenderHeader";
 import { promptLinkFor } from "../promptLinks/copyPromptLink";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 import { formatBytes } from "../../lib/formatBytes";
@@ -525,7 +527,15 @@ export function FoldedMessageHeader(props: {
   summary: string;
   expanded: boolean;
   onToggle: () => void;
+  /**
+   * Fork (Message links): the label as a link that opens the sender's thread, its handlers and
+   * accessible name. The toggle then holds the summary alone (FORK.md, "Message links").
+   */
+  openLabel?: OpenSenderLabel | undefined;
 }) {
+  if (props.openLabel !== undefined) {
+    return <FoldedSenderHeader {...props} openLabel={props.openLabel} />;
+  }
   const Icon = props.icon;
   return (
     <button
@@ -630,6 +640,13 @@ function UserTimelineRow({
   const canOpenSender =
     senderRef !== null &&
     (row.message.linkedSender === undefined || linkedSenderEnvironment !== null);
+  // Fork (Message links): FORK.md, "Message links".
+  const openSender = useOpenSender({
+    folded,
+    senderRef,
+    canOpenSender,
+    linkedSender: row.message.linkedSender,
+  });
   const resolvedContext = resolveUserMessageContext({ ...row.message, text: userMessage.text });
   const body = splitUserMessageFileQuotes(resolvedContext.text, resolvedContext.records);
   const annotationImages = new Map(
@@ -998,11 +1015,8 @@ function UserTimelineRow({
         floatActions ? "flex-wrap" : "shrink-0",
       )}
     >
-      {folded && senderRef && canOpenSender ? (
-        <InlineButton
-          onClick={() => ctx.onOpenThread(senderRef.threadId, senderRef.environmentId)}
-          tone="muted"
-        >
+      {folded && openSender !== null ? (
+        <InlineButton {...openSender} tone="muted">
           <T>Open thread</T>
         </InlineButton>
       ) : null}
@@ -1146,6 +1160,11 @@ function UserTimelineRow({
             summary={foldSummary}
             expanded={expanded}
             onToggle={() => setExpanded((value) => !value)}
+            openLabel={
+              openSender === null
+                ? undefined
+                : { name: gt`Open thread: ${{ title: senderLabel }}`, handlers: openSender }
+            }
           />
         ) : null}
         {/* Find reads the DOM, so a folded message stays mounted but hidden while find is open. */}
