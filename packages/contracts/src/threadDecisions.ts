@@ -619,7 +619,15 @@ export const ThreadHandoffRows = Schema.Struct({
   artifactTypeNames: handoffTable(
     Schema.Struct({ typeUrl: HandoffKey, title: HandoffText, learnedAt: HandoffTime }),
   ),
-  pins: handoffTable(Schema.Struct({ message: NonNegativeInt, pinnedAt: HandoffTime })),
+  /** Message pins only: a `sent` pin's send_to_user item does not travel (imported history is text). */
+  pins: handoffTable(
+    Schema.Struct({
+      message: NonNegativeInt,
+      pinnedAt: HandoffTime,
+      /** Fork (Agent pins): absent from an older build, whose pins are all the person's. */
+      pinnedBy: ThreadPinnedBy.pipe(Schema.withDecodingDefaultKey(Effect.succeed("user" as const))),
+    }),
+  ),
 }).check(
   Schema.makeFilter(
     (rows) =>
