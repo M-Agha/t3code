@@ -2912,10 +2912,15 @@ it fails instead. The steps below are what the script encodes and what stays a p
        available action that has it, so the fork's add-panel letters, Q (Tracker), K (Parked) and
        R (Artifacts), must stay unique against upstream's in both lists, `RightPanelEmptyState`'s
        `actions` and `addSurfaceActions`; `RightPanelTabs.browser.test.tsx` "surface letters" fails
-       on a repeat. Since 5954 upstream can draw a thread in a pop-out window (a desktop lab, off by
-       default) and moved its own focus and key handling to the owner window (`useOwnerWindow`);
-       the fork's Tracker, Parked and Artifacts panels still read the main window's
-       `document.activeElement` and are untested in a pop-out. Since 5864 upstream lazy-loads its panels in
+       on a repeat. An action whose `onAdd*` prop is absent is left out of both lists, so at each
+       upgrade pass every new upstream `onAdd*` (and its `…Available`) prop in that test's render,
+       or a letter colliding with it passes. Since 5954 upstream can draw a thread in a pop-out
+       window (a desktop lab, off by default). A pop-out never draws the right panel: its ChatView
+       is `embedded`, `ChatRightPanel` renders only when it is not, and opening something in the
+       right panel from a pop-out sends the thread back to the main window (`ThreadPopoutHost.tsx`).
+       So the fork's Tracker, Parked and Artifacts panels reading the main window's
+       `document.activeElement` is safe there, as is the surface-letter handler's `window`
+       listener in `RightPanelTabs.tsx`. Since 5864 upstream lazy-loads its panels in
        `RightPanelSurfaceContent.tsx` behind `Suspense` (`apps/web/src/components/chat/rightPanelSurfacePreload.ts`); the fork's
        panels stay eager imports, and `preloadRightPanelSurface` leaves their kinds to its default.
      - The `decisions.toggle` shortcut: `packages/contracts/src/keybindings.ts`,
