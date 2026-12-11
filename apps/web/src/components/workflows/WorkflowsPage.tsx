@@ -333,11 +333,8 @@ export function WorkflowsPage() {
                 </Toggle>
               </ToggleGroup>
             )}
-            {environmentId === null || editing || turnedOff || away !== null ? null : (
-              <WorkflowRunNow
-                environmentId={environmentId}
-                onStarted={(runId) => go({ ...env, run: runId })}
-              />
+            {environmentId === null || editing ? null : (
+              <WorkflowRunNow environmentId={environmentId} />
             )}
             {environmentId === null || editing ? null : (
               <Button
