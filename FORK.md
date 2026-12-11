@@ -80,6 +80,9 @@ reasons are the ones they accepted.
 | `(fork) workflows: T3 notifies each open workflow question, and a click opens its run`                | Workflow notifications        |
 | `(fork) workflows: Run now starts a scheduled workflow from the Workflows page`                       | Run now                       |
 | `(fork) telemetry: every sender is off unless T3CODE_TELEMETRY_ENABLED=true`                          | Telemetry off by default      |
+| `(fork) pins: agents pin any message, and message links open it scrolled, here or on a linked Mac`    | Pinned messages               |
+| `(fork) pins: agents pin any message, and message links open it scrolled, here or on a linked Mac`    | Message links                 |
+| `(fork) pins: agents pin any message, and message links open it scrolled, here or on a linked Mac`    | T3 Code (Fork) tools          |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -2026,15 +2029,64 @@ The owner's parked note asked for a "pin messages panel"; they approved this des
   `usePinnedJump`, which the open thread's `MessagesTimeline` runs (the Tracker starts it through
   `pinnedJumpStore.ts`): as Find's paging (`useThreadFindNavigation`) does, it asks
   `historyControls.onLoadEarlier(messageId)` once per loaded page and waits for that page until the
-  message is loaded, then scrolls to its row (or the fold that holds it, `rowHoldingEntry`) as the
-  minimap does (`scrollToRowIndex`, which the minimap's `onSelect` now calls too), and once history
-  has run out it says the message is not in the chat. Since 5580 a jump loads the page around its
-  target (`detach`), which can leave a gap with `hasMoreHistory` false, so the jump follows
+  message is loaded, then opens the turn or superseded-attempt fold holding it (`openFoldHolding`,
+  as a citation does) and scrolls to its row (or to the fold, `rowHoldingEntry`, when none opens),
+  as the minimap does (`scrollToRowIndex`, which the minimap's `onSelect` now calls too), and once
+  history has run out it says the message is not in the chat. Since 5580 a jump loads the page
+  around its target (`detach`), which can leave a gap with `hasMoreHistory` false, so the jump follows
   `useThreadFindNavigation`'s gap handling: a message is still unloaded while `historyControls.gaps`
   holds one, and a failed page is not asked again: the jump ends with its error, once that page
   has begun loading (an error from before it is not read as its). _Known limit:_ an agent's
   first line that occurs twice in its reply still scrolls there but shows T3's "The quoted text has
   changed", as Show in the chat does.
+- **Agents pin (2026-12-11, Q682–Q686, LEAD-183):** two routes, both built (Q682). `send_to_user`
+  takes `pin: true`: the Tracker's artifact walk (`syncArtifacts`, which reads each finished item
+  once past its watermark) inserts an agent pin of kind `sent` for each finished send_to_user item
+  whose stored input has `pin = 1`, so an Unpin sticks and the next walk adds nothing. The call's
+  input is on the turn item for Claude (`claudeNativeToolInputValue`) and Codex (`item.arguments`),
+  as upstream's ClaudeAdapterV2 test "keeps late MCP display metadata with %j" asserts on every update; OpenCode's Code Mode
+  `execute` holds a script, so `pin` cannot be read there. The pin appears at the next sync: the
+  next finished reply or the run's end. `t3_message_pin { threadId, itemId, environmentId? }` pins
+  a user message, a reply or a finished send_to_user item of any thread, own included, by a
+  `t3_thread_read` item id (send_to_user items are in `view: "activity"`), refuses a tool item, an
+  unknown item, another thread's item or a rewound one (`ThreadDecisions.agentPin`), and returns a
+  message link. An item a side chat or fork inherited is refused naming the thread that holds it
+  ("Item X is in thread P; pin it there"), and the tool's description tells agents to pass the
+  `sourceThreadId` `t3_thread_read` lists as `threadId`. A delegated task id resolves to its thread
+  (`readableDelegatedTaskId`), as `t3_thread_read` takes one. It is declared `McpToolAccess.writes` with linked callers allowed, plus
+  `assertSameLink` in the handler (Q684): a client approved read-only is refused
+  (`refuseReadOnlyClient`), a fenced link pins only threads it started, and a thread agent in a
+  read-only sandbox or plan mode may pin, so no `assertTargetWithinLimits` applies (LEAD-183;
+  `Tool.Readonly`, and `t3_message_pin` is in `CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS`). A linked
+  Mac is reached through `environmentId`, which every tool with `OrchestratorMcpEnvironmentTarget`
+  forwards. Agents only pin: no unpin tool and no cap (Q685). Fork migration 015 adds `pinned_by`
+  (`user`|`agent`) and `kind` (`message`|`sent`); a `sent` pin's `message_id` holds the turn item
+  id. The snapshot reads sent pins from `orchestration_v2_projection_turn_items` (the first line of
+  the output's `sentMessage`, only while its run is in the transcript), and `pruneRewound` drops
+  rewound ones. `ThreadPinnedMessage` gains `pinnedBy` and `kind`, `ThreadPinInput` gains `kind`,
+  each with a decoding default; the RPC `setPinned` still records `user`. In the timeline a sent
+  message (`SentMessageTimelineRow`) has a Pin button of kind `sent`; the Pinned tab marks an
+  agent's pin "Pinned by the agent" (Q686) and jumps to a sent pin through `usePinnedJump` (it has
+  no message id for the citation reveal). A handoff's pin rows carry `pinnedBy` (a decoding
+  default of `user` reads an older fork's), so an agent's pin arrives as the agent's. _Known limit:_
+  a sent pin stays behind, counted in the "rows on messages that do not travel" log: the move
+  carries chat messages only (`ThreadHandoff.ts` `conversation`; `importedHistory.ts` writes no tool
+  items), so there is no send_to_user item there to pin. _Known limit:_ an Unpin of a `pin: true`
+  send is undone if its finished item's `updated_at` moves later: the walk reads it again past its
+  watermark and pins it again. _Known limit:_ the pin table's key is `(thread_id, message_id)`,
+  without `kind`, so a chat message and a send_to_user item that share one id collide: the second
+  pin is a silent no-op (`ON CONFLICT DO NOTHING`) and an Unpin (`setPinned`'s DELETE) removes
+  whichever is there. Message ids and turn item ids are generated apart, so no collision is known.
+  _Seams in upstream files:_ `apps/server/src/mcp/toolkits/message/tools.ts` (`send_to_user`'s
+  `pin`), `apps/server/src/mcp/toolkits/thread/tools.ts` and
+  `apps/server/src/mcp/toolkits/thread/handlers.ts` (`t3_message_pin`),
+  `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts` (the read-only allow-list entry),
+  `packages/shared/src/t3McpToolPresentation.ts`, `packages/shared/src/t3McpToolPresentationCopy.ts`
+  and `packages/client-runtime/src/t3ToolSummary.ts` (its work row), with their tests
+  `apps/server/src/mcp/toolkits/core.test.ts` and
+  `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts`.
+  _Rejected:_ an unpin tool or a cap (Q685); `writesThreads`, whose mode limit would refuse a
+  plan-mode agent (LEAD-183); a new access level (the `writes` declaration already says it).
 - _Rejected:_ no pinning; a separate side panel (a right-panel surface of its own, as Parked and
   Artifacts are); a channel of its own (the snapshot already reaches every client); extending
   upstream's citation reveal to user messages (it reveals and highlights a quote in an agent's
@@ -2066,7 +2118,15 @@ The owner's parked note asked for a "pin messages panel"; they approved this des
   cases ("a re-imported thread shows the rows its delete kept, …" among them); `apps/server/src/persistence/ForkMigrations.test.ts` "009 adds the pins table …";
   `apps/web/src/components/chat/ThreadPinned.browser.test.tsx` (the tab's rows and names, both jumps
   and the history paging, Unpin's focus and its failure, and Pin and Unpin in the timeline). Not
-  covered: ChatView itself.
+  covered: ChatView itself. Agent pins: `ThreadDecisions.test.ts` "pins a send_to_user message
+  whose call asked to, as the agent's, once: …" and "pins by a t3_thread_read item a user message,
+  a reply and a send_to_user message, and refuses the rest", "refuses a side chat's inherited item,
+  naming the parent thread that holds it", "pins no send_to_user message whose run was rewound before
+  the first walk", "(fork) an agent's pin moves as the agent's; …", "(fork) a sent pin whose item id
+  is also a moving message's id stays behind"; `apps/server/src/mcp/toolkits/core.test.ts`
+  "t3_message_pin pins in any thread, …"; `ForkMigrations.test.ts` "015 reads every pin at 014 as
+  the person's …"; `packages/contracts/src/threadDecisions.test.ts`; `ThreadPinned.browser.test.tsx`
+  "pins a sent message as a sent pin, …" and "marks an agent's pin, and jumps to a sent pin …".
 - **Conflict guidance:** if upstream moves a message's actions, put Pin with them. If upstream ships
   its own pinning or bookmarks, stop and ask the owner (step 4). If upstream's citation reveal starts
   taking user messages, send every pin through it and drop `usePinnedJump`. If upstream reworks the
@@ -2075,6 +2135,152 @@ The owner's parked note asked for a "pin messages panel"; they approved this des
   conditions, change the copy to match. `firstLineOf` follows `resolveTimelineMinimapPreview`'s
   steps before markdown: if upstream adds one, add it there. If upstream changes how a rewind
   marks what it removes, `pruneRewound` follows `inTranscript`.
+
+### Message links
+
+Asked with agent pins (scope.md, plan-v2.md, 2026-12-11; LEAD-190): a link that opens a thread
+scrolled to one message, here or on a linked Mac.
+
+- **Format:** `t3-thread://v2/<env>/<thread>?message=<id>`, and the hosted
+  `https://app.t3.codes/threads/<env>/<thread>?message=<id>`. `<id>` is a message id or a sent
+  message's turn item id. `ThreadLink.messageId` carries it through `parseThreadLinkHref`,
+  `formatThreadLink`, `hostedThreadLink` and `relabelThreadLinks`; a link without one parses as
+  before. `t3_message_pin` returns it as `messageLink` and the plain thread link as `link`
+  (`threadLinkFor`'s `messageId`; LEAD-194); the fork tools section tells agents to write the
+  message link only to point at one message. _Known limit:_ an older client (an un-upgraded desktop,
+  or the App Store mobile app, which uses upstream's parser) reads a v2 link's `<thread>?message=x`
+  as the thread id. No thread has that id, so it shows an unresolved chip and never opens a wrong
+  thread (plan-v2's "old parsers ignore the query" holds only for the hosted form, which an old
+  client refuses outright). A fork-built mobile app uses the shared parser and reads them. The
+  owner kept `?message=` over a `t3-message://` scheme (Q697). A v2 link's `<id>` is escaped as a
+  hosted segment (`hostedSegment`), so a `)` cannot end a `[title](href)` early, and a tail holding
+  `&`, `#` or a second `?` is refused (`splitMessage`), as the hosted form refuses it, and so is an
+  empty, blank or undecodable id.
+- **Open:** a chip on this machine links to `/$environmentId/$threadId?message=<id>`. That route's
+  `validateSearch` reads `message` (`validateMessageSearch`; TanStack parses a search value as JSON,
+  so an id like `123` arrives as a number and is read back as text), and its `beforeLoad` (not on
+  preload) starts the jump in `pinnedJumpStore` under the thread's key (`startMessageJump`) and
+  redirects without the param, so a reload or Back does not jump again. The hosted route passes its
+  search on, so a hosted link lands the same way, and an MCP app's `openLink` passes it too
+  (`messageLinkSearch`). A side chat starts the jump under its own key before it opens beside its
+  parent. A modifier or middle click opens a new tab or window and starts no jump here (a middle
+  click raises `auxclick`, but WebKit may still send `click` with button 1). A jump still pending
+  when every timeline of its thread closes (the person went elsewhere first) ends
+  (`openJumpTimeline`), so coming back later does not jump. _Known limit:_ a remount keeps the jump
+  only within one task (StrictMode, a re-keyed list): a timeline that closes and opens again a task
+  or more later ends a jump still pending, and the link must be opened again. A thread
+  read through a link (`openLinkedThreadRead`, from a chip or the C links below) starts it under
+  `linkedThreadTimelineKey`, the key `LinkedThreadPane` gives its read-only timeline, in the panel
+  or on its own page alike; that timeline pages history with `view.loadEarlier`, so the jump runs
+  there as in a thread of this machine. Upstream's citation reveal still refuses a user message.
+- **Landing:** `usePinnedJump` waits for `ready` (the list loaded, its position restored, the thread
+  synced), since a link opens a thread not yet loaded, whose empty timeline must not read as "not in
+  the chat". It scrolls to the row (`rowHoldingEntry` matches a message id and a sent item id
+  alike), then `land`s it: the row (`useJumpLanding` in `TimelineRowContent`) takes
+  `tabIndex=-1` and focus without scrolling, and `data-jump-landed="highlight"` pulses its outline
+  for `LANDED_HIGHLIGHT_MS` (`index.css`; with reduced motion the outline holds still), drawn inside
+  the row: its wrappers paint nothing past its box (`contain: content`). A new jump clears the last
+  landing. A message the thread does not hold says "This message is not in the chat", after the
+  jump has paged through the whole thread's history to look for it.
+- **Sender and recipient (C):** a folded message from another agent (`UserTimelineRow`) names its
+  sender as a link to the sender's thread (`FoldedMessageHeader`'s `openLabel`, drawn by
+  `FoldedSenderHeader` with `useOpenSender`; the toggle keeps the sender in its name). Where this client cannot open that thread (`canOpenSender` false: a
+  linked sender's machine not connected), the link and Open thread read it through the link that
+  names that machine (`openLinkedThreadRead`). A `t3_thread_send` work row names the thread it
+  reached as a link that opens it at the message it left there (`threadSendTarget` beside
+  `threadReadTarget` in `packages/client-runtime/src/work-log/itemDetail.ts`, from the output's
+  `threadId` and `messageId` and the input's `environmentId`; `ThreadSendLink`), titled "Thread"
+  where no title can be looked up.
+- _Not chosen_ (implementation choices, not the owner's): a hash instead of a query (citations
+  already ride the hash, `assistantCitationFromLocation`); ChatView reading the search param (the
+  route drops it once, so no later render can jump again).
+- **Where:** `apps/web/src/messageLinkRoute.ts` (the route's search, `messageLinkSearch`),
+  `apps/web/src/components/chat/pinnedJumpStore.ts` (`openJumpTimeline` too),
+  `apps/web/src/components/chat/ThreadPinned.tsx` (`usePinnedJump`'s `ready`, `useJumpLanding`,
+  `foldsHolding`), `apps/web/src/components/chat/ThreadSendLink.tsx` (`ThreadSendLink`,
+  `useThreadTarget`), `apps/web/src/components/chat/FoldedSenderHeader.tsx`
+  (`FoldedSenderHeader`, `useOpenSender`).
+- **Seams in upstream files:** `packages/shared/src/threadLinks.ts` (`splitMessage`, the
+  `messageId` in each form), `packages/shared/src/threadLinksCopy.ts`,
+  `apps/server/src/mcp/McpInvocationContext.ts` (`threadLinkFor`'s `messageId`),
+  `apps/web/src/routes/_chat.$environmentId.$threadId.tsx` (its `validateSearch` and `beforeLoad`,
+  calling `messageLinkRoute.ts`), `apps/web/src/linkedThreadSurface.ts`
+  (`linkedThreadTimelineKey`), `apps/web/src/lib/sideChatPane.ts` (`openLinkedThreadRead`'s
+  `messageId`), `apps/web/src/index.css` (the landing outline),
+  `apps/web/src/components/chat/MarkdownThreadLink.tsx` and
+  `apps/web/src/components/ThreadContextChip.tsx` (the `messageId`; a side chat's click passes
+  `messageLinkSearch`),
+  `apps/web/src/components/chat/McpAppFrame.tsx` (`openLink`'s `messageLinkSearch`),
+  `apps/web/src/components/chat/LinkedThreadPane.tsx` (its key),
+  `apps/web/src/components/chat/MessagesTimeline.tsx` (`ready`, `useJumpLanding` and
+  `openFoldHolding`, which reads `foldsHolding`),
+  `apps/web/src/components/chat/TimelineUserMessageRow.tsx` (`FoldedMessageHeader`'s `openLabel`
+  prop and its early return to `FoldedSenderHeader`, which draws the same label, summary and
+  chevron; the user row calls `useOpenSender`),
+  `apps/web/src/components/chat/TimelineWorkEntryRow.tsx` (`useThreadReadTarget` calls
+  `useThreadTarget`; the row renders `ThreadSendLink`),
+  `packages/client-runtime/src/work-log/itemDetail.ts` (`threadSendTarget`); their tests
+  `packages/shared/src/threadLinks.test.ts`,
+  `packages/client-runtime/src/work-log/itemDetail.test.ts`,
+  `apps/web/src/components/chat/MarkdownThreadLink.browser.test.tsx`,
+  `apps/web/src/components/chat/McpAppFrame.browser.test.tsx` and
+  `apps/web/src/components/chat/MessagesTimeline.browser.test.tsx`.
+- **Tests:** `packages/shared/src/threadLinks.test.ts` "carries a message id in a v2 and a hosted
+  link, …", "refuses a v2 message tail holding another query, …" and "escapes a v2 message id as a
+  hosted segment, …"; `apps/web/src/messageLinkRoute.test.ts`; `packages/client-runtime/src/work-log/itemDetail.test.ts` "threadSendTarget";
+  the scenario `scripts/scenarios/message-link-opens-thread-at-message.e2e.ts` (the real app and
+  server, a local ACP agent: a link in one thread opens another at a user message, a reply, a reply
+  folded inside a "Worked" group (its fold opens) and a sent message, lands, highlights and focuses
+  it and drops the search param; a missing message says so; a link to a linked machine's thread
+  lands in its read-only pane, which fails if the pane's key is not `linkedThreadTimelineKey`; run
+  it with `cd scripts && e2e run --target web message-link-opens-thread-at-message`).
+  It replaced a browser test that mocked the connection driver, which
+  `t3code/no-mock-soup-in-tests` refuses in a new test since 6068;
+  `ThreadPinned.browser.test.tsx` "waits for the timeline to be ready …", "lands a message link's
+  jump on …", "opens the fold holding a jump's message and lands on its row, …" and "lands a jump
+  in a linked machine's read-only timeline, …" and "ends a pending jump when its thread's timeline
+  closes, …";
+  `MarkdownThreadLink.browser.test.tsx` "opens a message link at its message, …" and "opens a
+  message link to a side chat in its parent's tab, …"; `McpAppFrame.browser.test.tsx` "opens a
+  same-environment message link in T3 at that message" (a fork `it` beside upstream's);
+  `MessagesTimeline.browser.test.tsx` "names the sender as a link to its thread, …" and "names the
+  thread a send reached as a link to the message it left, …" (a modifier or middle click starts no jump).
+- **Conflict guidance:** if upstream gives the thread route a `validateSearch` of its own, merge
+  `message` into it and keep the `beforeLoad` redirect. If upstream changes `threadLinks.ts`'s v2
+  or hosted grammar, keep `?message=` parsing after the thread id and the old form parsing. If
+  `LinkedThreadPane` changes its timeline key, change `linkedThreadTimelineKey` with it. If
+  upstream's folded header gains a control of its own, keep the sender link outside the toggle; if
+  it changes its label, summary or chevron, change `FoldedSenderHeader` with it.
+  `useThreadReadTarget`'s body moved to `ThreadSendLink.tsx`'s `useThreadTarget`: if upstream
+  changes it, carry the change there.
+
+### T3 Code (Fork) tools
+
+LEAD-189 (2026-12-11): agents learn the fork's own tools from one section of the orchestration
+instructions, rather than from each tool's description alone.
+
+- **What:** `T3_CODE_FORK_TOOLS_SECTION` in
+  `packages/provider-core/src/server/orchestrationInstructions.ts`, appended as the last entry of
+  `t3CodeOrchestrationSections()`, so Claude's appended system prompt
+  (`T3_CODE_ORCHESTRATION_INSTRUCTIONS`) and Codex's developer instructions (one
+  `t3_code_orchestration_NN` entry each) carry it whole. One line per tool: pins (`pin: true`;
+  find with `t3_thread_read`, then `t3_message_pin`), `t3_question` `ask` (in a main thread), and
+  message links. Its body lives in the fork's own
+  `packages/provider-core/src/server/forkToolsSection.ts`, which
+  `packages/provider-core/src/server/orchestrationInstructions.ts` imports and re-exports. Its test
+  holds it under 1,000 bytes (655 today). With `t3_message_pin` and `send_to_user`'s `pin` it raised
+  `apps/server/src/provider/agentContextBudget.json`: `claudeSystemAppendBytes` 6272 to 6929,
+  `codexAdditionalContextBytes` 7862 to 8517, `mcpToolListJsonBytes` 66878 to 67673. No eval was run
+  for it (evals call paid models); `evals/mcp-tool-use` has no pin case yet.
+- _Not chosen_ (implementation choices): lines inside upstream's sections (a rebase would
+  conflict on each).
+- **Tests:** `packages/provider-core/src/server/orchestrationInstructions.test.ts` "names each fork
+  tool in one section under 1,000 bytes, …",
+  `apps/server/src/provider/CodexDeveloperInstructions.test.ts` "carries the fork tools section as
+  one whole entry", and the Claude prompt case in
+  `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts` (it includes the section).
+- **Conflict guidance:** keep the section the last entry. A new fork tool agents should know adds
+  one line here; if it would pass 1,000 bytes, ask the owner what to cut.
 
 ### Tracker rows on a handoff
 
@@ -2743,6 +2949,12 @@ devices.
      `settled_how`, `settled_in` and `kept_at` (Questions and decisions, "Stale questions"); every
      existing row reads null, neither. No ledger was read (the brief kept this work off `~/.t3`), and no branch of this
      checkout had a 014.
+   - 015 (`ThreadPinnedBy`, Q682–Q686) adds `fork_thread_pinned_messages`'s `pinned_by` (default
+     `user`) and `kind` (default `message`) ("Pinned messages", "Agents pin"); every pin before it
+     reads as the person's pin of a message. No ledger was read (the brief kept this work off
+     `~/.t3`). A later migration that resets the artifact item watermark, as 006 did, would make
+     the walk read every send_to_user call again and re-pin those the person unpinned: give such a
+     migration a guard for `pin` first.
    - A new value in a TEXT state column needs no migration: `dismissed` (Questions and decisions,
      Dismissing) went into `fork_thread_decision_questions.state`, which has no CHECK.
    - _Rejected:_ new orchestration event types, since official builds reject unknown events on
