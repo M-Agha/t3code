@@ -536,7 +536,7 @@ function RightPanelEmptyState(props: {
             label: msg("Artifacts"),
             description: msg("Pages this thread published to claude.ai or linked to."),
             icon: ShapesIcon,
-            shortcut: "A",
+            shortcut: "R",
             available: true,
             disabledReason: "",
             onClick: props.onAddArtifacts,
@@ -1554,7 +1554,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           {
             label: msg("Artifacts"),
             icon: ShapesIcon,
-            shortcut: "A",
+            shortcut: "R",
             available: true,
             disabledReason: "",
             onClick: props.onAddArtifacts,

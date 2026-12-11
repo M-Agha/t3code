@@ -230,6 +230,52 @@ describe("preview file tab context menu", () => {
   });
 });
 
+describe("surface letters", () => {
+  // Upstream's Subagents took the fork's Artifacts letter in 5967; the first match wins a key.
+  it("are unique in the empty state and the Add menu, so R opens Artifacts and A Subagents", async () => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    const onAddArtifacts = vi.fn();
+    const onAddSubagents = vi.fn();
+    const noop = () => {};
+    await using _screen = await render(
+      <RightPanelTabs
+        {...(panel(DIFF_SURFACE).props as RightPanelTabsProps)}
+        open
+        surfaces={[]}
+        activeSurfaceId={null}
+        keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
+        onAddSubagents={onAddSubagents}
+        subagentsAvailable
+        onAddSideChat={noop}
+        sideChatAvailable
+        onAddDecisions={noop}
+        onAddParked={noop}
+        onAddArtifacts={onAddArtifacts}
+      >
+        {null}
+      </RightPanelTabs>,
+    );
+    const emptyLetters =
+      page.getByLabelText("Open a surface").element().getAttribute("data-surface-launcher-keys") ??
+      "";
+    expect(emptyLetters).toContain("R");
+    expect(new Set(emptyLetters).size).toBe(emptyLetters.length);
+    await userEvent.keyboard("r");
+    expect(onAddArtifacts).toHaveBeenCalledTimes(1);
+    await userEvent.keyboard("a");
+    expect(onAddSubagents).toHaveBeenCalledTimes(1);
+
+    expect(await pressModT()).toBe(true);
+    const menu = page.getByRole("menu");
+    await expect.element(menu).toBeVisible();
+    const menuLetters = [...menu.element().querySelectorAll("[aria-keyshortcuts]")].map((item) =>
+      item.getAttribute("aria-keyshortcuts"),
+    );
+    expect(menuLetters).toContain("R");
+    expect(new Set(menuLetters).size).toBe(menuLetters.length);
+  });
+});
+
 describe("Parked and Artifacts strip tabs", () => {
   it("show their counts and say them in the tab's name, and show none at zero", async () => {
     const parked: RightPanelSurface = { id: "parked", kind: "parked" };

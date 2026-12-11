@@ -831,7 +831,7 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   per-thread singletons like it; MAIN-57, MAIN-58, 2026-11-19), each with its count on its strip
   tab and in the tab's accessible name (open parked items; every artifact row): `surfaceCounts` on
   `RightPanelTabs`, filled by ChatView from the snapshot. Their add-panel letters are K (Parked) and
-  A (Artifacts), their icons the palette's `ArchiveIcon` and `ShapesIcon`; a bare `/park` and the
+  R (Artifacts; A until 5967, when upstream's Subagents took A), their icons the palette's `ArchiveIcon` and `ShapesIcon`; a bare `/park` and the
   palette's "Show parked items" (not in a side chat) / "Show artifacts" open them. `decisions.toggle`
   still toggles the Tracker alone. Its user-visible name is Tracker everywhere (its tab, both
   add-panel menus, the command palette's "Show Tracker", the keybinding's "Tracker: Toggle" in
@@ -2908,7 +2908,14 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `closedViewStore.ts`'s check and `rightPanelStore.ts`'s `singletonSurface`. Since 5967
        upstream's `subagents` surface has its own palette action (`activeThread != null`, before
        the fork's) and a tab activity state, `tabActivityState`; a fork tab's count names it in the
-       tab's accessible name only when that state is null. Since 5864 upstream lazy-loads its panels in
+       tab's accessible name only when that state is null. A surface letter picks the first
+       available action that has it, so the fork's add-panel letters, Q (Tracker), K (Parked) and
+       R (Artifacts), must stay unique against upstream's in both lists, `RightPanelEmptyState`'s
+       `actions` and `addSurfaceActions`; `RightPanelTabs.browser.test.tsx` "surface letters" fails
+       on a repeat. Since 5954 upstream can draw a thread in a pop-out window (a desktop lab, off by
+       default) and moved its own focus and key handling to the owner window (`useOwnerWindow`);
+       the fork's Tracker, Parked and Artifacts panels still read the main window's
+       `document.activeElement` and are untested in a pop-out. Since 5864 upstream lazy-loads its panels in
        `RightPanelSurfaceContent.tsx` behind `Suspense` (`apps/web/src/components/chat/rightPanelSurfacePreload.ts`); the fork's
        panels stay eager imports, and `preloadRightPanelSurface` leaves their kinds to its default.
      - The `decisions.toggle` shortcut: `packages/contracts/src/keybindings.ts`,
@@ -3408,15 +3415,17 @@ uninstall`, then reopen it.
   and in that upgrade's verify; `apps/web/src/components/settings/ProviderModelsSection.browser.test.tsx`
   "keeps custom model drafts until they save …" failed in that baseline only.
 - The fork's `apps/web/src/components/chat/UnreadFromHere.browser.test.tsx` "does not jump after the
-  user scrolled to the end before the divider was decided" failed once (the divider was at the top)
-  in the second 5864 verify's full suite, and passed in that verify's fork test files, in the first
-  5864 verify and three times out of three alone (16 tests). Why the load lets the jump through is
-  _unverified_; a guess is that the scroll-to-end command lands before upstream's opening restore
-  settles and reads as that restore. In the 5980 upgrade it failed in the full suite and passed in
-  verify's fork test files again, but failed alone three times out of three on both the rebased
-  head and the pre-rebase `fork/main-pre-5980` (5941), on the installer Mac: the rebase did not
-  cause it, and on that Mac it is not load alone. In the 6068 upgrade, on the personal Mac, it passed
-  in both the fork test files and the full suite.
+  user scrolled to the end before the divider was decided" is a fork test carried as noise, not
+  fixed: it fails intermittently, always the same way (the divider is at the top). On
+  `fork/main` at 5980 on the installer Mac, the whole file run alone failed 4 runs in 5 from the
+  repo root and 1 in 5 from `apps/web` (a reviewer's 9 runs: 6 failed, from both directories), and
+  it failed the same on the pre-rebase `fork/main-pre-5980` (5941). Run alone with `-t`, the case
+  passed 4 of 4, so the earlier cases in the file take part. It failed in the 5864 and 5980 full
+  suites and passed in both upgrades' fork test files, so a pass of this file in `verify` proves
+  nothing. In the 6068 upgrade, on the personal Mac, it passed in both the fork test files and the
+  full suite. The cause is _unverified_: a guess from `useUnreadDivider` is that the test's
+  scroll-to-end lands while `listReady` is still false, which the hook reads as upstream's opening
+  restore, so the jump still runs. Fixing it (in the test or in the jump) is open.
 - Run tests by hand from a shell T3 Code started (an agent's terminal) with
   `env -u T3CODE_PORT -u T3CODE_HOST`: with the service's values inherited, every web browser test
   that renders `AppRoot` over the fake environment hangs to its 15 s timeout (checked on the plain
