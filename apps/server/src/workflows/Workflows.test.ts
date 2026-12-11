@@ -15,6 +15,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as SchemaGetter from "effect/SchemaGetter";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import * as Stream from "effect/Stream";
@@ -2812,6 +2813,12 @@ it.effect(
     Effect.gen(function* () {
       const { boot } = yield* harness();
       const noTime = Schema.Struct({ scheduledAt: Schema.optionalKey(Schema.String) });
+      const oneWay = Schema.String.pipe(
+        Schema.decodeTo(Schema.Struct({}), {
+          decode: SchemaGetter.transform(() => ({})),
+          encode: SchemaGetter.transform(() => "x"),
+        }),
+      );
       const definitions = [
         workflow(
           "strict",
@@ -2851,8 +2858,20 @@ it.effect(
           "throwing",
           {
             version: 1,
-            payload: Schema.declare((u: unknown): u is Tick => (u as Tick).scheduledAt.length > 0),
+            payload: Schema.declare((_u: unknown): _u is Tick => {
+              throw new Error("check throws");
+            }),
             triggers: [daily("09:00")],
+          },
+          () => Effect.void,
+        ),
+        // Encodes `{}` (as `start` reads it) but cannot decode it: listed, so the check is the encode.
+        workflow(
+          "encodable",
+          {
+            version: 1,
+            payload: oneWay,
+            triggers: [daily("09:00") as Trigger<typeof oneWay.Type>],
           },
           () => Effect.void,
         ),
@@ -2866,7 +2885,7 @@ it.effect(
             .map((summary) => summary.name),
         ),
       );
-      assert.deepStrictEqual(yield* boot(listed, definitions), ["loose"]);
+      assert.deepStrictEqual(yield* boot(listed, definitions), ["loose", "encodable"]);
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
