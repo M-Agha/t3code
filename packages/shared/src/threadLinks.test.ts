@@ -350,6 +350,23 @@ describe("hosted thread links", () => {
     expect(relabelThreadLinks(hosted, local, titlesIn({ "env-1": { "thread-1": "Build" } }))).toBe(
       "[Build](t3-thread://v2/env-1/thread-1?message=item%2E1)",
     );
+
+    // A self-hosted app's link, and the in-app route: `?message=` is the one query read.
+    const origin = "https://t3.example.com:8443";
+    const origins = [origin];
+    const selfHosted = hostedThreadLink({ ...thread, messageId: "m:1" }, origin);
+    expect(selfHosted).toBe(`${origin}/threads/env-1/thread-1?message=m%3A1`);
+    expect(parseThreadLinkHref(selfHosted, origins)).toEqual({
+      ...thread,
+      hosted: true,
+      messageId: "m:1",
+    });
+    expect(parseThreadLinkHref(`${origin}/env-1/thread-1?message=m1`, origins)).toEqual({
+      ...thread,
+      hosted: true,
+      messageId: "m1",
+    });
+    expect(parseThreadLinkHref(`${origin}/env-1/thread-1?message=m1&x=1`, origins)).toBeNull();
   });
 
   it("refuses a v2 message tail holding another query, a fragment, a second `?`, or an empty, blank or undecodable id, as the hosted form does", () => {
