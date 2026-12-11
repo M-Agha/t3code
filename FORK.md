@@ -2510,7 +2510,8 @@ by hand only from the CLI (`t3 workflow start`); the Workflows page has no start
 
 - **What it does:** a "Run now" menu in the Workflows page header (`WorkflowRunNow.tsx`) lists the
   environment's workflows a person may start (`WorkflowSummary.scheduled`: a schedule starts it and
-  its payload takes `{}`, `Schema.is(payload)({})` in `WorkflowEngine.ts`) and starts the one picked
+  its payload takes `{}`, read as `start` reads it, by encoding, in `WorkflowEngine.ts`, so a check
+  that throws on `{}` unlists the workflow instead of failing the list) and starts the one picked
   through `workflows.start`, which calls the `Workflows.start` that `t3 workflow start` reaches
   through the MCP handler, with no payload (`{}`) and a fresh `randomUUID()` key, so each press is a
   run of its own. It then opens the run at `/workflows?env=<env>&run=<run>`. It needs the operate
@@ -2526,16 +2527,20 @@ by hand only from the CLI (`t3 workflow start`); the Workflows page has no start
   no first sighting: one would open the next morning's offer before the upgrader's own morning run
   and question. A `scheduledAt` that is no time still means "fork/main's build only". Nothing in the
   repo starts the workflow with `{}` (searched `scripts/`, `docs/`, `evals/`). `daily` is typed for a
-  payload no wider than `Tick`, so the file casts its trigger (`EIGHT_O_CLOCK`); nothing reads the
-  trigger's type at run time.
+  payload no wider than `Tick`, so the file casts its trigger (`EIGHT_O_CLOCK`) to `TriggerOf`, a
+  local copy of upstream's `Trigger` type: the installed copy in `~/.t3/workflows` has no repo path
+  to import it from. Nothing reads the trigger's type at run time.
 - **Two presses:** two runs. While a run holds the checkout (it claimed), the next one ends skipped,
   "run <id> of upstream-upgrade holds the checkout", and the page shows that run. Two presses before
   either claims both ask; the claim lets one go on (`claim` in the file).
 - **Until an older version's runs end** (version 5 is installed on both Macs at this writing; 7
   once #45 is): the server holds the version 8 file back while such a run is unfinished
-  (`WorkflowRuntime.ts`, HELD_RETRY), and the summary lists that version, whose `Tick` refuses
-  `{}`: Run now does not offer it, and `t3 workflow start upstream-upgrade` with no input is
-  refused. (Read, not run.)
+  (`WorkflowRuntime.ts`, HELD_RETRY). The older version stays defined only while the server that
+  loaded it keeps running (`good` is in memory): its summary is listed, its `Tick` refuses `{}`, so
+  Run now does not offer it and `t3 workflow start upstream-upgrade` with no input is refused.
+  After the restart an install causes, no version of it is defined: Run now lists nothing for it,
+  and the CLI says "No workflow named upstream-upgrade is registered." until the old runs end.
+  (Read, not run.)
 - _Rejected:_ `Tick.scheduledAt` optional in upstream's `triggers.ts` (r1, LEAD-140: every scheduled
   workflow would take `{}` and read `undefined`, upstream's skill example among them); a `byHand`
   flag in the payload (a CLI start would have to type it); the run's origin on `self`, read from the
