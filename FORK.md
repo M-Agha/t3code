@@ -84,7 +84,7 @@ reasons are the ones they accepted.
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
 upstream release the fork sits on (`git merge-base fork/main upstream/main`). Today that is
-`v0.1.16-nightly.20261209.5980`, whose last upstream migration is 133.
+`v0.1.16-nightly.20261211.6068`, whose last upstream migration is 135.
 
 ### Questions and decisions
 
@@ -2673,7 +2673,7 @@ devices.
   sends"; `otelEnvironment.test.ts` "is off by default and on with T3CODE_TELEMETRY_ENABLED=true";
   `apps/server/src/cloud/relayTracing.test.ts` "reports the server's relay tracing policy";
   `apps/desktop/src/ipc/methods/window.test.ts` "reads the desktop host opt-out";
-  `DesktopShellEnvironment.test.ts` "holds back a cached telemetry opt-in until the user's shell
+  `apps/desktop/src/shell/DesktopShellEnvironment.test.ts` "holds back a cached telemetry opt-in until the user's shell
   answers" and "takes PATH and opt-outs from a fallback shell, never its opt-in";
   `forkServiceRuntime.test.ts` "refuses to build with a relay traces token in the environment,
   .env.local or .env"; `runtime.test.ts` "exports only the spans after the desktop's undecided
@@ -3105,6 +3105,15 @@ it fails instead. The steps below are what the script encodes and what stays a p
      keep both.
    - `apps/server/src/provider/agentContextBudget.json` must equal the measured size exactly; the fork's
      `t3_park` adds to `mcpToolListJsonBytes`. Set it from `AgentContextBudget.test.ts`'s output.
+   - Lint rules bind fork files as they bind upstream's. Since 6068: `t3code/no-mock-soup-in-tests`
+     (upstream #53201) bans `vi.mock`, `vi.doMock` and `Layer.mock` in tests, and upstream exempts
+     its own older tests through `oxlint-plugin-t3code/legacy-mock-soup-allowlist.json`. A fork test
+     that mocked before the rule carries one file-level
+     `oxlint-disable t3code/no-mock-soup-in-tests -- …` instead (a lowered bar: the allowlist is
+     upstream's file, and editing it would conflict at every rebase). This lists them:
+     `git grep -l 'oxlint-disable t3code/no-mock-soup-in-tests' -- '*.ts' '*.tsx'`. A new fork test follows the rule.
+     `t3code/require-suppression-reason` refuses `@effect-diagnostics`, so the fork's directives are
+     `oxlint-disable[-next-line] effecttsgo/<rule> -- <reason>`.
 4. **On a conflict, re-apply the intent, not the old hunk.** If upstream rebuilt a seam the fork used
    (for example, the right panel's surfaces or the composer's slash commands), attach the feature to
    the new seam the way upstream's own features now do, and record the change here.
@@ -3119,6 +3128,12 @@ it fails instead. The steps below are what the script encodes and what stays a p
      drops that tool's last annotation. `AgentContextBudget.test.ts` caught it in the 5024 rebase.
    - Fix-ups go in as `git commit --fixup=<fork commit>`, then
      `GIT_SEQUENCE_EDITOR=true git rebase -i --autosquash <tag>`, so each fork commit stays whole.
+     A fix to code goes into the commit that wrote that code (`git log -S '<old text>' <tag>..` names
+     it). When that commit is older than later ones touching the same lines, `--fixup` made at HEAD
+     cannot reach it: mark it `edit` in `git rebase -i <tag>`, make the fix there, and resolve each
+     later commit's hunk to its intent on the new code; the tree must end the same as before
+     (`git diff <old head>` empty). Only a one-line lint header or directive a new upstream rule
+     asks for may go into the newest fork commit touching the file.
 5. **Check:** `node scripts/fork/upstream-sync.ts verify --target <tag>` runs,
    with vp under the validated Node, `vp run check:changed <tag>` (the typecheck, lint, and the
    test files beside the changed files), then every test file the fork adds or changes, then the
@@ -3276,6 +3291,10 @@ uninstall`, then reopen it.
   upstream too: APFS is case-insensitive, so the two icon spellings are one file.
 - `check:changed`'s "unused patches" step has failed intermittently on a pnpm peer-dependency warning
   (`@tiptap/core`), also on clean branches.
+- Since 6068 the "unused patches" step always fails, on `ERR_PNPM_PEER_DEP_ISSUES` for `apps/docs`
+  (`@astrojs/markdown-satteri` 0.4.10 installed, `@astrojs/mdx@8.2.0` wants ^0.5.0): the same
+  lockfile-less install of the plain `v0.1.16-nightly.20261211.6068` tag's manifests fails the same
+  way. A retry does not help; it lasts until upstream moves either package.
 - `apps/web/src/components/ChatView.browser.test.tsx` "a shortcut conditioned on rightPanelOpen sees
   the thread's open right panel" times out when the whole file runs on this Mac, and passes alone.
   It fails the same on the plain `v0.1.11-nightly.20261117.4825` and `v0.1.11-nightly.20261118.4864`
@@ -3359,10 +3378,31 @@ uninstall`, then reopen it.
   with `env -u DO_NOT_TRACK` all 7 of the file's tests pass), and
   `apps/server/src/vcs/GitVcsDriver.test.ts` "restores empty checkpoints without changing paths
   outside the workspace" (git exits 128 in its nested repository). The same eighteen fail on the
-  plain `v0.1.16-nightly.20261209.5980` tag (its baseline) and in that upgrade's verify.
+  plain `v0.1.16-nightly.20261209.5980` tag (its baseline) and in that upgrade's verify. On the
+  plain `v0.1.16-nightly.20261211.6068` tag (its baseline) and in that upgrade's verify, fifteen of
+  them fail (the three `AnalyticsService.test.ts` cases pass), and
+  `apps/server/src/assets/AssetAccess.test.ts` "issues URLs the contracts accept for images in deeply
+  nested folders" fails beside them (`ENAMETOOLONG` from `mkdir`: the nested path passes macOS's
+  1024-byte path limit).
 - `apps/desktop/src/backend/DesktopBackendManager.test.ts` "waits out a slow startup and reports one
   that never becomes ready" failed in the `v0.1.16-nightly.20261209.5980` baseline only (the desktop
   package exited 1 there) and passed in that upgrade's verify; the fork does not touch it.
+- `apps/web/src/components/pullRequest/PullRequestDetailPanel.permissions.browser.test.tsx` "keeps a
+  merge and a review on the head the reader was shown until they load new commits" failed in the
+  `v0.1.16-nightly.20261211.6068` baseline only and passed in that upgrade's verify.
+- `apps/server/src/peer/handoff/ThreadHandoff.test.ts` "a thread whose subagents were stopped moves
+  with their task and their work" fails alone, not from load, between one run in twelve and one in
+  thirty-five, at its second `a.handoff.start` ("The thread is running a turn"). The test is
+  upstream's (already in 5980, unchanged to 6068); the fork adds a pin step (`setPinned`) just before
+  that start, and its Tracker rows' seam in `ThreadHandoff.ts`. In the 6068 upgrade the failing
+  projection held a second run, still running, started by the stopped subagent's completion delivery
+  (`delegatedCompletion` generation 1) before the test's `completion-delivery.dispose` landed: a race
+  in upstream's test with upstream's delivery (the fork dispatches no run there). On the rebased head
+  it failed 4 of 46 runs alone with the fork's pin lines and 3 of 60 with them removed, the same way;
+  the plain tag was not run. It passed in the 6068 baseline and failed once in that verify's fork
+  test files. Waiting for the run to end before the start would hang: `CapturingCodexAdapter` holds
+  every turn on the test's `holdTurn`, which it releases once. A failure elsewhere in the test, or
+  one whose extra run is not the completion wake, is not this entry.
 - `apps/web/src/components/Sidebar.search.browser.test.tsx` "keeps the search query and results
   after opening a result" (a click timeout) fails on the plain `v0.1.15-nightly.20261207.5864` tag
   and in that upgrade's verify; `apps/web/src/components/settings/ProviderModelsSection.browser.test.tsx`
@@ -3375,7 +3415,8 @@ uninstall`, then reopen it.
   settles and reads as that restore. In the 5980 upgrade it failed in the full suite and passed in
   verify's fork test files again, but failed alone three times out of three on both the rebased
   head and the pre-rebase `fork/main-pre-5980` (5941), on the installer Mac: the rebase did not
-  cause it, and on that Mac it is not load alone.
+  cause it, and on that Mac it is not load alone. In the 6068 upgrade, on the personal Mac, it passed
+  in both the fork test files and the full suite.
 - Run tests by hand from a shell T3 Code started (an agent's terminal) with
   `env -u T3CODE_PORT -u T3CODE_HOST`: with the service's values inherited, every web browser test
   that renders `AppRoot` over the fake environment hangs to its 15 s timeout (checked on the plain
