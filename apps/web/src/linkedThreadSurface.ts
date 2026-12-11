@@ -7,10 +7,25 @@ export type LinkedThreadSurface = {
   kind: "linked-thread";
 } & LinkedThreadTarget;
 
+type LinkedThreadPlace = Pick<
+  LinkedThreadTarget,
+  "viaEnvironmentId" | "environmentId" | "threadId"
+>;
+
+const linkedThreadSurfaceId = (target: LinkedThreadPlace): LinkedThreadSurface["id"] =>
+  `linked-thread:${encodeURIComponent(target.viaEnvironmentId)}:${encodeURIComponent(target.environmentId)}:${encodeURIComponent(target.threadId)}`;
+
+/**
+ * Fork (Message links): the key its read-only timeline runs jumps under, in a tab or on its own page.
+ * No ":" so the timeline finds no environment thread behind it.
+ */
+export const linkedThreadTimelineKey = (target: LinkedThreadPlace): string =>
+  `linked-${encodeURIComponent(linkedThreadSurfaceId(target))}`;
+
 /** One tab per thread and the environment it is read through, so opening it again focuses it. */
 export function linkedThreadSurface(target: LinkedThreadTarget): LinkedThreadSurface {
   return {
-    id: `linked-thread:${encodeURIComponent(target.viaEnvironmentId)}:${encodeURIComponent(target.environmentId)}:${encodeURIComponent(target.threadId)}`,
+    id: linkedThreadSurfaceId(target),
     kind: "linked-thread",
     viaEnvironmentId: target.viaEnvironmentId,
     environmentId: target.environmentId,

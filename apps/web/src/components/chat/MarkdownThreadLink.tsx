@@ -133,6 +133,8 @@ export function MarkdownThreadLink(props: {
                       },
                       intent,
                       navigate,
+                      // Fork (Message links): FORK.md, "Message links".
+                      messageId: props.link.messageId,
                     }),
                   // Outside a thread there is no panel to read it in.
                   { panel: panelRef !== null },
@@ -161,6 +163,8 @@ export function MarkdownThreadLink(props: {
       record={{ ...ref, title }}
       projectId={resolved?.metadata.projectId ?? null}
       copyMarkdown={formatHostedThreadLink(ref, title, configuredHostedAppUrl())}
+      // Fork (Message links): FORK.md, "Message links".
+      messageId={props.link.messageId}
     />
   );
 }
