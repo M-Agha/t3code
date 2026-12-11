@@ -59,7 +59,7 @@ vi.mock(import("@tanstack/react-router"), async (importOriginal) => ({
 
 import { assistantCitationFromLocation } from "~/lib/assistantCitationNavigation";
 import { serverEnvironment } from "~/state/server";
-import { act, render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import type { TimelineEntry } from "../../session-logic";
 import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { toastManager } from "../ui/toast";
@@ -67,7 +67,9 @@ import { useDecisionsPanelTab } from "./decisionsPanelTabStore";
 import { MessagesTimeline, type MessagesTimelineHistoryControls } from "./MessagesTimeline";
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 import { type ThreadDecisionActions, ThreadDecisionsPanel } from "./ThreadDecisions";
+import { LANDED_HIGHLIGHT_MS, usePinnedJumpStore } from "./pinnedJumpStore";
 import { usePinnedJump } from "./ThreadPinned";
+import { linkedThreadTimelineKey } from "../../linkedThreadSurface";
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-local");
 const threadRef = { environmentId: ENVIRONMENT_ID, threadId: ThreadId.make("thread-pins") };
@@ -104,11 +106,15 @@ const pinOf = (
   role: ThreadPinnedMessage["role"],
   firstLine: string,
   minutes: number,
+  more: Partial<Pick<ThreadPinnedMessage, "pinnedBy" | "kind">> = {},
 ): ThreadPinnedMessage => ({
   messageId: MessageId.make(id),
   role,
   firstLine,
   createdAt: minutesAgo(minutes),
+  pinnedBy: "user",
+  kind: "message",
+  ...more,
 });
 
 /** What the subscription delivers next. */
@@ -184,12 +190,14 @@ const Tracker = (props: {
   readonly rows: ReadonlyArray<MessagesTimelineRow>;
   readonly history: MessagesTimelineHistoryControls;
   readonly onScroll: (index: number) => void;
+  readonly ready?: boolean;
 }) => {
   usePinnedJump({
     threadKey: scopedThreadKey(threadRef),
     entries: props.entries,
     rows: props.rows,
     historyControls: props.history,
+    ready: props.ready ?? true,
     scrollToRowIndex: props.onScroll,
   });
   return (
@@ -355,7 +363,7 @@ it("pages history back to a pin of yours not yet loaded, and says so when it is 
   await screen.getByRole("button", { name: /^Show in the chat: From long ago/ }).click();
   await expect
     .poll(() => add.mock.calls.map(([toast]) => toast.title))
-    .toEqual(["This pinned message is not in the chat"]);
+    .toEqual(["This message is not in the chat"]);
   expect(onScroll).toHaveBeenCalledTimes(1);
   add.mockRestore();
 });
@@ -498,7 +506,7 @@ it("ends a jump whose page fails, saying why, and reads no error left from befor
   await screen.rerender(tracker({ error: "x" }));
   await expect
     .poll(() => add.mock.calls.map(([toast]) => [toast.title, toast.description]))
-    .toEqual([["This pinned message is not in the chat", "x"]]);
+    .toEqual([["This message is not in the chat", "x"]]);
   expect(onLoadEarlier).toHaveBeenCalledTimes(1);
   expect(onScroll).not.toHaveBeenCalled();
   add.mockRestore();
@@ -513,7 +521,7 @@ it("unpins from the tab, moving focus to the next row, and to the tab once none 
   await screen.getByRole("button", { name: "Unpin: Ship it now" }).click();
   expect(state.setPinned).toHaveBeenCalledWith({
     environmentId: ENVIRONMENT_ID,
-    input: { threadId: threadRef.threadId, messageId: "u1", pinned: false },
+    input: { threadId: threadRef.threadId, messageId: "u1", pinned: false, kind: "message" },
   });
   await pinsAre([A1]);
   await expect
@@ -595,7 +603,7 @@ it("puts Pin with each message's actions, yours and the agent's, and it reads Un
   await act(async () => named("Pin this message")[0]!.click());
   expect(state.setPinned).toHaveBeenCalledWith({
     environmentId: ENVIRONMENT_ID,
-    input: { threadId: threadRef.threadId, messageId: "u1", pinned: true },
+    input: { threadId: threadRef.threadId, messageId: "u1", pinned: true, kind: "message" },
   });
 
   await pinsAre([pinOf("u1", "user", "Ship it", 10)]);
@@ -604,7 +612,7 @@ it("puts Pin with each message's actions, yours and the agent's, and it reads Un
   await act(async () => named("Unpin this message")[0]!.click());
   expect(state.setPinned).toHaveBeenLastCalledWith({
     environmentId: ENVIRONMENT_ID,
-    input: { threadId: threadRef.threadId, messageId: "u1", pinned: false },
+    input: { threadId: threadRef.threadId, messageId: "u1", pinned: false, kind: "message" },
   });
 
   // A refused pin says so.
@@ -622,4 +630,203 @@ it("puts Pin with each message's actions, yours and the agent's, and it reads Un
       ],
     ]);
   add.mockRestore();
+});
+
+// Fork (Agent pins, Message links): FORK.md, "Pinned messages" and "Message links".
+const sentEntry = (id: string, text: string) =>
+  ({
+    id,
+    kind: "sent-message",
+    createdAt: minutesAgo(9),
+    runId: RunId.make("run-a1"),
+    text,
+  }) satisfies TimelineEntry;
+
+const sentRow = (id: string, text: string) =>
+  ({ kind: "sent-message", id, createdAt: minutesAgo(9), text }) satisfies MessagesTimelineRow;
+
+it("pins a sent message as a sent pin, and reads Unpin once pinned", async () => {
+  reset([]);
+  const props = timelineProps([
+    entry("u1", "user", "Ship it"),
+    sentEntry("item-s1", "## The diff"),
+  ]);
+  const container = document.createElement("div");
+  container.style.cssText = "height: 800px; width: 900px; display: flex; flex-direction: column;";
+  await using _screen = await render(
+    <SharedTooltipProvider>
+      <MessagesTimeline {...props} />
+    </SharedTooltipProvider>,
+    { container },
+  );
+  const named = (label: string) => [
+    ...container.querySelectorAll<HTMLButtonElement>(
+      `[data-timeline-row-kind="sent-message"] button[aria-label="${label}"]`,
+    ),
+  ];
+  await expect.poll(() => named("Pin this message").length, { timeout: 10_000 }).toBe(1);
+  await act(async () => named("Pin this message")[0]!.click());
+  expect(state.setPinned).toHaveBeenCalledWith({
+    environmentId: ENVIRONMENT_ID,
+    input: { threadId: threadRef.threadId, messageId: "item-s1", pinned: true, kind: "sent" },
+  });
+  await pinsAre([pinOf("item-s1", "assistant", "## The diff", 9, { kind: "sent" })]);
+  await expect.poll(() => named("Unpin this message").length).toBe(1);
+  await act(async () => named("Unpin this message")[0]!.click());
+  expect(state.setPinned).toHaveBeenLastCalledWith({
+    environmentId: ENVIRONMENT_ID,
+    input: { threadId: threadRef.threadId, messageId: "item-s1", pinned: false, kind: "sent" },
+  });
+});
+
+it("marks an agent's pin, and jumps to a sent pin in the timeline, not through the citation reveal", async () => {
+  const SENT = pinOf("item-s1", "assistant", "## The diff", 9, { kind: "sent", pinnedBy: "agent" });
+  reset([U1, SENT]);
+  useDecisionsPanelTab.setState({ tab: "pinned" });
+  const onScroll = vi.fn();
+  const entries = [entry("u1", "user"), sentEntry("item-s1", "## The diff")];
+  const rows = [row("u1", "user"), sentRow("item-s1", "## The diff")];
+  await using screen = await render(
+    <Tracker entries={entries} rows={rows} history={history(false)} onScroll={onScroll} />,
+  );
+  const sent = screen.getByRole("button", {
+    name: "Show in the chat: The diff, by the agent, 9m ago, pinned by the agent",
+  });
+  await expect.element(sent).toHaveTextContent("Agent·9m ago·Pinned by the agentThe diff");
+  // The person's own pin carries no mark.
+  await expect
+    .element(screen.getByRole("button", { name: "Show in the chat: Ship it now, by you, 5m ago" }))
+    .toBeVisible();
+  await sent.click();
+  await expect.poll(() => onScroll.mock.calls).toEqual([[1]]);
+  expect(state.navigate).not.toHaveBeenCalled();
+  // Unpin sends the pin's kind back.
+  await screen.getByRole("button", { name: "Unpin: The diff" }).click();
+  expect(state.setPinned).toHaveBeenLastCalledWith({
+    environmentId: ENVIRONMENT_ID,
+    input: { threadId: threadRef.threadId, messageId: "item-s1", pinned: false, kind: "sent" },
+  });
+});
+
+it("waits for the timeline to be ready before it jumps or says a message is missing", async () => {
+  reset([]);
+  const onScroll = vi.fn();
+  const add = vi.spyOn(toastManager, "add").mockReturnValue("toast");
+  const tracker = (ready: boolean, entries: ReadonlyArray<TimelineEntry>) => (
+    <Tracker
+      entries={entries}
+      rows={entries.map((one) => row(one.id, "user"))}
+      history={history(false)}
+      onScroll={onScroll}
+      ready={ready}
+    />
+  );
+  // A link opens a thread not loaded yet: its empty timeline is not "not in the chat".
+  await using screen = await render(tracker(false, []));
+  await act(async () => usePinnedJumpStore.getState().start(scopedThreadKey(threadRef), "u1"));
+  await screen.rerender(tracker(false, [entry("u1", "user")]));
+  expect(onScroll).not.toHaveBeenCalled();
+  expect(add).not.toHaveBeenCalled();
+  await screen.rerender(tracker(true, [entry("u1", "user")]));
+  await expect.poll(() => onScroll.mock.calls).toEqual([[0]]);
+
+  await act(async () => usePinnedJumpStore.getState().start(scopedThreadKey(threadRef), "gone"));
+  await expect
+    .poll(() => add.mock.calls.map(([toast]) => toast.title))
+    .toEqual(["This message is not in the chat"]);
+  add.mockRestore();
+});
+
+it.each([
+  { name: "a user message", id: "u1" },
+  { name: "a reply", id: "a1" },
+  { name: "a sent message", id: "item-s1" },
+])(
+  "lands a message link's jump on $name: the row pulses its outline, then keeps focus",
+  async ({ id }) => {
+    reset([]);
+    const props = timelineProps([
+      entry("u1", "user", "Ship it"),
+      entry("a1", "assistant", "Done"),
+      sentEntry("item-s1", "The diff"),
+    ]);
+    const container = document.createElement("div");
+    container.style.cssText = "height: 800px; width: 900px; display: flex; flex-direction: column;";
+    await using _screen = await render(
+      <SharedTooltipProvider>
+        <MessagesTimeline {...props} />
+      </SharedTooltipProvider>,
+      { container },
+    );
+    const rowOf = () => container.querySelector<HTMLElement>(`[data-timeline-row-id="${id}"]`);
+    await expect.poll(() => rowOf() !== null, { timeout: 10_000 }).toBe(true);
+    await act(async () => usePinnedJumpStore.getState().start(props.routeThreadKey, id));
+    await expect.poll(() => rowOf()?.dataset.jumpLanded).toBe("highlight");
+    expect(document.activeElement).toBe(rowOf());
+    expect(rowOf()?.tabIndex).toBe(-1);
+    // Only that row.
+    expect(container.querySelectorAll("[data-jump-landed]")).toHaveLength(1);
+    // Drawn inside the row: its wrapper clips paint at the row's box (`contain: content`).
+    const outline = getComputedStyle(rowOf() ?? container);
+    expect(
+      Number.parseFloat(outline.outlineOffset) + Number.parseFloat(outline.outlineWidth),
+    ).toBeLessThanOrEqual(0);
+    await expect
+      .poll(() => rowOf()?.dataset.jumpLanded, { timeout: LANDED_HIGHLIGHT_MS + 2000 })
+      .toBe("");
+    expect(document.activeElement).toBe(rowOf());
+  },
+);
+
+it("lands a jump in a linked machine's read-only timeline, keyed as the link opens it", async () => {
+  reset([]);
+  const key = linkedThreadTimelineKey({
+    viaEnvironmentId: ENVIRONMENT_ID,
+    environmentId: EnvironmentId.make("laptop"),
+    threadId: ThreadId.make("there"),
+  });
+  const props = {
+    ...timelineProps([entry("u1", "user", "Ship it"), sentEntry("item-s1", "The diff")]),
+    routeThreadKey: key,
+    canOperateThread: false,
+  };
+  const container = document.createElement("div");
+  container.style.cssText = "height: 800px; width: 900px; display: flex; flex-direction: column;";
+  await using _screen = await render(
+    <SharedTooltipProvider>
+      <MessagesTimeline {...props} />
+    </SharedTooltipProvider>,
+    { container },
+  );
+  const rowOf = () => container.querySelector<HTMLElement>('[data-timeline-row-id="item-s1"]');
+  await expect.poll(() => rowOf() !== null, { timeout: 10_000 }).toBe(true);
+  await act(async () => usePinnedJumpStore.getState().start(key, "item-s1"));
+  await expect.poll(() => rowOf()?.dataset.jumpLanded).toBe("highlight");
+  expect(document.activeElement).toBe(rowOf());
+});
+
+// Fork (Message links): FORK.md, "Message links".
+it("ends a pending jump when its thread's timeline closes, and keeps it across a remount", async () => {
+  reset([]);
+  const tracker = (key: string) => (
+    <Tracker
+      key={key}
+      entries={[]}
+      rows={[]}
+      history={history(false)}
+      onScroll={() => {}}
+      ready={false}
+    />
+  );
+  const screen = await render(tracker("first"));
+  await act(async () => usePinnedJumpStore.getState().start(scopedThreadKey(threadRef), "u1"));
+  // The close ends the jump a task later (openJumpTimeline's timer), unless the thread reopened.
+  using _timers = fakeTimers();
+  // A new key unmounts the timeline and mounts another for the same thread in one commit.
+  await screen.rerender(tracker("second"));
+  await act(() => vi.runOnlyPendingTimers());
+  expect(usePinnedJumpStore.getState().jump).toMatchObject({ messageId: "u1" });
+  await screen.unmount();
+  await act(() => vi.runOnlyPendingTimers());
+  expect(usePinnedJumpStore.getState().jump).toBeNull();
 });
