@@ -379,13 +379,17 @@ const QuestionTool = Tool.make("t3_question", {
 const MessagePinTool = Tool.make("t3_message_pin", {
   ...commandTool,
   description:
-    "Pin one message of a thread in the user's Pinned tab, for content they must find later: a user message, an agent reply, or a finished send_to_user message. `itemId`: the item's id from t3_thread_read (send_to_user messages are in `view: \"activity\"`); for an item it lists with another `sourceThreadId`, pass that as `threadId`. Returns a link that opens the thread at that message. The user unpins; there is no unpin tool.",
+    "Pin one message of a thread in the user's Pinned tab, for content they must find later: a user message, an agent reply, or a finished send_to_user message. `itemId`: the item's id from t3_thread_read (send_to_user messages are in `view: \"activity\"`); for an item it lists with another `sourceThreadId`, pass that as `threadId`. Returns `messageLink`, which opens the thread at that message, and `link`, the thread's own. The user unpins; there is no unpin tool.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: ThreadId,
     itemId: TurnItemId,
   }),
-  success: Schema.Struct({ messageId: Schema.String, link: Schema.String }),
+  success: Schema.Struct({
+    messageId: Schema.String,
+    link: Schema.String,
+    messageLink: Schema.String,
+  }),
   dependencies: [...commandTool.dependencies, ThreadDecisions.ThreadDecisions],
 })
   .annotate(Tool.Title, "Pin a message")
