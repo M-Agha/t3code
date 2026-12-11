@@ -7,11 +7,8 @@ import { parseTimeOfDay } from "../scheduledTasks/Schedule.ts";
 import { checkOptions, durationOf } from "./options.ts";
 import type { Issue, PullRequest } from "./WorkflowForge.ts";
 
-/**
- * The time a scheduled run was due, which is not the time it started. Absent when a person started
- * the run (Run now, `t3 workflow start`): only a schedule says when a run was due.
- */
-export const Tick = Schema.Struct({ scheduledAt: Schema.optionalKey(Schema.String) });
+/** The time a scheduled run was due, which is not the time it started. */
+export const Tick = Schema.Struct({ scheduledAt: Schema.String });
 export type Tick = typeof Tick.Type;
 
 /** A request to a workflow's hook URL, as it arrived. Header names are lower case. */
