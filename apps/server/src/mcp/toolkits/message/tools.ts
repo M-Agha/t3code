@@ -16,6 +16,13 @@ const SendToUserTool = Tool.make(SEND_TO_USER_TOOL_NAME, {
       Schema.isMinLength(1),
       Schema.isMaxLength(SEND_TO_USER_MAX_LENGTH),
     ).annotate({ description: "Markdown, shown verbatim." }),
+    // Fork (Agent pins): the Tracker's item walk reads it from the stored call (FORK.md, "Pinned messages").
+    pin: Schema.optional(
+      Schema.Boolean.annotate({
+        description:
+          "true: also pin it in the user's Pinned tab, for content they must find later.",
+      }),
+    ),
   }),
   success: Schema.Struct({
     sentMessage: Schema.String,

@@ -191,9 +191,11 @@ export const threadLinkFor = (
   scope: Pick<McpInvocationScope, "environmentId" | "client">,
   threadId: ThreadId,
   title?: string,
+  // Fork (Message links): opens the thread at this message (FORK.md, "Message links").
+  messageId?: string,
 ): string => {
   const hostedAppUrl = scope.client?.hostedAppUrl;
-  const ref = { environmentId: scope.environmentId, threadId };
+  const ref = { environmentId: scope.environmentId, threadId, messageId };
   return hostedAppUrl === undefined
     ? formatThreadLink(ref, title)
     : hostedThreadLink(ref, hostedAppUrl);

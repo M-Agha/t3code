@@ -26,6 +26,8 @@ import {
   type ThreadDecisionUnreadLineInput,
   type ThreadHandoffRows,
   type ThreadPinnedMessage,
+  type ThreadPinnedBy,
+  type ThreadPinKind,
   THREAD_ARTIFACTS_LIMIT,
   THREAD_DECIDED_WITHOUT_ASKING_LIMIT,
   THREAD_PARKED_RESOLVED_LIMIT,
@@ -41,6 +43,7 @@ import {
 } from "@t3tools/shared/assistantCitations";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import { artifactLinksIn, parseArtifactLink } from "@t3tools/shared/sessionKit/artifacts";
 import {
   answerPart,
@@ -72,6 +75,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -267,7 +271,35 @@ interface ArtifactItemRow {
   readonly updatedAt: string;
   /** Only for Claude's Artifact calls; null for every other tool item. */
   readonly payload: string | null;
+  /** Fork (Agent pins): only for a finished tool call whose input has `pin`; null for every other. */
+  readonly pinPayload: string | null;
 }
+
+// Fork (Agent pins). A tool item's name, input and output as stored: provider data, so any may be missing.
+const decodeToolItem = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      toolName: Schema.optional(Schema.Unknown),
+      input: Schema.optional(Schema.Unknown),
+      output: Schema.optional(Schema.Unknown),
+    }),
+  ),
+);
+
+/** What a stored send_to_user item showed the user, and whether its call asked to pin it. */
+const sentItemOf = (payload: string) => {
+  const item = Option.getOrUndefined(decodeToolItem(payload));
+  const text =
+    item === undefined
+      ? undefined
+      : sentMessageFromToolItem({
+          toolName: typeof item.toolName === "string" ? item.toolName : null,
+          output: item.output,
+        });
+  return text === undefined
+    ? undefined
+    : { text, pin: Predicate.isObject(item?.input) && item.input.pin === true };
+};
 
 interface ArtifactRow {
   readonly id: string;
@@ -634,7 +666,17 @@ export class ThreadDecisions extends Context.Service<
      * Pins or unpins one of the thread's messages (MAIN-144); pinning one already pinned, or unpinning
      * one that is not, changes nothing. Refuses a message not in this thread's transcript.
      */
-    readonly setPinned: (input: ThreadPinInput) => Effect.Effect<void, ThreadDecisionsError>;
+    readonly setPinned: (
+      input: Omit<ThreadPinInput, "kind"> & { readonly kind?: ThreadPinKind },
+    ) => Effect.Effect<void, ThreadDecisionsError>;
+    /**
+     * An agent's pin (t3_message_pin): `itemId` names a turn item, a user message, an agent reply or a
+     * send_to_user message, which is pinned as the agent's. Returns the id the pin names; there is no unpin.
+     */
+    readonly agentPin: (input: {
+      readonly threadId: ThreadId;
+      readonly itemId: string;
+    }) => Effect.Effect<{ readonly messageId: MessageId }, ThreadDecisionsError>;
     /** Hides an unread label line's warning (`dismissed`); nothing reaches the agent. */
     readonly dismissUnreadLine: (
       input: ThreadDecisionUnreadLineInput,
@@ -999,9 +1041,18 @@ export const layer = Layer.effect(
         )
         RETURNING message_id
       `;
+      // A `sent` pin names a turn item, whose run says whether it was rewound.
       const unpinned = yield* sql`
         DELETE FROM fork_thread_pinned_messages
-        WHERE thread_id = ${threadId} AND message_id IN (${rewoundMessages(threadId)})
+        WHERE thread_id = ${threadId} AND (
+          message_id IN (${rewoundMessages(threadId)})
+          OR (kind = 'sent' AND message_id IN (
+            SELECT item.turn_item_id
+            FROM orchestration_v2_projection_runs AS run
+            JOIN orchestration_v2_projection_turn_items AS item ON item.run_id = run.run_id
+            WHERE run.thread_id = ${threadId} AND NOT ${inTranscript()}
+          ))
+        )
         RETURNING message_id
       `;
       // A rewound reply's lines go (their warnings, and what the finder found in it); one a rewound reply's
@@ -1682,7 +1733,9 @@ export const layer = Layer.effect(
           updated_at AS "updatedAt",
           CASE WHEN json_extract(payload_json, '$.toolName') = 'Artifact'
             AND json_extract(payload_json, '$.nativeItemRef.driver') = 'claudeAgent'
-          THEN payload_json END AS payload
+          THEN payload_json END AS payload,
+          CASE WHEN status = 'completed' AND json_extract(payload_json, '$.input.pin') = 1
+          THEN payload_json END AS "pinPayload"
         FROM orchestration_v2_projection_turn_items
         WHERE thread_id = ${threadId} AND type = 'dynamic_tool'
           AND (updated_at, turn_item_id) >
@@ -1721,7 +1774,25 @@ export const layer = Layer.effect(
       if (lastItem === undefined && lastMessage === undefined) return { changed: false, heldBack };
 
       let changed = false;
+      // Fork (Agent pins): send_to_user's `pin`. The watermark passes each finished call once, so a pin
+      // the person removed stays removed.
+      const pinSent = function* (item: ArtifactItemRow) {
+        if (item.pinPayload === null || sentItemOf(item.pinPayload)?.pin !== true) return;
+        const pinned = yield* sql`
+          INSERT INTO fork_thread_pinned_messages (thread_id, message_id, pinned_at, pinned_by, kind)
+          SELECT ${threadId}, ${item.itemId}, ${item.updatedAt}, 'agent', 'sent'
+          WHERE EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_turn_items AS sent
+            LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = sent.run_id
+            WHERE sent.turn_item_id = ${item.itemId} AND ${inTranscript()}
+          )
+          ON CONFLICT DO NOTHING
+          RETURNING message_id
+        `;
+        changed ||= pinned.length > 0;
+      };
       const readItem = function* (item: ArtifactItemRow) {
+        yield* pinSent(item);
         if (item.payload === null) return;
         const payload = Option.getOrNull(decodeArtifactItem(item.payload));
         if (payload === null) return;
@@ -2183,22 +2254,53 @@ export const layer = Layer.effect(
         // In transcript order. A rewound message's pin is left out here, as setPinned refuses one, before
         // pruneRewound deletes it at the next sync; the inner join drops one whose message the projection
         // no longer holds.
-        const pinned = yield* sql<{
+        const pinnedMessages = yield* sql<{
           readonly messageId: string;
           readonly role: ThreadPinnedMessage["role"];
           readonly text: string | null;
           readonly createdAt: string;
+          readonly pinnedBy: string;
         }>`
           SELECT message.message_id AS "messageId", message.role,
             json_extract(message.payload_json, '$.text') AS text,
-            message.created_at AS "createdAt"
+            message.created_at AS "createdAt", pin.pinned_by AS "pinnedBy"
           FROM fork_thread_pinned_messages AS pin
           JOIN orchestration_v2_projection_messages AS message
             ON message.message_id = pin.message_id AND message.thread_id = pin.thread_id
           LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = message.run_id
-          WHERE pin.thread_id = ${threadId} AND ${inTranscript()}
-          ORDER BY message.created_at, message.message_id
+          WHERE pin.thread_id = ${threadId} AND pin.kind = 'message' AND ${inTranscript()}
         `;
+        // Fork (Agent pins): a `sent` pin's text is the send_to_user call's output, while its run stays.
+        const pinnedSent = yield* sql<{
+          readonly messageId: string;
+          readonly payload: string;
+          readonly createdAt: string;
+          readonly pinnedBy: string;
+        }>`
+          SELECT item.turn_item_id AS "messageId", item.payload_json AS payload,
+            COALESCE(json_extract(item.payload_json, '$.startedAt'), item.updated_at) AS "createdAt",
+            pin.pinned_by AS "pinnedBy"
+          FROM fork_thread_pinned_messages AS pin
+          JOIN orchestration_v2_projection_turn_items AS item
+            ON item.turn_item_id = pin.message_id AND item.thread_id = pin.thread_id
+          LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
+          WHERE pin.thread_id = ${threadId} AND pin.kind = 'sent' AND ${inTranscript()}
+        `;
+        const pinned = [
+          ...pinnedMessages.map((row) => ({ ...row, kind: "message" as const })),
+          ...pinnedSent.flatMap(({ payload, ...row }) => {
+            const sent = sentItemOf(payload);
+            return sent === undefined
+              ? []
+              : [{ ...row, role: "assistant" as const, text: sent.text, kind: "sent" as const }];
+          }),
+        ].toSorted((a, b) =>
+          a.createdAt === b.createdAt
+            ? a.messageId.localeCompare(b.messageId)
+            : a.createdAt < b.createdAt
+              ? -1
+              : 1,
+        );
         // In transcript order; a rewound reply's are left out here before pruneRewound deletes them. A line
         // written before its question closed is filtered, not cleared, so it warns again if the question
         // reopens; one written after (another pick on an answered `ask` question) still warns. Every closing
@@ -2283,6 +2385,8 @@ export const layer = Layer.effect(
             role: row.role,
             firstLine: firstLineOf(row.text ?? ""),
             createdAt: row.createdAt,
+            pinnedBy: row.pinnedBy === "agent" ? "agent" : "user",
+            kind: row.kind,
           })),
           unreadLines: unreadLines.flatMap(({ origin, ...row }): ThreadDecisionUnreadLine[] => {
             const kind = unreadLineKind(origin, row.line);
@@ -3184,10 +3288,58 @@ export const layer = Layer.effect(
       yield* PubSub.publish(changes, input.threadId);
     });
 
+    // Whether `id` names what a pin of `kind` may hold, in the thread's transcript: a person's or agent's
+    // projected message, or a finished send_to_user item (Agent pins).
+    const pinnable = Effect.fn("ThreadDecisions.pinnable")(function* (
+      threadId: ThreadId,
+      id: string,
+      kind: ThreadPinKind,
+    ) {
+      if (kind === "sent") {
+        const [item] = yield* sql<{ readonly payload: string }>`
+          SELECT item.payload_json AS payload
+          FROM orchestration_v2_projection_turn_items AS item
+          JOIN orchestration_v2_projection_threads AS thread
+            ON thread.thread_id = item.thread_id AND thread.deleted_at IS NULL
+          LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
+          WHERE item.turn_item_id = ${id} AND item.thread_id = ${threadId}
+            AND item.type = 'dynamic_tool' AND item.status = 'completed' AND ${inTranscript()}
+        `;
+        return item !== undefined && sentItemOf(item.payload) !== undefined;
+      }
+      const [found] = yield* sql`
+        SELECT 1
+        FROM orchestration_v2_projection_messages AS message
+        JOIN orchestration_v2_projection_threads AS thread
+          ON thread.thread_id = message.thread_id AND thread.deleted_at IS NULL
+        LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = message.run_id
+        WHERE message.message_id = ${id} AND message.thread_id = ${threadId}
+          AND message.role IN ('user', 'assistant') AND ${inTranscript()}
+      `;
+      return found !== undefined;
+    });
+
+    // A pin already there keeps who pinned it: an agent's pin of what the person pinned changes nothing.
+    const insertPin = (
+      threadId: ThreadId,
+      id: string,
+      kind: ThreadPinKind,
+      by: ThreadPinnedBy,
+      now: string,
+    ) => sql`
+      INSERT INTO fork_thread_pinned_messages (thread_id, message_id, pinned_at, pinned_by, kind)
+      VALUES (${threadId}, ${id}, ${now}, ${by}, ${kind})
+      ON CONFLICT DO NOTHING
+      RETURNING message_id
+    `;
+
     // No thread lock: the read and the write are one transaction, so a pin either lands before a rewind marks
     // its run (and that rewind's pruneRewound removes it) or reads the rewound run and is refused.
-    const setPinned = Effect.fn("ThreadDecisions.setPinned")(function* (input: ThreadPinInput) {
+    const setPinned = Effect.fn("ThreadDecisions.setPinned")(function* (
+      input: Omit<ThreadPinInput, "kind"> & { readonly kind?: ThreadPinKind },
+    ) {
       const now = DateTime.formatIso(yield* DateTime.now);
+      const kind = input.kind ?? "message";
       const outcome = yield* Effect.gen(function* () {
         if (!input.pinned) {
           const removed = yield* sql`
@@ -3197,22 +3349,8 @@ export const layer = Layer.effect(
           `;
           return removed.length > 0 ? "changed" : "unchanged";
         }
-        const [found] = yield* sql`
-          SELECT 1
-          FROM orchestration_v2_projection_messages AS message
-          JOIN orchestration_v2_projection_threads AS thread
-            ON thread.thread_id = message.thread_id AND thread.deleted_at IS NULL
-          LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = message.run_id
-          WHERE message.message_id = ${input.messageId} AND message.thread_id = ${input.threadId}
-            AND message.role IN ('user', 'assistant') AND ${inTranscript()}
-        `;
-        if (found === undefined) return "notFound";
-        const added = yield* sql`
-          INSERT INTO fork_thread_pinned_messages (thread_id, message_id, pinned_at)
-          VALUES (${input.threadId}, ${input.messageId}, ${now})
-          ON CONFLICT DO NOTHING
-          RETURNING message_id
-        `;
+        if (!(yield* pinnable(input.threadId, input.messageId, kind))) return "notFound";
+        const added = yield* insertPin(input.threadId, input.messageId, kind, "user", now);
         return added.length > 0 ? "changed" : "unchanged";
       }).pipe(
         sql.withTransaction,
@@ -3224,6 +3362,77 @@ export const layer = Layer.effect(
         });
       }
       if (outcome === "changed") yield* PubSub.publish(changes, input.threadId);
+    });
+
+    // As setPinned, from a turn item's id (what t3_thread_read gives an agent): a message item pins its
+    // message, a send_to_user item itself. Every other item is refused, saying what it is.
+    const agentPin = Effect.fn("ThreadDecisions.agentPin")(function* (input: {
+      readonly threadId: ThreadId;
+      readonly itemId: string;
+    }) {
+      const now = DateTime.formatIso(yield* DateTime.now);
+      const outcome = yield* Effect.gen(function* () {
+        const [item] = yield* sql<{
+          readonly type: string;
+          readonly messageId: string | null;
+          readonly rewound: number;
+        }>`
+          SELECT item.type, json_extract(item.payload_json, '$.messageId') AS "messageId",
+            NOT ${inTranscript()} AS rewound
+          FROM orchestration_v2_projection_turn_items AS item
+          LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
+          WHERE item.turn_item_id = ${input.itemId} AND item.thread_id = ${input.threadId}
+        `;
+        if (item === undefined) {
+          // A side chat's or fork's t3_thread_read lists its parent's items under their own ids: name the
+          // thread that holds one, in the same family, so the agent pins it there.
+          const [owner] = yield* sql<{ readonly threadId: string }>`
+            SELECT owner.thread_id AS "threadId"
+            FROM orchestration_v2_projection_turn_items AS item
+            JOIN orchestration_v2_projection_threads AS owner
+              ON owner.thread_id = item.thread_id AND owner.deleted_at IS NULL
+            JOIN orchestration_v2_projection_threads AS here ON here.thread_id = ${input.threadId}
+            WHERE item.turn_item_id = ${input.itemId}
+              AND json_extract(owner.payload_json, '$.lineage.rootThreadId')
+                = json_extract(here.payload_json, '$.lineage.rootThreadId')
+          `;
+          return owner === undefined
+            ? ({ refused: "unknown" } as const)
+            : ({ refused: "inherited", threadId: owner.threadId } as const);
+        }
+        const target =
+          item.type === "user_message" || item.type === "assistant_message"
+            ? item.messageId === null
+              ? undefined
+              : { id: item.messageId, kind: "message" as const }
+            : item.type === "dynamic_tool"
+              ? { id: input.itemId, kind: "sent" as const }
+              : undefined;
+        if (target === undefined) return { refused: "notMessage", type: item.type } as const;
+        // A rewound send_to_user call is a message the edit took away, as a rewound reply is.
+        if (item.rewound === 1) return { refused: "rewound" } as const;
+        if (!(yield* pinnable(input.threadId, target.id, target.kind))) {
+          return target.kind === "message"
+            ? ({ refused: "rewound" } as const)
+            : ({ refused: "notMessage", type: item.type } as const);
+        }
+        const added = yield* insertPin(input.threadId, target.id, target.kind, "agent", now);
+        return { pinned: target.id, changed: added.length > 0 };
+      }).pipe(sql.withTransaction, Effect.mapError(fail("Could not pin this message.")));
+      if ("refused" in outcome) {
+        return yield* new ThreadDecisionsError({
+          message:
+            outcome.refused === "unknown"
+              ? `This thread has no item ${input.itemId} to pin: none by that id, or one inherited from a deleted thread. Pass an \`itemId\` that t3_thread_read gave for this thread.`
+              : outcome.refused === "inherited"
+                ? `Item ${input.itemId} is in thread ${outcome.threadId}; pin it there: call again with \`threadId\` ${outcome.threadId}.`
+                : outcome.refused === "rewound"
+                  ? `Item ${input.itemId} is no longer in this thread's chat (an edit rewound it), so it cannot be pinned.`
+                  : `Item ${input.itemId} (${outcome.type}) is not a message in this thread's chat. Pin a user message, an agent reply, or a finished send_to_user message (\`view: "activity"\` lists those).`,
+        });
+      }
+      if (outcome.changed) yield* PubSub.publish(changes, input.threadId);
+      return { messageId: MessageId.make(outcome.pinned) };
     });
 
     // No thread lock, as Dismiss: one statement, and only a line still warning is dismissed, so one a sync
@@ -3334,6 +3543,7 @@ export const layer = Layer.effect(
       unlinkArtifact,
       setArtifactHidden,
       setPinned,
+      agentPin,
       dismissUnreadLine,
     });
   }),

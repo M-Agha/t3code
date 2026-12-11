@@ -30,6 +30,7 @@ import {
   ThreadDecisionOrigin,
   ThreadDecisionState,
   MessageId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
@@ -374,6 +375,25 @@ const QuestionTool = Tool.make("t3_question", {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
+// Fork (Agent pins): FORK.md, "Pinned messages". Outside clients may pin too, so it is not hidden.
+const MessagePinTool = Tool.make("t3_message_pin", {
+  ...commandTool,
+  description:
+    "Pin one message of a thread in the user's Pinned tab, for content they must find later: a user message, an agent reply, or a finished send_to_user message. `itemId`: the item's id from t3_thread_read (send_to_user messages are in `view: \"activity\"`); for an item it lists with another `sourceThreadId`, pass that as `threadId`. Returns a link that opens the thread at that message. The user unpins; there is no unpin tool.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    threadId: ThreadId,
+    itemId: TurnItemId,
+  }),
+  success: Schema.Struct({ messageId: Schema.String, link: Schema.String }),
+  dependencies: [...commandTool.dependencies, ThreadDecisions.ThreadDecisions],
+})
+  .annotate(Tool.Title, "Pin a message")
+  // A pin changes no work or file, so a read-only or plan-mode agent may still pin (LEAD-183).
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.OpenWorld, false);
+
 export const ThreadToolkit = Toolkit.make(
   ScheduledTaskRunTool,
   ThreadSearchTool,
@@ -386,4 +406,5 @@ export const ThreadToolkit = Toolkit.make(
   SubmitOutputTool,
   ParkTool,
   QuestionTool,
+  MessagePinTool,
 );

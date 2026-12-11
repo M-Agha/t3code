@@ -4488,6 +4488,218 @@ it.effect("drops a rewound message's pin at the next sync, and pins no rewound m
   }).pipe(Effect.provide(withDecisions)),
 );
 
+// Fork (Agent pins). A send_to_user call as Claude's adapter stores it: the tool's input, as the model
+// sent it, beside its output (ClaudeAdapterV2's dynamic_tool item; "keeps an MCP tool's input" upstream).
+const sentItem = Effect.fn("sentItem")(function* (
+  itemId: string,
+  runId: string,
+  text: string,
+  input: Record<string, unknown> = {},
+  { status = "completed", thread = threadId, toolName = "mcp__t3-code__send_to_user" } = {},
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const at = nextAt();
+  const payload = {
+    id: itemId,
+    threadId: thread,
+    runId,
+    type: "dynamic_tool",
+    status,
+    startedAt: at,
+    updatedAt: at,
+    toolName,
+    input: { message: text, ...input },
+    ...(status === "completed"
+      ? { output: { sentMessage: text, message: "Shown to the user. Don't repeat it." } }
+      : {}),
+  };
+  yield* sql`
+    INSERT INTO orchestration_v2_projection_turn_items (
+      turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json
+    ) VALUES (${itemId}, ${thread}, ${runId}, 1, 'dynamic_tool', ${status}, ${at},
+      ${JSON.stringify(payload)})
+    ON CONFLICT (turn_item_id) DO UPDATE SET
+      status = excluded.status, updated_at = excluded.updated_at,
+      payload_json = excluded.payload_json
+  `;
+});
+
+/** A message's turn item, as t3_thread_read gives its `itemId`. */
+const messageItem = Effect.fn("messageItem")(function* (
+  itemId: string,
+  messageId: string,
+  runId: string,
+  role: "user" | "assistant",
+) {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    INSERT INTO orchestration_v2_projection_turn_items (
+      turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json
+    ) VALUES (${itemId}, ${threadId}, ${runId}, 1, ${`${role}_message`}, 'completed', ${nextAt()},
+      ${JSON.stringify({ id: itemId, type: `${role}_message`, messageId })})
+  `;
+});
+
+const pinsBy = Effect.fn("pinsBy")(function* () {
+  const decisions = yield* ThreadDecisions.ThreadDecisions;
+  return (yield* decisions.snapshot(threadId)).pinned.map((row) => [
+    row.messageId,
+    row.kind,
+    row.pinnedBy,
+    row.firstLine,
+  ]);
+});
+
+it.effect(
+  "pins a send_to_user message whose call asked to, as the agent's, once: an Unpin stays, a rewind drops it",
+  () =>
+    Effect.gen(function* () {
+      const decisions = yield* ThreadDecisions.ThreadDecisions;
+      yield* seed();
+      yield* run("r1", 1, "completed", nextAt());
+      yield* message("u1", "r1", "user", "Draft the diff.");
+      yield* sentItem("s1", "r1", "## The diff\n\n```diff\n+a\n```", { pin: true });
+      yield* sentItem("s2", "r1", "Plain status, no pin.");
+      // Still running: read again once it finishes.
+      yield* sentItem("s3", "r1", "Later.", { pin: true }, { status: "running" });
+      assert.isTrue(yield* decisions.sync(threadId));
+      assert.deepEqual(yield* pinsBy(), [["s1", "sent", "agent", "## The diff"]]);
+
+      // The person unpins it: the next walk passes it, so it stays unpinned.
+      yield* decisions.setPinned({
+        threadId,
+        messageId: MessageId.make("s1"),
+        pinned: false,
+        kind: "sent",
+      });
+      yield* sentItem("s3", "r1", "Later.", { pin: true });
+      yield* decisions.sync(threadId);
+      assert.deepEqual(yield* pinsBy(), [["s3", "sent", "agent", "Later."]]);
+      yield* decisions.sync(threadId);
+      assert.deepEqual(yield* pinsBy(), [["s3", "sent", "agent", "Later."]]);
+
+      // A person may pin a sent row too; an edit that rewinds r1 takes both away.
+      yield* decisions.setPinned({
+        threadId,
+        messageId: MessageId.make("s2"),
+        pinned: true,
+        kind: "sent",
+      });
+      assert.deepEqual(yield* pinsBy(), [
+        ["s2", "sent", "user", "Plain status, no pin."],
+        ["s3", "sent", "agent", "Later."],
+      ]);
+      yield* rewind("r1");
+      assert.deepEqual(yield* pinsBy(), []);
+      assert.isTrue(yield* decisions.sync(threadId));
+      const sql = yield* SqlClient.SqlClient;
+      const [count] = yield* sql<{ readonly count: number }>`
+        SELECT COUNT(*) AS count FROM fork_thread_pinned_messages
+      `;
+      assert.strictEqual(count?.count, 0);
+    }).pipe(Effect.provide(withDecisions)),
+);
+
+it.effect(
+  "pins by a t3_thread_read item a user message, a reply and a send_to_user message, and refuses the rest",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const decisions = yield* ThreadDecisions.ThreadDecisions;
+      const other = ThreadId.make("thread-other");
+      yield* seed();
+      yield* seed(null, other);
+      yield* run("r1", 1, "completed", nextAt());
+      yield* message("u1", "r1", "user", "Ship it.");
+      yield* messageItem("item-u1", "u1", "r1", "user");
+      yield* message("a1", "r1", "assistant", "Shipped.");
+      yield* messageItem("item-a1", "a1", "r1", "assistant");
+      yield* sentItem("s1", "r1", "The release notes.");
+      yield* sentItem("tool", "r1", "x", {}, { toolName: "mcp__t3-code__t3_thread_list" });
+      yield* sentItem("elsewhere", "r1", "Theirs.", {}, { thread: other });
+      // The person pinned u1 first: the agent's pin leaves it the person's.
+      yield* pin("u1");
+
+      const agentPin = (itemId: string) => decisions.agentPin({ threadId, itemId });
+      assert.deepEqual(yield* agentPin("item-u1"), { messageId: MessageId.make("u1") });
+      assert.deepEqual(yield* agentPin("item-a1"), { messageId: MessageId.make("a1") });
+      assert.deepEqual(yield* agentPin("s1"), { messageId: MessageId.make("s1") });
+      assert.deepEqual(yield* pinsBy(), [
+        ["u1", "message", "user", "Ship it."],
+        ["a1", "message", "agent", "Shipped."],
+        ["s1", "sent", "agent", "The release notes."],
+      ]);
+
+      const refusal = (itemId: string) =>
+        Effect.flip(agentPin(itemId)).pipe(Effect.map((e) => e.message));
+      assert.include(yield* refusal("tool"), "is not a message in this thread's chat");
+      assert.include(yield* refusal("missing"), "This thread has no item missing");
+      assert.include(yield* refusal("elsewhere"), "This thread has no item elsewhere");
+      yield* rewind("r1");
+      assert.include(yield* refusal("item-a1"), "an edit rewound it");
+      // A rewound send_to_user message is refused as rewound too, not as no message at all.
+      assert.include(yield* refusal("s1"), "an edit rewound it");
+      const [count] = yield* sql<{ readonly count: number }>`
+        SELECT COUNT(*) AS count FROM fork_thread_pinned_messages
+      `;
+      assert.strictEqual(count?.count, 3);
+    }).pipe(Effect.provide(withDecisions)),
+);
+
+it.effect("refuses a side chat's inherited item, naming the parent thread that holds it", () =>
+  Effect.gen(function* () {
+    const decisions = yield* ThreadDecisions.ThreadDecisions;
+    const side = ThreadId.make("thread-side");
+    const family = { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId };
+    yield* seed(null, threadId, { lineage: family });
+    yield* seed(null, side, {
+      lineage: {
+        ...family,
+        parentThreadId: threadId,
+        relationshipToParent: "fork",
+        sideChat: true,
+      },
+    });
+    yield* run("r1", 1, "completed", nextAt());
+    yield* message("a1", "r1", "assistant", "Shipped.");
+    yield* messageItem("item-a1", "a1", "r1", "assistant");
+
+    // t3_thread_read on the side chat lists item-a1 with `sourceThreadId` the parent.
+    const refused = yield* Effect.flip(decisions.agentPin({ threadId: side, itemId: "item-a1" }));
+    assert.include(refused.message, `Item item-a1 is in thread ${threadId}; pin it there`);
+    assert.deepEqual(yield* decisions.agentPin({ threadId, itemId: "item-a1" }), {
+      messageId: MessageId.make("a1"),
+    });
+
+    // A deleted parent is named nowhere: the refusal is the unknown item's.
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      UPDATE orchestration_v2_projection_threads
+      SET deleted_at = '2026-01-01T00:00:00.000Z' WHERE thread_id = ${threadId}
+    `;
+    const gone = yield* Effect.flip(decisions.agentPin({ threadId: side, itemId: "item-a1" }));
+    assert.include(gone.message, "This thread has no item item-a1 to pin");
+    assert.notInclude(gone.message, threadId);
+  }).pipe(Effect.provide(withDecisions)),
+);
+
+it.effect("pins no send_to_user message whose run was rewound before the first walk", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const decisions = yield* ThreadDecisions.ThreadDecisions;
+    yield* seed();
+    yield* run("r1", 1, "completed", nextAt());
+    yield* message("u1", "r1", "user", "Draft the diff.");
+    yield* sentItem("s1", "r1", "The diff.", { pin: true });
+    yield* rewind("r1");
+    yield* decisions.sync(threadId);
+    const [count] = yield* sql<{ readonly count: number }>`
+      SELECT COUNT(*) AS count FROM fork_thread_pinned_messages
+    `;
+    assert.strictEqual(count?.count, 0);
+  }).pipe(Effect.provide(withDecisions)),
+);
+
 // Label lines the pattern cannot read (FORK.md, "Label lines the pattern cannot read"): the finder model
 // reads such a reply, and a line nothing could read warns on the Tracker.
 const isFind = (prompt: string) => prompt.startsWith(FIND_SYSTEM);

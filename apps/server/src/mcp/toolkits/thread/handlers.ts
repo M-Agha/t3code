@@ -14,9 +14,11 @@ import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { assertSameLink } from "../../linkOrigin.ts";
 import {
   dispatchFailure,
   newCommandId,
+  readableDelegatedTaskId,
   readCaller,
   readThread,
   unavailable,
@@ -242,6 +244,46 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         );
       return { message: "Parked in this thread's Parked tab; the user sees it there." };
     }),
+  ),
+  // Fork (Agent pins): any thread, own included, and even from a read-only or plan-mode agent, so
+  // no mode limit applies; a fenced link still pins only threads it started (FORK.md, "Pinned messages").
+  t3_message_pin: McpToolAccess.writes(
+    (input) =>
+      Effect.gen(function* () {
+        const caller = yield* readCaller();
+        const shell = (threadId: ThreadId) =>
+          caller.threads.getThreadShell(threadId).pipe(Effect.mapError(unavailable));
+        // A delegated task's id copied with raw colons names the stored one, as t3_thread_read reads it.
+        const exact = yield* shell(input.threadId);
+        const delegated = exact === null ? readableDelegatedTaskId(input.threadId) : null;
+        const target = delegated === null ? exact : yield* shell(delegated);
+        if (target === null || target.deletedAt !== null) {
+          return yield* new OrchestratorMcpFailure({
+            code: "thread_not_found",
+            message: `Thread ${input.threadId} was not found.`,
+          });
+        }
+        yield* assertSameLink(caller, target);
+        const decisions = yield* ThreadDecisions.ThreadDecisions;
+        const { messageId } = yield* decisions
+          .agentPin({ threadId: target.id, itemId: input.itemId })
+          .pipe(
+            Effect.mapError(
+              (error) =>
+                new OrchestratorMcpFailure({ code: "invalid_request", message: error.message }),
+            ),
+          );
+        return {
+          messageId,
+          link: McpInvocationContext.threadLinkFor(
+            caller.scope,
+            target.id,
+            target.title,
+            messageId,
+          ),
+        };
+      }),
+    { linkedCallers: "allowed" },
   ),
   run_scheduled_task_now: McpToolAccess.writesEnvironment((input) =>
     Effect.gen(function* () {
