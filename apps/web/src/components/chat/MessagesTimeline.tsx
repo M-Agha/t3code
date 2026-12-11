@@ -172,7 +172,7 @@ import {
   type TimelineListOpening,
   type TimelineViewport,
 } from "./timelineViewport";
-import { usePinnedJump } from "./ThreadPinned";
+import { useJumpLanding, usePinnedJump } from "./ThreadPinned";
 import { NewMessagesDivider, useUnreadDivider } from "./UnreadFromHere";
 import type { UnreadMarker } from "./unreadFromHere.logic";
 import { useThreadFindPositionReader } from "./useThreadFindPositionReader";
@@ -1803,6 +1803,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     entries: timelineEntries,
     rows,
     historyControls,
+    // Fork (Message links): a link may open this thread before it has loaded.
+    ready: findListReady && !restoringThreadPosition && !syncing,
     scrollToRowIndex,
   });
 
@@ -2201,9 +2203,12 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
   const isExpandedToolGroupHeader =
     (row.kind === "work-toggle" || row.kind === "work-live" || row.kind === "thinking") &&
     row.expanded === true;
+  // Fork (Message links): the row a jump landed on pulses and takes focus.
+  const landing = useJumpLanding(row.id);
 
   return (
     <div
+      {...landing}
       className={cn(
         isWorkLogRow || isWorkLogEvent
           ? undefined
