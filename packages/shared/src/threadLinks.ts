@@ -245,16 +245,19 @@ const NON_THREAD_SEGMENTS = new Set([
 
 function parseAppThreadLink(href: string, appOrigins: ReadonlyArray<string>): ThreadLink | null {
   const url = parseUrl(href);
+  // Fork (Message links): `?message=` is the one query a thread URL may carry, so a self-hosted
+  // app's message link is still read as one.
+  const query = url && /^(?:\?message=[^&]+)?$/.test(url.search) ? url.search : null;
   // Opaque origins all serialize as "null", so they never name an app.
-  if (!url || url.origin === "null" || url.search || url.hash) return null;
+  if (!url || url.origin === "null" || query === null || url.hash) return null;
   if (!appOrigins.some((origin) => parseUrl(origin)?.origin === url.origin)) return null;
   if (url.pathname.startsWith("/threads/")) {
-    return parseHostedThreadLinkPath(url.pathname.slice("/threads/".length));
+    return parseHostedThreadLinkPath(url.pathname.slice("/threads/".length) + query);
   }
   const path = url.pathname.slice(1);
   return NON_THREAD_SEGMENTS.has(path.slice(0, path.indexOf("/")))
     ? null
-    : parseHostedThreadLinkPath(path);
+    : parseHostedThreadLinkPath(path + query);
 }
 
 /**
