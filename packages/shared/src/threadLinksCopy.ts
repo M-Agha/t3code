@@ -40,7 +40,12 @@ export function relabelThreadLinks(
       const current = title(ref, text);
       if (current === undefined) continue;
       return formatThreadLink(
-        { environmentId: written.environmentId, threadId: ref.threadId },
+        // Fork (Message links): a relabelled link still opens at its message.
+        {
+          environmentId: written.environmentId,
+          threadId: ref.threadId,
+          messageId: written.messageId,
+        },
         current.trim() || text || ref.threadId,
       );
     }
