@@ -102,6 +102,8 @@ export type T3McpToolSummaryAction =
   | "tracker-questions"
   | "tracker-ask"
   | "tracker-decided"
+  // Fork: t3_message_pin (FORK.md, "Pinned messages").
+  | "message-pin"
   // Fork: t3_park (FORK.md, "Parked items").
   | "tracker-park";
 
@@ -501,6 +503,8 @@ const T3_MCP_TOOL_DEFINITIONS = {
     ["Record", "Recording", "Recorded", "choices made without asking"],
     "tracker-decided",
   ),
+  // Fork: an agent's pin (FORK.md, "Pinned messages").
+  t3_message_pin: tool(["Pin", "Pinning", "Pinned", "a message"], "message-pin"),
   // Fork: an agent's park (FORK.md, "Parked items").
   t3_park: tool(["Park", "Parking", "Parked", "an item"], "tracker-park"),
 } satisfies Record<string, T3McpToolDefinition>;

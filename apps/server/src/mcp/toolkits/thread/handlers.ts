@@ -319,7 +319,8 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           );
         return {
           messageId,
-          link: McpInvocationContext.threadLinkFor(
+          link: McpInvocationContext.threadLinkFor(caller.scope, target.id, target.title),
+          messageLink: McpInvocationContext.threadLinkFor(
             caller.scope,
             target.id,
             target.title,
