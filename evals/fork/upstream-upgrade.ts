@@ -24,8 +24,7 @@
 //
 // A workflow file may not import effect (the workflow skill, rule 4), so Node is its only way to
 // run a process or read the environment and the disk.
-// @effect-diagnostics nodeBuiltinImport:off processEnvInEffect:off
-// @effect-diagnostics globalErrorInEffectCatch:off globalErrorInEffectFailure:off
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/process-env-in-effect, effecttsgo/global-error-in-effect-catch, effecttsgo/global-error-in-effect-failure -- Node is its only way to run a process or read the environment and the disk (above).
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
@@ -170,7 +169,7 @@ const exec = (
             }
           };
           signal("SIGTERM");
-          // @effect-diagnostics-next-line globalTimers:off -- the fiber is interrupted by now; this outlives it.
+          // oxlint-disable-next-line effecttsgo/global-timers -- the fiber is interrupted by now; this outlives it.
           setTimeout(() => signal("SIGKILL"), KILL_AFTER_MS);
         });
         child.on("error", reject);
@@ -1263,7 +1262,7 @@ const upgradeAndInstall = Effect.fn("upgradeAndInstall")(function* (
 
 /** The local day of an ISO time, as YYYY-MM-DD, which sorts as it counts. */
 const localDay = (iso: string) => {
-  // @effect-diagnostics-next-line globalDate:off -- a workflow file is handed no DateTime (api.ts).
+  // oxlint-disable-next-line effecttsgo/global-date -- a workflow file is handed no DateTime (api.ts).
   const at = new Date(iso);
   const two = (value: number) => String(value).padStart(2, "0");
   return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`;
@@ -1274,7 +1273,7 @@ const HandOrTick = Schema.Struct({ scheduledAt: Schema.optionalKey(Schema.String
 // `workflow()` wants payload ⊆ trigger value; here every Tick is a HandOrTick, the sound direction.
 // `TriggerOf` is upstream's `Trigger<F>` rebuilt from `daily`'s type, so the cast changes only the
 // phantom `fires`. Not imported: the installed copy in ~/.t3/workflows has no repo path to import
-// from, and no test would see that break (FORK.md "Run now").
+// from ("loads from a folder outside the repo" in the test fails on such an import).
 type TriggerOf<F> =
   ReturnType<typeof daily> extends infer T
     ? T extends unknown
@@ -1302,7 +1301,7 @@ export default workflow(
         Effect.clockWith((clock) =>
           Effect.map(
             clock.currentTimeMillis,
-            // @effect-diagnostics-next-line globalDate:off -- a workflow file is handed no DateTime (api.ts).
+            // oxlint-disable-next-line effecttsgo/global-date -- a workflow file is handed no DateTime (api.ts).
             (now) => new Date(now).toISOString(),
           ),
         ),
