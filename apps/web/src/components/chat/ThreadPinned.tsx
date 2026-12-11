@@ -1,8 +1,8 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Fork-only English copy: upstream's translation catalogs have no entries for it, so wrapping it would change nothing on screen. FORK.md, "Translation". */
 // Fork (Pinned messages, MAIN-144). FORK.md, "Pinned messages".
-import type { MessageId, ScopedThreadRef } from "@t3tools/contracts";
+import type { MessageId, ScopedThreadRef, ThreadPinKind } from "@t3tools/contracts";
 import { PinIcon, PinOffIcon } from "lucide-react";
-import { use, useLayoutEffect, useRef } from "react";
+import { use, useEffect, useLayoutEffect, useRef } from "react";
 
 import type { TimelineEntry } from "../../session-logic";
 import type { ChatMessage } from "../../types";
@@ -11,7 +11,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { toastManager } from "../ui/toast";
 import type { MessagesTimelineHistoryControls } from "./MessagesTimeline";
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
-import { usePinnedJumpStore } from "./pinnedJumpStore";
+import { openJumpTimeline, usePinnedJumpStore } from "./pinnedJumpStore";
 import { useSetPinned, useThreadDecisions } from "./ThreadDecisions";
 import { TimelineRowCtx } from "./timelineRowContext";
 import { rowHoldingEntry } from "./unreadFromHere.logic";
@@ -22,17 +22,21 @@ import { rowHoldingEntry } from "./unreadFromHere.logic";
  */
 export const PinMessageButton = ({
   message,
+  kind = "message",
 }: {
   readonly message: Pick<ChatMessage, "id" | "streaming">;
+  /** `sent`: a send_to_user message, whose id is its turn item's (FORK.md, "Pinned messages"). */
+  readonly kind?: ThreadPinKind;
 }) => {
   const { threadRef, canOperateThread } = use(TimelineRowCtx);
   if (threadRef === null || !canOperateThread || message.streaming) return null;
-  return <PinToggle threadRef={threadRef} messageId={message.id} />;
+  return <PinToggle threadRef={threadRef} messageId={message.id} kind={kind} />;
 };
 
 const PinToggle = (props: {
   readonly threadRef: ScopedThreadRef;
   readonly messageId: MessageId;
+  readonly kind: ThreadPinKind;
 }) => {
   const setPinned = useSetPinned();
   // The Tracker's subscription: one per thread, shared by every row.
@@ -51,7 +55,7 @@ const PinToggle = (props: {
           aria-label={label}
           onClick={() =>
             // The button stays in place, so focus stays on it; the snapshot flips its label.
-            void setPinned(props.threadRef, props.messageId, !pinned)
+            void setPinned(props.threadRef, props.messageId, !pinned, props.kind)
           }
         />
       }
@@ -64,22 +68,31 @@ const PinToggle = (props: {
 
 /**
  * Runs the open thread's pending Pinned jump: pages history back until the message is loaded, then
- * scrolls its row (or the fold that holds it) as the minimap does. Gives up, saying so, when the
- * history runs out first.
+ * scrolls its row (or the fold that holds it) as the minimap does, and marks it landed. Gives up,
+ * saying so, when the history runs out first.
  */
 export const usePinnedJump = (input: {
   readonly threadKey: string;
   readonly entries: ReadonlyArray<TimelineEntry>;
   readonly rows: ReadonlyArray<MessagesTimelineRow>;
   readonly historyControls: MessagesTimelineHistoryControls | undefined;
+  /**
+   * Fork (Message links): whether the list has loaded, restored its position and synced the thread.
+   * A link opens a thread not yet loaded, whose empty timeline must not read as "not in the chat".
+   */
+  readonly ready: boolean;
   /** The minimap's scroll to a row: releases follow, then brings the row near the top. */
   readonly scrollToRowIndex: (index: number) => void;
 }) => {
-  const { threadKey, entries, rows, historyControls, scrollToRowIndex } = input;
+  const { threadKey, entries, rows, historyControls, ready, scrollToRowIndex } = input;
   const jump = usePinnedJumpStore((state) =>
     state.jump?.threadKey === threadKey ? state.jump : null,
   );
   const end = usePinnedJumpStore((state) => state.end);
+  const land = usePinnedJumpStore((state) => state.land);
+  // Fork (Message links): a jump pending when the person leaves its thread ends.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds this timeline's entry in openJumpTimeline's registry until unmount
+  useEffect(() => openJumpTimeline(threadKey), [threadKey]);
   // The pages asked for this jump, by the first loaded entry, so one page is asked for once, and
   // whether the last one asked began loading, so an error left from before it is not read as its.
   const requested = useRef<{ key: number; pages: Set<string>; started: boolean }>({
@@ -90,10 +103,11 @@ export const usePinnedJump = (input: {
   const rowId = jump === null ? null : rowHoldingEntry(entries, rows, jump.messageId);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls LegendList, an external imperative list, or asks for an earlier history page, once the jump's message is or is not loaded
   useLayoutEffect(() => {
-    if (jump === null) return;
+    if (jump === null || !ready) return;
     if (rowId !== null) {
       end(jump.key);
       scrollToRowIndex(rows.findIndex((row) => row.id === rowId));
+      land(threadKey, rowId);
       return;
     }
     if (historyControls?.loading) {
@@ -133,8 +147,33 @@ export const usePinnedJump = (input: {
     end(jump.key);
     toastManager.add({
       type: "warning",
-      title: "This pinned message is not in the chat",
+      title: "This message is not in the chat",
       description: historyControls?.error ?? "It may have been removed.",
     });
-  }, [end, entries, historyControls, jump, rowId, rows, scrollToRowIndex]);
+  }, [end, entries, historyControls, jump, land, ready, rowId, rows, scrollToRowIndex, threadKey]);
+};
+
+/**
+ * Fork (Message links): what a timeline row carries once a jump landed on it, an outline pulse
+ * (`data-jump-landed`) and focus, so a keyboard or screen reader starts at the message.
+ */
+export const useJumpLanding = (rowId: string) => {
+  const { routeThreadKey } = use(TimelineRowCtx);
+  const landed = usePinnedJumpStore((state) =>
+    state.landed?.threadKey === routeThreadKey && state.landed.rowId === rowId
+      ? state.landed
+      : null,
+  );
+  const ref = useRef<HTMLDivElement>(null);
+  const landedKey = landed?.key ?? null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the row a jump landed on, once per jump; the list may mount it only after the scroll reaches it
+  useEffect(() => {
+    if (landedKey !== null) ref.current?.focus({ preventScroll: true });
+  }, [landedKey]);
+  if (landed === null) return { ref };
+  return {
+    ref,
+    tabIndex: -1,
+    "data-jump-landed": landed.highlight ? "highlight" : "",
+  };
 };
