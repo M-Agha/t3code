@@ -31,6 +31,9 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
+// Types only: Node strips the line when it loads the file, so the installed copy, away from the
+// repo, does not resolve it.
+import type { Trigger } from "../../apps/server/src/workflows/triggers.ts";
 
 const { workflow, step, agent, ask, sleep, skip, stop, title, runs, store, daily } = T3;
 
@@ -1277,10 +1280,10 @@ const localDay = (iso: string) => {
 
 /** The 08:00 trigger's `Tick`, or a run a person started (Run now, `t3 workflow start`): no time. */
 const HandOrTick = Schema.Struct({ scheduledAt: Schema.optionalKey(Schema.String) });
-// `daily` is typed for a payload no wider than `Tick` (its `fires` is read as payload ⊆ Tick); this
-// one takes every Tick and also none. Nothing reads `fires` at run time (triggers.ts), so the cast
-// changes no behaviour; upstream's `Tick` stays required for every other workflow.
-const EIGHT_O_CLOCK = daily("08:00") as never;
+// `workflow()` reads a trigger's phantom `fires` as payload ⊆ trigger value; the sound direction is
+// trigger value ⊆ payload, which holds: every Tick is a HandOrTick. `Trigger` is contravariant in
+// what it fires, so this cast only widens the payload it names. Nothing reads `fires` at run time.
+const EIGHT_O_CLOCK = daily("08:00") as Trigger<typeof HandOrTick.Type>;
 
 // Version 8 (a run started by hand, with no `scheduledAt`, reads its due time in `started-at` and
 // offers an installer's upgrade at once, FORK.md "Run now"). Version 7 is not kept: the server holds
