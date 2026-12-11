@@ -106,6 +106,19 @@ export function threadActionReference(
   return { threadId, environmentId };
 }
 
+/**
+ * Fork (Message links): the message a finished `t3_thread_send` call left in the thread it reached
+ * (`threadActionReference`'s), so its link opens the thread there (FORK.md, "Message links").
+ */
+export function threadSendMessageId(item: OrchestrationV2TurnItem | undefined): string | null {
+  if (item?.type !== "dynamic_tool" || resolveT3McpToolId(item.toolName) !== "t3_thread_send") {
+    return null;
+  }
+  const output = compactDynamicToolOutput(item.output, item.toolName);
+  if (output === undefined || output.isError || output.threadId === undefined) return null;
+  return output.messageId ?? null;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
