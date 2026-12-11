@@ -1028,23 +1028,24 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   const summaries = [...new Set(registered.map(([definition]) => definition.name))].flatMap(
     (name) => {
       const found = latest(name);
-      return found === undefined
-        ? []
-        : [
-            {
-              name,
-              version: found[0].version,
-              triggers: found[0].triggers.map(triggerText),
-              ...(found[0].triggers.some((trigger) => trigger.kind === "schedule")
-                ? { scheduled: true as const }
-                : {}),
-              ...(Object.keys(found[0].asks).length === 0
-                ? {}
-                : {
-                    asks: Object.entries(found[0].asks).map(([kind, label]) => ({ kind, label })),
-                  }),
-            },
-          ];
+      if (found === undefined) return [];
+      // Fork (Run now): a person may start it when a schedule does and its payload takes none.
+      const takes = Schema.is(found[0].payload);
+      const scheduled =
+        found[0].triggers.some((trigger) => trigger.kind === "schedule") && takes({});
+      return [
+        {
+          name,
+          version: found[0].version,
+          triggers: found[0].triggers.map(triggerText),
+          ...(scheduled ? { scheduled: true as const } : {}),
+          ...(Object.keys(found[0].asks).length === 0
+            ? {}
+            : {
+                asks: Object.entries(found[0].asks).map(([kind, label]) => ({ kind, label })),
+              }),
+        },
+      ];
     },
   );
   const watch: Workflows["Service"]["watch"] = Stream.unwrap(

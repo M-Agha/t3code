@@ -135,7 +135,7 @@ function scrollReading(region: HTMLElement, event: KeyboardEvent): boolean {
   return true;
 }
 
-const failureText = (result: {
+export const failureText = (result: {
   readonly cause: Parameters<typeof squashAtomCommandFailure>[0]["cause"];
 }) => {
   const failure = squashAtomCommandFailure(result);
