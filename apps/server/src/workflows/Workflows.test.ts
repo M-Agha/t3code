@@ -20,7 +20,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { expect } from "vite-plus/test";
 
-import { daily, every, Tick, webhook, WebhookRequest } from "./triggers.ts";
+import { daily, every, Tick, type Trigger, webhook, WebhookRequest } from "./triggers.ts";
 import { issues, pullRequests } from "./forgeApi.ts";
 import { cancel, runs, signalAll, start, withdraw } from "./stepServices.ts";
 import {
@@ -2749,7 +2749,11 @@ it.effect(
         ),
         workflow(
           "loose",
-          { version: 1, payload: noTime, triggers: [daily("09:00") as never] },
+          {
+            version: 1,
+            payload: noTime,
+            triggers: [daily("09:00") as Trigger<typeof noTime.Type>],
+          },
           () => Effect.void,
         ),
         workflow("unscheduled", { version: 1, payload: noTime }, () => Effect.void),
