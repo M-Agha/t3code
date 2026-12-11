@@ -112,6 +112,8 @@ describe("RPC authorization scopes", () => {
     for (const method of [
       WS_METHODS.workflowsAnswer,
       WS_METHODS.workflowsResume,
+      // Fork (Run now): FORK.md, "Run now".
+      WS_METHODS.workflowsStart,
       WS_METHODS.workflowsCancel,
     ]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
