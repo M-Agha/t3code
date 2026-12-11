@@ -132,6 +132,8 @@ export const WorkflowSummary = Schema.Struct({
   version: Schema.Number,
   /** In words: "every 1h", "daily at 09:00", "webhook issues". Empty when only started by hand. */
   triggers: Schema.Array(Schema.String),
+  /** True when a schedule starts it, so a person may start it too (Run now). Absent otherwise. */
+  scheduled: Schema.optionalKey(Schema.Literal(true)),
   /** The kinds of question it declares, in that order, each with its label. Absent when none. */
   asks: Schema.optional(Schema.Array(Schema.Struct({ kind: Schema.String, label: Schema.String }))),
 });
@@ -374,6 +376,13 @@ export const WorkflowAnswerInput = Schema.Struct({
 });
 
 export const WorkflowRunResumeInput = Schema.Struct({ runId: Schema.String });
+
+/** Start a workflow with no payload, as `t3 workflow start <workflow>` does. A second start with the same key is the same run. */
+export const WorkflowStartInput = Schema.Struct({
+  workflow: Schema.String,
+  idempotencyKey: Schema.String,
+});
+export const WorkflowStartResult = Schema.Struct({ runId: Schema.String });
 
 export const WorkflowRunCancelInput = Schema.Struct({
   runId: Schema.String,

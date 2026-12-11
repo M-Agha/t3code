@@ -439,6 +439,33 @@ const start = (workflows: Workflows.Workflows["Service"], key: string, dueAgo = 
     const { runId } = yield* workflows.start("upstream-upgrade", tick, { idempotencyKey: key });
     return runId;
   });
+/** A run a person started (Run now, `t3 workflow start` with no input): no `scheduledAt`. */
+const startByHand = (workflows: Workflows.Workflows["Service"], key: string) =>
+  Effect.map(
+    workflows.start("upstream-upgrade", {}, { idempotencyKey: key }),
+    ({ runId }) => runId,
+  );
+/** How long `beforeNextRun` gave the question `name`, as its step recorded it. */
+const askWithin = Effect.fn(function* (
+  workflows: Workflows.Workflows["Service"],
+  runId: string,
+  name: string,
+) {
+  const { steps } = yield* workflows.get(runId);
+  return steps.find((one) => one.name === `ask-within-${name}`)?.result as number | undefined;
+});
+const ASK_HOURS_MS = 23 * 60 * 60 * 1000;
+/** Problems unless the question `name` lasts 23 hours from now, give or take a minute. */
+const lastsFromPress = Effect.fn(function* (
+  workflows: Workflows.Workflows["Service"],
+  runId: string,
+  name: string,
+) {
+  const within = yield* askWithin(workflows, runId, name);
+  return within !== undefined && within <= ASK_HOURS_MS && within > ASK_HOURS_MS - 60_000
+    ? []
+    : [`Its ${name} question lasts ${within} ms, not 23 hours from the press.`];
+});
 /** Answers Upgrade, then Install once it is asked. */
 const upgradeThenInstall = Effect.fn(function* (
   workflows: Workflows.Workflows["Service"],
@@ -719,6 +746,82 @@ upgradeIt(
 
 // W2(b), C1: a run owns the checkout only once answered Upgrade, only until it ends, and of two
 // runs answered Upgrade only the first answered upgrades.
+// Run now: an upgrader's run started by hand asks with its own due time, upgrades and installs.
+upgradeIt(
+  "as an upgrader, a run started by hand asks with the press's due time and goes on to install",
+  clean,
+  Effect.fn(function* (workflows, world) {
+    machine({ newer: true });
+    const problems: Array<string> = [];
+    const runId = yield* startByHand(workflows, "pressed");
+    const install = yield* upgradeThenInstall(workflows, runId);
+    if (Option.isNone(install)) return ["It never asked to install."];
+    // After the upgrade, `install` is asked for `answerWithin()`, as on a scheduled run.
+    problems.push(...(yield* lastsFromPress(workflows, runId, "approve")));
+    const ended = Option.getOrUndefined(
+      yield* world.reaches(workflows, runId, "completed", "stopped", "paused"),
+    );
+    if (ended?.status !== "completed") problems.push(`It ended ${ended?.status}: ${ended?.detail}`);
+    return problems;
+  }),
+);
+
+// Run now: the build and install questions of a run started by hand last from the press too.
+upgradeIt(
+  "as an installer, a run started by hand asks about fork/main's build with the press's due time",
+  () => ({}),
+  Effect.fn(function* (workflows) {
+    machine({ newer: false, role: "installer", forkMainAhead: true });
+    const runId = yield* startByHand(workflows, "pressed");
+    if (Option.isNone(yield* asked(workflows, runId, "build"))) return ["It never asked."];
+    return yield* lastsFromPress(workflows, runId, "build");
+  }),
+);
+upgradeIt(
+  "with no newer Nightly, a run started by hand offers fork/main's build with the press's due time",
+  () => ({}),
+  Effect.fn(function* (workflows) {
+    machine({ newer: false, installed: BASE_OLDER, release: BASE_BUILD });
+    recordOnly(BASE_BUILD);
+    const runId = yield* startByHand(workflows, "pressed");
+    if (Option.isNone(yield* asked(workflows, runId, "install"))) return ["It never asked."];
+    return yield* lastsFromPress(workflows, runId, "install");
+  }),
+);
+
+// Run now pressed twice while a run holds the checkout: two runs, each skipped, naming the holder.
+upgradeIt(
+  "two runs started by hand while a run holds the checkout are two runs, each skipped",
+  (turn) =>
+    step(turn) === "upgrade"
+      ? { output: { outcome: "needs-owner", question: "Keep upstream's side?" } }
+      : { ending: "failed" as const, detail: `no stand-in for ${step(turn)}` },
+  Effect.fn(function* (workflows, world) {
+    machine({ newer: true });
+    const problems: Array<string> = [];
+    const holder = yield* startByHand(workflows, "holder");
+    yield* asked(workflows, holder, "approve");
+    yield* answer(workflows, holder, "approve", { choice: "Upgrade" });
+    if (Option.isNone(yield* asked(workflows, holder, "owner-1"))) {
+      return ["The holder never reached the upgrade's question."];
+    }
+    const presses = [
+      yield* startByHand(workflows, "press-1"),
+      yield* startByHand(workflows, "press-2"),
+    ];
+    if (new Set([holder, ...presses]).size !== 3) problems.push("Two presses made one run.");
+    for (const pressed of presses) {
+      const run = Option.getOrUndefined(
+        yield* world.reaches(workflows, pressed, "skipped", "stopped", "paused"),
+      );
+      if (run?.detail !== `run ${holder} of upstream-upgrade holds the checkout`) {
+        problems.push(`A press ended ${run?.status}: ${run?.detail}`);
+      }
+    }
+    return problems;
+  }),
+);
+
 upgradeIt(
   "asks with the commits and migrations, and upgrades in one run at a time",
   (turn) =>
@@ -1036,12 +1139,12 @@ gradeIt(
 
 // Lead r1: v7 drops the notify steps, so a v6 run never replays into this body.
 gradeIt(
-  "is version 7",
+  "is version 8",
   () => ({}),
   (world) => {
     const versions = world.definitions.map((definition) => definition.version);
     return Effect.succeed(
-      JSON.stringify(versions) === "[7]" ? [] : [`Its versions are ${JSON.stringify(versions)}`],
+      JSON.stringify(versions) === "[8]" ? [] : [`Its versions are ${JSON.stringify(versions)}`],
     );
   },
 );
@@ -2255,6 +2358,30 @@ upgradeIt(
       `Upgrade here from ${BASE} to ${NEWER}? (2 upstream commits, migrations 111-112) This Mac rebases, verifies, runs the Fable and Opus reviews`,
     ]) {
       if (!title.includes(words)) problems.push(`The next day it asked "${title}"`);
+    }
+    return problems;
+  }),
+);
+
+// Run now (FORK.md): a run started by hand offers the upgrade the day it first sees fork/main behind,
+// and the 08:00 run after it still waits for an earlier day's sighting.
+upgradeIt(
+  "as an installer, a run started by hand offers the upgrade at once, and the 08:00 run still waits",
+  () => ({}),
+  Effect.fn(function* (workflows) {
+    machine({ newer: true, role: "installer", forkMainAhead: true });
+    const problems: Array<string> = [];
+    const pressed = yield* startByHand(workflows, "pressed");
+    const title = titleOf(yield* asked(workflows, pressed, "upgrade-here"))?.title ?? "";
+    const expected = `fork/main is on ${BASE}, first seen behind today. Upgrade here from ${BASE} to ${NEWER}? (2 upstream commits, migrations 111-112)`;
+    if (!title.startsWith(expected)) problems.push(`By hand it asked "${title}"`);
+    problems.push(...(yield* lastsFromPress(workflows, pressed, "upgrade-here")));
+    const morning = yield* start(workflows, "morning");
+    if (Option.isNone(yield* asked(workflows, morning, "build"))) {
+      problems.push("The 08:00 run never asked.");
+    }
+    if ((yield* workflows.get(morning)).steps.some((one) => one.name === "upgrade-here")) {
+      problems.push("The 08:00 run offered the upgrade the day fork/main was first seen behind.");
     }
     return problems;
   }),

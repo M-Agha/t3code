@@ -78,6 +78,7 @@ reasons are the ones they accepted.
 | `(fork) decisions: a restated asked question with no pick is quiet; warnings end with their question` | Questions and decisions       |
 | `(fork) service: the service starts through a grant holder built once, so upgrades keep its grant`    | The grant holder              |
 | `(fork) workflows: T3 notifies each open workflow question, and a click opens its run`                | Workflow notifications        |
+| `(fork) workflows: Run now starts a scheduled workflow from the Workflows page`                       | Run now                       |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -1708,7 +1709,9 @@ stops before the install".
   has no credits there, Q547). Wait goes on to the build question and is asked again the next
   morning, as the upgrader asks again after Not now; a Not now there is not shared. It offers only
   what it can finish (`canUpgrade`, see "Installing"), and otherwise names the reason in its
-  `can-upgrade` step and its skip. An upgrade-here left unanswered can leave the run no time to ask
+  `can-upgrade` step and its skip. A run started by hand (version 8, "Run now" below) offers it
+  the day it first sees fork/main behind: it still records the sighting, and the claim, can-upgrade
+  and blocker checks still apply. An upgrade-here left unanswered can leave the run no time to ask
   the build question; the next morning asks both again. Once fork/main was upgraded from the work
   Mac, the upgrader, with no newer Nightly, offers fork/main's build as an installer does, but only
   for a fork/main on another base than its checkout's head that this clone never built
@@ -2499,6 +2502,55 @@ Thread notifications.
   section superseded. The announced sets' `localStorage` keys and the saved setting are harmless
   leftovers.
 
+### Run now
+
+The owner (2026-12-10, LEAD-134, Q650 "Run now in T3"): "I want to have the ability to start the
+workflow at any time, not only the one triggered in the morning". Upstream at 5980 starts a workflow
+by hand only from the CLI (`t3 workflow start`); the Workflows page has no start.
+
+- **What it does:** a "Run now" menu in the Workflows page header (`WorkflowRunNow.tsx`) lists the
+  environment's workflows a schedule starts (`WorkflowSummary.scheduled`) and starts the one picked
+  through `workflows.start`, which calls the `Workflows.start` that `t3 workflow start` reaches
+  through the MCP handler, with no payload (`{}`) and a fresh `randomUUID()` key, so each press is a
+  run of its own. The page then opens the new run. It needs the operate scope, as Resume does.
+- **How a run knows a person started it:** `Tick.scheduledAt` is optional (`triggers.ts`), and only
+  a schedule sets it. A start with no payload, from the button or `t3 workflow start <name>`, has
+  none. That changes what `{}` meant: before, a payload with no time failed to decode. In the
+  upgrade workflow, version 8 reads a hand run's due time in a `started-at` step, so every question
+  (`upgrade-here`, `build`, `install`, `approve`) lasts 23 hours from the press; an installer's hand
+  run skips the `behind-since` day gate and asks `upgrade-here` at once. A `scheduledAt` that is no
+  time still means "fork/main's build only". Nothing in the repo starts the workflow with `{}`
+  (searched `scripts/`, `docs/`, `evals/`).
+- **Two presses:** two runs. While a run holds the checkout (it claimed), the next one ends skipped,
+  "run <id> of upstream-upgrade holds the checkout", and the page shows that run. Two presses before
+  either claims both ask; the claim lets one go on (`claim` in the file).
+- _Rejected:_ a payload schema local to the upgrade workflow with `scheduledAt` optional (the trigger
+  types allow it, but the button sends `{}` to every scheduled workflow, and each other one's
+  `Tick` would refuse it); a `byHand` flag in the payload (a CLI start would have to type it); the
+  run's origin on `self`, read from the trigger's stored key (a store column and a body signature
+  change, a larger seam in upstream's engine); the button sending `{ scheduledAt: now }` (the run
+  cannot tell it from the 08:00 one); a skip for the 08:00 run while a hand run asks (LEAD-136: the
+  claim already lets one go on).
+- **Tests:** `WorkflowRunNow.browser.test.tsx` ("starts a scheduled workflow with a fresh key per
+  press and opens each run", "shows nothing when no workflow runs on a schedule, or the session
+  cannot operate", "says why a start failed and opens nothing"); `ws.test.ts` ("a session that can
+  operate starts a workflow with no payload and its own key", and the read-only refusal);
+  `upstream-upgrade.test.ts` ("as an installer, a run started by hand offers the upgrade at once,
+  and the 08:00 run still waits", "as an upgrader, a run started by hand asks with the press's due
+  time and goes on to install", the build and install questions' due time by hand, "two runs
+  started by hand while a run holds the checkout are two runs, each skipped", "is version 8").
+- **Seams in upstream files:** `apps/server/src/workflows/triggers.ts` (`Tick.scheduledAt`
+  optional); `apps/server/src/workflows/WorkflowEngine.ts` (`scheduled` on a summary);
+  `packages/contracts/src/workflow.ts` (`scheduled`, `WorkflowStartInput`, `WorkflowStartResult`);
+  the RPC wired as `workflowsResume` is: `packages/contracts/src/rpc.ts`,
+  `packages/contracts/src/clientRpcPermissions.ts`,
+  `apps/server/src/observability/RpcInstrumentation.ts`, `apps/server/src/ws.ts` and its test,
+  `packages/client-runtime/src/state/server.ts` (`startWorkflowRun`);
+  `apps/web/src/components/workflows/WorkflowsPage.tsx` (the menu beside Definitions).
+- **When it goes:** when upstream can start a workflow from its own page. If upstream's start
+  passes a payload, keep `Tick.scheduledAt` optional or give the upgrade workflow another way to
+  tell a hand run, and drop the rest.
+
 ## Rules a rebase must keep
 
 1. **Storage never touches upstream's migration ids.** Fork tables are created by a second
@@ -2786,6 +2838,10 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/desktop/src/settings/DesktopClientSettings.test.ts`,
        `apps/web/src/components/settings/settingsSearch.ts`,
        `apps/web/src/components/settings/SettingsPanels.tsx`.
+     - Run now (its section, "Seams in upstream files"): `apps/server/src/workflows/triggers.ts`,
+       `apps/server/src/workflows/WorkflowEngine.ts`, `packages/contracts/src/workflow.ts`,
+       `apps/web/src/components/workflows/WorkflowsPage.tsx`, and the RPC files the thread
+       decisions list names.
      - Tooling: `vite.config.ts` and `knip.jsonc` (rule 4's exemptions; `knip.jsonc` also lists the
        upgrade workflow as an entry of `evals`), and `AGENTS.md` (the pointer to this file).
    - Seams the fork added to upstream files: `ComposerBannerStack.tsx`'s optional `content` on a
