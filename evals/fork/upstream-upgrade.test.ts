@@ -1457,25 +1457,30 @@ upgradeIt(
   }),
 );
 
-// install.sh copies the file into ~/.t3/workflows, with no repo around it, so an import of a repo
-// path loads here and fails there. The tsconfig beside the copy has the repo's verbatimModuleSyntax,
-// which keeps an import as written; with none, Vitest's transform drops an unused one (LEAD-150).
-effectIt.effect("loads from a folder outside the repo, as the installed copy does", () => {
-  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-fork-installed-"));
-  const copy = NodePath.join(dir, "upstream-upgrade.ts");
-  NodeFS.copyFileSync(file, copy);
-  write(
-    NodePath.join(dir, "tsconfig.json"),
-    JSON.stringify({ compilerOptions: { verbatimModuleSyntax: true } }),
-  );
-  return loadDefinitions(copy).pipe(
+// install.sh copies the file into ~/.t3/workflows, where Node loads it with no repo around it and
+// keeps every import, a type-only one as `import {} from`. The tsconfig beside the copy makes
+// Vitest do the same (verbatimModuleSyntax); with none, it drops an unused import (LEAD-150).
+effectIt.effect("loads from a folder outside the repo, as the installed copy does", () =>
+  Effect.acquireRelease(
+    Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-fork-installed-"))),
+    (dir) => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
+  ).pipe(
+    Effect.flatMap((dir) => {
+      const copy = NodePath.join(dir, "upstream-upgrade.ts");
+      NodeFS.copyFileSync(file, copy);
+      write(
+        NodePath.join(dir, "tsconfig.json"),
+        JSON.stringify({ compilerOptions: { verbatimModuleSyntax: true } }),
+      );
+      return loadDefinitions(copy);
+    }),
     Effect.map((loaded) =>
       expect(loaded.map((definition) => definition.name)).toEqual(["upstream-upgrade"]),
     ),
-    Effect.ensuring(Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true }))),
+    Effect.scoped,
     Effect.provide(NodeServices.layer),
-  );
-});
+  ),
+);
 
 // Mythos r1 F4: projectAt reads the server's table by hand, so a rename upstream must fail here.
 // Each part is looked for in the method it belongs to, so a change to that method's own arguments

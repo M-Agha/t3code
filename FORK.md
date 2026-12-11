@@ -2530,9 +2530,10 @@ by hand only from the CLI (`t3 workflow start`); the Workflows page has no start
   payload no wider than `Tick`, so the file casts its trigger (`EIGHT_O_CLOCK`) to `TriggerOf`, a
   local copy of upstream's `Trigger` type: the installed copy in `~/.t3/workflows` has no repo path
   to import it from, and the test "loads from a folder outside the repo, as the installed copy
-  does" fails on such an import (it puts a `verbatimModuleSyntax` tsconfig beside the copy; with
-  none, Vitest drops an unused import and the copy loads). Nothing reads the trigger's type at run
-  time.
+  does" fails on such an import. Node, which loads the installed copy, keeps every import (a
+  type-only one as `import {} from`); the test puts a `verbatimModuleSyntax` tsconfig beside its
+  copy so Vitest does the same, since with none Vitest drops an unused import and the copy loads.
+  Nothing reads the trigger's type at run time.
 - **Two presses:** two runs. While a run holds the checkout (it claimed), the next one ends skipped,
   "run <id> of upstream-upgrade holds the checkout", and the page shows that run. Two presses before
   either claims both ask; the claim lets one go on (`claim` in the file).
