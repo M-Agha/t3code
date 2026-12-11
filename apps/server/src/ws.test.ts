@@ -4814,6 +4814,7 @@ const workflowTags = [
   WS_METHODS.workflowsGet,
   WS_METHODS.workflowsAnswer,
   WS_METHODS.workflowsResume,
+  WS_METHODS.workflowsStart,
   WS_METHODS.workflowsCancel,
 ] as const;
 const workflowRpcs = WsRpcGroup.omit(
@@ -4893,6 +4894,11 @@ const makeWorkflowClient = Effect.fn("test.makeWorkflowClient")(function* (
       answer: (runId, name, value, answeredBy) =>
         Effect.sync(() => calls.push({ answer: [runId, name], value, answeredBy })),
       resume: (runId) => Effect.sync(() => calls.push({ resume: runId })),
+      start: (workflow, input, options) =>
+        Effect.sync(() => {
+          calls.push({ start: workflow, input, options });
+          return { runId: `run-${options.idempotencyKey}` };
+        }),
       cancel: (runId, reason) => Effect.sync(() => calls.push({ cancel: runId, reason })),
     }),
   );
@@ -5030,13 +5036,32 @@ it.effect("a session that can only read sees a workflow run but cannot steer it"
         Effect.flip,
       ),
       client[WS_METHODS.workflowsResume]({ runId: "run-1" }).pipe(Effect.flip),
+      client[WS_METHODS.workflowsStart]({ workflow: "release", idempotencyKey: "k" }).pipe(
+        Effect.flip,
+      ),
       client[WS_METHODS.workflowsCancel]({ runId: "run-1" }).pipe(Effect.flip),
     ]);
     assert.deepEqual(
       refused.map((error) => error._tag),
-      Array.from({ length: 3 }, () => "EnvironmentAuthorizationError"),
+      Array.from({ length: 4 }, () => "EnvironmentAuthorizationError"),
     );
     assert.deepEqual(calls, []);
+  }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
+);
+
+// Run now: the start `t3 workflow start <name>` makes, with no payload and the caller's key.
+it.effect("a session that can operate starts a workflow with no payload and its own key", () =>
+  Effect.gen(function* () {
+    const calls: Array<unknown> = [];
+    const client = yield* makeWorkflowClient([AuthOrchestrationOperateScope], calls);
+    const started = yield* client[WS_METHODS.workflowsStart]({
+      workflow: "release",
+      idempotencyKey: "press-1",
+    });
+    assert.deepEqual(started, { runId: "run-press-1" });
+    assert.deepEqual(calls, [
+      { start: "release", input: {}, options: { idempotencyKey: "press-1" } },
+    ]);
   }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
 );
 

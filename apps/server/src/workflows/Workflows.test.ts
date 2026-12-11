@@ -2287,6 +2287,14 @@ it.effect("a watcher is sent the runs again when one changes", () =>
           version: 1,
           triggers: ["webhook push"],
         });
+        // A schedule starts it, so a person may (Run now); `inbound` above is listed without.
+        assert.deepStrictEqual(
+          first.workflows
+            .filter((listed) => listed.scheduled === true)
+            .map((listed) => listed.name)
+            .toSorted(),
+          ["morning", "nightly"],
+        );
         const { runId } = yield* workflows.start(
           "review",
           { change: "c9", timeout: "1 hour" },

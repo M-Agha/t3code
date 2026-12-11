@@ -1035,6 +1035,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
               name,
               version: found[0].version,
               triggers: found[0].triggers.map(triggerText),
+              ...(found[0].triggers.some((trigger) => trigger.kind === "schedule")
+                ? { scheduled: true as const }
+                : {}),
               ...(Object.keys(found[0].asks).length === 0
                 ? {}
                 : {
