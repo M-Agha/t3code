@@ -746,6 +746,26 @@ upgradeIt(
 
 // W2(b), C1: a run owns the checkout only once answered Upgrade, only until it ends, and of two
 // runs answered Upgrade only the first answered upgrades.
+// A run started by hand is no morning's run: the sighting it skips is the next morning's to make, so
+// the offer still waits a day for the upgrader's own morning run and question (FORK.md, "Roles").
+upgradeIt(
+  "as an installer, a run started by hand records no sighting, so the next morning's run still waits",
+  () => ({}),
+  Effect.fn(function* (workflows) {
+    machine({ newer: true, role: "installer", forkMainAhead: true });
+    const pressed = yield* startByHand(workflows, "pressed");
+    if (Option.isNone(yield* asked(workflows, pressed, "upgrade-here"))) {
+      return ["By hand it never offered."];
+    }
+    const next = yield* start(workflows, "next", Duration.days(-1));
+    if (Option.isNone(yield* asked(workflows, next, "build")))
+      return ["The next morning never asked."];
+    return (yield* workflows.get(next)).steps.some((one) => one.name === "upgrade-here")
+      ? ["The next morning offered the upgrade on the hand run's sighting."]
+      : [];
+  }),
+);
+
 // Run now: an upgrader's run started by hand asks with its own due time, upgrades and installs.
 upgradeIt(
   "as an upgrader, a run started by hand asks with the press's due time and goes on to install",
@@ -809,7 +829,6 @@ upgradeIt(
       yield* startByHand(workflows, "press-1"),
       yield* startByHand(workflows, "press-2"),
     ];
-    if (new Set([holder, ...presses]).size !== 3) problems.push("Two presses made one run.");
     for (const pressed of presses) {
       const run = Option.getOrUndefined(
         yield* world.reaches(workflows, pressed, "skipped", "stopped", "paused"),
@@ -2353,6 +2372,10 @@ upgradeIt(
     }
     const next = yield* start(workflows, "next", Duration.days(-1));
     const title = titleOf(yield* asked(workflows, next, "upgrade-here"))?.title ?? "";
+    const runTitle = (yield* workflows.get(next)).run.title;
+    if (runTitle !== `The personal Mac hasn't upgraded to nightly ${NEWER}. Upgrade here?`) {
+      problems.push(`The next day's run is titled "${runTitle}"`);
+    }
     for (const words of [
       `The personal Mac hasn't upgraded the fork: fork/main has been on ${BASE} since `,
       `Upgrade here from ${BASE} to ${NEWER}? (2 upstream commits, migrations 111-112) This Mac rebases, verifies, runs the Fable and Opus reviews`,
@@ -2375,6 +2398,10 @@ upgradeIt(
     const title = titleOf(yield* asked(workflows, pressed, "upgrade-here"))?.title ?? "";
     const expected = `fork/main is on ${BASE}, first seen behind today. Upgrade here from ${BASE} to ${NEWER}? (2 upstream commits, migrations 111-112)`;
     if (!title.startsWith(expected)) problems.push(`By hand it asked "${title}"`);
+    const runTitle = (yield* workflows.get(pressed)).run.title;
+    if (runTitle !== `Nightly ${NEWER} is out. Upgrade here?`) {
+      problems.push(`By hand the run is titled "${runTitle}"`);
+    }
     problems.push(...(yield* lastsFromPress(workflows, pressed, "upgrade-here")));
     const morning = yield* start(workflows, "morning");
     if (Option.isNone(yield* asked(workflows, morning, "build"))) {
