@@ -1710,8 +1710,8 @@ stops before the install".
   morning, as the upgrader asks again after Not now; a Not now there is not shared. It offers only
   what it can finish (`canUpgrade`, see "Installing"), and otherwise names the reason in its
   `can-upgrade` step and its skip. A run started by hand (version 8, "Run now" below) offers it
-  the day it first sees fork/main behind: it still records the sighting, and the claim, can-upgrade
-  and blocker checks still apply. An upgrade-here left unanswered can leave the run no time to ask
+  the day it first sees fork/main behind, and records no sighting (the next morning's run makes it);
+  the claim, can-upgrade and blocker checks still apply. An upgrade-here left unanswered can leave the run no time to ask
   the build question; the next morning asks both again. Once fork/main was upgraded from the work
   Mac, the upgrader, with no newer Nightly, offers fork/main's build as an installer does, but only
   for a fork/main on another base than its checkout's head that this clone never built
@@ -2509,47 +2509,64 @@ workflow at any time, not only the one triggered in the morning". Upstream at 59
 by hand only from the CLI (`t3 workflow start`); the Workflows page has no start.
 
 - **What it does:** a "Run now" menu in the Workflows page header (`WorkflowRunNow.tsx`) lists the
-  environment's workflows a schedule starts (`WorkflowSummary.scheduled`) and starts the one picked
+  environment's workflows a person may start (`WorkflowSummary.scheduled`: a schedule starts it and
+  its payload takes `{}`, `Schema.is(payload)({})` in `WorkflowEngine.ts`) and starts the one picked
   through `workflows.start`, which calls the `Workflows.start` that `t3 workflow start` reaches
   through the MCP handler, with no payload (`{}`) and a fresh `randomUUID()` key, so each press is a
-  run of its own. The page then opens the new run. It needs the operate scope, as Resume does.
-- **How a run knows a person started it:** `Tick.scheduledAt` is optional (`triggers.ts`), and only
-  a schedule sets it. A start with no payload, from the button or `t3 workflow start <name>`, has
-  none. That changes what `{}` meant: before, a payload with no time failed to decode. In the
-  upgrade workflow, version 8 reads a hand run's due time in a `started-at` step, so every question
-  (`upgrade-here`, `build`, `install`, `approve`) lasts 23 hours from the press; an installer's hand
-  run skips the `behind-since` day gate and asks `upgrade-here` at once. A `scheduledAt` that is no
-  time still means "fork/main's build only". Nothing in the repo starts the workflow with `{}`
-  (searched `scripts/`, `docs/`, `evals/`).
+  run of its own. It then opens the run at `/workflows?env=<env>&run=<run>`. It needs the operate
+  scope, as Resume does. A workflow opts in by its payload; one with upstream's strict `Tick` is not
+  listed, and `{}` still fails its decode, as before (upstream's own skill example reads
+  `tick.scheduledAt.slice(0, 10)`).
+- **How a run knows a person started it:** the upgrade workflow's own payload, `HandOrTick`, has
+  `scheduledAt` optional, and only the 08:00 trigger sets it. A start with none, from the button or
+  `t3 workflow start upstream-upgrade`, was started by hand. Before version 8, `{}` failed to decode;
+  it now means a hand run. Version 8 reads a hand run's due time in a `started-at` step, so every
+  question (`upgrade-here`, `build`, `install`, `approve`) lasts 23 hours from the press. An
+  installer's hand run skips the `behind-since` day gate and asks `upgrade-here` at once, and writes
+  no first sighting: one would open the next morning's offer before the upgrader's own morning run
+  and question. A `scheduledAt` that is no time still means "fork/main's build only". Nothing in the
+  repo starts the workflow with `{}` (searched `scripts/`, `docs/`, `evals/`). `daily` is typed for a
+  payload no wider than `Tick`, so the file casts its trigger (`EIGHT_O_CLOCK`); nothing reads the
+  trigger's type at run time.
 - **Two presses:** two runs. While a run holds the checkout (it claimed), the next one ends skipped,
   "run <id> of upstream-upgrade holds the checkout", and the page shows that run. Two presses before
   either claims both ask; the claim lets one go on (`claim` in the file).
-- _Rejected:_ a payload schema local to the upgrade workflow with `scheduledAt` optional (the trigger
-  types allow it, but the button sends `{}` to every scheduled workflow, and each other one's
-  `Tick` would refuse it); a `byHand` flag in the payload (a CLI start would have to type it); the
-  run's origin on `self`, read from the trigger's stored key (a store column and a body signature
-  change, a larger seam in upstream's engine); the button sending `{ scheduledAt: now }` (the run
-  cannot tell it from the 08:00 one); a skip for the 08:00 run while a hand run asks (LEAD-136: the
-  claim already lets one go on).
+- **Until an older version's runs end** (version 5 is installed on both Macs at this writing; 7
+  once #45 is): the server holds the version 8 file back while such a run is unfinished
+  (`WorkflowRuntime.ts`, HELD_RETRY), and the summary lists that version, whose `Tick` refuses
+  `{}`: Run now does not offer it, and `t3 workflow start upstream-upgrade` with no input is
+  refused. (Read, not run.)
+- _Rejected:_ `Tick.scheduledAt` optional in upstream's `triggers.ts` (r1, LEAD-140: every scheduled
+  workflow would take `{}` and read `undefined`, upstream's skill example among them); a `byHand`
+  flag in the payload (a CLI start would have to type it); the run's origin on `self`, read from the
+  trigger's stored key (a store column and a body signature change, a larger seam in upstream's
+  engine); the button sending `{ scheduledAt: now }` (the run cannot tell it from the 08:00 one); a
+  skip for the 08:00 run while a hand run asks (LEAD-136: the claim already lets one go on).
 - **Tests:** `WorkflowRunNow.browser.test.tsx` ("starts a scheduled workflow with a fresh key per
-  press and opens each run", "shows nothing when no workflow runs on a schedule, or the session
-  cannot operate", "says why a start failed and opens nothing"); `ws.test.ts` ("a session that can
-  operate starts a workflow with no payload and its own key", and the read-only refusal);
-  `upstream-upgrade.test.ts` ("as an installer, a run started by hand offers the upgrade at once,
-  and the 08:00 run still waits", "as an upgrader, a run started by hand asks with the press's due
-  time and goes on to install", the build and install questions' due time by hand, "two runs
-  started by hand while a run holds the checkout are two runs, each skipped", "is version 8").
-- **Seams in upstream files:** `apps/server/src/workflows/triggers.ts` (`Tick.scheduledAt`
-  optional); `apps/server/src/workflows/WorkflowEngine.ts` (`scheduled` on a summary);
-  `packages/contracts/src/workflow.ts` (`scheduled`, `WorkflowStartInput`, `WorkflowStartResult`);
-  the RPC wired as `workflowsResume` is: `packages/contracts/src/rpc.ts`,
+  press and opens each run on its environment", "shows nothing when no workflow runs on a schedule,
+  or the session cannot operate", "says why a start failed and opens nothing"); `ws.test.ts` ("a
+  session that can operate starts a workflow with no payload and its own key", and the read-only
+  refusal); `Workflows.test.ts` ("lists a scheduled workflow as one a person may start only when its
+  payload takes none"); `upstream-upgrade.test.ts` ("as an installer, a run started by hand offers
+  the upgrade at once, and the 08:00 run still waits", "as an installer, a run started by hand
+  records no sighting, so the next morning's run still waits", "as an upgrader, a run started by
+  hand asks with the press's due time and goes on to install", the build and install questions' due
+  time by hand, "two runs started by hand while a run holds the checkout are two runs, each
+  skipped", the run titles in those and in "offers the upgrade only once an earlier day's run saw
+  fork/main behind", "is version 8"). The page's own hiding of the menu while a definition is open
+  (`editing`) is not tested.
+- **Seams in upstream files:** `apps/server/src/workflows/WorkflowEngine.ts` (`scheduled` on a
+  summary); `packages/contracts/src/workflow.ts` (`scheduled`, `WorkflowStartInput`,
+  `WorkflowStartResult`); the RPC wired as `workflowsResume` is: `packages/contracts/src/rpc.ts`,
   `packages/contracts/src/clientRpcPermissions.ts`,
   `apps/server/src/observability/RpcInstrumentation.ts`, `apps/server/src/ws.ts` and its test,
   `packages/client-runtime/src/state/server.ts` (`startWorkflowRun`);
-  `apps/web/src/components/workflows/WorkflowsPage.tsx` (the menu beside Definitions).
+  `apps/web/src/components/workflows/WorkflowsPage.tsx` (the menu beside Definitions);
+  `apps/web/src/components/workflows/WorkflowInbox.tsx` (`export` on `failureText`, which the
+  menu's error toast reads); `apps/server/src/workflows/Workflows.test.ts` (the listing test).
 - **When it goes:** when upstream can start a workflow from its own page. If upstream's start
-  passes a payload, keep `Tick.scheduledAt` optional or give the upgrade workflow another way to
-  tell a hand run, and drop the rest.
+  passes a payload of its own, give the upgrade workflow another way to tell a hand run, and drop
+  the rest.
 
 ## Rules a rebase must keep
 
@@ -2838,10 +2855,12 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/desktop/src/settings/DesktopClientSettings.test.ts`,
        `apps/web/src/components/settings/settingsSearch.ts`,
        `apps/web/src/components/settings/SettingsPanels.tsx`.
-     - Run now (its section, "Seams in upstream files"): `apps/server/src/workflows/triggers.ts`,
+     - Run now (its section, "Seams in upstream files"):
        `apps/server/src/workflows/WorkflowEngine.ts`, `packages/contracts/src/workflow.ts`,
-       `apps/web/src/components/workflows/WorkflowsPage.tsx`, and the RPC files the thread
-       decisions list names.
+       `apps/web/src/components/workflows/WorkflowsPage.tsx`,
+       `apps/web/src/components/workflows/WorkflowInbox.tsx`,
+       `apps/server/src/workflows/Workflows.test.ts`, and the RPC files the thread decisions list
+       names.
      - Tooling: `vite.config.ts` and `knip.jsonc` (rule 4's exemptions; `knip.jsonc` also lists the
        upgrade workflow as an entry of `evals`), and `AGENTS.md` (the pointer to this file).
    - Seams the fork added to upstream files: `ComposerBannerStack.tsx`'s optional `content` on a
