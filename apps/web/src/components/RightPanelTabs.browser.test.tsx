@@ -273,6 +273,14 @@ describe("surface letters", () => {
     );
     expect(menuLetters).toContain("R");
     expect(new Set(menuLetters).size).toBe(menuLetters.length);
+    await vi.waitFor(() => {
+      expect(menu.element().contains(document.activeElement)).toBe(true);
+    });
+    await userEvent.keyboard("r");
+    await vi.waitFor(() => {
+      expect(onAddArtifacts).toHaveBeenCalledTimes(2);
+    });
+    await expect.element(menu).not.toBeInTheDocument();
   });
 });
 
