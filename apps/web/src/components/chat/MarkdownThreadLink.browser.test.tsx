@@ -1,16 +1,19 @@
 import { RegistryContext } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { Profiler } from "react";
+import { RouterContextProvider, useRouter } from "@tanstack/react-router";
+import { Profiler, type ReactNode, useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
 import { isMacPlatform } from "../../lib/utils";
-import { linkedThreadSurface } from "../../linkedThreadSurface";
+import { linkedThreadSurface, linkedThreadTimelineKey } from "../../linkedThreadSurface";
 import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
+import { useThreadPopoutStore } from "../../threadPopoutStore";
 import { MarkdownThreadLink } from "./MarkdownThreadLink";
+import { usePinnedJumpStore } from "./pinnedJumpStore";
 
 const HERE = scopeThreadRef(EnvironmentId.make("environment"), ThreadId.make("here"));
 const panel = () => selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, HERE);
@@ -462,4 +465,140 @@ it("becomes unreachable when its target environment is removed", async () => {
   await expect
     .element(screen.getByText("Thread on another machine", { exact: true }))
     .toBeVisible();
+});
+
+// Fork (Message links): FORK.md, "Message links".
+it("opens a message link at its message, on this machine and through a link", async () => {
+  const { reply, registry } = setup();
+  using _registry = { [Symbol.dispose]: () => registry.dispose() };
+  const environmentId = EnvironmentId.make("environment");
+  await using screen = await render(
+    <RegistryContext value={registry}>
+      <MarkdownThreadLink
+        environmentId={environmentId}
+        threadRef={HERE}
+        link={{ environmentId, threadId: ThreadId.make("older-thread"), messageId: "m1" }}
+        label={null}
+      />
+    </RegistryContext>,
+  );
+  await act(() =>
+    registry.set(
+      reply,
+      AsyncResult.success({ "older-thread": { title: "Older essay", projectId: null } }),
+    ),
+  );
+  // The thread route reads `message` and starts the jump (routes/_chat.$environmentId.$threadId.tsx).
+  await expect
+    .element(screen.getByRole("link", { name: "Thread, Older essay" }))
+    .toHaveAttribute("href", "/environment/older-thread?message=m1");
+
+  await act(() =>
+    registry.set(
+      state.linkedLinksAtom!,
+      AsyncResult.success({
+        links: [{ environmentId: EnvironmentId.make("linked-vm"), label: "fs-17" }],
+      }),
+    ),
+  );
+  const there = {
+    environmentId: EnvironmentId.make("linked-vm"),
+    threadId: ThreadId.make("there"),
+  };
+  await screen.rerender(
+    <RegistryContext value={registry}>
+      <MarkdownThreadLink
+        environmentId={environmentId}
+        threadRef={HERE}
+        link={{ ...there, messageId: "item-7" }}
+        label={null}
+      />
+    </RegistryContext>,
+  );
+  await screen.getByRole("button", { name: "Thread, Thread on fs-17" }).click();
+  expect(usePinnedJumpStore.getState().jump).toMatchObject({
+    threadKey: linkedThreadTimelineKey({ viaEnvironmentId: environmentId, ...there }),
+    messageId: "item-7",
+  });
+  expect(panel().surfaces).toHaveLength(1);
+});
+
+// Fork (Message links): a side chat opens as a tab beside its parent, so the chip starts the jump.
+it("opens a message link to a side chat in its parent's tab, at its message", async () => {
+  const { registry } = setup();
+  using _registry = { [Symbol.dispose]: () => registry.dispose() };
+  const sideChat = scopeThreadRef(EnvironmentId.make("remote"), ThreadId.make("older-thread"));
+  state.remote = {
+    ...(state.remote as object),
+    lineage: {
+      rootThreadId: ThreadId.make("parent-thread"),
+      parentThreadId: ThreadId.make("parent-thread"),
+      relationshipToParent: null,
+      sideChat: true,
+    },
+  };
+  usePinnedJumpStore.setState({ jump: null });
+  await using screen = await render(
+    <RegistryContext value={registry}>
+      <MarkdownThreadLink
+        environmentId={EnvironmentId.make("environment")}
+        link={{ ...sideChat, messageId: "m9" }}
+        label={null}
+      />
+    </RegistryContext>,
+  );
+  await screen.getByRole("link", { name: "Thread, Remote thread" }).click();
+  await vi.waitFor(() =>
+    expect(screen.router?.state.location.pathname).toBe("/remote/parent-thread"),
+  );
+  expect(usePinnedJumpStore.getState().jump).toMatchObject({
+    threadKey: scopedThreadKey(sideChat),
+    messageId: "m9",
+  });
+});
+
+// Fork (Message links): a pop-out's router only raises the window of a popped-out thread and runs
+// no route (ThreadPopoutHost.tsx's createPopoutRouter), so `?message=` never reaches a route.
+function PopoutRouter(props: { readonly children: ReactNode }) {
+  const router = useRouter();
+  const [popout] = useState((): typeof router =>
+    Object.create(router, { navigate: { value: () => Promise.resolve() } }),
+  );
+  return <RouterContextProvider router={popout}>{props.children}</RouterContextProvider>;
+}
+
+it("opens a message link to a popped-out thread at its message, from its window", async () => {
+  const { reply, registry } = setup();
+  using _registry = { [Symbol.dispose]: () => registry.dispose() };
+  const environmentId = EnvironmentId.make("environment");
+  const target = scopeThreadRef(environmentId, ThreadId.make("older-thread"));
+  // isThreadPoppedOut reads only the key; the window parts are never touched here.
+  useThreadPopoutStore.setState({
+    popouts: [{ key: scopedThreadKey(target), threadRef: target } as never],
+  });
+  using _popouts = { [Symbol.dispose]: () => useThreadPopoutStore.setState({ popouts: [] }) };
+  usePinnedJumpStore.setState({ jump: null });
+  await using screen = await render(
+    <RegistryContext value={registry}>
+      <PopoutRouter>
+        <MarkdownThreadLink
+          environmentId={environmentId}
+          threadRef={HERE}
+          link={{ ...target, messageId: "m1" }}
+          label={null}
+        />
+      </PopoutRouter>
+    </RegistryContext>,
+  );
+  await act(() =>
+    registry.set(
+      reply,
+      AsyncResult.success({ "older-thread": { title: "Older essay", projectId: null } }),
+    ),
+  );
+  await screen.getByRole("link", { name: "Thread, Older essay" }).click();
+  expect(usePinnedJumpStore.getState().jump).toMatchObject({
+    threadKey: scopedThreadKey(target),
+    messageId: "m1",
+  });
 });
