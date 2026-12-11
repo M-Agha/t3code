@@ -31,9 +31,6 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
-// Types only: Node strips the line when it loads the file, so the installed copy, away from the
-// repo, does not resolve it.
-import type { Trigger } from "../../apps/server/src/workflows/triggers.ts";
 
 const { workflow, step, agent, ask, sleep, skip, stop, title, runs, store, daily } = T3;
 
@@ -1274,10 +1271,17 @@ const localDay = (iso: string) => {
 
 /** The 08:00 trigger's `Tick`, or a run a person started (Run now, `t3 workflow start`): no time. */
 const HandOrTick = Schema.Struct({ scheduledAt: Schema.optionalKey(Schema.String) });
-// `workflow()` reads a trigger's phantom `fires` as payload ⊆ trigger value; the sound direction is
-// trigger value ⊆ payload, which holds: every Tick is a HandOrTick. `Trigger` is contravariant in
-// what it fires, so this cast only widens the payload it names. Nothing reads `fires` at run time.
-const EIGHT_O_CLOCK = daily("08:00") as Trigger<typeof HandOrTick.Type>;
+// `workflow()` wants payload ⊆ trigger value; here every Tick is a HandOrTick, the sound direction.
+// `TriggerOf` is upstream's `Trigger<F>` rebuilt from `daily`'s type, so the cast changes only the
+// phantom `fires`. Not imported: the installed copy in ~/.t3/workflows has no repo path to import
+// from, and no test would see that break (FORK.md "Run now").
+type TriggerOf<F> =
+  ReturnType<typeof daily> extends infer T
+    ? T extends unknown
+      ? Omit<T, "fires"> & { readonly fires?: (value: F) => void }
+      : never
+    : never;
+const EIGHT_O_CLOCK = daily("08:00") as TriggerOf<typeof HandOrTick.Type>;
 
 // Version 8 (a run started by hand, with no `scheduledAt`, reads its due time in `started-at` and
 // offers an installer's upgrade at once, FORK.md "Run now"). Version 7 is not kept: the server holds
