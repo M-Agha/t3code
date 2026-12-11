@@ -191,6 +191,7 @@ const Tracker = (props: {
   readonly history: MessagesTimelineHistoryControls;
   readonly onScroll: (index: number) => void;
   readonly ready?: boolean;
+  readonly openFold?: (messageId: string) => boolean;
 }) => {
   usePinnedJump({
     threadKey: scopedThreadKey(threadRef),
@@ -199,6 +200,7 @@ const Tracker = (props: {
     historyControls: props.history,
     ready: props.ready ?? true,
     scrollToRowIndex: props.onScroll,
+    openFoldHolding: props.openFold ?? (() => false),
   });
   return (
     <SharedTooltipProvider>
@@ -475,6 +477,49 @@ it("asks for a reply a cold open deferred into a turn fold, with no history abov
   await expect.poll(() => onScroll.mock.calls).toEqual([[1]]);
   expect(add).not.toHaveBeenCalled();
   add.mockRestore();
+});
+
+it("opens the fold holding a jump's message and lands on its row, or on the fold when none opens", async () => {
+  reset([]);
+  const onScroll = vi.fn();
+  const openFold = vi.fn(() => true);
+  const entries = [entry("u1", "user"), entry("a1", "assistant"), entry("a2", "assistant")];
+  const fold = {
+    kind: "turn-fold",
+    id: "turn-fold:run-a1",
+    createdAt: minutesAgo(20),
+    runId: RunId.make("run-a1"),
+    label: "Worked",
+    expanded: false,
+  } satisfies MessagesTimelineRow;
+  const tracker = (rows: ReadonlyArray<MessagesTimelineRow>, open = openFold) => (
+    <Tracker
+      entries={entries}
+      rows={rows}
+      history={history(false)}
+      onScroll={onScroll}
+      openFold={open}
+    />
+  );
+  await using screen = await render(tracker([row("u1", "user"), fold, row("a2", "assistant")]));
+  await act(async () => usePinnedJumpStore.getState().start(scopedThreadKey(threadRef), "a1"));
+  await expect.poll(() => openFold.mock.calls).toEqual([["a1"]]);
+  expect(onScroll).not.toHaveBeenCalled();
+  // The fold opened: the reply has its own row, and the jump lands there.
+  await screen.rerender(
+    tracker([row("u1", "user"), fold, row("a1", "assistant"), row("a2", "assistant")]),
+  );
+  await expect.poll(() => onScroll.mock.calls).toEqual([[2]]);
+  expect(usePinnedJumpStore.getState().landed?.rowId).toBe("a1");
+
+  // A fold that does not open: the jump lands on it.
+  onScroll.mockClear();
+  const stays = vi.fn(() => false);
+  await screen.rerender(tracker([row("u1", "user"), fold, row("a2", "assistant")], stays));
+  await act(async () => usePinnedJumpStore.getState().start(scopedThreadKey(threadRef), "a1"));
+  await expect.poll(() => onScroll.mock.calls).toEqual([[1]]);
+  expect(stays).toHaveBeenCalledTimes(1);
+  expect(usePinnedJumpStore.getState().landed?.rowId).toBe("turn-fold:run-a1");
 });
 
 it("ends a jump whose page fails, saying why, and reads no error left from before its load", async () => {

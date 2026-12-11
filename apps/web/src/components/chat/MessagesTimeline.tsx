@@ -159,7 +159,7 @@ import {
   type TimelineListOpening,
   type TimelineViewport,
 } from "./timelineViewport";
-import { useJumpLanding, usePinnedJump } from "./ThreadPinned";
+import { foldsHolding, useJumpLanding, usePinnedJump } from "./ThreadPinned";
 import { NewMessagesDivider, useUnreadDivider } from "./UnreadFromHere";
 import type { UnreadMarker } from "./unreadFromHere.logic";
 import { useThreadFindPositionReader } from "./useThreadFindPositionReader";
@@ -1590,6 +1590,28 @@ const ConversationTimeline = memo(function ConversationTimeline({
     viewportElement: timelineViewportElement,
   });
 
+  // Fork (Message links): a jump opens the turn or superseded attempt folding its message, as a
+  // citation does above.
+  const openFoldHolding = (messageId: string) => {
+    const folds = foldsHolding(timelineEntries, messageId, (entryId) =>
+      timelineTurnFoldRunIdsByEntryId({
+        timelineEntries,
+        latestRun,
+        runningRunId,
+        isWorking,
+        runlessWorkActive,
+        toolCallVisibility,
+        revealedMessageId,
+      }).get(entryId),
+    );
+    const runId = folds?.runId;
+    const attemptId = folds?.attemptId;
+    const opensRun = runId !== undefined && !expandedRunIds.has(runId);
+    const opensAttempt = attemptId !== undefined && !expandedAttemptIds.has(attemptId);
+    if (opensRun) setExpandedRunIds((previous) => new Set(previous).add(runId));
+    if (opensAttempt) setExpandedAttemptIds((previous) => new Set(previous).add(attemptId));
+    return opensRun || opensAttempt;
+  };
   // Fork (Pinned messages): a Pinned row's jump to a message of yours, scrolled as the minimap scrolls.
   const scrollToRowIndex = (index: number) => {
     navigateTimeline();
@@ -1607,6 +1629,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     // Fork (Message links): a link may open this thread before it has loaded.
     ready: findListReady && !restoringThreadPosition && !syncing,
     scrollToRowIndex,
+    openFoldHolding,
   });
 
   useThreadFindNavigation({

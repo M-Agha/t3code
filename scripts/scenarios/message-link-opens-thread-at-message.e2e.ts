@@ -15,7 +15,8 @@ import { environmentId, makeState, rpcClient, runPromise, test, WEB } from "./t3
 const SENT = "Deploy notes";
 // One agent for both threads: "LINK-FIXTURE <env> <thread> <id>..." replies with a message link per id
 // (ids encoded, as threadLinks.ts writes them);
-// "SEND-FIXTURE" sends a message with send_to_user; any other prompt has a reply.
+// "SEND-FIXTURE" sends a message with send_to_user; any other prompt has an interim reply, a tool
+// call and a final reply.
 const ACP = `
 import { createInterface } from "node:readline";
 
@@ -43,6 +44,10 @@ for await (const line of createInterface({ input: process.stdin })) {
       update({ sessionUpdate: "tool_call", toolCallId: "send", kind: "other", title: "mcp__t3-code__send_to_user", status: "pending", rawInput: { message: ${JSON.stringify(SENT)} } });
       update({ sessionUpdate: "tool_call_update", toolCallId: "send", status: "completed", rawOutput: { sentMessage: ${JSON.stringify(SENT)}, message: "Shown to the user." } });
     } else {
+      // The interim reply folds into the turn's "Worked for" fold once the turn ends.
+      say("Interim note.");
+      update({ sessionUpdate: "tool_call", toolCallId: "run", kind: "execute", title: "Run tests", status: "pending", rawInput: { command: "echo ok" } });
+      update({ sessionUpdate: "tool_call_update", toolCallId: "run", status: "completed", rawOutput: "ok" });
       say("Far reply.");
     }
     send({ id, result: { stopReason: "end_turn" } });
@@ -117,11 +122,12 @@ test(
         const { messages, turnItems } = yield* client["orchestration.getThreadProjection"]({
           threadId: ThreadId.make(far),
         });
-        const message = (role: string) => messages.find((m) => m.role === role)?.id ?? "";
+        const message = (text: string) => messages.find((m) => m.text === text)?.id ?? "";
         const sent = turnItems.find(
           (item) => item.type === "dynamic_tool" && item.toolName?.endsWith("send_to_user"),
         );
-        return [message("user"), message("assistant"), sent?.id ?? "", "gone"];
+        const texts = ["Far question", "Far reply.", "Interim note."];
+        return [...texts.map(message), sent?.id ?? "", "gone"];
       }).pipe(Effect.scoped),
     );
     expect(ids.every((id) => id !== "")).toBe(true);
@@ -130,7 +136,8 @@ test(
 
     const chips = screen.getByRole("link", /Far thread/);
     const landed = browser.locator("[data-jump-landed]");
-    for (const [index, text] of ["Far question", "Far reply.", SENT].entries()) {
+    // The interim reply is folded: the jump opens its fold, then lands on its row.
+    for (const [index, text] of ["Far question", "Far reply.", "Interim note.", SENT].entries()) {
       await t3.open({ threadId: home });
       await chips.nth(index).tap();
       await expect(landed).toHaveAttribute("data-jump-landed", "highlight");
@@ -144,7 +151,7 @@ test(
     await app.screenshot("landed-on-sent-message");
 
     await t3.open({ threadId: home });
-    await chips.nth(3).tap();
+    await chips.nth(4).tap();
     await screen.getByText("This message is not in the chat").waitFor();
     await expect(landed).toHaveCount(0);
 
