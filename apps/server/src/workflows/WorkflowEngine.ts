@@ -1065,7 +1065,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       const found = latest(name);
       if (found === undefined) return [];
       // Fork (Run now): a person may start it when a schedule does and its payload takes none, as
-      // `start` reads it (an Exit, not `Schema.is`, which throws for a check that throws).
+      // `start` reads it (an Exit, not `Schema.is`, which throws for a check that throws). An async
+      // encoder dies here and goes unlisted though `start` takes it: the safe side.
       const takes = Schema.encodeUnknownExit(Schema.toCodecJson(found[0].payload));
       const scheduled =
         found[0].triggers.some((trigger) => trigger.kind === "schedule") &&
