@@ -25,6 +25,8 @@ interface LandedJump {
 
 export const LANDED_HIGHLIGHT_MS = 1600;
 let landings = 0;
+// Never reused either: a timeline tells one jump from the next by its key (pages asked, a fold opened).
+let jumps = 0;
 
 export const usePinnedJumpStore = create<{
   readonly jump: PinnedJump | null;
@@ -37,10 +39,7 @@ export const usePinnedJumpStore = create<{
   landed: null,
   // A new jump clears the last landing, so a jump that finds nothing marks no row.
   start: (threadKey, messageId) =>
-    set((state) => ({
-      jump: { threadKey, messageId, key: (state.jump?.key ?? 0) + 1 },
-      landed: null,
-    })),
+    set({ jump: { threadKey, messageId, key: ++jumps }, landed: null }),
   end: (key) => set((state) => (state.jump?.key === key ? { jump: null } : state)),
   land: (threadKey, rowId) => {
     // Never reused, even after `start` clears the landing, so an older timer ends no newer pulse.
