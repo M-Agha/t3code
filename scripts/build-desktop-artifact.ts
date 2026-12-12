@@ -2677,7 +2677,12 @@ export const stageDesktopDmgBackground = Effect.fn("stageDesktopDmgBackground")(
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const sourcePath = path.join(stageResourcesDir, "dmg", `dmg-background-${channel}.svg`);
+  // Fork-only: a fork build is on the latest channel, and its DMG says Tundra (FORK.md, "Tundra branding").
+  const sourcePath = path.join(
+    stageResourcesDir,
+    "dmg",
+    channel === "latest" ? "dmg-background-tundra.svg" : `dmg-background-${channel}.svg`,
+  );
   if (!(yield* fs.exists(sourcePath))) {
     return yield* new DesktopDmgBackgroundSourceMissingError({ channel, sourcePath });
   }
@@ -2882,7 +2887,8 @@ export function resolveDesktopBuildIconAssets(version: string): DesktopBuildIcon
   }
 
   return {
-    macIconPng: BRAND_ASSET_PATHS.productionMacIconPng,
+    // Fork-only: the Tundra icon (FORK.md, "Tundra branding").
+    macIconPng: BRAND_ASSET_PATHS.forkMacIconPng,
     linuxIconPng: BRAND_ASSET_PATHS.productionLinuxIconPng,
     windowsIconIco: BRAND_ASSET_PATHS.productionWindowsIconIco,
   };
