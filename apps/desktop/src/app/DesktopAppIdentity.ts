@@ -14,6 +14,7 @@ import * as DesktopUserData from "./DesktopUserData.ts";
 
 const COMMIT_HASH_PATTERN = /^[0-9a-f]{7,40}$/i;
 const COMMIT_HASH_DISPLAY_LENGTH = 12;
+const ABOUT_PANEL_CREDITS = "An unofficial fork based on the T3 Code source code.";
 
 const AppPackageMetadata = Schema.Struct({
   t3codeCommitHash: Schema.optional(Schema.String),
@@ -93,12 +94,14 @@ export const make = Effect.gen(function* () {
     const commitHash = yield* resolveAboutCommitHash;
     // Electron strips spaces but keeps parentheses in its User-Agent token, breaking Turnstile in preview sessions.
     yield* electronApp.setName(
-      `${environment.branding.baseName} ${environment.branding.stageLabel}`,
+      DesktopEnvironment.resolveDesktopAppInternalName(environment.branding),
     );
     yield* electronApp.setAboutPanelOptions({
       applicationName: environment.displayName,
       applicationVersion: environment.appVersion,
       version: Option.getOrElse(commitHash, () => "unknown"),
+      // Fork-only: Tundra is built from T3 Code's source (FORK.md, "Tundra branding").
+      credits: ABOUT_PANEL_CREDITS,
     });
 
     if (environment.platform === "win32") {
