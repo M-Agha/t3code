@@ -168,7 +168,7 @@ const machine = (options: {
     [
       `echo "$(git rev-parse HEAD)" >>"${builds}"`,
       "mkdir -p release",
-      `: >release/T3-Code-${INSTALLER_BUILD}-arm64.zip`,
+      `: >release/Tundra-${INSTALLER_BUILD}-arm64.zip`,
       `echo "${INSTALLER_BUILD} $(git rev-parse HEAD)" >>"$(git rev-parse --path-format=absolute --git-common-dir)/fork-builds"`,
       "",
     ].join("\n"),
@@ -195,12 +195,12 @@ const machine = (options: {
     git(origin, "commit", "-q", "-am", "(fork) another change");
   }
   if (options.release !== undefined) {
-    write(NodePath.join(checkout, "release", `T3-Code-${options.release}-arm64.zip`), "");
+    write(NodePath.join(checkout, "release", `Tundra-${options.release}-arm64.zip`), "");
   }
   const apps = NodePath.join(root, "Applications");
   if (options.installed !== undefined) {
     write(
-      NodePath.join(apps, "T3 Code (Fork).app/Contents/Info.plist"),
+      NodePath.join(apps, "Tundra.app/Contents/Info.plist"),
       `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>${options.installed}</string></dict></plist>`,
     );
   }
@@ -389,7 +389,7 @@ const recordOnly = (version: string, commit = originHead()) =>
 const recordBuild = (version: string, commit = originHead()) => {
   const release = NodePath.join(forkCheckout(), "release");
   NodeFS.rmSync(release, { recursive: true, force: true });
-  write(NodePath.join(release, `T3-Code-${version}-arm64.zip`), "");
+  write(NodePath.join(release, `Tundra-${version}-arm64.zip`), "");
   recordOnly(version, commit);
 };
 /**
@@ -590,7 +590,7 @@ upgradeIt(
 
     // A build newer by mtime, the one install.sh would take (`ls -t`), `at` seconds since 1970.
     const newest = (version: string, at: number) => {
-      const zip = NodePath.join(m.checkout, "release", `T3-Code-${version}-arm64.zip`);
+      const zip = NodePath.join(m.checkout, "release", `Tundra-${version}-arm64.zip`);
       write(zip, "");
       NodeFS.utimesSync(zip, at, at);
       recordOnly(version);
@@ -687,7 +687,7 @@ upgradeIt(
     // A link to nothing: listed, and its stat finds no file.
     NodeFS.symlinkSync(
       NodePath.join(m.home, "trashed.zip"),
-      NodePath.join(m.checkout, "release", `T3-Code-${BASE_NEWEST}-arm64.zip`),
+      NodePath.join(m.checkout, "release", `Tundra-${BASE_NEWEST}-arm64.zip`),
     );
     const runId = yield* start(workflows, "a");
     const question = titleOf(yield* asked(workflows, runId, "install"));
@@ -707,7 +707,7 @@ upgradeIt(
     const m = machine({ newer: false, installed: BASE_OLDER, release: BASE_BUILD });
     recordOnly(BASE_BUILD);
     // A link to itself: its stat fails with ELOOP.
-    const zip = NodePath.join(m.checkout, "release", `T3-Code-${BASE_NEWEST}-arm64.zip`);
+    const zip = NodePath.join(m.checkout, "release", `Tundra-${BASE_NEWEST}-arm64.zip`);
     NodeFS.symlinkSync(zip, zip);
     const runId = yield* start(workflows, "a");
     const run = Option.getOrUndefined(
@@ -1349,7 +1349,7 @@ upgradeIt(
     // Another build lands in release/ while the question waits.
     const release = NodePath.join(m.checkout, "release");
     NodeFS.rmSync(release, { recursive: true, force: true });
-    write(NodePath.join(release, `T3-Code-${FIXED_VERSION}-arm64.zip`), "");
+    write(NodePath.join(release, `Tundra-${FIXED_VERSION}-arm64.zip`), "");
     yield* answer(workflows, runId, "install", { choice: "Install" });
     const ended = Option.getOrUndefined(
       yield* world.reaches(workflows, runId, "completed", "stopped", "paused"),
@@ -1617,7 +1617,7 @@ upgradeIt(
   (turn) => {
     const out = rebuilt("aaa111")(turn);
     if (step(turn) === "fix") {
-      const zip = NodePath.join(forkCheckout(), "release", `T3-Code-${LATER_BUILD}-arm64.zip`);
+      const zip = NodePath.join(forkCheckout(), "release", `Tundra-${LATER_BUILD}-arm64.zip`);
       write(zip, "");
       // Newer by mtime even within the same millisecond: 2100-01-01.
       NodeFS.utimesSync(zip, 4_102_444_800, 4_102_444_800);
@@ -2163,7 +2163,7 @@ upgradeIt(
     const runId = yield* start(workflows, "a");
     const problems: Array<string> = [];
     const question = titleOf(yield* asked(workflows, runId, "build"));
-    const expected = `Build and install fork/main ${short} (upstream ${BASE})? T3 Code (Fork) is ${BASE_BUILD}, built from ${old.slice(0, 10)}.`;
+    const expected = `Build and install fork/main ${short} (upstream ${BASE})? Tundra is ${BASE_BUILD}, built from ${old.slice(0, 10)}.`;
     if (question?.title.startsWith(expected) !== true) {
       return [`It asked ${question?.title}, not ${expected}`];
     }
@@ -2222,7 +2222,7 @@ upgradeIt(
     );
     return [
       ...(run?.status === "skipped" &&
-      run.detail === `T3 Code (Fork) ${BASE_BUILD} is fork/main's ${head.slice(0, 10)}`
+      run.detail === `Tundra ${BASE_BUILD} is fork/main's ${head.slice(0, 10)}`
         ? []
         : [`It ended ${run?.status}: ${run?.detail}`]),
       ...(m.builds().length === 0 ? [] : ["It built."]),

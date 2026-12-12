@@ -109,14 +109,15 @@ rmdir "$lock"
 trap on_exit EXIT
 version="$version.$build"
 
-old="$(ls release/T3-Code-*-arm64.* release/t3-*-darwin-arm64.tar.gz 2>/dev/null || true)"
+# T3-Code-* are builds from before the Tundra rename (FORK.md, "Tundra branding").
+old="$(ls release/Tundra-*-arm64.* release/T3-Code-*-arm64.* release/t3-*-darwin-arm64.tar.gz 2>/dev/null || true)"
 if [ -n "$old" ]; then
   mkdir -p "$trash/t3-fork-release_$stamp"
   mv $old "$trash/t3-fork-release_$stamp/"
   echo "Moved the previous build to $trash/t3-fork-release_$stamp."
 fi
 
-echo "Building T3 Code (Fork) $version from $tag with $node."
+echo "Building Tundra $version from $tag with $node."
 # No update feed: an inherited repository variable would give the fork an updater pointed at upstream.
 # Nor a reused bundle (T3CODE_DESKTOP_SKIP_BUILD): it may predate the token check. Unset inside mise
 # exec, as mise applies its [env] after anything outside it.

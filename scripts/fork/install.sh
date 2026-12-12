@@ -7,16 +7,17 @@
 # refuses while any T3 Code app runs, and again before it replaces the app, stops the background
 # service if it runs, copies the live database to ~/.claude/trash first (SQLite's online backup),
 # checks the copy, and only then installs.
-# It never overwrites an app: an existing "T3 Code (Fork).app" is moved to ~/.claude/trash first, and
-# put back if the new one cannot be put in place; a service it stopped is started again then.
+# It never overwrites an app: an existing "Tundra.app" is moved to ~/.claude/trash first, and put back
+# if the new one cannot be put in place; a service it stopped is started again then. Without one, the
+# fork app from before the Tundra rename, "T3 Code (Fork).app", is the one moved and put back.
 # Installed, it registers the app with LaunchServices, copies the daily upgrade workflow into
 # ~/.t3/workflows (a differing copy goes to the trash first), moves a service it stopped to this
 # build through this build's own runtime (a failure there starts the unit on disk again; an app
-# started meanwhile leaves it stopped), opens T3 Code (Fork), and runs the dotfiles doctor's T3 Code
+# started meanwhile leaves it stopped), opens Tundra, and runs the dotfiles doctor's T3 Code
 # step when ~/.config is a dotfiles checkout.
 #
 # Usage: install.sh [--service-stopped] [--role upgrader|installer] [--version <v>]
-#   --version          install exactly release/T3-Code-<v>-arm64.zip, the build asked about, and refuse
+#   --version          install exactly release/Tundra-<v>-arm64.zip, the build asked about, and refuse
 #                      when it is gone; without it, release/'s newest zip
 #   --service-stopped  the caller (auto-install.sh) stopped the service, and this run treats it as one
 #                      it stopped
@@ -53,8 +54,13 @@ done
 
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
 apps_dir="${T3_FORK_APPLICATIONS_DIR:-/Applications}"
-app_name="T3 Code (Fork).app"
+app_name="Tundra.app"
 dest="$apps_dir/$app_name"
+# The fork app's name before the Tundra rename (2026-12, FORK.md "Tundra branding").
+old_dest="$apps_dir/T3 Code (Fork).app"
+# The app this install replaces, moved aside and put back after a failure: the installed Tundra, or
+# on the first Tundra install the fork app from before the rename (decided where it is moved).
+prev="$dest"
 lsregister="${T3_FORK_LSREGISTER:-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister}"
 trash="$HOME/.claude/trash"
 stamp="$(date +%Y%m%d_%H%M%S)"
@@ -89,11 +95,15 @@ on_exit() {
   if [ -n "$moved_in" ] && [ -e "$dest" ]; then
     mv "$dest" "$staging/not-installed.app" || echo "install: could not move $dest out of the way." >&2
   fi
-  if [ -n "$aside" ] && [ -e "$aside" ]; then
-    if mv "$aside" "$dest"; then
-      echo "install: put the previous fork app back at $dest." >&2
+  # Only into an empty place: with the new app stuck at $dest, `mv` would put the previous app
+  # inside it, or beside it as a second fork app on ~/.t3.
+  if [ -n "$aside" ] && [ -e "$aside" ] && [ -e "$dest" ]; then
+    echo "install: the new app is still at $dest and the previous fork app is at $aside; remove $dest, then move $aside back to $prev." >&2
+  elif [ -n "$aside" ] && [ -e "$aside" ]; then
+    if mv "$aside" "$prev"; then
+      echo "install: put the previous fork app back at $prev." >&2
     else
-      echo "install: the previous fork app is at $aside; move it back to $dest." >&2
+      echo "install: the previous fork app is at $aside; move it back to $prev." >&2
     fi
   fi
   restart_service
@@ -113,16 +123,17 @@ db="$t3_home/userdata/statev2.sqlite"
 if [ -n "$version" ]; then
   # The build the owner was asked about (the upgrade workflow's launchInstall), never a newer one a
   # rebuild left while this waited.
-  zip="$repo/release/T3-Code-$version-arm64.zip"
+  zip="$repo/release/Tundra-$version-arm64.zip"
   [ -f "$zip" ] || fail "no build $version in $repo/release; nothing was installed."
 else
-  zip="$(ls -t "$repo"/release/T3-Code-*-arm64.zip 2>/dev/null | head -1 || true)"
+  zip="$(ls -t "$repo"/release/Tundra-*-arm64.zip 2>/dev/null | head -1 || true)"
   [ -n "$zip" ] || fail "no build in $repo/release; run: scripts/fork/build.sh"
 fi
 
-# Any T3 Code app (official or fork) holding the database would race the backup and the migration.
-# The pattern avoids `+` and `\(`: macOS pgrep does not read them as an extended regex would.
-running='\.app/Contents/MacOS/T3 Code'
+# Any T3 Code app (official, or the fork, Tundra) holding the database would race the backup and the
+# migration. The pattern avoids `+` and `\(`: macOS pgrep does not read them as an extended regex
+# would. It does read `(a|b)` as one (checked 2026-12-12 against a running fork app).
+running='\.app/Contents/MacOS/(T3 Code|Tundra)'
 apps_running() {
   pgrep -f "$running" >/dev/null || return 1
   pgrep -fl "$running" | cut -c1-120 | sed 's/^/  running: /' >&2
@@ -200,11 +211,13 @@ if ! { [ -f "$holder" ] && [ -x "$holder" ]; }; then
   rm -f "$holder_build"
 fi
 
-if [ -e "$dest" ]; then
+[ -e "$dest" ] || [ ! -e "$old_dest" ] || prev="$old_dest"
+if [ -e "$prev" ]; then
   # Named first, so an interrupt right after the move still finds it. A folder of its own: two
   # installs in one second share the stamp, and `mv` onto an existing app moves into it.
-  aside="$(mktemp -d "$trash/${app_name%.app}_$stamp.XXXX")/$app_name"
-  mv "$dest" "$aside"
+  prev_name="$(basename "$prev")"
+  aside="$(mktemp -d "$trash/${prev_name%.app}_$stamp.XXXX")/$prev_name"
+  mv "$prev" "$aside"
 fi
 # One can start while the backup and the seed run: checked again where it would race.
 apps_running && fail "a T3 Code app started during the install; quit it, then run this again."
@@ -221,7 +234,11 @@ grep -Fqx "$(cd "$fork_bin" && pwd -P)/t3" "$t3_home/runtime/launchers" 2>/dev/n
 # Installed: nothing is put back from here on. A failure of the service step below starts the
 # service it stopped again.
 trap restart_service EXIT
-[ -z "$aside" ] || echo "Moved the previous fork app to $aside."
+if [ "$prev" = "$old_dest" ]; then
+  echo "Moved $(basename "$old_dest"), the fork app before the Tundra rename, to $aside."
+elif [ -n "$aside" ]; then
+  echo "Moved the previous fork app to $aside."
+fi
 rmdir "$staging" 2>/dev/null || true
 echo "Installed $dest from $(basename "$zip")."
 # Registered now, so Spotlight and launchers find the new app before Finder scans it (MAIN-128).

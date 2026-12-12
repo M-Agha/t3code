@@ -5,7 +5,7 @@
 // owner whether to upgrade, and on yes runs `/t3code-fork upgrade <tag>` (agent-skills'
 // t3code-fork skill) through push and build in the checkout, two read-only reviews (MAIN-85),
 // one fix round, and then asks before launching scripts/fork/auto-install.sh. With no newer
-// Nightly it offers fork/main's build when the installed Fork app is older (an install that was
+// Nightly it offers fork/main's build when the installed Tundra app is older (an install that was
 // launched and failed), and a fork/main on another base than the checkout's that this clone never
 // built (upgraded on the other machine), unless the owner answered Not now to that build.
 //
@@ -282,7 +282,7 @@ const olderThan = (a: string, b: string) => {
   return false;
 };
 
-// The installed Fork app's version, or null without one.
+// The installed Tundra app's version, or null without one.
 const installedVersion = Effect.suspend(() =>
   exec(
     "/usr/libexec/PlistBuddy",
@@ -291,7 +291,7 @@ const installedVersion = Effect.suspend(() =>
       "Print CFBundleShortVersionString",
       NodePath.join(
         process.env.T3_FORK_APPLICATIONS_DIR ?? "/Applications",
-        "T3 Code (Fork).app",
+        "Tundra.app",
         "Contents",
         "Info.plist",
       ),
@@ -312,13 +312,13 @@ const releaseVersion = (checkout: string) =>
         isMissing(error) ? [] : Promise.reject(error),
       );
       const builds: Array<{ readonly version: string; readonly at: number }> = [];
-      for (const name of names.filter((name) => /^T3-Code-.+-arm64\.zip$/.test(name))) {
+      for (const name of names.filter((name) => /^Tundra-.+-arm64\.zip$/.test(name))) {
         const stats = await NodeFSP.stat(NodePath.join(release, name)).catch((error) =>
           isMissing(error) ? null : Promise.reject(error),
         );
         if (stats === null) continue;
         builds.push({
-          version: name.slice("T3-Code-".length, -"-arm64.zip".length),
+          version: name.slice("Tundra-".length, -"-arm64.zip".length),
           at: stats.mtimeMs,
         });
       }
@@ -391,7 +391,7 @@ const Upstream = Schema.Struct({
   /** The migrations the target adds, when it adds any. */
   migrations: Schema.NullOr(Schema.Struct({ from: Schema.Number, to: Schema.Number })),
   /**
-   * With no target: fork/main's build in release/, when the installed Fork app is older (a
+   * With no target: fork/main's build in release/, when the installed Tundra app is older (a
    * launched install that failed).
    */
   uninstalled: Schema.NullOr(Schema.Struct({ build: BuildVersion, installed: Schema.String })),
@@ -536,7 +536,7 @@ const ForkMain = Schema.Struct({
   sha: Schema.String,
   /** The Nightly it sits on. */
   base: Schema.String,
-  /** The Fork app's version, or null without one. */
+  /** The Tundra app's version, or null without one. */
   installed: Schema.NullOr(Schema.String),
   /** The commit that version was built from (build.sh's record), or null when none is recorded. */
   installedCommit: Schema.NullOr(Schema.String),
@@ -547,7 +547,7 @@ const ForkMain = Schema.Struct({
 });
 type ForkMain = typeof ForkMain.Type;
 
-// Local and read-only: fork/main as the fetches left it, and what the Fork app was built from. The
+// Local and read-only: fork/main as the fetches left it, and what the Tundra app was built from. The
 // app's own version is the key into build.sh's record, so an install by hand or a release/ build.sh
 // cleared still answers.
 const readForkMain = Effect.fn("readForkMain")(function* (checkout: string) {
@@ -752,8 +752,8 @@ const fixBrief = (role: Role, findings: ReadonlyArray<{ readonly id: string } & 
 // The skill's step 6, for the owner once the install is launched.
 const AFTER_INSTALL = [
   "Update the fallback T3 Code (Nightly) with its in-app updater only after this install, and only to a version no newer than the fork's base (FORK.md rule 3).",
-  "Then quit Nightly, and quit and relaunch T3 Code (Fork): opening Nightly rewrites ~/.t3/bin/t3, and only the Fork app's start writes it back.",
-  "Run no `t3 service …` or `t3 update` until `head -12 ~/.t3/bin/t3` names T3 Code (Fork).app.",
+  "Then quit Nightly, and quit and relaunch Tundra: opening Nightly rewrites ~/.t3/bin/t3, and only Tundra's start writes it back.",
+  "Run no `t3 service …` or `t3 update` until `head -12 ~/.t3/bin/t3` names Tundra.app.",
   "In Nightly, ignore any update-server banner and never use Update track or Update everything.",
 ];
 
@@ -936,7 +936,7 @@ const install = Effect.fn("install")(function* (
     title: [
       `Install the fork build ${build} now?`,
       ...(why === undefined ? [] : [why]),
-      "Every T3 Code app closes and T3 Code (Fork) reopens once no run is active.",
+      "Every T3 Code app closes and Tundra reopens once no run is active.",
     ].join(" "),
     choices: ["Install", "Not now"],
     data: { afterInstall: AFTER_INSTALL },
@@ -952,7 +952,7 @@ const install = Effect.fn("install")(function* (
   return yield* launchInstall(checkout, build);
 });
 
-// The installer's run once fork/main is not the commit the Fork app was built from: asks, then
+// The installer's run once fork/main is not the commit the Tundra app was built from: asks, then
 // moves the checkout to it, builds and launches the install. It never rebases, reviews or pushes.
 const buildForkMain = Effect.fn("buildForkMain")(function* (
   self: string,
@@ -970,9 +970,9 @@ const buildForkMain = Effect.fn("buildForkMain")(function* (
     title: [
       question,
       forkMain.installed === null
-        ? "T3 Code (Fork) is not installed."
-        : `T3 Code (Fork) is ${forkMain.installed}, built from ${built}.`,
-      "Every T3 Code app closes and T3 Code (Fork) reopens once the build is done and no run is active.",
+        ? "Tundra is not installed."
+        : `Tundra is ${forkMain.installed}, built from ${built}.`,
+      "Every T3 Code app closes and Tundra reopens once the build is done and no run is active.",
     ].join(" "),
     choices: ["Build", "Not now"],
     data: { ...forkMain, afterInstall: AFTER_INSTALL },
@@ -1349,7 +1349,7 @@ export default workflow(
       return Duration.millis(left);
     });
     // An installer's run, and an upgrader's once fork/main was upgraded elsewhere: fork/main's build,
-    // when the Fork app was not built from it. `note` says why no upgrade is offered.
+    // when the Tundra app was not built from it. `note` says why no upgrade is offered.
     const installForkMain = Effect.fn("installForkMain")(function* (note?: string) {
       const read = yield* step.try(
         "read-fork-main",
@@ -1361,7 +1361,7 @@ export default workflow(
       const short = forkMain.sha.slice(0, 10);
       const why = note === undefined ? "" : ` (${note})`;
       if (forkMain.installedCommit === forkMain.sha) {
-        return yield* skip(`T3 Code (Fork) ${forkMain.installed} is fork/main's ${short}${why}`);
+        return yield* skip(`Tundra ${forkMain.installed} is fork/main's ${short}${why}`);
       }
       if (forkMain.declined) return yield* skip(`fork/main ${short} was declined${why}`);
       if (forkMain.ahead) {
@@ -1457,7 +1457,7 @@ export default workflow(
           build,
           upstream.forkMain,
           yield* beforeNextRun("install"),
-          `It is fork/main's build; T3 Code (Fork) is still ${installed}.`,
+          `It is fork/main's build; Tundra is still ${installed}.`,
         ),
       };
     }
