@@ -687,6 +687,29 @@ it.layer(NodeServices.layer)("scripts/fork/build.sh", (it) => {
       }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 
+  // Fork: FORK.md, "Tundra branding". Builds from before the rename go to the trash with the rest.
+  it.effect.skipIf(skipOnWindows)(
+    "moves the previous builds, named before or after the Tundra rename, to the trash",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const built = yield* buildRepo();
+        const previous = [
+          `T3-Code-${versions.earlier}-arm64.zip`,
+          `Tundra-${versions.current}-arm64.dmg`,
+        ];
+        for (const name of previous) yield* fs.writeFileString(`${built.repo}/release/${name}`, "");
+        const { result, release, version } = yield* build(built);
+        assert.equal(result.code, 0, result.stderr);
+        assert.deepEqual(release, [`t3-${version}-darwin-arm64.tar.gz`]);
+        const [trashed] = yield* fs.readDirectory(`${built.root}/.claude/trash`);
+        assert.deepEqual(
+          (yield* fs.readDirectory(`${built.root}/.claude/trash/${trashed}`)).toSorted(),
+          previous.toSorted(),
+        );
+      }).pipe(Effect.provide(ProcessRunner.layer)),
+  );
+
   // R3: vp i runs before the build number is taken and release/ is touched.
   it.effect.skipIf(skipOnWindows)(
     "leaves release/ and the build number as they were when vp i fails",
@@ -694,11 +717,11 @@ it.layer(NodeServices.layer)("scripts/fork/build.sh", (it) => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const built = yield* buildRepo();
-        const previous = `${built.repo}/release/T3-Code-${versions.tag}.1-arm64.zip`;
+        const previous = `${built.repo}/release/Tundra-${versions.tag}.1-arm64.zip`;
         yield* fs.writeFileString(previous, "");
         const failed = yield* build(built, { vpIFails: true });
         assert.notEqual(failed.result.code, 0);
-        assert.deepEqual(failed.release, [`T3-Code-${versions.tag}.1-arm64.zip`]);
+        assert.deepEqual(failed.release, [`Tundra-${versions.tag}.1-arm64.zip`]);
         assert.isFalse(yield* fs.exists(`${built.repo}/.git/fork-build-number`));
         assert.isFalse(yield* fs.exists(`${built.root}/.claude/trash`));
         assert.isFalse(
@@ -788,7 +811,7 @@ it.layer(NodeServices.layer)("scripts/fork/build.sh", (it) => {
 });
 
 it.layer(NodeServices.layer)("scripts/fork/install.sh", (it) => {
-  const appName = "T3 Code (Fork).app";
+  const appName = "Tundra.app";
   const plistOf = (entries: string) =>
     [
       '<?xml version="1.0" encoding="UTF-8"?>',
@@ -799,10 +822,10 @@ it.layer(NodeServices.layer)("scripts/fork/install.sh", (it) => {
   const plist = (version: string) =>
     plistOf(`<key>CFBundleShortVersionString</key><string>${version}</string>`);
 
-  // The two scripts, a release/, a HOME with a database, and stand-ins: pgrep (an app runs while
-  // $HOME/app-running exists), launchctl (logged; loaded while $HOME/service-loaded exists), mise
-  // (APP_STARTS=seed starts an app first), open and lsregister (logged; OPEN_FAILS or
-  // LSREGISTER_FAILS=1 fails), mv (KILL_AFTER_ASIDE=1 kills install.sh once the old app is trashed).
+  // The scripts, a release/, a HOME with a database, and stand-ins: pgrep (RUNNING_APP, else Tundra, runs
+  // while $HOME/app-running exists; only a pattern matching its path finds it), launchctl (loaded while
+  // $HOME/service-loaded exists), mise (APP_STARTS=seed starts an app), open and lsregister (OPEN_FAILS,
+  // LSREGISTER_FAILS=1 fail), mv (KILL_AFTER_ASIDE=1 kills once an app is trashed; STUCK=1 keeps the new one in).
   const machine = Effect.fn(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -845,7 +868,12 @@ it.layer(NodeServices.layer)("scripts/fork/install.sh", (it) => {
         .pipe(Effect.andThen(fs.chmod(path.join(bin, name), 0o755)));
     yield* tool(
       "pgrep",
-      '[ -e "$HOME/app-running" ] || exit 1\n[ "$1" != -fl ] || echo "1 /Applications/T3 Code.app/Contents/MacOS/T3 Code"',
+      [
+        '[ -e "$HOME/app-running" ] || exit 1',
+        'line="1 ${RUNNING_APP:-/Applications/Tundra.app/Contents/MacOS/Tundra}"',
+        'printf "%s\\n" "$line" | grep -Eq -- "$2" || exit 1',
+        '[ "$1" != -fl ] || echo "$line"',
+      ].join("\n"),
     );
     yield* tool("open", 'echo "open $*" >>"$HOME/events.log"\n[ "${OPEN_FAILS:-}" != 1 ]');
     // CLANG_FAILS=1 fails the grant holder's build; otherwise the system's clang builds it.
@@ -871,7 +899,11 @@ it.layer(NodeServices.layer)("scripts/fork/install.sh", (it) => {
     );
     yield* tool(
       "mv",
-      '/bin/mv "$@" || exit\ncase "$2" in *"/trash/T3 Code (Fork)_"*) [ "${KILL_AFTER_ASIDE:-}" != 1 ] || kill -TERM $PPID ;; esac',
+      [
+        'case "$2" in */not-installed.app) [ "${STUCK:-}" != 1 ] || exit 1 ;; esac',
+        '/bin/mv "$@" || exit',
+        'case "$2" in *"/trash/Tundra_"* | *"/trash/T3 Code (Fork)_"*) [ "${KILL_AFTER_ASIDE:-}" != 1 ] || kill -TERM $PPID ;; esac',
+      ].join("\n"),
     );
     // The app's launcher, as the last app to start left it.
     const shim = (version: string) =>
@@ -929,7 +961,7 @@ it.layer(NodeServices.layer)("scripts/fork/install.sh", (it) => {
             "-k",
             "--keepParent",
             app,
-            path.join(releaseDir, `T3-Code-${version}-arm64.zip`),
+            path.join(releaseDir, `Tundra-${version}-arm64.zip`),
           ],
         });
         if (options.runtime === "missing") return;
@@ -1289,6 +1321,126 @@ it.layer(NodeServices.layer)("scripts/fork/install.sh", (it) => {
       }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 
+  // Fork: FORK.md, "Tundra branding". The first Tundra install replaces the fork app from before
+  // the rename, as it replaces a previous build.
+  it.effect.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
+    "moves the fork app from before the Tundra rename to the trash, and puts it back on failure",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const m = yield* machine();
+        const old = path.join(m.apps, "T3 Code (Fork).app");
+        yield* fs.makeDirectory(path.join(old, "Contents"), { recursive: true });
+        yield* fs.writeFileString(
+          path.join(old, "Contents", "Info.plist"),
+          plist(versions.earlier),
+        );
+        const oldPlist = path.join(old, "Contents", "Info.plist");
+        yield* m.release(versions.current);
+
+        // The old app runs (or a helper of it): refused before anything is backed up or moved.
+        yield* fs.writeFileString(path.join(m.home, "app-running"), "");
+        const busy = yield* m.install({
+          RUNNING_APP: "/Applications/T3 Code (Fork).app/Contents/MacOS/T3 Code (Fork)",
+        });
+        yield* m.appQuits;
+        assert.notEqual(busy.code, 0);
+        assert.include(busy.stderr, "quit every T3 Code app first");
+        assert.include(busy.stderr, "running: 1 /Applications/T3 Code (Fork).app/Contents/MacOS/");
+        assert.lengthOf(yield* m.backups, 0);
+        assert.isTrue(yield* fs.exists(oldPlist));
+
+        // An app starts while the seed runs, after the old app went aside: it comes back where it was.
+        const raced = yield* m.install({ APP_STARTS: "seed" });
+        yield* m.appQuits;
+        assert.notEqual(raced.code, 0);
+        assert.include(raced.stderr, `put the previous fork app back at ${old}.`);
+        assert.isTrue(yield* fs.exists(oldPlist));
+        assert.isUndefined(yield* m.installedVersion);
+
+        // Killed right after the old app went to the trash: it comes back too.
+        yield* m.release(versions.current);
+        const killed = yield* m.install({ KILL_AFTER_ASIDE: "1" }).pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(killed));
+        assert.isTrue(yield* fs.exists(oldPlist));
+        assert.isUndefined(yield* m.installedVersion);
+
+        // A failure once the new app is in place, which then cannot be moved back out: the old app
+        // stays in the trash rather than beside it, and both places are named.
+        yield* m.release(versions.current);
+        const stuck = yield* m.install({ UNRECORDED: "1", STUCK: "1" });
+        assert.notEqual(stuck.code, 0);
+        assert.equal(yield* m.installedVersion, versions.current);
+        assert.isFalse(yield* fs.exists(old));
+        const said = `install: the new app is still at ${path.join(m.apps, appName)} and the previous fork app is at `;
+        const both =
+          stuck.stderr
+            .split("\n")
+            .find((line) => line.startsWith(said))
+            ?.slice(said.length)
+            .split("; remove ")[0] ?? "";
+        assert.isTrue(yield* fs.exists(path.join(both, "Contents", "Info.plist")), stuck.stderr);
+        assert.notInclude(stuck.stderr, "put the previous fork app back");
+        // As the message says.
+        yield* fs.remove(path.join(m.apps, appName), { recursive: true });
+        yield* fs.rename(both, old);
+
+        yield* m.release(versions.current);
+        const installed = yield* m.install();
+        assert.equal(installed.code, 0, installed.stderr);
+        assert.equal(yield* m.installedVersion, versions.current);
+        assert.isFalse(yield* fs.exists(old));
+        const aside =
+          /^Moved T3 Code \(Fork\)\.app, the fork app before the Tundra rename, to (.+)\.$/m.exec(
+            installed.stdout,
+          )?.[1] ?? "";
+        assert.include(aside, `${path.sep}.claude${path.sep}trash${path.sep}T3 Code (Fork)_`);
+        assert.isTrue(yield* fs.exists(path.join(aside, "Contents", "Info.plist")), aside);
+
+        // Once Tundra is installed, a later install replaces it alone.
+        yield* m.release(versions.current);
+        const again = yield* m.install();
+        assert.equal(again.code, 0, again.stderr);
+        assert.match(again.stdout, /^Moved the previous fork app to .+\.$/m);
+        assert.notInclude(again.stdout, "before the Tundra rename");
+      }).pipe(Effect.provide(ProcessRunner.layer)),
+  );
+
+  // Fork: FORK.md, "Tundra branding". The old app back beside Tundra (put back from the trash by
+  // hand, or left by a failure above): Tundra is the one replaced.
+  it.effect.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
+    "replaces Tundra and leaves the fork app from before the rename alone when both are installed",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const m = yield* machine();
+        yield* m.release(versions.earlier);
+        assert.equal((yield* m.install()).code, 0);
+        const old = path.join(m.apps, "T3 Code (Fork).app");
+        const oldPlist = path.join(old, "Contents", "Info.plist");
+        yield* fs.makeDirectory(path.dirname(oldPlist), { recursive: true });
+        yield* fs.writeFileString(oldPlist, plist("0.1.0-fork.1.2.3"));
+
+        // Killed right after Tundra went to the trash: Tundra comes back, the old app never moved.
+        yield* m.release(versions.current);
+        const killed = yield* m.install({ KILL_AFTER_ASIDE: "1" }).pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(killed));
+        assert.equal(yield* m.installedVersion, versions.earlier);
+        assert.equal(yield* fs.readFileString(oldPlist), plist("0.1.0-fork.1.2.3"));
+
+        yield* m.release(versions.current);
+        const installed = yield* m.install();
+        assert.equal(installed.code, 0, installed.stderr);
+        assert.equal(yield* m.installedVersion, versions.current);
+        assert.match(installed.stdout, /^Moved the previous fork app to .+\/Tundra\.app\.$/m);
+        assert.notInclude(installed.stdout, "before the Tundra rename");
+        assert.deepEqual(yield* fs.readDirectory(old), ["Contents"]);
+        assert.equal(yield* fs.readFileString(oldPlist), plist("0.1.0-fork.1.2.3"));
+      }).pipe(Effect.provide(ProcessRunner.layer)),
+  );
+
   // MAIN-113: a copy, so a branch switched in the checkout never changes what runs.
   it.effect.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
     "copies the upgrade workflow into the T3 home once installed, a differing copy to the trash first",
@@ -1349,7 +1501,7 @@ it.layer(NodeServices.layer)("scripts/fork/install.sh", (it) => {
         const path = yield* Path.Path;
         const m = yield* machine();
         const zip = (version: string) =>
-          path.join(m.repo, "release", `T3-Code-${version}-arm64.zip`);
+          path.join(m.repo, "release", `Tundra-${version}-arm64.zip`);
         const later = `${versions.tag}.20261121000000`;
 
         // Only a fork version, so it names one file under release/: both anchors hold.
@@ -1378,7 +1530,7 @@ it.layer(NodeServices.layer)("scripts/fork/install.sh", (it) => {
         const exact = yield* m.install({}, ["--version", versions.current]);
         assert.equal(exact.code, 0, exact.stderr);
         assert.equal(yield* m.installedVersion, versions.current);
-        assert.include(exact.stdout, `from T3-Code-${versions.current}-arm64.zip`);
+        assert.include(exact.stdout, `from Tundra-${versions.current}-arm64.zip`);
 
         // A rebuild while the install waited took the approved zip away: nothing is installed, and
         // nothing is backed up.
@@ -1395,7 +1547,7 @@ it.layer(NodeServices.layer)("scripts/fork/install.sh", (it) => {
         assert.notEqual(other.code, 0);
         assert.include(
           other.stderr,
-          `T3-Code-${later}-arm64.zip holds version ${versions.current}, not ${later}; nothing was installed.`,
+          `Tundra-${later}-arm64.zip holds version ${versions.current}, not ${later}; nothing was installed.`,
         );
         assert.equal(yield* m.installedVersion, versions.current);
         // Refused after extraction, so after the backup, which goes to the trash.
@@ -1731,9 +1883,9 @@ it.layer(NodeServices.layer)("scripts/fork/auto-install.sh", (it) => {
   const skip = HostProcess.Platform.defaultValue() !== "darwin";
 
   // auto-install.sh, an install.sh that logs its arguments and what still runs (and runs INSTALL_HOOK),
-  // the tables it reads,
-  // and logged stand-ins: osascript ($HOME/running/<bundle id>; quit spares STUBBORN, runs QUIT_HOOK),
-  // pgrep ($HOME/helpers/<pid>), open, launchctl ($HOME/service-loaded) and sleep (runs SLEEP_HOOK).
+  // the tables it reads, and logged stand-ins: osascript ($HOME/running/<bundle id>; quit spares
+  // STUBBORN, runs QUIT_HOOK), pgrep ($HOME/helpers/<pid>, of RUNNING_APP, else a Tundra helper), open,
+  // launchctl ($HOME/service-loaded) and sleep (runs SLEEP_HOOK).
   const machine = Effect.fn(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -1743,7 +1895,7 @@ it.layer(NodeServices.layer)("scripts/fork/auto-install.sh", (it) => {
     const home = path.join(root, "home");
     const apps = path.join(root, "Applications");
     const bin = path.join(root, "bin");
-    const forkApp = path.join(apps, "T3 Code (Fork).app");
+    const forkApp = path.join(apps, "Tundra.app");
     const db = path.join(home, ".t3", "userdata", "statev2.sqlite");
     for (const dir of [
       path.join(repo, "scripts", "fork"),
@@ -1791,7 +1943,15 @@ it.layer(NodeServices.layer)("scripts/fork/auto-install.sh", (it) => {
         "esac",
       ].join("\n"),
     );
-    yield* script(path.join(bin, "pgrep"), 'ls "$HOME/helpers" | grep .');
+    // A helper's path, found only by a pattern that matches it.
+    yield* script(
+      path.join(bin, "pgrep"),
+      [
+        'helper="${RUNNING_APP:-/Applications/Tundra.app/Contents/Frameworks/Tundra Helper.app/Contents/MacOS/Tundra Helper}"',
+        'printf "%s\\n" "$helper" | grep -Eq -- "$2" || exit 1',
+        'ls "$HOME/helpers" | grep .',
+      ].join("\n"),
+    );
     yield* script(path.join(bin, "open"), 'echo "$*" >>"$HOME/open.log"');
     yield* script(
       path.join(bin, "launchctl"),
@@ -1958,7 +2118,7 @@ it.layer(NodeServices.layer)("scripts/fork/auto-install.sh", (it) => {
       assert.deepEqual(yield* m.launchctl, []);
 
       yield* fs.makeDirectory(`${m.repo}/release`);
-      yield* fs.writeFileString(`${m.repo}/release/T3-Code-${versions.current}-arm64.zip`, "");
+      yield* fs.writeFileString(`${m.repo}/release/Tundra-${versions.current}-arm64.zip`, "");
       const started = yield* m.run(["--version", versions.current]);
       assert.equal(started.code, 0, started.stderr);
       const plist =
@@ -2085,7 +2245,7 @@ it.layer(NodeServices.layer)("scripts/fork/auto-install.sh", (it) => {
         const failed = yield* m.run(["--run", "job.label"], { INSTALL_EXIT: "1" });
         assert.equal(
           m.lastLine(failed.stdout),
-          `auto-install: FAILED: install.sh exited 1; read its lines above; opened T3 Code (Fork).app ${versions.current}`,
+          `auto-install: FAILED: install.sh exited 1; read its lines above; opened Tundra.app ${versions.current}`,
         );
         assert.deepEqual(yield* m.opened, [m.forkApp]);
 
@@ -2096,9 +2256,43 @@ it.layer(NodeServices.layer)("scripts/fork/auto-install.sh", (it) => {
         });
         assert.equal(
           m.lastLine(late.stdout),
-          `auto-install: FAILED: install.sh exited 1; read its lines above; did not open T3 Code (Fork).app, as a T3 Code app runs: ${official}`,
+          `auto-install: FAILED: install.sh exited 1; read its lines above; did not open Tundra.app, as a T3 Code app runs: ${official}`,
         );
         assert.deepEqual(yield* m.opened, [m.forkApp]);
+      }).pipe(Effect.provide(ProcessRunner.layer)),
+  );
+
+  // Fork: FORK.md, "Tundra branding". A failed first Tundra install puts back the fork app from
+  // before the rename, and that one opens.
+  it.effect.skipIf(skip)(
+    "opens the fork app from before the Tundra rename after a failed first install",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const m = yield* machine();
+        const old = path.join(path.dirname(m.forkApp), "T3 Code (Fork).app");
+        yield* fs.rename(m.forkApp, old);
+        yield* m.running(fork);
+        const failed = yield* m.run(["--run", "job.label"], { INSTALL_EXIT: "1" });
+        assert.equal(
+          m.lastLine(failed.stdout),
+          `auto-install: FAILED: install.sh exited 1; read its lines above; opened T3 Code (Fork).app ${versions.current}`,
+        );
+        assert.deepEqual(yield* m.opened, [old]);
+
+        // Both installed (the old app put back beside Tundra): Tundra is the one opened.
+        yield* fs.makeDirectory(path.join(m.forkApp, "Contents"), { recursive: true });
+        yield* fs.writeFileString(
+          path.join(m.forkApp, "Contents", "Info.plist"),
+          `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>${versions.earlier}</string></dict></plist>`,
+        );
+        const both = yield* m.run(["--run", "job.label"], { INSTALL_EXIT: "1" });
+        assert.equal(
+          m.lastLine(both.stdout),
+          `auto-install: FAILED: install.sh exited 1; read its lines above; opened Tundra.app ${versions.earlier}`,
+        );
+        assert.deepEqual(yield* m.opened, [old, m.forkApp]);
       }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 
@@ -2352,7 +2546,7 @@ it.layer(NodeServices.layer)("scripts/fork/auto-install.sh", (it) => {
         assert.match(
           m.lastLine(stuck.stdout),
           new RegExp(
-            `^auto-install: FAILED: still running after 60s: ${official.replaceAll(".", "\\.")}; nothing was installed; did not open T3 Code \\(Fork\\)\\.app, as a T3 Code app runs: ${official.replaceAll(".", "\\.")}$`,
+            `^auto-install: FAILED: still running after 60s: ${official.replaceAll(".", "\\.")}; nothing was installed; did not open Tundra\\.app, as a T3 Code app runs: ${official.replaceAll(".", "\\.")}$`,
           ),
         );
         assert.deepEqual(yield* m.installs, []);
@@ -2365,7 +2559,18 @@ it.layer(NodeServices.layer)("scripts/fork/auto-install.sh", (it) => {
         const helper = yield* m.run(["--run", "job.label"]);
         assert.match(
           m.lastLine(helper.stdout),
-          /^auto-install: FAILED: still running after 60s: pids 4242; nothing was installed; did not open T3 Code \(Fork\)\.app, as a T3 Code app runs: pids 4242$/,
+          /^auto-install: FAILED: still running after 60s: pids 4242; nothing was installed; did not open Tundra\.app, as a T3 Code app runs: pids 4242$/,
+        );
+        assert.deepEqual(yield* m.installs, []);
+
+        // The same for the fork app from before the Tundra rename (FORK.md, "Tundra branding").
+        yield* m.running(fork);
+        const old = yield* m.run(["--run", "job.label"], {
+          RUNNING_APP: "/Applications/T3 Code (Fork).app/Contents/MacOS/T3 Code (Fork)",
+        });
+        assert.equal(
+          m.lastLine(old.stdout),
+          "auto-install: FAILED: still running after 60s: pids 4242; nothing was installed; did not open Tundra.app, as a T3 Code app runs: pids 4242",
         );
         assert.deepEqual(yield* m.installs, []);
         yield* fs.remove(path.join(m.home, "helpers", "4242"));

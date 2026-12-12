@@ -176,9 +176,15 @@ describe("DesktopAppIdentity", () => {
 
           const runtimeName = calls.setName[0];
           assert.isDefined(runtimeName);
+          // Fork-only: setName keeps the name from before the Tundra rename, while the About panel
+          // shows Tundra (FORK.md, "Tundra branding").
           assert.equal(runtimeName, `T3 Code ${stage}`);
           assert.match(runtimeName.replaceAll(" ", ""), /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/);
-          assert.equal(calls.setAboutPanelOptions[0]?.applicationName, `T3 Code (${stage})`);
+          assert.equal(calls.setAboutPanelOptions[0]?.applicationName, "Tundra");
+          assert.equal(
+            calls.setAboutPanelOptions[0]?.credits,
+            "An unofficial fork based on the T3 Code source code.",
+          );
         }),
         { calls, environment },
       );

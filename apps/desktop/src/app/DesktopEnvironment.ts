@@ -86,7 +86,10 @@ export class DesktopEnvironment extends Context.Service<
   }
 >()("@t3tools/desktop/app/DesktopEnvironment") {}
 
-const APP_BASE_NAME = "T3 Code";
+// Fork-only: the fork app is named Tundra (FORK.md, "Tundra branding").
+const APP_BASE_NAME = "Tundra";
+// Fork-only: the name before Tundra, which app.setName keeps, an internal id like the bundle ID.
+const APP_INTERNAL_BASE_NAME = "T3 Code";
 
 function resolveDesktopAppStageLabel(input: {
   readonly isDevelopment: boolean;
@@ -96,8 +99,8 @@ function resolveDesktopAppStageLabel(input: {
     return "Dev";
   }
 
-  // Fork-only: a non-Nightly fork build is "Fork", so its app name, keychain entry and menus never
-  // read as the official Beta it installs beside (FORK.md).
+  // Fork-only: a non-Nightly fork build is "Fork", so its internal name never reads as the official
+  // Beta it installs beside (FORK.md).
   return isNightlyDesktopVersion(input.appVersion) ? "Nightly" : "Fork";
 }
 
@@ -109,9 +112,17 @@ export function resolveDesktopAppBranding(input: {
   return {
     baseName: APP_BASE_NAME,
     stageLabel,
-    displayName: `${APP_BASE_NAME} (${stageLabel})`,
+    // Fork-only: the fork build shows plain "Tundra"; Dev and Nightly keep their label.
+    displayName: stageLabel === "Fork" ? APP_BASE_NAME : `${APP_BASE_NAME} (${stageLabel})`,
   };
 }
+
+/**
+ * Fork-only: the name app.setName gets, "T3 Code Fork" as before the Tundra rename (FORK.md,
+ * "Tundra branding"). Electron strips its spaces into the User-Agent token.
+ */
+export const resolveDesktopAppInternalName = (branding: DesktopAppBranding): string =>
+  `${APP_INTERNAL_BASE_NAME} ${branding.stageLabel}`;
 
 function normalizeDesktopArch(arch: string): DesktopRuntimeArch {
   if (arch === "arm64") return "arm64";

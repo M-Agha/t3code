@@ -3,7 +3,7 @@
 # starts it at the end of /t3code-fork upgrade or ship. It waits until no run is active (`busy`
 # below), quits every T3 Code app, reads once more that no run started meanwhile (else it waits
 # again), stops the background service, and runs install.sh --service-stopped, which moves the
-# service to the new build and opens T3 Code (Fork). When anything fails, it opens T3 Code (Fork)
+# service to the new build and opens Tundra, the fork app. When anything fails, it opens Tundra
 # again itself, whichever version is installed then (after a rollback too), unless a T3 Code app
 # runs by then. It polls every `poll` seconds for at most `wait_max`, gives an app a minute to quit,
 # and logs to $logs/auto-install_<stamp>.log, whose last line starts "auto-install: SUCCESS" or
@@ -30,7 +30,13 @@ set -euo pipefail
 
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
 apps_dir="${T3_FORK_APPLICATIONS_DIR:-/Applications}"
-fork_app="$apps_dir/T3 Code (Fork).app"
+fork_app="$apps_dir/Tundra.app"
+# The fork app from before the Tundra rename: a failed first Tundra install puts it back, and it is
+# the one opened then.
+old_fork_app="$apps_dir/T3 Code (Fork).app"
+# Keeps its name from before the Tundra rename (FORK.md, "Tundra branding"): no one sees it, and the
+# lock lives in it, so a new name would hide an auto-install from before the rename, still waiting,
+# from one started after it.
 logs="$HOME/Library/Logs/T3 Code (Fork)"
 # A symlink naming its holder's pid, made in one step, so it never exists without one. Ceiling: a
 # lock left by a crash whose pid was reused by a live process refuses until removed by hand.
@@ -39,10 +45,11 @@ db="$HOME/.t3/userdata/statev2.sqlite"
 settings="$HOME/.t3/userdata/settings.json"
 poll="${T3_FORK_AUTO_INSTALL_POLL:-15}"
 wait_max="${T3_FORK_AUTO_INSTALL_WAIT:-3600}"
-# The official builds (T3 Code, T3 Code (Nightly)) share one bundle ID; the fork has its own.
+# The official builds (T3 Code, T3 Code (Nightly)) share one bundle ID; the fork, Tundra, has its own,
+# unchanged by the rename.
 bundles="com.t3tools.t3code com.t3tools.t3code.fork"
 # install.sh's pattern: it also finds an app's Electron helpers, which can outlive the app.
-running='\.app/Contents/MacOS/T3 Code'
+running='\.app/Contents/MacOS/(T3 Code|Tundra)'
 uid="$(id -u)"
 service_target="gui/$uid/com.t3tools.t3code.service"
 
@@ -84,7 +91,7 @@ if [ -z "$label" ]; then
     exit 1
   }
   # The build asked about, before anything waits on it (the job checks again before it quits).
-  [ -z "$version" ] || [ -f "$repo/release/T3-Code-$version-arm64.zip" ] || {
+  [ -z "$version" ] || [ -f "$repo/release/Tundra-$version-arm64.zip" ] || {
     echo "auto-install: no build $version in $repo/release; nothing was installed." >&2
     exit 1
   }
@@ -125,30 +132,31 @@ EOF
   plutil -lint -s "$plist" || { echo "auto-install: wrote an invalid $plist" >&2; exit 1; }
   launchctl bootstrap "gui/$uid" "$plist" || { echo "auto-install: launchctl could not start $plist" >&2; exit 1; }
   echo "Started $label. Once no run is active (it waits up to ${wait_max}s), every T3 Code app quits,"
-  echo "the fork installs, and T3 Code (Fork) opens again. Log: $log"
+  echo "the fork installs, and Tundra opens again. Log: $log"
   exit 0
 fi
 
 say() { echo "[$(date '+%F %T')] $*"; }
 
 result="FAILED: stopped before it finished; read the lines above"
-# Set once this run quits an app, and when install.sh fails: T3 Code (Fork) then opens again on the
+# Set once this run quits an app, and when install.sh fails: Tundra then opens again on the
 # way out. An install.sh that succeeds opens it itself.
 reopen=""
 locked=""
 # Every way out: the apps this run quit open again, the lock goes, the last line says how it went,
 # and the job removes itself (launchd then stops this process, which has nothing left to do).
 finish() {
-  local apps
+  local apps app="$fork_app"
+  [ -d "$app" ] || [ ! -d "$old_fork_app" ] || app="$old_fork_app"
   if [ -n "$reopen" ]; then
     # A second app beside one that started meanwhile would be two writers of ~/.t3.
     apps="$(apps_running)"
     if [ -n "$apps" ]; then
-      result="$result; did not open $(basename "$fork_app"), as a T3 Code app runs:$apps"
-    elif [ -d "$fork_app" ] && open "$fork_app"; then
-      result="$result; opened $(basename "$fork_app") $(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$fork_app/Contents/Info.plist" 2>/dev/null || echo '(version unread)')"
+      result="$result; did not open $(basename "$app"), as a T3 Code app runs:$apps"
+    elif [ -d "$app" ] && open "$app"; then
+      result="$result; opened $(basename "$app") $(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist" 2>/dev/null || echo '(version unread)')"
     else
-      result="$result; could not open $fork_app"
+      result="$result; could not open $app"
     fi
   fi
   [ -z "$locked" ] || rm -f "$lock"
@@ -288,7 +296,7 @@ while :; do
   done
 
   # The approved build, before anything is quit or stopped: install.sh would refuse it only then.
-  if [ -n "$version" ] && [ ! -f "$repo/release/T3-Code-$version-arm64.zip" ]; then
+  if [ -n "$version" ] && [ ! -f "$repo/release/Tundra-$version-arm64.zip" ]; then
     result="FAILED: no build $version in $repo/release; nothing was installed"
     exit 1
   fi
@@ -339,6 +347,6 @@ if [ "$status" -eq 0 ]; then
   reopen=""
 else
   result="FAILED: install.sh exited $status; read its lines above"
-  # T3 Code (Fork) opens again whatever install.sh did: the new build, or the one it put back.
+  # Tundra opens again whatever install.sh did: the new build, or the one it put back.
   reopen=yes
 fi

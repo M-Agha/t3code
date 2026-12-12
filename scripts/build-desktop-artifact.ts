@@ -30,6 +30,7 @@ import {
   updateReleasePackageVersions,
 } from "./update-release-package-versions.ts";
 import { applyWebBrandAssets } from "./apply-web-brand-assets.ts";
+import { KEYCHAIN_PACKAGE_NAME, verifyPackagedKeychainName } from "./lib/fork-keychain-name.ts";
 import {
   BRAND_ASSET_PATHS,
   resolveWebAssetBrandForChannel,
@@ -2811,8 +2812,9 @@ export function resolvePackageManagerUserAgent(packageManager: string): string {
 export function resolveDesktopProductName(version: string): string {
   return resolveDesktopUpdateChannel(version) === "nightly"
     ? "T3 Code (Nightly)"
-    : // Fork-only: the build's own product name, so the .app installs beside the official ones (FORK.md).
-      "T3 Code (Fork)";
+    : // Fork-only: the build's own product name, so the .app installs beside the official ones
+      // (FORK.md, "Tundra branding").
+      "Tundra";
 }
 
 export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
@@ -2835,7 +2837,8 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
     appId: DESKTOP_APP_ID,
     productName: resolveDesktopProductName(version),
-    artifactName: "T3-Code-${version}-${arch}.${ext}",
+    // Fork-only: scripts/fork/*.sh and evals/fork/upstream-upgrade.ts find the build by this name.
+    artifactName: "Tundra-${version}-${arch}.${ext}",
     electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
     // runAsNode stays on: the app starts its server, helpers and the `t3` shim by running this
     // binary as Node, and that mode still accepts inspector flags.
@@ -3646,6 +3649,8 @@ export const validateMacPackagedPayload = Effect.fn("desktopArtifact.validateMac
       return yield* new MacPackagedAppMissingError({ stageDistDir: input.stageDistDir });
     }
     for (const asarPath of asarPaths) {
+      // Fork-only: the Keychain item's name survives the build (FORK.md, "Tundra branding").
+      yield* verifyPackagedKeychainName(asarPath);
       yield* verifyPackagedBundleIsSelfContained({ asarPath, verbose: input.verbose ?? false });
     }
     yield* Effect.log(
@@ -4098,7 +4103,8 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       ? path.join(stageAppDir, WINDOWS_SERVER_RESOURCE_SOURCE_DIR, WINDOWS_SERVER_ASAR_RESOURCE)
       : undefined;
   const stagePackageJson: StagePackageJson = {
-    name: "t3code",
+    // Fork-only: names the Keychain item, so it stays, with no productName (fork-keychain-name.ts).
+    name: KEYCHAIN_PACKAGE_NAME,
     version: appVersion,
     buildVersion: appVersion,
     t3codeCommitHash: commitHash,

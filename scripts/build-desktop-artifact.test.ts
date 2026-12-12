@@ -28,6 +28,7 @@ import {
   resolveMacWebAuthnEntitlements,
   resolveMacPasskeySigningConfiguration,
   resolveMergedStageDependencies,
+  resolveDesktopProductName,
   stageWslRuntimeArchive,
   validateLinuxPackagedPayload,
   validateMacPackagedPayload,
@@ -44,6 +45,7 @@ import {
   WSL_RUNTIME_ARCHIVE_NAME,
   wslRuntimeArchiveStem,
 } from "./build-desktop-artifact.ts";
+import { PackagedKeychainNameError } from "./lib/fork-keychain-name.ts";
 import {
   ReleasePackageManifestError,
   releasePackageFiles,
@@ -177,6 +179,8 @@ const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(fu
 const makePackagedAppFixture = Effect.fn("test.makePackagedAppFixture")(function* (input: {
   readonly serverEntrySource?: string;
   readonly resourcesPath?: string;
+  // Fork-only: the packaged package.json, as the build stages it unless given.
+  readonly packageJson?: string;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -185,11 +189,15 @@ const makePackagedAppFixture = Effect.fn("test.makePackagedAppFixture")(function
   const serverEntryPath = path.join(sourceDir, "apps/server/dist/bin.mjs");
   yield* fs.makeDirectory(path.dirname(serverEntryPath), { recursive: true });
   yield* fs.writeFileString(serverEntryPath, input.serverEntrySource ?? "console.log('server');\n");
+  yield* fs.writeFileString(
+    path.join(sourceDir, "package.json"),
+    input.packageJson ?? '{"name":"t3code","version":"0.0.1"}',
+  );
 
   const stageDistDir = path.join(tempDir, "dist");
   const resourcesDir = path.join(
     stageDistDir,
-    input.resourcesPath ?? "mac-arm64/T3 Code.app/Contents/Resources",
+    input.resourcesPath ?? "mac-arm64/Tundra.app/Contents/Resources",
   );
   yield* fs.makeDirectory(resourcesDir, { recursive: true });
   yield* Effect.promise(() =>
@@ -834,6 +842,48 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         assert.include(error.output, "t3code-deliberately-missing-package");
       }),
     ),
+  );
+
+  // Fork-only (FORK.md, "Tundra branding"): the Keychain item "t3code Safe Storage" is named from
+  // the packaged package.json, so the build refuses one that would rename it.
+  it.effect("refuses a macOS app whose package.json would rename its Keychain item", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        for (const [packageJson, problem] of [
+          ['{"name":"t3code","productName":"Tundra"}', 'has productName "Tundra"'],
+          ['{"name":"tundra"}', 'has name "tundra", not "t3code"'],
+          ["{}", 'has name "(none)", not "t3code"'],
+        ] as const) {
+          const fixture = yield* makePackagedAppFixture({ packageJson });
+          const error = yield* validateMacPackagedPayload({
+            stageDistDir: fixture.stageDistDir,
+          }).pipe(Effect.flip);
+          assert.instanceOf(error, PackagedKeychainNameError);
+          assert.equal(error.problem, problem);
+        }
+      }),
+    ),
+  );
+
+  it.effect("names the fork build Tundra", () =>
+    Effect.gen(function* () {
+      const version = "0.1.16-fork.20261211.6068.1";
+      const config = yield* createBuildConfig(
+        "mac",
+        "dmg",
+        version,
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+
+      assert.equal(resolveDesktopProductName(version), "Tundra");
+      assert.equal(config.productName, "Tundra");
+      assert.equal(config.artifactName, "Tundra-${version}-${arch}.${ext}");
+      // electron-builder would merge it into the packaged package.json, which names the Keychain item.
+      assert.notProperty(config, "extraMetadata");
+    }),
   );
 
   it.effect("never runs an untrusted macOS bundle", () =>
