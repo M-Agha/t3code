@@ -83,6 +83,8 @@ reasons are the ones they accepted.
 | `(fork) pins: agents pin any message, and message links open it scrolled, here or on a linked Mac`    | Pinned messages               |
 | `(fork) pins: agents pin any message, and message links open it scrolled, here or on a linked Mac`    | Message links                 |
 | `(fork) pins: agents pin any message, and message links open it scrolled, here or on a linked Mac`    | T3 Code (Fork) tools          |
+| `(fork) tundra: the fork app and its scripts are named Tundra; internal names stay`                   | Tundra branding               |
+| `(fork) tundra: the Peak icon, mark and wordmark, and a DMG that says Tundra`                         | Tundra branding               |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -1442,12 +1444,23 @@ when an assistant message finishes, so those questions are not held until the ne
 
 ### App identity
 
-- The fork's macOS app is `T3 Code (Fork)`, bundle ID `com.t3tools.t3code.fork`, and the runtime
-  stage label `Fork`. It installs beside the owner's official `T3 Code (Nightly)`, kept as a fallback.
+- The fork's macOS app is `Tundra` (`T3 Code (Fork)` until 2026-12; "Tundra branding"), bundle ID
+  `com.t3tools.t3code.fork`, and the runtime stage label `Fork`. It installs beside the owner's
+  official `T3 Code (Nightly)`, kept as a fallback.
 - Both share `~/.t3` and Electron's `t3code-v2` data folder on purpose: same threads, one app
   running at a time.
-- Saved remote connections are encrypted with a keychain key named after the app, so they may need
-  re-entering in the fork (inferred, unverified).
+- What the app encrypts with Electron's safeStorage (saved remote connections among it) uses the
+  Keychain item `t3code Safe Storage`. Electron names it from the app name as it stands when it
+  creates its main message loop: the packaged package.json's `productName`, else its `name`
+  (`lib/browser/init.ts`), unless an `app.setName` runs during the synchronous load of the main
+  script. The app's own `setName` ("T3 Code Fork") runs later, so today's item is
+  `t3code Safe Storage` (inferred from code order and the item's name; not measured). "Tundra
+  branding" says what guards each half. Each new fork build asks once
+  for Keychain access to it. **Decided by the owner (2026-12-12): fork builds stay ad hoc signed, and
+  the prompt stays.** A self-signed certificate was tried and does not stop it: macOS's partition
+  list keys a non-Apple signature on its cdhash, which changes with every build (securityd: "ACL
+  partition mismatch: client cdhash:…"). Only a team ID, from an Apple-issued certificate, would end
+  the one prompt per install.
 
 ### Background service
 
@@ -1786,7 +1799,7 @@ stops before the install".
   `launchInstall` checks the pick again after the answer and hands its version to
   `auto-install.sh --version`, which passes it through its launchd job to `install.sh --version`.
   The job checks that the zip is still there before it quits an app or stops the service, and
-  install.sh installs exactly `release/T3-Code-<v>-arm64.zip`, holding that version, or nothing. So
+  install.sh installs exactly `release/Tundra-<v>-arm64.zip`, holding that version, or nothing. So
   a rebuild while the install waits, or an mtime tie that `ls -t` breaks another way, never installs
   another build than the one asked about; a Not now's stop names the `--version` to install by hand.
   Without a build, the run stops before asking. The stop says the checkout's HEAD must be that SHA,
@@ -2685,7 +2698,7 @@ Thread notifications.
   thread's". `upstream-upgrade.test.ts`: "is version 7", "answers a question asked before a
   restart, after it".
 - **Live check** (on each Mac, after install; not yet run): with T3 in the background, the next
-  workflow question gives a banner credited to T3 Code (Fork) (macOS must allow it in System
+  workflow question gives a banner credited to Tundra (macOS must allow it in System
   Settings → Notifications; unverified on either Mac); a click opens its run; a reload while it is
   open shows no second banner; answering it removes the banner; a question asked while T3 is quit
   is announced once when it reopens.
@@ -2902,6 +2915,126 @@ devices.
   tripwire's list. If upstream brings back a reader of `isCiEnvironment` for a default, give that
   reader `false` instead. A new upstream test expecting default-on gets the opt-in in its
   environment. On each rebase, read `git diff <old>..<new>` of the inventory's files.
+
+### Tundra branding
+
+The owner's decisions (LEAD-236): the fork app is named **Tundra**, shown as plain "Tundra" (Q699);
+only visible branding changes (Q700); the app's own sentences keep "T3 Code" for now (Q708); the
+icon is "Peak" (Q711); the repository keeps its name until the owner says yes (Q702).
+
+- **Name:** `APP_BASE_NAME` is "Tundra" and a fork build's `displayName` drops its stage label
+  (`resolveDesktopAppBranding`): window titles, the app menu's About, Hide and Quit, the About
+  panel, `document.title`, the Linux URL handler's entry, and the web app's `APP_BASE_NAME` and
+  `APP_DISPLAY_NAME` through the injected branding. Dev and Nightly read "Tundra (Dev)" and
+  "Tundra (Nightly)". In a browser (the background service's web UI), with no injected branding,
+  the name is `WEB_APP_BASE_NAME` and the stage label `resolveWebAppStageLabel` gives: "Latest" where
+  upstream gives "Beta", so the tab and the not-found page say plain "Tundra" (Q699); a dev server
+  still says "Tundra (Dev)". The About panel's credits say "An unofficial fork based on the T3 Code source
+  code." The .app, Dock and Cmd-Tab name, the DMG and zip (`Tundra-<version>-arm64.zip`) follow
+  `resolveDesktopProductName` and `artifactName`.
+- **Internal ids stay:** `app.setName` keeps "T3 Code Fork" (`resolveDesktopAppInternalName`), and
+  the bundle ID, `~/.t3`, `t3`, `t3-thread://`, the `t3code-v2` data folder and the packaged
+  package.json's `name` (`t3code`) are unchanged. That `name` names the Keychain item
+  `t3code Safe Storage` as long as no `setName` runs during the main script's synchronous load
+  ("App identity"). The package.json half is held at build time: the macOS build check refuses a
+  packaged package.json with another `name` or any `productName` (`verifyPackagedKeychainName`),
+  since either would leave what safeStorage holds unreadable, silently. The timing half (a
+  `setName` moved earlier would name the item `T3 Code Fork Safe Storage`) is held after an
+  install by the dotfiles doctor's T3 Code step, which reads by exit code alone that no item of that
+  name exists (dotfiles PR, LEAD-271). That check counts only once the installed app has used
+  safeStorage: install.sh opens the app just before its doctor run, which may reach the check
+  before the app has used safeStorage, so a later run is the proof. The Keychain item was `t3code Safe Storage` before the
+  rename, with no `T3 Code Fork Safe Storage` item (read-only `security find-generic-password -s`
+  exit codes, 2026-12-12).
+- **Icons:** fork-owned files under `assets/fork/`, from the Peak source `assets/fork/tundra-icon.svg`
+  (the owner's option 2): `tundra-macos-1024.png` (the given 1024 render, macOS's 824 body inset 100)
+  becomes the .icns; the web icons (favicons, apple-touch, 192, 512) are `rsvg-convert` renders of
+  the tile alone (view box `100 100 824 824`, no drop shadow), full bleed like upstream's, and
+  `tundra-web-favicon.ico` packs the 16, 32 and 48 renders as PNG entries. They have keys of their
+  own in `BRAND_ASSET_PATHS` (`fork*`), so `vp run icons:export` never overwrites them and
+  `icons:check` never judges them; the build reads them through `resolveDesktopBuildIconAssets`'s
+  `macIconPng` and the `production` brand of `WEB_ICON_SOURCE_PATHS_BY_BRAND`.
+  `apps/web/public/favicon.ico` and `apple-touch-icon.png` are committed, but they are the
+  development (blueprint) icons, and the desktop build copies the production brand's over them
+  (`applyWebBrandAssets`), so they stay as upstream has them. Linux and Windows icons stay
+  upstream's: the fork builds macOS only.
+- **Mark and wordmark:** `T3Wordmark` draws Peak in one colour, so its square uses (the T3 tools'
+  work-log icon, a created thread's row) show the new mark at their size; the sidebar and the
+  standalone page draw `TundraWordmark` (the Peak wordmark's strokes, in the current colour) in
+  place of the T3 mark and "Code". `T3AppIcon` stays upstream's: it pictures T3 Code's GitHub App,
+  as GitHub shows it beside that app's name.
+- **Small strings:** `manifest.webmanifest`'s `name` and `short_name`, `index.html`'s `<title>` and
+  splash logo's alt, the web build's stamped title (`apps/web/vite.config.ts`) and `branding.ts`'s
+  fallback outside the desktop app (both `WEB_APP_BASE_NAME`, `apps/web/src/branding.logic.ts`),
+  and the DMG background, the fork's own
+  `apps/desktop/resources/dmg/dmg-background-tundra.svg` ("Drag Tundra into Applications.").
+- **Scripts:** `scripts/fork/install.sh`, `auto-install.sh`, `build.sh` and
+  `evals/fork/upstream-upgrade.ts` name `Tundra.app` and `Tundra-*` builds. install.sh and
+  auto-install.sh find a running fork app by `\.app/Contents/MacOS/(T3 Code|Tundra)`. The first
+  Tundra install moves `T3 Code (Fork).app` to the trash ("Installing"), and auto-install.sh opens
+  that app after a failed first install, which put it back; with both apps installed it opens
+  Tundra, and install.sh replaces Tundra and leaves the old app where it is. A failed first install
+  whose new app cannot be moved back out leaves the old app in the trash and names both places,
+  rather than putting it beside Tundra. auto-install.sh keeps logging to
+  `~/Library/Logs/T3 Code (Fork)`: no one sees the folder, and its lock would not stop an
+  auto-install from before the rename if a new name moved it (Q700 covers visible branding only).
+  build.sh moves `T3-Code-*` builds out of `release/` with the rest. The `~/.t3/bin/t3`
+  launcher names the running app's path itself (`DesktopCliShim.ts`), so after a Tundra start it
+  names `Tundra.app`, which the upgrade workflow's after-install steps check.
+- **Seams in upstream files:** `apps/desktop/src/app/DesktopEnvironment.ts` (`APP_BASE_NAME`,
+  `displayName`, `resolveDesktopAppInternalName`), `apps/desktop/src/app/DesktopAppIdentity.ts`
+  (`setName`'s argument, `credits`), `scripts/build-desktop-artifact.ts`
+  (`resolveDesktopProductName`, `artifactName`, `resolveDesktopBuildIconAssets`'s `macIconPng`,
+  `stageDesktopDmgBackground`'s source, `KEYCHAIN_PACKAGE_NAME` in the staged package.json, and
+  `validateMacPackagedPayload`'s call to `verifyPackagedKeychainName`), `scripts/lib/brand-assets.ts`
+  (the `fork*` keys and the `production` web sources), `apps/web/src/components/T3Wordmark.tsx`
+  (its body), `apps/web/src/components/sidebar/SidebarChrome.tsx` (`SidebarBrandMark`),
+  `apps/web/src/components/ui/standalone-page.tsx` (`StandalonePageHeader`'s mark),
+  `apps/web/src/branding.ts`, `apps/web/src/branding.logic.ts` (`WEB_APP_BASE_NAME`, and
+  `resolveWebAppStageLabel`'s "Latest"), `apps/web/vite.config.ts` (`bootstrapTitlePlugin`),
+  `apps/web/index.html`, `apps/web/public/manifest.webmanifest`; their tests
+  `apps/desktop/src/app/DesktopAppIdentity.test.ts`, `apps/desktop/src/app/DesktopEnvironment.test.ts`,
+  `apps/desktop/src/app/DesktopPreReadyPlatform.test.ts` (the entry's `Name=Tundra`) and
+  `scripts/build-desktop-artifact.test.ts` (`makePackagedAppFixture` writes a package.json). Fork
+  files: `assets/fork/*`, `apps/web/src/components/TundraWordmark.tsx`,
+  `apps/web/src/branding.tundra.test.ts`, `apps/desktop/resources/dmg/dmg-background-tundra.svg`,
+  `scripts/lib/fork-keychain-name.ts`.
+- **Tests:** `DesktopEnvironment.test.ts` "shows Tundra and keeps the internal name for every
+  stage"; `DesktopAppIdentity.test.ts` "uses a valid native User-Agent product name for Fork"
+  (`setName` is "T3 Code Fork", the About panel "Tundra" with its credits);
+  `build-desktop-artifact.test.ts` "refuses a macOS app whose package.json would rename its Keychain
+  item", "names the fork build Tundra" and "gives the fork build the Tundra icon and DMG background"
+  (a nightly DMG keeps `dmg-background-nightly.svg`); `forkServiceRuntime.test.ts` "moves the fork
+  app from before the Tundra rename to the trash, and puts it back on failure" (refused while the
+  old app runs; killed after the move; a new app stuck in place), "replaces Tundra and leaves the
+  fork app from before the rename alone when both are installed", "opens the fork app from before
+  the Tundra rename after a failed first install" (and Tundra when both are installed), "installs
+  nothing while an app or its helper outlives the quit, and opens no second app beside it" (the old
+  app too) and "moves the previous builds, named before or after the Tundra rename, to the trash";
+  its install.sh and auto-install.sh stand-in `pgrep`s answer only a pattern that matches the path
+  they hold, a Tundra one or, per test, `RUNNING_APP` (the old app's). `branding.tundra.test.ts`
+  holds the browser's name ("Tundra", "Tundra (Dev)" in development), the manifest's `name` and
+  `short_name`, and `index.html`'s `<title>`; it builds the stamped title from the same parts as
+  `bootstrapTitlePlugin` rather than running the plugin, as a unit test cannot load
+  `vite.config.ts` without the repo's env and every build plugin.
+- **Known limits:** the app's sentences, its translations, the agents' instructions (the "T3 Code
+  (Fork) tools" section among them) and the macOS permission prompts still say "T3 Code" (Q708);
+  internal ids are unchanged (above); the repository is still `M-Agha/t3code`. Dock and Login Items
+  entries point at the old app, which the first install moves away: add Tundra to them once. Whether
+  macOS privacy grants made to "T3 Code (Fork)" carry over to the same bundle ID is _unverified_.
+  Outside this repo, the dotfiles doctor, Karabiner's o+t launcher, the sketchybar app icons and
+  front-app match, and step 6 of agent-skills' `t3code-fork/SKILL.md` accept both `Tundra.app` and
+  `T3 Code (Fork).app` (dotfiles and agent-skills PRs, LEAD-271). The running yabai and bar keep
+  their old patterns and icon table until restarted, so the first install goes with
+  `yabai --restart-service` and a bar reload.
+- **Conflict guidance:** if upstream renames `APP_BASE_NAME` or changes how `displayName` is built,
+  keep "Tundra" with no "(Fork)" and keep `setName` on "T3 Code <stage>". If upstream changes the
+  staged package.json's `name` or adds a `productName`, keep `t3code` and none: the build check
+  fails otherwise, and the Keychain item must not move. If upstream redraws its icons, the fork's
+  stay (`fork*` keys); if it adds a new web icon target, add a `fork*` file for it. If upstream
+  edits `SidebarBrandMark` or `StandalonePageHeader`, keep the Tundra wordmark in place of the T3
+  mark and "Code". If upstream moves the DMG background's path, point the latest channel at
+  `dmg-background-tundra.svg` again.
 
 ## Rules a rebase must keep
 
@@ -3177,6 +3310,16 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/web/src/components/settings/TextGeneratorsSettings.tsx`,
        `apps/web/src/components/settings/SettingsPanels.tsx`.
      - `packages/shared/package.json`: the `./sessionKit/*` subpath exports.
+     - Tundra branding (its section, "Seams in upstream files"): `apps/desktop/src/app/DesktopEnvironment.ts`,
+       `apps/desktop/src/app/DesktopAppIdentity.ts`, `scripts/build-desktop-artifact.ts`,
+       `scripts/lib/brand-assets.ts`, `apps/web/src/components/T3Wordmark.tsx`,
+       `apps/web/src/components/sidebar/SidebarChrome.tsx`,
+       `apps/web/src/components/ui/standalone-page.tsx`, `apps/web/src/branding.ts`,
+       `apps/web/src/branding.logic.ts`, `apps/web/vite.config.ts`, `apps/web/index.html`,
+       `apps/web/public/manifest.webmanifest`, and in tests
+       `apps/desktop/src/app/DesktopAppIdentity.test.ts`,
+       `apps/desktop/src/app/DesktopEnvironment.test.ts`,
+       `apps/desktop/src/app/DesktopPreReadyPlatform.test.ts`, `scripts/build-desktop-artifact.test.ts`.
      - App identity ("App identity" above): `packages/contracts/src/ipc.ts` (the `Fork` stage label),
        `apps/desktop/src/app/DesktopEnvironment.ts`, `scripts/build-desktop-artifact.ts`, and their
        tests `apps/desktop/src/app/DesktopEnvironment.test.ts`,
@@ -3435,13 +3578,16 @@ it fails instead. The steps below are what the script encodes and what stays a p
 
 ## Installing
 
-`scripts/fork/install.sh` installs `T3 Code (Fork).app` from `release/` beside the official apps and
+`scripts/fork/install.sh` installs `Tundra.app` from `release/` beside the official apps and
 moves a background service it stopped to that build; its header says when it refuses, what it puts
 back after a failure, and what it prints. The first start of a newer build migrates `~/.t3` one way,
 so before it installs anything it copies the live `~/.t3/userdata/statev2.sqlite` to
 `~/.claude/trash/` (SQLite's online backup, integrity-checked): that copy is the only way back.
 Installed, the app is registered with LaunchServices (`lsregister -f -R -trusted`), so Spotlight and
-launchers find it at once (MAIN-128); a failure there only warns.
+launchers find it at once (MAIN-128); a failure there only warns. The first Tundra install moves the
+pre-rename `T3 Code (Fork).app` to the trash as it would a previous build, says so in one line, and
+puts it back where it was after a failure, unless the new app could not be taken back out: it then
+names where both are ("Tundra branding").
 
 **Automatically** (the default, MAIN-106): at the end of `/t3code-fork upgrade` or `ship`, after the
 push and the build, the agent runs `scripts/fork/auto-install.sh` and tells the owner T3 will close
