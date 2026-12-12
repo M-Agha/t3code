@@ -17,14 +17,19 @@ export function resolveHostedAppChannelLabel(channel: string | null | undefined)
   return normalized === "nightly" ? "Nightly" : normalized === "latest" ? "Latest" : null;
 }
 
+// Fork-only (FORK.md, "Tundra branding"): the name outside the desktop app, which injects its own.
+export const WEB_APP_BASE_NAME = "Tundra";
+
 /** Stage label of a web build. vite.config.ts stamps it into index.html's title too. */
 export function resolveWebAppStageLabel(input: {
   readonly hostedAppChannel: string | null | undefined;
   readonly development: boolean;
 }): string {
   return (
+    // Fork-only: a fork build is on the latest channel, so a browser shows plain "Tundra" (FORK.md,
+    // "Tundra branding"), where upstream labels it "Beta".
     // oxlint-disable-next-line t3code/no-untranslated-copy -- release channel name, part of the product name
-    resolveHostedAppChannelLabel(input.hostedAppChannel) ?? (input.development ? "Dev" : "Beta")
+    resolveHostedAppChannelLabel(input.hostedAppChannel) ?? (input.development ? "Dev" : "Latest")
   );
 }
 
