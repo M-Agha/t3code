@@ -10,11 +10,11 @@
 # It never overwrites an app: an existing "Tundra.app" is moved to ~/.claude/trash first, and put back
 # if the new one cannot be put in place; a service it stopped is started again then. Without one, the
 # fork app from before the Tundra rename, "T3 Code (Fork).app", is the one moved and put back.
-# Installed, it registers the app with LaunchServices, copies the daily upgrade workflow into
-# ~/.t3/workflows (a differing copy goes to the trash first), moves a service it stopped to this
-# build through this build's own runtime (a failure there starts the unit on disk again; an app
-# started meanwhile leaves it stopped), opens Tundra, and runs the dotfiles doctor's T3 Code
-# step when ~/.config is a dotfiles checkout.
+# Installed, it registers the app with LaunchServices and unregisters the one it moved to the trash,
+# copies the daily upgrade workflow into ~/.t3/workflows (a differing copy goes to the trash first),
+# moves a service it stopped to this build through this build's own runtime (a failure there starts
+# the unit on disk again; an app started meanwhile leaves it stopped), opens Tundra, and runs the
+# dotfiles doctor's T3 Code step when ~/.config is a dotfiles checkout.
 #
 # Usage: install.sh [--service-stopped] [--role upgrader|installer] [--version <v>]
 #   --version          install exactly release/Tundra-<v>-arm64.zip, the build asked about, and refuse
@@ -244,6 +244,13 @@ echo "Installed $dest from $(basename "$zip")."
 # Registered now, so Spotlight and launchers find the new app before Finder scans it (MAIN-128).
 "$lsregister" -f -R -trusted "$dest" ||
   echo "install: could not register $dest with LaunchServices; Spotlight may not find it until Finder sees it." >&2
+# The app moved to the trash stays registered at its new path, so LaunchServices would hold two
+# copies of the bundle ID, and a launcher by bundle ID may open the trashed one. It is unregistered
+# even when the register above failed: no copy until Finder sees the new app beats a trashed one.
+if [ -n "$aside" ]; then
+  "$lsregister" -u "$aside" ||
+    echo "install: could not unregister $aside from LaunchServices; a launcher may still find it there." >&2
+fi
 echo "Run one T3 Code app at a time: they share ~/.t3."
 
 # The daily upgrade workflow, as a copy, so switching the checkout's branch never changes what runs

@@ -891,7 +891,8 @@ it.layer(NodeServices.layer)("scripts/fork/install.sh", (it) => {
     yield* tool("clang", '[ "${CLANG_FAILS:-}" != 1 ] || exit 1\nexec /usr/bin/clang "$@"');
     yield* tool(
       "lsregister",
-      'echo "$*" >>"$HOME/lsregister.log"\n[ "${LSREGISTER_FAILS:-}" != 1 ]',
+      // The argument count first, so a path split at its spaces shows.
+      'echo "$# $*" >>"$HOME/lsregister.log"\n[ "${LSREGISTER_FAILS:-}" != 1 ]',
     );
     yield* tool(
       "launchctl",
@@ -1368,6 +1369,9 @@ it.layer(NodeServices.layer)("scripts/fork/install.sh", (it) => {
         assert.notEqual(raced.code, 0);
         assert.include(raced.stderr, `put the previous fork app back at ${old}.`);
         assert.isTrue(yield* fs.exists(oldPlist));
+        // Put back, it stays registered: this install failed before anything registered, and
+        // nothing unregisters an app it did not replace.
+        assert.deepEqual(yield* m.lsregisterLog, []);
         assert.isUndefined(yield* m.installedVersion);
 
         // Killed right after the old app went to the trash: it comes back too.
@@ -1408,6 +1412,8 @@ it.layer(NodeServices.layer)("scripts/fork/install.sh", (it) => {
           )?.[1] ?? "";
         assert.include(aside, `${path.sep}.claude${path.sep}trash${path.sep}T3 Code (Fork)_`);
         assert.isTrue(yield* fs.exists(path.join(aside, "Contents", "Info.plist")), aside);
+        // ...and is no longer a LaunchServices copy of the bundle ID there.
+        assert.include(yield* m.lsregisterLog, `2 -u ${aside}`);
 
         // Once Tundra is installed, a later install replaces it alone.
         yield* m.release(versions.current);
@@ -1719,17 +1725,33 @@ it.layer(NodeServices.layer)("scripts/fork/install.sh", (it) => {
     () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
+        const fs = yield* FileSystem.FileSystem;
         const m = yield* machine();
         yield* m.shim(versions.earlier);
         yield* m.release(versions.current);
         const registered = yield* m.install();
         assert.equal(registered.code, 0, registered.stderr);
-        assert.deepEqual(yield* m.lsregisterLog, [`-f -R -trusted ${path.join(m.apps, appName)}`]);
+        assert.deepEqual(yield* m.lsregisterLog, [
+          `4 -f -R -trusted ${path.join(m.apps, appName)}`,
+        ]);
 
+        // The second install moves the first aside, and unregisters it there: a trashed copy of the
+        // bundle ID would stay a second LaunchServices copy that a launcher may open.
         const unregistered = yield* m.install({ LSREGISTER_FAILS: "1" });
         assert.equal(unregistered.code, 0, unregistered.stderr);
-        assert.lengthOf(yield* m.lsregisterLog, 2);
+        const movedAside =
+          /^Moved the previous fork app to (.+)\.$/m.exec(unregistered.stdout)?.[1] ?? "";
+        assert.include(movedAside, `${path.sep}.claude${path.sep}trash${path.sep}`);
+        assert.isTrue(
+          yield* fs.exists(path.join(movedAside, "Contents", "Info.plist")),
+          movedAside,
+        );
+        assert.deepEqual((yield* m.lsregisterLog).slice(1), [
+          `4 -f -R -trusted ${path.join(m.apps, appName)}`,
+          `2 -u ${movedAside}`,
+        ]);
         assert.include(unregistered.stderr, "could not register");
+        assert.include(unregistered.stderr, "could not unregister");
         assert.equal(yield* m.installedVersion, versions.current);
       }).pipe(Effect.provide(ProcessRunner.layer)),
   );
