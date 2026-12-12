@@ -3586,10 +3586,12 @@ back after a failure, and what it prints. The first start of a newer build migra
 so before it installs anything it copies the live `~/.t3/userdata/statev2.sqlite` to
 `~/.claude/trash/` (SQLite's online backup, integrity-checked): that copy is the only way back.
 Installed, the app is registered with LaunchServices (`lsregister -f -R -trusted`), so Spotlight and
-launchers find it at once (MAIN-128); a failure there only warns. The first Tundra install moves the
-pre-rename `T3 Code (Fork).app` to the trash as it would a previous build, says so in one line, and
-puts it back where it was after a failure, unless the new app could not be taken back out: it then
-names where both are ("Tundra branding").
+launchers find it at once (MAIN-128); a failure there only warns. The app it moved to the trash is
+unregistered there (`lsregister -u`), so LaunchServices does not keep a second copy of the bundle ID
+that a launcher could open (the work Mac's first Tundra install, 2026-12-12); a failure only warns.
+The first Tundra install moves the pre-rename `T3 Code (Fork).app` to the trash as it would a
+previous build, says so in one line, and puts it back where it was after a failure, unless the new
+app could not be taken back out: it then names where both are ("Tundra branding").
 
 **Automatically** (the default, MAIN-106): at the end of `/t3code-fork upgrade` or `ship`, after the
 push and the build, the agent runs `scripts/fork/auto-install.sh` and tells the owner T3 will close
