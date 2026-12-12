@@ -27,6 +27,16 @@ export const BRAND_ASSET_PATHS = {
   nightlyWebIcon192Png: "assets/nightly/nightly-web-icon-192x192.png",
   nightlyWebIcon512Png: "assets/nightly/nightly-web-icon-512x512.png",
 
+  // Fork-only: the Tundra icon, which fork builds use in place of production's (FORK.md, "Tundra
+  // branding"). Keys of their own, so icons:export and icons:check never write or judge them.
+  forkMacIconPng: "assets/fork/tundra-macos-1024.png",
+  forkWebFaviconIco: "assets/fork/tundra-web-favicon.ico",
+  forkWebFavicon16Png: "assets/fork/tundra-web-favicon-16x16.png",
+  forkWebFavicon32Png: "assets/fork/tundra-web-favicon-32x32.png",
+  forkWebAppleTouchIconPng: "assets/fork/tundra-web-apple-touch-180.png",
+  forkWebIcon192Png: "assets/fork/tundra-web-icon-192x192.png",
+  forkWebIcon512Png: "assets/fork/tundra-web-icon-512x512.png",
+
   developmentDesktopIconPng: "assets/dev/blueprint-macos-1024.png",
   developmentWindowsIconIco: "assets/dev/blueprint-windows.ico",
   developmentWebFaviconIco: "assets/dev/blueprint-web-favicon.ico",
@@ -78,13 +88,14 @@ const WEB_ICON_SOURCE_PATHS_BY_BRAND = {
     icon192Png: BRAND_ASSET_PATHS.nightlyWebIcon192Png,
     icon512Png: BRAND_ASSET_PATHS.nightlyWebIcon512Png,
   },
+  // Fork-only: the production brand is Tundra's (FORK.md, "Tundra branding").
   production: {
-    faviconIco: BRAND_ASSET_PATHS.productionWebFaviconIco,
-    favicon16Png: BRAND_ASSET_PATHS.productionWebFavicon16Png,
-    favicon32Png: BRAND_ASSET_PATHS.productionWebFavicon32Png,
-    appleTouchIconPng: BRAND_ASSET_PATHS.productionWebAppleTouchIconPng,
-    icon192Png: BRAND_ASSET_PATHS.productionWebIcon192Png,
-    icon512Png: BRAND_ASSET_PATHS.productionWebIcon512Png,
+    faviconIco: BRAND_ASSET_PATHS.forkWebFaviconIco,
+    favicon16Png: BRAND_ASSET_PATHS.forkWebFavicon16Png,
+    favicon32Png: BRAND_ASSET_PATHS.forkWebFavicon32Png,
+    appleTouchIconPng: BRAND_ASSET_PATHS.forkWebAppleTouchIconPng,
+    icon192Png: BRAND_ASSET_PATHS.forkWebIcon192Png,
+    icon512Png: BRAND_ASSET_PATHS.forkWebIcon512Png,
   },
 } as const satisfies Record<WebAssetBrand, Record<keyof typeof WEB_ICON_TARGET_FILENAMES, string>>;
 
