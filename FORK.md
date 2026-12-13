@@ -89,7 +89,7 @@ reasons are the ones they accepted.
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
 upstream release the fork sits on (`git merge-base fork/main upstream/main`). Today that is
-`v0.1.16-nightly.20261211.6068`, whose last upstream migration is 135.
+`v0.1.17-nightly.20261213.6145`, whose last upstream migration is 136.
 
 ### Questions and decisions
 
@@ -838,7 +838,9 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   `RightPanelTabs`, filled by ChatView from the snapshot. Their add-panel letters are K (Parked) and
   R (Artifacts; A until 5967, when upstream's Subagents took A), their icons the palette's `ArchiveIcon` and `ShapesIcon`; a bare `/park` and the
   palette's "Show parked items" (not in a side chat) / "Show artifacts" open them. `decisions.toggle`
-  still toggles the Tracker alone. Its user-visible name is Tracker everywhere (its tab, both
+  still toggles the Tracker alone (since 6145 `rightPanelStore.ts` has no `toggle(ref, kind)`, so
+  `useRightPanelActions.ts` closes the panel when the Tracker is its shown surface and otherwise
+  calls upstream's `open`). Its user-visible name is Tracker everywhere (its tab, both
   add-panel menus, the command palette's "Show Tracker", the keybinding's "Tracker: Toggle" in
   `KeybindingsSettings.logic.ts`'s `LATE_COMMAND_LABELS`, the panel header's Open Tracker); the tabs
   keep their names. Its ids stay `decisions` (the surface kind and id in `rightPanelStore.ts` and
@@ -1358,7 +1360,8 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   pull-request panel: groups Published here, Linked and Not found (a missing published artifact is
   under Not found); rows on `PULL_REQUEST_ROW_CLASS` and `PullRequestRowLines` with a type icon whose
   accessible name is the type, the title, then "<Type> · description" and the time at the right (the
-  not-found time on a Not found row, whose title is muted, never struck through). The row opens the
+  not-found time on a Not found row, whose title is muted, never struck through; since 6145
+  `PullRequestRowLines` takes the title as a string, so the muted colour sits on the row's link). The row opens the
   artifact (`useOpenLink`); Open in browser, Copy link and "…" (Open, Copy link, then Unlink from
   thread on a row the user linked or Hide from thread on any other; right-click opens it too) show
   on hover and on keyboard focus, and always on a touch screen. Below the groups, a Hidden group
@@ -1448,7 +1451,13 @@ when an assistant message finishes, so those questions are not held until the ne
   `com.t3tools.t3code.fork`, and the runtime stage label `Fork`. It installs beside the owner's
   official `T3 Code (Nightly)`, kept as a fallback.
 - Both share `~/.t3` and Electron's `t3code-v2` data folder on purpose: same threads, one app
-  running at a time.
+  running at a time. Since 6145 a second launch hands its stage label to the running app
+  (`DesktopClerk.ts`, upstream's channel switch), which accepts only Dev, Beta and Nightly: the fork
+  offers to switch to a Nightly with upstream's channel switch (6145 or later) launched while it
+  runs ("Switch to Tundra (Nightly)?", its base name with Nightly's label), and such a Nightly
+  ignores the fork's "Fork" (read from the code, not tried). An older Nightly, such as the
+  installed 5204 fallback, sends no stage label, so the fork just keeps running. `DesktopClerk.test.ts`
+  expects the fork's "Fork" label.
 - What the app encrypts with Electron's safeStorage (saved remote connections among it) uses the
   Keychain item `t3code Safe Storage`. Electron names it from the app name as it stands when it
   creates its main message loop: the packaged package.json's `productName`, else its `name`
@@ -1540,7 +1549,13 @@ and keep working after every fork rebuild.
   changes what makes a runtime reusable (the sentinel, the layout, the install call in
   `bootService.ts` `install`, its version check), what `t3 install` writes and records, or what the
   prune keeps. Make the seed and install.sh produce what the new code accepts; if a service install
-  now insists on a published release, stop and ask the owner. If upstream's `status` starts
+  now insists on a published release, stop and ask the owner. Since 6145 the install's check is
+  upstream's staged `__service-preflight` (the command in `apps/server/src/cli/servicePreflight.ts`,
+  run by `runStagedServicePreflight` in `apps/server/src/cloud/servicePreflight.ts`), not
+  `--version`: JSON naming the runtime's own version and the launcher protocol, or `blocked` with
+  a reason when the database's upstream migration history (`effect_sql_migrations` only, never
+  `fork_sql_migrations`) fails `checkMigrationHistory`; the harness's stand-in runtime answers it and
+  its runner runs it for real. If upstream's `status` starts
   reading launchd in a new way, extend the harness's read-only filter (its comment says why).
 
 ### The grant holder
@@ -2176,7 +2191,9 @@ scrolled to one message, here or on a linked Mac.
   redirects without the param, so a reload or Back does not jump again. The hosted route passes its
   search on, so a hosted link lands the same way, and an MCP app's `openLink` passes it too
   (`messageLinkSearch`). A side chat starts the jump under its own key before it opens beside its
-  parent. A modifier or middle click opens a new tab or window and starts no jump here (a middle
+  parent, and so does a popped-out thread (`startPoppedOutMessageJump`; its window's router runs no
+  route, so the click goes without `?message=`: `ThreadContextChip.tsx`, `ThreadSendLink.tsx` and
+  `messageLinkSearch`). A modifier or middle click opens a new tab or window and starts no jump here (a middle
   click raises `auxclick`, but WebKit may still send `click` with button 1). A jump still pending
   when every timeline of its thread closes (the person went elsewhere first) ends
   (`openJumpTimeline`), so coming back later does not jump. _Known limit:_ a remount keeps the jump
@@ -2704,8 +2721,8 @@ Thread notifications.
   is announced once when it reopens.
 - **Seams in upstream files:** `appInit.tsx` (the import, and the call after
   `startGuideRunNotifications`); `useWorkflowEnvironmentIds.ts` (`export` on
-  `workflowEnvironmentIdsAtom`); the setting in `packages/contracts/src/settings.ts` (schema and
-  patch, beside `inAppNotificationsEnabled`) and its test lines in `settings.test.ts` and
+  `workflowEnvironmentIdsAtom`); the setting in `packages/contracts/src/settings.ts` (the schema,
+  beside `inAppNotificationsEnabled`; since 6145 upstream derives `ClientSettingsPatch` from it) and its test lines in `settings.test.ts` and
   `DesktopClientSettings.test.ts`; `settingsSearch.ts` (the `workflow-notifications` entry) and
   `SettingsPanels.tsx` (the row after `<NotificationSettings />`, which calls
   `askWorkflowNotificationPermission`, and the setting in
@@ -3094,7 +3111,12 @@ icon is "Peak" (Q711); the repository keeps its name until the owner says yes (Q
      server replay.
 2. **The fork refuses a database ahead of it.** On startup the fork refuses when
    `effect_sql_migrations` holds ids above its own head (an official build migrated further). Keep
-   that guard. Official builds only warn on a newer database, so the fork must be the stricter one.
+   that guard. Official builds before 6145 only warned on a newer database. Since 6145 upstream's
+   `checkMigrationHistory` refuses one too (an unknown id from 55 up), and with a `-wal` file beside
+   the database its read-only pre-check (`checkDatabaseFile`, in `Sqlite.ts`'s
+   `makeLayerFromPath`) refuses first with upstream's words, before the fork's guard runs; the
+   service preflight refuses the same way. Either refusal holds this rule; the fork's guard only
+   gives its own advice (rebase the fork, or keep the official build) where it runs first.
 3. **Before the owner installs a newer official Nightly, rebase and rebuild the fork.** The newer
    Nightly migrates `~/.t3` past the fork's head, and the fork then refuses to start until rebuilt
    from an upstream that has those migrations.
@@ -3213,7 +3235,10 @@ it fails instead. The steps below are what the script encodes and what stays a p
      - Storage: `apps/server/src/persistence/Sqlite.ts` (fork migrations after upstream's, and the
        ahead-of-fork guard; rule 1) and `apps/server/src/persistence/Sqlite.test.ts`. Rule 2's refusal
        is held by `ForkMigrations.test.ts` "refuses to start on a database a newer official build
-       migrated".
+       migrated". Since 6145 upstream's setup reads the ledger with `checkMigrations` and migrates
+       only while it is behind `BUILD_MIGRATION_HEAD`, and `runMigrationsAsOwner` always takes the
+       ownership lock: the fork's `assertDatabaseNotAheadOfFork` runs just before `checkMigrations`,
+       and the setup also migrates while `hasPendingForkMigrations`.
      - The deleted-thread sweep on each compaction pass (Parked items):
        `apps/server/src/persistence/DatabaseStorage.ts` calls `sweepDeletedThreads` right after
        upstream's `pruneEventStore` in `compact`, with its case at the end of
@@ -3260,12 +3285,18 @@ it fails instead. The steps below are what the script encodes and what stays a p
        on a repeat. An action whose `onAdd*` prop is absent is left out of both lists, so at each
        upgrade pass every new upstream `onAdd*` (and its `…Available`) prop in that test's render,
        or a letter colliding with it passes. Since 5954 upstream can draw a thread in a pop-out
-       window (a desktop lab, off by default). A pop-out never draws the right panel: its ChatView
-       is `embedded`, `ChatRightPanel` renders only when it is not, and opening something in the
-       right panel from a pop-out sends the thread back to the main window (`ThreadPopoutHost.tsx`).
-       So the fork's Tracker, Parked and Artifacts panels reading the main window's
-       `document.activeElement` is safe there, as is the surface-letter handler's `window`
-       listener in `RightPanelTabs.tsx`. Since 5864 upstream lazy-loads its panels in
+       window (a desktop lab, off by default), and since 6145 (f301016c74) a pop-out draws its own
+       right panel, fork tabs included, in its own window (`ThreadPopoutHost.tsx` renders ChatView
+       without `embedded`; `ChatView.tsx`'s `poppedOut` drops conversation tabs from what it
+       shows). So fork code under ChatView reads focus from its owner window's document
+       (`useOwnerWindow`, or an element's `ownerDocument`) and tells elements apart with
+       `isElementOfAnyWindow` (`lib/ownerWindow.ts`), never the globals `document` or
+       `instanceof Element`: the Tracker's, Parked's and Artifacts' focus moves, and
+       `decisions.toggle`, which reads ChatView's `activeRightPanelSurface`. A pop-out's links go
+       through `createPopoutRouter`, which for a popped-out thread only raises its window and runs no
+       route, so a message link into one starts its jump on the click
+       (`startPoppedOutMessageJump`, "Message links"). `ThreadPopoutHost.tsx` and
+       `apps/web/src/threadPopoutStore.ts` are seams to re-read at each upgrade. Since 5864 upstream lazy-loads its panels in
        `RightPanelSurfaceContent.tsx` behind `Suspense` (`apps/web/src/components/chat/rightPanelSurfacePreload.ts`); the fork's
        panels stay eager imports, and `preloadRightPanelSurface` leaves their kinds to its default.
      - The `decisions.toggle` shortcut: `packages/contracts/src/keybindings.ts`,
@@ -3317,12 +3348,14 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/web/src/components/ui/standalone-page.tsx`, `apps/web/src/branding.ts`,
        `apps/web/src/branding.logic.ts`, `apps/web/vite.config.ts`, `apps/web/index.html`,
        `apps/web/public/manifest.webmanifest`, and in tests
-       `apps/desktop/src/app/DesktopAppIdentity.test.ts`,
+       `apps/web/src/components/chat/McpAppFrame.browser.test.tsx` (its unsupported-server sentence
+       names `APP_BASE_NAME`), `apps/desktop/src/app/DesktopAppIdentity.test.ts`,
        `apps/desktop/src/app/DesktopEnvironment.test.ts`,
        `apps/desktop/src/app/DesktopPreReadyPlatform.test.ts`, `scripts/build-desktop-artifact.test.ts`.
      - App identity ("App identity" above): `packages/contracts/src/ipc.ts` (the `Fork` stage label),
        `apps/desktop/src/app/DesktopEnvironment.ts`, `scripts/build-desktop-artifact.ts`, and their
-       tests `apps/desktop/src/app/DesktopEnvironment.test.ts`,
+       tests `apps/desktop/src/app/DesktopClerk.test.ts` (since 6145),
+       `apps/desktop/src/app/DesktopEnvironment.test.ts`,
        `apps/desktop/src/app/DesktopAppIdentity.test.ts`,
        `apps/desktop/src/app/DesktopPreReadyPlatform.test.ts`, `scripts/build-desktop-artifact.test.ts`.
      - Mark unread from here (its section above): `packages/contracts/src/orchestrationV2.ts`,
@@ -3755,10 +3788,25 @@ uninstall`, then reopen it.
   them fail (the three `AnalyticsService.test.ts` cases pass), and
   `apps/server/src/assets/AssetAccess.test.ts` "issues URLs the contracts accept for images in deeply
   nested folders" fails beside them (`ENAMETOOLONG` from `mkdir`: the nested path passes macOS's
-  1024-byte path limit).
+  1024-byte path limit). On the plain `v0.1.17-nightly.20261213.6145` tag (its baseline) and in
+  all three of that upgrade's verifies, fourteen fail: the three `AnalyticsService.test.ts` cases again,
+  `AssetAccess.test.ts`'s, and the eighteen's others less `GitVcsDriver.test.ts`'s four and "runs
+  background Git in its own lane …".
 - `apps/desktop/src/backend/DesktopBackendManager.test.ts` "waits out a slow startup and reports one
   that never becomes ready" failed in the `v0.1.16-nightly.20261209.5980` baseline only (the desktop
-  package exited 1 there) and passed in that upgrade's verify; the fork does not touch it.
+  package exited 1 there) and passed in that upgrade's verify; the fork does not touch it. It timed
+  out (15 s) in the second `v0.1.17-nightly.20261213.6145` verify's full suite and not in its
+  baseline or first verify; its file passed three times out of three alone on that head.
+- `packages/provider-pi/src/server/driver.test.ts` "does not offer `pi update --self` for a
+  package-managed standalone release behind a wrapper" times out (60 s) on the plain
+  `v0.1.17-nightly.20261213.6145` tag (its baseline) and in all three of that upgrade's verifies; the fork does not
+  touch `packages/provider-pi`.
+- `apps/web/src/clientPersistenceStorage.test.ts` "does not treat invalid saved settings as absent"
+  timed out (15 s) in the first `v0.1.17-nightly.20261213.6145` verify's full suite and not in its
+  baseline; the fork changes neither the test nor its source. Run alone on that head it passed three
+  times out of three. `packages/client-runtime/src/connection/supervisor.test.ts` "refreshes HTTP
+  authorization without replacing the active relay session" timed out (5 s) the same way in the
+  second verify and passed alone three times out of three, and its whole file once.
 - `apps/web/src/components/pullRequest/PullRequestDetailPanel.permissions.browser.test.tsx` "keeps a
   merge and a review on the head the reader was shown until they load new commits" failed in the
   `v0.1.16-nightly.20261211.6068` baseline only and passed in that upgrade's verify.
