@@ -89,7 +89,7 @@ reasons are the ones they accepted.
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
 upstream release the fork sits on (`git merge-base fork/main upstream/main`). Today that is
-`v0.1.17-nightly.20261213.6145`, whose last upstream migration is 136.
+`v0.1.17-nightly.20261213.6171`, whose last upstream migration is 136.
 
 ### Questions and decisions
 
@@ -3793,7 +3793,11 @@ uninstall`, then reopen it.
   1024-byte path limit). On the plain `v0.1.17-nightly.20261213.6145` tag (its baseline) and in
   all three of that upgrade's verifies, fourteen fail: the three `AnalyticsService.test.ts` cases again,
   `AssetAccess.test.ts`'s, and the eighteen's others less `GitVcsDriver.test.ts`'s four and "runs
-  background Git in its own lane …".
+  background Git in its own lane …". On the plain `v0.1.17-nightly.20261213.6171` tag (its
+  baseline) and in that upgrade's verify, the same fourteen fail, and upstream's new
+  `apps/server/src/project/AgentSessionScanner.test.ts` "imports a whitespace-ending worktree apart
+  from its trimmed sibling" (#54906) fails beside them: it expects the temp repo under `/var/…` and
+  the scan reports its real path, `/private/var/…`.
 - `apps/desktop/src/backend/DesktopBackendManager.test.ts` "waits out a slow startup and reports one
   that never becomes ready" failed in the `v0.1.16-nightly.20261209.5980` baseline only (the desktop
   package exited 1 there) and passed in that upgrade's verify; the fork does not touch it. It timed
@@ -3801,8 +3805,14 @@ uninstall`, then reopen it.
   baseline or first verify; its file passed three times out of three alone on that head.
 - `packages/provider-pi/src/server/driver.test.ts` "does not offer `pi update --self` for a
   package-managed standalone release behind a wrapper" times out (60 s) on the plain
-  `v0.1.17-nightly.20261213.6145` tag (its baseline) and in all three of that upgrade's verifies; the fork does not
-  touch `packages/provider-pi`.
+  `v0.1.17-nightly.20261213.6145` tag (its baseline) and in all three of that upgrade's verifies,
+  and on the plain `v0.1.17-nightly.20261213.6171` tag and in its verify; the fork does not touch
+  `packages/provider-pi`.
+- `apps/web/src/components/chat/useChatShortcuts.browser.test.tsx` "steps find matches with Mod+G
+  and Mod+Shift+G from the find input" and "lets the find input take Mod+Shift+G before the branch
+  picker binding" (upstream's new Cmd+G, #54799) step no match ("expected [] to deeply equal
+  [ 1, -1 ]") on the plain `v0.1.17-nightly.20261213.6171` tag (its baseline) and in that upgrade's
+  verify; the fork changes neither the test nor `useChatShortcuts.ts`.
 - `apps/web/src/clientPersistenceStorage.test.ts` "does not treat invalid saved settings as absent"
   timed out (15 s) in the first `v0.1.17-nightly.20261213.6145` verify's full suite and not in its
   baseline; the fork changes neither the test nor its source. Run alone on that head it passed three
