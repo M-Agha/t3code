@@ -89,7 +89,7 @@ reasons are the ones they accepted.
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
 upstream release the fork sits on (`git merge-base fork/main upstream/main`). Today that is
-`v0.1.17-nightly.20261213.6171`, whose last upstream migration is 136.
+`v0.1.17-nightly.20261216.6303`, whose last upstream migration is 149.
 
 ### Questions and decisions
 
@@ -453,7 +453,7 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   Tracker; (f) a run's `ask` calls and the same run's reply Q-block are two askings, so the card and
   "go with your picks" take only the newer of them. On conflict: `ask`, `decided` and `list` keep going through `refuseUnlessMain`;
   `askedParts` must stay the inverse of `askedText`; the transcript's rows are the fork's entries at the
-  end of upstream's tables (`T3_MCP_TOOLS`, `ACTION_TOOLS`, the summary action union and its cases).
+  end of upstream's tables (`T3_MCP_TOOL_DEFINITIONS`, `ACTION_TOOLS`, the summary action union and its cases).
   Tests: `ThreadDecisions.test.ts` "refuses an ask or a decided that breaks a rule, …", "numbers asked
   questions after every label the thread holds, …", "closes an asked question from the user's message
   as a reply's, …" (one run's two calls closed by "go with your picks"), "judges an asked question's
@@ -982,7 +982,10 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   old words, which `ThreadDecisions.ts` maps when it stores the row (`PARK_KIND_OF_WORD` in
   `packages/shared/src/sessionKit/parks.ts`, a total record that `parks.test.ts` holds equal to
   session-kit's `parkKind`). A stored row an older build wrote with an old word is read through
-  `parkKind` too, so it stays listed. Its description was cut to keep the tool list within
+  `parkKind` too, so it stays listed. Its transcript row reads "Park an item" ("Parked 2 items" in
+  a summary, action `tracker-park`): since 6253 upstream refuses at compile time a served tool with
+  no entry in `T3_MCP_TOOL_DEFINITIONS` (`RequirePresentation`, `McpHttpServer.ts`), and before it
+  a `t3_park` call showed as a bare tool. Its description was cut to keep the tool list within
   `fork/main`'s agent context budget (`agentContextBudget.json`). The "Agent context budget" CI check
   compares with the repo's `main`, an older upstream, and fails for every fork PR without its
   `agent-context-increase` label. It refuses delegated child threads itself, and passes on
@@ -1353,7 +1356,7 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
     `packages/contracts/src/clientRpcPermissions.ts`,
     `apps/server/src/observability/RpcInstrumentation.ts`, `apps/server/src/ws.ts`,
     `packages/client-runtime/src/state/server.ts` (`setThreadArtifactHidden`) and
-    `packages/client-runtime/src/state/commandPermissions.test.ts`.
+    `packages/client-runtime/stories/CommandPermissions.story.ts`.
 - **Surface** (`ThreadArtifacts.tsx`, its own right-panel tab), the owner's approved boards
   (`NativeArtifacts.dc.html`, `NativeArtifactsEmpty.dc.html`, `NativeArtifactsLink.dc.html` in the
   dotfiles repo's `.local/.execution/t3-native-board/notes/tracker-design/project/`), built from T3's
@@ -1578,7 +1581,8 @@ the fork's program is the grant holder, `t3-grant-holder`: the name the owner se
   an exec'd image counts as the holder is inferred from the spawn cases, not measured.
 - **Decision (the owner's Q116, "Launcher prepended"):** `scripts/fork/t3-grant-holder.c`, built
   once and never rebuilt, sits in front of the runtime:
-  `[~/.t3/runtime/t3-grant-holder, ~/.t3/runtime/versions/<version>/t3, __service-launcher]`. It
+  `[~/.t3/runtime/t3-grant-holder, ~/.t3/runtime/versions/<version>/t3, __service-launcher]`
+  (the runtime's path superseded at 6253 by upstream's launcher copy, below). It
   `exec`s its arguments, so no process of its own stays: launchd's KeepAlive, ExitTimeOut and
   signals reach the runtime as before, and `t3 update`'s check that it runs inside the service (the
   parent's command line holds `__service-launcher`, `update.ts`) still holds. Under launchd the
@@ -1602,24 +1606,38 @@ the fork's program is the grant holder, `t3-grant-holder`: the name the owner se
   rewrites it. Linux and Windows render as upstream does: a systemd `ExecStart` starting with the
   holder would read as the runtime to prune and `systemdUnsafeValue`.
 - **Every path keeps it first:** `t3 service install` (install.sh's, so auto-install.sh's, and by
-  hand) and `t3 update` render the plist from the plan; the service's own repoint on an update's
-  commit, a recovery and a rollback (`serviceLauncher.ts`, `SERVICE_UNIT_PROGRAMS`) rewrites only the
-  version segment of the string before `__service-launcher`, which is the runtime's, not argument 0.
+  hand) and `t3 update` render the plist from the plan. On an update's commit, a recovery or a
+  rollback, the service moves a darwin unit with a versioned program once onto
+  `runtime/launcher/t3` (`serviceLauncher.ts`, `launcherCopyServiceUnit`), rewriting only the string
+  before `__service-launcher`, so the holder stays first; after that each commit rewrites the
+  launcher copy's bytes, not the unit.
   install.sh restarts a service already on the build it installs only when its unit agrees with the
   holder on disk, else it runs `service install`. Upstream code renders without the holder (an
   official app's `~/.t3/bin/t3 service install`), which leaves the fork anyway ("Leaving the fork").
 - **A missing runtime:** the holder exits 127 with a line naming the program, and launchd starts it
   again every ~5 s (`ThrottleInterval`), so the service log gains a line each time. Accepted: a
   missing runtime fails the same way without the holder.
+- **Upstream's fixed launcher (6253, cafe3870bd):** upstream's launch agent now runs a copy of the
+  runtime at a fixed path, `~/.t3/runtime/launcher/t3`, which `t3 service install` and each update's
+  commit rewrite with the new build's bytes (`publishServiceLauncher`, `serviceLauncher.ts`). The
+  fork keeps the holder in front of it: the plan's program is
+  `[~/.t3/runtime/t3-grant-holder, ~/.t3/runtime/launcher/t3, __service-launcher]`, and a versioned
+  unit moves onto the launcher copy with the holder still first. By the owner's probe above, a
+  rebuilt program at a granted path loses the grant (`direct2`), so the copy alone would lose it at
+  each ad hoc signed fork build. The owner's answer at the 6303 upgrade (2026-12-16): "always take
+  the upstream version and only adjust the minimum to reach what we had", so upstream's launcher
+  copy stays and the holder is the one adjustment in front of it.
 - **Seams:** `serviceProtocol.ts` (`FORK_GRANT_HOLDER_FILE`, and a fork branch above upstream's in
-  `serviceUnitProgramOf`, so prune's reference is the runtime, not the holder); `bootService.ts`
+  `serviceUnitProgramOf`, so prune's reference is the launcher copy the holder starts, not the
+  holder); `bootService.ts`
   `make` (the program list); `scripts/fork/install.sh`. On conflict keep upstream's code and put the
-  holder back in front of the runtime in the plan's `program`.
+  holder back in front of the launcher copy in the plan's `program`.
 - **Tests:** in `forkServiceRuntime.test.ts`, "runs the runtime through an executable grant holder,
   and drops a holder that is gone", "builds the grant holder only when it is missing, and never
   replaces it", "restarts a same-build service only when its unit agrees with the grant holder,
   else installs it" and "execs its arguments with the environment, and says why when it cannot";
-  in `serviceLauncher.test.ts`, "commits and repoints launchd through the fork's grant holder …";
+  in `serviceLauncher.test.ts`, "moves a launch agent through the fork's grant holder onto the fixed
+  launcher";
   in `bootService.test.ts`, "leaves a systemd unit's ExecStart alone when the fork's grant holder is
   present".
 - **Owner, once per Mac:** after the first install that prints "Placed the grant holder", add
@@ -1665,8 +1683,9 @@ menu item" and answered Q64 "yes, with the divider" (2026-11-21; _rejected:_ the
   _Rejected:_ feeding the divider into upstream's opening restore itself, which needs the rows when
   the thread changes (they often load later) and touches every reader of the remembered position.
 - **Follow's deferred scroll to end** (2026-11-28): upstream's `scrollToEnd` in `useTimelineFollow.ts`
-  scrolls a frame after it is called and settled only while follow still follows. The fork adds
-  the same check before that first scroll. Without it, a card that docked during the opening
+  scrolls a frame after it is called and settled only while follow still follows. The fork added
+  the same check before that first scroll; since 6253 upstream's own `isCancelled` makes it there,
+  so the fork's hunk is gone and the browser cases below hold upstream's check. Without it, a card that docked during the opening
   restore queued a scroll to end, the jump released follow in the same frame, and the late scroll
   then landed at the end, which re-armed follow; its settle and the jump's then fought for their
   frame budgets (the owner's screen: A and B alternating for about a second, then the end), or the
@@ -1680,13 +1699,14 @@ menu item" and answered Q64 "yes, with the divider" (2026-11-21; _rejected:_ the
   `packages/client-runtime/src/operations/commands.ts` (`MarkThreadUnreadInput.from`),
   `apps/web/src/hooks/useThreadActions.ts` (`useMarkThreadUnread` exported, with `from`, returning
   the command's result), `packages/client-runtime/src/state/threadStatus.ts` (`hasUnseenCompletion`'s
-  parameter narrowed to the run's status and end and the watermark, so the divider calls it),
+  parameter narrowed to the run's status and end, the watermark and the shell's `source`, so the
+  divider calls it and follows upstream's quiet-run rule: a scheduled run that said nothing shows no
+  divider, as the sidebar shows it read),
   `apps/web/src/components/chat/TimelineAssistantRows.tsx` (the button in `AssistantMessageMeta`),
-  `apps/web/src/components/chat/MessagesTimeline.tsx` (the `unreadMarker` prop, the
-  `useUnreadDivider` call, the divider in `renderItem`, its row in `listExtraData`),
-  `apps/web/src/components/chat/useTimelineFollow.ts` (the follow check before `scrollToEnd`'s
-  first scroll), and `apps/web/src/components/ChatView.tsx` (the `useUnreadMarker` call and the
-  prop).
+  `apps/web/src/components/chat/MessagesTimeline.tsx` (the `unreadMarker` and `latestRunQuiet` props, the
+  `useUnreadDivider` call, the divider in `renderItem`, its row in `listExtraData`), and
+  `apps/web/src/components/ChatView.tsx` (the `useUnreadMarker` call and the
+  props).
 - **Tests:** `apps/server/src/orchestration-v2/Orchestrator.markUnreadFrom.test.ts`,
   `apps/web/src/hooks/useThreadActions.markUnreadFrom.test.ts`, and `unreadFromHere.logic.test.ts`
   and `UnreadFromHere.browser.test.tsx` in `apps/web/src/components/chat/`. The browser test's
@@ -1935,9 +1955,12 @@ copy in `apps/web/src`, `apps/mobile/src` and `packages/client-runtime/src`, min
 
 - Fork copy inside upstream files uses the helper its neighbours use: `` gt`…` `` in components, `msg()`
   in tables that are resolved later (surface labels, keybinding labels, settings search), and
-  `resolve(msg())` / `m(msg())` outside React (`composerParkDecision` takes upstream's optional
-  `resolve` argument, as `approvalRedirectNotice` does). `DecisionJudgeModelRow.tsx` follows
-  upstream's `CleanupModelRow`.
+  `resolve(msg())` outside React (`composerParkDecision` takes upstream's optional
+  `resolve` argument, as `approvalRedirectNotice` does, and `useComposerSend.ts` passes its `m`).
+  Since 6253 `~/i18n/messages` exports no `m`: a resolver defaults to gt-react's `mSource`, a
+  coordinator takes the `m` `AppNotifications` passes, and the English-only panels below pass
+  `mSource` to `thrownErrorMessage`. `DecisionJudgeModelRow.tsx` follows upstream's
+  `CleanupModelRow`.
 - `ThreadDecisions.tsx`, `ThreadParked.tsx`, `ThreadArtifacts.tsx` and `ParkedContextChip.tsx` are
   English only: one file-level `oxlint-disable` for the rule at the top of each. The
   translation catalogs (`apps/web/src/i18n/translations/*.json`) are generated by upstream's tooling
@@ -2072,7 +2095,7 @@ The owner's parked note asked for a "pin messages panel"; they approved this des
   once past its watermark) inserts an agent pin of kind `sent` for each finished send_to_user item
   whose stored input has `pin = 1`, so an Unpin sticks and the next walk adds nothing. The call's
   input is on the turn item for Claude (`claudeNativeToolInputValue`) and Codex (`item.arguments`),
-  as upstream's ClaudeAdapterV2 test "keeps late MCP display metadata with %j" asserts on every update; OpenCode's Code Mode
+  as upstream's ClaudeAdapter test (ClaudeAdapterV2 before 6253) "keeps late MCP display metadata with %j" asserts on every update; OpenCode's Code Mode
   `execute` holds a script, so `pin` cannot be read there. The pin appears at the next sync: the
   next finished reply or the run's end. `t3_message_pin { threadId, itemId, environmentId? }` pins
   a user message, a reply or a finished send_to_user item of any thread, own included, by a
@@ -2108,11 +2131,11 @@ The owner's parked note asked for a "pin messages panel"; they approved this des
   _Seams in upstream files:_ `apps/server/src/mcp/toolkits/message/tools.ts` (`send_to_user`'s
   `pin`), `apps/server/src/mcp/toolkits/thread/tools.ts` and
   `apps/server/src/mcp/toolkits/thread/handlers.ts` (`t3_message_pin`),
-  `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts` (the read-only allow-list entry),
+  `apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts` (the read-only allow-list entry),
   `packages/shared/src/t3McpToolPresentation.ts`, `packages/shared/src/t3McpToolPresentationCopy.ts`
   and `packages/client-runtime/src/t3ToolSummary.ts` (its work row), with their tests
   `apps/server/src/mcp/toolkits/core.test.ts` and
-  `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts`.
+  `apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.test.ts`.
   _Rejected:_ an unpin tool or a cap (Q685); `writesThreads`, whose mode limit would refuse a
   plan-mode agent (LEAD-183); a new access level (the `writes` declaration already says it).
 - _Rejected:_ no pinning; a separate side panel (a right-panel surface of its own, as Parked and
@@ -2134,7 +2157,7 @@ The owner's parked note asked for a "pin messages panel"; they approved this des
   `packages/contracts/src/rpc.ts`, `packages/contracts/src/clientRpcPermissions.ts`,
   `apps/server/src/observability/RpcInstrumentation.ts`, `apps/server/src/ws.ts`,
   `packages/client-runtime/src/state/server.ts` (`setThreadMessagePinned`) and
-  `packages/client-runtime/src/state/commandPermissions.test.ts`;
+  `packages/client-runtime/stories/CommandPermissions.story.ts`;
   `apps/web/src/components/chat/TimelineAssistantRows.tsx` (the button after Mark unread's),
   `apps/web/src/components/chat/TimelineUserMessageRow.tsx` (two places, after Copy prompt link)
   and `apps/web/src/components/chat/MessagesTimeline.tsx` (`scrollToRowIndex`, taken out of the
@@ -2282,7 +2305,8 @@ scrolled to one message, here or on a linked Mac.
   upstream's folded header gains a control of its own, keep the sender link outside the toggle; if
   it changes its label, summary or chevron, change `FoldedSenderHeader` with it.
   `useThreadReadTarget`'s body moved to `ThreadSendLink.tsx`'s `useThreadTarget`: if upstream
-  changes it, carry the change there.
+  changes it, carry the change there (6303's e783df705d, the title read through
+  `quietThreadShellAtom`, was carried).
 
 ### T3 Code (Fork) tools
 
@@ -2308,7 +2332,7 @@ instructions, rather than from each tool's description alone.
   tool in one section under 1,000 bytes, …",
   `apps/server/src/provider/CodexDeveloperInstructions.test.ts` "carries the fork tools section as
   one whole entry", and the Claude prompt case in
-  `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts` (it includes the section).
+  `apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.test.ts` (it includes the section).
 - **Conflict guidance:** keep the section the last entry. A new fork tool agents should know adds
   one line here; if it would pass 1,000 bytes, ask the owner what to cut.
 
@@ -2512,8 +2536,9 @@ finder lines and Decided without asking), Parked items, Artifacts and pins.
     returns `messageIds`; in `departOnce`, the conversation read before the call, the link resolved,
     and `forkThreadRows` spread last into the import input (`importArgs`, which upstream's
     group retry reuses). Since 5941 `conversation()` also takes the subagent reports upstream adds;
-    they come first in its list and last after its `reverse()`, so `messageIds` covers the places
-    before them and needs no entry for them.
+    since 6253 it splices them in before the last exchange, so `messageIds` splices the same place
+    with one `handoff-report:<n>` id per report, which no row names, and stays index for index with
+    `messages`.
   - `apps/server/src/orchestration-v2/ThreadImportService.ts`: `afterHistory` in the input type, and
     its call after the retry's project and link checks, just before `return landed === null`.
   - `apps/server/src/mcp/toolkits/project/handlers.ts` (`Clock`, `decisions`, `messages` and `clock`
@@ -2636,8 +2661,9 @@ runs with the run selected. Q609 (2026-12-09, MAIN-186): its own switch, on by d
 Thread notifications.
 
 - **What fires:** `startWorkflowNotifications`
-  (`apps/web/src/components/workflows/WorkflowNotificationCoordinator.tsx`), started in `appInit.tsx`
-  after upstream's guide coordinator, whose shape it follows. For each environment in
+  (`apps/web/src/components/workflows/WorkflowNotificationCoordinator.tsx`), started in `AppRoot.tsx`'s
+  `AppNotifications` after upstream's guide coordinator, whose shape it follows (since 6253 upstream
+  starts its coordinators there, each with the `m` that `useMessages` gives, and the fork's takes it too). For each environment in
   `workflowEnvironmentIdsAtom` it subscribes to `serverEnvironment.workflowsLive` (the atom the
   Workflows page reads, so the server subscription is shared) and announces each open question
   once: a warning toast ("Input needed", the question's title, "Open run") while T3 is in front and
@@ -2719,8 +2745,8 @@ Thread notifications.
   Settings → Notifications; unverified on either Mac); a click opens its run; a reload while it is
   open shows no second banner; answering it removes the banner; a question asked while T3 is quit
   is announced once when it reopens.
-- **Seams in upstream files:** `appInit.tsx` (the import, and the call after
-  `startGuideRunNotifications`); `useWorkflowEnvironmentIds.ts` (`export` on
+- **Seams in upstream files:** `AppRoot.tsx` (the import, and the call after
+  `startGuideRunNotifications` in `AppNotifications`; `appInit.tsx` before 6253); `useWorkflowEnvironmentIds.ts` (`export` on
   `workflowEnvironmentIdsAtom`); the setting in `packages/contracts/src/settings.ts` (the schema,
   beside `inAppNotificationsEnabled`; since 6145 upstream derives `ClientSettingsPatch` from it) and its test lines in `settings.test.ts` and
   `DesktopClientSettings.test.ts`; `settingsSearch.ts` (the `workflow-notifications` entry) and
@@ -2733,7 +2759,7 @@ Thread notifications.
   `FEATURE_PATH` in `upstream-sync.ts`; reading the commit confirms. The owner already answered
   (Q702), so step 4 needs no new question when upstream's covers every workflow's questions with a
   click that opens the run; if it covers less, ask the owner.
-- **Removing it:** delete `WorkflowNotificationCoordinator.tsx` and its test; drop the appInit
+- **Removing it:** delete `WorkflowNotificationCoordinator.tsx` and its test; drop the AppRoot
   import and call, the `export`, the setting with its row, search entry and test lines; drop the
   words from `FEATURE_WORDS` and `FEATURE_PATH` and their test; drop the table row and mark this
   section superseded. The announced sets' `localStorage` keys and the saved setting are harmless
@@ -2790,9 +2816,9 @@ by hand only from the CLI (`t3 workflow start`); the Workflows page has no start
   skip for the 08:00 run while a hand run asks (LEAD-136: the claim already lets one go on).
 - **Tests:** `WorkflowRunNow.browser.test.tsx` ("starts a scheduled workflow with a fresh key per
   press and opens each run on its environment", "shows nothing when no workflow runs on a schedule,
-  or the session cannot operate", "says why a start failed and opens nothing"); `ws.test.ts` ("a
-  session that can operate starts a workflow with no payload and its own key", and the read-only
-  refusal); `Workflows.test.ts` ("lists a scheduled workflow as one a person may start only when its
+  or the session cannot operate", "says why a start failed and opens nothing");
+  `apps/server/src/auth/RpcAuthorization.test.ts` ("lets readers inspect workflow runs while keeping
+  steering behind operate scope", whose list holds `workflowsStart`); `Workflows.test.ts` ("lists a scheduled workflow as one a person may start only when its
   payload takes none"); `upstream-upgrade.test.ts` ("as an installer, a run started by hand offers
   the upgrade at once, and the 08:00 run still waits", "as an installer, a run started by hand
   records no sighting, so the next morning's run still waits", "as an upgrader, a run started by
@@ -2805,7 +2831,9 @@ by hand only from the CLI (`t3 workflow start`); the Workflows page has no start
   summary); `packages/contracts/src/workflow.ts` (`scheduled`, `WorkflowStartInput`,
   `WorkflowStartResult`); the RPC wired as `workflowsResume` is: `packages/contracts/src/rpc.ts`,
   `packages/contracts/src/clientRpcPermissions.ts`,
-  `apps/server/src/observability/RpcInstrumentation.ts`, `apps/server/src/ws.ts` and its test,
+  `apps/server/src/observability/RpcInstrumentation.ts`, `apps/server/src/ws.ts`,
+  `apps/server/src/auth/RpcAuthorization.test.ts` (its scope; since 6253 upstream tests no workflow
+  handler in `ws.test.ts`, so the fork's handler cases went with upstream's: a lowered bar),
   `packages/client-runtime/src/state/server.ts` (`startWorkflowRun`);
   `apps/web/src/components/workflows/WorkflowsPage.tsx` (the menu beside Definitions);
   `apps/web/src/components/workflows/WorkflowInbox.tsx` (`export` on `failureText`, which the
@@ -3009,7 +3037,8 @@ icon is "Peak" (Q711); the repository keeps its name until the owner says yes (Q
   `apps/web/src/components/ui/standalone-page.tsx` (`StandalonePageHeader`'s mark),
   `apps/web/src/branding.ts`, `apps/web/src/branding.logic.ts` (`WEB_APP_BASE_NAME`, and
   `resolveWebAppStageLabel`'s "Latest"), `apps/web/vite.config.ts` (`bootstrapTitlePlugin`),
-  `apps/web/index.html`, `apps/web/public/manifest.webmanifest`; their tests
+  `apps/web/index.html` (the title, the boot logo's `alt`, and since 6253 the boot progress hint's
+  "Tundra opens when it's done"), `apps/web/public/manifest.webmanifest`; their tests
   `apps/desktop/src/app/DesktopAppIdentity.test.ts`, `apps/desktop/src/app/DesktopEnvironment.test.ts`,
   `apps/desktop/src/app/DesktopPreReadyPlatform.test.ts` (the entry's `Name=Tundra`) and
   `scripts/build-desktop-artifact.test.ts` (`makePackagedAppFixture` writes a package.json). Fork
@@ -3215,21 +3244,31 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `packages/contracts/src/clientRpcPermissions.ts`, `apps/server/src/auth/RpcAuthorization.ts`,
        `apps/server/src/observability/RpcInstrumentation.ts`, `apps/server/src/ws.ts`,
        `apps/server/src/server.ts`, `packages/client-runtime/src/rpc/client.ts`,
-       `packages/client-runtime/src/state/server.ts`; and in tests, each layer that mocks
-       `ThreadDecisions` or lists the methods: `apps/server/src/ws.test.ts`,
-       `apps/server/src/peer/PeerForwarding.test.ts`, `apps/server/src/mcp/linkOrigin.test.ts`,
+       `packages/client-runtime/src/state/server.ts`; and in tests, each that provides
+       `ThreadDecisions` or lists the methods: `apps/server/testkit/McpToolkitSupport.ts`,
        `apps/server/src/mcp/toolkits/core.test.ts`,
-       `packages/client-runtime/src/state/commandPermissions.test.ts`, and upstream's wire benchmark
-       harness, `apps/server/integration/wireTransferBenchmark.integration.test.ts` (since 5864; the typecheck
-       and the full suite's t3 run read it).
+       `packages/client-runtime/stories/CommandPermissions.story.ts` (since 6303, b5c28fa507,
+       upstream's permission checks are a story; each fork method is in its `forkGuardedMethods`,
+       checked as `scheduledTasksDelete` is: allowed on the target, denied on the other host).
+       Since 6253 (5a1f427aae) `ws.ts` builds its handlers in split groups, and the fork's `threadDecisions*` handlers sit in
+       `layerWsRpc`'s remaining group (`RemainingWsRpcGroup.of`) after `scheduledTasksUpsert`, with
+       `threadDecisions` taken beside `toWorkflowRequestError`; upstream's tests and wire benchmark
+       build only the split groups, so `ws.test.ts` and the benchmark need no fork mock. The MCP
+       tests run on upstream's real service graph, `McpToolkitSupport.ts`'s
+       `layerMcpToolkitSupport`, which holds the real `ThreadDecisions` with its `DecisionJudge` in
+       `layerWorkspaceServices` (below `ThreadHandoff`, which reads it; the judge's `TextGeneration`
+       is that level's own, memoized by reference), so `linkOrigin.test.ts`,
+       `PeerForwarding.test.ts` and `ThreadHandoff.test.ts`'s box tools need nothing of their own.
      - `t3_park` and `t3_question`, the MCP thread toolkit:
        `apps/server/src/mcp/toolkits/thread/tools.ts`,
        `apps/server/src/mcp/toolkits/thread/handlers.ts`, and the budget they grow,
        `apps/server/src/provider/agentContextBudget.json` with
-       `apps/server/src/provider/AgentContextBudget.test.ts`; and how the transcript shows a
-       `t3_question` call ("Asked through t3_question"): the fork's entries at the end of
-       `packages/shared/src/t3McpToolPresentation.ts`'s `T3_MCP_TOOLS`, `ACTION_TOOLS` and summary
-       action union, their cases in `packages/client-runtime/src/t3ToolSummary.ts`, and the fork cases
+       `apps/server/src/provider/AgentContextBudget.test.ts` (whose real graph takes `ThreadDecisions`
+       with its judge in `layerRepos`, beside `TextGeneration`); and how the transcript shows a
+       `t3_question`, `t3_message_pin` or `t3_park` call ("Asked through t3_question"): the fork's entries at the end of
+       `packages/shared/src/t3McpToolPresentation.ts`'s `T3_MCP_TOOL_DEFINITIONS` (`T3_MCP_TOOLS` before
+       6253), `ACTION_TOOLS` and summary action union, their cases in
+       `packages/client-runtime/src/t3ToolSummary.ts`, and the fork cases
        in `packages/shared/src/t3McpToolPresentation.test.ts` and
        `packages/client-runtime/src/t3ToolSummary.test.ts`.
      - Storage: `apps/server/src/persistence/Sqlite.ts` (fork migrations after upstream's, and the
@@ -3244,7 +3283,7 @@ it fails instead. The steps below are what the script encodes and what stays a p
        upstream's `pruneEventStore` in `compact`, with its case at the end of
        `apps/server/src/persistence/DatabaseStorage.test.ts`, which declares its own `minute` and
        `startupTime`. If upstream moves the pass, follow it.
-     - `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts`: the `T3CODE_OWNS_BOARD` line,
+     - `apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts`: the `T3CODE_OWNS_BOARD` line,
        in the query `env` beside `PortScanner.AGENT_THREAD_ENV`.
      - `/park` in the composer send path: `apps/web/src/composer-logic.ts`,
        `apps/web/src/components/chat/composerSend.logic.ts`,
@@ -3363,8 +3402,7 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `packages/client-runtime/src/operations/commands.ts`, `apps/web/src/hooks/useThreadActions.ts`,
        `packages/client-runtime/src/state/threadStatus.ts`,
        `apps/web/src/components/chat/TimelineAssistantRows.tsx`,
-       `apps/web/src/components/chat/MessagesTimeline.tsx`,
-       `apps/web/src/components/chat/useTimelineFollow.ts`, and `apps/web/src/components/ChatView.tsx`.
+       `apps/web/src/components/chat/MessagesTimeline.tsx`, and `apps/web/src/components/ChatView.tsx`.
      - Pinned messages (its section): the RPC files above, and
        `apps/web/src/components/chat/TimelineAssistantRows.tsx`,
        `apps/web/src/components/chat/TimelineUserMessageRow.tsx` and
@@ -3380,7 +3418,7 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/server/src/peer/handoff/ThreadHandoff.test.ts`,
        `apps/server/src/orchestration-v2/ThreadImportService.test.ts`,
        `apps/server/src/mcp/toolkits/project/handlers.test.ts`.
-     - Workflow notifications (its section, "Seams in upstream files"): `apps/web/src/appInit.tsx`,
+     - Workflow notifications (its section, "Seams in upstream files"): `apps/web/src/AppRoot.tsx`,
        `apps/web/src/components/workflows/useWorkflowEnvironmentIds.ts`,
        `packages/contracts/src/settings.ts`, `packages/contracts/src/settings.test.ts`,
        `apps/desktop/src/settings/DesktopClientSettings.test.ts`,
@@ -3388,6 +3426,7 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/web/src/components/settings/SettingsPanels.tsx`.
      - Run now (its section, "Seams in upstream files"):
        `apps/server/src/workflows/WorkflowEngine.ts`, `packages/contracts/src/workflow.ts`,
+       `apps/server/src/auth/RpcAuthorization.test.ts`,
        `apps/web/src/components/workflows/WorkflowsPage.tsx`,
        `apps/web/src/components/workflows/WorkflowInbox.tsx`,
        `apps/server/src/workflows/Workflows.test.ts`, and the RPC files the thread decisions list
@@ -3681,7 +3720,7 @@ uninstall`, then reopen it.
 
 - session-kit stands down from what the fork owns (finding and judging questions, `/board` parking
   and the `park` tool) when `T3CODE_OWNS_BOARD=1` is in the agent's environment. The fork's Claude
-  adapter sets it (`ClaudeAdapterV2.ts`, beside `T3CODE_THREAD_ID`); official builds never do. Keep
+  adapter sets it (`ClaudeAdapter.ts`, `ClaudeAdapterV2.ts` before 6253, beside `T3CODE_THREAD_ID`); official builds never do. Keep
   it on every rebase: without it session-kit and the fork both track questions. Keying on
   `T3CODE_THREAD_ID` was wrong, because official builds set that too, and session-kit would go quiet
   inside an official T3 that tracks nothing natively. Dotfiles PR #596.
@@ -3797,7 +3836,9 @@ uninstall`, then reopen it.
   baseline) and in that upgrade's verify, the same fourteen fail, and upstream's new
   `apps/server/src/project/AgentSessionScanner.test.ts` "imports a whitespace-ending worktree apart
   from its trimmed sibling" (#54906) fails beside them: it expects the temp repo under `/var/…` and
-  the scan reports its real path, `/private/var/…`.
+  the scan reports its real path, `/private/var/…`. On the plain `v0.1.17-nightly.20261216.6303` tag
+  (its baseline) and in that upgrade's verify, the same fail less `UsageService.test.ts`'s "retains
+  Codex reconciliation and partial coverage …", which passes: fourteen.
 - `apps/desktop/src/backend/DesktopBackendManager.test.ts` "waits out a slow startup and reports one
   that never becomes ready" failed in the `v0.1.16-nightly.20261209.5980` baseline only (the desktop
   package exited 1 there) and passed in that upgrade's verify; the fork does not touch it. It timed
@@ -3806,13 +3847,29 @@ uninstall`, then reopen it.
 - `packages/provider-pi/src/server/driver.test.ts` "does not offer `pi update --self` for a
   package-managed standalone release behind a wrapper" times out (60 s) on the plain
   `v0.1.17-nightly.20261213.6145` tag (its baseline) and in all three of that upgrade's verifies,
-  and on the plain `v0.1.17-nightly.20261213.6171` tag and in its verify; the fork does not touch
+  and on the plain `v0.1.17-nightly.20261213.6171` tag and in its verify, and on the plain
+  `v0.1.17-nightly.20261216.6303` tag and in its verify; the fork does not touch
   `packages/provider-pi`.
 - `apps/web/src/components/chat/useChatShortcuts.browser.test.tsx` "steps find matches with Mod+G
   and Mod+Shift+G from the find input" and "lets the find input take Mod+Shift+G before the branch
   picker binding" (upstream's new Cmd+G, #54799) step no match ("expected [] to deeply equal
-  [ 1, -1 ]") on the plain `v0.1.17-nightly.20261213.6171` tag (its baseline) and in that upgrade's
-  verify; the fork changes neither the test nor `useChatShortcuts.ts`.
+  [ 1, -1 ]") on the plain `v0.1.17-nightly.20261213.6171` and `v0.1.17-nightly.20261216.6303` tags
+  (their baselines) and in those upgrades' verifies; the fork changes neither the test nor
+  `useChatShortcuts.ts`.
+- `apps/web/src/components/ComposerPromptEditorTiptap.citationDraft.browser.test.tsx` "keeps the
+  citation comment open and draft intact when undoing past the comment's own edits" fails on the
+  plain `v0.1.17-nightly.20261216.6303` tag (its baseline) and in that upgrade's verify; the fork
+  changes neither the test nor its citation draft code.
+- In the `v0.1.17-nightly.20261216.6303` verify, web browser tests failed under the full run's load
+  and not in its baseline, each passing alone on the rebased head (5 files, 137 tests, one run):
+  upstream's `SavedViewsMenu.browser.test.tsx` "lays a right-to-left view name out right to left …"
+  and `ui/tooltip.browser.test.tsx` "allows pointer selection in a path tooltip opened by a direct
+  trigger", and in files the fork changes or adds, `MessagesTimeline.browser.test.tsx` "wraps
+  fetched file reads and highlights more lines as they scroll into view",
+  `ThreadDecisions.question-panel.browser.test.tsx`'s "answering in the Tracker keeps focus there …",
+  "a Reopen again while the undone toast still fades …" and "a send T3 refuses leaves the draft as it
+  was …", and in check:changed's run `ThreadArtifacts.browser.test.tsx` "offers Hide from thread …"
+  and two `ThreadParked.browser.test.tsx` cases (that file passed whole alone, 27 tests).
 - `apps/web/src/clientPersistenceStorage.test.ts` "does not treat invalid saved settings as absent"
   timed out (15 s) in the first `v0.1.17-nightly.20261213.6145` verify's full suite and not in its
   baseline; the fork changes neither the test nor its source. Run alone on that head it passed three
