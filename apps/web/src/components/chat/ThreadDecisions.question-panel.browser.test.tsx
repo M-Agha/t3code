@@ -80,6 +80,7 @@ const open = (label: string, pick: string, reason: string): ThreadDecisionQuesti
   oneWay: false,
   matchedOption: null,
   askedInRun: null,
+  askedInRunReply: null,
   settledHow: null,
   staleAfter: null,
 });
@@ -500,7 +501,8 @@ it("while T3's own question is answered, an asked row's drafted answers wait", a
   await expect.element(other).toBeDisabled();
 });
 
-it("an asked group in the Tracker has no reply to show in the chat", async () => {
+// Its run has no reply to show yet (`askedInRunReply` null); ThreadPinned.browser.test.tsx shows one that has.
+it("an asked group in the Tracker whose run has no reply has none to show in the chat", async () => {
   await using _app = await openThread(
     threadWithHistory("thread-decision-asked-tracker", 1),
     undefined,
