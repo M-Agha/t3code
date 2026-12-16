@@ -43,3 +43,34 @@ it("reads an older server's pins as the person's pins of messages, and an older 
     kind: "message",
   });
 });
+
+// Fork (Questions and decisions, "Show for an asked question").
+it("reads an older server's asked question as one with no reply to show", () => {
+  const snapshot = decodeSnapshot({
+    threadId: "thread-1",
+    questions: [
+      {
+        label: "Q7",
+        keyWords: "cache database",
+        question: "Which database?",
+        pick: "SQLite",
+        reason: "no server",
+        sourceMessageId: "ask-1",
+        askedAt: "2026-12-01T00:00:00.000Z",
+        state: "open",
+        answerText: null,
+        answerMessageId: null,
+        resolvedAt: null,
+        origin: "tool",
+        askedInRun: "run-1",
+      },
+    ],
+    decidedWithoutAsking: [],
+    openCount: 1,
+    parked: [],
+    parkedOpenCount: 0,
+    artifacts: [],
+    artifactCount: 0,
+  });
+  expect(snapshot.questions[0]?.askedInRunReply).toBeNull();
+});
