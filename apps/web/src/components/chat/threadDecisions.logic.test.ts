@@ -68,6 +68,7 @@ const question = (
   oneWay: false,
   matchedOption: null,
   askedInRun: null,
+  askedInRunReply: null,
   settledHow: null,
   staleAfter: null,
 });

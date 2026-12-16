@@ -1018,8 +1018,9 @@ const replyQuote = (markdown: string) => markdownPlainText(markdown);
 
 /**
  * Shows a reply in the chat, through the same reveal a quote's citation uses; `quote` is the reply's
- * text as rendered (`replyQuote`). A quote that renders to nothing (`- <br>`) is no citation, so the
- * reply is shown by the message-level jump a Pinned row of yours takes.
+ * text as rendered (`replyQuote`). A quote that renders to nothing (`- <br>`) is no citation, and an
+ * asking's reply has none to quote, so the reply is shown by the message-level jump a Pinned row of
+ * yours takes.
  */
 function useShowReply(threadRef: ScopedThreadRef) {
   const navigate = useNavigate();
@@ -1051,9 +1052,10 @@ function useShowReply(threadRef: ScopedThreadRef) {
 }
 
 /**
- * A reply group's heading: which reply, its age, and a button that shows it in the chat. A group asked
- * or recorded through t3_question, or one whose reply did not travel with a move (FORK.md, "Tracker
- * rows on a handoff"), has no message to show (`onShow` undefined).
+ * A reply group's heading: which reply, its age, and a button that shows it in the chat. A group
+ * recorded through t3_question, one asked through it whose run has no reply to show
+ * (`askedInRunReply`), or one whose reply did not travel with a move (FORK.md, "Tracker rows on a
+ * handoff"), has no message to show (`onShow` undefined).
  */
 function ReplyHeading(props: {
   readonly title: string;
@@ -1866,9 +1868,15 @@ function QuestionsTab(props: {
             : untravelled
               ? UNTRAVELLED_TITLE
               : replyTitle(index);
-          const show =
-            asked || untravelled
-              ? undefined
+          // An asking shows its run's reply, the one read when the questions arrived, by the
+          // message-level jump: the reply need not quote them. None until the run has one to show.
+          const askedReply = first?.askedInRunReply ?? null;
+          const show = untravelled
+            ? undefined
+            : asked
+              ? askedReply === null
+                ? undefined
+                : () => showReply(askedReply, "")
               : () =>
                   showReply(
                     MessageId.make(group.messageId),

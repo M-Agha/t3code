@@ -5479,6 +5479,54 @@ it.effect(
     }).pipe(Effect.provide(withDecisions)),
 );
 
+// The Tracker's Show on an asking jumps to this reply (FORK.md, "Show for an asked question").
+it.effect(
+  "names an asking run's reply once the run ends and the reply is done, publishes it, and drops it on a rewind",
+  () =>
+    Effect.gen(function* () {
+      const decisions = yield* ThreadDecisions.ThreadDecisions;
+      const sql = yield* SqlClient.SqlClient;
+      const reply = Effect.fn("reply")(function* (label: string) {
+        return (yield* question(label))?.askedInRunReply;
+      });
+      yield* seed();
+      yield* run("r1", 1, "running", nextAt());
+      yield* askNow([ASKED]);
+      // Narration while the run goes on is no reply yet.
+      yield* message("a1", "r1", "assistant", "Asked in the Tracker; reading the cache code.");
+      yield* decisions.sync(threadId);
+      assert.isNull(yield* reply("Q1"));
+      // Ended, its last message still streaming: none until it is done.
+      yield* run("r1", 1, "completed", nextAt());
+      yield* message("a2", "r1", "assistant", "The cache code is read.", {}, true);
+      assert.isNull(yield* reply("Q1"));
+      yield* sql`UPDATE orchestration_v2_projection_messages SET streaming = 0 WHERE message_id = 'a2'`;
+      // The reply changes no row, yet clients are told.
+      assert.isTrue(yield* decisions.sync(threadId));
+      assert.strictEqual(yield* reply("Q1"), "a2");
+      // A steer the user sent after it is no reply (the role filter).
+      yield* message("s1", "r1", "user", "Also look at the index.");
+      assert.strictEqual(yield* reply("Q1"), "a2");
+      // The run's last reply by time, though its id sorts first (the order).
+      yield* message("a0", "r1", "assistant", "The index is read too.");
+      assert.isTrue(yield* decisions.sync(threadId));
+      assert.strictEqual(yield* reply("Q1"), "a0");
+      // A later run's reply is not this asking's (the run filter), and its sync tells no one.
+      yield* run("r2", 2, "completed", nextAt());
+      yield* message("u2", "r2", "user", "Next.");
+      yield* decisions.sync(threadId);
+      yield* message("a3", "r2", "assistant", "Done.");
+      assert.isFalse(yield* decisions.sync(threadId));
+      assert.strictEqual(yield* reply("Q1"), "a0");
+      // A call from no run has no reply.
+      yield* askNow([{ ...ASKED, key: "log database" }]);
+      assert.deepEqual([(yield* question("Q2"))?.askedInRun, yield* reply("Q2")], [null, null]);
+      // A rewind takes the reply out of the transcript: shown before the next sync prunes the asking.
+      yield* rewind("r1");
+      assert.isNull(yield* reply("Q1"));
+    }).pipe(Effect.provide(withDecisions)),
+);
+
 it.effect(
   "judges an asked question's answer with its options in the prompt, numbered as the card numbers them",
   () => {
