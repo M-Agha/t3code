@@ -211,6 +211,8 @@ interface QuestionRow {
   readonly matchedOption: string | null;
   /** The run whose `ask` asked its current wording (`askingRun`); NULL for a reply's. */
   readonly askedInRun: string | null;
+  /** That run's reply (`askingReply`); NULL until it has one to show. */
+  readonly askedInRunReply: string | null;
 }
 
 /** A question a reply withdraws, with the asking it was read in and the reply's sentence saying so. */
@@ -779,6 +781,21 @@ export const layer = Layer.effect(
       WHERE revision.thread_id = fork_thread_decision_questions.thread_id
         AND revision.label = fork_thread_decision_questions.label
         AND revision.asked_in = fork_thread_decision_questions.source_message_id
+    )`;
+
+    // The reply of the row's asking run (askingRun) in scope: the run's last assistant message, as
+    // syncMessages' replyByRun reads a run's reply, once the run has ended and that message is done; NULL
+    // while the run goes on, once a rewind took it, and without an asking run. The Tracker's Show jumps
+    // to it: the reply the owner read when the questions arrived.
+    const askingReply = () => sql`(
+      SELECT CASE WHEN message.streaming = 0 THEN message.message_id END
+      FROM orchestration_v2_projection_messages AS message
+      JOIN orchestration_v2_projection_runs AS run ON run.run_id = message.run_id
+      WHERE message.thread_id = fork_thread_decision_questions.thread_id
+        AND message.run_id = ${askingRun()} AND message.role = 'assistant'
+        AND run.status IN ${sql.in([...ENDED_RUN_STATUSES])} AND ${inTranscript()}
+      ORDER BY message.created_at DESC, message.message_id DESC
+      LIMIT 1
     )`;
 
     // A messages row (its run joined as `run`) that reached, or waits to reach, the agent: its run did not
@@ -1542,7 +1559,22 @@ export const layer = Layer.effect(
       }
       const replies = new Set(replyByRun.values());
 
-      let changed = false;
+      // A run that asked through t3_question has its reply now, which the snapshot's askedInRunReply
+      // names (askingReply): publish, though the reply may change no row.
+      const replyRuns = [
+        ...new Set(
+          ready.flatMap((row) =>
+            row.role === "assistant" && row.runId !== null ? [row.runId] : [],
+          ),
+        ),
+      ];
+      let changed =
+        replyRuns.length > 0 &&
+        (yield* sql`
+          SELECT 1 FROM fork_thread_decision_question_revisions
+          WHERE thread_id = ${threadId} AND ${sql.in("run_id", replyRuns)}
+          LIMIT 1
+        `).length > 0;
       let start = 0;
       for (const [index, row] of ready.entries()) {
         // A message whose run never started never reached the agent, so it answers nothing.
@@ -2133,7 +2165,7 @@ export const layer = Layer.effect(
               CASE WHEN settled_by = 'agent' THEN settled_how END AS "settledHow", kept_at AS "keptAt",
               origin, options_json AS "optionsJson", pick, reason, context, blocks,
               one_way AS "oneWay", matched_option AS "matchedOption", ${askingRun()} AS "askedInRun",
-              label_number
+              ${askingReply()} AS "askedInRunReply", label_number
             FROM fork_thread_decision_questions
             WHERE thread_id = ${threadId}
           )
@@ -2358,6 +2390,8 @@ export const layer = Layer.effect(
             oneWay: row.oneWay === 1,
             matchedOption: row.matchedOption,
             askedInRun: row.askedInRun,
+            askedInRunReply:
+              row.askedInRunReply === null ? null : MessageId.make(row.askedInRunReply),
             settledHow: row.settledHow,
             staleAfter: row.state === "open" ? staleAfter(row.askedAt, row.keptAt) : null,
           })),

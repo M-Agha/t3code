@@ -85,6 +85,7 @@ reasons are the ones they accepted.
 | `(fork) pins: agents pin any message, and message links open it scrolled, here or on a linked Mac`    | T3 Code (Fork) tools          |
 | `(fork) tundra: the fork app and its scripts are named Tundra; internal names stay`                   | Tundra branding               |
 | `(fork) tundra: the Peak icon, mark and wordmark, and a DMG that says Tundra`                         | Tundra branding               |
+| `(fork) tracker: an asking's Show jumps to the reply of the run that asked it`                        | Questions and decisions       |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -327,10 +328,11 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   `answer`/`drop` name it as they name a reply, so a re-ask since is refused. One run's calls are one
   asking, as one reply's questions are: the run that asked a question's current wording (its revision
   of that `askedIn`, `askingRun`) is the closing rules' `turn` on the server and `askedInRun` in the
-  snapshot (`askingOf` on the web), so the composer's card, the Tracker's "Latest asking" group (with
-  no Show in the chat) and "go with your picks" take all of a run's calls together; a call from no
-  run is its own asking. The row's `text` is composed in the reply shape (`askedText`), so the judge,
-  the rules, "go with your picks" (which sweeps the newest asking) and `list` read it as any question;
+  snapshot (`askingOf` on the web), so the composer's card, the Tracker's "Latest asking" group
+  (whose Show jumps to that run's reply, "Show for an asked question" below) and "go with your
+  picks" take all of a run's calls together; a call from no run is its own asking. The row's
+  `text` is composed in the reply shape (`askedText`), so the judge, the rules, "go with your
+  picks" (which sweeps the newest asking) and `list` read it as any question;
   the snapshot takes its parts from the columns (`askedParts`). The options are stored the pick's
   first, then the rest in the agent's order (`trimmedAsk`): the card numbers them in that order for
   its keys, and the judge's prompt ("(options: 1. SQLite; 2. Postgres)", after the reason) and `list`
@@ -473,8 +475,8 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   moves it on; changing a drafted one keeps it on that question", "an asked question's Tracker row
   offers its options as the card does, …", "an asked question without options gets the asked row in
   the Tracker, …", "a neighbour's Dismiss puts focus on an asked row's first answer", "while T3's own
-  question is answered, an asked row's drafted answers wait" and "an asked group in the Tracker has
-  no reply to show in the chat".
+  question is answered, an asked row's drafted answers wait" and "an asked group in the Tracker whose
+  run has no reply has none to show in the chat".
 - **Stale questions** (the owner's Q578 "All three", plan in the work lead's notes, 2026-12-03): an
   open question nobody closes stays open forever, so three ways out, none of which closes anything
   without either the agent saying so or the owner pressing a button.
@@ -870,6 +872,29 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
     renders differently, still scrolls there but shows T3's "The quoted text has changed". One that
     renders to nothing (a choice that is only raw HTML, `- <br>`) is no citation, so the reply is
     shown by the jump a Pinned row of yours takes, with no highlight (`useShowReply`).
+  - **Show for an asked question** (2026-12-16; the owner: "I should be able to jump to the question
+    also from the questions here", and Q725, "The turn's reply"): a group asked through t3_question
+    has Show too, the same button and name ("Show the latest asking in the chat"), and it jumps to
+    the reply of the run that asked it, the one the owner read when the questions arrived. That
+    reply need not quote them, so the jump is message-level (`useShowReply` with an empty quote, the
+    Pinned jump: it pages history back and opens the fold holding the message, `openFoldHolding`).
+    The server names it in the snapshot, `askedInRunReply` beside `askedInRun` (`askingReply`): the
+    asking run's last assistant message as `syncMessages`' `replyByRun` reads a run's reply, only
+    once the run has ended, that message is done streaming and no rewind took the run; null
+    otherwise, and from an older server (a decoding default). The client could not resolve it: it
+    holds only the pages of messages it loaded, and an asking can be older than those. A sync whose
+    messages include the reply of a run that asked through t3_question publishes, though that reply
+    changes no row. No Show while the run goes on, after a rewind, for a call from no run, or on a
+    moved thread (its rows carry no run: "Tracker rows on a handoff"); `isUntravelledMessageId`
+    still hides a reply group's. _Rejected:_ jumping to the t3_question call inside its fold (the
+    owner chose the turn's reply, Q725). _Known limits:_ a run that ended with no assistant message
+    has no Show; the jump does not highlight the questions in the reply; a Decided group recorded
+    through t3_question's `decided` still has none. No seams in upstream files. _Tests:_
+    `ThreadDecisions.test.ts` "names an asking run's reply once the run ends and the reply is done,
+    …", `packages/contracts/src/threadDecisions.test.ts` "reads an older server's asked question as
+    one with no reply to show", `ThreadPinned.browser.test.tsx` "shows an asking's run reply by the
+    message-level jump, …", and `ThreadDecisions.question-panel.browser.test.tsx` "an asked group in
+    the Tracker whose run has no reply has none to show in the chat".
   - **Select mode:** the whole row toggles; a reply's checkbox counts only selectable rows and is
     mixed for some; rows the draft holds are disabled (without the board's dashed box: `Checkbox`
     owns its border and has no such variant). The dock previews the whole draft after the
