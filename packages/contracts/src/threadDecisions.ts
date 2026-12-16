@@ -92,6 +92,14 @@ export const ThreadDecisionQuestion = Schema.Struct({
   askedInRun: Schema.NullOr(Schema.String).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(null)),
   ),
+  /**
+   * The reply of `askedInRun` (its last assistant message), which the Tracker's Show jumps to; null
+   * while the run goes on, once it is rewound, without a run, for a reply's question, and from an
+   * older server.
+   */
+  askedInRunReply: Schema.NullOr(MessageId).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(null)),
+  ),
   /** With `settledByAgent`, how it closed one it did not answer; null otherwise, and from an older server. */
   settledHow: Schema.NullOr(ThreadDecisionSettledHow).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(null)),

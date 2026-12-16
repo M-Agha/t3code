@@ -10,6 +10,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import type {
+  ThreadDecisionQuestion,
   ThreadDecisionsSnapshot,
   ThreadPinnedMessage,
 } from "@t3tools/contracts/threadDecisions";
@@ -316,6 +317,71 @@ it("shows a reply whose quote renders to nothing by the message-level jump", asy
   await screen.getByRole("button", { name: /^Pinned/ }).click();
   await screen.getByRole("button", { name: /^Show in the chat: .*, by the agent/ }).click();
   await expect.poll(() => onScroll.mock.calls).toEqual([[1], [1]]);
+  expect(state.navigate).not.toHaveBeenCalled();
+});
+
+// Fork (Questions and decisions, "Show for an asked question"): an asking's Show jumps to its run's
+// reply, which need not quote the questions, so by message, opening the fold that holds it.
+it("shows an asking's run reply by the message-level jump, and none while its run has no reply", async () => {
+  const askedWith = (reply: string | null): ThreadDecisionsSnapshot => {
+    const asked: ThreadDecisionQuestion = {
+      label: "Q7",
+      keyWords: "cache database",
+      question: "Which database should the cache use?",
+      pick: "SQLite",
+      reason: "nothing else needs a server",
+      sourceMessageId: MessageId.make("ask-1"),
+      askedAt: minutesAgo(3),
+      state: "open",
+      answerText: null,
+      answerMessageId: null,
+      resolvedAt: null,
+      settledByAgent: false,
+      origin: "tool",
+      options: [{ label: "SQLite" }, { label: "Postgres" }],
+      context: null,
+      blocks: null,
+      oneWay: false,
+      matchedOption: null,
+      askedInRun: "run-a1",
+      askedInRunReply: reply === null ? null : MessageId.make(reply),
+      settledHow: null,
+      staleAfter: null,
+    };
+    return { ...snapshotOf([]), questions: [asked], openCount: 1 };
+  };
+  reset([]);
+  state.snapshot.setState({ value: askedWith(null) });
+  useDecisionsPanelTab.setState({ tab: "questions" });
+  const onScroll = vi.fn();
+  const openFold = vi.fn(() => true);
+  const fold = {
+    kind: "turn-fold",
+    id: "turn-fold:run-a1",
+    createdAt: minutesAgo(20),
+    runId: RunId.make("run-a1"),
+    label: "Worked",
+    expanded: false,
+  } satisfies MessagesTimelineRow;
+  await using screen = await render(
+    <Tracker
+      entries={[entry("u1", "user"), entry("a1", "assistant"), entry("a2", "assistant")]}
+      rows={[row("u1", "user"), fold, row("a2", "assistant")]}
+      history={history(false)}
+      onScroll={onScroll}
+      openFold={openFold}
+    />,
+  );
+  await expect.element(screen.getByText("Latest asking", { exact: true })).toBeVisible();
+  expect(screen.getByRole("button", { name: /^Show the .* in the chat$/ }).elements()).toHaveLength(
+    0,
+  );
+
+  await act(() => state.snapshot.setState({ value: askedWith("a1") }));
+  await screen
+    .getByRole("button", { name: "Show the latest asking in the chat", exact: true })
+    .click();
+  await expect.poll(() => openFold.mock.calls).toEqual([["a1"]]);
   expect(state.navigate).not.toHaveBeenCalled();
 });
 
