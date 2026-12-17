@@ -4638,7 +4638,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       compactThreadContextStable,
       isComposerCollapsedMobile,
       routeClipboardFilesStable,
-      voiceInputActive,
       submissionBlocked,
       submitComposerStable,
     ],
