@@ -90,7 +90,7 @@ reasons are the ones they accepted.
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
 upstream release the fork sits on (`git merge-base fork/main upstream/main`). Today that is
-`v0.1.17-nightly.20261217.6360`, whose last upstream migration is 151.
+`v0.1.17-nightly.20261217.6386`, whose last upstream migration is 161.
 
 ### Questions and decisions
 
@@ -3868,7 +3868,8 @@ uninstall`, then reopen it.
   the scan reports its real path, `/private/var/…`. On the plain `v0.1.17-nightly.20261216.6303` tag
   (its baseline) and in that upgrade's verify, the same fail less `UsageService.test.ts`'s "retains
   Codex reconciliation and partial coverage …", which passes: fourteen. The same fourteen fail on
-  the plain `v0.1.17-nightly.20261217.6360` tag (its baseline) and in that upgrade's verify.
+  the plain `v0.1.17-nightly.20261217.6360` and `v0.1.17-nightly.20261217.6386` tags (their
+  baselines) and in those upgrades' verifies.
 - `apps/desktop/src/backend/DesktopBackendManager.test.ts` "waits out a slow startup and reports one
   that never becomes ready" failed in the `v0.1.16-nightly.20261209.5980` baseline only (the desktop
   package exited 1 there) and passed in that upgrade's verify; the fork does not touch it. It timed
@@ -3879,7 +3880,8 @@ uninstall`, then reopen it.
   `v0.1.17-nightly.20261213.6145` tag (its baseline) and in all three of that upgrade's verifies,
   and on the plain `v0.1.17-nightly.20261213.6171` tag and in its verify, and on the plain
   `v0.1.17-nightly.20261216.6303` tag and in its verify, and on the plain
-  `v0.1.17-nightly.20261217.6360` tag and in its verify; the fork does not touch
+  `v0.1.17-nightly.20261217.6360` tag and in its verify, and on the plain
+  `v0.1.17-nightly.20261217.6386` tag and in its verify; the fork does not touch
   `packages/provider-pi`.
 - `apps/web/src/components/chat/useChatShortcuts.browser.test.tsx` "steps find matches with Mod+G
   and Mod+Shift+G from the find input" and "lets the find input take Mod+Shift+G before the branch
@@ -3888,8 +3890,12 @@ uninstall`, then reopen it.
   (their baselines) and in those upgrades' verifies; the fork changes neither the test nor
   `useChatShortcuts.ts`. At 6360 upstream (#55353, ee0165fe907) replaced those two cases with
   "steps an open find before the branch picker even after focus leaves the input", which fails the
-  same way on the plain `v0.1.17-nightly.20261217.6360` tag (its baseline) and in that upgrade's
-  verify.
+  same way on the plain `v0.1.17-nightly.20261217.6360` and `v0.1.17-nightly.20261217.6386` tags
+  (their baselines) and in those upgrades' verifies.
+- `apps/web/src/components/files/FilePreviewPanel.browser.test.tsx` "does not rewrite a file with
+  mixed line endings reloaded from disk" (upstream's new case, #58426, 727ae1b7be1) fails on the
+  plain `v0.1.17-nightly.20261217.6386` tag (its baseline) and in that upgrade's verify; the fork
+  changes nothing under `apps/web/src/components/files/`.
 - `apps/web/src/components/ComposerPromptEditorTiptap.citationDraft.browser.test.tsx` "keeps the
   citation comment open and draft intact when undoing past the comment's own edits" fails on the
   plain `v0.1.17-nightly.20261216.6303` tag (its baseline) and in that upgrade's verify; the fork
@@ -3925,7 +3931,9 @@ uninstall`, then reopen it.
   the plain tag was not run. It passed in the 6068 baseline and failed once in that verify's fork
   test files. Waiting for the run to end before the start would hang: `CapturingCodexAdapter` holds
   every turn on the test's `holdTurn`, which it releases once. A failure elsewhere in the test, or
-  one whose extra run is not the completion wake, is not this entry.
+  one whose extra run is not the completion wake, is not this entry. Upstream's fix for this flake
+  (#58767, 9d2b91c7a7b, in `CapturingCodexAdapter.ts`) is in 6386; the test passed in that
+  upgrade's verify, but one pass does not show the race gone, so the entry stays until it has.
 - `apps/web/src/components/Sidebar.search.browser.test.tsx` "keeps the search query and results
   after opening a result" (a click timeout) fails on the plain `v0.1.15-nightly.20261207.5864` tag
   and in that upgrade's verify; `apps/web/src/components/settings/ProviderModelsSection.browser.test.tsx`
