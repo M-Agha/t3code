@@ -2957,8 +2957,12 @@ devices.
   `scripts/fork/build.sh` (the relay-token refusal);
   the docs `docs/user/telemetry.md` and `docs/internals/08_product-analytics.md`. Each code seam
   carries a `Fork:` comment naming this section.
-- **Tests:** `AnalyticsService.test.ts` "sends nothing without T3CODE_TELEMETRY_ENABLED outside CI,
-  and sends when true" and "under the desktop, only the login shell's T3CODE_TELEMETRY_ENABLED=true
+- **Tests:** `AnalyticsService.test.ts` runs every test on an empty host environment (its `it.layer`
+  provides `HostProcess.Environment`), so a runner's `DO_NOT_TRACK=1` cannot switch its sending
+  cases off; a test that needs a variable provides its own. The block stubs `DO_NOT_TRACK=1` and
+  `T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING=1` into `process.env` (`vi.stubEnv`), so without that
+  layer its three sending cases fail on every runner. Its "sends nothing without
+  T3CODE_TELEMETRY_ENABLED outside CI, and sends when true" and "under the desktop, only the login shell's T3CODE_TELEMETRY_ENABLED=true
   sends"; `packages/shared/src/otelEnvironment.test.ts` "is off by default and on with T3CODE_TELEMETRY_ENABLED=true";
   `apps/server/src/cloud/relayTracing.test.ts` "reports the server's relay tracing policy";
   `apps/desktop/src/ipc/methods/window.test.ts` "reads the desktop host opt-out";
@@ -3852,7 +3856,11 @@ uninstall`, then reopen it.
     nothing ("expected +0 to equal …"). The shell's `DO_NOT_TRACK=1`, from `~/.shellenv`, reaches
     the test through `HostProcess.Environment`, which it does not provide; with
     `env -u DO_NOT_TRACK` the file passes. As a file the fork changes, it fails `check:changed`
-    and the fork test files too.
+    and the fork test files too. From the fork commit "(fork) telemetry tests: each runs on an
+    empty host environment …" (2026-12-17, after 6386; "Telemetry off by default") the three pass
+    on the fork whatever the runner's `DO_NOT_TRACK`, so a fork verify from then on lists eleven of
+    the fourteen. A plain tag's baseline still fails them under a runner with `DO_NOT_TRACK=1`, and
+    so does a fork build from before that commit.
   - `apps/server/src/usage/UsageService.test.ts` "returns other providers' usage while Muse home
     discovery is still pending": the usage rows differ from those expected (cause not traced).
   - `apps/server/src/vcs/GitVcsDriverCore.test.ts` "fetches the selected worktree base for
