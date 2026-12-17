@@ -90,7 +90,7 @@ reasons are the ones they accepted.
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
 upstream release the fork sits on (`git merge-base fork/main upstream/main`). Today that is
-`v0.1.17-nightly.20261217.6360`, whose last upstream migration is 151.
+`v0.1.17-nightly.20261217.6386`, whose last upstream migration is 161.
 
 ### Questions and decisions
 
@@ -3827,50 +3827,45 @@ uninstall`, then reopen it.
   local-only Changes totals" failed once ("the row kept the committed change counts") in the second
   5941 verify's full suite and not in its baseline or the first; the fork changes nothing under
   `apps/server/src/vcs/`. Run alone on that head, its file passed three times out of three.
-- Thirteen `t3` tests fail on this Mac on the plain `v0.1.14-nightly.20261205.5772` tag (its
-  baseline) and in that upgrade's verify alike, none in a file the fork changes:
-  `apps/server/src/cli/invocation.test.ts` "requires the npm prefix's bin to point to the running
-  package"; `apps/server/src/cli/triage.test.ts`'s two "launches … with the triage prompt" cases;
-  `apps/server/src/process/SpawnWorker.test.ts` "preserves stdin, large output, env, cwd, literal
-  args and additional descriptors"; `apps/server/src/usage/UsageService.test.ts` "returns other
-  providers' usage while Muse home discovery is still pending" and "retains Codex reconciliation and
-  partial coverage …"; `apps/server/src/vcs/GitVcsDriver.test.ts`'s three "checkpoint bulk staging
-  cleans operation-owned packs after …" cases; `apps/server/src/vcs/GitVcsDriverCore.test.ts` "runs
-  background Git in its own lane …" and "fetches the selected worktree base for Changes";
-  `apps/server/src/orchestration-v2/Adapters/ClaudeAgentSdkQueryRunner.test.ts` "stops a job the CLI
-  detached before a poll saw it when the session closes"; and
-  `apps/server/src/provider/Drivers/ClaudeSkills.test.ts` "merges plugin enablement and selects
-  installs in native registry order". `t3`'s test script exits 1 on them. On the plain
-  `v0.1.15-nightly.20261207.5864` tag (its baseline) and in that upgrade's verify, the same fail
-  except "runs background Git in its own lane …" (it failed again in the second 5864 verify), and
-  `apps/server/src/workflows/WorkflowRuntime.test.ts` "a load that cannot find a helper counts it
-  among the files it imports" fails beside them (its helper path comes back relative through
-  `/private/var`, the temp dir's real path). On the plain `v0.1.16-nightly.20261208.5941` tag (its
-  baseline) and in that upgrade's verify, all fourteen fail, and four more beside them, each
-  failing again alone on the rebased head: `apps/server/src/telemetry/AnalyticsService.test.ts`'s
-  "sends an anonymous event under its own id …", "sends nothing when a managed policy turns
-  telemetry off …" and "flush drains all buffered events …" (each sends nothing: "expected +0 to
-  equal 2". The shell's `DO_NOT_TRACK=1`, from `~/.shellenv`, reaches the test through
-  `HostProcess.Environment`, which it does not provide, and `isDoNotTrackSet` turns telemetry off;
-  with `env -u DO_NOT_TRACK` all 7 of the file's tests pass), and
-  `apps/server/src/vcs/GitVcsDriver.test.ts` "restores empty checkpoints without changing paths
-  outside the workspace" (git exits 128 in its nested repository). The same eighteen fail on the
-  plain `v0.1.16-nightly.20261209.5980` tag (its baseline) and in that upgrade's verify. On the
-  plain `v0.1.16-nightly.20261211.6068` tag (its baseline) and in that upgrade's verify, fifteen of
-  them fail (the three `AnalyticsService.test.ts` cases pass), and
-  `apps/server/src/assets/AssetAccess.test.ts` "issues URLs the contracts accept for images in deeply
-  nested folders" fails beside them (`ENAMETOOLONG` from `mkdir`: the nested path passes macOS's
-  1024-byte path limit). On the plain `v0.1.17-nightly.20261213.6145` tag (its baseline) and in
-  all three of that upgrade's verifies, fourteen fail: the three `AnalyticsService.test.ts` cases again,
-  `AssetAccess.test.ts`'s, and the eighteen's others less `GitVcsDriver.test.ts`'s four and "runs
-  background Git in its own lane …". On the plain `v0.1.17-nightly.20261213.6171` tag (its
-  baseline) and in that upgrade's verify, the same fourteen fail, and upstream's new
-  `apps/server/src/project/AgentSessionScanner.test.ts` "imports a whitespace-ending worktree apart
-  from its trimmed sibling" (#54906) fails beside them: it expects the temp repo under `/var/…` and
-  the scan reports its real path, `/private/var/…`. On the plain `v0.1.17-nightly.20261216.6303` tag
-  (its baseline) and in that upgrade's verify, the same fail less `UsageService.test.ts`'s "retains
-  Codex reconciliation and partial coverage …", which passes: fourteen. The same fourteen fail on
-  the plain `v0.1.17-nightly.20261217.6360` tag (its baseline) and in that upgrade's verify.
+- Fourteen `t3` tests fail on this Mac on the plain `v0.1.17-nightly.20261217.6360` and
+  `v0.1.17-nightly.20261217.6386` tags (their baselines) and in those upgrades' verifies. Only
+  `AnalyticsService.test.ts` is a file the fork changes, and its three cases fail on the plain tags
+  too. A `t3` failure not listed here is new.
+  - `apps/server/src/assets/AssetAccess.test.ts` "issues URLs the contracts accept for images in
+    deeply nested folders": `mkdir` fails with `ENAMETOOLONG`, the nested path passing macOS's
+    1024-byte path limit.
+  - `apps/server/src/cli/invocation.test.ts` "requires the npm prefix's bin to point to the running
+    package": the `npm-global` installation it reads differs from the one expected (cause not
+    traced).
+  - `apps/server/src/cli/triage.test.ts` "launches agy with the triage prompt …" and "launches
+    codex with the triage prompt …": the prompt names the temp file under `/var/…`, the case
+    expects its real path, `/private/var/…`.
+  - `apps/server/src/process/SpawnWorker.test.ts` "preserves stdin, large output, env, cwd,
+    literal args and additional descriptors": the child reports its cwd as `/private/var/…`, the
+    case expects `/var/…`.
+  - `apps/server/src/project/AgentSessionScanner.test.ts` "imports a whitespace-ending worktree
+    apart from its trimmed sibling": it expects the temp repo under `/var/…` and the scan reports
+    `/private/var/…`.
+  - `apps/server/src/telemetry/AnalyticsService.test.ts` "sends an anonymous event under its own id
+    and without the install id", "sends nothing when a managed policy turns telemetry off, despite
+    the environment" and "flush drains all buffered events across multiple batches": each sends
+    nothing ("expected +0 to equal …"). The shell's `DO_NOT_TRACK=1`, from `~/.shellenv`, reaches
+    the test through `HostProcess.Environment`, which it does not provide; with
+    `env -u DO_NOT_TRACK` the file passes. As a file the fork changes, it fails `check:changed`
+    and the fork test files too.
+  - `apps/server/src/usage/UsageService.test.ts` "returns other providers' usage while Muse home
+    discovery is still pending": the usage rows differ from those expected (cause not traced).
+  - `apps/server/src/vcs/GitVcsDriverCore.test.ts` "fetches the selected worktree base for
+    Changes": git exits non-zero in the case's temp repository under `/private/var/…`.
+  - `apps/server/src/workflows/WorkflowRuntime.test.ts` "a load that cannot find a helper counts
+    it among the files it imports": the helper path comes back relative through `/private/var`,
+    the temp dir's real path.
+  - `apps/server/src/provider/Drivers/ClaudeSkills.test.ts` "merges plugin enablement and selects
+    installs in native registry order": it picks the managed install (`user`) where the case
+    expects the local one (`project`).
+  - `apps/server/src/orchestration-v2/Adapters/ClaudeAgentSdkQueryRunner.test.ts` "stops a job the
+    CLI detached before a poll saw it when the session closes": times out (120 s).
+    `t3`'s test script exits 1 on them.
 - `apps/desktop/src/backend/DesktopBackendManager.test.ts` "waits out a slow startup and reports one
   that never becomes ready" failed in the `v0.1.16-nightly.20261209.5980` baseline only (the desktop
   package exited 1 there) and passed in that upgrade's verify; the fork does not touch it. It timed
@@ -3881,7 +3876,8 @@ uninstall`, then reopen it.
   `v0.1.17-nightly.20261213.6145` tag (its baseline) and in all three of that upgrade's verifies,
   and on the plain `v0.1.17-nightly.20261213.6171` tag and in its verify, and on the plain
   `v0.1.17-nightly.20261216.6303` tag and in its verify, and on the plain
-  `v0.1.17-nightly.20261217.6360` tag and in its verify; the fork does not touch
+  `v0.1.17-nightly.20261217.6360` tag and in its verify, and on the plain
+  `v0.1.17-nightly.20261217.6386` tag and in its verify; the fork does not touch
   `packages/provider-pi`.
 - `apps/web/src/components/chat/useChatShortcuts.browser.test.tsx` "steps find matches with Mod+G
   and Mod+Shift+G from the find input" and "lets the find input take Mod+Shift+G before the branch
@@ -3890,8 +3886,12 @@ uninstall`, then reopen it.
   (their baselines) and in those upgrades' verifies; the fork changes neither the test nor
   `useChatShortcuts.ts`. At 6360 upstream (#55353, ee0165fe907) replaced those two cases with
   "steps an open find before the branch picker even after focus leaves the input", which fails the
-  same way on the plain `v0.1.17-nightly.20261217.6360` tag (its baseline) and in that upgrade's
-  verify.
+  same way on the plain `v0.1.17-nightly.20261217.6360` and `v0.1.17-nightly.20261217.6386` tags
+  (their baselines) and in those upgrades' verifies.
+- `apps/web/src/components/files/FilePreviewPanel.browser.test.tsx` "does not rewrite a file with
+  mixed line endings reloaded from disk" (upstream's new case, #58426, 727ae1b7be1) fails on the
+  plain `v0.1.17-nightly.20261217.6386` tag (its baseline) and in that upgrade's verify; the fork
+  changes nothing under `apps/web/src/components/files/`.
 - `apps/web/src/components/ComposerPromptEditorTiptap.citationDraft.browser.test.tsx` "keeps the
   citation comment open and draft intact when undoing past the comment's own edits" fails on the
   plain `v0.1.17-nightly.20261216.6303` tag (its baseline) and in that upgrade's verify; the fork
@@ -3915,19 +3915,6 @@ uninstall`, then reopen it.
 - `apps/web/src/components/pullRequest/PullRequestDetailPanel.permissions.browser.test.tsx` "keeps a
   merge and a review on the head the reader was shown until they load new commits" failed in the
   `v0.1.16-nightly.20261211.6068` baseline only and passed in that upgrade's verify.
-- `apps/server/src/peer/handoff/ThreadHandoff.test.ts` "a thread whose subagents were stopped moves
-  with their task and their work" fails alone, not from load, between one run in twelve and one in
-  thirty-five, at its second `a.handoff.start` ("The thread is running a turn"). The test is
-  upstream's (already in 5980, unchanged to 6068); the fork adds a pin step (`setPinned`) just before
-  that start, and its Tracker rows' seam in `ThreadHandoff.ts`. In the 6068 upgrade the failing
-  projection held a second run, still running, started by the stopped subagent's completion delivery
-  (`delegatedCompletion` generation 1) before the test's `completion-delivery.dispose` landed: a race
-  in upstream's test with upstream's delivery (the fork dispatches no run there). On the rebased head
-  it failed 4 of 46 runs alone with the fork's pin lines and 3 of 60 with them removed, the same way;
-  the plain tag was not run. It passed in the 6068 baseline and failed once in that verify's fork
-  test files. Waiting for the run to end before the start would hang: `CapturingCodexAdapter` holds
-  every turn on the test's `holdTurn`, which it releases once. A failure elsewhere in the test, or
-  one whose extra run is not the completion wake, is not this entry.
 - `apps/web/src/components/Sidebar.search.browser.test.tsx` "keeps the search query and results
   after opening a result" (a click timeout) fails on the plain `v0.1.15-nightly.20261207.5864` tag
   and in that upgrade's verify; `apps/web/src/components/settings/ProviderModelsSection.browser.test.tsx`
