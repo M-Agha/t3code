@@ -3197,8 +3197,9 @@ and `verifyRefusal` say the main refusals, and the others are in `requireNode` a
     upstream changed under `Migrations/`: does it reshape a table the fork reads (rule 1), and does
     the fork's code still match? A manifest line the script cannot read means reading the manifest
     by hand. Since 6360 every entry is a lazy `() => import(…)` tuple, some wrapped over lines,
-    which `manifestEntries` does not read: `plan` then lists every id as removed and every ledger
-    id as unknown to the target, so compare the base's and the target's ids and names by hand.
+    which `manifestEntries` cannot read: `plan` reports those lines as unreadable and the head as
+    unknown, and its added, removed and ledger lists are empty or wrong, so compare the base's and
+    the target's ids and names by hand.
   - **Upstream queries on the fork's tables:** read each listed change beside the fork's queries on
     that table. When the script finds no table in the fork's SQL, read the fork's queries by hand.
   - **`~/.t3`'s migration ledger:** read what each listed build's `Migrations.ts` does at startup
@@ -3885,9 +3886,10 @@ uninstall`, then reopen it.
   picker binding" (upstream's new Cmd+G, #54799) step no match ("expected [] to deeply equal
   [ 1, -1 ]") on the plain `v0.1.17-nightly.20261213.6171` and `v0.1.17-nightly.20261216.6303` tags
   (their baselines) and in those upgrades' verifies; the fork changes neither the test nor
-  `useChatShortcuts.ts`. On the plain `v0.1.17-nightly.20261217.6360` tag (its baseline) and in
-  that upgrade's verify those two pass and "steps an open find before the branch picker even after
-  focus leaves the input" fails the same way.
+  `useChatShortcuts.ts`. At 6360 upstream (#55353, ee0165fe907) replaced those two cases with
+  "steps an open find before the branch picker even after focus leaves the input", which fails the
+  same way on the plain `v0.1.17-nightly.20261217.6360` tag (its baseline) and in that upgrade's
+  verify.
 - `apps/web/src/components/ComposerPromptEditorTiptap.citationDraft.browser.test.tsx` "keeps the
   citation comment open and draft intact when undoing past the comment's own edits" fails on the
   plain `v0.1.17-nightly.20261216.6303` tag (its baseline) and in that upgrade's verify; the fork
