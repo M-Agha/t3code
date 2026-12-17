@@ -89,7 +89,7 @@ reasons are the ones they accepted.
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
 upstream release the fork sits on (`git merge-base fork/main upstream/main`). Today that is
-`v0.1.17-nightly.20261216.6303`, whose last upstream migration is 149.
+`v0.1.17-nightly.20261217.6360`, whose last upstream migration is 151.
 
 ### Questions and decisions
 
@@ -3171,7 +3171,9 @@ and `verifyRefusal` say the main refusals, and the others are in `requireNode` a
   - **Migrations:** read each migration the target adds, removes or renames, and every other file
     upstream changed under `Migrations/`: does it reshape a table the fork reads (rule 1), and does
     the fork's code still match? A manifest line the script cannot read means reading the manifest
-    by hand.
+    by hand. Since 6360 every entry is a lazy `() => import(…)` tuple, some wrapped over lines,
+    which `manifestEntries` does not read: `plan` then lists every id as removed and every ledger
+    id as unknown to the target, so compare the base's and the target's ids and names by hand.
   - **Upstream queries on the fork's tables:** read each listed change beside the fork's queries on
     that table. When the script finds no table in the fork's SQL, read the fork's queries by hand.
   - **`~/.t3`'s migration ledger:** read what each listed build's `Migrations.ts` does at startup
@@ -3277,7 +3279,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
        migrated". Since 6145 upstream's setup reads the ledger with `checkMigrations` and migrates
        only while it is behind `BUILD_MIGRATION_HEAD`, and `runMigrationsAsOwner` always takes the
        ownership lock: the fork's `assertDatabaseNotAheadOfFork` runs just before `checkMigrations`,
-       and the setup also migrates while `hasPendingForkMigrations`.
+       and the setup also migrates while `hasPendingForkMigrations`. Since 6360 that branch sets
+       `temp_store = FILE` around the migration and `MEMORY` after it; the fork's condition opens it.
      - The deleted-thread sweep on each compaction pass (Parked items):
        `apps/server/src/persistence/DatabaseStorage.ts` calls `sweepDeletedThreads` right after
        upstream's `pruneEventStore` in `compact`, with its case at the end of
@@ -3285,7 +3288,9 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `startupTime`. If upstream moves the pass, follow it.
      - `apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts`: the `T3CODE_OWNS_BOARD` line,
        in the query `env` beside `PortScanner.AGENT_THREAD_ENV`.
-     - `/park` in the composer send path: `apps/web/src/composer-logic.ts`,
+     - `/park` in the composer send path: `apps/web/src/composer-logic.ts` (`park` in its
+       `ComposerSlashCommand`; since 6360 `detectComposerTrigger` lives in
+       `@t3tools/shared/composerTrigger` and knows no command names),
        `apps/web/src/components/chat/composerSend.logic.ts`,
        `apps/web/src/components/chat/composerSend.logic.test.ts`,
        `apps/web/src/components/chat/composerSlashCommandSearch.ts`,
@@ -3836,7 +3841,8 @@ uninstall`, then reopen it.
   from its trimmed sibling" (#54906) fails beside them: it expects the temp repo under `/var/…` and
   the scan reports its real path, `/private/var/…`. On the plain `v0.1.17-nightly.20261216.6303` tag
   (its baseline) and in that upgrade's verify, the same fail less `UsageService.test.ts`'s "retains
-  Codex reconciliation and partial coverage …", which passes: fourteen.
+  Codex reconciliation and partial coverage …", which passes: fourteen. The same fourteen fail on
+  the plain `v0.1.17-nightly.20261217.6360` tag (its baseline) and in that upgrade's verify.
 - `apps/desktop/src/backend/DesktopBackendManager.test.ts` "waits out a slow startup and reports one
   that never becomes ready" failed in the `v0.1.16-nightly.20261209.5980` baseline only (the desktop
   package exited 1 there) and passed in that upgrade's verify; the fork does not touch it. It timed
@@ -3846,14 +3852,17 @@ uninstall`, then reopen it.
   package-managed standalone release behind a wrapper" times out (60 s) on the plain
   `v0.1.17-nightly.20261213.6145` tag (its baseline) and in all three of that upgrade's verifies,
   and on the plain `v0.1.17-nightly.20261213.6171` tag and in its verify, and on the plain
-  `v0.1.17-nightly.20261216.6303` tag and in its verify; the fork does not touch
+  `v0.1.17-nightly.20261216.6303` tag and in its verify, and on the plain
+  `v0.1.17-nightly.20261217.6360` tag and in its verify; the fork does not touch
   `packages/provider-pi`.
 - `apps/web/src/components/chat/useChatShortcuts.browser.test.tsx` "steps find matches with Mod+G
   and Mod+Shift+G from the find input" and "lets the find input take Mod+Shift+G before the branch
   picker binding" (upstream's new Cmd+G, #54799) step no match ("expected [] to deeply equal
   [ 1, -1 ]") on the plain `v0.1.17-nightly.20261213.6171` and `v0.1.17-nightly.20261216.6303` tags
   (their baselines) and in those upgrades' verifies; the fork changes neither the test nor
-  `useChatShortcuts.ts`.
+  `useChatShortcuts.ts`. On the plain `v0.1.17-nightly.20261217.6360` tag (its baseline) and in
+  that upgrade's verify those two pass and "steps an open find before the branch picker even after
+  focus leaves the input" fails the same way.
 - `apps/web/src/components/ComposerPromptEditorTiptap.citationDraft.browser.test.tsx` "keeps the
   citation comment open and draft intact when undoing past the comment's own edits" fails on the
   plain `v0.1.17-nightly.20261216.6303` tag (its baseline) and in that upgrade's verify; the fork
