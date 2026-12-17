@@ -169,7 +169,15 @@ const sendFor = (
     return batches;
   });
 
-it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService test", (it) => {
+// Fork ("Telemetry off by default"): every test starts from an empty host environment, not process.env,
+// so the runner's DO_NOT_TRACK or desktop variables cannot switch it off; a test that needs one provides it.
+it.layer(
+  Layer.mergeAll(
+    NodeServices.layer,
+    NodeCrypto.layer,
+    Layer.succeed(HostProcess.Environment, {} satisfies NodeJS.ProcessEnv),
+  ),
+)("AnalyticsService test", (it) => {
   it.effect("waits for desktop shell consent and honors a late telemetry opt-out", () =>
     Effect.gen(function* () {
       const env: NodeJS.ProcessEnv = { T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1" };

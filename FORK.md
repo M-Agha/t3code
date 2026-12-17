@@ -2957,8 +2957,10 @@ devices.
   `scripts/fork/build.sh` (the relay-token refusal);
   the docs `docs/user/telemetry.md` and `docs/internals/08_product-analytics.md`. Each code seam
   carries a `Fork:` comment naming this section.
-- **Tests:** `AnalyticsService.test.ts` "sends nothing without T3CODE_TELEMETRY_ENABLED outside CI,
-  and sends when true" and "under the desktop, only the login shell's T3CODE_TELEMETRY_ENABLED=true
+- **Tests:** `AnalyticsService.test.ts` runs every test on an empty host environment (its `it.layer`
+  provides `HostProcess.Environment`), so a runner's `DO_NOT_TRACK=1` cannot switch its sending
+  cases off; a test that needs a variable provides its own. Its "sends nothing without
+  T3CODE_TELEMETRY_ENABLED outside CI, and sends when true" and "under the desktop, only the login shell's T3CODE_TELEMETRY_ENABLED=true
   sends"; `otelEnvironment.test.ts` "is off by default and on with T3CODE_TELEMETRY_ENABLED=true";
   `apps/server/src/cloud/relayTracing.test.ts` "reports the server's relay tracing policy";
   `apps/desktop/src/ipc/methods/window.test.ts` "reads the desktop host opt-out";
@@ -3869,7 +3871,9 @@ uninstall`, then reopen it.
   (its baseline) and in that upgrade's verify, the same fail less `UsageService.test.ts`'s "retains
   Codex reconciliation and partial coverage …", which passes: fourteen. The same fourteen fail on
   the plain `v0.1.17-nightly.20261217.6360` and `v0.1.17-nightly.20261217.6386` tags (their
-  baselines) and in those upgrades' verifies.
+  baselines) and in those upgrades' verifies. Since the fork gives `AnalyticsService.test.ts` an
+  empty host environment (the file's `it.layer`, "Telemetry off by default"), its three cases pass
+  on the fork whatever the runner's `DO_NOT_TRACK`; a plain tag's baseline here still fails them.
 - `apps/desktop/src/backend/DesktopBackendManager.test.ts` "waits out a slow startup and reports one
   that never becomes ready" failed in the `v0.1.16-nightly.20261209.5980` baseline only (the desktop
   package exited 1 there) and passed in that upgrade's verify; the fork does not touch it. It timed
