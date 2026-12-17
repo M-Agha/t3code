@@ -18,6 +18,7 @@ import * as HttpServer from "effect/http/HttpServer";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { afterAll, beforeAll, vi } from "vite-plus/test";
 
 import type { ManagedPolicyDocument } from "@t3tools/contracts";
 
@@ -169,7 +170,23 @@ const sendFor = (
     return batches;
   });
 
-it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService test", (it) => {
+// Fork ("Telemetry off by default"): every test starts from an empty host environment, not process.env,
+// so the runner's DO_NOT_TRACK or desktop variables cannot switch it off; a test that needs one provides it.
+it.layer(
+  Layer.mergeAll(
+    NodeServices.layer,
+    NodeCrypto.layer,
+    Layer.succeed(HostProcess.Environment, {} satisfies NodeJS.ProcessEnv),
+  ),
+)("AnalyticsService test", (it) => {
+  // The runner gets the variables that switch telemetry off, so a case that still read process.env
+  // fails on every runner, not only on one whose shell sets DO_NOT_TRACK.
+  beforeAll(() => {
+    vi.stubEnv("DO_NOT_TRACK", "1");
+    vi.stubEnv("T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING", "1");
+  });
+  afterAll(() => vi.unstubAllEnvs());
+
   it.effect.each([true, false])("refreshes the cached desktop telemetry setting %s", (cached) =>
     Effect.gen(function* () {
       const env: NodeJS.ProcessEnv = {
