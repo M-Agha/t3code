@@ -1,4 +1,4 @@
-// Verbatim copy of ~/repos/dotfiles/.claude/mods/session-kit/hooks/reply.ts at dotfiles main f6927248 (blob 902c72325adcd6983f7769ba41c7d2c9f75d815e).
+// Verbatim copy of ~/repos/dotfiles/.claude/mods/session-kit/hooks/reply.ts at dotfiles main 37c71ee5 (blob afc32d7d7fdfdeaea4bf7baa4904031073d294a3).
 // Fork-only: refresh with ./recopy.sh (FORK.md); drift.test.ts holds the body to the source and the blob.
 // Fork logic built on it lives in ./decisions.ts, never in this file.
 // ---- verbatim copy below ----
@@ -200,7 +200,7 @@ export const trailingQuestions = (answer: string): Asked[] => {
 // label's clause (the sentence's start, or right after a comma) or ends it, so "Q4 no longer matters", "agreed Q4
 // is confusing" and "Did I say yes to Q4?" are prose. A sentence that ends in a question mark, doubts (not sure, no
 // idea) or asks for alternatives makes no form in it explicit ("Q4: what do you mean?", "Q4: no, give me
-// alternatives"); around an assent, a refusal (don't, can't, won't, wrong, no longer) does too ("No, Q4 is wrong"),
+// alternatives"), and so does a label's answer that opens by asking to be told more ("Q2: Explain further"); around an assent, a refusal (don't, can't, won't, wrong, no longer) does too ("No, Q4 is wrong"),
 // where after a colon it is the answer ("Q4: don't merge"). A label in passing ("Why Q4?", "Q4 is next", "Q4's
 // wording") answers nothing, and the judge reads it (looseLabels). An explicit label answers that question, or drops
 // it when its own stretch of text says "not a decision" ("Q1 and Q2: not a decision" answers Q1 and drops Q2: a
@@ -264,10 +264,26 @@ const ASSENT_AFTER = new RegExp(String.raw`^\**[ \t]+${ASSENT}\**(?:[ \t]+(?:ple
 // "Q4: (merge now?)"), or in a label's answer (its text to the next label or the line's end) that doubts or asks
 // for alternatives: "Q4: not sure yet", "Q4: no, give me alternatives", "Q4: no. Come back with other options" (a
 // refusal that asks for alternatives answers nothing, as the judge's prompt was measured to read it). The words
-// alone are no such ask ("Q4: use the alternatives table", "Q4: no, use option B").
+// alone are no such ask ("Q4: use the alternatives table", "Q4: no, use option B"). Nor does an answer that opens
+// by asking to be told more, as whole words in any case right after the label's own form, a courtesy, filler or "can
+// you" before them allowed: "Q2: Explain further", "Q4: please elaborate", "Q4: can you explain further", "Q4: why
+// not both", "Q4: I don't understand", "Q4: ok, explain". Only the opening counts, so "Q4: use B and explain why in
+// the PR" answers. Ceiling: such words opening a real answer leave the question to the judge too: a verb ("Q4:
+// expand it to both Macs", "Q4: explain the second option, then go with it", "Q4: clarify in the docs"), an
+// idiomatic yes ("Q4: why not, merge it"), a heading ("Q4: more details below: go with B", "Q4: unclear wording, use
+// B", "Q4: not clear-cut, go with B"), "need more" or "go into more" as a request in the answer ("Q4: need more tests
+// before merge"), or an assent before or after the label ("yes to Q4, explain why in the PR", "Q4 ok, explain it in
+// the PR"); and an ask in other words ("Q4: how would that work", "Q4: but why", no question mark) is read as an
+// answer.
 const ASKS = /\?[)\]"'’”*_]*\s*$/
 const ALTERNATIVES = String.raw`\b(?:give me|come back with|(?:can you )?suggest|any)\s+(?:some\s+|more\s+)?(?:other\s+)?(?:alternatives?|options?)\b`
 const DOUBT = new RegExp(String.raw`\b(?:not sure|unsure|no idea)\b|${ALTERNATIVES}`, 'i')
+const ASKS_MORE = new RegExp(String.raw`^[\s*_:,\-–—"'‘“\x60(\[~]*`
+  + String.raw`(?:(?:please|pls|hmm|ok|okay|wait|sorry|(?:can|could|would) you)[\s,]+)*`
+  + String.raw`(?:explain|elaborate|clarify|expand|tell me (?:more|about|why|how)|say more|walk me through|go deeper|give me more`
+  + String.raw`|go into more|help me understand|(?:i )?need more|more (?:detail|details|context|info|information)|what do you mean`
+  + String.raw`|what does (?:that|this|it) mean|what(?:['’]?s| is) the difference|why|how come|unclear|not clear|(?:i['’]?m |i am )?confused`
+  + String.raw`|(?:i )?(?:do not|don['’]?t) (?:understand|follow|get it))(?![a-z0-9])`, 'i')
 // An assent or a pick given also takes a refusal in its sentence as no answer ("No, Q4 is wrong", "Don't say yes to
 // Q4"); after a colon or a dash the same words are the answer itself ("Q4: don't merge", "Q4: no, that's wrong").
 const REFUSAL_WORD = /\b(?:don['’]?t|do not|can['’]?t|cannot|won['’]?t|wrong|no longer)\b/i
@@ -314,7 +330,7 @@ const readMentions = (text: string): Heard[] => {
     const answer = text.slice(start, Math.min(found[n + 1]?.index ?? text.length, lineEnd === -1 ? text.length : lineEnd))
     const before = text.slice(from, start)
     const ahead = text.slice(end)
-    const doubts = ASKS.test(sentence) || DOUBT.test(answer)
+    const doubts = ASKS.test(sentence) || DOUBT.test(answer) || ASKS_MORE.test(answer.slice(m[0].length))
     return { labels: labelsOf(m), index: start, end, ahead, lead: ASSENT_LEAD.test(before) || PICK_FOR.test(before),
       said: SAID_AFTER.test(ahead), assent: ASSENT_AFTER.test(ahead), doubts, refuses: doubts || REFUSAL_WORD.test(sentence) }
   })
@@ -334,7 +350,8 @@ const readMentions = (text: string): Heard[] => {
     for (const n of list) {
       const s = spans[n]
       if (s === undefined) continue
-      const said = (last.said || s.said) && !s.doubts
+      // A listed label borrows the last one's form with its doubt: "Q3 and Q4: explain" answers neither.
+      const said = (s.said && !s.doubts) || (last.said && !last.doubts)
       const assented = (last.assent || s.assent || (first.lead && CLAUSE_END.test(last.ahead)) || (s.lead && CLAUSE_END.test(s.ahead))) && !s.refuses
       if (said || assented) explicit.add(n)
     }
