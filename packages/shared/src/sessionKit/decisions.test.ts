@@ -91,6 +91,11 @@ describe("matchedOption", () => {
     expect(chose("go with your picks")).toBe("SQLite");
     expect(chose("Q6: no")).toBeNull();
   });
+  it("records no pick for a real answer that names no option", () => {
+    expect(
+      chose("Q6: I was thinking of doing both and being able to switch easily between the two."),
+    ).toBeNull();
+  });
   it("reads an option that says yes as that option, not as an assent to the pick", () => {
     const yesNo = [{ label: "Yes" }, { label: "No" }];
     expect(matchedOption("Q7: Yes", "Q7", yesNo, "No")).toBe("Yes");
@@ -201,6 +206,21 @@ describe("closingFor", () => {
     ["a label in passing closes nothing", "Why Q4?", [], []],
     // `passing` reaches settles: the sweep spares a label the message names in passing.
     ["your picks spare a label named in passing", "go with your picks except Q5", ["Q4"], []],
+    // An answer that opens by asking to be told more is the judge's too (reply.ts ASKS_MORE, LEAD-475).
+    ["a label asking to be told more closes nothing", "Q4: Explain further", [], []],
+    ["a label asking why closes nothing", "Q4: why?", [], []],
+    [
+      "an ask word as a verb opening a real answer goes to the judge too",
+      "Q4: explain the second option, then go with it",
+      [],
+      [],
+    ],
+    [
+      "a real answer that matches no option still closes",
+      "Q4: I was thinking of doing both and being able to switch easily between the two.",
+      ["Q4"],
+      [],
+    ],
   ])("%s", (_name, message, answered, dropped) => {
     expect(closingFor(message, open)).toEqual({ answered, dropped });
   });
