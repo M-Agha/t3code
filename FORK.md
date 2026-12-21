@@ -90,7 +90,7 @@ reasons are the ones they accepted.
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
 upstream release the fork sits on (`git merge-base fork/main upstream/main`). Today that is
-`v0.1.17-nightly.20261217.6386`, whose last upstream migration is 161.
+`v0.1.18-nightly.20261221.6559`, whose last upstream migration is 173.
 
 ### Questions and decisions
 
@@ -2328,7 +2328,9 @@ scrolled to one message, here or on a linked Mac.
   or hosted grammar, keep `?message=` parsing after the thread id and the old form parsing. If
   `LinkedThreadPane` changes its timeline key, change `linkedThreadTimelineKey` with it. If
   upstream's folded header gains a control of its own, keep the sender link outside the toggle; if
-  it changes its label, summary or chevron, change `FoldedSenderHeader` with it.
+  it changes its label, summary or chevron, change `FoldedSenderHeader` with it (6559's #60290 gave
+  both spans a `dir`; upstream's "truncates a right-to-left folded preview from its end" reads the
+  label from the fork's "Open thread: Agent" button, since the toggle holds the summary alone).
   `useThreadReadTarget`'s body moved to `ThreadSendLink.tsx`'s `useThreadTarget`: if upstream
   changes it, carry the change there (6303's e783df705d, the title read through
   `quietThreadShellAtom`, was carried).
@@ -2565,7 +2567,8 @@ finder lines and Decided without asking), Parked items, Artifacts and pins.
     with one `handoff-report:<n>` id per report, which no row names, and stays index for index with
     `messages`.
   - `apps/server/src/orchestration-v2/ThreadImportService.ts`: `afterHistory` in the input type, and
-    its call after the retry's project and link checks, just before `return landed === null`.
+    its call after the retry's project and link checks and (since 6559) upstream's
+    `workspace.commit`, just before `return landed === null`.
   - `apps/server/src/mcp/toolkits/project/handlers.ts` (`Clock`, `decisions`, `messages` and `clock`
     from `handoffClock`, the messages passed to the import, and `afterHistory` passing `clock` in
     `t3_thread_import`) and
@@ -2773,9 +2776,10 @@ Thread notifications.
 - **Seams in upstream files:** `AppRoot.tsx` (the import, and the call after
   `startGuideRunNotifications` in `AppNotifications`; `appInit.tsx` before 6253); `useWorkflowEnvironmentIds.ts` (`export` on
   `workflowEnvironmentIdsAtom`); the setting in `packages/contracts/src/settings.ts` (the schema,
-  beside `inAppNotificationsEnabled`; since 6145 upstream derives `ClientSettingsPatch` from it) and its test lines in `settings.test.ts` and
+  right after `notificationsOnlyWhenNeeded` (since 6559; beside `inAppNotificationsEnabled` before); since 6145 upstream derives `ClientSettingsPatch` from it) and its test lines in `settings.test.ts` and
   `DesktopClientSettings.test.ts`; `settingsSearch.ts` (the `workflow-notifications` entry) and
-  `SettingsPanels.tsx` (the row after `<NotificationSettings />`, which calls
+  `SettingsPanels.tsx` (the row after upstream's `notifications-only-when-needed` row, which since 6559
+  follows `<NotificationSettings />` and belongs with it; the fork's row calls
   `askWorkflowNotificationPermission`, and the setting in
   `useSettingsRestore`'s changed list and reset). If upstream moves the guide coordinator's start,
   or renames `workflowsLive` or `workflowEnvironmentIdsAtom`, follow it.
@@ -2957,8 +2961,14 @@ devices.
   `scripts/fork/build.sh` (the relay-token refusal);
   the docs `docs/user/telemetry.md` and `docs/internals/08_product-analytics.md`. Each code seam
   carries a `Fork:` comment naming this section.
-- **Tests:** `AnalyticsService.test.ts` "sends nothing without T3CODE_TELEMETRY_ENABLED outside CI,
-  and sends when true" and "under the desktop, only the login shell's T3CODE_TELEMETRY_ENABLED=true
+- **Tests:** `AnalyticsService.test.ts` runs every test on an empty host environment (its `it.layer`
+  provides `HostProcess.Environment`), so a runner's `DO_NOT_TRACK=1` cannot switch its sending
+  cases off; a test that needs a variable provides its own. The block stubs `DO_NOT_TRACK=1` and
+  `T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING=1` into `process.env` (`vi.stubEnv`), so without that
+  layer its three sending cases fail on every runner. Since 6559 upstream's "refreshes the cached
+  desktop telemetry setting" case opts in with `T3CODE_TELEMETRY_ENABLED="true"` where upstream
+  deletes the variable to fall back to default-on. Its "sends nothing without
+  T3CODE_TELEMETRY_ENABLED outside CI, and sends when true" and "under the desktop, only the login shell's T3CODE_TELEMETRY_ENABLED=true
   sends"; `packages/shared/src/otelEnvironment.test.ts` "is off by default and on with T3CODE_TELEMETRY_ENABLED=true";
   `apps/server/src/cloud/relayTracing.test.ts` "reports the server's relay tracing policy";
   `apps/desktop/src/ipc/methods/window.test.ts` "reads the desktop host opt-out";
@@ -3178,7 +3188,7 @@ icon is "Peak" (Q711); the repository keeps its name until the owner says yes (Q
    starts formatting them, keep them exempt in `vite.config.ts` and `knip.jsonc`.
 5. **Mobile stays untouched** except the `/park` refusals in `use-thread-composer-state.ts` and
    their test, and the same refusals in upstream's second mobile client, `apps/mobile-nitro`
-   (`composerParkRefusal.ts`, called first in `Composer.tsx`'s `send`, and its test): `/park` must
+   (`composerParkRefusal.ts`, called first in `Composer.tsx`'s `performSend` (called from `send`; one function before 6559), and its test): `/park` must
    never reach the provider from any client, and neither has a Parked tab.
 6. **Every telemetry and trace sender stays off by default** ("Telemetry off by default"):
    `T3CODE_TELEMETRY_ENABLED=true` or a setting the owner turns on is the only way on.
@@ -3316,10 +3326,11 @@ it fails instead. The steps below are what the script encodes and what stays a p
        in the query `env` beside `PortScanner.AGENT_THREAD_ENV`.
      - `/park` in the composer send path: `apps/web/src/composer-logic.ts` (`park` in its
        `ComposerSlashCommand`; since 6360 `detectComposerTrigger` lives in
-       `@t3tools/shared/composerTrigger` and knows no command names),
+       `@t3tools/shared/composerTrigger` and knows no command names; since 6559 upstream's
+       `slashCommandItemsForPromptPosition` lets only skills, `/model` and `/secret` inside a
+       message, so `composerSlashCommandSearch.ts` keeps `/park` to the start with no fork line),
        `apps/web/src/components/chat/composerSend.logic.ts`,
        `apps/web/src/components/chat/composerSend.logic.test.ts`,
-       `apps/web/src/components/chat/composerSlashCommandSearch.ts`,
        `apps/web/src/components/chat/useComposerMenuItems.ts`,
        `apps/web/src/components/chat/useComposerSend.ts` (the park branch before a send reaches
        the provider), and mobile's refusals, `apps/mobile/src/state/use-thread-composer-state.ts`
@@ -3328,7 +3339,7 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `saveQueuedRunEdit`), with their case in `apps/mobile/src/state/thread-task-permissions.test.ts`
        (upstream's `queued-run-edit` mock reads its `state.queuedEdit`; the fork's case sets a whole
        `QueuedRunEdit` there and points `startQueuedRunEditSave` at its `state.startSave`); and
-       `apps/mobile-nitro/src/features/thread/Composer.tsx`, whose `send` asks the fork's
+       `apps/mobile-nitro/src/features/thread/Composer.tsx`, whose `performSend` (called from `send`) asks the fork's
        `composerParkRefusal.ts` first (rule 5).
      - The right panel's surfaces: `apps/web/src/rightPanelStore.ts`,
        `apps/web/src/rightPanelStore.test.ts`, `apps/web/src/closedViewStore.ts`,
@@ -3409,7 +3420,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `packages/shared/src/serverSettings.ts`, `packages/shared/src/serverSettings.test.ts`,
        `apps/web/src/components/settings/settingsSearch.ts`,
        `apps/web/src/components/settings/TextGeneratorsSettings.tsx`,
-       `apps/web/src/components/settings/SettingsPanels.tsx`.
+       `apps/web/src/components/settings/SettingsPanels.tsx`, and since 6559 the policy baseline
+       `apps/server/src/policy/fixtures/current.json`.
      - `packages/shared/package.json`: the `./sessionKit/*` subpath exports.
      - Tundra branding (its section, "Seams in upstream files"): `apps/desktop/src/app/DesktopEnvironment.ts`,
        `apps/desktop/src/app/DesktopAppIdentity.ts`, `scripts/build-desktop-artifact.ts`,
@@ -3463,7 +3475,9 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/server/src/workflows/Workflows.test.ts`, and the RPC files the thread decisions list
        names.
      - Tooling: `vite.config.ts` and `knip.jsonc` (rule 4's exemptions; `knip.jsonc` also lists the
-       upgrade workflow as an entry of `evals`), and `AGENTS.md` (the pointer to this file).
+       upgrade workflow as an entry of `evals`; since 6559 the lint exemptions sit at the end of
+       `vite.config.ts`'s exported `lintIgnorePatterns`, which `vite.i18n-audit.config.ts` shares),
+       and `AGENTS.md` (the pointer to this file).
    - Seams the fork added to upstream files: `ComposerBannerStack.tsx`'s optional `content` on a
      stack item, drawn in place of the notice row inside the same card (the decisions panel uses it
      so it keeps its place in the stack with no notice header; upstream's row is split out as
@@ -3495,6 +3509,9 @@ it fails instead. The steps below are what the script encodes and what stays a p
      judge" task in `TextGeneratorsSettings.tsx`'s `TASKS`, and
      `<DecisionJudgeModelRow />` alone in a fork `tracker` section right after the `text-generation`
      section in `SettingsPanels.tsx` (`ThreadsSettingsPanel`). If upstream reshapes the cleanup setting, reshape this one the same way.
+     Since 6559 (#57987) `ManagedPolicy.test.ts` wants every manageable setting in
+     `apps/server/src/policy/fixtures/current.json`, so the setting has a line there, after
+     `continueThreadsAfterServerUpdate`.
      `server.ts` provides `DecisionJudge.layer` to `ThreadDecisions.layer`; the judge calls
      `TextGeneration.generateTranscriptionPostProcessing`, so a rename of that operation lands here.
    - Parked's chip is a composer-context kind added the way upstream added `environment`
@@ -3505,7 +3522,11 @@ it fails instead. The steps below are what the script encodes and what stays a p
      and the web's `asKnownContextRecord` reach through a `parked` exception to their `"payload" in
      record` test (a new upstream reader of known records needs the same); and on the web a
      `parkedContexts` slot beside `environmentContexts` everywhere that one goes
-     (`composerDraftStore.ts`, `composerContextRecords.ts`'s `buildMessageContext`,
+     (`composerDraftStore.ts`, `composerContextRecords.ts`'s `buildMessageContext` and its
+     `parkedContextRecord` and `parkedContextReference`, which stay there though upstream moved
+     `environmentContextRecord` to `@t3tools/shared/composerContextReferences` in 6559, when the
+     web's `lib/composerContextReferences.ts` and `composer-rich-text-doc.ts` also moved to
+     `@t3tools/client-runtime/composer-editor/*`,
      `composerContextPresentation.tsx`, `contextPresentationRegistry.ts`, `UserMessageContextChips.tsx`,
      `CollapsedComposerPromptPreview.tsx`, `ContextChip.tsx` and `contextChipAccents.ts`,
      `apps/web/src/components/chat/ChatComposer.tsx`'s send context, pruning, copy and its detached
@@ -3830,7 +3851,9 @@ uninstall`, then reopen it.
 - Fourteen `t3` tests fail on this Mac on the plain `v0.1.17-nightly.20261217.6360` and
   `v0.1.17-nightly.20261217.6386` tags (their baselines) and in those upgrades' verifies. Only
   `AnalyticsService.test.ts` is a file the fork changes, and its three cases fail on the plain tags
-  too. A `t3` failure not listed here is new.
+  too. On the plain `v0.1.18-nightly.20261221.6559` tag (its baseline) five more fail, the last five
+  below, so that upgrade's `t3` run alone on the rebased head listed sixteen, every one in its
+  baseline. A `t3` failure not listed here is new.
   - `apps/server/src/assets/AssetAccess.test.ts` "issues URLs the contracts accept for images in
     deeply nested folders": `mkdir` fails with `ENAMETOOLONG`, the nested path passing macOS's
     1024-byte path limit.
@@ -3865,6 +3888,18 @@ uninstall`, then reopen it.
     expects the local one (`project`).
   - `apps/server/src/orchestration-v2/Adapters/ClaudeAgentSdkQueryRunner.test.ts` "stops a job the
     CLI detached before a poll saw it when the session closes": times out (120 s).
+  - `apps/server/src/cli/install.test.ts` "installs the running runtime, records it, and never
+    replaces another t3": the shadowing `t3.EXE` comes back in the case the file system kept, where
+    the case expects `t3.exe` (APFS is case-insensitive).
+  - `apps/server/src/git/sharedCheckoutGuard.test.ts` "refuses a switch while a thread works in a
+    subfolder or symlink of the checkout": the check answers `allowed` (cause not traced; a guess:
+    `/var` against `/private/var`, as above).
+  - `apps/server/src/vcs/GitVcsDriver.test.ts` "restores a staged ignored beside a large import
+    addition present before the turn": `makeDirectory` fails on its long CJK path name.
+  - `apps/server/src/vcs/GitVcsDriverCore.test.ts` "matches an ASCII query against accented and
+    differently cased branches": `Feature/café` and `feature/café` are one ref on APFS.
+  - `apps/server/src/provider/Drivers/antigravityUsageReader.test.ts` "keeps a deleted database's
+    cached usage in later reads": it reads no usage (cause not traced).
     `t3`'s test script exits 1 on them.
 - `apps/desktop/src/backend/DesktopBackendManager.test.ts` "waits out a slow startup and reports one
   that never becomes ready" failed in the `v0.1.16-nightly.20261209.5980` baseline only (the desktop
@@ -3877,7 +3912,8 @@ uninstall`, then reopen it.
   and on the plain `v0.1.17-nightly.20261213.6171` tag and in its verify, and on the plain
   `v0.1.17-nightly.20261216.6303` tag and in its verify, and on the plain
   `v0.1.17-nightly.20261217.6360` tag and in its verify, and on the plain
-  `v0.1.17-nightly.20261217.6386` tag and in its verify; the fork does not touch
+  `v0.1.17-nightly.20261217.6386` tag and in its verify, and on the plain
+  `v0.1.18-nightly.20261221.6559` tag and in both its verifies; the fork does not touch
   `packages/provider-pi`.
 - `apps/web/src/components/chat/useChatShortcuts.browser.test.tsx` "steps find matches with Mod+G
   and Mod+Shift+G from the find input" and "lets the find input take Mod+Shift+G before the branch
@@ -3886,12 +3922,13 @@ uninstall`, then reopen it.
   (their baselines) and in those upgrades' verifies; the fork changes neither the test nor
   `useChatShortcuts.ts`. At 6360 upstream (#55353, ee0165fe907) replaced those two cases with
   "steps an open find before the branch picker even after focus leaves the input", which fails the
-  same way on the plain `v0.1.17-nightly.20261217.6360` and `v0.1.17-nightly.20261217.6386` tags
-  (their baselines) and in those upgrades' verifies.
+  same way on the plain `v0.1.17-nightly.20261217.6360`, `v0.1.17-nightly.20261217.6386` and
+  `v0.1.18-nightly.20261221.6559` tags (their baselines) and in those upgrades' verifies.
 - `apps/web/src/components/files/FilePreviewPanel.browser.test.tsx` "does not rewrite a file with
   mixed line endings reloaded from disk" (upstream's new case, #58426, 727ae1b7be1) fails on the
-  plain `v0.1.17-nightly.20261217.6386` tag (its baseline) and in that upgrade's verify; the fork
-  changes nothing under `apps/web/src/components/files/`.
+  plain `v0.1.17-nightly.20261217.6386` and `v0.1.18-nightly.20261221.6559` tags (their
+  baselines) and in those upgrades' verifies; the fork changes nothing under
+  `apps/web/src/components/files/`.
 - `apps/web/src/components/ComposerPromptEditorTiptap.citationDraft.browser.test.tsx` "keeps the
   citation comment open and draft intact when undoing past the comment's own edits" fails on the
   plain `v0.1.17-nightly.20261216.6303` tag (its baseline) and in that upgrade's verify; the fork
@@ -3906,6 +3943,14 @@ uninstall`, then reopen it.
   "a Reopen again while the undone toast still fades …" and "a send T3 refuses leaves the draft as it
   was …", and in check:changed's run `ThreadArtifacts.browser.test.tsx` "offers Hide from thread …"
   and two `ThreadParked.browser.test.tsx` cases (that file passed whole alone, 27 tests).
+- The second `v0.1.18-nightly.20261221.6559` verify ran under a 15-minute load average near 27
+  from other work on this Mac and was stopped at the agent's 2-hour limit inside `t3`'s suite. Its
+  check:changed and fork test files passed, but its full suite failed 105 web browser tests (the
+  fork's `ThreadDecisions.question-panel` and `ChatView.parked` cases among them, which passed in
+  the same run's fork test files) and timed out `scripts/fork/upstream-sync.test.ts`'s 4864 replay
+  (60 s; 8.6 s in the first verify). Run alone on that head, web failed only the two baseline cases
+  above, `t3` only its sixteen, and the replay passed (45 tests). Read a full suite run under load
+  as no result.
 - `apps/web/src/clientPersistenceStorage.test.ts` "does not treat invalid saved settings as absent"
   timed out (15 s) in the first `v0.1.17-nightly.20261213.6145` verify's full suite and not in its
   baseline; the fork changes neither the test nor its source. Run alone on that head it passed three
