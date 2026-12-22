@@ -90,7 +90,7 @@ reasons are the ones they accepted.
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
 upstream release the fork sits on (`git merge-base fork/main upstream/main`). Today that is
-`v0.1.18-nightly.20261221.6559`, whose last upstream migration is 173.
+`v0.1.18-nightly.20261222.6614`, whose last upstream migration is 176.
 
 ### Questions and decisions
 
@@ -1565,14 +1565,11 @@ and keep working after every fork rebuild.
   `refuseLeavingFork` beside it. On conflict keep upstream's body and chain the guard before it
   again; if upstream splits the function, the guard goes where `t3 update`, the server's self-update
   and `t3 service install` all still pass.
-- **Test seam:** upstream's `selfUpdate.test.ts` "keeps preparing after the progress stream closes"
-  ended while the detached update still wrote its SSH launch marker, and removing the temp folder
-  then failed with `ENOTEMPTY`. The seam's extra step made that race show: 5 of 40 runs failed with
-  four runs at a time (0 of 40 one at a time), 2026-11-20. The test's harness now completes a
-  `Deferred` when the marker is renamed into place (the update's last write), and the test awaits
-  it: 0 of 80 under the same load, 4 of 40 with the await taken out. On conflict keep upstream's
-  test and re-add the `markerPublished` option and await; drop them once upstream's test waits for
-  the update itself.
+- **Test seam, dropped at 6614:** upstream's `selfUpdate.test.ts` "keeps preparing after the
+  progress stream closes" ended while the detached update still wrote its SSH launch marker, and
+  removing the temp folder then failed with `ENOTEMPTY`; the seam's extra step made that race show
+  (5 of 40 runs, 2026-11-20). The fork's harness awaited the marker's rename until upstream's own
+  fix (#62195, b379a1876b0, in 6614) did the same in the test, so the file is upstream's again.
 - **Conflict guidance:** `apps/server/src/cloud/forkServiceRuntime.test.ts` fails when upstream
   changes what makes a runtime reusable (the sentinel, the layout, the install call in
   `bootService.ts` `install`, its version check), what `t3 install` writes and records, or what the
@@ -1722,18 +1719,26 @@ menu item" and answered Q64 "yes, with the divider" (2026-11-21; _rejected:_ the
 - **Seams:** `packages/contracts/src/orchestrationV2.ts` (`from` on `thread.mark-unread`),
   `apps/server/src/orchestration-v2/Orchestrator.ts` (the clamp),
   `packages/client-runtime/src/operations/commands.ts` (`MarkThreadUnreadInput.from`),
-  `apps/web/src/hooks/useThreadActions.ts` (`useMarkThreadUnread` exported, with `from`, returning
-  the command's result), `packages/client-runtime/src/state/threadStatus.ts` (`hasUnseenCompletion`'s
-  parameter narrowed to the run's status and end, the watermark and the shell's `source`, so the
-  divider calls it and follows upstream's quiet-run rule: a scheduled run that said nothing shows no
-  divider, as the sidebar shows it read),
+  `packages/client-runtime/src/state/threadShellUpdates.ts` and `threadCommands.ts` (since 6614
+  upstream shows a mark unread before the server answers; `markUnread` takes the input and clamps
+  `from` as the server does, so a thread reopened before the snapshot catches up shows the divider
+  at the chosen message), `apps/web/src/hooks/useThreadActions.ts` (`useMarkThreadUnread` exported,
+  with `from`, returning the command's result; since 6614 upstream's hook toasts any failure itself,
+  an interrupted command included, so the fork's silence on an interrupt is gone, and it skips a
+  read-only client, for which the fork's hook returns "skipped"; the button announces only a
+  success), `packages/client-runtime/src/state/threadStatus.ts` (`hasUnseenCompletion`'s parameter
+  narrowed to the run's status and end, the watermark and the shell's `source`, so the divider calls
+  it and follows upstream's quiet-run rule: a scheduled run that said nothing shows no divider, as
+  the sidebar shows it read),
   `apps/web/src/components/chat/TimelineAssistantRows.tsx` (the button in `AssistantMessageMeta`),
   `apps/web/src/components/chat/MessagesTimeline.tsx` (the `unreadMarker` and `latestRunQuiet` props, the
   `useUnreadDivider` call, the divider in `renderItem`, its row in `listExtraData`), and
   `apps/web/src/components/ChatView.tsx` (the `useUnreadMarker` call and the
   props).
 - **Tests:** `apps/server/src/orchestration-v2/Orchestrator.markUnreadFrom.test.ts`,
-  `apps/web/src/hooks/useThreadActions.markUnreadFrom.test.ts`, and `unreadFromHere.logic.test.ts`
+  `packages/client-runtime/src/state/threadShellUpdates.markUnreadFrom.test.ts`,
+  `apps/web/src/hooks/useThreadActions.markUnreadFrom.test.ts` (its second case: a refused command
+  toasted once, a read-only client sends nothing), and `unreadFromHere.logic.test.ts`
   and `UnreadFromHere.browser.test.tsx` in `apps/web/src/components/chat/`. The browser test's
   "the opening holds through re-measures" cases wire the timeline to upstream's `useTimelineFollow`
   as ChatView does and switch threads, then record the position on every scroll: a card docking during
@@ -3410,9 +3415,9 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/mobile/src/components/ComposerEditor.tsx`,
        `apps/mobile/src/components/ComposerEditor.ios.test.tsx`,
        `apps/mobile/src/components/ComposerContextSheet.tsx`.
-     - The background service ("Background service" above): `apps/server/src/cloud/pinnedRuntime.ts`
-       and its test seam, `apps/server/src/cloud/selfUpdate.test.ts`; and the grant holder (its
-       section, Seams): `apps/server/src/cloud/serviceProtocol.ts`, `apps/server/src/cloud/bootService.ts`,
+     - The background service ("Background service" above): `apps/server/src/cloud/pinnedRuntime.ts`;
+       and the grant holder (its section, Seams): `apps/server/src/cloud/serviceProtocol.ts`,
+       `apps/server/src/cloud/bootService.ts`,
        `apps/server/src/cloud/bootService.test.ts`, `apps/server/src/serviceLauncher.test.ts`.
      - A shared shell cache (its section): `apps/web/src/connection/storage.ts` and
        `apps/web/src/connection/storage.browser.test.ts`.
@@ -3444,6 +3449,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/server/src/orchestration-v2/Orchestrator.ts`,
        `packages/client-runtime/src/operations/commands.ts`, `apps/web/src/hooks/useThreadActions.ts`,
        `packages/client-runtime/src/state/threadStatus.ts`,
+       `packages/client-runtime/src/state/threadShellUpdates.ts`,
+       `packages/client-runtime/src/state/threadCommands.ts`,
        `apps/web/src/components/chat/TimelineAssistantRows.tsx`,
        `apps/web/src/components/chat/MessagesTimeline.tsx`, and `apps/web/src/components/ChatView.tsx`.
      - Pinned messages (its section): the RPC files above, and
@@ -3849,11 +3856,16 @@ uninstall`, then reopen it.
   5941 verify's full suite and not in its baseline or the first; the fork changes nothing under
   `apps/server/src/vcs/`. Run alone on that head, its file passed three times out of three.
 - Fourteen `t3` tests fail on this Mac on the plain `v0.1.17-nightly.20261217.6360` and
-  `v0.1.17-nightly.20261217.6386` tags (their baselines) and in those upgrades' verifies. Only
-  `AnalyticsService.test.ts` is a file the fork changes, and its three cases fail on the plain tags
-  too. On the plain `v0.1.18-nightly.20261221.6559` tag (its baseline) five more fail, the last five
+  `v0.1.17-nightly.20261217.6386` tags (their baselines) and in those upgrades' verifies. Of those
+  fourteen only `AnalyticsService.test.ts` is a file the fork changes, and its three cases fail on
+  the plain tags too. On the plain `v0.1.18-nightly.20261221.6559` tag (its baseline) five more fail, the last five
   below, so that upgrade's `t3` run alone on the rebased head listed sixteen, every one in its
-  baseline. A `t3` failure not listed here is new.
+  baseline. On the plain `v0.1.18-nightly.20261222.6614` tag (its baseline, a runner without
+  `DO_NOT_TRACK`) seventeen fail: the two `ClaudeAdapter`/`ClaudeAgentSdkQueryRunner` MCP cases at
+  the end are new there, and `AnalyticsService.test.ts` and "fetches the selected worktree base"
+  passed; that upgrade's verify failed the same seventeen and no other. `ClaudeAdapter.test.ts` is
+  a file the fork changes too (an assert on the fork's tools section), so its case also fails
+  `check:changed` and the fork test files. A `t3` failure not listed here is new.
   - `apps/server/src/assets/AssetAccess.test.ts` "issues URLs the contracts accept for images in
     deeply nested folders": `mkdir` fails with `ENAMETOOLONG`, the nested path passing macOS's
     1024-byte path limit.
@@ -3904,6 +3916,15 @@ uninstall`, then reopen it.
     differently cased branches": `Feature/café` and `feature/café` are one ref on APFS.
   - `apps/server/src/provider/Drivers/antigravityUsageReader.test.ts` "keeps a deleted database's
     cached usage in later reads": it reads no usage (cause not traced).
+  - `apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.test.ts` "retries a timed-out MCP
+    command until it connects or its wait expires": the third launch returns no retry ("expected
+    false to be true"). The adapter reads the real Claude home, and this Mac's
+    `~/.claude/settings.json` sets `MCP_TIMEOUT` in its `env`; any of `mcpWaitVariables`
+    (`ClaudeAdapter.ts`) set there or in a project settings file turns the background retry off,
+    by upstream's design. With a `HOME` whose `.claude/settings.json` is `{}` it passes (6614,
+    2026-12-22); a Mac without the setting passes it.
+  - `apps/server/src/orchestration-v2/Adapters/ClaudeAgentSdkQueryRunner.test.ts` "stops detached
+    MCP helpers (scope missing: false)" (cause not traced).
     `t3`'s test script exits 1 on them.
 - `apps/desktop/src/backend/DesktopBackendManager.test.ts` "waits out a slow startup and reports one
   that never becomes ready" failed in the `v0.1.16-nightly.20261209.5980` baseline only (the desktop
@@ -3917,7 +3938,8 @@ uninstall`, then reopen it.
   `v0.1.17-nightly.20261216.6303` tag and in its verify, and on the plain
   `v0.1.17-nightly.20261217.6360` tag and in its verify, and on the plain
   `v0.1.17-nightly.20261217.6386` tag and in its verify, and on the plain
-  `v0.1.18-nightly.20261221.6559` tag and in both its verifies; the fork does not touch
+  `v0.1.18-nightly.20261221.6559` tag and in both its verifies, and on the plain
+  `v0.1.18-nightly.20261222.6614` tag and in its verify; the fork does not touch
   `packages/provider-pi`.
 - `apps/web/src/components/chat/useChatShortcuts.browser.test.tsx` "steps find matches with Mod+G
   and Mod+Shift+G from the find input" and "lets the find input take Mod+Shift+G before the branch
@@ -3926,12 +3948,14 @@ uninstall`, then reopen it.
   (their baselines) and in those upgrades' verifies; the fork changes neither the test nor
   `useChatShortcuts.ts`. At 6360 upstream (#55353, ee0165fe907) replaced those two cases with
   "steps an open find before the branch picker even after focus leaves the input", which fails the
-  same way on the plain `v0.1.17-nightly.20261217.6360`, `v0.1.17-nightly.20261217.6386` and
-  `v0.1.18-nightly.20261221.6559` tags (their baselines) and in those upgrades' verifies.
+  same way on the plain `v0.1.17-nightly.20261217.6360`, `v0.1.17-nightly.20261217.6386`,
+  `v0.1.18-nightly.20261221.6559` and `v0.1.18-nightly.20261222.6614` tags (their baselines) and in
+  those upgrades' verifies.
 - `apps/web/src/components/files/FilePreviewPanel.browser.test.tsx` "does not rewrite a file with
   mixed line endings reloaded from disk" (upstream's new case, #58426, 727ae1b7be1) fails on the
-  plain `v0.1.17-nightly.20261217.6386` and `v0.1.18-nightly.20261221.6559` tags (their
-  baselines) and in those upgrades' verifies; the fork changes nothing under
+  plain `v0.1.17-nightly.20261217.6386`, `v0.1.18-nightly.20261221.6559` and
+  `v0.1.18-nightly.20261222.6614` tags (their baselines) and in those upgrades' verifies; the fork
+  changes nothing under
   `apps/web/src/components/files/`.
 - `apps/web/src/components/ComposerPromptEditorTiptap.citationDraft.browser.test.tsx` "keeps the
   citation comment open and draft intact when undoing past the comment's own edits" fails on the
