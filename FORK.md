@@ -86,6 +86,7 @@ reasons are the ones they accepted.
 | `(fork) tundra: the fork app and its scripts are named Tundra; internal names stay`                   | Tundra branding               |
 | `(fork) tundra: the Peak icon, mark and wordmark, and a DMG that says Tundra`                         | Tundra branding               |
 | `(fork) tracker: an asking's Show jumps to the reply of the run that asked it`                        | Questions and decisions       |
+| `(fork) providers: Claude and Codex update past the dotfiles wrapper first on PATH`                   | Provider updates              |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -3121,6 +3122,35 @@ icon is "Peak" (Q711); the repository keeps its name until the owner says yes (Q
   edits `SidebarBrandMark` or `StandalonePageHeader`, keep the Tundra wordmark in place of the T3
   mark and "Code". If upstream moves the DMG background's path, point the latest channel at
   `dmg-background-tundra.svg` again.
+
+### Provider updates
+
+The owner's ask (2026-12-23, Q825): the provider list offers Claude's update and it works. Before,
+T3 only ever said to update by hand. On the owner's Macs the dotfiles put wrapper scripts for
+`claude` and `codex` in `~/.dotfiles-bin`, first on PATH (the service's too), so `claude` resolved to
+the wrapper. Claude's and Codex's native updaters are `requiresCommandPath`, so a launcher outside
+their own install layout stays manual-only, and the wrapper is one.
+
+- `followDotfilesWrapper` (`packages/provider-core/src/server/maintenanceResolver.ts`) looks past it,
+  beside `followOmarchyAccountDispatcher`, in both places that follow a dispatcher (the capabilities
+  and the installation's name). A wrapper is known by its second line starting `# dotfiles-wrapper`,
+  never by its path: PATH can hold two copies (`~/.dotfiles-bin` and a worktree's `bin/`), so every
+  folder whose command is a wrapper is dropped, as the wrapper itself does (dotfiles `bin/claude`).
+  The update then runs the real launcher (`~/.local/bin/claude`), never the wrapper, which can put
+  another login or the hub in the environment. A wrapper with nothing behind it stays manual-only.
+- The drain is left as upstream has it. For Claude an open turn does not block the update: what
+  holds it is a query while it opens (CLI boot and MCP registration, `ClaudeAdapter.ts`: "only the
+  open waits for a provider update") and text generation for its whole run; either past 5 s gives
+  the busy message. For Codex the update closes idle Codex sessions, a running turn makes it fail as
+  busy after 5 s, and on a Homebrew install the button runs `brew upgrade --cask codex`. Codex
+  follows the wrapper all the same: that is upstream's own behaviour for any Codex it can update.
+- Limits: the PATH narrowed past the wrapper is used only for the lookup, since an update runs in the
+  resolved environment, so a dispatcher behind the wrapper is not followed; a wrapper over 16 KB is
+  not read and stays manual-only.
+- Tests: `maintenanceResolver.test.ts` (one wrapper, two copies, a Binary path naming the wrapper,
+  nothing behind it, a script without the marker or with it off its second line) and
+  `CodexDriver.test.ts` (Codex's wrapper).
+- Not for upstream: the marker is the owner's dotfiles convention.
 
 ## Rules a rebase must keep
 

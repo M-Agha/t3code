@@ -886,34 +886,91 @@ const followOmarchyAccountDispatcher = Effect.fn("followOmarchyAccountDispatcher
   return yield* resolveNextOnPath(context);
 });
 
-/** Re-resolves the command with the resolved command's folder removed from PATH. */
-const resolveNextOnPath = Effect.fn("resolveNextOnPath")(function* (
-  context: ProviderMaintenanceResolutionContext,
-) {
-  const fileSystem = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const shimDir = path.dirname(context.resolvedCommandPath);
-  const delimiter = context.platform === "win32" ? ";" : ":";
+/** `env` with `folder` removed from its PATH. */
+const withoutPathFolder = (
+  env: NodeJS.ProcessEnv,
+  folder: string,
+  platform: NodeJS.Platform,
+): NodeJS.ProcessEnv => {
+  const delimiter = platform === "win32" ? ";" : ":";
   const dirKey = (dir: string) => normalizeCommandPath(dir).replace(/\/+$/, "");
-  const shimDirKey = dirKey(shimDir);
-  const env = Object.fromEntries(
-    Object.entries(context.env).map(([name, value]) => [
+  const folderKey = dirKey(folder);
+  return Object.fromEntries(
+    Object.entries(env).map(([name, value]) => [
       name,
       name.toLowerCase() === "path" && value
         ? value
             .split(delimiter)
-            .filter((entry) => dirKey(entry) !== shimDirKey)
+            .filter((entry) => dirKey(entry) !== folderKey)
             .join(delimiter)
         : value,
     ]),
   );
-  const command = path.basename(context.resolvedCommandPath).replace(/\.(?:exe|cmd|bat|ps1)$/i, "");
-  const resolvedCommandPath = yield* resolveCommandPath(command, { env });
-  if (!resolvedCommandPath) return context;
+};
+
+const commandName = (commandPath: string, path: Path.Path) =>
+  path.basename(commandPath).replace(/\.(?:exe|cmd|bat|ps1)$/i, "");
+
+const withCommand = Effect.fn("withCommand")(function* (
+  context: ProviderMaintenanceResolutionContext,
+  resolvedCommandPath: string,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
   const realCommandPath = yield* fileSystem
     .realPath(resolvedCommandPath)
     .pipe(Effect.orElseSucceed(() => resolvedCommandPath));
   return { ...context, resolvedCommandPath, realCommandPath };
+});
+
+/** Re-resolves the command with the resolved command's folder removed from PATH. */
+const resolveNextOnPath = Effect.fn("resolveNextOnPath")(function* (
+  context: ProviderMaintenanceResolutionContext,
+) {
+  const path = yield* Path.Path;
+  const env = withoutPathFolder(
+    context.env,
+    path.dirname(context.resolvedCommandPath),
+    context.platform,
+  );
+  const resolvedCommandPath = yield* resolveCommandPath(
+    commandName(context.resolvedCommandPath, path),
+    { env },
+  );
+  if (!resolvedCommandPath) return context;
+  return yield* withCommand(context, resolvedCommandPath);
+});
+
+// Fork-only (FORK.md, "Provider updates"): a dotfiles wrapper, marked on its second line, runs the
+// first same-named command on PATH that is not one; PATH can hold two copies, so every wrapper folder
+// goes. Ceilings: readWrapperScript reads 16 KB at most, so a larger wrapper stays manual-only; the
+// narrowed PATH stays here, since an update runs in context.env, so a dispatcher behind it is not seen.
+const DOTFILES_WRAPPER_MARKER = "# dotfiles-wrapper";
+
+const isDotfilesWrapper = Effect.fn("isDotfilesWrapper")(function* (commandPath: string) {
+  const script = yield* readWrapperScript(commandPath);
+  return script.split("\n", 2)[1]?.startsWith(DOTFILES_WRAPPER_MARKER) === true;
+});
+
+/** Past a dotfiles wrapper to the command it runs; the wrapper itself when there is none. */
+const followDotfilesWrapper = Effect.fn("followDotfilesWrapper")(function* (
+  context: ProviderMaintenanceResolutionContext,
+) {
+  const path = yield* Path.Path;
+  const command = commandName(context.resolvedCommandPath, path);
+  let env = context.env;
+  let commandPath = context.resolvedCommandPath;
+  // Ends: every lookup finds the command in a PATH folder and the next round drops that folder, so
+  // PATH shrinks each time; a lookup that finds the same file again (its folder was never on PATH)
+  // stops it as well.
+  while (yield* isDotfilesWrapper(commandPath)) {
+    env = withoutPathFolder(env, path.dirname(commandPath), context.platform);
+    const next = yield* resolveCommandPath(command, { env });
+    if (!next || next === commandPath) return context;
+    commandPath = next;
+  }
+  return commandPath === context.resolvedCommandPath
+    ? context
+    : yield* withCommand(context, commandPath);
 });
 
 export const resolvePackageManagedProviderMaintenance = Effect.fn(
@@ -929,7 +986,7 @@ export const resolvePackageManagedProviderMaintenance = Effect.fn(
     });
   }
   const context = yield* followVitePlusSystemFirstShim(
-    yield* followOmarchyAccountDispatcher(configuredContext),
+    yield* followOmarchyAccountDispatcher(yield* followDotfilesWrapper(configuredContext)),
   );
   const manual = makeManualOnlyProviderMaintenanceCapabilities({
     provider: definition.provider,
@@ -1477,7 +1534,7 @@ const installationName = Effect.fn("installationName")(function* (
   configuredContext: ProviderMaintenanceResolutionContext,
 ) {
   const context = yield* followVitePlusSystemFirstShim(
-    yield* followOmarchyAccountDispatcher(configuredContext),
+    yield* followOmarchyAccountDispatcher(yield* followDotfilesWrapper(configuredContext)),
   );
   const commandPath = normalizeCommandPath(context.realCommandPath);
   return packageName && npmGlobalPrefixFromCommandPath(context.realCommandPath, packageName)

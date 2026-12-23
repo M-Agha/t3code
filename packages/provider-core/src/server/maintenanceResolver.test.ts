@@ -552,6 +552,91 @@ it.layer(
     );
   }
 
+  // Fork-only (FORK.md, "Provider updates"): the owner's dotfiles wrapper, marked on its second line, sits first
+  // on PATH; the update must run the versioned install behind it.
+  const versionedToolUpdate = makePackageManagedProviderMaintenanceResolver({
+    provider: driver("versionedTool"),
+    npmPackageName: "@example/versioned-tool",
+    nativeUpdate: {
+      args: ["update"],
+      isCommandPath: isNativeTestCommandPath("/versioned-tool/versions/"),
+      requiresCommandPath: true,
+    },
+  });
+  const DOTFILES_WRAPPER =
+    "#!/bin/sh\n# dotfiles-wrapper: a PATH lookup for the real one skips every file whose first bytes say so\n";
+  const wrapperTree = (tempDir: string) => {
+    const real = NodePath.join(tempDir, ".local/share/versioned-tool/versions/1.0.0");
+    NodeFS.mkdirSync(NodePath.dirname(real), { recursive: true });
+    NodeFS.writeFileSync(real, "#!/bin/sh\necho 1.0.0\n", { mode: 0o755 });
+    const localBin = NodePath.join(tempDir, ".local/bin");
+    NodeFS.mkdirSync(localBin, { recursive: true });
+    NodeFS.symlinkSync(real, NodePath.join(localBin, "versioned-tool"));
+    const script = (dir: string, text: string) => {
+      const folder = NodePath.join(tempDir, dir);
+      NodeFS.mkdirSync(folder, { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(folder, "versioned-tool"), text, { mode: 0o755 });
+      return folder;
+    };
+    return {
+      localBin,
+      wrapper: script("dotfiles-bin", `${DOTFILES_WRAPPER}exec versioned-tool "$@"\n`),
+      wrapperCopy: script("worktree-bin", `${DOTFILES_WRAPPER}exec versioned-tool "$@"\n`),
+      plain: script("plain-bin", '#!/bin/sh\nexec versioned-tool "$@"\n'),
+    };
+  };
+  const resolveVersionedTool = (
+    tempDir: string,
+    folders: ReadonlyArray<string>,
+    binaryPath = "versioned-tool",
+  ) =>
+    resolveProviderMaintenanceCapabilitiesEffect(versionedToolUpdate, {
+      binaryPath,
+      env: { HOME: tempDir, PATH: folders.join(NodePath.delimiter) },
+    }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
+
+  it.effect.skipIf(windowsHost || !symlinksSupported)(
+    "sees past the dotfiles wrapper, and every copy of it on PATH, to the versioned install it runs",
+    () =>
+      Effect.gen(function* () {
+        const tempDir = yield* makeTempDir("t3-dotfiles-wrapper");
+        const tree = wrapperTree(tempDir);
+        const launcher = NodePath.join(tree.localBin, "versioned-tool");
+        // the installation is named past the wrapper too, its version folder masked
+        const installation = normalizeCommandPath(
+          NodePath.join(tempDir, ".local/share/versioned-tool/versions/*"),
+        );
+        for (const [folders, binaryPath] of [
+          [[tree.wrapper, tree.localBin], undefined],
+          [[tree.wrapper, tree.wrapperCopy, tree.localBin], undefined],
+          // a Binary path naming the wrapper, whose folder is not on PATH
+          [[tree.localBin], NodePath.join(tree.wrapper, "versioned-tool")],
+        ] as const) {
+          const capabilities = yield* resolveVersionedTool(tempDir, folders, binaryPath);
+          expect(capabilities.update?.lockKey).toBe("versionedTool-native");
+          expect(capabilities.update?.executable).toBe(launcher);
+          expect(capabilities.commandPath).toBe(installation);
+        }
+      }),
+  );
+
+  it.effect.skipIf(windowsHost || !symlinksSupported)(
+    "leaves a dotfiles wrapper with nothing behind it, and a plain script, manual-only",
+    () =>
+      Effect.gen(function* () {
+        const tempDir = yield* makeTempDir("t3-dotfiles-wrapper");
+        const tree = wrapperTree(tempDir);
+        for (const folders of [
+          [tree.wrapper],
+          [tree.wrapper, tree.wrapperCopy],
+          [tree.plain, tree.localBin],
+        ]) {
+          const capabilities = yield* resolveVersionedTool(tempDir, folders);
+          expect(capabilities.update).toBeNull();
+        }
+      }),
+  );
+
   it("derives the npm prefix only from the global lib/node_modules layout", () => {
     expect(
       npmGlobalPrefixFromCommandPath(

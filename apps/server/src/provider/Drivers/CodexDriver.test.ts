@@ -471,6 +471,52 @@ it.layer(layerTest)("CodexDriver", (it) => {
       }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn)),
   );
 
+  // Fork-only (FORK.md, "Provider updates"): the owner's dotfiles wrapper for codex sits first on PATH.
+  it.effect.skipIf(windowsHost)(
+    "runs the standalone updater past the dotfiles wrapper first on PATH",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const tempDir = yield* fs
+          .makeTempDirectoryScoped({ prefix: "t3-codex-driver-" })
+          .pipe(Effect.flatMap((directory) => fs.realPath(directory)));
+        const sharedHome = path.join(tempDir, "codex-home");
+        const real = path.join(sharedHome, "packages", "standalone", "bin", "codex");
+        const wrapper = path.join(tempDir, "dotfiles-bin", "codex");
+        yield* fs.makeDirectory(path.dirname(real), { recursive: true });
+        yield* fs.makeDirectory(path.dirname(wrapper), { recursive: true });
+        yield* fs.writeFileString(real, "#!/bin/sh\n");
+        yield* fs.writeFileString(
+          wrapper,
+          '#!/bin/sh\n# dotfiles-wrapper: a PATH lookup for the real claude or codex skips it\nexec codex "$@"\n',
+        );
+        yield* fs.chmod(real, 0o755);
+        yield* fs.chmod(wrapper, 0o755);
+
+        const instance = yield* CodexDriver.create({
+          instanceId: ProviderInstanceId.make("codex-wrapped"),
+          displayName: "Codex test",
+          enabled: false,
+          environment: [
+            {
+              name: "PATH",
+              value: [path.dirname(wrapper), path.dirname(real)].join(":"),
+              sensitive: false,
+            },
+          ],
+          config: { ...CodexDriver.defaultConfig(), homePath: sharedHome },
+        });
+
+        const capabilities = yield* instance.snapshot.resolveMaintenance();
+        expect(capabilities.update).toMatchObject({
+          executable: real,
+          args: ["update"],
+          lockKey: "codex-native",
+        });
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn)),
+  );
+
   it.effect("points a shadow home's bundled marketplace at the shadow CODEX_HOME", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
