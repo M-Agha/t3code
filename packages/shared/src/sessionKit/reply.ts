@@ -1,4 +1,4 @@
-// Verbatim copy of ~/repos/dotfiles/.claude/mods/session-kit/hooks/reply.ts at dotfiles main 37c71ee5 (blob afc32d7d7fdfdeaea4bf7baa4904031073d294a3).
+// Verbatim copy of ~/repos/dotfiles/.claude/mods/session-kit/hooks/reply.ts at dotfiles main 1bf683ba (blob 3db888a22f0526fd116cd2446a5b8c6a45a01180).
 // Fork-only: refresh with ./recopy.sh (FORK.md); drift.test.ts holds the body to the source and the blob.
 // Fork logic built on it lives in ./decisions.ts, never in this file.
 // ---- verbatim copy below ----
@@ -324,15 +324,27 @@ const readMentions = (text: string): Heard[] => {
     const start = m.index
     const end = start + m[0].length
     const from = (ends.filter(at => at < start).at(-1) ?? -1) + 1
-    const to = ends.find(at => at >= end) ?? text.length
+    // A label whose own colon or dash ends its line ("Q4:", "Q4 - ") has its answer on the next line with words,
+    // read as it would be on the label's line: its sentence runs from those words to their first bound, and the
+    // answer from them to their line's end or the next label. A list marker opening that line ("1. ", "- ") is
+    // skipped. An assent or a pick leading a label ("yes to Q4") never reads on: its answer is its own line.
+    // Ceiling: only that first sentence and line count, so a doubt further down ("Q4:", "- merge it", "- not sure
+    // about the second") is not seen.
+    const below = /^[*_ \t]*(?::|[ \t]+[-–—])[*_: \t]*\n\s*(?:(?:[-*+]|\d+[.)])[ \t]+)?/.exec(text.slice(end))?.[0]
+    const words = end + (below?.length ?? 0)
+    const to = ends.find(at => at >= words) ?? text.length
     const sentence = text.slice(from, to + 1)
-    const lineEnd = text.indexOf('\n', end)
-    const answer = text.slice(start, Math.min(found[n + 1]?.index ?? text.length, lineEnd === -1 ? text.length : lineEnd))
+    const lineEnd = text.indexOf('\n', words)
+    const answerEnd = Math.min(found[n + 1]?.index ?? text.length, lineEnd === -1 ? text.length : lineEnd)
+    const answer = text.slice(start, answerEnd)
     const before = text.slice(from, start)
     const ahead = text.slice(end)
-    const doubts = ASKS.test(sentence) || DOUBT.test(answer) || ASKS_MORE.test(answer.slice(m[0].length))
+    const body = text.slice(words, answerEnd)
+    const doubts = ASKS.test(sentence) || DOUBT.test(answer) || ASKS_MORE.test(body)
+    // A colon or a dash with nothing after it ("Q4:" alone, or "Q3:" with "Q4:" on the next line) answers nothing.
     return { labels: labelsOf(m), index: start, end, ahead, lead: ASSENT_LEAD.test(before) || PICK_FOR.test(before),
-      said: SAID_AFTER.test(ahead), assent: ASSENT_AFTER.test(ahead), doubts, refuses: doubts || REFUSAL_WORD.test(sentence) }
+      said: SAID_AFTER.test(ahead) && /[^\s*_:\-–—]/.test(body), assent: ASSENT_AFTER.test(ahead), doubts,
+      refuses: doubts || REFUSAL_WORD.test(sentence) }
   })
   // runs of labels listed together
   const lists: number[][] = []
@@ -350,9 +362,14 @@ const readMentions = (text: string): Heard[] => {
     for (const n of list) {
       const s = spans[n]
       if (s === undefined) continue
-      // A listed label borrows the last one's form with its doubt: "Q3 and Q4: explain" answers neither.
+      // A listed label borrows the last one's form with its doubt: "Q3 and Q4: explain", "Q3 and Q4 yes, not sure"
+      // and "yes to Q3 and Q4, not sure" answer neither.
       const said = (s.said && !s.doubts) || (last.said && !last.doubts)
-      const assented = (last.assent || s.assent || (first.lead && CLAUSE_END.test(last.ahead)) || (s.lead && CLAUSE_END.test(s.ahead))) && !s.refuses
+      // A lead before a list ("yes to Q3, Q4, not sure") is the list's, so the first label's own lead, ended by the
+      // comma after it, does not answer it apart from the rest.
+      const led = first.lead && CLAUSE_END.test(last.ahead)
+      const borrowed = (last.assent || led) && !last.doubts
+      const assented = (borrowed || s.assent || (s.lead && !led && CLAUSE_END.test(s.ahead))) && !s.refuses
       if (said || assented) explicit.add(n)
     }
   }

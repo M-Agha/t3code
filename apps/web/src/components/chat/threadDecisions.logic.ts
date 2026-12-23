@@ -88,9 +88,9 @@ export const acceptsPick = (message: string, question: ThreadDecisionQuestion) =
 };
 
 /**
- * The open questions the draft would close if sent now (the server's closingFor), by label, with the
- * option that says how: their buttons add nothing more. "Go with your picks", which names no label,
- * and a line that is exactly the Accept line accept.
+ * The open questions the draft holds (closingOfText), by label, with the option that says how: their
+ * buttons add nothing more. "Go with your picks", which names no label, and a line that is exactly the
+ * Accept line accept. Answer…'s bare label is held as an answer though sending it closes nothing.
  */
 export const questionsClosedByDraft = (
   draft: string,
@@ -115,9 +115,14 @@ export const openQuestions = (snapshot: ThreadDecisionsSnapshot | null) =>
 export const askingOf = (question: ThreadDecisionQuestion) =>
   question.askedInRun ?? question.sourceMessageId;
 
-/** What `text` closes among `open`, as the server's rules read it, one run's asks being one asking. */
-const closingOfText = (text: string, open: ReadonlyArray<ThreadDecisionQuestion>) =>
-  closingFor(
+/**
+ * What `text` holds among `open`: what the server's closingFor closes, one run's asks being one
+ * asking, plus Answer…'s bare labels (`unfinishedLabels`). The server leaves a bare label open, but in
+ * the draft it is the question's line, so the row reads In draft, its buttons add nothing more, and
+ * Change and Remove find it.
+ */
+const closingOfText = (text: string, open: ReadonlyArray<ThreadDecisionQuestion>) => {
+  const closing = closingFor(
     text,
     open.map((question) => ({
       label: question.label,
@@ -125,6 +130,10 @@ const closingOfText = (text: string, open: ReadonlyArray<ThreadDecisionQuestion>
       askedAt: question.askedAt,
     })),
   );
+  const settled = new Set([...closing.answered, ...closing.dropped]);
+  const bare = unfinishedLabels(text, open).filter((label) => !settled.has(label));
+  return { answered: [...closing.answered, ...bare], dropped: closing.dropped };
+};
 
 const closedBy = (line: string, open: ReadonlyArray<ThreadDecisionQuestion>) => {
   const { answered, dropped } = closingOfText(line, open);

@@ -441,6 +441,17 @@ describe("answers added to the composer", () => {
     expect(summary("Q3: yes\nq5:\nQ4: ")).toBe("1 answer · Q5, Q4 unanswered");
   });
 
+  it("holds Answer…'s bare label in the draft: Accept adds nothing for it, and its line is its own", () => {
+    const open = [
+      { ...question("Q4", "newer", "open"), pick: "yes" },
+      { ...question("Q5", "newer", "open"), pick: "no" },
+    ];
+    const draft = "Q4: ";
+    const inDraft = questionsClosedByDraft(draft, { ...snapshot, questions: open });
+    expect(answerLines(open, "accept", inDraft)).toEqual([decisionMessages.accept(open[1]!)]);
+    expect(draftLineOf(draft, open[0]!, open)).toEqual({ line: "Q4:", own: true });
+  });
+
   it("finds the open questions whose line is only their label", () => {
     const open = [question("Q4", "newer", "open"), question("Q5", "newer", "open")];
     expect(unfinishedLabels("Q4: \nq5:\nQ9:\nQ4:", open)).toEqual(["Q4", "Q5"]);
