@@ -209,6 +209,28 @@ describe("closingFor", () => {
     // An answer that opens by asking to be told more is the judge's too (reply.ts ASKS_MORE, LEAD-475).
     ["a label asking to be told more closes nothing", "Q4: Explain further", [], []],
     ["a label asking why closes nothing", "Q4: why?", [], []],
+    // A label whose own colon ends its line has its answer on the next line, so an ask there is the judge's.
+    [
+      "a label alone on its line, then an ask under it, closes nothing",
+      "Q4:\nexplain further",
+      [],
+      [],
+    ],
+    ["a label alone on its line, then an answer under it, closes it", "Q4:\nmerge it", ["Q4"], []],
+    // Listed labels borrow the last one's doubt with its assent, on the assent path as after a colon.
+    ["listed labels with a doubtful assent close nothing", "Q3 and Q4 yes, not sure", [], []],
+    [
+      "an assent leading listed labels, then a doubt, closes nothing",
+      "yes to Q3 and Q4, not sure",
+      [],
+      [],
+    ],
+    [
+      "a comma list led by an assent, then a doubt, closes nothing",
+      "yes to Q3, Q4, not sure",
+      [],
+      [],
+    ],
     [
       "an ask word as a verb opening a real answer goes to the judge too",
       "Q4: explain the second option, then go with it",
