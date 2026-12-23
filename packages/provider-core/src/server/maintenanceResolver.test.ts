@@ -569,7 +569,8 @@ it.layer(
   const wrapperTree = (tempDir: string) => {
     const real = NodePath.join(tempDir, ".local/share/versioned-tool/versions/1.0.0");
     NodeFS.mkdirSync(NodePath.dirname(real), { recursive: true });
-    NodeFS.writeFileSync(real, "#!/bin/sh\necho 1.0.0\n", { mode: 0o755 });
+    // No script: a resolver that followed any script, marker or not, would walk past a `#!` launcher too.
+    NodeFS.writeFileSync(real, "\u007fELF native launcher\n", { mode: 0o755 });
     const localBin = NodePath.join(tempDir, ".local/bin");
     NodeFS.mkdirSync(localBin, { recursive: true });
     NodeFS.symlinkSync(real, NodePath.join(localBin, "versioned-tool"));
@@ -584,6 +585,11 @@ it.layer(
       wrapper: script("dotfiles-bin", `${DOTFILES_WRAPPER}exec versioned-tool "$@"\n`),
       wrapperCopy: script("worktree-bin", `${DOTFILES_WRAPPER}exec versioned-tool "$@"\n`),
       plain: script("plain-bin", '#!/bin/sh\nexec versioned-tool "$@"\n'),
+      // the marker, but not on the second line
+      offLine: script(
+        "offline-bin",
+        `#!/bin/sh\n# another wrapper\n${DOTFILES_WRAPPER.slice("#!/bin/sh\n".length)}exec versioned-tool "$@"\n`,
+      ),
     };
   };
   const resolveVersionedTool = (
@@ -622,7 +628,7 @@ it.layer(
   );
 
   it.effect.skipIf(windowsHost || !symlinksSupported)(
-    "leaves a dotfiles wrapper with nothing behind it, and a plain script, manual-only",
+    "leaves a dotfiles wrapper with nothing behind it, a plain script, and the marker off the second line, manual-only",
     () =>
       Effect.gen(function* () {
         const tempDir = yield* makeTempDir("t3-dotfiles-wrapper");
@@ -631,6 +637,7 @@ it.layer(
           [tree.wrapper],
           [tree.wrapper, tree.wrapperCopy],
           [tree.plain, tree.localBin],
+          [tree.offLine, tree.localBin],
         ]) {
           const capabilities = yield* resolveVersionedTool(tempDir, folders);
           expect(capabilities.update).toBeNull();
