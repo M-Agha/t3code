@@ -91,7 +91,7 @@ reasons are the ones they accepted.
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
 upstream release the fork sits on (`git merge-base fork/main upstream/main`). Today that is
-`v0.1.18-nightly.20261222.6614`, whose last upstream migration is 176.
+`v0.1.18-nightly.20261223.6683`, whose last upstream migration is 181.
 
 ### Questions and decisions
 
@@ -2246,9 +2246,10 @@ scrolled to one message, here or on a linked Mac.
   search on, so a hosted link lands the same way, and an MCP app's `openLink` passes it too
   (`messageLinkSearch`). A side chat starts the jump under its own key before it opens beside its
   parent, and so does a popped-out thread (`startPoppedOutMessageJump`; its window's router runs no
-  route, so the click goes without `?message=`: `ThreadContextChip.tsx`, `ThreadSendLink.tsx` and
-  `messageLinkSearch`). A modifier or middle click opens a new tab or window and starts no jump here (a middle
-  click raises `auxclick`, but WebKit may still send `click` with button 1). A jump still pending
+  route, so the click goes without `?message=`: `ThreadContextChip.tsx` and `messageLinkSearch`;
+  a send row's link starts it under the thread's key itself, `openThreadAt.ts`). A modifier or
+  middle click on a chip opens a new tab or window and starts no jump here (a middle click raises
+  `auxclick`, but WebKit may still send `click` with button 1). A jump still pending
   when every timeline of its thread closes (the person went elsewhere first) ends
   (`openJumpTimeline`), so coming back later does not jump. _Known limit:_ a remount keeps the jump
   only within one task (StrictMode, a re-keyed list): a timeline that closes and opens again a task
@@ -2266,24 +2267,28 @@ scrolled to one message, here or on a linked Mac.
   the row: its wrappers paint nothing past its box (`contain: content`). A new jump clears the last
   landing. A message the thread does not hold says "This message is not in the chat", after the
   jump has paged through the whole thread's history to look for it.
-- **Sender and recipient (C):** a folded message from another agent (`UserTimelineRow`) names its
-  sender as a link to the sender's thread (`FoldedMessageHeader`'s `openLabel`, drawn by
-  `FoldedSenderHeader` with `useOpenSender`; the toggle keeps the sender in its name). Where this client cannot open that thread (`canOpenSender` false: a
-  linked sender's machine not connected), the link and Open thread read it through the link that
-  names that machine (`openLinkedThreadRead`). A `t3_thread_send` work row names the thread it
-  reached as a link that opens it at the message it left there (`threadSendTarget` beside
-  `threadReadTarget` in `packages/client-runtime/src/work-log/itemDetail.ts`, from the output's
-  `threadId` and `messageId` and the input's `environmentId`; `ThreadSendLink`), titled "Thread"
-  where no title can be looked up.
+- **Sender and recipient (C), on upstream's links since 6683** (the owner's pick at the 6683
+  upgrade, 2026-12-23: take upstream's and add only what the fork had beyond it). Upstream's
+  2f1300481ed (#62957) names a folded message's sender as a link to its thread
+  (`FoldedMessageHeader`'s `onOpenLabel`) and every thread a tool call acted on as a link by name in
+  its work row (`ThreadNameLink`, from `threadActionReference`); both call `onOpenThread`, whose
+  opener (`useThreadLifecycle.tsx`) reads a thread on a linked machine this client does not reach
+  through its link (`readLinkedThreadOpen`), which the fork's own sender link used to do. The fork
+  adds one thing: a `t3_thread_send` row's link opens the thread at the message the send left
+  there (`useOpenThreadAt` in `openThreadAt.ts`, given `threadSendMessageId` from
+  `packages/client-runtime/src/work-log/itemDetail.ts`). It starts the jump under the key of the
+  timeline that opens: the thread's own (`scopedThreadKey`, wherever it opens: here, the panel or
+  a pop-out) before upstream's `onOpenThread`, or, for a linked machine this client is not
+  connected to, `linkedThreadTimelineKey` through `openLinkedThreadRead` with the message.
+  _Superseded:_ the fork's `FoldedSenderHeader`, `useOpenSender` and `ThreadSendLink` (6683).
+  _Known limit:_ upstream's links are buttons, so a modifier click opens no new tab.
 - _Not chosen_ (implementation choices, not the owner's): a hash instead of a query (citations
   already ride the hash, `assistantCitationFromLocation`); ChatView reading the search param (the
   route drops it once, so no later render can jump again).
 - **Where:** `apps/web/src/messageLinkRoute.ts` (the route's search, `messageLinkSearch`),
   `apps/web/src/components/chat/pinnedJumpStore.ts` (`openJumpTimeline` too),
   `apps/web/src/components/chat/ThreadPinned.tsx` (`usePinnedJump`'s `ready`, `useJumpLanding`,
-  `foldsHolding`), `apps/web/src/components/chat/ThreadSendLink.tsx` (`ThreadSendLink`,
-  `useThreadTarget`), `apps/web/src/components/chat/FoldedSenderHeader.tsx`
-  (`FoldedSenderHeader`, `useOpenSender`).
+  `foldsHolding`), `apps/web/src/components/chat/openThreadAt.ts` (`useOpenThreadAt`).
 - **Seams in upstream files:** `packages/shared/src/threadLinks.ts` (`splitMessage`, the
   `messageId` in each form), `packages/shared/src/threadLinksCopy.ts`,
   `apps/server/src/mcp/McpInvocationContext.ts` (`threadLinkFor`'s `messageId`),
@@ -2298,12 +2303,9 @@ scrolled to one message, here or on a linked Mac.
   `apps/web/src/components/chat/LinkedThreadPane.tsx` (its key),
   `apps/web/src/components/chat/MessagesTimeline.tsx` (`ready`, `useJumpLanding` and
   `openFoldHolding`, which reads `foldsHolding`),
-  `apps/web/src/components/chat/TimelineUserMessageRow.tsx` (`FoldedMessageHeader`'s `openLabel`
-  prop and its early return to `FoldedSenderHeader`, which draws the same label, summary and
-  chevron; the user row calls `useOpenSender`),
-  `apps/web/src/components/chat/TimelineWorkEntryRow.tsx` (`useThreadReadTarget` calls
-  `useThreadTarget`; the row renders `ThreadSendLink`),
-  `packages/client-runtime/src/work-log/itemDetail.ts` (`threadSendTarget`); their tests
+  `apps/web/src/components/chat/TimelineWorkEntryRow.tsx` (`WorkEntryLogRow` calls
+  `useOpenThreadAt` for a send's reference and passes it to `ThreadNameLink` as `onOpenThread`),
+  `packages/client-runtime/src/work-log/itemDetail.ts` (`threadSendMessageId`); their tests
   `packages/shared/src/threadLinks.test.ts`,
   `packages/client-runtime/src/work-log/itemDetail.test.ts`,
   `apps/web/src/components/chat/MarkdownThreadLink.browser.test.tsx`,
@@ -2311,7 +2313,7 @@ scrolled to one message, here or on a linked Mac.
   `apps/web/src/components/chat/MessagesTimeline.browser.test.tsx`.
 - **Tests:** `packages/shared/src/threadLinks.test.ts` "carries a message id in a v2 and a hosted
   link, …", "refuses a v2 message tail holding another query, …" and "escapes a v2 message id as a
-  hosted segment, …"; `apps/web/src/messageLinkRoute.test.ts`; `packages/client-runtime/src/work-log/itemDetail.test.ts` "threadSendTarget";
+  hosted segment, …"; `apps/web/src/messageLinkRoute.test.ts`; `packages/client-runtime/src/work-log/itemDetail.test.ts` "threadSendMessageId";
   the scenario `scripts/scenarios/message-link-opens-thread-at-message.e2e.ts` (the real app and
   server, a local ACP agent: a link in one thread opens another at a user message, a reply, a reply
   folded inside a "Worked" group (its fold opens) and a sent message, lands, highlights and focuses
@@ -2327,19 +2329,17 @@ scrolled to one message, here or on a linked Mac.
   `MarkdownThreadLink.browser.test.tsx` "opens a message link at its message, …" and "opens a
   message link to a side chat in its parent's tab, …"; `McpAppFrame.browser.test.tsx` "opens a
   same-environment message link in T3 at that message" (a fork `it` beside upstream's);
-  `MessagesTimeline.browser.test.tsx` "names the sender as a link to its thread, …" and "names the
-  thread a send reached as a link to the message it left, …" (a modifier or middle click starts no jump).
+  `MessagesTimeline.browser.test.tsx` "opens the thread a send reached at the message it left, …"
+  (here, and on a linked machine this client is not connected to; it fails with the hook returning
+  null). The sender link is upstream's, held by its "folds a message from another agent into a
+  one-line preview".
 - **Conflict guidance:** if upstream gives the thread route a `validateSearch` of its own, merge
   `message` into it and keep the `beforeLoad` redirect. If upstream changes `threadLinks.ts`'s v2
   or hosted grammar, keep `?message=` parsing after the thread id and the old form parsing. If
   `LinkedThreadPane` changes its timeline key, change `linkedThreadTimelineKey` with it. If
-  upstream's folded header gains a control of its own, keep the sender link outside the toggle; if
-  it changes its label, summary or chevron, change `FoldedSenderHeader` with it (6559's #60290 gave
-  both spans a `dir`; upstream's "truncates a right-to-left folded preview from its end" reads the
-  label from the fork's "Open thread: Agent" button, since the toggle holds the summary alone).
-  `useThreadReadTarget`'s body moved to `ThreadSendLink.tsx`'s `useThreadTarget`: if upstream
-  changes it, carry the change there (6303's e783df705d, the title read through
-  `quietThreadShellAtom`, was carried).
+  upstream's `ThreadNameLink` or the work row's `threadLink` changes how it opens a thread, give a
+  send's link its message the new way. If upstream's opener starts opening a thread at a message
+  itself, drop `useOpenThreadAt` for it.
 
 ### T3 Code (Fork) tools
 
@@ -2880,65 +2880,52 @@ by hand only from the CLI (`t3 workflow start`); the Workflows page has no start
 ### Telemetry off by default
 
 The owner's ask (2026-12-08): nothing leaves the machine for T3 or its vendors unless the owner turns
-it on, whatever the environment. Upstream sends product analytics and relay traces by default
-outside CI. The fork makes every such sender off by default; the opt-in is upstream's own switch,
-`T3CODE_TELEMETRY_ENABLED=true`, and the off switches stay (`DO_NOT_TRACK=1`,
-`T3CODE_TELEMETRY_ENABLED=false`, a managed policy's `limits.telemetry: false`, and for OTLP
-`T3CODE_OTEL_SDK_DISABLED`). The official and Nightly apps, which run upstream's code, are switched
-off by the dotfiles' environment instead.
+it on, whatever the environment. The official and Nightly apps, which run upstream's code, are
+switched off by the dotfiles' environment instead.
 
-**Inventory** (swept 2026-12-08 at upstream 5864 for PostHog, ingest, Sentry, `crashReporter`,
-OTLP exporters, `sendBeacon`, telemetry, analytics and T3's hosts):
+- **Since 6683: upstream's levels, with Off as the default** (the owner's pick at the 6683 upgrade,
+  2026-12-23: take upstream's system and change only its default). Upstream's bb67dbd237b
+  (#56412, "tiered telemetry system") gives every host and device a saved level, Off, Minimal or
+  Full (Settings → General → Privacy & telemetry; `docs/user/telemetry.md`), and every sender
+  follows it: usage events, Full's health and error reports (`HealthTelemetry.ts`,
+  `DefectReporter.ts`, the web's `clientErrorReporting.ts`, all through `AnalyticsService`), agent
+  feedback delivery, and relay traces (`isRelayTracingEnabled`, the web's `relayTracingConsent`).
+  `resolveTelemetryStatus` (`packages/shared/src/otelEnvironment.ts`) reads, in order: a managed
+  policy's `limits.telemetry: false`, `DO_NOT_TRACK`, `T3CODE_TELEMETRY_ENABLED=false`,
+  `T3CODE_TELEMETRY_TIER`, `T3CODE_TELEMETRY_ENABLED=true` (a saved Off reads as Minimal), CI, then
+  the saved level. Upstream's default for a missing saved level is Minimal; the fork's
+  `DEFAULT_TELEMETRY_TIER` (`packages/contracts/src/settings.ts`) is `off`, so with no saved level
+  and no opt-in variable nothing is sent. The ways on: a level the owner picks in Settings, or
+  `T3CODE_TELEMETRY_ENABLED=true` or `T3CODE_TELEMETRY_TIER` in the server's environment (the
+  desktop app's login shell; upstream holds a desktop host at "paused" until that shell answers).
+  A choice on another device of the owner's only lowers this host by itself; raising it asks first
+  and reaches only the hosts selected (upstream's fleet sync, `telemetryFleet.logic.ts`), so an
+  official client connected here never turns it on unasked.
+- _Superseded (6683):_ the fork's own seams from 2026-12-08 to 2026-12-17: `enabledByDefault` and
+  `enabledAtStartup` in `AnalyticsService.ts`, `?? false` in `isRelayTracingEnabled`, the web's
+  `relayTelemetryEnabled` and `primaryRelayTracingAllowedAtom` answers, the desktop IPC's
+  undecided answer (`window.ts`), and `DesktopShellEnvironment.ts`'s held-back cached and fallback
+  opt-ins. Upstream's levels cover each (its desktop shell wait included), so those files are
+  upstream's again.
+- **Inventory** (swept 2026-12-08 at 5864, again 2026-12-23 at 6683: no new sender file; upstream's
+  new senders go through `AnalyticsService`):
 
-| Sender (where)                                                                                                                                                                                                                                                                                    | Before                                                    | After                                    | Turned on by                                                                                                         |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| Product analytics: PostHog batches to `ingest.t3.codes` with a built-in key (`apps/server/src/telemetry/AnalyticsService.ts`); carries every `record` call, clients' reported events and agent feedback                                                                                           | on outside CI                                             | off                                      | `T3CODE_TELEMETRY_ENABLED=true` in the server's environment, or in the desktop's login shell                         |
-| Relay connection traces: OTLP to Axiom with a build-time token (`isRelayTracingEnabled` in `packages/shared/src/otelEnvironment.ts`; sent through `RelayTracing.layer` from `apps/server/src/cloud/relayTracing.ts` (used by `server.ts` and `cli/connect.ts`) and `apps/web/src/lib/runtime.ts`) | on outside CI, when the build has a token                 | off                                      | `T3CODE_TELEMETRY_ENABLED=true`: the server's in its environment at start; the desktop app's also in its login shell |
-| The same traces from a web build before its server answers, or from a server whose config lacks the answer (`relayTelemetryEnabled` in `apps/web/src/cloud/publicConfig.ts`, `primaryRelayTracingAllowedAtom` in `apps/web/src/state/server.ts`)                                                  | on                                                        | off until the server says                | the server it pairs with opting in                                                                                   |
-| Your own OTLP export: server traces, metrics and logs (`Observability.ts`, `serverLogger.ts`), desktop traces and logs (`DesktopObservability.ts`), browser traces relayed by the server (`clientTracing.ts`, `http.ts`)                                                                          | off: no built-in endpoint                                 | unchanged                                | `T3CODE_OTLP_*_URL`, `OTEL_EXPORTER_OTLP_*`, or a URL in Settings → Diagnostics                                      |
-| Agent feedback reports (`FeedbackStore.ts`, sent as anonymous analytics events)                                                                                                                                                                                                                   | off (setting)                                             | off; analytics must be on too            | Settings → Labs → Agent feedback, plus `T3CODE_TELEMETRY_ENABLED=true`                                               |
-| Mobile crash reports through the relay (`apps/mobile/.../observe.ts`, `RenderErrorBoundary.tsx`) and connection traces (`tracing.ts`, `diagnosticsSetting.ts`)                                                                                                                                    | on in a build with a relay URL (traces: with a token too) | **unchanged** (rule 5: mobile untouched) | the app's Diagnostics switches                                                                                       |
+| Sender (where)                                                                                                                                                                                                           | Upstream's default                                        | The fork's                               | Turned on by                                                                    |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------- |
+| Usage events, Full's health and error reports, agent feedback delivery: batches to `ingest.t3.codes` (`apps/server/src/telemetry/AnalyticsService.ts`)                                                                   | Minimal outside CI                                        | Off                                      | a level in Settings, `T3CODE_TELEMETRY_ENABLED=true` or `T3CODE_TELEMETRY_TIER` |
+| Relay connection traces: OTLP to Axiom with a build-time token (`apps/server/src/cloud/relayTracing.ts` for `server.ts` and `cli/connect.ts`, `apps/web/src/lib/runtime.ts`)                                             | on at Minimal and Full, when the build has a token        | Off; and fork builds carry no token      | as above; `build.sh` refuses a token, so a fork build sends none                |
+| Your own OTLP export: server traces, metrics and logs (`Observability.ts`, `serverLogger.ts`), desktop traces and logs (`DesktopObservability.ts`), browser traces relayed by the server (`clientTracing.ts`, `http.ts`) | off: no built-in endpoint                                 | unchanged                                | `T3CODE_OTLP_*_URL`, `OTEL_EXPORTER_OTLP_*`, or a URL in Settings → Diagnostics |
+| Mobile crash reports through the relay (`apps/mobile/.../observe.ts`, `RenderErrorBoundary.tsx`) and connection traces (`tracing.ts`, `diagnosticsSetting.ts`)                                                           | on in a build with a relay URL (traces: with a token too) | **unchanged** (rule 5: mobile untouched) | the app's Diagnostics switches                                                  |
 
-`apps/mobile-nitro` has a connection-traces setting (default on) that nothing reads; the fork never
-builds either mobile app (install.sh builds the desktop only). Not senders, or not the fork's to
-switch: `packages/contracts/src/relay.ts` (the relay's ingest route, which runs on T3's servers in
-`infra/relay`); the desktop's resource monitor (local IPC); the dev runner, which already sets
-`T3CODE_TELEMETRY_ENABLED=false`; and the provider CLIs' own telemetry (Claude Code, Codex, the
-Cursor SDK). Functional traffic, left on: the model manifest from raw.githubusercontent.com, update
-checks (electron-updater, `t3 update`), T3 Connect (relay, Clerk sign-in, Publish agent activity,
-each behind its own sign-in or setting), provider sign-in and usage limits, MCP OAuth, speech and
-devices.
+`apps/mobile-nitro` has a connection-traces setting (default on) that nothing reads; the fork
+never builds either mobile app (install.sh builds the desktop only). Not senders, or not the
+fork's to switch: `packages/contracts/src/relay.ts` (the relay's ingest route, which runs on T3's
+servers in `infra/relay`); the desktop's resource monitor (local IPC); the dev runner, which sets
+`T3CODE_TELEMETRY_ENABLED=false`; and the provider CLIs' own telemetry. Functional traffic, left
+on: the model manifest from raw.githubusercontent.com, update checks, T3 Connect (relay, Clerk
+sign-in, Publish agent activity, each behind its own sign-in or setting), provider sign-in and
+usage limits, MCP OAuth, speech and devices.
 
-- **Desktop opt-in:** the desktop starts its server before it has read the login shell. Analytics
-  then waits for the shell's value when the app's own environment has none (`enabledAtStartup`), so
-  `T3CODE_TELEMETRY_ENABLED=true` in a shell profile works as upstream's docs say. The renderer's
-  relay traces wait the same way: the desktop answers "undecided" (`null`) until the shell is read,
-  then the shell's value decides (`installRelayTelemetryEnabled` in `window.ts`). The server's own
-  relay tracing resolves its config once at start, so it needs the variable in the app's
-  environment. Fork builds carry no relay-tracing token anyway (the repo's `.env` has none), so no
-  relay trace is sent either way.
-- **Cached shell values:** the desktop restores the last shell's environment from a cache before the
-  shell answers, and a fallback shell's answer keeps cached values it lacks. A cached opt-in is not
-  restored (`isTelemetryOptIn` in `DesktopShellEnvironment.ts`): it waits for the current shell, so
-  an opt-in the owner has since removed sends nothing. A cached opt-out still applies at once.
-- **When each reader samples** (so what a later shell answer can still change in the same launch):
-  - analytics' start gate (`enabledAtStartup`, the managed policy) once, at the server's start: a
-    `T3CODE_TELEMETRY_ENABLED=false` there, a restored cached one included, keeps it off for the
-    launch. Per event it then rereads `DO_NOT_TRACK`, the pending flag and, while it waited for the
-    shell, `T3CODE_TELEMETRY_ENABLED`; so a cached `DO_NOT_TRACK=1` that the user's shell clears
-    lets an opted-in launch send from then on;
-  - the server's relay config once, at start (no opt-in then, no exporter for the launch); per span
-    it rereads the same switches;
-  - the desktop IPC rereads the environment on each call, and each renderer instance keeps the first
-    answer that is not `null`; a reload asks again, so it can take a value the shell has since
-    resolved.
-    So after a cached `T3CODE_TELEMETRY_ENABLED=false`, an opt-in added to the profile reaches
-    analytics on the next launch, and a renderer on its next reload. The server's relay tracing
-    needs the opt-in in its own environment at startup: it can resolve before the shell answers, and
-    a cached opt-in is withheld, so a profile opt-in alone can miss it.
-- **Fallback shells:** when the user's own shell does not answer, a fallback shell's PATH and
-  opt-outs are used, never an opt-in it brings (`DesktopShellEnvironment.ts`, the `probe`); the
-  app's own opt-in stays. Only the app's environment or the user's own shell can turn telemetry on.
 - **No relay token in a fork build:** `scripts/fork/build.sh` refuses to build when
   `T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN` or `VITE_RELAY_OTLP_TRACES_TOKEN` resolves non-blank, as it
   asks the build's own loader (`loadRepoEnv` in `scripts/lib/public-config.ts`) under the build's
@@ -2948,59 +2935,44 @@ devices.
   same command, so the step gets exactly the environment that passed: the packager, and `build-exe`,
   which bakes the token into the `t3` runtime install.sh seeds as the service
   (`apps/server/vite.config.ts`). The packager's command also unsets `T3CODE_DESKTOP_SKIP_BUILD`, so
-  it never reuses an older bundle, and the update-feed variables.
-  Limits, _unverified_: a mise shim further down a step (the packager, or build-exe's `vp pack`;
-  one was seen re-applying `[env]` after the unsets) could bring those variables back, or a token an
-  `[env]` sets only later; vite or `vp` loading `.env` or `.env.local` into `process.env` could bring
-  the variables back (a token there is refused). Neither was traced through a real packager or
-  build-exe.
-  The web app's relay answer is a boolean from the server it pairs with, and an upstream server
-  answers `true` by default; without a token no relay exporter exists, whatever that answer.
-- **Seams:** `packages/shared/src/otelEnvironment.ts` (`?? false` in `isRelayTracingEnabled`;
-  `isCiEnvironment` and `CI_VARIABLES` deleted, as nothing else read them);
-  `apps/server/src/telemetry/AnalyticsService.ts` (`enabledByDefault` and `enabledAtStartup`);
-  `apps/web/src/cloud/publicConfig.ts` (`relayTelemetryEnabled` returns the server's answer alone,
-  and `null` with no window); `apps/web/src/state/server.ts` (`=== true` in
-  `primaryRelayTracingAllowedAtom`); `apps/desktop/src/ipc/methods/window.ts` (`null` before the
-  shell is read); `apps/desktop/src/shell/DesktopShellEnvironment.ts` (a cached opt-in is not
-  restored, and a fallback shell's opt-in is dropped); `isTelemetryOptIn` in `otelEnvironment.ts`;
-  `scripts/fork/build.sh` (the relay-token refusal);
-  the docs `docs/user/telemetry.md` and `docs/internals/08_product-analytics.md`. Each code seam
-  carries a `Fork:` comment naming this section.
-- **Tests:** `AnalyticsService.test.ts` runs every test on an empty host environment (its `it.layer`
-  provides `HostProcess.Environment`), so a runner's `DO_NOT_TRACK=1` cannot switch its sending
-  cases off; a test that needs a variable provides its own. The block stubs `DO_NOT_TRACK=1` and
-  `T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING=1` into `process.env` (`vi.stubEnv`), so without that
-  layer its three sending cases fail on every runner. Since 6559 upstream's "refreshes the cached
-  desktop telemetry setting" case opts in with `T3CODE_TELEMETRY_ENABLED="true"` where upstream
-  deletes the variable to fall back to default-on. Its "sends nothing without
-  T3CODE_TELEMETRY_ENABLED outside CI, and sends when true" and "under the desktop, only the login shell's T3CODE_TELEMETRY_ENABLED=true
-  sends"; `packages/shared/src/otelEnvironment.test.ts` "is off by default and on with T3CODE_TELEMETRY_ENABLED=true";
-  `apps/server/src/cloud/relayTracing.test.ts` "reports the server's relay tracing policy";
-  `apps/desktop/src/ipc/methods/window.test.ts` "reads the desktop host opt-out";
-  `apps/desktop/src/shell/DesktopShellEnvironment.test.ts` "holds back a cached telemetry opt-in until the user's shell
-  answers" and "takes PATH and opt-outs from a fallback shell, never its opt-in";
-  `forkServiceRuntime.test.ts` "refuses to build with a relay traces token in the environment,
-  .env.local or .env"; `runtime.test.ts` "exports only the spans after the desktop's undecided
-  answer turns into an opt-in"; `apps/web/src/state/server.test.ts` "reads a config without a relay tracing answer as
-  off"; `apps/web/src/cloud/publicConfig.test.ts` "gives no relay tracing answer without a window"; the hosted-app
-  cases in `apps/web/src/lib/runtime.test.ts`. Each fails with its seam reverted (2026-12-08), and so
-  do `forkServiceRuntime.test.ts`'s "refuses a relay traces token a mise [env] adds from a step's
-  own mise exec on, before that step" and "refuses a relay traces token in a fresh clone before its
-  dependencies are installed" (2026-12-09).
-  Upstream's tests that assumed default-on were given the opt-in rather than changed in meaning.
+  it never reuses an older bundle, and the update-feed variables. Limits, _unverified_: a mise shim
+  further down a step (the packager, or build-exe's `vp pack`) could bring those variables back, or
+  a token an `[env]` sets only later; vite or `vp` loading `.env` or `.env.local` into
+  `process.env` could bring them back (a token there is refused).
+- _Known limits:_ (a) the first-run welcome page (`WelcomePage.tsx`'s `TelemetryNotice`) still says
+  "T3 Code collects pseudonymous product usage data …" unless a lock turns it off: upstream's copy,
+  untranslated fork copy otherwise, and it points to Settings, which shows Off. (b) Two relay-trace
+  gates read the environment alone, with no saved level, so they stay off at a level chosen in
+  Settings until `T3CODE_TELEMETRY_ENABLED=true` is set too: the server's own relay client config
+  (`resolveRelayClientTracingConfig`, `apps/server/src/cloud/publicConfig.ts`) and the desktop IPC's
+  answer to its renderer (`installRelayTelemetryEnabled`, `window.ts`). Fork builds carry no relay
+  token, so no relay trace is sent either way.
+- **Seams:** `packages/contracts/src/settings.ts` (`DEFAULT_TELEMETRY_TIER`, with a `Fork:` comment
+  naming this section); the default lines of `docs/user/telemetry.md` and
+  `docs/internals/08_product-analytics.md`; `scripts/fork/build.sh` (the relay-token refusal).
+- **Tests:** `AnalyticsService.test.ts` "(fork) sends nothing with no saved level, and sends once
+  opted in", and its harness saves Minimal for upstream's cases, which assumed it as the default
+  (a case's own saved level wins; `noSavedTier` leaves it unsaved);
+  `packages/shared/src/otelEnvironment.test.ts` "(fork) is off with no saved level and no opt-in"
+  and "uses the saved choice, with Off as the default"; `apps/server/src/serverSettings.test.ts`
+  "reads telemetry as off from a settings file that exists but cannot be read" (a first run reads
+  off); `apps/server/src/cloud/relayTracing.test.ts` "reports the server's relay tracing policy to
+  clients"; `apps/desktop/src/ipc/methods/window.test.ts` (the opt-in in upstream's two cases, and
+  off without it). With the default put back to `minimal` (2026-12-23) the two fork cases and the
+  three changed assertions fail. `forkServiceRuntime.test.ts` "refuses to build with a relay traces
+  token in the environment, .env.local or .env" and its two sibling cases hold `build.sh`.
 - **Tripwire:** `scripts/fork/telemetry-senders.test.ts` greps the apps' and packages' sources for
-  sender markers (OTLP exporter constructors and deep imports, `RelayTracing.layer`, Axiom's header and host, PostHog,
-  the ingest host, Sentry, `crashReporter`, `expo-observe`, `sendBeacon`) and fails when the list of
-  files differs from its own. It catches a new file, not a new sender inside a listed one, nor a
-  sender built some other way (a plain HTTP post to a new host).
-- **Conflict guidance:** when upstream changes a seam, keep its default off and its opt-in on
-  `T3CODE_TELEMETRY_ENABLED`. When upstream adds a sender (the tripwire fails, or a listed file's
-  diff in the rebase shows one), re-apply the fork's default to it: off unless the existing variable
-  or a setting turns it on, a test that fails without that, a row above, and the file in the
-  tripwire's list. If upstream brings back a reader of `isCiEnvironment` for a default, give that
-  reader `false` instead. A new upstream test expecting default-on gets the opt-in in its
-  environment. On each rebase, read `git diff <old>..<new>` of the inventory's files.
+  sender markers (OTLP exporter constructors and deep imports, `RelayTracing.layer`, Axiom's header
+  and host, PostHog, the ingest host, Sentry, `crashReporter`, `expo-observe`, `sendBeacon`) and
+  fails when the list of files differs from its own. It catches a new file, not a new sender inside
+  a listed one, nor a sender built some other way (a plain HTTP post to a new host).
+- **Conflict guidance:** keep `DEFAULT_TELEMETRY_TIER` at `off`; if upstream moves the default
+  elsewhere, put `off` there. When upstream adds a sender (the tripwire fails, or a listed file's
+  diff shows one), check that it follows the level; if it does not, give it the fork's default:
+  off unless a level or the opt-in variable turns it on, a test that fails without that, a row
+  above, and the file in the tripwire's list. A new upstream test that assumes Minimal by default
+  gets the opt-in (a saved level or the variable). On each rebase, read
+  `git diff <old>..<new>` of the inventory's files.
 
 ### Tundra branding
 
@@ -3144,6 +3116,9 @@ their own install layout stays manual-only, and the wrapper is one.
   the busy message. For Codex the update closes idle Codex sessions, a running turn makes it fail as
   busy after 5 s, and on a Homebrew install the button runs `brew upgrade --cask codex`. Codex
   follows the wrapper all the same: that is upstream's own behaviour for any Codex it can update.
+- Automatic updates: upstream's `ProviderAutoUpdate.ts` (its release record stored since 6683,
+  migration 177) installs any provider that can update once `autoUpdateProviders` is on, so with
+  it on Claude and Codex now update by themselves through this. It is off by default.
 - Limits: the PATH narrowed past the wrapper is used only for the lookup, since an update runs in the
   resolved environment, so a dispatcher behind the wrapper is not followed; a wrapper over 16 KB is
   not read and stays manual-only.
@@ -3225,8 +3200,9 @@ their own install layout stays manual-only, and the wrapper is one.
    their test, and the same refusals in upstream's second mobile client, `apps/mobile-nitro`
    (`composerParkRefusal.ts`, called first in `Composer.tsx`'s `performSend` (called from `send`; one function before 6559), and its test): `/park` must
    never reach the provider from any client, and neither has a Parked tab.
-6. **Every telemetry and trace sender stays off by default** ("Telemetry off by default"):
-   `T3CODE_TELEMETRY_ENABLED=true` or a setting the owner turns on is the only way on.
+6. **Every telemetry and trace sender stays off by default** ("Telemetry off by default"): a
+   level the owner picks in Settings, `T3CODE_TELEMETRY_ENABLED=true` or `T3CODE_TELEMETRY_TIER`
+   is the only way on (`DEFAULT_TELEMETRY_TIER` is `off`).
 
 ## Rebasing onto upstream
 
@@ -3270,7 +3246,11 @@ and `verifyRefusal` say the main refusals, and the others are in `requireNode` a
 - `suite` and `verify` run the workspace packages' test scripts side by side (`suiteRun` in the
   script says how many at once, and why no more), each in full, naming it when it starts and
   printing its output whole when it ends; their children never see the T3 service's `T3CODE_PORT`
-  and `T3CODE_HOST` ("Known noise").
+  and `T3CODE_HOST` ("Known noise"). A package's test script is a package.json `test` script or, since 6683
+  (upstream's Vite+ remote task cache, #63181 and after), a `test` task in its `vite.config.ts`
+  (`run.tasks.test`), which `vp run --filter <name> test` runs alike (`testPackages`). The 6683
+  baseline first ran without the tasks: 26 packages, web, desktop, shared, contracts and
+  client-runtime among the 14 missed.
 
 Read the plan before every upgrade. Its test, `scripts/fork/upstream-sync.test.ts`, runs from the
 repo root (`vp test run scripts/fork/upstream-sync.test.ts`) or from `scripts/` through the
@@ -3591,8 +3571,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
      `composerInlineTokenPaste.ts`'s `importPastedComposerText` take upstream's parsed
      `PastedComposerClipboard` (`readPastedComposerClipboard`), and strip its `text`; upstream's
      paste-to-focus, `ChatComposer.tsx`'s `pasteTextAtEnd`, passes that `clipboardPaste` on its
-     plain-text exit too (upstream passes none there), so a paste into a blurred composer strips them
-     as well (its case in `ChatView.parked.browser.test.tsx`). If upstream rewrites any of these hooks, keep each call in the same place;
+     plain-text exit (the fork's hunk until 6683, upstream's own since), so a paste into a blurred
+     composer strips them as well (its case in `ChatView.parked.browser.test.tsx`). If upstream rewrites any of these hooks, keep each call in the same place;
      "Parked items" (Undo) says why.
      `ChatComposer.tsx` builds that prop from the record it kept on delete (its label cleaned, equal
      to the chip's) and `parkedChipRestorable`, and restores the kept record of every returning chip
@@ -3601,8 +3581,9 @@ it fails instead. The steps below are what the script encodes and what stays a p
      `actions` to the Tracker and its `chipRestorable` to the composer as `parkedChipRestorable`.
      It also puts `useReopenWithUndo` and `useDismissWithUndo` in the Tracker's actions (`reopen` and
      `dismiss`, so their toasts outlive the panel), and `questionsHeld` (from `threadDecisions`,
-     `serverVisibleTurnItems`, `serverProjection`'s messages and runs, and `optimisticUserMessages`;
-     "Hidden while a send is judged"), and keys the composer menu's `parkAvailable` and the panel's
+     `serverConversationRows` (since 6683, when upstream dropped `serverVisibleTurnItems` for
+     per-kind row selections; the hold reads only user messages), `serverProjection`'s messages and
+     runs, and `optimisticUserMessages`; "Hidden while a send is judged"), and keys the composer menu's `parkAvailable` and the panel's
      `onAddParked` on `parkOffered`, which is `threadParks` (contracts) of the thread; `threadParks`
      reads `isDelegatedAppThread`, whose parameter `packages/contracts/src/orchestrationV2.ts`
      widens to take the null `delegatedFrom` of client-runtime's `EnvironmentThreadShell`.
@@ -3895,7 +3876,11 @@ uninstall`, then reopen it.
   the end are new there, and `AnalyticsService.test.ts` and "fetches the selected worktree base"
   passed; that upgrade's verify failed the same seventeen and no other. `ClaudeAdapter.test.ts` is
   a file the fork changes too (an assert on the fork's tools section), so its case also fails
-  `check:changed` and the fork test files. A `t3` failure not listed here is new.
+  `check:changed` and the fork test files. On the plain `v0.1.18-nightly.20261223.6683` tag (its
+  baseline) fifteen fail, each again when its file runs alone there: every one listed below but
+  `AnalyticsService.test.ts`'s, "fetches the selected worktree base", "restores a staged ignored …"
+  and `ClaudeAdapter.test.ts`'s "retries a timed-out MCP command …", which passed. A `t3` failure
+  not listed here is new.
   - `apps/server/src/assets/AssetAccess.test.ts` "issues URLs the contracts accept for images in
     deeply nested folders": `mkdir` fails with `ENAMETOOLONG`, the nested path passing macOS's
     1024-byte path limit.
@@ -3965,7 +3950,8 @@ uninstall`, then reopen it.
   `v0.1.17-nightly.20261217.6360` tag and in its verify, and on the plain
   `v0.1.17-nightly.20261217.6386` tag and in its verify, and on the plain
   `v0.1.18-nightly.20261221.6559` tag and in both its verifies, and on the plain
-  `v0.1.18-nightly.20261222.6614` tag and in its verify; the fork does not touch
+  `v0.1.18-nightly.20261222.6614` tag and in its verify, and on the plain
+  `v0.1.18-nightly.20261223.6683` tag and in its verify; the fork does not touch
   `packages/provider-pi`.
 - `apps/web/src/components/chat/useChatShortcuts.browser.test.tsx` "steps find matches with Mod+G
   and Mod+Shift+G from the find input" and "lets the find input take Mod+Shift+G before the branch
@@ -3979,10 +3965,9 @@ uninstall`, then reopen it.
   those upgrades' verifies.
 - `apps/web/src/components/files/FilePreviewPanel.browser.test.tsx` "does not rewrite a file with
   mixed line endings reloaded from disk" (upstream's new case, #58426, 727ae1b7be1) fails on the
-  plain `v0.1.17-nightly.20261217.6386`, `v0.1.18-nightly.20261221.6559` and
-  `v0.1.18-nightly.20261222.6614` tags (their baselines) and in those upgrades' verifies; the fork
-  changes nothing under
-  `apps/web/src/components/files/`.
+  plain `v0.1.17-nightly.20261217.6386`, `v0.1.18-nightly.20261221.6559`,
+  `v0.1.18-nightly.20261222.6614` and `v0.1.18-nightly.20261223.6683` tags (their baselines) and in
+  those upgrades' verifies; the fork changes nothing under `apps/web/src/components/files/`.
 - `apps/web/src/components/ComposerPromptEditorTiptap.citationDraft.browser.test.tsx` "keeps the
   citation comment open and draft intact when undoing past the comment's own edits" fails on the
   plain `v0.1.17-nightly.20261216.6303` tag (its baseline) and in that upgrade's verify; the fork
@@ -4034,3 +4019,19 @@ uninstall`, then reopen it.
   `env -u T3CODE_PORT -u T3CODE_HOST`: with the service's values inherited, every web browser test
   that renders `AppRoot` over the fake environment hangs to its 15 s timeout (checked on the plain
   `v0.1.12-nightly.20261121.5024` tag, 2026-11-20). `upstream-sync.ts` clears them for its children.
+- `verify`'s `check:changed` kills a step after 900 s, and an upgrade's test step (129 files at 6683) can pass that under load: it then reads TIMEOUT, not a failure. Run `verify` again with
+  `CHECK_CHANGED_TIMEOUT=3000` (it took 770 s that time).
+- The `v0.1.18-nightly.20261223.6683` upgrade's suites ran beside other work on this Mac (load
+  averages from 10 to 76), in its baseline and its verifies alike. Each failure outside the plain
+  tag's own passed when its file ran alone, so read these as load: `apps/desktop`'s
+  `DesktopCliCommand.test.ts` "in WSL-only mode installs t3 in the distro, …",
+  `DesktopCliShim.test.ts` "keeps the install's T3 home under sudo, …" and
+  `DesktopBackendManager.test.ts` (above); `packages/client-runtime`'s
+  `benchmarks/routingAndFailover.test.ts`; mobile's `ThreadMarkdownImage.test.tsx` "still renders an
+  SVG …"; and web's `MarkdownCodeBlock`, `PullRequestSummaryTab`,
+  `PullRequestDetailPanel.permissions`, `ProviderModelsSection`, `SecretSourceInput`,
+  `useReviewFilePatches`, `BranchToolbarEnvironmentSelector`, `ChatView`, `MessagesTimeline`,
+  `clientPersistenceStorage` and `ThreadDecisions.question-panel` tests. One of the question
+  panel's was no load: "gives way to the agent's own pending question" also failed alone (2 runs in
+  7), as `emitThreadEvent` (`apps/web/test/fakeEnvironment.ts`) threw when the Tracker's snapshot
+  showed before the thread's own subscription was live. It waits for the subscription now.
