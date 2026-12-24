@@ -114,6 +114,7 @@ import { getProviderSummary } from "@t3tools/client-runtime/provider-status";
 import { AddProviderInstanceDialog } from "../settings/AddProviderInstanceDialog";
 import { useDesktopCliCommand } from "../settings/CliCommandSettingsRow";
 import { useTelemetryLockedOffMessage } from "../settings/TelemetrySettings";
+import { telemetryFleet } from "~/lib/telemetryFleet";
 import { TerminalViewport } from "../ThreadTerminalDrawer";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import {
@@ -447,10 +448,17 @@ function WelcomeHeadline({
 }
 
 function TelemetryNotice({ environmentId }: { readonly environmentId: EnvironmentId }) {
+  const gt = useGT();
   const messages = useMessages();
   const lockedOff = useTelemetryLockedOffMessage();
+  // Fork ("Telemetry off by default"): the level is Off with no lock until the owner picks one.
+  const off = useAtomValue(telemetryFleet.hostsAtom).some(
+    (host) => host.environmentId === environmentId && host.status?.effectiveTier === "off",
+  );
   const telemetryOff =
-    managedTelemetryOffMessage(useManagedPolicy(environmentId), messages) ?? lockedOff;
+    managedTelemetryOffMessage(useManagedPolicy(environmentId), messages) ??
+    lockedOff ??
+    (off ? gt`Telemetry is off on this computer.` : undefined);
   return (
     <p className="mt-auto pt-12 text-2xs leading-relaxed text-muted-foreground/70">
       {telemetryOff === undefined ? (
