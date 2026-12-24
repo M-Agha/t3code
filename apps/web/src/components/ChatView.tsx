@@ -458,6 +458,7 @@ import {
   hasDismissedResumeCompaction,
   keptProviderTurns,
   latestProviderTurnTokenUsage,
+  promptCacheReading,
   resumeCompactionAvailableAtMs,
 } from "@t3tools/client-runtime/state/context-window";
 import {
@@ -3201,6 +3202,16 @@ export default function ChatView(props: ChatViewProps) {
     pendingHandoffSelectionUsable ? pendingHandoffSelection : null,
     freshSessionPending,
   );
+  const activePromptCache = serverProjection
+    ? promptCacheReading({
+        projection: serverProjection,
+        entries: serverCompactionRows,
+        providerThread: activeProviderThread,
+        selection: pendingHandoffSelection ?? null,
+        freshSession: freshSessionPending,
+        handoff: pendingHandoff !== null,
+      })
+    : null;
   // A send in flight is already taking the merged context along.
   const mergeBackPending =
     !isSendBusy &&
@@ -5030,6 +5041,7 @@ export default function ChatView(props: ChatViewProps) {
                     model: activeUsageModel,
                     sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,
                     contextWindow: activeContextWindow,
+                    cache: activePromptCache,
                   }}
                   taskList={detailsTaskList}
                 />
