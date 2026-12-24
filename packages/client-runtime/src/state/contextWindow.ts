@@ -13,6 +13,7 @@ import {
   COMPACTION_SUGGESTION_MIN_TOKENS,
   isClaudeResumeCompactionQuestion,
 } from "@t3tools/shared/claudeCompaction";
+import { getModelSelectionBooleanOptionValue } from "@t3tools/shared/model";
 import * as DateTime from "effect/DateTime";
 
 import { resolvePendingHandoff } from "../handoff.ts";
@@ -111,6 +112,18 @@ function isRetiredProviderThreadItem(
   );
 }
 
+function latestCompletedCompactionOf(
+  entries: ReadonlyArray<{ readonly item: ThreadStructureTurnItem }>,
+  providerThread: Pick<OrchestrationV2ProviderThread, "id"> | null | undefined,
+): CompactionItem | undefined {
+  return entries.findLast(
+    (entry): entry is { readonly item: CompactionItem } =>
+      entry.item.type === "compaction" &&
+      entry.item.status === "completed" &&
+      !isRetiredProviderThreadItem(entry.item, providerThread),
+  )?.item;
+}
+
 function compactionSnapshot(
   item: CompactionItem,
   maxTokens: number | null,
@@ -152,12 +165,7 @@ export function deriveLatestContextWindowSnapshot(
   liveUsage?: OrchestrationV2ProviderTurnTokenUsage | null,
   providerThread?: Pick<OrchestrationV2ProviderThread, "id" | "contextUsage" | "updatedAt"> | null,
 ): ContextWindowSnapshot | null {
-  const latestCompletedCompaction = entries.findLast(
-    (entry): entry is { readonly item: CompactionItem } =>
-      entry.item.type === "compaction" &&
-      entry.item.status === "completed" &&
-      !isRetiredProviderThreadItem(entry.item, providerThread),
-  )?.item;
+  const latestCompletedCompaction = latestCompletedCompactionOf(entries, providerThread);
   const usageUpdatedAt =
     liveUsage?.updatedAt ??
     (providerThread?.contextUsage != null ? DateTime.formatIso(providerThread.updatedAt) : null);
@@ -305,6 +313,92 @@ export function shouldOfferResumeCompaction(input: {
   const availableAt = resumeCompactionAvailableAtMs(input);
   const now = Date.parse(input.now);
   return availableAt !== null && Number.isFinite(now) && now >= availableAt;
+}
+
+export interface PromptCacheReading {
+  readonly expiresAtMs: number;
+  readonly ttlMs: number;
+  /** Cold before it expires, and why. */
+  readonly coldBecause: "fresh" | "handoff" | "compacted" | "selection" | null;
+}
+
+const fastModeOf = (selection: ModelSelection) =>
+  getModelSelectionBooleanOptionValue(selection, "fastMode") ?? false;
+
+/**
+ * How long the active conversation's prompt cache stays warm, or null with no cache lifetime. Each
+ * request, a running turn's too, writes usage as it starts. Known limits: an account switch under one
+ * provider instance (caches are per organization), and a rewind past a compaction, can read warm when
+ * cold; a thread whose only request was served fully from the cache shows no row.
+ */
+export function promptCacheReading(input: {
+  readonly projection: Pick<ThreadStructure, "thread" | "runs" | "providerTurns" | "attempts">;
+  /** The thread's compaction rows, as `deriveLatestContextWindowSnapshot` reads them. */
+  readonly entries: ReadonlyArray<{ readonly item: ThreadStructureTurnItem }>;
+  readonly providerThread: Pick<OrchestrationV2ProviderThread, "id"> | null | undefined;
+  /** The selection the next send uses. */
+  readonly selection: ModelSelection | null;
+  /** The next send starts a fresh session (/clear). */
+  readonly freshSession: boolean;
+  /** The next send hands the thread to another conversation. */
+  readonly handoff: boolean;
+}): PromptCacheReading | null {
+  const { projection, providerThread } = input;
+  if (providerThread == null) return null;
+  // A rewound turn counts: a rewind goes back to a prefix that is already cached. Only a request's
+  // own report counts: the token counts written at a compaction or a reset carry no input tokens.
+  let latest: { readonly turn: OrchestrationV2ProviderTurn; readonly atMs: number } | undefined;
+  let ttl: { readonly ms: number; readonly atMs: number } | undefined;
+  for (const turn of projection.providerTurns) {
+    const usage = turn.tokenUsage;
+    if (turn.providerThreadId !== providerThread.id || usage?.inputTokens === undefined) continue;
+    const atMs = Date.parse(usage.updatedAt);
+    if (latest === undefined || atMs >= latest.atMs) latest = { turn, atMs };
+    if (usage.promptCacheTtlMs !== undefined && (ttl === undefined || atMs >= ttl.atMs))
+      ttl = { ms: usage.promptCacheTtlMs, atMs };
+  }
+  // A request served fully from the cache reports no lifetime but renews it, so the last lifetime
+  // carries over, counted from that response's end (late by the response's length).
+  const usage = latest?.turn.tokenUsage;
+  if (latest === undefined || usage === undefined || ttl === undefined) return null;
+  const ttlMs = ttl.ms;
+  const usedAtMs = latest.atMs;
+  const expiresAtMs =
+    usage.promptCacheExpiresAt !== undefined
+      ? Date.parse(usage.promptCacheExpiresAt)
+      : usedAtMs + ttlMs;
+  if (!Number.isFinite(expiresAtMs)) return null;
+  const runId = projection.attempts.find(
+    (attempt) => attempt.id === latest.turn.runAttemptId,
+  )?.runId;
+  const asked =
+    projection.runs.find((run) => run.id === runId)?.modelSelection ??
+    projection.thread.modelSelection;
+  // As the Context row reads it: a compaction after the newest request replaced that conversation.
+  const compaction = latestCompletedCompactionOf(input.entries, providerThread);
+  const compacted =
+    compaction !== undefined &&
+    DateTime.toEpochMillis(compaction.completedAt ?? compaction.updatedAt) > usedAtMs;
+  // The cache is the served model's, and fast and standard speed keep separate ones; an effort
+  // change keeps it.
+  const otherSelection =
+    input.selection !== null &&
+    (input.selection.instanceId !== asked.instanceId ||
+      input.selection.model !== (latest.turn.model ?? asked.model) ||
+      fastModeOf(input.selection) !== fastModeOf(asked));
+  return {
+    expiresAtMs,
+    ttlMs,
+    coldBecause: input.freshSession
+      ? "fresh"
+      : input.handoff
+        ? "handoff"
+        : compacted
+          ? "compacted"
+          : otherSelection
+            ? "selection"
+            : null,
+  };
 }
 
 /**
