@@ -13,7 +13,7 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { splitThreadNames, threadReferenceRef } from "@t3tools/client-runtime/thread-origin";
+import { splitThreadNames } from "@t3tools/client-runtime/thread-origin";
 import { useSyncLayout } from "@legendapp/list/react";
 import { Link } from "@tanstack/react-router";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
@@ -75,7 +75,7 @@ import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { FetchedToolOutput, TurnItemDetailStatus, V2ItemInspector } from "./V2ItemInspector";
 import { ThreadNameLink } from "./ThreadNameLink";
 // Fork (Message links): FORK.md, "Message links".
-import { useOpenThreadAt } from "./openThreadAt";
+import { startJumpWhereOpened } from "./openThreadAt";
 import { SubagentNotificationLink } from "./V2LifecycleRow";
 import {
   TimelineRowCtx,
@@ -436,15 +436,16 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     : [];
   // Fork (Message links): a send's link opens the thread at the message it left (FORK.md).
   const sentMessageId = threadSendMessageId(workEntry.projectedItem?.item);
-  const sentReference = sentMessageId === null ? null : (relatedThreads[0] ?? null);
-  const openSent = useOpenThreadAt({
-    target:
-      sentReference === null
-        ? null
-        : threadReferenceRef(sentReference, ctx.activeThreadEnvironmentId),
-    title: sentReference?.title?.trim() || null,
-    messageId: sentMessageId ?? undefined,
-  });
+  const openRelatedThread: typeof ctx.onOpenThread = (threadId, environmentId, intent) => {
+    ctx.onOpenThread(threadId, environmentId, intent);
+    if (sentMessageId === null) return;
+    const via = ctx.activeThreadEnvironmentId;
+    void startJumpWhereOpened(
+      via,
+      { environmentId: environmentId ?? via, threadId },
+      sentMessageId,
+    );
+  };
   const groupView = use(WorkGroupViewCtx);
   const expandedEntries =
     groupView?.state.expandedEntries ?? ctx.workGroupViewState.expandedEntries;
@@ -733,7 +734,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       key={`${reference.environmentId ?? ""}:${reference.threadId}`}
       environmentId={ctx.activeThreadEnvironmentId}
       reference={reference}
-      onOpenThread={openSent === null ? ctx.onOpenThread : openSent}
+      onOpenThread={openRelatedThread}
     />
   );
   const rowToggleProps = canExpandProjectedItem
