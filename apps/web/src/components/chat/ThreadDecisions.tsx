@@ -377,15 +377,15 @@ function OptionRow(props: {
   );
 }
 
-/** The question card's shown question (by label) and collapse, for the reply that asked it. */
+/** The question card's shown question (by label) and collapse, and the newest asking it has seen. */
 interface QuestionCardView {
-  readonly reply: string;
+  readonly askedAt: string;
   readonly label: string;
   readonly collapsed: boolean;
 }
 
-// By thread, outside the card, which a send's hold unmounts; a new reply starts over. Ceiling: one entry
-// per thread opened in a session, never pruned (drop a thread's entry when its view closes if it grows).
+// By thread, outside the card, which a send's hold unmounts. Ceiling: one entry per thread opened in a
+// session, never pruned (drop a thread's entry when its view closes if it grows).
 const useQuestionCardViews = create<Record<string, QuestionCardView>>()(() => ({}));
 
 /** The composer's open questions, one at a time, built like T3's AskUserQuestion panel. */
@@ -402,21 +402,34 @@ function QuestionPanel(props: {
   const { questions, actions } = props;
   const gt = useGT();
   const toggleRef = useRef<HTMLButtonElement>(null);
-  // Keyed on the newest asking's own id (a reply, or one ask call), not its run: a run that asks again
-  // opens the card on the new question, even one the owner had collapsed.
-  const reply = questions.reduce((newest, q) =>
-    q.askedAt > newest.askedAt ? q : newest,
-  ).sourceMessageId;
+  // The card starts closed (the owner's Q837). A newer asking that arrives while the card is on screen
+  // leaves it open, on the new asking, if the question it showed is still open (now among the earlier
+  // ones); otherwise, and for one that arrived while the card was unmounted, it starts over closed.
+  const askedAt = questions.reduce((newest, q) => (q.askedAt > newest ? q.askedAt : newest), "");
+  const [mountedAskedAt] = useState(askedAt);
   const threadKey = scopedThreadKey(props.threadRef);
   const stored = useQuestionCardViews((views) => views[threadKey]);
-  const setView = (next: QuestionCardView) => useQuestionCardViews.setState({ [threadKey]: next });
+  const setView = (next: QuestionCardView) =>
+    useQuestionCardViews.setState({ [threadKey]: { ...next, askedAt } });
   // By label, never index: answered questions leave the list as the snapshot updates.
   const view =
-    stored?.reply === reply ? stored : { reply, label: questions[0].label, collapsed: false };
+    stored !== undefined && askedAt <= stored.askedAt
+      ? stored
+      : stored !== undefined &&
+          askedAt > mountedAskedAt &&
+          !stored.collapsed &&
+          props.open.some((q) => q.label === stored.label)
+        ? { ...stored, askedAt }
+        : { askedAt, label: questions[0].label, collapsed: true };
   const collapsed = view.collapsed;
   const setCurrentLabel = (label: string) => setView({ ...view, label });
   const setCollapsed = (next: boolean) => setView({ ...view, collapsed: next });
   const question = questions.find((q) => q.label === view.label) ?? questions[0];
+  const shownView = view === stored ? null : { askedAt, label: question.label, collapsed };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records the view a newer asking first shows, so a later change to the earlier questions cannot move it
+  useEffect(() => {
+    if (shownView !== null) useQuestionCardViews.setState({ [threadKey]: shownView });
+  }, [shownView, threadKey]);
   const index = questions.indexOf(question);
   const choice = actions.inDraft[question.label];
   const options = question.options;
@@ -894,7 +907,9 @@ export function threadDecisionsBannerItem(input: {
     icon: null,
     title: null,
     content: (
+      // By thread: a switch keeps the composer mounted, and the card reads which askings came while it was.
       <QuestionPanel
+        key={scopedThreadKey(input.threadRef)}
         questions={[first, ...rest]}
         open={openQuestions(input.snapshot)}
         earlier={(input.snapshot?.openCount ?? 0) - rest.length - 1}
