@@ -98,12 +98,14 @@ export const questionsClosedByDraft = (
 ): Readonly<Record<string, DraftChoice>> => {
   const open = openQuestions(snapshot);
   if (draft.trim() === "" || open.length === 0) return {};
-  const { answered, dropped } = closingOfText(draft, open);
+  const { answered, dropped, unfinished } = closingOfText(draft, open);
   const choices: Record<string, DraftChoice> = {};
   for (const label of dropped) choices[label] = "drop";
   for (const question of open) {
     if (!answered.includes(question.label)) continue;
-    choices[question.label] = acceptsPick(draft, question) ? "accept" : "answer";
+    // A bare label is Answer… chosen, whatever else the draft accepts.
+    choices[question.label] =
+      !unfinished.includes(question.label) && acceptsPick(draft, question) ? "accept" : "answer";
   }
   return choices;
 };
@@ -115,14 +117,9 @@ export const openQuestions = (snapshot: ThreadDecisionsSnapshot | null) =>
 export const askingOf = (question: ThreadDecisionQuestion) =>
   question.askedInRun ?? question.sourceMessageId;
 
-/**
- * What `text` holds among `open`: what the server's closingFor closes, one run's asks being one
- * asking, plus Answer…'s bare labels (`unfinishedLabels`). The server leaves a bare label open, but in
- * the draft it is the question's line, so the row reads In draft, its buttons add nothing more, and
- * Change and Remove find it.
- */
-const closingOfText = (text: string, open: ReadonlyArray<ThreadDecisionQuestion>) => {
-  const closing = closingFor(
+/** What `text` closes among `open` as the server reads it (closingFor), one run's asks being one asking. */
+const serverClosing = (text: string, open: ReadonlyArray<ThreadDecisionQuestion>) =>
+  closingFor(
     text,
     open.map((question) => ({
       label: question.label,
@@ -130,9 +127,20 @@ const closingOfText = (text: string, open: ReadonlyArray<ThreadDecisionQuestion>
       askedAt: question.askedAt,
     })),
   );
-  const settled = new Set([...closing.answered, ...closing.dropped]);
-  const bare = unfinishedLabels(text, open).filter((label) => !settled.has(label));
-  return { answered: [...closing.answered, ...bare], dropped: closing.dropped };
+
+/**
+ * What `text` holds among `open`: what the server closes, plus Answer…'s bare labels it leaves open
+ * (`unfinishedLabels`). In the draft a bare label is the question's line, so the row reads In draft,
+ * its buttons add nothing more, and Change and Remove find it; sent, it still closes nothing.
+ */
+const closingOfText = (text: string, open: ReadonlyArray<ThreadDecisionQuestion>) => {
+  const closing = serverClosing(text, open);
+  const unfinished = bareLabelsLeftOpen(text, open, closing);
+  return {
+    answered: [...closing.answered, ...unfinished],
+    dropped: closing.dropped,
+    unfinished,
+  };
 };
 
 const closedBy = (line: string, open: ReadonlyArray<ThreadDecisionQuestion>) => {
@@ -229,26 +237,31 @@ export const plural = (count: number, one: string, many = `${one}s`) =>
 
 const BARE_LABEL = /^(Q\d+):$/i;
 
-/**
- * Open questions whose line in the draft is only their label (Answer…'s `Qn: `) and whose answer
- * part has nothing after it either: the row reads In draft, but nothing answers them yet, so the
- * draft bar does not count them and will not send. An answer begun on the next line counts.
- */
-export const unfinishedLabels = (draft: string, open: ReadonlyArray<ThreadDecisionQuestion>) => {
+const bareLabelsLeftOpen = (
+  draft: string,
+  open: ReadonlyArray<ThreadDecisionQuestion>,
+  closing: { readonly answered: ReadonlyArray<string>; readonly dropped: ReadonlyArray<string> },
+) => {
   const labels = new Set(open.map((question) => question.label));
+  const settled = new Set([...closing.answered, ...closing.dropped]);
   return [
     ...new Set(
       trimmedLines(draft).flatMap((line) => {
         const label = BARE_LABEL.exec(line)?.[1]?.toUpperCase();
-        if (label === undefined || !labels.has(label)) return [];
-        const rest = answerPart(draft, label)
-          .replace(/^Q\d+\s*:/i, "")
-          .trim();
-        return rest === "" ? [label] : [];
+        return label !== undefined && labels.has(label) && !settled.has(label) ? [label] : [];
       }),
     ),
   ];
 };
+
+/**
+ * Open questions with a line in the draft that is only their label (Answer…'s `Qn: `), which the
+ * server's reading of the whole draft (closingFor) neither answers nor drops: the row reads In draft,
+ * but nothing answers them yet, so the draft bar does not count them and will not send. One reader
+ * decides, so a label is never both unanswered and left out; an answer begun on the next line counts.
+ */
+export const unfinishedLabels = (draft: string, open: ReadonlyArray<ThreadDecisionQuestion>) =>
+  bareLabelsLeftOpen(draft, open, serverClosing(draft, open));
 
 /** `draftSummary` of a draft with no Tracker line in it. */
 export const DRAFT_PLAIN_TEXT = "text";

@@ -216,6 +216,7 @@ describe("closingFor", () => {
       [],
       [],
     ],
+    ["a bare label closes nothing", "Q4: ", [], []],
     ["a label alone on its line, then an answer under it, closes it", "Q4:\nmerge it", ["Q4"], []],
     // Listed labels borrow the last one's doubt with its assent, on the assent path as after a colon.
     ["listed labels with a doubtful assent close nothing", "Q3 and Q4 yes, not sure", [], []],
