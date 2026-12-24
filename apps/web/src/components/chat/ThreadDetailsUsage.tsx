@@ -26,10 +26,14 @@ import { useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
+import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
-import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
+import type {
+  ContextWindowSnapshot,
+  PromptCacheReading,
+} from "@t3tools/client-runtime/state/context-window";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
@@ -72,6 +76,7 @@ export interface ThreadDetailsUsageInput {
   readonly model: string | null;
   readonly sources: UsageLimitSourceSnapshots;
   readonly contextWindow: ContextWindowSnapshot | null;
+  readonly cache: PromptCacheReading | null;
 }
 
 export type UsageTone = "error" | "warning" | null;
@@ -92,7 +97,7 @@ export function ThreadDetailsUsage({
   model,
   sources,
   cwd,
-}: Omit<ThreadDetailsUsageInput, "contextWindow"> & {
+}: Omit<ThreadDetailsUsageInput, "contextWindow" | "cache"> & {
   readonly environmentId: EnvironmentId;
   readonly cwd: string | null;
 }) {
@@ -346,7 +351,13 @@ function UsageAccessRow({
 }
 
 /** The thread's context window. The bar fills as context is used; the tick marks auto-compaction. */
-export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowSnapshot }) {
+export function ThreadDetailsContext({
+  usage,
+  cache,
+}: {
+  readonly usage: ContextWindowSnapshot;
+  readonly cache: PromptCacheReading | null;
+}) {
   const maxTokens = usage.maxTokens != null && usage.maxTokens > 0 ? usage.maxTokens : null;
   const used =
     maxTokens !== null && usage.usedPercentage !== null
@@ -437,8 +448,57 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
             </>
           }
         />
+        {cache === null ? null : <ThreadDetailsCache cache={cache} />}
       </div>
     </ThreadDetailsSection>
+  );
+}
+
+/** How long the prompt cache stays warm. Ticks on its own, so the thread does not re-render. */
+function ThreadDetailsCache({ cache }: { readonly cache: PromptCacheReading }) {
+  const gt = useGT();
+  const m = useMessages();
+  const nowMinute = useNowMinute();
+  const expired = useDeadlinePassed(cache.expiresAtMs);
+  const leftMs = Math.min(cache.ttlMs, cache.expiresAtMs - Date.parse(`${nowMinute}:00Z`));
+  const cold = cache.coldBecause !== null || expired || leftMs <= 0;
+  const value = cold ? gt`Cold` : formatDuration(leftMs, m);
+  const rereads = gt`Your next message re-reads the whole thread, so it is slower and uses more of your limit.`;
+  const details = !cold
+    ? [gt`Your next message reuses the cached thread.`]
+    : cache.coldBecause === "fresh"
+      ? [gt`Your next message starts a new session, which has no cache yet.`]
+      : cache.coldBecause === "handoff"
+        ? [
+            gt`Your next message hands the thread to a new session, which reads it in full with no cache.`,
+          ]
+        : cache.coldBecause === "compacted"
+          ? [gt`The shortened thread has not been sent yet, so your next message reads it in full.`]
+          : cache.coldBecause === "selection"
+            ? [gt`The selected model, speed or provider starts a cache of its own.`, rereads]
+            : [rereads];
+  const heading = cold ? gt`Cache: cold` : gt`Cache: warm for ${{ left: value }}`;
+  return (
+    <UsageRow
+      label={gt({ context: "prompt cache row label" })`Cache`}
+      fill={cold ? 0 : (Math.max(0, leftMs) / cache.ttlMs) * 100}
+      tone={null}
+      muted
+      quietValue={cold}
+      value={value}
+      // UsageRow joins these with ". ".
+      description={details.map((line) => line.replace(/\.$/, ""))}
+      tooltip={
+        <>
+          <span className="text-foreground">{heading}</span>
+          {details.map((line) => (
+            <span key={line} className="text-muted-foreground">
+              {line}
+            </span>
+          ))}
+        </>
+      }
+    />
   );
 }
 
@@ -622,6 +682,7 @@ export function UsageRow({
   description = [],
   tooltip,
   muted = false,
+  quietValue = false,
   opensUsage = false,
 }: {
   readonly label: string;
@@ -636,6 +697,8 @@ export function UsageRow({
   readonly description?: readonly string[];
   readonly tooltip: ReactNode;
   readonly muted?: boolean;
+  /** The value in the muted text colour, as a text-only row has it. */
+  readonly quietValue?: boolean;
   readonly opensUsage?: boolean;
 }) {
   const gt = useGT();
@@ -700,7 +763,7 @@ export function UsageRow({
               ? "text-error-foreground"
               : tone === "warning"
                 ? "text-warning-foreground"
-                : fill === null
+                : fill === null || quietValue
                   ? "text-muted-foreground"
                   : "text-foreground/80",
           )}

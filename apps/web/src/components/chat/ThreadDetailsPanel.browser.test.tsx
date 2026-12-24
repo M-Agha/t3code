@@ -12,7 +12,8 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import { expect, it, vi } from "vite-plus/test";
+import type { ComponentProps } from "react";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 const decodeIssueLink = Schema.decodeUnknownSync(ThreadIssueLink);
@@ -215,7 +216,9 @@ vi.mock(import("~/state/vcs"), async (importOriginal) => {
   };
 });
 
-import { render } from "../../../test/render";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { act, fakeTimers, render } from "../../../test/render";
+import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useRightPanelStore } from "../../rightPanelStore";
@@ -333,6 +336,7 @@ function Panel({
   forceNewWorktree = false,
   onMachines = false,
   withScripts = false,
+  usage = {} as never,
 }: {
   fixture: ReturnType<typeof setup>;
   draftId?: DraftId;
@@ -344,6 +348,7 @@ function Panel({
   forceNewWorktree?: boolean;
   onMachines?: boolean;
   withScripts?: boolean;
+  usage?: ComponentProps<typeof ThreadDetailsPanel>["usage"];
 }) {
   const noop = () => {};
   const scriptResult = async () => ({ ok: true }) as never;
@@ -401,7 +406,7 @@ function Panel({
           onAddProjectScript={scriptResult}
           onUpdateProjectScript={scriptResult}
           onDeleteProjectScript={scriptResult}
-          usage={{} as never}
+          usage={usage}
           taskList={null}
         />
       </ChatCanvasContext>
@@ -571,6 +576,7 @@ it("gives screen readers the context row's details in its name, on an element wi
         autoCompactThreshold: 967_000,
         updatedAt: "2026-12-24T00:00:00.000Z",
       }}
+      cache={null}
     />,
   );
 
@@ -578,4 +584,115 @@ it("gives screen readers the context row's details in its name, on an element wi
   // NVDA browse mode ignores the name of an element without a role.
   await expect.element(row).toHaveAttribute("role");
   await expect.element(row).toHaveAccessibleName(/cached.*output.*compact/i);
+});
+
+const contextUsage = {
+  usedTokens: 120_000,
+  maxTokens: 200_000,
+  usedPercentage: 60,
+  autoCompactThreshold: null,
+  inputTokens: null,
+  cachedInputTokens: null,
+  outputTokens: null,
+} as never;
+// UsageRow names its row in aria-label: the label, value and tooltip details.
+const rowName = (label: string) =>
+  document.querySelector(`[aria-label^="${label}:"]`)?.getAttribute("aria-label") ?? null;
+
+// A fixed epoch on a whole minute, the minute tick's own resolution.
+const cacheNow = Date.parse("2026-12-24T10:00:00.000Z");
+
+it("shows a Cache row under Context that counts down, and none without a cache lifetime", async () => {
+  using _clock = fakeTimers();
+  vi.setSystemTime(cacheNow);
+  const cache = { expiresAtMs: cacheNow + 42.5 * 60_000, ttlMs: 3_600_000, coldBecause: null };
+  await using screen = await render(<ThreadDetailsContext usage={contextUsage} cache={cache} />);
+  expect(rowName("Cache")).toBe("Cache: 42m. Your next message reuses the cached thread");
+  await screen.rerender(<ThreadDetailsContext usage={contextUsage} cache={null} />);
+  expect(rowName("Context")).toMatch(/^Context:/);
+  expect(rowName("Cache")).toBeNull();
+});
+
+it.each([
+  {
+    coldBecause: null,
+    expiresIn: -1,
+    says: "Your next message re-reads the whole thread, so it is slower and uses more of your limit",
+  },
+  {
+    coldBecause: "selection",
+    expiresIn: 60_000,
+    says: "The selected model, speed or provider starts a cache of its own. Your next message re-reads the whole thread, so it is slower and uses more of your limit",
+  },
+  {
+    coldBecause: "fresh",
+    expiresIn: 60_000,
+    says: "Your next message starts a new session, which has no cache yet",
+  },
+  {
+    coldBecause: "handoff",
+    expiresIn: 60_000,
+    says: "Your next message hands the thread to a new session, which reads it in full with no cache",
+  },
+  {
+    coldBecause: "compacted",
+    expiresIn: 60_000,
+    says: "The shortened thread has not been sent yet, so your next message reads it in full",
+  },
+] as const)(
+  "a cold cache ($coldBecause) says what the next message costs",
+  async ({ coldBecause, expiresIn, says }) => {
+    using _clock = fakeTimers();
+    vi.setSystemTime(cacheNow);
+    await using _screen = await render(
+      <ThreadDetailsContext
+        usage={contextUsage}
+        cache={{ expiresAtMs: cacheNow + expiresIn, ttlMs: 3_600_000, coldBecause }}
+      />,
+    );
+    expect(rowName("Cache")).toBe(`Cache: Cold. ${says}`);
+  },
+);
+
+it("turns the Cache row Cold at expiry without its parent rendering again", async () => {
+  using _clock = fakeTimers();
+  vi.setSystemTime(cacheNow);
+  const parentRendered = vi.fn();
+  const cache = { expiresAtMs: cacheNow + 10_000, ttlMs: 3_600_000, coldBecause: null };
+  function Parent() {
+    parentRendered();
+    return <ThreadDetailsContext usage={contextUsage} cache={cache} />;
+  }
+  await using _screen = await render(<Parent />);
+  expect(rowName("Cache")).toMatch(/^Cache: 1m/);
+  const renders = parentRendered.mock.calls.length;
+  await act(() => vi.advanceTimersByTime(10_000));
+  expect(rowName("Cache")).toMatch(/^Cache: Cold/);
+  expect(parentRendered).toHaveBeenCalledTimes(renders);
+});
+
+// UsageRow draws the fill as `max(<fill>%, 6px)`.
+const cacheBarWidth = () =>
+  document.querySelector<HTMLElement>('[aria-label^="Cache:"] span.absolute.rounded-full')?.style
+    .width ?? null;
+
+it("the details panel passes the cache through to a row under Context; a lifetime past the bar's scale fills it", async () => {
+  using _clock = fakeTimers();
+  vi.setSystemTime(cacheNow);
+  using fixture = setup({ workspaceRoot: "/work/repo", folder: "/work/repo" });
+  // The Context block is off by default.
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, threadDetailsUsageEnabled: true });
+  onTestFinished(() => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS));
+  const usage = (expiresIn: number) => ({
+    providerInstanceId: null,
+    model: null,
+    sources: {} as never,
+    contextWindow: contextUsage,
+    cache: { expiresAtMs: cacheNow + expiresIn, ttlMs: 3_600_000, coldBecause: null },
+  });
+  await using screen = await render(<Panel fixture={fixture} usage={usage(30 * 60_000)} />);
+  await expect.poll(() => rowName("Cache")).toMatch(/^Cache: 30m/);
+  expect(cacheBarWidth()).toBe("max(50%, 6px)");
+  await screen.rerender(<Panel fixture={fixture} usage={usage(2 * 3_600_000)} />);
+  await expect.poll(() => cacheBarWidth()).toBe("max(100%, 6px)");
 });

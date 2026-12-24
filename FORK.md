@@ -87,6 +87,7 @@ reasons are the ones they accepted.
 | `(fork) tundra: the Peak icon, mark and wordmark, and a DMG that says Tundra`                         | Tundra branding               |
 | `(fork) tracker: an asking's Show jumps to the reply of the run that asked it`                        | Questions and decisions       |
 | `(fork) providers: Claude and Codex update past the dotfiles wrapper first on PATH`                   | Provider updates              |
+| `(fork) details: a Cache row under Context counts down the prompt cache`                              | Prompt cache row              |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -3156,6 +3157,57 @@ their own install layout stays manual-only, and the wrapper is one.
   only for the wrapper step. If upstream lets an unknown launcher on PATH be updated past, check
   whether the wrapper step is still needed.
 - Not for upstream: the marker is the owner's dotfiles convention.
+
+### Prompt cache row
+
+The owner's ask (2026-12-24, LEAD-624, Q839: "like how we see the context [limits] and usage limits
+on the right side"): the thread details show how warm the thread's prompt cache is. A row "Cache"
+sits under Context in the same block and look (`ThreadDetailsCache` in
+`apps/web/src/components/chat/ThreadDetailsUsage.tsx`): a bar that runs down with the time left, the
+value as the limits write it ("42m", `formatDuration`), then "Cold". Its tooltip says what cold costs:
+the next message re-reads the whole thread, so it is slower and uses more of the limit.
+
+- The reading is `promptCacheReading` (`packages/client-runtime/src/state/contextWindow.ts`), from the
+  active provider thread's turns, rewound ones included (a rewind goes back to a prefix that is
+  already cached). Only `ClaudeAdapter` reports a cache lifetime (`promptCacheTtlMs`,
+  `promptCacheExpiresAt`), so every other provider shows no row; mobile has no Context row, so no
+  Cache row either.
+- Each request writes usage as it starts (`message_start`, `ClaudeAdapter.ts`), a running turn's
+  included, with its own expiry, so the plain countdown renews itself; a turn that waits (an
+  approval, a long command) renews nothing and reads Cold once it expires. Only a request's own
+  report counts: the token counts written at a compaction, a reset or some results carry no input
+  tokens and renew nothing. A request served fully from the cache reports no lifetime but renews
+  the cache: the last lifetime the same provider thread reported is counted from that response's
+  end. Rare: 2 of 17,613 Claude turns in the owner's database (2026-12-24); the other 6 turns
+  without a lifetime are bare token counts.
+- Cold before expiry, each with its own tooltip: the next send starts a fresh session (`/clear`;
+  no cache yet), hands the thread to another conversation (a new session reads it in full), follows
+  a completed compaction newer than the newest request (the Context row's own rule in
+  `deriveLatestContextWindowSnapshot`; the shortened thread has not been sent), or differs from the
+  newest request in its model (the one the turn reports serving, else the run's), its provider
+  instance, or its speed (Anthropic's Claude Code caching page: fast and standard keep separate
+  caches; fast mode unset reads as off). An effort change keeps the cache (the same page, for
+  Opus 5.5+, Sonnet 5.5+, Haiku 5.5 and Fable 5.1+), so effort is not compared. `IdleCompaction.ts`
+  checks the model alone.
+- Known limits: an account switch under one provider instance (`cswap`) is invisible to T3, and
+  Anthropic keeps caches per organization, so the row can read warm when the next message is cold;
+  a rewind past a compaction can read warm when cold; a thread whose only request was served fully
+  from the cache reports no lifetime, so it shows no row.
+- It ticks on its own (`useNowMinute` for the count, `useDeadlinePassed` for Cold on the second), so
+  the thread does not re-render. Tone: never error or warning; cold is ordinary.
+- **Tests:** `contextWindow.test.ts`, the "promptCacheReading" block; `ThreadDetailsPanel.browser.test.tsx`
+  "shows a Cache row under Context that counts down, and none without a cache lifetime", "a cold
+  cache ($coldBecause) says what the next message costs" (one per reason), "turns the Cache row
+  Cold at expiry without its parent rendering again" (counts the parent's renders) and "the details
+  panel passes the cache through to a row under Context; a lifetime past the bar's scale fills it".
+  No `ChatView` test: the fake environment's threads carry no provider turns.
+- **Seams in upstream files:** `ThreadDetailsUsage.tsx` (`ThreadDetailsContext` takes `cache`; and
+  `UsageRow` takes `quietValue`, the value in the muted colour), `ThreadDetailsPanel.tsx` (passes
+  it), `ChatView.tsx` (`activePromptCache`), `contextWindow.ts` (the helper, and
+  `latestCompletedCompactionOf`, taken out of upstream's `deriveLatestContextWindowSnapshot` so both
+  read one rule).
+- **Conflict guidance:** if upstream moves the Context row, the Cache row follows it; if upstream
+  shows the cache itself, drop this.
 
 ## Rules a rebase must keep
 
