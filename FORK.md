@@ -1327,6 +1327,16 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   marks a row first seen at or after it: the sync that first read it found no row, so 006's replay
   leaves it unmarked too. Ceiling: a reply stuck at `streaming = 1` holds back that thread's later
   Artifact calls for good (the live DB had no such row on 2026-11-20); the upgrade is a cutoff by age.
+- **With "delete old tool calls" on, an unread call is lost** (upstream's `deleteOldToolCalls`,
+  since 6683; off by default). Each compaction pass then runs `pruneSteps`
+  (`apps/server/src/orchestration-v2/StepRetention.ts`), right after the fork's sweep in
+  `DatabaseStorage.ts`. It deletes the finished tool calls of a thread idle 30 days (2 for a
+  subagent), `t3_park`, `t3_question` and `t3_message_pin` calls among them, and it takes the output
+  off calls a compaction went past 2 days ago, without moving their `updated_at`: an expired
+  Artifact call keeps no output at all, so no URL, title or type. `send_to_user` calls count as
+  inline and stay, pins with them. Rows the fork already read are its own and stay. A call still
+  unread then is gone for good, so with the setting on the ceiling above is a permanent loss. The
+  fix, if it is ever turned on: leave `Artifact` calls out of `StepRetention.ts`'s `unread`.
 - The sweep deletes a thread's artifact rows and watermark only once the thread is
   soft-deleted, as Parked's: they hold what the user made (links, titles), which nothing rebuilds.
   A deleted import keeps them 30 days, so a re-import in that time brings them back (Parked items,
@@ -2248,7 +2258,7 @@ scrolled to one message, here or on a linked Mac.
   (`messageLinkSearch`). A side chat starts the jump under its own key before it opens beside its
   parent, and so does a popped-out thread (`startPoppedOutMessageJump`; its window's router runs no
   route, so the click goes without `?message=`: `ThreadContextChip.tsx` and `messageLinkSearch`;
-  a send row's link starts it under the thread's key itself, `openThreadAt.ts`). A modifier or
+  a send row's link starts it itself, `openThreadAt.ts`). A modifier or
   middle click on a chip opens a new tab or window and starts no jump here (a middle click raises
   `auxclick`, but WebKit may still send `click` with button 1). A jump still pending
   when every timeline of its thread closes (the person went elsewhere first) ends
@@ -2276,11 +2286,13 @@ scrolled to one message, here or on a linked Mac.
   opener (`useThreadLifecycle.tsx`) reads a thread on a linked machine this client does not reach
   through its link (`readLinkedThreadOpen`), which the fork's own sender link used to do. The fork
   adds one thing: a `t3_thread_send` row's link opens the thread at the message the send left
-  there (`useOpenThreadAt` in `openThreadAt.ts`, given `threadSendMessageId` from
-  `packages/client-runtime/src/work-log/itemDetail.ts`). It starts the jump under the key of the
-  timeline that opens: the thread's own (`scopedThreadKey`, wherever it opens: here, the panel or
-  a pop-out) before upstream's `onOpenThread`, or, for a linked machine this client is not
-  connected to, `linkedThreadTimelineKey` through `openLinkedThreadRead` with the message.
+  there (`startJumpWhereOpened` in `openThreadAt.ts`, with `threadSendMessageId` from
+  `packages/client-runtime/src/work-log/itemDetail.ts`). The row calls upstream's `onOpenThread` as
+  every row does, and beside it starts the jump under the key of the timeline that opens:
+  `linkedThreadTimelineKey` when upstream's `readLinkedThreadOpen`, which the opener itself asks,
+  says the thread is read through a link, else the thread's own (`scopedThreadKey`). So the fork
+  decides no route of its own; a hook that did (6683's first build) could start the jump under one
+  key while upstream opened the other, and the thread opened without landing.
   _Superseded:_ the fork's `FoldedSenderHeader`, `useOpenSender` and `ThreadSendLink` (6683).
   _Known limit:_ upstream's links are buttons, so a modifier click opens no new tab.
 - _Not chosen_ (implementation choices, not the owner's): a hash instead of a query (citations
@@ -2289,7 +2301,7 @@ scrolled to one message, here or on a linked Mac.
 - **Where:** `apps/web/src/messageLinkRoute.ts` (the route's search, `messageLinkSearch`),
   `apps/web/src/components/chat/pinnedJumpStore.ts` (`openJumpTimeline` too),
   `apps/web/src/components/chat/ThreadPinned.tsx` (`usePinnedJump`'s `ready`, `useJumpLanding`,
-  `foldsHolding`), `apps/web/src/components/chat/openThreadAt.ts` (`useOpenThreadAt`).
+  `foldsHolding`), `apps/web/src/components/chat/openThreadAt.ts` (`startJumpWhereOpened`).
 - **Seams in upstream files:** `packages/shared/src/threadLinks.ts` (`splitMessage`, the
   `messageId` in each form), `packages/shared/src/threadLinksCopy.ts`,
   `apps/server/src/mcp/McpInvocationContext.ts` (`threadLinkFor`'s `messageId`),
@@ -2304,8 +2316,9 @@ scrolled to one message, here or on a linked Mac.
   `apps/web/src/components/chat/LinkedThreadPane.tsx` (its key),
   `apps/web/src/components/chat/MessagesTimeline.tsx` (`ready`, `useJumpLanding` and
   `openFoldHolding`, which reads `foldsHolding`),
-  `apps/web/src/components/chat/TimelineWorkEntryRow.tsx` (`WorkEntryLogRow` calls
-  `useOpenThreadAt` for a send's reference and passes it to `ThreadNameLink` as `onOpenThread`),
+  `apps/web/src/components/chat/TimelineWorkEntryRow.tsx` (`WorkEntryLogRow`'s
+  `openRelatedThread`, `ThreadNameLink`'s `onOpenThread`, which starts a send's jump beside
+  upstream's opener),
   `packages/client-runtime/src/work-log/itemDetail.ts` (`threadSendMessageId`); their tests
   `packages/shared/src/threadLinks.test.ts`,
   `packages/client-runtime/src/work-log/itemDetail.test.ts`,
@@ -2331,8 +2344,8 @@ scrolled to one message, here or on a linked Mac.
   message link to a side chat in its parent's tab, …"; `McpAppFrame.browser.test.tsx` "opens a
   same-environment message link in T3 at that message" (a fork `it` beside upstream's);
   `MessagesTimeline.browser.test.tsx` "opens the thread a send reached at the message it left, …"
-  (here, and on a linked machine this client is not connected to; it fails with the hook returning
-  null). The sender link is upstream's, held by its "folds a message from another agent into a
+  (here, and on a linked machine this client does not know, whose link names have not loaded; the
+  second fails when the jump starts under the thread's own key). The sender link is upstream's, held by its "folds a message from another agent into a
   one-line preview".
 - **Conflict guidance:** if upstream gives the thread route a `validateSearch` of its own, merge
   `message` into it and keep the `beforeLoad` redirect. If upstream changes `threadLinks.ts`'s v2
@@ -2340,7 +2353,8 @@ scrolled to one message, here or on a linked Mac.
   `LinkedThreadPane` changes its timeline key, change `linkedThreadTimelineKey` with it. If
   upstream's `ThreadNameLink` or the work row's `threadLink` changes how it opens a thread, give a
   send's link its message the new way. If upstream's opener starts opening a thread at a message
-  itself, drop `useOpenThreadAt` for it.
+  itself, drop `startJumpWhereOpened` for it. If the opener stops asking `readLinkedThreadOpen`, ask
+  what it asks.
 
 ### T3 Code (Fork) tools
 
@@ -2940,19 +2954,21 @@ usage limits, MCP OAuth, speech and devices.
   further down a step (the packager, or build-exe's `vp pack`) could bring those variables back, or
   a token an `[env]` sets only later; vite or `vp` loading `.env` or `.env.local` into
   `process.env` could bring them back (a token there is refused).
-- _Known limits:_ (a) the first-run welcome page (`WelcomePage.tsx`'s `TelemetryNotice`) still says
-  "T3 Code collects pseudonymous product usage data …" unless a lock turns it off: upstream's copy,
-  untranslated fork copy otherwise, and it points to Settings, which shows Off. (b) Two relay-trace
-  gates read the environment alone, with no saved level, so they stay off at a level chosen in
+- **The welcome page's notice** (`WelcomePage.tsx`'s `TelemetryNotice`) says "Telemetry is off on
+  this computer." whenever its computer's level is Off (`telemetryFleet.hostsAtom`), where upstream's
+  says so only for a lock and otherwise that T3 Code collects usage data. The words are upstream's,
+  so they are translated.
+- _Known limit:_ two relay-trace gates read the environment alone, with no saved level, so they stay off at a level chosen in
   Settings until `T3CODE_TELEMETRY_ENABLED=true` is set too: the server's own relay client config
   (`resolveRelayClientTracingConfig`, `apps/server/src/cloud/publicConfig.ts`) and the desktop IPC's
   answer to its renderer (`installRelayTelemetryEnabled`, `window.ts`). Fork builds carry no relay
   token, so no relay trace is sent either way.
 - **Seams:** `packages/contracts/src/settings.ts` (`DEFAULT_TELEMETRY_TIER`, with a `Fork:` comment
-  naming this section); the default lines of `docs/user/telemetry.md` and
+  naming this section); `apps/web/src/components/onboarding/WelcomePage.tsx` (the notice's Off
+  case); the default lines of `docs/user/telemetry.md` and
   `docs/internals/08_product-analytics.md`; `scripts/fork/build.sh` (the relay-token refusal).
-- **Tests:** `AnalyticsService.test.ts` "(fork) sends nothing with no saved level, and sends once
-  opted in", and its harness saves Minimal for upstream's cases, which assumed it as the default
+- **Tests:** `apps/server/src/telemetry/AnalyticsService.test.ts` "(fork) sends nothing with no
+  saved level, and sends once opted in", and its harness saves Minimal for upstream's cases, which assumed it as the default
   (a case's own saved level wins; `noSavedTier` leaves it unsaved);
   `packages/shared/src/otelEnvironment.test.ts` "(fork) is off with no saved level and no opt-in"
   and "uses the saved choice, with Off as the default"; `apps/server/src/serverSettings.test.ts`
@@ -2960,8 +2976,10 @@ usage limits, MCP OAuth, speech and devices.
   off); `apps/server/src/cloud/relayTracing.test.ts` "reports the server's relay tracing policy to
   clients"; `apps/desktop/src/ipc/methods/window.test.ts` (the opt-in in upstream's two cases, and
   off without it). With the default put back to `minimal` (2026-12-23) the two fork cases and the
-  three changed assertions fail. `forkServiceRuntime.test.ts` "refuses to build with a relay traces
-  token in the environment, .env.local or .env" and its two sibling cases hold `build.sh`.
+  three changed assertions fail. `apps/server/src/cloud/forkServiceRuntime.test.ts` "refuses to
+  build with a relay traces token in the environment, .env.local or .env" and its two sibling cases hold `build.sh`.
+  `apps/web/src/components/onboarding/WelcomePage.agents.browser.test.tsx` "(fork) says what the
+  computer's own telemetry level is, …" holds the notice.
 - **Tripwire:** `scripts/fork/telemetry-senders.test.ts` greps the apps' and packages' sources for
   sender markers (OTLP exporter constructors and deep imports, `RelayTracing.layer`, Axiom's header
   and host, PostHog, the ingest host, Sentry, `crashReporter`, `expo-observe`, `sendBeacon`) and
@@ -3123,9 +3141,20 @@ their own install layout stays manual-only, and the wrapper is one.
 - Limits: the PATH narrowed past the wrapper is used only for the lookup, since an update runs in the
   resolved environment, so a dispatcher behind the wrapper is not followed; a wrapper over 16 KB is
   not read and stays manual-only.
-- Tests: `maintenanceResolver.test.ts` (one wrapper, two copies, a Binary path naming the wrapper,
-  nothing behind it, a script without the marker or with it off its second line) and
-  `CodexDriver.test.ts` (Codex's wrapper).
+- **Tests:** `packages/provider-core/src/server/maintenanceResolver.test.ts` (one wrapper, two
+  copies, a Binary path naming the wrapper, nothing behind it, a script without the marker or with
+  it off its second line) and `apps/server/src/provider/Drivers/CodexDriver.test.ts` (Codex's
+  wrapper).
+- **Seams in upstream files:** `packages/provider-core/src/server/maintenanceResolver.ts`
+  (`followDotfilesWrapper`, called inside `followOmarchyAccountDispatcher` in both
+  `resolvePackageManagedProviderMaintenance` and `installationName`; and upstream's
+  `resolveNextOnPath` split into `withoutPathFolder`, `commandName` and `withCommand`, which the
+  wrapper step shares) and those two test files.
+- **Conflict guidance:** if upstream changes how a dispatcher is followed, keep the wrapper step
+  first, beside `followOmarchyAccountDispatcher`, in each place that follows one; a new such place
+  gets it too. If upstream rewrites `resolveNextOnPath`, take its version and keep the three helpers
+  only for the wrapper step. If upstream lets an unknown launcher on PATH be updated past, check
+  whether the wrapper step is still needed.
 - Not for upstream: the marker is the owner's dotfiles convention.
 
 ## Rules a rebase must keep
@@ -3140,7 +3169,9 @@ their own install layout stays manual-only, and the wrapper is one.
    - 006 (`ThreadArtifactTypes`) is also a replay: it resets every thread's artifact item
      watermark, so the sync reads old Artifact calls again and fills the new columns and type names
      through its own idempotent upserts, rather than parsing provider JSON in SQL. Threads replay
-     as they next sync (a subscribe or a run event), not at startup.
+     as they next sync (a subscribe or a run event), not at startup. A later replay like it rebuilds
+     nothing from calls upstream has since deleted or emptied (`deleteOldToolCalls`; Artifacts,
+     "With "delete old tool calls" on"), so it must only add to the rows it finds, never clear them.
    - 007 (`ThreadParkedSends`) maps the old parked kinds (`prompt` to `agent`, `todo` and `later`
      to `me`), adds `sent_message_id` and creates `fork_thread_parked_set_aside` (Parked items, "Add
      to draft and Sent"). It was rewritten before any database ran it (the owner's live ledger was at
@@ -3879,7 +3910,7 @@ uninstall`, then reopen it.
   a file the fork changes too (an assert on the fork's tools section), so its case also fails
   `check:changed` and the fork test files. On the plain `v0.1.18-nightly.20261223.6683` tag (its
   baseline) fifteen fail, each again when its file runs alone there: every one listed below but
-  `AnalyticsService.test.ts`'s, "fetches the selected worktree base", "restores a staged ignored …"
+  `AnalyticsService.test.ts`'s (fixed upstream), "fetches the selected worktree base", "restores a staged ignored …"
   and `ClaudeAdapter.test.ts`'s "retries a timed-out MCP command …", which passed. A `t3` failure
   not listed here is new.
   - `apps/server/src/assets/AssetAccess.test.ts` "issues URLs the contracts accept for images in
@@ -3897,13 +3928,12 @@ uninstall`, then reopen it.
   - `apps/server/src/project/AgentSessionScanner.test.ts` "imports a whitespace-ending worktree
     apart from its trimmed sibling": it expects the temp repo under `/var/…` and the scan reports
     `/private/var/…`.
-  - `apps/server/src/telemetry/AnalyticsService.test.ts` "sends an anonymous event under its own id
-    and without the install id", "sends nothing when a managed policy turns telemetry off, despite
-    the environment" and "flush drains all buffered events across multiple batches": each sends
-    nothing ("expected +0 to equal …"). The shell's `DO_NOT_TRACK=1`, from `~/.shellenv`, reaches
-    the test through `HostProcess.Environment`, which it does not provide; with
-    `env -u DO_NOT_TRACK` the file passes. As a file the fork changes, it fails `check:changed`
-    and the fork test files too.
+  - Until 6614, `apps/server/src/telemetry/AnalyticsService.test.ts` "sends an anonymous event under
+    its own id and without the install id", "sends nothing when a managed policy turns telemetry
+    off, despite the environment" and "flush drains all buffered events across multiple batches",
+    on a plain tag under a runner with `DO_NOT_TRACK=1` (this Mac's `~/.shellenv`), which reached
+    them through `process.env`. Since 6683 upstream's harness gives each case its own environment,
+    so the file passes whatever the runner has; a failure there is new.
   - `apps/server/src/usage/UsageService.test.ts` "returns other providers' usage while Muse home
     discovery is still pending": the usage rows differ from those expected (cause not traced).
   - `apps/server/src/vcs/GitVcsDriverCore.test.ts` "fetches the selected worktree base for
