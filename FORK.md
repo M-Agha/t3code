@@ -809,8 +809,9 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   (`questionsClosedByDraft`, the server's fallback rules `closingFor`: "go with your picks", or a
   question's own part of the draft reading as its Accept line in any case, selects Accept) and the header says "In draft". Accept and Not a decision move to
   the next question the draft does not close, only once the composer took the line; Answer… stays
-  (its bare `Qn: ` is a place to type: the draft state reads it as Answer chosen, but the Tracker's
-  draft bar names it as unanswered and will not send it). From two open
+  (its bare `Qn: ` is a place to type: while the server's reader, `closingFor` on the whole draft,
+  leaves it open, the draft state reads it as Answer chosen, even beside "go with your picks", and
+  the Tracker's draft bar names it as unanswered and will not send it: `unfinishedLabels`). From two open
   questions up, the header has a quiet Yes to all, which adds one Accept line per question (`Q3:
   yes`, `Q4: no`: `answerLines`, the helper the Tracker's "Accept N picks" and Select mode also use),
   in order, only for questions with a pick that the draft does not already close, so a second press
@@ -907,8 +908,8 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
     `draftSummary` is more than plain `"text"`, that is answers, vetoes or an unfinished `Qn:`; a
     draft of plain text is the composer's alone; MAIN-61, MAIN-64), styled like T3's panel footers
     (`ThreadPullRequestsPanel.tsx`: `border-border/60`, `text-2xs`, `xs` buttons): what the draft holds
-    (`draftSummary`: "2 answers · 1 veto + other text"; a bare `Qn: ` is not counted but named, "Q5
-    unanswered", and holds Send draft back), Review (focuses the composer) and "Send draft", the
+    (`draftSummary`: "2 answers · 1 veto + other text"; a bare `Qn: ` that `closingFor` leaves open is not counted but
+    named, "Q5 unanswered", and holds Send draft back), Review (focuses the composer) and "Send draft", the
     composer's own send (`ChatComposerHandle.submit()`, so the same refusals, queueing
     and steering; "Not sent" only when it refused without a word). `useDraftActions` in
     `ThreadDecisions.tsx` holds the send and the line edits; it is a hook outside ChatView's body on

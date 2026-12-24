@@ -452,6 +452,46 @@ describe("answers added to the composer", () => {
     expect(draftLineOf(draft, open[0]!, open)).toEqual({ line: "Q4:", own: true });
   });
 
+  it("reads a bare label with the server's reader: Answer chosen and unanswered, unless the draft settles it", () => {
+    const open = [
+      { ...question("Q3", "newer", "open"), pick: "yes" },
+      { ...question("Q4", "newer", "open"), pick: "no" },
+      { ...question("Q5", "newer", "open"), pick: "later" },
+    ];
+    const picked = { ...snapshot, questions: open };
+    const inDraft = (draft: string) => questionsClosedByDraft(draft, picked);
+    const summary = (draft: string) => draftSummary(draft, open, inDraft(draft));
+    // "your picks" around it: Q4 is Answer chosen, not accepted, and still unanswered
+    for (const draft of [
+      "Go with your picks\nQ4: ",
+      "Q4: \nQ5: not a decision\ngo with your picks for the rest",
+    ]) {
+      expect([draft, inDraft(draft).Q4, unfinishedLabels(draft, open)]).toEqual([
+        draft,
+        "answer",
+        ["Q4"],
+      ]);
+    }
+    // another question's answer under it: Q4 held, its line its own, Accept adds nothing more for it
+    const underQ3 = "Q4: \nQ3 yes";
+    expect(inDraft(underQ3).Q4).toBe("answer");
+    expect(unfinishedLabels(underQ3, open)).toEqual(["Q4"]);
+    expect(draftLineOf(underQ3, open[1]!, open)).toEqual({ line: "Q4:", own: true });
+    expect(answerLines([open[1]!], "accept", inDraft(underQ3))).toEqual([]);
+    expect(summary(underQ3)).toBe("1 answer · Q4 unanswered");
+    // a question under it answers nothing: the same, with other text, and Send draft held back
+    const asking = "Q4: \nCan you also run the tests?";
+    expect(inDraft(asking).Q4).toBe("answer");
+    expect(unfinishedLabels(asking, open)).toEqual(["Q4"]);
+    expect(draftLineOf(asking, open[1]!, open)).toEqual({ line: "Q4:", own: true });
+    expect(answerLines([open[1]!], "accept", inDraft(asking))).toEqual([]);
+    expect(summary(asking)).toBe("Q4 unanswered + other text");
+    // dropped further down: a drop, not unfinished
+    const dropped = "Q4: \nQ4: not a decision";
+    expect(inDraft(dropped).Q4).toBe("drop");
+    expect(unfinishedLabels(dropped, open)).toEqual([]);
+  });
+
   it("finds the open questions whose line is only their label", () => {
     const open = [question("Q4", "newer", "open"), question("Q5", "newer", "open")];
     expect(unfinishedLabels("Q4: \nq5:\nQ9:\nQ4:", open)).toEqual(["Q4", "Q5"]);
