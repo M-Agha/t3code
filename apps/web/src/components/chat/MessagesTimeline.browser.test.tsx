@@ -61,13 +61,8 @@ import { TimelineRowCtx } from "./timelineRowContext";
 import { collectThreadFindRanges } from "./threadFindHighlights";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { rememberTimelinePosition } from "./timelineScrollAnchoring";
-import {
-  parseScopedThreadKey,
-  scopedThreadKey,
-  scopeThreadRef,
-} from "@t3tools/client-runtime/environment";
-import { linkedThreadSurface, linkedThreadTimelineKey } from "../../linkedThreadSurface";
-import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { linkedThreadTimelineKey } from "../../linkedThreadSurface";
 import { usePinnedJumpStore } from "./pinnedJumpStore";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 
@@ -121,19 +116,6 @@ vi.mock(import("~/state/query"), async (original) => ({
     refresh: () => {},
   })) as never,
 }));
-
-// Fork (Message links): the links this environment knows, for a sender read through one.
-const linkLabels = vi.hoisted(() => ({ value: new Map<string, string>() }));
-vi.mock(import("~/state/peerLinks"), async (original) => {
-  const actual = await original();
-  return {
-    ...actual,
-    useLinkedEnvironments: ((environmentId, wanted) => {
-      const real = actual.useLinkedEnvironments(environmentId, wanted);
-      return environmentId !== null && linkLabels.value.size > 0 ? linkLabels.value : real;
-    }) as typeof actual.useLinkedEnvironments,
-  };
-});
 
 const stubbedAsset = vi.hoisted(() => ({ url: "", failed: false }));
 vi.mock(import("~/assets/assetUrls"), async (original) => {
@@ -499,7 +481,8 @@ describe("MessagesTimeline work rows", () => {
   // Fork (Message links): FORK.md, "Message links".
   it.each([
     { environmentId: undefined, name: "Open thread Recipient" },
-    // A machine this client does not reach: read through the link, and no title to look up.
+    // A machine this client does not know: upstream's opener reads it through the link, whose names
+    // have not loaded here, and there is no title to look up.
     { environmentId: "linked-machine", name: "Open thread" },
   ])(
     "opens the thread a send reached at the message it left, environment $environmentId",
@@ -511,13 +494,10 @@ describe("MessagesTimeline work rows", () => {
       const registry = AtomRegistry.make();
       using _registry = { [Symbol.dispose]: () => registry.dispose() };
       environmentQuery.titles = titles;
-      linkLabels.value = new Map([[EnvironmentId.make("linked-machine"), "Laptop"]]);
       onTestFinished(() => {
         environmentQuery.titles = null;
-        linkLabels.value = new Map();
       });
       usePinnedJumpStore.setState({ jump: null });
-      useRightPanelStore.setState({ byThreadKey: {} });
       const projectedItem = v2Item("dynamic_tool", {
         runId: null,
         status: "completed",
@@ -541,43 +521,34 @@ describe("MessagesTimeline work rows", () => {
         optimisticMessages: [],
       });
       const onOpenThread = vi.fn();
-      const props = baseProps();
       await using screen = await renderElement(
         <RegistryContext value={registry}>
-          <MessagesTimeline {...props} onOpenThread={onOpenThread} timelineEntries={entries} />
+          <MessagesTimeline
+            {...baseProps()}
+            onOpenThread={onOpenThread}
+            timelineEntries={entries}
+          />
         </RegistryContext>,
       );
       await click(screen.button(name));
-      const recipient = ThreadId.make("recipient-thread");
-      if (environmentId === undefined) {
-        expect(onOpenThread).toHaveBeenCalledWith(recipient, ENVIRONMENT_ID);
+      const target = scopeThreadRef(
+        environmentId === undefined ? ENVIRONMENT_ID : EnvironmentId.make(environmentId),
+        ThreadId.make("recipient-thread"),
+      );
+      expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(
+        target.threadId,
+        target.environmentId,
+        undefined,
+      );
+      await vi.waitFor(() =>
         expect(usePinnedJumpStore.getState().jump).toMatchObject({
-          threadKey: scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, recipient)),
+          threadKey:
+            environmentId === undefined
+              ? scopedThreadKey(target)
+              : linkedThreadTimelineKey({ viaEnvironmentId: ENVIRONMENT_ID, ...target }),
           messageId: "sent-message-1",
-        });
-        return;
-      }
-      expect(onOpenThread).not.toHaveBeenCalled();
-      expect(usePinnedJumpStore.getState().jump).toMatchObject({
-        threadKey: linkedThreadTimelineKey({
-          viaEnvironmentId: ENVIRONMENT_ID,
-          environmentId: EnvironmentId.make("linked-machine"),
-          threadId: recipient,
         }),
-        messageId: "sent-message-1",
-      });
-      const here = parseScopedThreadKey(props.routeThreadKey)!;
-      expect(
-        selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, here).surfaces,
-      ).toEqual([
-        linkedThreadSurface({
-          viaEnvironmentId: ENVIRONMENT_ID,
-          environmentId: EnvironmentId.make("linked-machine"),
-          threadId: recipient,
-          label: "Laptop",
-          title: null,
-        }),
-      ]);
+      );
     },
   );
 

@@ -13,7 +13,7 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { userEvent } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -125,6 +125,7 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
 
 import { createLocalApi } from "../../localApi";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { telemetryFleet } from "../../lib/telemetryFleet";
 import { WelcomePage } from "./WelcomePage";
 
 const primaryId = EnvironmentId.make("primary");
@@ -820,3 +821,34 @@ it("follows the Codex CLI install after Set up moves a signed-out ChatGPT accoun
   );
   expect(pageText()).not.toContain("Installing");
 });
+
+// Fork: FORK.md, "Telemetry off by default".
+it.each(["off", "minimal"] as const)(
+  "(fork) says what the computer's own telemetry level is, with nothing locking it: %s",
+  async (tier) => {
+    setup([agent("claudeAgent", "Claude")]);
+    const registry = AtomRegistry.make({
+      initialValues: [
+        [
+          telemetryFleet.hostsAtom,
+          [
+            {
+              environmentId: primaryId,
+              label: "primary",
+              state: "editable",
+              status: { effectiveTier: tier, configuredTier: tier },
+            },
+          ],
+        ],
+      ],
+    });
+    using _registry = { [Symbol.dispose]: () => registry.dispose() };
+    await using _screen = await render(
+      <RegistryContext.Provider value={registry}>
+        <WelcomePage environmentId={primaryId} onDone={() => {}} />
+      </RegistryContext.Provider>,
+    );
+    expect(pageText().includes("Telemetry is off on this computer.")).toBe(tier === "off");
+    expect(pageText().includes("collects pseudonymous product usage data")).toBe(tier !== "off");
+  },
+);

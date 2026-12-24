@@ -1,63 +1,29 @@
 // Fork (Message links): FORK.md, "Message links". Upstream's ThreadNameLink opens a thread through
 // `onOpenThread`; a t3_thread_send row's link also opens it at the message the send left there.
-import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
-import { useNavigate } from "@tanstack/react-router";
-import { Atom } from "effect/reactivity";
-import { use } from "react";
+import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 
-import { openLinkedThreadRead } from "../../lib/sideChatPane";
-import { useLinkedEnvironments } from "../../state/peerLinks";
-import { environmentPresentations } from "../../state/presentation";
+import { linkedThreadTimelineKey } from "../../linkedThreadSurface";
+import { readLinkedThreadOpen } from "../../state/linkedThreadView";
 import { usePinnedJumpStore } from "./pinnedJumpStore";
-import { TimelineRowCtx } from "./timelineRowContext";
-
-const NO_TARGET = Atom.make(null);
 
 /**
- * Opens `target` at `messageId`, or null to leave the link to upstream. The jump starts under the
- * key of the timeline that opens: a thread on a linked machine this client is not connected to is
- * read through the link that names it, as upstream's opener reads it, else the thread's own.
+ * Starts the jump to `messageId` under the key of the timeline upstream's opener shows `target` in:
+ * read through a link, or the thread's own. Call it beside that opener, not before it: the opener
+ * drops a click the user has moved on from, and a jump can start once its timeline is up.
  */
-export function useOpenThreadAt(input: {
-  readonly target: ScopedThreadRef | null;
-  readonly title: string | null;
-  readonly messageId: string | undefined;
-}): (() => void) | null {
-  const ctx = use(TimelineRowCtx);
-  const navigate = useNavigate();
-  const { target, messageId } = input;
-  const remote = target !== null && target.environmentId !== ctx.activeThreadEnvironmentId;
-  const phase = useAtomValue(
-    remote ? environmentPresentations.presentationAtom(target.environmentId) : NO_TARGET,
-    (environment) => environment?.connection.phase ?? null,
-  );
-  const throughLink = remote && phase !== "connected";
-  const linkLabel = useLinkedEnvironments(
-    throughLink ? ctx.activeThreadEnvironmentId : null,
-    throughLink ? target.environmentId : undefined,
-  ).get(target?.environmentId ?? ctx.activeThreadEnvironmentId);
-  if (target === null || messageId === undefined) return null;
-  if (throughLink && linkLabel !== undefined) {
-    return () =>
-      openLinkedThreadRead({
-        panelRef: ctx.threadRef,
-        target: {
-          viaEnvironmentId: ctx.activeThreadEnvironmentId,
-          environmentId: target.environmentId,
-          threadId: target.threadId,
-          label: linkLabel,
-          title: input.title,
-        },
-        intent: "primary",
-        navigate,
-        messageId,
-      });
-  }
-  return () => {
-    // The thread's timeline lands the jump wherever it opens: here, in the panel or popped out.
-    usePinnedJumpStore.getState().start(scopedThreadKey(target), messageId);
-    ctx.onOpenThread(target.threadId, target.environmentId);
-  };
-}
+export const startJumpWhereOpened = async (
+  viaEnvironmentId: EnvironmentId,
+  target: ScopedThreadRef,
+  messageId: string,
+): Promise<void> => {
+  const open = await readLinkedThreadOpen(viaEnvironmentId, target.environmentId);
+  usePinnedJumpStore
+    .getState()
+    .start(
+      open === "linked"
+        ? linkedThreadTimelineKey({ viaEnvironmentId, ...target })
+        : scopedThreadKey(target),
+      messageId,
+    );
+};
