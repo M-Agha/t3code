@@ -88,6 +88,7 @@ reasons are the ones they accepted.
 | `(fork) tracker: an asking's Show jumps to the reply of the run that asked it`                        | Questions and decisions       |
 | `(fork) providers: Claude and Codex update past the dotfiles wrapper first on PATH`                   | Provider updates              |
 | `(fork) details: a Cache row under Context counts down the prompt cache`                              | Prompt cache row              |
+| `(fork) decisions: the question card starts closed`                                                   | Questions and decisions       |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -820,9 +821,19 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   labelled "Send draft". (2026-11-17: the owner's Q31 added Accept and send and a Yes to all line
   `Yes to your picks: Q3, Q4`; Q34 removed both send arrows, since an unlabelled arrow sends
   half-typed text in one mis-click; Q36's design moved Yes to all to one line per question, the lines
-  every other answer writes.) Collapse lasts for one reply: a store in `ThreadDecisions.tsx`
-  (`useQuestionCardViews`, by thread) holds the card's shown question and collapse per reply, so a
-  send's hold, which unmounts the card, does not reset it. The whole header row is its one collapse
+  every other answer writes.) The card starts closed, one row naming the question, its count and
+  its controls; a click or Enter on the row opens it (2026-12-24, the owner's Q837: "Start closed";
+  the open card looked odd on opening an unread thread). A store in `ThreadDecisions.tsx`
+  (`useQuestionCardViews`, by thread) holds the card's shown question, its collapse and the newest
+  asking it has seen, so a send's hold, which unmounts the card, does not reset it, and moving
+  between questions keeps it open. A newer asking that arrives while the card is on screen leaves
+  an open card open, on the new asking (the card shows only the newest asking's questions; the rest
+  are "+N earlier"), while the question it showed is still open; otherwise, and for an asking that
+  arrived while the card was unmounted, the card starts over closed, on the first question (the
+  lead's ruling on Q837: shutting a card the owner is reading is not what they asked). The view a
+  newer asking first shows is written to the store at once, so a later change to the earlier
+  questions (one closing, or reopened) does not move it. The card is keyed by thread, since a
+  thread switch keeps the composer mounted and the card must not carry one thread's mount into another. The whole header row is its one collapse
   control, as upstream's card's row is, so it has one hover: a full-row `CollapsibleTrigger` under the
   row ("Hide Q4" / "Show Q4"), the label and chevron drawn over it with pointer events passing
   through, and the other controls above it. Upstream makes its row the button and nests its Dismiss in

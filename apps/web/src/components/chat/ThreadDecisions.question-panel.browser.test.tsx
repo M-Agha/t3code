@@ -177,6 +177,16 @@ const tracker = {
   select: (label: string) => page.getByRole("checkbox", { name: `Select ${label}`, exact: true }),
 };
 const editor = () => page.getByTestId("composer-editor");
+// The card starts closed; a test that answers on it opens it first.
+const showCard = async (label: string) => {
+  await option(`Show ${label}`).click();
+  await expect.element(option(`Hide ${label}`)).toBeVisible();
+};
+const newer = (label: string, pick: string) => ({
+  ...open(label, pick, "asked later"),
+  sourceMessageId: MessageId.make("reply-2"),
+  askedAt: "2026-01-02T00:00:00.000Z",
+});
 const sentTexts = () =>
   dispatchedCommands().flatMap((command) =>
     command.type === "message.dispatch" ? [command.text] : [],
@@ -184,6 +194,7 @@ const sentTexts = () =>
 
 it("Accept adds the answer and moves on; Answer… adds the label and stays", async () => {
   await using app = await openThread(threadWithHistory("thread-decision-panel", 1));
+  await showCard("Q4");
   await expect.element(accept("Q4", "yes")).toBeVisible();
   await expect.element(page.getByText("1/3")).toBeVisible();
 
@@ -225,6 +236,7 @@ it("shows an asked question's options, the pick first as Recommended, and an opt
   await using app = await openThread(threadWithHistory("thread-decision-asked", 1), undefined, {
     questions: [asked("Q7")],
   });
+  await showCard("Q7");
   const pick = askedOption("Q7", "SQLite", true);
   const other = askedOption("Q7", "Postgres");
   await expect.element(pick).toHaveAttribute("data-option-index", "1");
@@ -260,6 +272,7 @@ it("keys 1-5 in the card move to an asked question's option, and Enter drafts it
       questions: [asked("Q7")],
     },
   );
+  await showCard("Q7");
   const other = askedOption("Q7", "Postgres");
   await expect.element(other).toBeVisible();
   // Typed in the composer, a digit is text.
@@ -294,6 +307,7 @@ it("another answer on the card rewrites its question's line in place, by click o
     undefined,
     { questions: [asked("Q7")] },
   );
+  await showCard("Q7");
   const pick = askedOption("Q7", "SQLite", true);
   const other = askedOption("Q7", "Postgres");
   app.setDraft("Keep this\nQ7: SQLite");
@@ -325,6 +339,7 @@ it("a first answer on the card moves it on; changing a drafted one keeps it on t
     undefined,
     { questions: [asked("Q7"), { ...asked("Q8"), question: "Which queue should the jobs use?" }] },
   );
+  await showCard("Q7");
   const card = (label: string) => page.getByRole("group", { name: `Question ${label}` });
   await askedOption("Q7", "Postgres").click();
   await vi.waitFor(() => expect(app.draft()).toBe("Q7: Postgres"));
@@ -542,6 +557,7 @@ it("a group whose reply did not travel with a move has no reply to show in the c
 
 it("names the banner's Open Tracker and a reply's show-in-chat in the shared tooltip", async () => {
   await using _app = await openThread(threadWithHistory("thread-decision-tooltips", 1));
+  await showCard("Q4");
   await expect.element(accept("Q4", "yes")).toBeVisible();
   await userEvent.hover(page.getByRole("button", { name: /^Open Tracker/ }));
   await expect.element(page.getByText("Open Tracker", { exact: true })).toBeVisible();
@@ -552,6 +568,7 @@ it("names the banner's Open Tracker and a reply's show-in-chat in the shared too
 
 it("selects the option the draft chose as the draft changes", async () => {
   await using app = await openThread(threadWithHistory("thread-decision-draft", 1));
+  await showCard("Q4");
   await expect.element(accept("Q4", "yes")).toHaveAttribute("aria-pressed", "false");
 
   app.setDraft("Q4: not a decision");
@@ -576,6 +593,7 @@ it("gives way to the agent's own pending question", async () => {
   const question = asking.items.at(-1);
   if (!request || !question) throw new Error("threadWithQuestion has no question");
   await using _app = await openThread(thread);
+  await showCard("Q4");
   await expect.element(accept("Q4", "yes")).toBeVisible();
 
   await emitThreadEvent(thread.id, { type: "turn-item.updated", payload: question });
@@ -604,6 +622,7 @@ const decided = (text: string, ordinal: number, vetoed = false) => ({
 
 it("Yes to all adds one Accept line per pick the draft leaves open, once", async () => {
   await using app = await openThread(threadWithHistory("thread-decision-yes", 1));
+  await showCard("Q4");
   await expect.element(yesToAll()).toBeVisible();
   app.setDraft("Q5: only on main");
 
@@ -618,6 +637,7 @@ it("nothing on a question sends: no send arrows in the question panel or the Tra
   await using app = await openThread(threadWithHistory("thread-decision-no-arrows", 1), {
     acceptCommands: true,
   });
+  await showCard("Q4");
   await expect.element(accept("Q4", "yes")).toBeVisible();
   await openTracker();
   await expect.element(tracker.accept("Q5", "no")).toBeVisible();
@@ -696,6 +716,7 @@ it("a fact question's card shows its key words and question, with Answer… and 
     undefined,
     { questions: [{ ...open("Q4", "", ""), ...splitQuestion("Q4, cluster: What is it called?") }] },
   );
+  await showCard("Q4");
   await expect.element(answer("Q4")).toBeVisible();
   await expect.element(drop("Q4")).toBeVisible();
   expect(page.getByRole("button", { name: /^Accept Q4/ }).elements()).toHaveLength(0);
@@ -1192,7 +1213,11 @@ const sentMessages = () =>
   dispatchedCommands().flatMap((command) => (command.type === "message.dispatch" ? [command] : []));
 
 it("the question card's whole row is its one collapse control, with the chevron inside it", async () => {
+  // The closed row's question needs desktop width (at phone width it truncates away).
+  await page.viewport(1400, 900);
   await using _app = await openThread(threadWithHistory("thread-decision-one-toggle", 1));
+  await expect.element(accept("Q4", "yes")).not.toBeInTheDocument();
+  await showCard("Q4");
   await expect.element(accept("Q4", "yes")).toBeVisible();
   const card = document.querySelector<HTMLElement>("[data-thread-decision]")!;
   // One element says whether the card is open; the chevron is drawn, not a control.
@@ -1280,6 +1305,7 @@ it("Dismiss on a Tracker row closes it without a message, and it lists under Dis
 it("a sent message hides the open questions until the judge has read it", async () => {
   const thread = threadWithHistory("thread-decision-hold-judged", 1);
   await using app = await openThread(thread, { acceptCommands: true });
+  await showCard("Q4");
   await openTracker();
   await expect.element(accept("Q4", "yes")).toBeVisible();
   await expect.element(tracker.accept("Q5", "no")).toBeVisible();
@@ -1311,6 +1337,7 @@ it("a sent message hides the open questions until the judge has read it", async 
 it("a sent message's questions come back when its run ends, though the judge never read it", async () => {
   const thread = threadWithHistory("thread-decision-hold-run", 1);
   await using _app = await openThread(thread, { acceptCommands: true });
+  await showCard("Q4");
   await expect.element(accept("Q4", "yes")).toBeVisible();
   await userEvent.click(editor());
   await userEvent.keyboard("Tell me more{Enter}");
@@ -1339,6 +1366,7 @@ it("the card's Dismiss waits while the draft answers its question, and hands foc
   using _dismiss = answerRpc(WS_METHODS.threadDecisionsDismiss, () => Effect.void);
   const thread = threadWithHistory("thread-decision-dismiss-focus", 1);
   await using app = await openThread(thread, { acceptCommands: true });
+  await showCard("Q4");
   await answer("Q4").click();
   await vi.waitFor(() => expect(app.draft()).toBe("Q4: "));
   await expect.element(dismissCard("Q4")).toBeDisabled();
@@ -1372,10 +1400,12 @@ it("Undo says it is reopening until the reopen is done", async () => {
 
 it("a send's hold keeps the card's question and collapse", async () => {
   const thread = threadWithHistory("thread-decision-hold-keeps-view", 1);
+  // At phone width an open card leaves the composer no room to click.
+  await page.viewport(1400, 900);
   await using app = await openThread(thread, { acceptCommands: true });
   await page.getByRole("button", { name: "Next question" }).click();
-  await page.getByRole("button", { name: "Hide Q5", exact: true }).click();
-  await expect.element(accept("Q5", "no")).not.toBeInTheDocument();
+  await showCard("Q5");
+  await expect.element(accept("Q5", "no")).toBeVisible();
 
   await userEvent.click(editor());
   await userEvent.keyboard("Tell me more{Enter}");
@@ -1384,7 +1414,8 @@ it("a send's hold keeps the card's question and collapse", async () => {
 
   const [sent] = sentMessages();
   await app.push({ ...snapshotFor(thread), lastTypedMessageRead: sent!.messageId });
-  await expect.element(page.getByRole("button", { name: "Show Q5", exact: true })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Hide Q5", exact: true })).toBeVisible();
+  await expect.element(accept("Q5", "no")).toBeVisible();
   await expect.element(page.getByText("2/3")).toBeVisible();
 });
 
@@ -1822,6 +1853,7 @@ it("every field of an asked question shows raw HTML as written, on the card and 
       },
     ],
   });
+  await showCard("Q7");
   const fields = [
     ...["words", "question", "pick", "reason", "detail", "other", "blocks"].map(literal),
     "<lead> starts",
@@ -1894,6 +1926,7 @@ it("a reply's questions, answers, choices, parked items and your pins show raw H
       },
     ],
   });
+  await showCard("Q4");
   const fields = ["words", "question", "pick", "reason"].map(literal);
   const card = page.getByRole("group", { name: "Question Q4" });
   await expect.element(card).toBeVisible();
@@ -2114,4 +2147,125 @@ it("an open question past its staleAfter shows stale? on the card and its row; D
   });
   await vi.waitFor(() => expect(keep("Q4").elements()).toHaveLength(0));
   expect(page.getByText("stale?").elements()).toHaveLength(1);
+});
+
+it("a thread opens with the question card closed on one row naming its question; Enter opens it", async () => {
+  // From desktop widths up the closed row has room for the question beside its label and key words.
+  await page.viewport(1400, 900);
+  await using _app = await openThread(threadWithHistory("thread-decision-starts-closed", 1));
+  const toggle = option("Show Q4");
+  await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect.element(page.getByText("Q4 words")).toBeVisible();
+  await expect.element(page.getByText("Settle Q4?")).toBeVisible();
+  await expect.element(page.getByText("1/3")).toBeVisible();
+  await expect.element(accept("Q4", "yes")).not.toBeInTheDocument();
+  (toggle.element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(accept("Q4", "yes")).toBeVisible();
+});
+
+it("a newer question keeps an open card open while the one it showed is open, on the new asking", async () => {
+  const thread = threadWithHistory("thread-decision-newer-keeps-open", 1);
+  await using app = await openThread(thread);
+  await showCard("Q4");
+  const questions = snapshotFor(thread).questions;
+  // Newest first, as the server orders them; the card shows the newest asking's.
+  await app.push(snapshotFor(thread, { questions: [newer("Q7", "go"), ...questions] }));
+  await expect.element(option("Hide Q7")).toHaveAttribute("aria-expanded", "true");
+  await expect
+    .element(page.getByRole("button", { name: "Open Tracker (+3 earlier)" }))
+    .toBeVisible();
+});
+
+it("a newer question after the shown one was answered keeps the card open on the next, closed with none", async () => {
+  const thread = threadWithHistory("thread-decision-newer-after-answer", 1);
+  await using app = await openThread(thread);
+  await showCard("Q4");
+  // Answered on the card: it moves on to Q5, so Q4 leaving and Q7 arriving keep it open.
+  await accept("Q4", "yes").click();
+  await expect.element(option("Hide Q5")).toBeVisible();
+  const [, q5, q6] = snapshotFor(thread).questions;
+  await app.push(snapshotFor(thread, { questions: [newer("Q7", "go"), q5!, q6!] }));
+  await expect.element(option("Hide Q7")).toHaveAttribute("aria-expanded", "true");
+  // The only question goes with nothing open to move to: the next asking arrives closed.
+  await app.push(
+    snapshotFor(thread, {
+      questions: [{ ...newer("Q8", "stop"), askedAt: "2026-01-03T00:00:00.000Z" }],
+    }),
+  );
+  await expect.element(option("Show Q8")).toHaveAttribute("aria-expanded", "false");
+});
+
+it("a newer question replaces a shown one that went unanswered on the card, and arrives closed", async () => {
+  const thread = threadWithHistory("thread-decision-newer-shown-gone", 1);
+  await using app = await openThread(thread, undefined, { questions: [open("Q4", "yes", "r")] });
+  await showCard("Q4");
+  await app.push(snapshotFor(thread, { questions: [newer("Q7", "go")] }));
+  await expect.element(option("Show Q7")).toHaveAttribute("aria-expanded", "false");
+});
+
+it("a card carried open to a newer asking stays open when the question it showed closes", async () => {
+  const thread = threadWithHistory("thread-decision-carried-stays", 1);
+  await using app = await openThread(thread, undefined, { questions: [open("Q4", "yes", "r")] });
+  await showCard("Q4");
+  await app.push(snapshotFor(thread, { questions: [newer("Q7", "go"), open("Q4", "yes", "r")] }));
+  await expect.element(option("Hide Q7")).toHaveAttribute("aria-expanded", "true");
+  await app.push(snapshotFor(thread, { questions: [newer("Q7", "go")] }));
+  await expect.element(page.getByRole("group", { name: "Question Q7" })).toBeInTheDocument();
+  await expect.element(option("Hide Q7")).toHaveAttribute("aria-expanded", "true");
+});
+
+it("a card that came up closed on a newer asking stays closed when the earlier question is reopened", async () => {
+  const thread = threadWithHistory("thread-decision-reopen-stays-closed", 1);
+  await using app = await openThread(thread, undefined, { questions: [open("Q4", "yes", "r")] });
+  await showCard("Q4");
+  await app.push(snapshotFor(thread, { questions: [newer("Q7", "go")] }));
+  await expect.element(option("Show Q7")).toHaveAttribute("aria-expanded", "false");
+  await app.push(snapshotFor(thread, { questions: [newer("Q7", "go"), open("Q4", "yes", "r")] }));
+  await expect
+    .element(page.getByRole("button", { name: "Open Tracker (+1 earlier)" }))
+    .toBeVisible();
+  await expect.element(option("Show Q7")).toHaveAttribute("aria-expanded", "false");
+});
+
+it("a newer asking that arrives while the card is held off screen comes up closed", async () => {
+  const thread = threadWithHistory("thread-decision-newer-while-held", 1);
+  // At phone width an open card leaves the composer no room to click.
+  await page.viewport(1400, 900);
+  await using app = await openThread(thread, { acceptCommands: true });
+  await showCard("Q4");
+  await userEvent.click(editor());
+  await userEvent.keyboard("Tell me more{Enter}");
+  await vi.waitFor(() => expect(sentTexts()).toEqual(["Tell me more"]));
+  await vi.waitFor(() => expect(document.querySelector("[data-thread-decision]")).toBeNull());
+  const [sent] = sentMessages();
+  const questions = snapshotFor(thread).questions;
+  await app.push({
+    ...snapshotFor(thread, { questions: [newer("Q7", "go"), ...questions] }),
+    lastTypedMessageRead: sent!.messageId,
+  });
+  await expect.element(option("Show Q7")).toHaveAttribute("aria-expanded", "false");
+});
+
+it("a newer asking that arrives while another thread is open comes up closed on return", async () => {
+  const first = threadWithHistory("thread-decision-switch-back", 1);
+  const other = threadWithHistory("thread-decision-switch-other", 1);
+  await using app = await openThread(first, undefined, undefined, [other]);
+  const go = (thread: FakeThread) =>
+    act(() =>
+      app.router.navigate({
+        to: "/$environmentId/$threadId",
+        params: { environmentId: ENVIRONMENT_ID, threadId: thread.id },
+      }),
+    );
+  await showCard("Q4");
+  // Every thread is answered the same rows, so the other thread shows the older asking too.
+  await go(other);
+  await expect.element(option("Show Q4")).toBeVisible();
+  const questions = snapshotFor(first).questions;
+  await app.push(snapshotFor(first, { questions: [newer("Q7", "go"), ...questions] }));
+  await expect.element(option("Show Q7")).toBeVisible();
+  await go(first);
+  await expect.element(page.getByRole("group", { name: "Question Q7" })).toBeInTheDocument();
+  await expect.element(option("Show Q7")).toHaveAttribute("aria-expanded", "false");
 });
