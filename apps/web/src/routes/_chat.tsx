@@ -54,7 +54,7 @@ function retainThreadFindForRouteMatch(
 ) {
   const target = resolveThreadRouteTarget(params);
   // Fork (Tundra on the phone): the thread an installed app reopens at launch (_chat.index.tsx).
-  if (!modalPage && target?.kind === "server") rememberShownThread(target.threadRef);
+  if (target?.kind === "server") rememberShownThread(target.threadRef);
   retainThreadFindForRoute({
     modalPage,
     threadRef: target?.kind === "server" ? target.threadRef : null,

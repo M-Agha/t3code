@@ -81,7 +81,9 @@ import {
   rejectPendingCommand,
   threadWithHistory,
   type FakeDriver,
+  type FakeThread,
 } from "../../test/fakeEnvironment";
+import { __resetLaunchThreadForTests } from "~/lastShownThread";
 import { openApp } from "../../test/openApp";
 import { trackPendingWorkspaceDefault } from "~/lib/draftWorkspaceDefaults";
 import {
@@ -1271,6 +1273,45 @@ it("opening the right panel keeps the chat on screen", async () => {
 });
 
 // Fork (Tundra on the phone), item 1: an installed app reopens where it was.
+/** Shows `thread` once, as this device last did, then launches the app at / as a new page load. */
+async function launchAfterShowing(
+  thread: FakeThread,
+  launch: {
+    readonly installed: "display-mode" | "navigator.standalone" | false;
+    readonly at?: FakeThread[];
+  },
+) {
+  {
+    using _environment = installFakeEnvironment([thread]);
+    await using _shown = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+    await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  }
+  const stack = new AsyncDisposableStack();
+  try {
+    stack.use(installFakeEnvironment(launch.at ?? [thread]));
+    if (launch.installed === "display-mode") stack.use(emulateInstalledApp());
+    if (launch.installed === "navigator.standalone") {
+      stack.use(stubNavigatorStandalone());
+    }
+    __resetLaunchThreadForTests();
+    const app = stack.use(await openApp("/"));
+    return { app, [Symbol.asyncDispose]: () => stack.move().disposeAsync() };
+  } catch (error) {
+    await stack.disposeAsync();
+    throw error;
+  }
+}
+
+/** Safari's mark of a Home Screen app, alone: no `display-mode` match. */
+function stubNavigatorStandalone(): Disposable {
+  Object.defineProperty(navigator, "standalone", { value: true, configurable: true });
+  return { [Symbol.dispose]: () => Reflect.deleteProperty(navigator, "standalone") };
+}
+
+const atDraft = (app: {
+  readonly router: { readonly state: { readonly location: { readonly pathname: string } } };
+}) => vi.waitFor(() => expect(app.router.state.location.pathname).toMatch(/^\/draft\//));
+
 it.each([
   ["phone", PHONE],
   ["upright iPad", IPAD_PORTRAIT],
@@ -1278,62 +1319,106 @@ it.each([
   "an installed app launched at / reopens the thread it last showed (%s)",
   async (_, size) => {
     const thread = threadWithHistory("thread-last-shown", 1);
-    using _environment = installFakeEnvironment([thread]);
     await using _device = await emulateDevice(size);
-    {
-      await using _shown = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
-      await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
-    }
-    using _installed = emulateInstalledApp();
-    await using app = await openApp("/");
+    await using launched = await launchAfterShowing(thread, { installed: "display-mode" });
 
     await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
-    expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${thread.id}`);
+    expect(launched.app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${thread.id}`);
   },
 );
 
-it("an installed app opens a draft when the thread it last showed is gone", async () => {
-  const thread = threadWithHistory("thread-gone", 1);
+it("a Home Screen app on the iPad, known only by navigator.standalone, reopens its last thread", async () => {
+  const thread = threadWithHistory("thread-standalone", 1);
+  await using _device = await emulateDevice(IPAD_PORTRAIT);
+  await using launched = await launchAfterShowing(thread, { installed: "navigator.standalone" });
+
+  await vi.waitFor(() =>
+    expect(launched.app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${thread.id}`),
+  );
+});
+
+it("an installed app reopens a settled thread outside the thread list", async () => {
+  const thread = { ...threadWithHistory("thread-older-settled", 1), olderSettled: true as const };
+  await using _device = await emulateDevice(PHONE);
+  await using launched = await launchAfterShowing(thread, { installed: "display-mode" });
+
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  expect(launched.app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${thread.id}`);
+});
+
+it("an installed app opens a draft when the thread it last showed was deleted", async () => {
+  const thread = threadWithHistory("thread-deleted", 1);
+  await using _device = await emulateDevice(PHONE);
+  await using launched = await launchAfterShowing(thread, {
+    installed: "display-mode",
+    at: [{ ...thread, deleted: true }],
+  });
+
+  await atDraft(launched.app);
+});
+
+it("an installed app opens a draft when the thread it last showed is on a Mac no longer paired", async () => {
+  const thread = threadWithHistory("thread-unpaired", 1);
   await using _device = await emulateDevice(PHONE);
   {
     using _environment = installFakeEnvironment([thread]);
     await using _shown = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
     await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
   }
-  using _environment = installFakeEnvironment([]);
+  localStorage.setItem(
+    "t3code:last-shown-thread:v1",
+    JSON.stringify({ environmentId: "environment-unpaired", threadId: thread.id }),
+  );
+  using _environment = installFakeEnvironment([thread]);
   using _installed = emulateInstalledApp();
+  __resetLaunchThreadForTests();
   await using app = await openApp("/");
 
-  await vi.waitFor(() => expect(app.router.state.location.pathname).toMatch(/^\/draft\//));
+  await atDraft(app);
+});
+
+it("after the launch, a visit to / in the installed app opens a draft", async () => {
+  const thread = threadWithHistory("thread-launch-once", 1);
+  await using _device = await emulateDevice(PHONE);
+  await using launched = await launchAfterShowing(thread, { installed: "display-mode" });
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+
+  await act(() => launched.app.router.navigate({ to: "/" }));
+  await atDraft(launched.app);
 });
 
 it("a browser tab on the desktop opens a draft at /, after a thread was shown", async () => {
   const thread = threadWithHistory("thread-desktop-index", 1);
-  using _environment = installFakeEnvironment([thread]);
   await using _device = await emulateDevice(DESKTOP, { touch: false });
-  {
-    await using _shown = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
-    await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
-  }
-  await using app = await openApp("/");
+  await using launched = await launchAfterShowing(thread, { installed: false });
 
-  await vi.waitFor(() => expect(app.router.state.location.pathname).toMatch(/^\/draft\//));
+  await atDraft(launched.app);
 });
 
-// Fork (Tundra on the phone), item 2: Back closes an open sheet first.
+// Fork (Tundra on the phone), item 2: Back closes an open sheet first. On the page's real history,
+// where Back is a popstate and blockers are asked as in the app.
 const mobileSidebarOpen = () =>
   document.querySelector('[data-slot="sidebar"][data-mobile="true"]')?.hasAttribute("data-open") ===
   true;
 
 /** Two threads, the second opened from the first, so Back has somewhere to go. */
-async function openSecondThread(size: { readonly width: number; readonly height: number }) {
+async function openSecondThread(
+  size: { readonly width: number; readonly height: number },
+  options: { readonly touch?: boolean } = {},
+) {
   const first = threadWithHistory("thread-back-first", 1);
   const second = threadWithHistory("thread-back-second", 1);
   const stack = new AsyncDisposableStack();
   try {
     stack.use(installFakeEnvironment([first, second]));
-    stack.use(await emulateDevice(size));
-    const app = stack.use(await openApp(`/${ENVIRONMENT_ID}/${first.id}`));
+    // The right panel's open state is stored per thread and outlives the app.
+    stack.defer(() =>
+      useRightPanelStore.getState().close(scopeThreadRef(ENVIRONMENT_ID, second.id)),
+    );
+    stack.use(await emulateDevice(size, options));
+    const app = stack.use(
+      await openApp(`/${ENVIRONMENT_ID}/${first.id}`, undefined, { history: "browser" }),
+    );
     await expect.element(page.getByText(`Answer 0 for ${first.id}.`)).toBeVisible();
     await act(() =>
       app.router.navigate({
@@ -1342,17 +1427,28 @@ async function openSecondThread(size: { readonly width: number; readonly height:
       }),
     );
     await expect.element(page.getByText(`Answer 0 for ${second.id}.`)).toBeVisible();
-    const back = async () => {
-      await act(() => app.router.history.back());
+    // The system Back: the page's history steps, and the router hears it as a popstate.
+    const step = async (move: "back" | "forward") => {
+      await act(async () => {
+        const popped = new Promise((resolve) =>
+          window.addEventListener("popstate", resolve, { once: true }),
+        );
+        window.history[move]();
+        await popped;
+      });
     };
-    const at = () => app.router.state.location.pathname;
     return {
       app,
       first: `/${ENVIRONMENT_ID}/${first.id}`,
       second: `/${ENVIRONMENT_ID}/${second.id}`,
       firstTitle: first.title,
-      back,
-      at,
+      secondTitle: second.title,
+      secondRef: scopeThreadRef(ENVIRONMENT_ID, second.id),
+      back: () => step("back"),
+      forward: () => step("forward"),
+      at: () => app.router.state.location.pathname,
+      /** The entry's place in the app's history: 1 is the second thread with nothing over it. */
+      index: () => app.router.state.location.state.__TSR_index,
       [Symbol.asyncDispose]: () => stack.move().disposeAsync(),
     };
   } catch (error) {
@@ -1361,10 +1457,15 @@ async function openSecondThread(size: { readonly width: number; readonly height:
   }
 }
 
-it("Back closes the phone's sidebar sheet and stays on the thread", async () => {
-  await using view = await openSecondThread(PHONE);
+const openSidebarSheet = async () => {
   await page.getByRole("button", { name: "Toggle main sidebar" }).first().click();
   await vi.waitFor(() => expect(mobileSidebarOpen()).toBe(true));
+};
+
+it("Back closes the phone's sidebar sheet and stays on the thread", async () => {
+  await using view = await openSecondThread(PHONE);
+  await openSidebarSheet();
+  await vi.waitFor(() => expect(view.index()).toBe(2));
 
   await view.back();
   await vi.waitFor(() => expect(mobileSidebarOpen()).toBe(false));
@@ -1376,19 +1477,66 @@ it("Back closes the phone's sidebar sheet and stays on the thread", async () => 
 
 it("closing the phone's sidebar sheet without Back, or by opening a thread in it, leaves no extra step", async () => {
   await using view = await openSecondThread(PHONE);
-  await page.getByRole("button", { name: "Toggle main sidebar" }).first().click();
-  await vi.waitFor(() => expect(mobileSidebarOpen()).toBe(true));
+  await openSidebarSheet();
   await userEvent.keyboard("{Escape}");
   await vi.waitFor(() => expect(mobileSidebarOpen()).toBe(false));
-  await vi.waitFor(() => expect(view.app.router.state.location.state.__TSR_index).toBe(1));
+  await vi.waitFor(() => expect(view.index()).toBe(1));
 
-  await page.getByRole("button", { name: "Toggle main sidebar" }).first().click();
-  await vi.waitFor(() => expect(mobileSidebarOpen()).toBe(true));
-  await page.getByText(view.firstTitle, { exact: true }).first().click();
+  await openSidebarSheet();
+  await page.getByRole("dialog").getByText(view.firstTitle, { exact: true }).click();
   await vi.waitFor(() => expect(view.at()).toBe(view.first));
   await vi.waitFor(() => expect(mobileSidebarOpen()).toBe(false));
+  // The thread took the sheet's own entry, over the second thread's.
+  expect(view.index()).toBe(2);
   await view.back();
   await vi.waitFor(() => expect(view.at()).toBe(view.second));
+});
+
+it("a link to the thread already shown only closes the phone's sidebar sheet", async () => {
+  await using view = await openSecondThread(PHONE);
+  await openSidebarSheet();
+  await page.getByRole("dialog").getByText(view.secondTitle, { exact: true }).click();
+
+  await vi.waitFor(() => expect(mobileSidebarOpen()).toBe(false));
+  await vi.waitFor(() => expect(view.index()).toBe(1));
+  expect(view.at()).toBe(view.second);
+  await view.back();
+  await vi.waitFor(() => expect(view.at()).toBe(view.first));
+});
+
+it("a page's own blocker is not asked for the sheet's steps, and once for a navigation from it", async () => {
+  await using view = await openSecondThread(PHONE);
+  let asked = 0;
+  const unblock = view.app.router.history.block({
+    enableBeforeUnload: false,
+    blockerFn: () => {
+      asked += 1;
+      return false;
+    },
+  });
+  using _blocker = { [Symbol.dispose]: unblock };
+
+  await openSidebarSheet();
+  await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() => expect(view.index()).toBe(1));
+  expect(asked).toBe(0);
+  await openSidebarSheet();
+  await page.getByRole("dialog").getByText(view.firstTitle, { exact: true }).click();
+  await vi.waitFor(() => expect(view.at()).toBe(view.first));
+  expect(asked).toBe(1);
+});
+
+it("Forward onto the step of a sheet closed by Back steps off it again", async () => {
+  await using view = await openSecondThread(PHONE);
+  await openSidebarSheet();
+  await view.back();
+  await vi.waitFor(() => expect(mobileSidebarOpen()).toBe(false));
+
+  await view.forward();
+  await vi.waitFor(() => expect(view.index()).toBe(1));
+  expect(mobileSidebarOpen()).toBe(false);
+  await view.back();
+  await vi.waitFor(() => expect(view.at()).toBe(view.first));
 });
 
 it.each([
@@ -1396,14 +1544,14 @@ it.each([
   ["upright iPad", IPAD_PORTRAIT],
 ] as const)("Back closes the right panel's sheet and stays on the thread (%s)", async (_, size) => {
   await using view = await openSecondThread(size);
-  const ref = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make(view.second.split("/").at(-1)!));
-  act(() => useRightPanelStore.getState().open(ref, "diff"));
+  act(() => useRightPanelStore.getState().open(view.secondRef, "diff"));
   await vi.waitFor(() =>
     expect(document.querySelector('[data-slot="sheet-popup"]')).not.toBeNull(),
   );
+  await vi.waitFor(() => expect(view.index()).toBe(2));
 
   await view.back();
-  await vi.waitFor(() => expect(isRightPanelOpen(ref)).toBe(false));
+  await vi.waitFor(() => expect(isRightPanelOpen(view.secondRef)).toBe(false));
   expect(view.at()).toBe(view.second);
 });
 
@@ -1417,16 +1565,30 @@ it("Back closes the thread details on a phone and stays on the thread", async ()
   expect(view.at()).toBe(view.second);
 });
 
-it("on the desktop, Back with the right panel open leaves the thread, as before", async () => {
-  await using view = await openSecondThread(DESKTOP);
-  const ref = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make(view.second.split("/").at(-1)!));
-  act(() => useRightPanelStore.getState().open(ref, "diff"));
-  await vi.waitFor(() =>
-    expect(document.querySelector("[data-active-tab='true']")).toHaveTextContent("Diff"),
-  );
+it.each([
+  ["a narrow desktop window, where the right panel is a sheet", { width: 900, height: 800 }],
+  ["the desktop", DESKTOP],
+] as const)(
+  "with a mouse in %s, the right panel adds no step and Back leaves the thread",
+  async (_, size) => {
+    await using view = await openSecondThread(size, { touch: false });
+    act(() => useRightPanelStore.getState().open(view.secondRef, "diff"));
+    await vi.waitFor(() =>
+      expect(document.querySelector("[data-active-tab='true']")).toHaveTextContent("Diff"),
+    );
+    expect(view.index()).toBe(1);
 
-  await view.back();
-  await vi.waitFor(() => expect(view.at()).toBe(view.first));
+    await view.back();
+    await vi.waitFor(() => expect(view.at()).toBe(view.first));
+  },
+);
+
+it("with a mouse on a phone-width window, the thread details add no step", async () => {
+  await using view = await openSecondThread(PHONE, { touch: false });
+  await page.getByRole("button", { name: "Toggle thread details panel" }).click();
+  await expect.element(page.getByRole("dialog")).toBeVisible();
+
+  expect(view.index()).toBe(1);
 });
 
 it("leaves a deleted thread's link when the environment has no other threads", async () => {
