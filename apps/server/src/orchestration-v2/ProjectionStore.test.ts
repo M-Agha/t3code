@@ -1,6 +1,7 @@
+import * as NodeUtil from "node:util";
 import * as NodeSqlite from "node:sqlite";
 
-import { assert, it, vi } from "@effect/vitest";
+import { assert, describe, it, vi } from "@effect/vitest";
 import {
   EnvironmentId,
   EventId,
@@ -45,6 +46,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Tracer from "effect/Tracer";
+import * as Logger from "effect/Logger";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import { historicalMessage, limitCommandOutput } from "@t3tools/provider-core/server/handoffBudget";
@@ -9024,6 +9026,157 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     }),
   );
 
+  describe("a refused continuation's retry time", () => {
+    const MINUTE = 60_000;
+    // A thread stopped by a limit `sourceAgo` minutes ago with a reset `resetIn` minutes from
+    // now, then continuations refused with no reset named at each of `refusedAgo`.
+    const limitChain = Effect.fn("limitChain")(function* (
+      suffix: string,
+      resetIn: number,
+      refusedAgo: ReadonlyArray<number>,
+      sourceAgo = 60,
+    ) {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const minutes = (offset: number) =>
+        DateTime.makeUnsafe(DateTime.toEpochMillis(now) + offset * MINUTE);
+      const threadId = ThreadId.make(`thread:${suffix}`);
+      yield* store.apply(
+        threadCreatedEvent(
+          `event:${suffix}:thread`,
+          makeThread(threadId, minutes(-sourceAgo - 1), {
+            projectId: ProjectId.make(`project:${suffix}`),
+          }),
+        ),
+      );
+      const runIds: Array<RunId> = [];
+      const stop = Effect.fn(function* (index: number, ago: number, resetAt: string | null) {
+        const runId = RunId.make(`run:${suffix}:${index}`);
+        const nodeId = NodeId.make(`node:${suffix}:${index}`);
+        const previous = runIds.at(-1);
+        runIds.push(runId);
+        yield* store.apply(
+          runEvent(
+            `event:${suffix}:run:${index}`,
+            "run.created",
+            makeRun(threadId, runId, minutes(-ago), {
+              ordinal: index + 1,
+              rootNodeId: nodeId,
+              userMessageId: MessageId.make(`message:${suffix}:${index}`),
+              status: "failed",
+              completedAt: minutes(-ago),
+              ...(previous && { usageLimitContinuationOfRunId: previous }),
+            }),
+            minutes(-ago),
+          ),
+        );
+        yield* store.apply(
+          turnItemUpdatedEvent(
+            `event:${suffix}:error:${index}`,
+            makeTurnItem(threadId, TurnItemId.make(`error:${suffix}:${index}`), minutes(-ago), {
+              type: "error",
+              runId,
+              nodeId,
+              ordinal: 1,
+              status: "failed",
+              title: "Usage limit reached",
+              failure: {
+                class: "usage_limit",
+                message: "Plan limit reached.",
+                resetAt,
+                code: "usageLimitExceeded",
+                retryable: null,
+              },
+            }),
+            minutes(-ago),
+          ),
+        );
+      });
+      yield* stop(0, sourceAgo, DateTime.formatIso(minutes(resetIn)));
+      for (const [index, ago] of refusedAgo.entries()) yield* stop(index + 1, ago, null);
+      const setSourceReset = (resetMinutes: number) =>
+        Effect.flatMap(SqlClient.SqlClient, (sql) =>
+          sql`UPDATE orchestration_v2_projection_turn_items
+            SET payload_json = json_set(payload_json, '$.failure.resetAt', ${DateTime.formatIso(minutes(resetMinutes))})
+            WHERE turn_item_id = ${TurnItemId.make(`error:${suffix}:0`)}`.pipe(Effect.orDie),
+        );
+      // A source run whose payload no longer decodes, and back.
+      const breakSource = (broken: boolean) =>
+        Effect.flatMap(SqlClient.SqlClient, (sql) =>
+          sql`UPDATE orchestration_v2_projection_runs
+            SET payload_json = json_set(payload_json, '$.ordinal', ${broken ? "not a number" : 1})
+            WHERE run_id = ${runIds[0]!}`.pipe(Effect.orDie),
+        );
+      const candidate = Effect.gen(function* () {
+        const rows = yield* store.getLimitRecoveryCandidates({
+          now,
+          autoResume: true,
+          snooze: false,
+        });
+        return rows.find((row) => row.id === threadId);
+      });
+      return { threadId, candidate, setSourceReset, breakSource, stop, minutes };
+    });
+
+    it.effect("is read once per run, and again when a later run is refused", () =>
+      Effect.gen(function* () {
+        const chain = yield* limitChain("read-once", 60, [30]);
+        const first = yield* chain.candidate;
+        assert.equal(first?.usageLimitResetAt, DateTime.formatIso(chain.minutes(60)));
+        // A new read would see the later reset; the run's answer stands.
+        yield* chain.setSourceReset(120);
+        assert.equal(
+          (yield* chain.candidate)?.usageLimitResetAt,
+          DateTime.formatIso(chain.minutes(60)),
+        );
+        yield* chain.stop(2, 10, null);
+        assert.equal(
+          (yield* chain.candidate)?.usageLimitResetAt,
+          DateTime.formatIso(chain.minutes(120)),
+        );
+      }),
+    );
+
+    it.effect("leaves out a thread whose recovery gave up, and does not read it again", () =>
+      Effect.gen(function* () {
+        // The reset passed 50 minutes ago; four refusals after it spend every retry.
+        const chain = yield* limitChain("gave-up", -50, [40, 30, 20, 10]);
+        assert.isUndefined(yield* chain.candidate);
+        yield* chain.setSourceReset(60);
+        assert.isUndefined(yield* chain.candidate);
+      }),
+    );
+
+    it.effect("two sweeps over one unreadable history log one line", () =>
+      Effect.gen(function* () {
+        const broken = yield* limitChain("logged-once", 60, [30]);
+        yield* broken.breakSource(true);
+        const lines: Array<string> = [];
+        const logger = Logger.make(({ message }) => {
+          const text = NodeUtil.inspect(message, { depth: null });
+          if (text.includes("history-unreadable")) lines.push(text);
+        });
+        yield* Effect.provide(
+          Effect.andThen(broken.candidate, broken.candidate),
+          Logger.layer([logger], { mergeWithExisting: false }),
+        );
+        assert.lengthOf(lines, 1);
+      }),
+    );
+
+    it.effect("a history that does not decode leaves out only its thread, until it reads", () =>
+      Effect.gen(function* () {
+        const broken = yield* limitChain("unreadable", 60, [30]);
+        const beside = yield* limitChain("beside", 60, [30]);
+        yield* broken.breakSource(true);
+        assert.isUndefined(yield* broken.candidate);
+        assert.isDefined(yield* beside.candidate);
+        yield* broken.breakSource(false);
+        assert.isDefined(yield* broken.candidate);
+      }),
+    );
+  });
+
   it.effect("projects only the latest failed root turn's limit into SQL and memory shells", () =>
     Effect.gen(function* () {
       const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -9087,6 +9240,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             usageLimitResetAt: sqlShell.usageLimitResetAt,
             latestRunId: sqlShell.latestRunId,
             latestRunModel: original.modelSelection.model,
+            resumeModel: original.modelSelection.model,
+            latestRunContinuationOfRunId: null,
             latestRunCompletedAt: sqlShell.latestRunCompletedAt,
             updatedAt: sqlShell.updatedAt,
             archivedAt: sqlShell.archivedAt,
