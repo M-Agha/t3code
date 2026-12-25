@@ -1,5 +1,4 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- a fork test from before upstream banned mocks in new tests (6068); upstream grandfathers its own the same way (legacy-mock-soup-allowlist.json).
-import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
@@ -42,6 +41,7 @@ import {
   type FakeThread,
 } from "../../../test/fakeEnvironment";
 import { act, fakeTimers, render } from "../../../test/render";
+import { testHistory } from "../../../test/openApp";
 import { DESKTOP, emulateDevice, IPAD_PORTRAIT, PHONE } from "../../../test/touchDevice";
 import { toastManager } from "../ui/toast";
 import type { ChatComposerHandle } from "./ChatComposer";
@@ -120,6 +120,7 @@ async function openThread(
   options?: Parameters<typeof installFakeEnvironment>[1],
   rows?: Parameters<typeof snapshotFor>[1],
   others: ReadonlyArray<FakeThread> = [],
+  historyKind: "memory" | "browser" = "memory",
 ) {
   const environment = installFakeEnvironment([thread, ...others], options);
   // Every thread is answered the first thread's rows (the panel never reads a snapshot's threadId);
@@ -129,9 +130,8 @@ async function openThread(
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
-  );
+  const history = testHistory(`/${ENVIRONMENT_ID}/${thread.id}`, { history: historyKind });
+  const router = getRouter(history.history);
   await router.load();
   // AppRoot brings its own router.
   const app = await render(<AppRoot router={router} />, { router: false });
@@ -145,6 +145,7 @@ async function openThread(
     push: (snapshot: ThreadDecisionsSnapshot) => decisions.push(snapshot),
     [Symbol.asyncDispose]: async () => {
       await app[Symbol.asyncDispose]();
+      history[Symbol.dispose]();
       decisions[Symbol.dispose]();
       environment[Symbol.dispose]();
     },
@@ -2542,6 +2543,9 @@ it("with a mouse, a reply's actions and the card's controls keep their size", as
 
   expect(copy.element().getBoundingClientRect().height).toBeLessThan(32);
   expect(option("Open Tracker").element().getBoundingClientRect().height).toBeLessThan(32);
+  await showCard("Q4");
+  await expect.element(accept("Q4", "yes")).toBeVisible();
+  expect(accept("Q4", "yes").element().getBoundingClientRect().height).toBeLessThan(44);
 });
 
 it("on a phone the open card brings back Yes to all and the pager", async () => {
@@ -2555,4 +2559,40 @@ it("on a phone the open card brings back Yes to all and the pager", async () => 
   await showCard("Q4");
   await expect.element(yesToAll()).toBeVisible();
   await expect.element(option("Next question")).toBeVisible();
+});
+
+// Fork (Tundra on the phone): a link to the page already shown that carries new state.
+it("on a phone, Show in the chat from the Tracker's sheet reveals again when tapped a second time", async () => {
+  await using _device = await emulateDevice(PHONE);
+  await using app = await openThread(
+    threadWithHistory("thread-show-again", 1),
+    undefined,
+    undefined,
+    [],
+    "browser",
+  );
+  const activation = () =>
+    Reflect.get(app.router.state.location.state, "assistantCitationActivation") as unknown;
+  const show = page.getByRole("button", { name: "Show the latest reply in the chat" });
+  const sheetOpen = () => document.querySelector('[data-slot="sheet-popup"][data-open]') !== null;
+
+  await page.getByRole("button", { name: /^Open Tracker/ }).click();
+  await expect.element(show).toBeVisible();
+  await show.click();
+  await vi.waitFor(() => expect(activation()).toBeTypeOf("string"));
+  const first = activation();
+
+  // The first Show navigated to the reply (its hash), which takes the sheet's step; close the
+  // Tracker and open it again over that reply, as the owner would before asking a second time.
+  if (sheetOpen()) await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() => expect(sheetOpen()).toBe(false));
+  await page.getByRole("button", { name: /^Open Tracker/ }).click();
+  await expect.element(show).toBeVisible();
+  const index = app.router.state.location.state.__TSR_index;
+  await show.click();
+  await vi.waitFor(() => expect(sheetOpen()).toBe(false));
+  await vi.waitFor(() => expect(activation()).not.toBe(first));
+  expect(activation()).toBeTypeOf("string");
+  // The page's own entry took the new state: no step was added.
+  expect(app.router.state.location.state.__TSR_index).toBe(index - 1);
 });

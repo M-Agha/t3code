@@ -3265,31 +3265,42 @@ Safari: what only a device can show is in each item.
 - **Back closes an open sheet.** Upstream's sheets never touch history, so the system Back (Android's
   gesture, an iPad's swipe in a Home Screen app) left the thread with the sheet still open.
   `useBackClosesSheet` (`apps/web/src/hooks/`) gives an open sheet one entry of the router's history,
-  the same URL with a marker in its state: Back pops it and closes the sheet. Closed any other way
-  (a tap outside, Escape, the trigger), the hook pops its own entry; a navigation made from inside
-  the sheet (a thread row) is turned by a history blocker into a replace of that entry, and a link
-  to the page already shown only closes the sheet, so none leaves an extra step. The hook's own
-  push, replace and back pass `ignoreBlocker`, so a page's "leave without saving?" is asked once
-  for a real navigation and never for opening or closing a sheet; the system Back over such a page
-  still asks it, since a popstate asks every blocker. Only on a touch screen (`pointer: coarse`,
-  inside the hook): with a mouse no sheet touches the history at any width, a narrow desktop window
-  and the desktop app's thread pop-out included (a pop-out's sheet would otherwise push on the main
-  window's history). Forward onto, or a reload on, an entry no sheet owns steps back off it, since it
-  shows the page under it; ceiling: after a reload with a sheet open and a navigation on, Forward
-  cannot pass that entry. Used by the phone's sidebar sheet (`ui/sidebar.tsx`), every right panel
-  shown as a sheet, the Tracker among them (`RightPanelSheet.tsx`), and the thread details popup
-  (`ThreadDetailsCard.tsx`). A navigation that replaces the entry (rather than pushing) leaves the
-  sheet open with no entry: Back then leaves the page, as before. Tests: `ChatView.browser.test.tsx`,
-  on the page's real history (`openApp`'s `history: "browser"`; a memory history has no popstate and
-  runs no blocker on Back): "Back closes the phone's sidebar sheet…", "closing the phone's sidebar
-  sheet without Back, or by opening a thread in it, leaves no extra step", "a link to the thread
-  already shown only closes the phone's sidebar sheet", "a page's own blocker is not asked for the
-  sheet's steps, and once for a navigation from it", "Forward onto the step of a sheet closed by
-  Back steps off it again", "Back closes the right panel's sheet…" (phone and iPad), "Back closes
-  the thread details on a phone…", and with a mouse "…the right panel adds no step and Back leaves
-  the thread" (a narrow window and the desktop) and "…the thread details add no step". Device only:
-  Android's predictive back gesture and an iPad Home Screen app's edge swipe, which the tests stand
-  in for with the page's `history.back()`.
+  the same URL with a marker in its state: Back (or a Go past it) pops it and closes the sheet. Closed
+  any other way (a tap outside, Escape, the trigger), the hook pops its own entry. A navigation made
+  from inside the sheet (a thread row) is turned by the sheet's blocker into a replace of that entry.
+  A link to the page already shown closes the sheet, and once its entry is popped the page's own
+  entry takes the link's state, so "Show in the chat" tapped again reveals again. None leaves an
+  extra step. The sheet's blocker is kept after every other the page has (`blockLast` in
+  `lib/navigationBlockers.ts`, which re-adds it whenever a page adds one), so a page's "leave without
+  saving?" is asked first and once for a navigation from the sheet, whether it was added before or
+  after the sheet opened. While such a question waits for its answer, the sheet that closed does not
+  pop its entry (`isNavigationBeingAsked`, `onceNavigationSettled`): the navigation, if allowed, takes
+  the entry, so the history's index stays the browser's real place however late the answer comes.
+  The hook's own push, replace and back pass `ignoreBlocker`, so no page is asked for opening or
+  closing a sheet; the system Back over such a page still asks, since a popstate asks every blocker.
+  Only on a touch screen (`pointer: coarse`, inside the hook): with a mouse no sheet touches the
+  history at any width, a narrow desktop window and the desktop app's thread pop-out included (a
+  pop-out's sheet would otherwise push on the main window's history). Forward onto, or a reload on,
+  an entry no sheet owns steps back off it, since it shows the page under it; a sheet open at a
+  reload takes that entry over instead. Ceilings, not built (a few milliseconds each): after a reload
+  with a sheet open and a navigation on, Forward cannot pass that entry; a sheet opening between the
+  step-off's `back()` and its popstate takes the leftover over and is closed by that popstate. Used by
+  the phone's sidebar sheet (`ui/sidebar.tsx`), every right panel shown as a sheet, the Tracker among
+  them (`RightPanelSheet.tsx`), and the thread details popup (`ThreadDetailsCard.tsx`). A navigation
+  that replaces the entry (rather than pushing) leaves the sheet open with no entry: Back then leaves
+  the page, as before; "Show in the chat" the first time is one (its address gains the reply's hash).
+  Tests: `ChatView.browser.test.tsx`, on the page's real history (`test/openApp.tsx`'s
+  `testHistory`; a memory history has no popstate and runs no blocker on Back): Back closes the phone's
+  sidebar sheet; closing it without Back or by opening a thread in it leaves no extra step; a link to
+  the thread already shown only closes it; a page's blocker added before, or after, the sheet opened
+  is asked once for a navigation from it and never for the sheet's steps; a page that answers late
+  leaves the index at the real place; Go two steps back closes the sheet; Forward onto a closed
+  sheet's step steps off it; a reload on a leftover steps off it; a sheet open at a reload takes it
+  over; the right panel's sheet (phone and iPad) and the details close on Back; with a mouse nothing
+  adds a step. `ThreadDecisions.question-panel.browser.test.tsx`: "Show in the chat" from the
+  Tracker's sheet reveals again when tapped a second time. Device only: Android's predictive back
+  gesture and an iPad Home Screen app's edge swipe, which the tests stand in for with the page's
+  `history.back()`.
 - **Touch targets of 44 px.** Upstream's Button already gives a touch screen a 44 px hit area (its
   `::after`), but the drawn box stayed 24 to 32 px, so neighbours' hit areas overlapped (a reply's
   actions sat 24 px apart). On a coarse pointer, `COARSE_POINTER_BUTTON_TARGETS`
@@ -3302,7 +3313,9 @@ Safari: what only a device can show is in each item.
   room to give) and the sidebar's rows. Test: `ThreadDecisions.question-panel.browser.test.tsx`,
   "on a touch screen, a reply's actions, the question card and the composer are 44 px targets"
   (phone and iPad: every button at least 44 px, none overlapping) and "with a mouse, a reply's
-  actions and the card's controls keep their size". Device only: how a real finger lands.
+  actions and the card's controls keep their size" (the answers too);
+  `ThreadPinned.browser.test.tsx`, "on a phone a sent message's pin button is a 44 px target". Device
+  only: how a real finger lands.
 - **The question card on a phone.** The card's toggle covers its whole row under its controls
   ("Questions and decisions", Display), so wherever a control lay under the label, a tap meant to
   open or close the card answered instead: at 412 px the open card's "Q1 · retry cap" lay under Yes

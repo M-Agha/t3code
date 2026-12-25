@@ -3,6 +3,11 @@
 import { type RouterHistory, useRouter } from "@tanstack/react-router";
 import { useEffect, useEffectEvent } from "react";
 
+import {
+  blockLast,
+  isNavigationBeingAsked,
+  onceNavigationSettled,
+} from "../lib/navigationBlockers";
 import { useMediaQuery } from "./useMediaQuery";
 
 const SHEET_ENTRY_KEY = "__t3SheetEntry";
@@ -26,8 +31,9 @@ const guardedHistories = new WeakSet<RouterHistory>();
 
 /**
  * Steps back off an entry no sheet owns, which Forward or a reload lands on: it shows the same page
- * as the entry under it, so staying would cost a Back that does nothing. Once per history. Ceiling:
- * after a reload with a sheet open and a navigation on, Forward cannot pass that entry.
+ * as the entry under it, so staying would cost a Back that does nothing. Once per history. Ceilings
+ * (FORK.md): after a reload with a sheet open and a navigation on, Forward cannot pass that entry; a
+ * sheet opening in the few milliseconds of this step takes the entry over and is closed by it.
  */
 function stepOffStaleSheetEntries(history: RouterHistory) {
   if (guardedHistories.has(history)) return;
@@ -36,8 +42,7 @@ function stepOffStaleSheetEntries(history: RouterHistory) {
   setTimeout(() => {
     if (isStaleSheetEntry(history.location.state)) history.back(OWN_STEP);
   });
-  history.subscribe(({ location, action }) => {
-    if (action.type === "PUSH" || action.type === "REPLACE") return;
+  history.subscribe(({ location }) => {
     if (isStaleSheetEntry(location.state)) history.back(OWN_STEP);
   });
 }
@@ -85,19 +90,24 @@ export function useBackClosesSheet(open: boolean, close: () => void): void {
         onClose();
       }
     });
-    const unblock = history.block({
+    // Last, so a page's own "leave without saving?" is asked first, once, whenever it was added.
+    const unblock = blockLast(history, {
       enableBeforeUnload: false,
       blockerFn: ({ currentLocation, nextLocation, action }) => {
         if (action !== "PUSH" || !isSheetEntry(currentLocation.state)) return false;
-        // Another sheet opened over this one stacks its own entry.
-        if (sheetEntryOf(nextLocation.state) !== undefined) return false;
-        // A link to the page already shown only closes the sheet, which pops the entry.
         if (nextLocation.href === currentLocation.href) {
+          // A link to the page already shown closes the sheet; once its entry is popped, the page's
+          // own entry takes the link's state ("Show in the chat" asking to reveal again).
+          const off = history.subscribe(({ action: popped }) => {
+            off();
+            if (popped.type !== "BACK") return;
+            history.replace(nextLocation.href, nextLocation.state, OWN_STEP);
+          });
           onClose();
           return true;
         }
         // The destination takes the sheet's entry: Back from it returns to the page under the
-        // sheet. Blockers before this one have been asked already.
+        // sheet. The page's blockers have been asked already.
         queueMicrotask(() => history.replace(nextLocation.href, nextLocation.state, OWN_STEP));
         return true;
       },
@@ -107,10 +117,13 @@ export function useBackClosesSheet(open: boolean, close: () => void): void {
       unblock();
       unsubscribe();
       // Closed by a tap, a swipe or Escape: pop the entry. A navigation made in the same handler
-      // runs first, through the blocker above, so the check waits a turn for it.
-      setTimeout(() => {
+      // runs first, through the blocker above, so the check waits a turn for it, and while a page
+      // still asks whether to leave, it waits for the answer (the navigation takes the entry).
+      const popIfStillOnIt = () => {
+        if (isNavigationBeingAsked(history)) return onceNavigationSettled(history, popIfStillOnIt);
         if (isSheetEntry(history.location.state)) history.back(OWN_STEP);
-      });
+      };
+      setTimeout(popIfStillOnIt);
     };
   }, [active, router]);
 }
