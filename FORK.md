@@ -3276,15 +3276,23 @@ Safari: what only a device can show is in each item.
   "on a touch screen, a reply's actions, the question card and the composer are 40 px targets"
   (phone and iPad: every button at least 40 px, none overlapping). Device only: how a real finger
   lands.
-- **The closed question card.** At 412 px its row cut the key words to "Q1 · r…", and with the 44 px
-  targets above they would not show at all; on an upright iPad the middle of the closed card lay
-  under Yes to all, so a tap there added every pick to the message instead of opening the card
-  (the toggle covers the whole row under its controls, "Questions and decisions", Display). On a
-  closed card, Yes to all is hidden on a touch screen and under 480 px, the pager (previous, count,
-  next) under 480 px, and the key words do not shrink under 480 px; all of it is back once the card
-  is open (`ThreadDecisions.tsx`, `closedOnTouch`, `closedOnPhone`). Tests:
-  `ThreadDecisions.question-panel.browser.test.tsx`, "on a phone the closed card shows its key words
-  whole" and "on an upright iPad a tap on the middle of the closed card opens it".
+- **The question card on a phone.** The card's toggle covers its whole row under its controls
+  ("Questions and decisions", Display), so wherever a control lay under the label, a tap meant to
+  open or close the card answered instead: at 412 px the open card's "Q1 · retry cap" lay under Yes
+  to all, so closing it added every pick, and on an upright iPad the middle of the closed card was
+  Yes to all. Now no control lies under the label or key words, in any state. The label clips
+  (`overflow-hidden`) rather than run under the controls, and the key words truncate only when they
+  do not fit. A closed card drops Yes to all on a touch screen and under 480 px, and the pager
+  under 480 px (`closedOnTouch`, `closedOnPhone`). Under 480 px, an open card, or a closed one with
+  more than its toggles ("In draft", a stale question's Drop and Keep), puts its controls on a row
+  of their own under the label (`controlsOnOwnRow`). On a touch screen the answers (`OPTION_ROW`:
+  Accept, Answer…, Not a decision, an asked question's options) are 44 px tall. Tests:
+  `ThreadDecisions.question-panel.browser.test.tsx`, "at $size.width px the card's label lies clear
+  of its controls ($state)" (360 and 412 px; closed, closed with In draft, closed with Drop and
+  Keep, open with one question, open with several), "on a phone a tap on the open card's label
+  closes it and adds nothing", "on a phone the open card's answers are 44 px tall", "on a phone the
+  closed card shows its key words whole" and "on an upright iPad a tap on the middle of the closed
+  card opens it".
 - **The settings rail names its sections.** Below md (768 px) upstream's settings nav is a 56 px
   rail of 28 icons with their names for screen readers only. The rail is now 88 px and each
   section's name sits under its icon in small type, hyphenated where a word is long

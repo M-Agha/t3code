@@ -324,8 +324,9 @@ export function useParkedDraft(input: {
   return { actions: { inDraft, attach }, chipRestorable };
 }
 
+// Fork (Tundra on the phone): 44 px tall for a finger.
 const OPTION_ROW =
-  "group flex w-full items-start gap-2.5 rounded-md bg-transparent py-1.5 ps-2 text-start outline-none transition-colors duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary/25 sm:ps-1.5";
+  "group flex w-full items-start gap-2.5 rounded-md bg-transparent py-1.5 ps-2 text-start outline-none transition-colors duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary/25 sm:ps-1.5 pointer-coarse:min-h-[44px] pointer-coarse:items-center";
 
 /** One answer of the composer panel, drawn like T3's own question panel's option rows. */
 function OptionRow(props: {
@@ -487,11 +488,14 @@ function QuestionPanel(props: {
   const openTracker =
     props.earlier > 0 ? `Open Tracker (+${props.earlier} earlier)` : "Open Tracker";
   const toggleName = collapsed ? `Show ${question.label}` : `Hide ${question.label}`;
-  // Fork (Tundra on the phone): a closed card keeps its key words whole on a phone, and a tap on
-  // its middle opens it. Yes to all goes from a closed card on a touch screen and under 480 px, and
-  // the pager under 480 px; both are back once it is open.
+  // Fork (Tundra on the phone): no control lies over the label, so a tap meant to toggle the card
+  // never answers (FORK.md, "The question card on a phone"). Closed: no Yes to all on touch or
+  // under 480 px, no pager under 480 px. Under 480 px an open card, or one with In draft or Drop
+  // and Keep, puts its controls on their own row.
   const closedOnTouch = collapsed ? "pointer-coarse:hidden max-[479px]:hidden" : undefined;
   const closedOnPhone = collapsed ? "max-[479px]:hidden" : undefined;
+  const stale = useQuestionStale(question);
+  const controlsOnOwnRow = !collapsed || choice !== undefined || stale;
   const dismissName = `Dismiss ${question.label} without answering (tells the agent nothing)`;
   // One collapse control under the whole row: FORK.md, "Questions and decisions", Display.
   return (
@@ -514,14 +518,19 @@ function QuestionPanel(props: {
           data-thread-decision-toggle={collapsed ? "collapsed" : "expanded"}
           className="absolute inset-0 cursor-pointer rounded-xl outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
         />
-        <ComposerBanner.Content className="pointer-events-none">
+        <ComposerBanner.Content
+          className={cn(
+            "pointer-events-none overflow-hidden",
+            controlsOnOwnRow && "max-[479px]:col-span-full",
+          )}
+        >
           <span className="shrink-0 font-medium text-foreground">{question.label}</span>
           {question.keyWords === "" ? null : (
             <>
               <ComposerBanner.Separator />
               <span
                 className={cn(
-                  "min-w-0 truncate max-[479px]:shrink-0",
+                  "min-w-0 truncate",
                   // An asked question's key words are its title.
                   question.origin === "tool"
                     ? "font-medium text-foreground"
@@ -547,6 +556,7 @@ function QuestionPanel(props: {
           className={cn(
             "pointer-events-none relative flex-nowrap gap-0 *:[button]:pointer-events-auto",
             COARSE_POINTER_BUTTON_TARGETS,
+            controlsOnOwnRow && "max-[479px]:col-span-full max-[479px]:row-start-2",
           )}
         >
           {choice === undefined ? null : (
@@ -711,6 +721,12 @@ const STALE_DAYS = THREAD_DECISION_STALE_AFTER_MS / 86_400_000;
  * "stale?" on an open question past its `staleAfter`, on the card and its Tracker row: Drop is the
  * row's Dismiss (`onDrop`), Keep holds it open N more days. Neither reaches the agent.
  */
+/** Whether a question has been open long enough to ask Drop or Keep. */
+function useQuestionStale(question: ThreadDecisionQuestion): boolean {
+  // The snapshot says when; the page re-renders once its clock gets there.
+  return useDeadlinePassed(question.staleAfter === null ? null : Date.parse(question.staleAfter));
+}
+
 function StaleControls(props: {
   readonly question: ThreadDecisionQuestion;
   readonly threadRef: ScopedThreadRef;
@@ -718,10 +734,7 @@ function StaleControls(props: {
   readonly onDrop: () => void;
 }) {
   const { question, threadRef } = props;
-  // The snapshot says when; the page re-renders once its clock gets there.
-  const stale = useDeadlinePassed(
-    question.staleAfter === null ? null : Date.parse(question.staleAfter),
-  );
+  const stale = useQuestionStale(question);
   const keep = useAtomCommand(serverEnvironment.keepThreadDecision, { reportFailure: true });
   if (!stale) return null;
   return (
