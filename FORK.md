@@ -2053,6 +2053,9 @@ copy in `apps/web/src`, `apps/mobile/src` and `packages/client-runtime/src`, min
   key the source lost or changed, or a new entry whose words no fork-added line holds. Do not run
   `vp run i18n:generate` to silence it: it writes fork keys into every upstream-generated catalog,
   which then conflicts at each rebase.
+- The GT compiler runs only in a production build. A value inside `<T>` that no `<Var>` wraps stops that
+  build, and no test, lint or typecheck sees it (phone alerts broke `scripts/fork/build.sh` this way on
+  2026-12-25). Before a change under `apps/web` reaches `fork/main`, run `vp build` in `apps/web`: 14 s.
 
 ### Tooltips
 
