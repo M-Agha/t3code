@@ -89,6 +89,7 @@ reasons are the ones they accepted.
 | `(fork) providers: Claude and Codex update past the dotfiles wrapper first on PATH`                   | Provider updates              |
 | `(fork) details: a Cache row under Context counts down the prompt cache`                              | Prompt cache row              |
 | `(fork) decisions: the question card starts closed`                                                   | Questions and decisions       |
+| `(fork) phone: an installed app opens on the thread it last showed`                                   | Tundra on the phone           |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -3219,6 +3220,28 @@ the next message re-reads the whole thread, so it is slower and uses more of the
   read one rule).
 - **Conflict guidance:** if upstream moves the Context row, the Cache row follows it; if upstream
   shows the cache itself, drop this.
+
+### Tundra on the phone
+
+The owner's ask (2026-12-24): "Let's do tundra on the phone", the fork's own web app installed from
+Chrome on an Android phone and from Safari on an iPad (no native app, no paid account). These
+changes make that web app feel like an app. Each is bound to a touch pointer, a narrow window or an
+installed app, so the desktop is as upstream has it; a test at desktop size holds that where the
+change could reach it. Tests emulate the phone (412 by 915) and the upright iPad (820 by 1180) with
+`apps/web/test/touchDevice.ts` (CDP touch emulation turns on `pointer: coarse`). Chromium is not
+Safari: what only a device can show is in each item.
+
+- **Launch reopens the last thread.** An installed app (`display-mode: standalone`, or Safari's
+  `navigator.standalone`) starts at the manifest's `start_url`, `/`, which upstream turns into a new
+  draft. `_chat.index.tsx` reads the thread last shown on this device (`lastShownThread.ts`, one
+  localStorage key, written by the `_chat` route's `onEnter`/`onStay` whenever a thread is the
+  shown page) and replaces `/` with it once the thread list holds it; a thread gone from the list
+  (deleted, archived) opens the draft as before. Only the launch counts: the history's first entry
+  (`__TSR_index` 0), so a later visit to `/` inside the app still opens a draft, and a browser tab
+  never reopens. Tests: `ChatView.browser.test.tsx`, "an installed app launched at / reopens the
+  thread it last showed" (phone and iPad), "…opens a draft when the thread it last showed is gone"
+  and "a browser tab on the desktop opens a draft at /". Device only: whether Android restarts a
+  WebAPK at `start_url` after it was stopped, and Safari's `navigator.standalone`.
 
 ## Rules a rebase must keep
 
