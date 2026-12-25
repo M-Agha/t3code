@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
+import { DESKTOP, emulateDevice, IPAD_PORTRAIT, PHONE } from "../../../test/touchDevice";
 import { SidebarProvider } from "../ui/sidebar";
 import { SettingsSidebarNav } from "./SettingsSidebarNav";
 import { type SettingsSearchItem } from "./settingsSearch";
@@ -166,4 +167,31 @@ it("navigates from a section label in the compact search overlay and closes on b
   await search.click();
   await userEvent.keyboard("{Escape}");
   expect(documentEscapes).toBe(1);
+});
+
+// Fork (Tundra on the phone), item 6: the narrow rail names its sections.
+it.each([
+  ["phone", PHONE, true],
+  ["upright iPad", IPAD_PORTRAIT, true],
+  ["desktop", DESKTOP, false],
+] as const)("the settings rail shows each section's name whole (%s)", async (_, size, touch) => {
+  setup();
+  // The rail's labels are shown or hidden by its classes; the file's other tests run unstyled.
+  const style = document.head.appendChild(document.createElement("style"));
+  style.textContent = (await import("~/index.css?inline")).default;
+  using _style = { [Symbol.dispose]: () => style.remove() };
+  await using _device = await emulateDevice(size, { touch });
+  await using _screen = await render(
+    <SidebarProvider defaultOpen>
+      <SettingsSidebarNav pathname="/settings/general" />
+    </SidebarProvider>,
+    { router: "/settings/general" },
+  );
+  for (const name of ["General", "Appearance", "Keybindings", "Scheduled tasks"]) {
+    const label = page.getByRole("button", { name, exact: true }).getByText(name, { exact: true });
+    await expect.element(label).toBeVisible();
+    const element = label.element();
+    expect(element.getBoundingClientRect().width, name).toBeGreaterThan(1);
+    expect(element.scrollWidth, name).toBeLessThanOrEqual(element.clientWidth);
+  }
 });

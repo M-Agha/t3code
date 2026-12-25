@@ -902,6 +902,10 @@ const sidebarMenuButtonVariants = cva(
         icon: "size-8 justify-center rounded-[var(--control-radius)] p-0",
         lg: "h-12 rounded-[var(--control-radius)] px-[var(--sidebar-row-content-inset)] py-2 text-sm group-data-[collapsible=icon]:p-0!",
         sm: "h-7 rounded-[var(--control-radius)] px-[var(--sidebar-row-content-inset)] py-2 text-xs",
+        // Fork (Tundra on the phone): the default row, which below md stacks its name under its
+        // icon, for a narrow rail that names its entries (settings).
+        "stacked-below-md":
+          "h-8 rounded-[var(--control-radius)] px-[var(--sidebar-row-content-inset)] py-1.5 text-sm max-md:h-auto max-md:flex-col max-md:gap-1 max-md:px-0 max-md:py-2",
       },
       variant: {
         default: "font-medium text-sidebar-muted-foreground/80",

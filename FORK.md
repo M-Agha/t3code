@@ -93,6 +93,7 @@ reasons are the ones they accepted.
 | `(fork) phone: Back closes an open sheet first and stays on the page`                                 | Tundra on the phone           |
 | `(fork) phone: a reply's actions, the question card and the composer take a finger`                   | Tundra on the phone           |
 | `(fork) phone: the closed question card names its question, and a tap on it opens it`                 | Tundra on the phone           |
+| `(fork) phone: the settings rail names its sections`                                                  | Tundra on the phone           |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -3283,6 +3284,14 @@ Safari: what only a device can show is in each item.
   is open (`ThreadDecisions.tsx`, `closedOnTouch`, `closedOnPhone`). Tests:
   `ThreadDecisions.question-panel.browser.test.tsx`, "on a phone the closed card shows its key words
   whole" and "on an upright iPad a tap on the middle of the closed card opens it".
+- **The settings rail names its sections.** Below md (768 px) upstream's settings nav is a 56 px
+  rail of 28 icons with their names for screen readers only. The rail is now 88 px and each
+  section's name sits under its icon in small type, hyphenated where a word is long
+  (`SettingsSidebarNav.tsx`, through a `stacked-below-md` size of `SidebarMenuButton` in
+  `ui/sidebar.tsx`, since that component owns its spacing). The search button and an MCP warning
+  stay icons; at md and up nothing changes. Test: `SettingsSidebarNav.composition.browser.test.tsx`,
+  "the settings rail shows each section's name whole" (phone, upright iPad and desktop; it injects
+  the app's CSS for itself, as the file's other tests run unstyled).
 
 ## Rules a rebase must keep
 
