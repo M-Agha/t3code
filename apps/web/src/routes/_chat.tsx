@@ -8,7 +8,7 @@ import { resolveThreadRouteTarget } from "../threadRoutes";
 import { retainThreadFindForRoute } from "../components/chat/threadFindStore";
 import { ThreadLinkPrompt } from "../components/promptLinks/ThreadLinkPrompt";
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
-import { rememberShownThread } from "../lastShownThread";
+import { noteFirstLoad, rememberShownThread } from "../lastShownThread";
 
 function ChatRouteLayout() {
   // Render both routes here so draft promotion keeps the same ChatView mounted.
@@ -39,6 +39,9 @@ export const Route = createFileRoute("/_chat")({
     ) {
       throw redirect({ to: "/pair", replace: true });
     }
+    // Fork (Tundra on the phone): the page's first address decides whether it is a launch. The
+    // start-up's own load always comes before any preload, so a preload never decides it.
+    noteFirstLoad(location.pathname);
     return { appModalPage: isAppModalPage(location.pathname) };
   },
   component: ChatRouteLayout,
