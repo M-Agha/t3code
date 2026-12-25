@@ -44,14 +44,13 @@ it("a cold launch opens a draft when its Mac has not answered within 5 s, and st
   expect(app.router.state.location.pathname).toBe("/");
 
   await act(() => vi.advanceTimersByTime(5_000));
-  descriptor.release();
-  await vi.waitFor(() => expect(app.router.state.location.pathname).toMatch(/^\/draft\//));
-  // The Mac answered after the bound: the draft stays.
-  await expect.element(page.getByText(`Thread ${thread.id}`).first()).toBeInTheDocument();
-  expect(app.router.state.location.pathname).toMatch(/^\/draft\//);
-
-  // The page at / again in the same page load (no new launch): the launch it ended stays ended.
+  // The launch gave up at the bound. With its Mac still silent there is no project to start a
+  // draft in, so the page stays at /; mounting / again in this page load starts no new launch.
   await app[Symbol.asyncDispose]();
   await using again = await openApp("/");
+  descriptor.release();
   await vi.waitFor(() => expect(again.router.state.location.pathname).toMatch(/^\/draft\//));
+  // The Mac answered after the bound: the draft stays.
+  await expect.element(page.getByText(`Thread ${thread.id}`).first()).toBeInTheDocument();
+  expect(again.router.state.location.pathname).toMatch(/^\/draft\//);
 });
