@@ -324,7 +324,8 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
         }
       }}
       className={cn(
-        "flex w-60 shrink-0 flex-col border-e bg-sidebar text-sidebar-foreground max-md:w-14",
+        // Fork (Tundra on the phone): the narrow rail is wide enough for each section's name.
+        "flex w-60 shrink-0 flex-col border-e bg-sidebar text-sidebar-foreground max-md:w-22",
         compactSearchOpen &&
           "max-md:absolute max-md:inset-y-0 max-md:start-0 max-md:z-10 max-md:w-full",
       )}
@@ -535,12 +536,16 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                                   onPointerEnter={() => preloadSection(to)}
                                   onFocus={() => preloadSection(to)}
                                   onClick={() => handleSectionClick(to)}
+                                  // Fork (Tundra on the phone): below md the name sits under the icon,
+                                  // in small type, where upstream kept only the icon.
+                                  size={compactSearchOpen ? "default" : "stacked-below-md"}
                                 >
                                   <Icon />
                                   <span
                                     className={cn(
                                       "truncate",
-                                      !compactSearchOpen && "max-md:sr-only",
+                                      !compactSearchOpen &&
+                                        "max-md:w-full max-md:text-center max-md:text-2xs max-md:leading-tight max-md:whitespace-normal! max-md:hyphens-auto",
                                     )}
                                   >
                                     {m(SETTINGS_NAV_LABELS[to])}
