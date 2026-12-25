@@ -84,6 +84,13 @@ import {
 } from "../../test/fakeEnvironment";
 import { openApp } from "../../test/openApp";
 import { trackPendingWorkspaceDefault } from "~/lib/draftWorkspaceDefaults";
+import {
+  DESKTOP,
+  emulateDevice,
+  emulateInstalledApp,
+  IPAD_PORTRAIT,
+  PHONE,
+} from "../../test/touchDevice";
 import { act, stubGlobal } from "../../test/render";
 
 const PNG = Uint8Array.from(
@@ -1261,6 +1268,56 @@ it("opening the right panel keeps the chat on screen", async () => {
     expect(document.querySelector("[data-active-tab='true']")).toHaveTextContent("Diff"),
   );
   await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+});
+
+// Fork (Tundra on the phone), item 1: an installed app reopens where it was.
+it.each([
+  ["phone", PHONE],
+  ["upright iPad", IPAD_PORTRAIT],
+] as const)(
+  "an installed app launched at / reopens the thread it last showed (%s)",
+  async (_, size) => {
+    const thread = threadWithHistory("thread-last-shown", 1);
+    using _environment = installFakeEnvironment([thread]);
+    await using _device = await emulateDevice(size);
+    {
+      await using _shown = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+      await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+    }
+    using _installed = emulateInstalledApp();
+    await using app = await openApp("/");
+
+    await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+    expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${thread.id}`);
+  },
+);
+
+it("an installed app opens a draft when the thread it last showed is gone", async () => {
+  const thread = threadWithHistory("thread-gone", 1);
+  await using _device = await emulateDevice(PHONE);
+  {
+    using _environment = installFakeEnvironment([thread]);
+    await using _shown = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+    await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  }
+  using _environment = installFakeEnvironment([]);
+  using _installed = emulateInstalledApp();
+  await using app = await openApp("/");
+
+  await vi.waitFor(() => expect(app.router.state.location.pathname).toMatch(/^\/draft\//));
+});
+
+it("a browser tab on the desktop opens a draft at /, after a thread was shown", async () => {
+  const thread = threadWithHistory("thread-desktop-index", 1);
+  using _environment = installFakeEnvironment([thread]);
+  await using _device = await emulateDevice(DESKTOP, { touch: false });
+  {
+    await using _shown = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+    await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  }
+  await using app = await openApp("/");
+
+  await vi.waitFor(() => expect(app.router.state.location.pathname).toMatch(/^\/draft\//));
 });
 
 it("leaves a deleted thread's link when the environment has no other threads", async () => {

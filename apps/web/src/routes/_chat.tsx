@@ -8,6 +8,7 @@ import { resolveThreadRouteTarget } from "../threadRoutes";
 import { retainThreadFindForRoute } from "../components/chat/threadFindStore";
 import { ThreadLinkPrompt } from "../components/promptLinks/ThreadLinkPrompt";
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
+import { rememberShownThread } from "../lastShownThread";
 
 function ChatRouteLayout() {
   // Render both routes here so draft promotion keeps the same ChatView mounted.
@@ -52,6 +53,8 @@ function retainThreadFindForRouteMatch(
   params: Partial<Record<"environmentId" | "threadId", string>>,
 ) {
   const target = resolveThreadRouteTarget(params);
+  // Fork (Tundra on the phone): the thread an installed app reopens at launch (_chat.index.tsx).
+  if (!modalPage && target?.kind === "server") rememberShownThread(target.threadRef);
   retainThreadFindForRoute({
     modalPage,
     threadRef: target?.kind === "server" ? target.threadRef : null,
