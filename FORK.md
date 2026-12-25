@@ -3236,33 +3236,56 @@ change could reach it. Tests emulate the phone (412 by 915) and the upright iPad
 `apps/web/test/touchDevice.ts` (CDP touch emulation turns on `pointer: coarse`). Chromium is not
 Safari: what only a device can show is in each item.
 
-- **Launch reopens the last thread.** An installed app (`display-mode: standalone`, or Safari's
+- **Launch reopens the last thread.** An installed web app (`display-mode: standalone`, or Safari's
   `navigator.standalone`) starts at the manifest's `start_url`, `/`, which upstream turns into a new
-  draft. `_chat.index.tsx` reads the thread last shown on this device (`lastShownThread.ts`, one
-  localStorage key, written by the `_chat` route's `onEnter`/`onStay` whenever a thread is the
-  shown page) and replaces `/` with it once the thread list holds it; a thread gone from the list
-  (deleted, archived) opens the draft as before. Only the launch counts: the history's first entry
-  (`__TSR_index` 0), so a later visit to `/` inside the app still opens a draft, and a browser tab
-  never reopens. Tests: `ChatView.browser.test.tsx`, "an installed app launched at / reopens the
-  thread it last showed" (phone and iPad), "…opens a draft when the thread it last showed is gone"
-  and "a browser tab on the desktop opens a draft at /". Device only: whether Android restarts a
-  WebAPK at `start_url` after it was stopped, and Safari's `navigator.standalone`.
+  draft. The `_chat` route's `onEnter`/`onStay` remember the thread last shown on this device
+  (`lastShownThread.ts`, one localStorage key). The index route's `beforeLoad` takes it once per page
+  load (`takeLaunchThread`: the first read consumes a module flag), so any later visit or redirect to
+  `/` opens the draft as upstream does, and `_chat.index.tsx` goes straight to the thread's route,
+  with no wait for the thread list. That route then decides as for any link: a thread still loading
+  shows when it arrives (from the saved conversation first, if there is one), a settled thread
+  outside the list opens, and a deleted or archived one is sent back to `/`, a draft. A Mac no
+  longer paired opens the draft at once (its id is not among the environment presentations). A
+  paired Mac the app has no enabled connection to shows the route's "Thread unavailable" with Open
+  Environments, as a link would; a sleeping Mac with no saved conversation shows the thread page
+  empty until it connects. An installed web app on a Mac (a browser's app window, Safari's Add to
+  Dock) reopens too; the desktop app never does (`isElectron`). Tests: `ChatView.browser.test.tsx`,
+  "an installed app launched at / reopens the thread it last showed" (phone and iPad), "a Home
+  Screen app on the iPad, known only by navigator.standalone, reopens…", "…reopens a settled
+  thread outside the thread list", "…opens a draft when the thread it last showed was deleted",
+  "…is on a Mac no longer paired", "after the launch, a visit to / in the installed app opens a
+  draft" and "a browser tab on the desktop opens a draft at /". Archived goes the deleted path in
+  `resolveThreadRouteRenderState` and has no test of its own here: the fake environment has no
+  archived thread. Device only: whether Android restarts a WebAPK at `start_url` after it was
+  stopped, and Safari's `navigator.standalone`.
 - **Back closes an open sheet.** Upstream's sheets never touch history, so the system Back (Android's
   gesture, an iPad's swipe in a Home Screen app) left the thread with the sheet still open.
   `useBackClosesSheet` (`apps/web/src/hooks/`) gives an open sheet one entry of the router's history,
   the same URL with a marker in its state: Back pops it and closes the sheet. Closed any other way
   (a tap outside, Escape, the trigger), the hook pops its own entry; a navigation made from inside
-  the sheet (a thread row) is turned by a history blocker into a replace of that entry, so neither
-  leaves an extra step. Used by the phone's sidebar sheet (`ui/sidebar.tsx`), every right panel shown
-  as a sheet, the Tracker among them (`RightPanelSheet.tsx`, 980 px and under, so also a narrow
-  desktop window), and the thread details popup on a touch screen only (`ThreadDetailsCard.tsx`).
-  A navigation that replaces the entry (rather than pushing) leaves the sheet open with no entry:
-  Back then leaves the page, as before. Tests: `ChatView.browser.test.tsx`, "Back closes the
-  phone's sidebar sheet…", "closing the phone's sidebar sheet without Back, or by opening a thread
-  in it, leaves no extra step", "Back closes the right panel's sheet…" (phone and iPad), "Back
-  closes the thread details on a phone…" and, on the desktop, "Back with the right panel open
-  leaves the thread". Device only: Android's predictive back gesture and an iPad Home Screen app's
-  edge swipe, which the tests stand in for with the router's `back()`.
+  the sheet (a thread row) is turned by a history blocker into a replace of that entry, and a link
+  to the page already shown only closes the sheet, so none leaves an extra step. The hook's own
+  push, replace and back pass `ignoreBlocker`, so a page's "leave without saving?" is asked once
+  for a real navigation and never for opening or closing a sheet; the system Back over such a page
+  still asks it, since a popstate asks every blocker. Only on a touch screen (`pointer: coarse`,
+  inside the hook): with a mouse no sheet touches the history at any width, a narrow desktop window
+  and the desktop app's thread pop-out included (a pop-out's sheet would otherwise push on the main
+  window's history). Forward onto, or a reload on, an entry no sheet owns steps back off it, since it
+  shows the page under it; ceiling: after a reload with a sheet open and a navigation on, Forward
+  cannot pass that entry. Used by the phone's sidebar sheet (`ui/sidebar.tsx`), every right panel
+  shown as a sheet, the Tracker among them (`RightPanelSheet.tsx`), and the thread details popup
+  (`ThreadDetailsCard.tsx`). A navigation that replaces the entry (rather than pushing) leaves the
+  sheet open with no entry: Back then leaves the page, as before. Tests: `ChatView.browser.test.tsx`,
+  on the page's real history (`openApp`'s `history: "browser"`; a memory history has no popstate and
+  runs no blocker on Back): "Back closes the phone's sidebar sheet…", "closing the phone's sidebar
+  sheet without Back, or by opening a thread in it, leaves no extra step", "a link to the thread
+  already shown only closes the phone's sidebar sheet", "a page's own blocker is not asked for the
+  sheet's steps, and once for a navigation from it", "Forward onto the step of a sheet closed by
+  Back steps off it again", "Back closes the right panel's sheet…" (phone and iPad), "Back closes
+  the thread details on a phone…", and with a mouse "…the right panel adds no step and Back leaves
+  the thread" (a narrow window and the desktop) and "…the thread details add no step". Device only:
+  Android's predictive back gesture and an iPad Home Screen app's edge swipe, which the tests stand
+  in for with the page's `history.back()`.
 - **Touch targets of 44 px.** Upstream's Button already gives a touch screen a 44 px hit area (its
   `::after`), but the drawn box stayed 24 to 32 px, so neighbours' hit areas overlapped (a reply's
   actions sat 24 px apart). On a coarse pointer, `COARSE_POINTER_BUTTON_TARGETS`
@@ -3273,9 +3296,9 @@ Safari: what only a device can show is in each item.
   the collapsed composer's prompt row and send button grow to 44 px themselves (`ChatComposer.tsx`).
   Left as upstream has them: the header's 32 px toggles (fixed over the header, whose title has no
   room to give) and the sidebar's rows. Test: `ThreadDecisions.question-panel.browser.test.tsx`,
-  "on a touch screen, a reply's actions, the question card and the composer are 40 px targets"
-  (phone and iPad: every button at least 40 px, none overlapping). Device only: how a real finger
-  lands.
+  "on a touch screen, a reply's actions, the question card and the composer are 44 px targets"
+  (phone and iPad: every button at least 44 px, none overlapping) and "with a mouse, a reply's
+  actions and the card's controls keep their size". Device only: how a real finger lands.
 - **The question card on a phone.** The card's toggle covers its whole row under its controls
   ("Questions and decisions", Display), so wherever a control lay under the label, a tap meant to
   open or close the card answered instead: at 412 px the open card's "Q1 · retry cap" lay under Yes
@@ -3289,17 +3312,18 @@ Safari: what only a device can show is in each item.
   Accept, Answer…, Not a decision, an asked question's options) are 44 px tall. Tests:
   `ThreadDecisions.question-panel.browser.test.tsx`, "at $size.width px the card's label lies clear
   of its controls ($state)" (360 and 412 px; closed, closed with In draft, closed with Drop and
-  Keep, open with one question, open with several), "on a phone a tap on the open card's label
+  Keep, open with one question, open with several), "on a phone a tap on the open card's key words
   closes it and adds nothing", "on a phone the open card's answers are 44 px tall", "on a phone the
   closed card shows its key words whole" and "on an upright iPad a tap on the middle of the closed
   card opens it".
 - **The settings rail names its sections.** Below md (768 px) upstream's settings nav is a 56 px
-  rail of 28 icons with their names for screen readers only. The rail is now 88 px and each
+  rail of 28 icons with their names for screen readers only. The rail is now 96 px and each
   section's name sits under its icon in small type, hyphenated where a word is long
   (`SettingsSidebarNav.tsx`, through a `stacked-below-md` size of `SidebarMenuButton` in
   `ui/sidebar.tsx`, since that component owns its spacing). The search button and an MCP warning
   stay icons; at md and up nothing changes. Test: `SettingsSidebarNav.composition.browser.test.tsx`,
-  "the settings rail shows each section's name whole" (phone, upright iPad and desktop; it injects
+  "the settings rail shows each section's name whole" (every section the rail shows; phone, upright
+  iPad and desktop; it injects
   the app's CSS for itself, as the file's other tests run unstyled).
 - **Maskable icon and Apple tags.** The manifest offered only `purpose: any` icons, so Android put
   the icon on a white plate. `assets/fork/tundra-maskable.svg` is the Peak for a launcher's mask:
@@ -3310,8 +3334,8 @@ Safari: what only a device can show is in each item.
   nightly reuse their own 512 icon there (`apps/web/public/icon-maskable-512x512.png` is the
   development copy), since only the fork draws a maskable one; `scripts/export-brand-icons.ts`
   is untouched, as it never renders the fork's icons. `index.html` gains `mobile-web-app-capable`,
-  `apple-mobile-web-app-capable`, `-title` (Tundra) and `-status-bar-style` (`black-translucent`:
-  the page runs under the status bar, which the safe-area insets already allow for). Tests:
+  `apple-mobile-web-app-capable`, `-title` (Tundra) and `-status-bar-style` (`default`: a
+  `black-translucent` bar draws its clock white over the page, unreadable on the light theme). Tests:
   `branding.tundra.test.ts`, "offers launchers a maskable icon and Safari the Home Screen app tags",
   and `branding.tundra.browser.test.ts`, "the maskable icon fills its square and keeps the Peak
   inside the safe zone" (reads its pixels). Device only: each launcher's mask, and how Safari draws
