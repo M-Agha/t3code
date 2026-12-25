@@ -18,6 +18,7 @@ import { SUPPORTED_LOCALES } from "../../i18n/locales";
 import type { MessageResolver } from "../../i18n/messages";
 import { commandLabel } from "./KeybindingsSettings.logic";
 import type { ResolvedSettingsScope } from "./settingsScope";
+import { showsPhoneAlertsRow } from "../../pushAlerts/phoneAlerts.logic";
 
 export type SettingsPath =
   | "/settings/projects"
@@ -62,6 +63,8 @@ export interface SettingsSearchItem {
   readonly searchTerms?: ReadonlyArray<string | Msg>;
   readonly scope?: SettingsSearchScope;
   readonly desktopOnly?: boolean;
+  /** Fork: shown on a touch screen or in an installed web app (FORK.md, "Phone alerts"). */
+  readonly phoneAlertsOnly?: boolean;
   readonly macOnly?: boolean;
   readonly nonMacOnly?: boolean;
   readonly windowsOnly?: boolean;
@@ -893,6 +896,34 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Thread notifications"),
     to: "/settings/general",
     searchTerms: [msg("notification sound alert completion input approval desktop")],
+  },
+  // Fork-only (FORK.md, "Phone alerts").
+  {
+    id: "phone-alerts",
+    title: msg("Alerts on this device"),
+    to: "/settings/general",
+    phoneAlertsOnly: true,
+    searchTerms: [msg("push notification phone ipad alert closed background home screen")],
+  },
+  {
+    id: "phone-alerts-finished",
+    title: msg("Also when a run finishes"),
+    to: "/settings/general",
+    phoneAlertsOnly: true,
+    searchTerms: [msg("push notification phone finished completed")],
+  },
+  {
+    id: "phone-alerts-others",
+    title: msg("Turn off alerts on my other devices"),
+    to: "/settings/general",
+    searchTerms: [msg("push notification phone lost device remove other")],
+  },
+  {
+    id: "phone-alerts-test",
+    title: msg("Send a test alert"),
+    to: "/settings/general",
+    phoneAlertsOnly: true,
+    searchTerms: [msg("push notification phone test")],
   },
   // Fork-only.
   {
@@ -2015,6 +2046,7 @@ export function settingsForThisPlatform(
   return items.filter(
     (item) =>
       (isElectron || item.desktopOnly !== true) &&
+      (item.phoneAlertsOnly !== true || showsPhoneAlertsRow()) &&
       (!item.releaseChannelOnly || isElectron || HOSTED_APP_CHANNEL !== null) &&
       (!item.macOnly || isMacPlatform(platform)) &&
       (!item.nonMacOnly || !isMacPlatform(platform)) &&

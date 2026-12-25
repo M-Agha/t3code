@@ -95,6 +95,9 @@ reasons are the ones they accepted.
 | `(fork) phone: the closed question card names its question, and a tap on it opens it`                 | Tundra on the phone           |
 | `(fork) phone: the settings rail names its sections`                                                  | Tundra on the phone           |
 | `(fork) phone: a maskable Tundra icon, and the tags of a Home Screen app on the iPad`                 | Tundra on the phone           |
+| `(fork) alerts: a Web Push sender on Node's crypto, to listed push services only`                     | Phone alerts                  |
+| `(fork) alerts: the server alerts each subscribed device when a thread waits or a run ends`           | Phone alerts                  |
+| `(fork) alerts: the web app turns alerts on per device, shows them, and opens the thread on a tap`    | Phone alerts                  |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -3405,6 +3408,233 @@ Safari: what only a device can show is in each item.
   inside the safe zone" (reads its pixels). Device only: each launcher's mask, and how Safari draws
   the status bar over the page.
 
+### Phone alerts
+
+The owner's ask (2026-12-24): with Tundra closed on the Android phone or the iPad, an alert arrives
+when a thread waits for an answer, waits for an approval, or failed, and a tap opens that thread;
+"finished" exists and is off until turned on. The road is the web app installed from Chrome or
+Safari, so the alerts are Web Push from the fork's own server: no upstream relay, no Firebase, no
+paid account. The lead's ruling on the plan (2026-12-24) and on review round 1 (2026-12-25)
+settled the choices below; round 1's rule: an alert that never comes is the worst fault, a
+needless one the second.
+
+- **The sender** (`apps/server/src/push/webPush.ts`): RFC 8291 encryption (aes128gcm, one record)
+  and an RFC 8292 VAPID token, on Node's `crypto`. _Rejected:_ the `web-push` package (its own
+  `https.request` and five transitive packages, and the address rules below need our own request).
+  RFC 8291 Appendix A's vector pins the encryption byte for byte.
+- **Where it posts:** a subscription's address comes from a client, so `refusePushEndpoint` allows
+  only HTTPS, port 443, no user info, and a host on `PUSH_SERVICE_HOSTS` (FCM, Apple, Mozilla,
+  Windows; `*.` matches a subdomain, never the bare name). The request goes through
+  `FetchHttpClient` with `redirect: "manual"` (a 3xx is a failure), no trace headers
+  (`TracerPropagationEnabled` false) and no span (`TracerDisabledWhen`), so the address is in no
+  span; a failure's reason names no address either, since it is logged and sent back. _Rejected:_
+  a private-address DNS check (the ruling: with a fixed host list and a checked certificate it
+  guards a state the list rules out). Open-source Chromium's push host (`jmt17.google.com`) is not
+  listed: Chrome uses FCM.
+- **`sub`:** `VAPID_SUBJECT`, `mailto:alerts@tundra.invalid`, names no one. RFC 8292 §2.1 makes it
+  optional (a `mailto:` or `https:` URI); Apple answers `BadJwtToken` to one that is neither
+  (Apple's "Sending web push notifications in web apps and browsers"); Google states no rule.
+  Whether Apple takes `.invalid` is unverified until an iPad receives one; the fallback,
+  `https://tundra.invalid`, is named beside the constant.
+- **Answers:** 2xx sent; 404 and 410 gone (the row goes); 403 refused: the rows made with another
+  server key go (the push service will never take them), one made with this key stays and is
+  logged; a network error, a 10 s timeout, 429 or 5xx is tried again after 2, 4, 8, 16 and 32 s
+  (past a minute: a Mac that just woke has no network yet); any other answer is final. `Topic` (a
+  hash of the thread, at most 32 base64url characters) makes the push service replace an alert not
+  yet delivered instead of stacking it. TTL one day, urgency high.
+- **What alerts** (`push/PhoneAlerts.ts`):
+  - **Waits** (`consider`, for every `run.updated`, `runtime-request.updated`, `subagent.updated`,
+    `provider-thread.updated` and `turn-item.updated` that `turnItemCanChangeUserWait` passes, as
+    upstream's relay filters it): upstream's `projectThreadAwarenessV2` sorts the thread; waiting
+    for input is "answer", for an approval "approval", keyed by the request or a background task's
+    mark. A secret card and a link card are such requests (`userOnly`), written only as
+    `turn-item.updated`. A subagent's or side chat's request alerts on, and opens, the top-level
+    thread.
+  - **Questions** (`considerQuestions`): from the Tracker's rows as they appear, not from a run's
+    end: `ThreadDecisions.changed` names every thread whose rows changed, and the alerts read
+    `snapshot` and alert each open question not alerted yet, keyed `q:<label>:<source message>`.
+    That holds mid-run, while background work holds the run open, and after another run started.
+    Questions asked together settle 5 s (`QUESTION_SETTLE_MS`) and make one alert: the first one's
+    label and key words, and how many more. The hub slides at 256 and is lost on a restart, so a
+    run's end and the start-up catch-up look at the thread's questions too. The alerts never call
+    `sync`.
+  - **Results** (`consider` at a run's end): "failed" and "finished" wait 30 s (`RESULT_WAIT_MS`),
+    and say nothing if the thread ran again by then (an automatic retry, an account switch, an
+    answer from the Mac). "Finished" is silent when a question asked since the run was requested
+    (`orchestration_v2_projection_runs.requested_at`) is open: its question alerts on its own.
+- **Whose threads:** results and questions only for the owner's own threads (listed, no
+  `delegatedFrom`, not archived; `projectThreadAwarenessV2` gives no result for a subagent, a
+  workflow step or a delegated task); a result inside a snooze, and a question while snoozed, alert
+  nothing. There is no other mute. Nothing reaches a device from before its subscription's
+  `created_at`, and "finished" only a device that turned it on.
+- **Once, and held while the owner is at Tundra:** keys and rows are read first (a failed read
+  loses nothing; rows without a key is a warning), then each key is recorded in `fork_push_alerts`
+  in one transaction before any POST, so a restart or a second event sends nothing again. While any
+  device is in use, every alert, for every thread, is held: the app shows waiting threads itself
+  while it is in use, and the phone is for when the owner has left. "In use" is a lease (round 2's
+  ruling: a stream ends only when someone closes it, a lease unless someone renews it): the device
+  calls `phoneAlerts.inUse` (operate scope) on every connected server at once when the use begins,
+  then every 30 s, and the server holds until 45 s after the last one from any device
+  (`IN_USE_LEASE_MS`). Nothing is sent when the use ends, so a dead socket, a shut lid, a reload, a
+  network change and a killed app need no line of their own, and a reconnect inside 45 s sends
+  nothing. The server starts as if one had just come: nothing goes out in its first 45 s.
+- **Seen** travels on the same call: the thread whose chat got a deliberate input (a key, press,
+  touch or wheel inside `data-phone-alerts-chat`: the chat canvas, with its messages, question card
+  and composer, one attribute in `ChatView.tsx` that holds that thread's environment and id), and when, converted to that server's clock (`toServerClock`). The input
+  belongs to the thread whose chat it landed in: a side chat, a subagent or a workflow's thread
+  counts for itself or, with no attribute, for nothing, never for its parent. The server takes the
+  earlier of that moment and its own now, and records each key of that thread held up to it, in one
+  transaction; a key held again keeps its first time. A pointer move, a modifier key or a key held
+  with meta or ctrl, the sidebar, the terminal and the click that leaves the thread only extend the
+  use. A seen goes to its own server at once, at most every 2 s; the one still pending goes on a
+  change of thread, and when Tundra is hidden, in one last call that renews nothing
+  (`active: false`).
+- **Held keys outlive the server:** `fork_push_held` (thread, source, key, kind, when). The release
+  reads it, and so does the start, after its 45 s, whatever the age; the 15-minute catch-up stays
+  for what was never held. Held threads are released in the order first held, 16 at a time
+  (`RELEASE_CONCURRENCY`).
+- **The release** (`releaseThread`), for one thread, one alert at most per device:
+  1. Read its held rows: these keys, and no others, are what this release ends.
+  2. Decide each candidate as it stands now: the waits from the rows' sources (a child's wait counts
+     only while it still stops this thread), the questions, and a result only for the run a held
+     `run:<id>` names, if it is still the latest. A row of an earlier run decides nothing; the
+     latest run keeps its own 30 s.
+  3. One transaction records the keys of every candidate decided and deletes the rows read in 1; a
+     key held meanwhile keeps its row (a tap opens the thread, where the rest stands).
+  4. Drop every key that transaction found recorded: an alert before, or one going out at this
+     moment, has it. A candidate with none left is out, so a wait that alerted before cannot win
+     again.
+  5. Per device, the first candidate left that it qualifies for (by when it turned alerts on, and
+     "finished"): a wait, else the questions, else the result. An open question older than the
+     phone does not swallow the failure after it.
+  6. Then the POSTs, forked: one device's retries hold up no thread.
+
+  A failed read or a missing push key records and deletes nothing. While rows remain the release is
+  scheduled again after 30 s, doubling to 15 minutes (`RELEASE_RETRY_MIN_MS`, `RELEASE_RETRY_MAX_MS`),
+  back to 30 s after one that worked; one warning per cause, not one per try. The schedule is free
+  again before the release reads, so a key held during a release gets its own.
+
+- **Questions newer than the device:** each device's question alert names, and counts in "+N
+  more", only the questions asked after it turned alerts on.
+- **Storage:** fork migration 016 (`fork_push_subscriptions` with the auth session that last sent
+  it and the server key it was made with; `fork_push_alerts`, pruned past 30 days at start). 016
+  was changed (the key column, the comments) in round 1, before any database ran it, as 007 was.
+  The VAPID pair is the secret `fork-web-push-vapid`, made by the first `phoneAlerts.publicKey`
+  call; `consider` returns at once while no subscription exists, so a server no device turned
+  alerts on reads no key and makes none.
+- **The subscription and the session.** The Mac Tundra is installed from gets a
+  `browser-session-cookie` session from its pairing code (`EnvironmentAuth.createBrowserSession`):
+  30 days from pairing, not renewed; pairing again replaces it and revokes the old one. A second
+  Mac added in the app gets a `dpop-access-token` from a pairing link (`renewable`: the token lasts
+  an hour, and each renewal moves the session row's expiry to 30 days ahead, the same session id).
+  Upstream never deletes a session row, and a revoke sets `revoked_at` on an expired row too. So a
+  subscription goes when its session is revoked or gone (a device removed in Settings, `t3 auth
+  session revoke`, a replacement), and when it was not sent again for 30 days
+  (`SUBSCRIPTION_MAX_IDLE_MS`); a session that merely ran out keeps it. The client sends its
+  subscription again on every start and each time a server (re)connects, so a new session takes
+  it over. `test` and `unsubscribe` act only on the caller's own row.
+- **Restart:** `listen` prunes old keys, then considers every thread the awareness snapshot gives
+  for runs that ended in the last 15 minutes (`CATCH_UP_MS`), waits and questions alike. A failed
+  event stream starts again from the last event it handled, after 1 s, doubling to a minute.
+- **The device's side** (`apps/web/src/pushAlerts/`): `public/sw.js` is one service worker
+  registered once per server, scope `/push/<environmentId>/`, each registration subscribed with
+  that server's key (a subscription belongs to a registration, not to an address: two
+  registrations with two keys on one origin gave two endpoints in Chromium, 2026-12-24). No fetch
+  handler. A push always shows an alert (WebKit revokes a subscription whose pushes show nothing),
+  titled with the thread (cut at 120 characters) and worded from `kind` in the app's language (the
+  page stores its words in Cache Storage, `/push/copy.json`; English otherwise), tag per thread
+  with `renotify`. A tap posts the thread to an open Tundra window (`matchAll` with
+  `includeUncontrolled`), which navigates and is focused; with none open it opens the route.
+- **No withdraw push** (Chrome may show its own "updated in the background" notice for a push that
+  shows nothing). A thread's alerts close when it is shown on this device while in use; on every
+  start and return
+  to the front Tundra closes alerts whose thread was visited since (on any device), is gone or
+  archived, or whose own request was answered (`isStaleAlert`; a child's approval or a background
+  task's wait, `waitsOn: "other"`, stands until visited).
+- **Turning it on** (Settings → Notifications, "Alerts on this device", on a touch screen or in an
+  installed web app only; never in the desktop app): the tap asks for permission, then
+  `syncSubscription` registers, subscribes and calls `phoneAlerts.subscribe` on every connected
+  server; a server in the catalog not connected (a Mac asleep) is named "Not reachable" and
+  subscribed when it connects. "Also when a run finishes" (off) and "Send a test alert" (which says
+  which servers sent it, and when none has this device) follow. The switch is per device
+  (`localStorage` `t3code:fork:phone-alerts`).
+- **"Turn off alerts on my other devices"** (Settings → Notifications, shown in the desktop app
+  too, while a server holds a subscription to remove; it names no number, since one phone has a
+  subscription with each server and no server can tell which rows are one phone): one RPC,
+  `phoneAlerts.others` (operate scope, as `test`), counts and then deletes every subscription on
+  each connected server but the caller's own (its endpoint, sent by its own session); a device
+  with none (the desktop app, a browser) clears them all. The toast says how many went and names a
+  server that did not answer; the row is counted again after a press, and stays while a connected
+  server refused or did not answer, to press again. With nothing removed and a server failing,
+  the title says no server answered. A failed read of this device's own subscription skips that
+  server, counted as unanswered, so the button never removes this device. A device still paired turns its alerts back on at its next start, as
+  the row says; a lost phone whose session is live is removed in Sharing & access, as the row
+  points. _Rejected:_ a list of devices with alerts on, each with Remove (the lead, round 1, Q1):
+  it needs device names, a row each and its own states, for something that happens once in years.
+- **In use** (`isLooking`), one rule for every device: Tundra on screen, and a key, press, touch
+  or wheel, or a pointer move, in the last 2 minutes; never a `scroll`, which a streaming reply
+  makes by code and Chromium marks trusted, nor an event a script dispatches, nor a move that left
+  the pointer where it was: WebKit 26.4 (Playwright's) sent 21 trusted `pointermove`s for 20
+  scrolls by code under a resting pointer, all at one screen position; with the guard none counted.
+  A last input in the future (a clock set back) counts as none.
+- **Limits:** a subscription the browser replaces by itself (no `pushsubscriptionchange` handler)
+  is sent again only at the next start; a tap with no Tundra window open loads the address Tundra
+  was installed from, so an alert from the other Mac opens nothing while that one sleeps; "finished"
+  can come before its run's question when the Tracker reads the reply more than 30 s after the run
+  ended. Codex emits the last agent message, whole, before `turn.terminal` (`CodexAdapter.ts`, the
+  `turn/completed` handler), so the Tracker does not wait on a streaming reply there. A phone whose
+  session ran out is not listed in Settings → Sharing & access (upstream lists unexpired sessions
+  only), so only `t3 auth session revoke` or the 30-day limit ends its alerts. An agent that drives a browser on the live Tundra (through
+  its debugging protocol) sends trusted events, so it counts as a person for 2 minutes after its
+  last action. A key held at the very end of a lease can reach a second release a moment later, as
+  its own alert. A crash between the release's transaction and its POSTs, or between a direct
+  alert's record and its POST, loses what was recorded and not yet posted. A window popped out of
+  Tundra does not count as in use. After a reload the page is not in use until its next input. A
+  server whose clock is set back holds alerts for that long.
+- **Tests:** `webPush.test.ts` (the vector; the stand-in push service, `push/testkit/
+  standInPushService.ts`, as `FetchHttpClient.Fetch`, checks the ES256 token, decrypts the body,
+  and asserts no trace headers; retries and a reason without an address; gone; no redirect; the
+  host list); `PhoneAlerts.test.ts` (every kind, the cards and the events that carry them, the
+  turn-item filter, questions mid-run and together, whose threads, finished beside a question,
+  failed and a retry, the lease held, renewed, run out and at start, seen before and after its
+  moment, a seen ahead of the server's now, a key held again, a seen elsewhere, each step of the
+  release (a wait alerted before beside a new question, rows deleted with nothing to send, an
+  earlier run's row, an old question beside a failure, a question held while a send retries, a key
+  held during a release, a child's wait that moved), a failed read and a missing key retried with
+  backoff and one warning, a child's wait from its source, a 40-minute hold across a restart,
+  twenty threads with one device failing, once across
+  a restart, 410, 403 with an old key, retries, revoked / gone / ran out / idle 30 days, the
+  refusals, a missing key, nothing older, snooze, own device only, the listener starting again,
+  the catch-up, and every `phoneAlerts.*` RPC through `phoneAlertsWsHandlers` against the real
+  service); `PhoneAlertsStore.test.ts` (on a file database behind the writer worker: two racing
+  `record`s never split their keys, a read beside `seen` never finds a key neither held nor
+  recorded, a release ends only the rows it read, held threads in the order first held);
+  `ThreadDecisions.test.ts` "phone alerts announce a question an agent asks mid-run,
+  from the Tracker's own rows" (the real Tracker and its hub); `RpcAuthorization.test.ts`
+  (`inUse` and `others` need operate scope); `http.test.ts` (the server serves `sw.js` as
+  JavaScript, revalidated); `phoneAlerts.logic.test.ts` (in use, the clock set back, the pointer
+  guard, scopes, keys, the row's visibility, `syncSubscription`, `isStaleAlert`);
+  `phoneAlerts.browser.test.ts` (the real `startPhoneAlerts` with a thread route, fake servers and
+  fake timers: in use at once, renewed at 30 s, ended 2 minutes after the last input, a chat input
+  as seen in the server's clock and a sidebar one not, another thread's chat for itself, a modifier,
+  a shortcut and a hover not seen, the pending seen on a thread change, a server that connects in
+  and after use, hidden sends a last seen; the listener's pointer guard on trusted moves;
+  `closeStaleAlerts`; the endpoint "my other devices" sends; a redundant worker; on and off);
+  `PhoneAlertsSettings.browser.test.tsx` (no number, counted again, the three toast titles);
+  `ChatView.browser.test.tsx` "tells the server a press in the chat is a seen of the thread it
+  shows" (the real chat and the app's own presence); `serviceWorker.test.ts` (the real
+  `sw.js` in full Chromium with `--disable-features=NativeNotifications,SystemNotifications`,
+  without which Chrome on macOS posts each alert to the system's Notification Center).
+- **Only a real device shows:** FCM and APNs accepting the token and `sub`, the iPad's permission
+  prompt from the Home Screen app, a tap opening Tundra with no window open, and delivery while the
+  phone dozes.
+- **Seams in upstream files:** `ws.ts` (the service, and `phoneAlertsWsHandlers`, which `layerWsRpc` spreads), `server.ts` (the layer,
+  merged with ThreadDecisions', and the listener), `RpcInstrumentation.ts`, `rpc.ts`,
+  `clientRpcPermissions.ts`, `index.ts`; `AppRoot.tsx`, `SettingsPanels.tsx`, `settingsSearch.ts`,
+  `packages/client-runtime/src/state/server.ts`, and `ChatView.tsx` (one `data-phone-alerts-chat`
+  attribute holding the thread's key). The fork's own seam:
+  `ThreadDecisions.changed`.
+
 ## Rules a rebase must keep
 
 1. **Storage never touches upstream's migration ids.** Fork tables are created by a second
@@ -3459,6 +3689,10 @@ Safari: what only a device can show is in each item.
      `~/.t3`). A later migration that resets the artifact item watermark, as 006 did, would make
      the walk read every send_to_user call again and re-pin those the person unpinned: give such a
      migration a guard for `pin` first.
+   - 016 (`PhoneAlerts`) creates `fork_push_subscriptions` and `fork_push_alerts` ("Phone alerts").
+     It was changed in review round 1 (the `public_key` column) before any database ran it, as 007
+     was. No ledger was read (the brief kept this work off `~/.t3`), and no branch of this checkout
+     had a 016.
    - A new value in a TEXT state column needs no migration: `dismissed` (Questions and decisions,
      Dismissing) went into `fork_thread_decision_questions.state`, which has no CHECK.
    - _Rejected:_ new orchestration event types, since official builds reject unknown events on
