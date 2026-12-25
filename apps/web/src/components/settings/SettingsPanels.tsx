@@ -150,6 +150,7 @@ import { useUpdateEverythingRun } from "../sidebar/updateEverythingRun";
 import { awaitsTrackSwitch, channelSwitchLabel } from "../sidebar/updateEverything.logic";
 import { isHostedByThisApp } from "../sidebar/useUpdateEverything";
 import { askWorkflowNotificationPermission } from "../workflows/WorkflowNotificationCoordinator";
+import { PhoneAlertsSettings } from "../../pushAlerts/PhoneAlertsSettings";
 
 const RESPONSE_STREAMING_MODE_LABELS: Record<ResponseStreamingMode, string> = {
   turn: msg("Wait for the full response"),
@@ -931,6 +932,8 @@ export function GeneralSettingsPanel() {
             />
           }
         />
+        {/* Fork-only: FORK.md, "Phone alerts". */}
+        <PhoneAlertsSettings />
         <SettingsRow
           {...setting("in-app-notifications")}
           description={

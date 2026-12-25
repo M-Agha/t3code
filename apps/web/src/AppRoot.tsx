@@ -10,6 +10,7 @@ import { startLegacyThreadMigrationToast } from "./components/LegacyThreadMigrat
 import { startPermissionUpdateNotices } from "./components/PermissionUpdateNotice";
 import { startGuideRunNotifications } from "./components/pullRequest/guide/PullRequestGuideRunCoordinator";
 import { startWorkflowNotifications } from "./components/workflows/WorkflowNotificationCoordinator";
+import { startPhoneAlerts } from "./pushAlerts/phoneAlerts";
 import { installChatRouteCommands } from "./shortcuts/chatRouteCommands";
 import { installCommandPaletteCommands } from "./shortcuts/commandPaletteCommands";
 import { useStableCallback } from "./hooks/useStableCallback";
@@ -34,6 +35,7 @@ function AppNotifications({ router }: { readonly router: AppRouter }) {
       startPermissionUpdateNotices(router, m),
       startGuideRunNotifications(appAtomRegistry, router, m),
       startWorkflowNotifications(appAtomRegistry, router, m),
+      startPhoneAlerts(appAtomRegistry, router, m),
     ];
     if (isElectron) stop.push(startDesktopUpdateLaunchNotice(m));
     return () => {

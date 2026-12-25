@@ -48,6 +48,7 @@ import {
   readVoiceRecording,
   saveVoiceRecording,
 } from "~/lib/voiceRecordingStore";
+import { chatThreadOf } from "~/pushAlerts/phoneAlerts.logic";
 import { isRightPanelOpen, useRightPanelStore } from "~/rightPanelStore";
 import { usePinnedJumpStore } from "~/components/chat/pinnedJumpStore";
 import {
@@ -1681,6 +1682,31 @@ it("with a mouse on a phone-width window, the thread details add no step", async
   await expect.element(page.getByRole("dialog")).toBeVisible();
 
   expect(view.index()).toBe(1);
+});
+
+// Fork (FORK.md, "Phone alerts"): the chat's messages and its composer name their own thread, and
+// a press in the chat reaches the server, through the app's own presence, as that thread's seen.
+it("tells the server a press in the chat is a seen of the thread it shows", async () => {
+  const thread = threadWithHistory("thread-alerts", 1);
+  using _environment = installFakeEnvironment([thread]);
+  const heard: Array<unknown> = [];
+  using _inUse = answerRpc(WS_METHODS.phoneAlertsInUse, (input: unknown) => {
+    heard.push(input);
+    return undefined;
+  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const composer = page.getByTestId("composer-editor");
+  const message = page.getByText("thread-alerts: question 0");
+  await expect.element(composer).toBeVisible();
+  await expect.element(message).toBeVisible();
+  const own = { environmentId: ENVIRONMENT_ID, threadId: thread.id };
+  expect(chatThreadOf(composer.element())).toEqual(own);
+  expect(chatThreadOf(message.element())).toEqual(own);
+  await userEvent.click(message);
+  await vi.waitFor(() =>
+    expect(heard).toContainEqual({ threadId: thread.id, seenAt: expect.any(Number), active: true }),
+  );
+  expect(heard).toContainEqual({ threadId: null, seenAt: null, active: true });
 });
 
 it("leaves a deleted thread's link when the environment has no other threads", async () => {
