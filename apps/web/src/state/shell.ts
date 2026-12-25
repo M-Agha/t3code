@@ -139,6 +139,16 @@ export const allEnvironmentProjectSnapshotsReadyAtom =
     requiresPrimaryEnvironment: expectsPrimaryEnvironment(),
   });
 
+// Fork (Tundra on the phone): the launch concludes a Mac is no longer paired only from a complete
+// catalog (_chat.index.tsx).
+const environmentCatalogCompleteAtom = Atom.make((get) =>
+  catalogIsComplete(get(environmentCatalog.catalogValueAtom), expectsPrimaryEnvironment()),
+).pipe(Atom.withLabel("web-environment-catalog-complete"));
+
+export function useEnvironmentCatalogComplete(): boolean {
+  return useAtomValue(environmentCatalogCompleteAtom);
+}
+
 /** Hosted clients and desktops with the local environment disabled never discover a primary. */
 export function expectsPrimaryEnvironment(): boolean {
   return !isHostedStaticApp() && !isLocalEnvironmentDisabled();

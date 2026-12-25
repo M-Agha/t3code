@@ -17,21 +17,30 @@ const isInstalledWebApp = (): boolean =>
     // Safari on iPadOS marks its Home Screen apps this way too.
     Reflect.get(navigator, "standalone") === true);
 
-let launchTaken = false;
+/** The launch's thread until the page uses it or rules it out; "none" once decided against. */
+let launch: { readonly thread: ScopedThreadRef } | "none" | undefined;
 
 /**
- * The thread an installed app's launch reopens, once per page load: the first call takes it, and
- * every later visit (or redirect) to / gets null and opens a draft, as upstream does.
+ * Decided by the page's first load: only a load that starts at / is a launch. Any other start, and
+ * every later visit or redirect to /, opens a draft as upstream does.
  */
-export const takeLaunchThread = (): ScopedThreadRef | null => {
-  if (launchTaken) return null;
-  launchTaken = true;
-  return isInstalledWebApp() ? readLastShownThread() : null;
+export const noteFirstLoad = (pathname: string): void => {
+  if (launch !== undefined) return;
+  const thread = pathname === "/" && isInstalledWebApp() ? readLastShownThread() : null;
+  launch = thread === null ? "none" : { thread };
+};
+
+/** The thread the launch is still to open, until `endLaunch`. */
+export const pendingLaunchThread = (): ScopedThreadRef | null =>
+  typeof launch === "object" ? launch.thread : null;
+
+export const endLaunch = (): void => {
+  launch = "none";
 };
 
 /** Each test boots the app as a new page load would. */
 export const __resetLaunchThreadForTests = (): void => {
-  launchTaken = false;
+  launch = undefined;
 };
 
 export const rememberShownThread = (ref: ScopedThreadRef): void => {

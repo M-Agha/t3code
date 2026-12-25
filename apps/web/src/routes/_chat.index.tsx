@@ -3,7 +3,8 @@ import { readNewThreadProjectRef } from "../lib/newThreadProject";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { deadlineAfter } from "@t3tools/client-runtime/clock";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { createFileRoute, Navigate, useRouter } from "@tanstack/react-router";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
@@ -15,7 +16,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/
 import { SidebarInset } from "../components/ui/sidebar";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { pickHomeProject } from "../homeDraft";
-import { takeLaunchThread } from "../lastShownThread";
+import { endLaunch, pendingLaunchThread } from "../lastShownThread";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { useDeadlinePassed } from "../hooks/useDeadline";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
@@ -30,36 +31,68 @@ import {
   useEnvironments,
   usePrimaryEnvironment,
 } from "../state/environments";
-import { expectsPrimaryEnvironment, useEnvironmentShellHasSnapshot } from "../state/shell";
+import {
+  expectsPrimaryEnvironment,
+  useEnvironmentCatalogComplete,
+  useEnvironmentShellHasSnapshot,
+} from "../state/shell";
 
 const PRIMARY_STARTUP_TIMEOUT_MS = 5_000;
 
 function ChatIndexRouteView() {
-  const { authGateState, launchThread } = Route.useRouteContext();
-  const { environments, isReady, presentationById } = useEnvironments();
+  const { authGateState } = Route.useRouteContext();
+  const { environments, isReady } = useEnvironments();
+  // Fork (Tundra on the phone): an installed app's launch opens the thread it last showed.
+  const [launchThread, setLaunchThread] = useState(pendingLaunchThread);
 
   if (authGateState.status === "hosted-static") {
     if (!isReady) return null;
     if (environments.length === 0) return <HostedEmptyState />;
   }
 
-  // Fork (Tundra on the phone): an installed app's launch goes straight to the thread it last
-  // showed; the thread route sends a gone one back here, to a draft. A Mac no longer paired opens
-  // the draft at once.
-  if (launchThread !== null) {
-    if (!isReady) return null;
-    if (presentationById.has(launchThread.environmentId)) {
-      return (
-        <Navigate
-          to="/$environmentId/$threadId"
-          params={buildThreadRouteParams(launchThread)}
-          replace
-        />
-      );
-    }
-  }
+  return launchThread === null ? (
+    <IndexDraftLanding />
+  ) : (
+    <LaunchToThread threadRef={launchThread} onDraft={() => setLaunchThread(null)} />
+  );
+}
 
-  return <IndexDraftLanding />;
+/**
+ * Goes to the launch's thread once its Mac is known; the thread route sends a gone one back here.
+ * A Mac absent from a complete catalog is no longer paired, and one still unknown after the bound
+ * is unreachable: both open the draft. Leaving / while it waits ends the launch (the route's
+ * onLeave), so nothing moves the owner afterwards.
+ */
+function LaunchToThread(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly onDraft: () => void;
+}) {
+  const navigate = useNavigate();
+  const router = useRouter();
+  const { presentationById } = useEnvironments();
+  const catalogComplete = useEnvironmentCatalogComplete();
+  const [deadline] = useState(() => deadlineAfter(PRIMARY_STARTUP_TIMEOUT_MS));
+  const timedOut = useDeadlinePassed(deadline);
+  const outcome = presentationById.has(props.threadRef.environmentId)
+    ? "thread"
+    : catalogComplete || timedOut
+      ? "draft"
+      : "wait";
+  const act = useEffectEvent(() => {
+    endLaunch();
+    if (outcome === "draft") return props.onDraft();
+    if (router.state.location.pathname !== "/") return;
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(props.threadRef),
+      replace: true,
+    });
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- navigates the router to the launch's thread, or hands the page to the draft, once the catalog decides
+  useEffect(() => {
+    if (outcome !== "wait") act();
+  }, [outcome]);
+  return null;
 }
 
 function IndexDraftLanding() {
@@ -166,8 +199,7 @@ function DraftStartError({ onRetry }: { readonly onRetry: () => void }) {
 }
 
 export const Route = createFileRoute("/_chat/")({
-  // Fork (Tundra on the phone): taken once per page load, so a later visit or redirect to / opens
-  // a draft.
-  beforeLoad: ({ preload }) => ({ launchThread: preload ? null : takeLaunchThread() }),
   component: ChatIndexRouteView,
+  // Fork (Tundra on the phone): leaving / ends a launch still waiting for its Mac.
+  onLeave: endLaunch,
 });
