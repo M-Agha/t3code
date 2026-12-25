@@ -523,6 +523,16 @@ import {
   ThreadDecisionUnreadLineInput,
 } from "./threadDecisions.ts";
 import {
+  PhoneAlertsEndpointInput,
+  PhoneAlertsError,
+  PhoneAlertsInUseInput,
+  PhoneAlertsOthersInput,
+  PhoneAlertsOthersResult,
+  PhoneAlertsPublicKey,
+  PhoneAlertsSubscribeInput,
+  PhoneAlertsTestResult,
+} from "./phoneAlerts.ts";
+import {
   SecretRequestAnswerInput,
   SecretRequestError,
   SecretStorePastedInput,
@@ -765,6 +775,12 @@ export const WS_METHODS = {
   threadDecisionsSetArtifactHidden: "threadDecisions.setArtifactHidden",
   threadDecisionsSetPinned: "threadDecisions.setPinned",
   threadDecisionsDismissUnreadLine: "threadDecisions.dismissUnreadLine",
+  phoneAlertsPublicKey: "phoneAlerts.publicKey",
+  phoneAlertsSubscribe: "phoneAlerts.subscribe",
+  phoneAlertsUnsubscribe: "phoneAlerts.unsubscribe",
+  phoneAlertsTest: "phoneAlerts.test",
+  phoneAlertsInUse: "phoneAlerts.inUse",
+  phoneAlertsOthers: "phoneAlerts.others",
 
   cloudGetRelayClientStatus: "cloud.getRelayClientStatus",
   cloudInstallRelayClient: "cloud.installRelayClient",
@@ -2800,6 +2816,44 @@ const WsThreadDecisionsDismissUnreadLineRpc = Rpc.make(
   },
 );
 
+const WsPhoneAlertsPublicKeyRpc = Rpc.make(WS_METHODS.phoneAlertsPublicKey, {
+  payload: Schema.Struct({}),
+  success: PhoneAlertsPublicKey,
+  error: Schema.Union([PhoneAlertsError, EnvironmentAuthorizationError]),
+});
+
+const WsPhoneAlertsSubscribeRpc = Rpc.make(WS_METHODS.phoneAlertsSubscribe, {
+  payload: PhoneAlertsSubscribeInput,
+  success: Schema.Void,
+  error: Schema.Union([PhoneAlertsError, EnvironmentAuthorizationError]),
+});
+
+const WsPhoneAlertsUnsubscribeRpc = Rpc.make(WS_METHODS.phoneAlertsUnsubscribe, {
+  payload: PhoneAlertsEndpointInput,
+  success: Schema.Void,
+  error: Schema.Union([PhoneAlertsError, EnvironmentAuthorizationError]),
+});
+
+const WsPhoneAlertsTestRpc = Rpc.make(WS_METHODS.phoneAlertsTest, {
+  payload: PhoneAlertsEndpointInput,
+  success: PhoneAlertsTestResult,
+  error: Schema.Union([PhoneAlertsError, EnvironmentAuthorizationError]),
+});
+
+// A device in use renews the lease every alert is held under, and says what the owner saw.
+const WsPhoneAlertsInUseRpc = Rpc.make(WS_METHODS.phoneAlertsInUse, {
+  payload: PhoneAlertsInUseInput,
+  success: Schema.Void,
+  error: EnvironmentAuthorizationError,
+});
+
+// "Turn off alerts on my other devices": counts them, or removes them.
+const WsPhoneAlertsOthersRpc = Rpc.make(WS_METHODS.phoneAlertsOthers, {
+  payload: PhoneAlertsOthersInput,
+  success: PhoneAlertsOthersResult,
+  error: Schema.Union([PhoneAlertsError, EnvironmentAuthorizationError]),
+});
+
 const WsScheduledTasksUpsertRpc = Rpc.make(WS_METHODS.scheduledTasksUpsert, {
   payload: ScheduledTaskUpsertInput,
   success: ScheduledTaskMutationResult,
@@ -3040,6 +3094,12 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadDecisionsSetArtifactHiddenRpc,
   WsThreadDecisionsSetPinnedRpc,
   WsThreadDecisionsDismissUnreadLineRpc,
+  WsPhoneAlertsPublicKeyRpc,
+  WsPhoneAlertsSubscribeRpc,
+  WsPhoneAlertsUnsubscribeRpc,
+  WsPhoneAlertsTestRpc,
+  WsPhoneAlertsInUseRpc,
+  WsPhoneAlertsOthersRpc,
   WsServerReportClientActivityRpc,
   WsCloudGetRelayClientStatusRpc,
   WsCloudInstallRelayClientRpc,

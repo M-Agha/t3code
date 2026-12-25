@@ -1018,3 +1018,76 @@ it.effect("requires provider management to send /logout through chat", () =>
     ]);
   }).pipe(Effect.scoped),
 );
+
+// Fork (FORK.md, "Phone alerts"): in use holds every alert back and its seen drops some, so a
+// session that may only read threads must not reach it.
+it.effect("takes a phone-alerts in-use only from a session that operates threads", () =>
+  Effect.gen(function* () {
+    const tested = [WS_METHODS.phoneAlertsInUse] as const;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof tested)[number]> =>
+          !(tested as ReadonlyArray<string>).includes(tag),
+      ),
+    );
+    const heard: string[] = [];
+    const handlers = group.toLayer({
+      [WS_METHODS.phoneAlertsInUse]: ({ threadId }) =>
+        Effect.sync(() => {
+          heard.push(threadId ?? "none");
+        }),
+    });
+    const input = { threadId: ThreadId.make("thread:phone"), seenAt: 0, active: true };
+    const reader = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(Layer.merge(handlers, RpcAuthorization.layer([AuthOrchestrationReadScope]))),
+    );
+    expect(yield* reader[WS_METHODS.phoneAlertsInUse](input).pipe(Effect.flip)).toMatchObject({
+      _tag: "EnvironmentAuthorizationError",
+      requiredPermission: AuthOrchestrationOperateScope,
+    });
+    expect(heard).toEqual([]);
+    const operator = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(
+        Layer.merge(handlers, RpcAuthorization.layer([AuthOrchestrationOperateScope])),
+      ),
+    );
+    yield* operator[WS_METHODS.phoneAlertsInUse](input);
+    expect(heard).toEqual(["thread:phone"]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("turns off other devices' alerts only for a session that operates threads", () =>
+  Effect.gen(function* () {
+    const tested = [WS_METHODS.phoneAlertsOthers] as const;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof tested)[number]> =>
+          !(tested as ReadonlyArray<string>).includes(tag),
+      ),
+    );
+    const removed: Array<boolean> = [];
+    const handlers = group.toLayer({
+      [WS_METHODS.phoneAlertsOthers]: ({ apply }) =>
+        Effect.sync(() => {
+          removed.push(apply);
+          return { count: 2 };
+        }),
+    });
+    const input = { endpoint: null, apply: true };
+    const reader = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(Layer.merge(handlers, RpcAuthorization.layer([AuthOrchestrationReadScope]))),
+    );
+    expect(yield* reader[WS_METHODS.phoneAlertsOthers](input).pipe(Effect.flip)).toMatchObject({
+      _tag: "EnvironmentAuthorizationError",
+      requiredPermission: AuthOrchestrationOperateScope,
+    });
+    expect(removed).toEqual([]);
+    const operator = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(
+        Layer.merge(handlers, RpcAuthorization.layer([AuthOrchestrationOperateScope])),
+      ),
+    );
+    expect(yield* operator[WS_METHODS.phoneAlertsOthers](input)).toEqual({ count: 2 });
+    expect(removed).toEqual([true]);
+  }).pipe(Effect.scoped),
+);

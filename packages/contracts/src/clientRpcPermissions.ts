@@ -105,6 +105,15 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.threadDecisionsSetArtifactHidden]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadDecisionsSetPinned]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadDecisionsDismissUnreadLine]: AuthOrchestrationOperateScope,
+  // A subscription receives every thread's title and what it waits for.
+  [WS_METHODS.phoneAlertsPublicKey]: AuthOrchestrationOperateScope,
+  [WS_METHODS.phoneAlertsSubscribe]: AuthOrchestrationOperateScope,
+  [WS_METHODS.phoneAlertsUnsubscribe]: AuthOrchestrationOperateScope,
+  [WS_METHODS.phoneAlertsTest]: AuthOrchestrationOperateScope,
+  // In use holds every alert back, and its seen drops some: read alone must not silence them.
+  [WS_METHODS.phoneAlertsInUse]: AuthOrchestrationOperateScope,
+  // Removing other devices' alerts, as `test` sends to one.
+  [WS_METHODS.phoneAlertsOthers]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: AuthOrchestrationOperateScope,
   // An answer, a resume, a start and a cancel each decide what a run's agents do next.
   [WS_METHODS.workflowsAnswer]: AuthOrchestrationOperateScope,

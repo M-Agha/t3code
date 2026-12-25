@@ -606,6 +606,11 @@ export class ThreadDecisions extends Context.Service<
     readonly subscribe: (
       threadId: ThreadId,
     ) => Stream.Stream<ThreadDecisionsSnapshot, ThreadDecisionsError>;
+    /**
+     * Every thread whose rows changed, as they change (FORK.md, "Phone alerts"). The hub slides at
+     * 256 and is not kept across a restart, so a reader also looks again at its own moments.
+     */
+    readonly changed: Stream.Stream<ThreadId>;
     readonly reopen: (
       input: ThreadDecisionQuestionInput,
     ) => Effect.Effect<void, ThreadDecisionsError>;
@@ -3564,6 +3569,7 @@ export const layer = Layer.effect(
       sync,
       snapshot,
       subscribe,
+      changed: Stream.fromPubSub(changes),
       reopen,
       dismiss,
       keepQuestion,
