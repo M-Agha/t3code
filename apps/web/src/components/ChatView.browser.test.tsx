@@ -1186,6 +1186,11 @@ it("an installed app whose page load starts on a thread opens a draft at its fir
   using _environment = installFakeEnvironment([thread]);
   await using _device = await emulateDevice(PHONE);
   using _installed = emulateInstalledApp();
+  // A reload on the thread: this device last showed it.
+  localStorage.setItem(
+    "t3code:last-shown-thread:v1",
+    JSON.stringify({ environmentId: ENVIRONMENT_ID, threadId: thread.id }),
+  );
   __resetLaunchThreadForTests();
   await using app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();

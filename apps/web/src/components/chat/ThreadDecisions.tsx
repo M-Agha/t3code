@@ -556,7 +556,8 @@ function QuestionPanel(props: {
           className={cn(
             "pointer-events-none relative flex-nowrap gap-0 *:[button]:pointer-events-auto",
             COARSE_POINTER_BUTTON_TARGETS,
-            controlsOnOwnRow && "max-[479px]:col-span-full max-[479px]:row-start-2",
+            controlsOnOwnRow &&
+              "max-[479px]:col-span-full max-[479px]:row-start-2 max-[479px]:flex-wrap",
           )}
         >
           {choice === undefined ? null : (
@@ -717,16 +718,16 @@ function OneWayBadge() {
 
 const STALE_DAYS = THREAD_DECISION_STALE_AFTER_MS / 86_400_000;
 
-/**
- * "stale?" on an open question past its `staleAfter`, on the card and its Tracker row: Drop is the
- * row's Dismiss (`onDrop`), Keep holds it open N more days. Neither reaches the agent.
- */
 /** Whether a question has been open long enough to ask Drop or Keep. */
 function useQuestionStale(question: ThreadDecisionQuestion): boolean {
   // The snapshot says when; the page re-renders once its clock gets there.
   return useDeadlinePassed(question.staleAfter === null ? null : Date.parse(question.staleAfter));
 }
 
+/**
+ * "stale?" on an open question past its `staleAfter`, on the card and its Tracker row: Drop is the
+ * row's Dismiss (`onDrop`), Keep holds it open N more days. Neither reaches the agent.
+ */
 function StaleControls(props: {
   readonly question: ThreadDecisionQuestion;
   readonly threadRef: ScopedThreadRef;

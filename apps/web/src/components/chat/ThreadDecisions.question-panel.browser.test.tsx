@@ -181,7 +181,8 @@ const tracker = {
 const editor = () => page.getByTestId("composer-editor");
 // The card starts closed; a test that answers on it opens it first.
 const showCard = async (label: string) => {
-  await option(`Show ${label}`).click();
+  // On the label, at the toggle's start: its middle can lie under a control (a stale card's Keep).
+  await option(`Show ${label}`).click({ position: { x: 24, y: 12 } });
   await expect.element(option(`Hide ${label}`)).toBeVisible();
 };
 const newer = (label: string, pick: string) => ({
@@ -2414,7 +2415,38 @@ const cardStates = [
   ],
   ["open with one question", [longWords], "", true],
   ["open with several", [longWords, open("Q5", "no", "nothing reads it")], "", true],
+  ["open with In draft", [longWords, open("Q5", "no", "nothing reads it")], "Q4: yes", true],
+  [
+    "open with Drop and Keep",
+    [
+      { ...longWords, staleAfter: "2020-01-01T00:00:00.000Z" },
+      open("Q5", "no", "nothing reads it"),
+    ],
+    "",
+    true,
+  ],
 ] as const;
+
+/** Every control and note on the card's row lies inside the card, and the key words show. */
+function expectControlsInside(card: Element) {
+  const box = card.getBoundingClientRect();
+  const actions = card.querySelector("[data-slot=composer-banner-actions]")!;
+  for (const item of actions.children) {
+    const rect = item.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) continue;
+    const name = item.getAttribute("aria-label") ?? item.textContent;
+    expect(rect.left, `${name} starts off the card`).toBeGreaterThanOrEqual(box.left - 0.5);
+    expect(rect.right, `${name} ends off the card`).toBeLessThanOrEqual(box.right + 0.5);
+  }
+  const keyWords = [...card.querySelectorAll("[data-slot=composer-banner-content] > span")].find(
+    (span) => span.textContent === longWords.keyWords,
+  )!;
+  const content = card
+    .querySelector("[data-slot=composer-banner-content]")!
+    .getBoundingClientRect();
+  const words = keyWords.getBoundingClientRect();
+  expect(Math.min(words.right, content.right) - words.left, "key words' width").toBeGreaterThan(24);
+}
 
 it.each(
   [NARROW_PHONE, PHONE].flatMap((size) =>
@@ -2441,9 +2473,31 @@ it.each(
     if (draft !== "")
       await expect.element(page.getByText("In draft", { exact: true })).toBeVisible();
 
-    expectLabelClear(page.getByRole("group", { name: "Question Q4" }).element());
+    const card = page.getByRole("group", { name: "Question Q4" }).element();
+    expectLabelClear(card);
+    expectControlsInside(card);
   },
 );
+
+it("at a 21 px root font on a 360 px phone, the open card with Drop and Keep keeps its row inside", async () => {
+  const fontSize = document.documentElement.style.fontSize;
+  document.documentElement.style.fontSize = "21px";
+  using _font = {
+    [Symbol.dispose]: () => void (document.documentElement.style.fontSize = fontSize),
+  };
+  await using _device = await emulateDevice(NARROW_PHONE);
+  await using _app = await openThread(threadWithHistory("thread-card-large-font", 1), undefined, {
+    questions: [
+      { ...longWords, staleAfter: "2020-01-01T00:00:00.000Z" },
+      open("Q5", "no", "nothing reads it"),
+    ],
+  });
+  await showCard("Q4");
+
+  const card = page.getByRole("group", { name: "Question Q4" }).element();
+  expectLabelClear(card);
+  expectControlsInside(card);
+});
 
 it("on a phone a tap on the open card's key words closes it and adds nothing", async () => {
   await using _device = await emulateDevice(PHONE);
