@@ -325,7 +325,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
       }}
       className={cn(
         // Fork (Tundra on the phone): the narrow rail is wide enough for each section's name.
-        "flex w-60 shrink-0 flex-col border-e bg-sidebar text-sidebar-foreground max-md:w-22",
+        "flex w-60 shrink-0 flex-col border-e bg-sidebar text-sidebar-foreground max-md:w-24",
         compactSearchOpen &&
           "max-md:absolute max-md:inset-y-0 max-md:start-0 max-md:z-10 max-md:w-full",
       )}

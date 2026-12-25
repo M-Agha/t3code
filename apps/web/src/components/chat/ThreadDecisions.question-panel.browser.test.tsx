@@ -2306,7 +2306,16 @@ it.each([
   "on a touch screen, a reply's actions, the question card and the composer are 44 px targets (%s)",
   async (_, size) => {
     await using _device = await emulateDevice(size);
-    const thread = threadWithHistory("thread-touch-targets", 1);
+    const plain = threadWithHistory("thread-touch-targets", 1);
+    // A reply with a table, for the table's copy row.
+    const thread: FakeThread = {
+      ...plain,
+      items: plain.items.map((item) =>
+        item.type === "assistant_message"
+          ? { ...item, text: `${item.text}\n\n| a | b |\n| - | - |\n| 1 | 2 |` }
+          : item,
+      ),
+    };
     await using _app = await openThread(thread);
     await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
     const copy = page.getByRole("button", { name: "Copy message" }).last();
@@ -2314,6 +2323,9 @@ it.each([
     const form = page.getByTestId("composer-editor").element().closest("form")!;
 
     expectTouchTargets(shownButtons(copy.element().parentElement!));
+    const copyTable = page.getByRole("button", { name: "Copy table" });
+    await expect.element(copyTable).toBeVisible();
+    expectTouchTargets(shownButtons(copyTable.element().parentElement!));
     expectTouchTargets(shownButtons(page.getByRole("group", { name: "Question Q4" }).element()));
     expectTouchTargets(shownButtons(form));
   },
@@ -2476,4 +2488,17 @@ it("with a mouse, a reply's actions and the card's controls keep their size", as
 
   expect(copy.element().getBoundingClientRect().height).toBeLessThan(32);
   expect(option("Open Tracker").element().getBoundingClientRect().height).toBeLessThan(32);
+});
+
+it("on a phone the open card brings back Yes to all and the pager", async () => {
+  await using _device = await emulateDevice(PHONE);
+  await using _app = await openThread(threadWithHistory("thread-card-reopen", 1));
+  await expect.element(option("Show Q4")).toBeVisible();
+  // Hidden, so out of the accessibility tree.
+  await expect.element(yesToAll()).not.toBeInTheDocument();
+  await expect.element(option("Next question")).not.toBeInTheDocument();
+
+  await showCard("Q4");
+  await expect.element(yesToAll()).toBeVisible();
+  await expect.element(option("Next question")).toBeVisible();
 });
