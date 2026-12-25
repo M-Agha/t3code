@@ -445,6 +445,18 @@ export const layer = layerCore.pipe(Layer.provideMerge(layerLeaves));
 
 export const layerScheduledTask = layerScheduledTaskProvided.pipe(Layer.provide(layerLeaves));
 
+/** Exported so a test builds the worker on the same `DelegateLaunches` the run path observes. */
+export const layerUsageLimitRecoveryWorker = UsageLimitRecoveryWorker.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      layerThreadManagementProvided,
+      layerOrchestratorProvided,
+      // The same instance the effect worker admits delegates through.
+      DelegateLaunches.layer,
+    ),
+  ),
+);
+
 export const layerProduction = Layer.mergeAll(
   layerCommandReceiptStoreProvided,
   WorktreeBranchSync.layer.pipe(Layer.provide(layerThreadManagementProvided)),
@@ -458,9 +470,7 @@ export const layerProduction = Layer.mergeAll(
   layerSecretRequestsProvided,
   layerFeedbackStoreProvided,
   GuestShareService.layer.pipe(Layer.provide(layerOrchestratorProvided)),
-  UsageLimitRecoveryWorker.layer.pipe(
-    Layer.provide(Layer.merge(layerThreadManagementProvided, layerOrchestratorProvided)),
-  ),
+  layerUsageLimitRecoveryWorker,
   layerAgentSessionScannerProvided,
   layerAgentSessionImporterProvided,
   EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)),
