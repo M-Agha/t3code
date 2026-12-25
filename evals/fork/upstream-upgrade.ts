@@ -189,10 +189,9 @@ const exec = (
     }),
   );
 };
-// Each git command's limit: long enough for days of upstream's branches on a busy Mac (3m09s on
-// 2026-12-24, after two minutes had cut off all 8 tries, each starting the download again), and
-// short enough that a step of three stays under the hour auto-install.sh waits. A dead ssh ends
-// sooner (FETCH_ENV). Gap: no test pins the length; one that did would take minutes.
+// Each network git command's limit, pushes too: a normal fetch took 3m09s on 2026-12-24, after two
+// minutes had cut off all 8 tries, and a step of three stays under the hour auto-install.sh waits.
+// A dead ssh ends sooner (FETCH_ENV). Gap: no test pins the length; one that did would take minutes.
 const FETCH_TIMEOUT_MS = 10 * 60_000;
 const network = (checkout: string, ...args: ReadonlyArray<string>) =>
   exec("git", args, {
