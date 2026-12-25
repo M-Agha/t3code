@@ -6,6 +6,8 @@ import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
+import { act } from "../test/render";
+
 import "~/components/ChatView";
 import {
   ENVIRONMENT_ID,
@@ -13,22 +15,22 @@ import {
   installFakeEnvironment,
   threadWithHistory,
   type FakeDriver,
-} from "../../test/fakeEnvironment";
-import { openApp } from "../../test/openApp";
-import { emulateDevice, emulateInstalledApp, PHONE } from "../../test/touchDevice";
+} from "../test/fakeEnvironment";
+import { openApp } from "../test/openApp";
+import { emulateDevice, emulateInstalledApp, PHONE } from "../test/touchDevice";
 
 // The socket is the only fake layer.
-vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
+vi.mock("../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
   const [actual, { fakeDriver }, Layer] = await Promise.all([
     importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
-    import("../../test/fakeEnvironment"),
+    import("../test/fakeEnvironment"),
     import("effect/Layer"),
   ]);
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
-it("a cold launch reopens the last thread when its Mac answers after the first render", async () => {
-  const thread = threadWithHistory("thread-cold-join", 1);
+it("a cold launch waits for the sidebar the owner opened, and leaves no / under the thread", async () => {
+  const thread = threadWithHistory("thread-cold-sheet", 1);
   localStorage.setItem(
     "t3code:last-shown-thread:v1",
     JSON.stringify({ environmentId: ENVIRONMENT_ID, threadId: thread.id }),
@@ -37,12 +39,24 @@ it("a cold launch reopens the last thread when its Mac answers after the first r
   using descriptor = holdEnvironmentDescriptor();
   await using _device = await emulateDevice(PHONE);
   using _installed = emulateInstalledApp();
-  // openApp loads the router before the first render; the router loads again on mount.
-  await using app = await openApp("/");
-  // Rendered, and still waiting at / for the Mac that serves the app.
-  expect(app.router.state.location.pathname).toBe("/");
+  await using app = await openApp("/", undefined, { history: "browser" });
+  await page.getByRole("button", { name: "Toggle main sidebar" }).first().click();
+  await vi.waitFor(() => expect(app.router.state.location.state.__TSR_index).toBe(1));
 
   descriptor.release();
+  await expect.element(page.getByText(`Thread ${thread.id}`).first()).toBeInTheDocument();
+  // The list stays over / until the owner closes it.
+  expect(app.router.state.location.pathname).toBe("/");
+  await act(async () => {
+    const popped = new Promise((resolve) =>
+      window.addEventListener("popstate", resolve, { once: true }),
+    );
+    window.history.back();
+    await popped;
+  });
+
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
   expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${thread.id}`);
+  // The thread took /'s own entry: nothing under it.
+  expect(app.router.state.location.state.__TSR_index).toBe(0);
 });

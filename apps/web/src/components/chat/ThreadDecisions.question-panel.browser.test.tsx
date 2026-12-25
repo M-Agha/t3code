@@ -2438,6 +2438,8 @@ function expectControlsInside(card: Element) {
     const name = item.getAttribute("aria-label") ?? item.textContent;
     expect(rect.left, `${name} starts off the card`).toBeGreaterThanOrEqual(box.left - 0.5);
     expect(rect.right, `${name} ends off the card`).toBeLessThanOrEqual(box.right + 0.5);
+    expect(rect.top, `${name} rises off the card`).toBeGreaterThanOrEqual(box.top - 0.5);
+    expect(rect.bottom, `${name} hangs off the card`).toBeLessThanOrEqual(box.bottom + 0.5);
   }
   const keyWords = [...card.querySelectorAll("[data-slot=composer-banner-content] > span")].find(
     (span) => span.textContent === longWords.keyWords,
@@ -2562,8 +2564,11 @@ it("on a phone the open card brings back Yes to all and the pager", async () => 
   await expect.element(option("Next question")).toBeVisible();
 });
 
-// Fork (Tundra on the phone): a link to the page already shown that carries new state.
-it("on a phone, Show in the chat from the Tracker's sheet reveals again when tapped a second time", async () => {
+// Fork (Tundra on the phone): a jump into the chat from the Tracker's sheet closes it, and a link to
+// the page already shown keeps its new state.
+const sheetOpen = () => document.querySelector('[data-slot="sheet-popup"][data-open]') !== null;
+
+it("on a phone, Show in the chat closes the Tracker's sheet each time, and reveals again", async () => {
   await using _device = await emulateDevice(PHONE);
   await using app = await openThread(
     threadWithHistory("thread-show-again", 1),
@@ -2574,26 +2579,57 @@ it("on a phone, Show in the chat from the Tracker's sheet reveals again when tap
   );
   const activation = () =>
     Reflect.get(app.router.state.location.state, "assistantCitationActivation") as unknown;
+  const index = () => app.router.state.location.state.__TSR_index;
   const show = page.getByRole("button", { name: "Show the latest reply in the chat" });
-  const sheetOpen = () => document.querySelector('[data-slot="sheet-popup"][data-open]') !== null;
+  const openTheTracker = async () => {
+    const before = index();
+    await page.getByRole("button", { name: /^Open Tracker/ }).click();
+    await expect.element(show).toBeVisible();
+    await vi.waitFor(() => expect(index()).toBe(before + 1));
+  };
 
-  await page.getByRole("button", { name: /^Open Tracker/ }).click();
-  await expect.element(show).toBeVisible();
+  await openTheTracker();
   await show.click();
+  await vi.waitFor(() => expect(sheetOpen()).toBe(false));
   await vi.waitFor(() => expect(activation()).toBeTypeOf("string"));
+  // The reply took the sheet's step: one Back leaves it.
+  expect(index()).toBe(1);
   const first = activation();
 
-  // The first Show navigated to the reply (its hash), which takes the sheet's step; close the
-  // Tracker and open it again over that reply, as the owner would before asking a second time.
-  if (sheetOpen()) await userEvent.keyboard("{Escape}");
-  await vi.waitFor(() => expect(sheetOpen()).toBe(false));
-  await page.getByRole("button", { name: /^Open Tracker/ }).click();
-  await expect.element(show).toBeVisible();
-  const index = app.router.state.location.state.__TSR_index;
+  await openTheTracker();
   await show.click();
   await vi.waitFor(() => expect(sheetOpen()).toBe(false));
   await vi.waitFor(() => expect(activation()).not.toBe(first));
   expect(activation()).toBeTypeOf("string");
-  // The page's own entry took the new state: no step was added.
-  expect(app.router.state.location.state.__TSR_index).toBe(index - 1);
+  // The same address again: the sheet's step went and the reply's own entry took the new state.
+  await vi.waitFor(() => expect(index()).toBe(1));
+});
+
+it("on a phone, a pinned row's Show closes the Tracker's sheet and leaves no step", async () => {
+  await using _device = await emulateDevice(PHONE);
+  await using app = await openThread(
+    threadWithHistory("thread-show-pin", 1),
+    undefined,
+    {
+      pinned: [
+        {
+          messageId: MessageId.make("pin-user"),
+          role: "user",
+          firstLine: "user pin",
+          createdAt: "2026-01-01T00:00:00.000Z",
+          pinnedBy: "user",
+          kind: "message",
+        },
+      ],
+    },
+    [],
+    "browser",
+  );
+  await page.getByRole("button", { name: /^Open Tracker/ }).click();
+  await vi.waitFor(() => expect(app.router.state.location.state.__TSR_index).toBe(1));
+  await page.getByRole("button", { name: /^Pinned/ }).click();
+  await page.getByRole("button", { name: /^Show in the chat: user pin/ }).click();
+
+  await vi.waitFor(() => expect(sheetOpen()).toBe(false));
+  await vi.waitFor(() => expect(app.router.state.location.state.__TSR_index).toBe(0));
 });

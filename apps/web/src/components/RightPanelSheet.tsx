@@ -1,7 +1,9 @@
+import { useRouter } from "@tanstack/react-router";
 import { T } from "gt-react";
-import { type ReactNode } from "react";
+import { type ReactNode, useEffect, useEffectEvent } from "react";
 
-import { useBackClosesSheet } from "../hooks/useBackClosesSheet";
+import { isSheetStep, useBackClosesSheet } from "../hooks/useBackClosesSheet";
+import { usePinnedJumpStore } from "./chat/pinnedJumpStore";
 import { Sheet, SheetHeader, SheetPopup, SheetTitle } from "./ui/sheet";
 
 export function RightPanelSheet(props: {
@@ -12,6 +14,7 @@ export function RightPanelSheet(props: {
 }) {
   // Fork (Tundra on the phone): Back closes the Tracker (any right panel shown as a sheet).
   useBackClosesSheet(props.open, props.onClose);
+  useCloseOnJumpIntoChat(props.open, props.onClose);
   return (
     <Sheet
       open={props.open}
@@ -40,4 +43,30 @@ export function RightPanelSheet(props: {
       </SheetPopup>
     </Sheet>
   );
+}
+
+/**
+ * Fork (Tundra on the phone): a jump into the chat from a panel shown as a sheet closes the sheet,
+ * which would otherwise cover what it shows: any navigation (a reply's citation, a message link)
+ * and a pinned row's in-page jump. A sheet's own step is no jump. FORK.md, "Back closes an open
+ * sheet".
+ */
+function useCloseOnJumpIntoChat(open: boolean, close: () => void) {
+  const router = useRouter();
+  const onJump = useEffectEvent(close);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens to the router's history and the pinned-jump store while the sheet is open, to close it on a jump
+  useEffect(() => {
+    if (!open) return;
+    const offHistory = router.history.subscribe(({ location, action }) => {
+      if (action.type !== "PUSH" && action.type !== "REPLACE") return;
+      if (!isSheetStep(location.state)) onJump();
+    });
+    const offJump = usePinnedJumpStore.subscribe((state, previous) => {
+      if (state.jump !== null && state.jump !== previous.jump) onJump();
+    });
+    return () => {
+      offHistory();
+      offJump();
+    };
+  }, [open, router]);
 }

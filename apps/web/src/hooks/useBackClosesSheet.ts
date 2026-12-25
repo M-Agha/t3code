@@ -16,6 +16,9 @@ const OWN_STEP = { ignoreBlocker: true };
 
 const sheetEntryOf = (state: object): unknown => Reflect.get(state, SHEET_ENTRY_KEY);
 
+/** Whether a history state is a sheet's own step, rather than a page's. */
+export const isSheetStep = (state: object): boolean => sheetEntryOf(state) !== undefined;
+
 /** Entries a mounted, open sheet owns. One that is not here was left behind by a closed sheet. */
 const liveSheetEntries = new Set<string>();
 let sheetEntryCount = 0;
@@ -28,6 +31,18 @@ const isStaleSheetEntry = (state: object) => {
 const guardedHistories = new WeakSet<RouterHistory>();
 
 /**
+ * One of the hook's own steps back at a time: the step-off and a closed sheet's pop can both see the
+ * same leftover (Android's Back pressed while a page asks "leave?", then "stay"). The next history
+ * event, the step landing, allows the next.
+ */
+const steppingHistories = new WeakSet<RouterHistory>();
+const stepBack = (history: RouterHistory) => {
+  if (steppingHistories.has(history)) return;
+  steppingHistories.add(history);
+  history.back(OWN_STEP);
+};
+
+/**
  * Steps back off an entry no sheet owns, which Forward or a reload lands on: it shows the same page
  * as the entry under it, so staying would cost a Back that does nothing. Once per history. Ceilings
  * (FORK.md): after a reload with a sheet open and a navigation on, Forward cannot pass that entry; a
@@ -38,10 +53,11 @@ function stepOffStaleSheetEntries(history: RouterHistory) {
   guardedHistories.add(history);
   // A turn later, so a sheet that opens with the page (a reload) takes the entry over first.
   setTimeout(() => {
-    if (isStaleSheetEntry(history.location.state)) history.back(OWN_STEP);
+    if (isStaleSheetEntry(history.location.state)) stepBack(history);
   });
   history.subscribe(({ location }) => {
-    if (isStaleSheetEntry(location.state)) history.back(OWN_STEP);
+    steppingHistories.delete(history);
+    if (isStaleSheetEntry(location.state)) stepBack(history);
   });
 }
 
@@ -97,9 +113,8 @@ export function useBackClosesSheet(open: boolean, close: () => void): void {
         if (nextLocation.href === currentLocation.href) {
           // A link to the page already shown closes the sheet; once its entry is popped, the page's
           // own entry takes the link's state ("Show in the chat" asking to reveal again).
-          const off = history.subscribe(({ action: popped }) => {
+          const off = history.subscribe(() => {
             off();
-            if (popped.type !== "BACK") return;
             history.replace(nextLocation.href, nextLocation.state, OWN_STEP);
           });
           onClose();
@@ -120,7 +135,7 @@ export function useBackClosesSheet(open: boolean, close: () => void): void {
       // still asks whether to leave, it waits for the answer (the navigation takes the entry).
       const popIfStillOnIt = () => {
         if (isNavigationBeingAsked(history)) return onceNavigationSettled(history, popIfStillOnIt);
-        if (isSheetEntry(history.location.state)) history.back(OWN_STEP);
+        if (isSheetEntry(history.location.state)) stepBack(history);
       };
       setTimeout(popIfStillOnIt);
     };
