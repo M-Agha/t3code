@@ -1510,14 +1510,18 @@ it("closing the phone's sidebar sheet without Back, or by opening a thread in it
   await vi.waitFor(() => expect(view.at()).toBe(view.second));
 });
 
-it("a link to the thread already shown only closes the phone's sidebar sheet", async () => {
+it("a link to the thread already shown only closes the phone's sidebar sheet, asking a page once", async () => {
   await using view = await openSecondThread(PHONE);
   await openSidebarSheet();
+  using blocker = countingBlocker(view.app.router);
   await page.getByRole("dialog").getByText(view.secondTitle, { exact: true }).click();
 
   await vi.waitFor(() => expect(mobileSidebarOpen()).toBe(false));
   await vi.waitFor(() => expect(view.index()).toBe(1));
   expect(view.at()).toBe(view.second);
+  // Once for the tap; the page's entry taking the link's state asks nothing.
+  expect(blocker.asked()).toBe(1);
+  blocker[Symbol.dispose]();
   await view.back();
   await vi.waitFor(() => expect(view.at()).toBe(view.first));
 });
@@ -1615,6 +1619,53 @@ it('a page that answers its "leave?" late leaves the history\'s index at the rea
   await view.back();
   await vi.waitFor(() => expect(view.at()).toBe(view.second));
   expect(view.index()).toBe(1);
+});
+
+it('a page that answers "stay" late keeps the thread, and the closed sheet\'s step goes', async () => {
+  await using view = await openSecondThread(PHONE);
+  let answer: (leave: boolean) => void = () => {};
+  using blocker = countingBlocker(
+    view.app.router,
+    () => new Promise<boolean>((resolve) => (answer = (leave) => resolve(!leave))),
+  );
+  await openSidebarSheet();
+  await page.getByRole("dialog").getByText(view.firstTitle, { exact: true }).click();
+  await vi.waitFor(() => expect(blocker.asked()).toBe(1));
+  await vi.waitFor(() => expect(mobileSidebarOpen()).toBe(false));
+
+  await act(() => answer(false));
+  await vi.waitFor(() => expect(view.index()).toBe(1));
+  expect(view.at()).toBe(view.second);
+  blocker[Symbol.dispose]();
+  await view.back();
+  await vi.waitFor(() => expect(view.at()).toBe(view.first));
+});
+
+it('Android\'s Back while a page asks "leave?" from a sheet\'s link, then "stay", keeps the page', async () => {
+  await using view = await openSecondThread(PHONE);
+  const answers: Array<(leave: boolean) => void> = [];
+  using blocker = countingBlocker(
+    view.app.router,
+    () => new Promise<boolean>((resolve) => answers.push((leave) => resolve(!leave))),
+  );
+  await openSidebarSheet();
+  await page.getByRole("dialog").getByText(view.firstTitle, { exact: true }).click();
+  await vi.waitFor(() => expect(blocker.asked()).toBe(1));
+  await vi.waitFor(() => expect(mobileSidebarOpen()).toBe(false));
+
+  // Back while the question is up: the page asks again.
+  window.history.back();
+  await vi.waitFor(() => expect(blocker.asked()).toBe(2));
+  await act(() => {
+    for (const answer of answers) answer(false);
+  });
+
+  // The owner stays on the page, asked twice. Known limit (FORK.md): the closed sheet's step stays,
+  // because the browser drops its step back while it undoes the refused Back, so one later Back
+  // does nothing visible.
+  await vi.waitFor(() => expect(view.at()).toBe(view.second));
+  expect(mobileSidebarOpen()).toBe(false);
+  expect(blocker.asked()).toBe(2);
 });
 
 it("Go two steps back from an open sheet closes it", async () => {

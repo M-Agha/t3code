@@ -4,7 +4,7 @@ import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { deadlineAfter } from "@t3tools/client-runtime/clock";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
+import { createFileRoute, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
@@ -18,6 +18,7 @@ import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { pickHomeProject } from "../homeDraft";
 import { endLaunch, pendingLaunchThread } from "../lastShownThread";
 import { buildThreadRouteParams } from "../threadRoutes";
+import { isSheetStep } from "../hooks/useBackClosesSheet";
 import { useDeadlinePassed } from "../hooks/useDeadline";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import {
@@ -42,8 +43,10 @@ const PRIMARY_STARTUP_TIMEOUT_MS = 5_000;
 function ChatIndexRouteView() {
   const { authGateState } = Route.useRouteContext();
   const { environments, isReady } = useEnvironments();
-  // Fork (Tundra on the phone): an installed app's launch opens the thread it last showed.
+  // Fork (Tundra on the phone): an installed app's launch opens the thread it last showed. One
+  // start-up bound for the launch and the draft landing after it.
   const [launchThread, setLaunchThread] = useState(pendingLaunchThread);
+  const [startupDeadline] = useState(() => deadlineAfter(PRIMARY_STARTUP_TIMEOUT_MS));
 
   if (authGateState.status === "hosted-static") {
     if (!isReady) return null;
@@ -51,28 +54,32 @@ function ChatIndexRouteView() {
   }
 
   return launchThread === null ? (
-    <IndexDraftLanding />
+    <IndexDraftLanding deadline={startupDeadline} />
   ) : (
-    <LaunchToThread threadRef={launchThread} onDraft={() => setLaunchThread(null)} />
+    <LaunchToThread
+      threadRef={launchThread}
+      deadline={startupDeadline}
+      onDraft={() => setLaunchThread(null)}
+    />
   );
 }
 
 /**
- * Goes to the launch's thread once its Mac is known; the thread route sends a gone one back here.
- * A Mac absent from a complete catalog is no longer paired, and one still unknown after the bound
- * is unreachable: both open the draft. Leaving / while it waits ends the launch (the route's
- * onLeave), so nothing moves the owner afterwards.
+ * Opens the launch's thread once its Mac is known, after any sheet on top closes; a Mac absent from
+ * a complete catalog, or unknown at the bound, opens the draft. Leaving / ends the launch (onLeave).
+ * FORK.md, "Launch reopens the last thread".
  */
 function LaunchToThread(props: {
   readonly threadRef: ScopedThreadRef;
+  readonly deadline: number;
   readonly onDraft: () => void;
 }) {
   const navigate = useNavigate();
   const router = useRouter();
   const { presentationById } = useEnvironments();
   const catalogComplete = useEnvironmentCatalogComplete();
-  const [deadline] = useState(() => deadlineAfter(PRIMARY_STARTUP_TIMEOUT_MS));
-  const timedOut = useDeadlinePassed(deadline);
+  const onSheetStep = useLocation({ select: (location) => isSheetStep(location.state) });
+  const timedOut = useDeadlinePassed(props.deadline);
   const outcome = presentationById.has(props.threadRef.environmentId)
     ? "thread"
     : catalogComplete || timedOut
@@ -90,12 +97,13 @@ function LaunchToThread(props: {
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- navigates the router to the launch's thread, or hands the page to the draft, once the catalog decides
   useEffect(() => {
+    if (outcome === "thread" && onSheetStep) return;
     if (outcome !== "wait") act();
-  }, [outcome]);
+  }, [outcome, onSheetStep]);
   return null;
 }
 
-function IndexDraftLanding() {
+function IndexDraftLanding({ deadline }: { readonly deadline: number }) {
   const projects = useProjects();
   const threads = useVisibleThreadShells();
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
@@ -110,8 +118,8 @@ function IndexDraftLanding() {
   const [startState, setStartState] = useState({ failed: false, retryRequest: 0 });
 
   // A linked machine's cache can beat primary discovery. Bound the wait in case
-  // discovery fails before the primary even has a connection state.
-  const [deadline] = useState(() => deadlineAfter(PRIMARY_STARTUP_TIMEOUT_MS));
+  // discovery fails before the primary even has a connection state. Fork (Tundra on the phone):
+  // the bound starts with the page, shared with a launch that waited first.
   const phase = primary?.connection.phase ?? "available";
   const starting = phase === "available" || phase === "connecting";
   const waitingForPrimary =

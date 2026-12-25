@@ -85,7 +85,6 @@ export function onceNavigationSettled(history: RouterHistory, listener: () => vo
 }
 
 function settle(history: RouterHistory) {
-  if (isNavigationBeingAsked(history)) return;
   const listeners = settledByHistory.get(history);
   if (listeners === undefined) return;
   const due = [...listeners];
