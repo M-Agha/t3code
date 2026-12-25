@@ -3310,16 +3310,20 @@ Safari: what only a device can show is in each item.
   Yes to all. Now no control lies under the label or key words, in any state. The label clips
   (`overflow-hidden`) rather than run under the controls, and the key words truncate only when they
   do not fit. A closed card drops Yes to all on a touch screen and under 480 px, and the pager
-  under 480 px (`closedOnTouch`, `closedOnPhone`). Under 480 px, an open card, or a closed one with
-  more than its toggles ("In draft", a stale question's Drop and Keep), puts its controls on a row
-  of their own under the label (`controlsOnOwnRow`). On a touch screen the answers (`OPTION_ROW`:
+  under 480 px (`closedOnTouch`, `closedOnPhone`). Under 480 px, an open card, or a closed one with more than its toggles ("In draft", a stale
+  question's Drop and Keep), puts its controls on a row of their own under the label, and that row
+  wraps rather than run off the card (`controlsOnOwnRow`). On a touch screen the answers (`OPTION_ROW`:
   Accept, Answer…, Not a decision, an asked question's options) are 44 px tall. Tests:
   `ThreadDecisions.question-panel.browser.test.tsx`, "at $size.width px the card's label lies clear
-  of its controls ($state)" (360 and 412 px; closed, closed with In draft, closed with Drop and
-  Keep, open with one question, open with several), "on a phone a tap on the open card's key words
-  closes it and adds nothing", "on a phone the open card's answers are 44 px tall", "on a phone the
-  closed card shows its key words whole" and "on an upright iPad a tap on the middle of the closed
-  card opens it".
+  of its controls ($state)" (360 and 412 px; closed, closed with In draft, closed with Drop and Keep,
+  open with one question, open with several, open with In draft, open with Drop and Keep; the label
+  clear of every control, every control and note inside the card, the key words at least 24 px
+  wide), "at a 21 px root font on a 360 px phone, the open card with Drop and Keep keeps its row
+  inside", "on a phone a tap on the open card's key words closes it and adds nothing", "on a phone
+  the open card's answers are 44 px tall", "on a phone the open card brings back Yes to all and the
+  pager", "on a phone the closed card shows its key words whole" and "on an upright iPad a tap on the
+  middle of the closed card opens it". On a closed stale card the middle is Keep, a visible button
+  (the lead's ruling, round 2); the tests open a card on its label.
 - **The settings rail names its sections.** Below md (768 px) upstream's settings nav is a 56 px
   rail of 28 icons with their names for screen readers only. The rail is now 96 px and each
   section's name sits under its icon in small type, hyphenated where a word is long
