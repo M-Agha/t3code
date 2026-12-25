@@ -1377,6 +1377,19 @@ it("an installed app opens a draft when the thread it last showed is on a Mac no
   await atDraft(app);
 });
 
+it("an installed app whose page load starts on a thread opens a draft at its first /", async () => {
+  const thread = threadWithHistory("thread-load-elsewhere", 1);
+  using _environment = installFakeEnvironment([thread]);
+  await using _device = await emulateDevice(PHONE);
+  using _installed = emulateInstalledApp();
+  __resetLaunchThreadForTests();
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+
+  await act(() => app.router.navigate({ to: "/" }));
+  await atDraft(app);
+});
+
 it("after the launch, a visit to / in the installed app opens a draft", async () => {
   const thread = threadWithHistory("thread-launch-once", 1);
   await using _device = await emulateDevice(PHONE);

@@ -3239,25 +3239,29 @@ Safari: what only a device can show is in each item.
 - **Launch reopens the last thread.** An installed web app (`display-mode: standalone`, or Safari's
   `navigator.standalone`) starts at the manifest's `start_url`, `/`, which upstream turns into a new
   draft. The `_chat` route's `onEnter`/`onStay` remember the thread last shown on this device
-  (`lastShownThread.ts`, one localStorage key). The index route's `beforeLoad` takes it once per page
-  load (`takeLaunchThread`: the first read consumes a module flag), so any later visit or redirect to
-  `/` opens the draft as upstream does, and `_chat.index.tsx` goes straight to the thread's route,
-  with no wait for the thread list. That route then decides as for any link: a thread still loading
-  shows when it arrives (from the saved conversation first, if there is one), a settled thread
-  outside the list opens, and a deleted or archived one is sent back to `/`, a draft. A Mac no
-  longer paired opens the draft at once (its id is not among the environment presentations). A
-  paired Mac the app has no enabled connection to shows the route's "Thread unavailable" with Open
-  Environments, as a link would; a sleeping Mac with no saved conversation shows the thread page
-  empty until it connects. An installed web app on a Mac (a browser's app window, Safari's Add to
-  Dock) reopens too; the desktop app never does (`isElectron`). Tests: `ChatView.browser.test.tsx`,
-  "an installed app launched at / reopens the thread it last showed" (phone and iPad), "a Home
-  Screen app on the iPad, known only by navigator.standalone, reopens…", "…reopens a settled
-  thread outside the thread list", "…opens a draft when the thread it last showed was deleted",
-  "…is on a Mac no longer paired", "after the launch, a visit to / in the installed app opens a
-  draft" and "a browser tab on the desktop opens a draft at /". Archived goes the deleted path in
-  `resolveThreadRouteRenderState` and has no test of its own here: the fake environment has no
-  archived thread. Device only: whether Android restarts a WebAPK at `start_url` after it was
-  stopped, and Safari's `navigator.standalone`.
+  (`lastShownThread.ts`, one localStorage key). The page's first load decides whether it is a launch
+  (`noteFirstLoad`, from `_chat`'s `beforeLoad`): only a load that starts at `/`. The launch's
+  thread is held in the module (`pendingLaunchThread`), not in a route's `beforeLoad` result, which
+  the start-up's second `router.load()` (the router's own, on mount) would replace. `/` waits for the
+  thread's Mac to be known (`LaunchToThread` in `_chat.index.tsx`), then goes to the thread's route
+  and ends the launch (`endLaunch`). A Mac absent from a complete catalog
+  (`useEnvironmentCatalogComplete`, `state/shell.ts`) is no longer paired, and one still unknown after
+  5 s (`PRIMARY_STARTUP_TIMEOUT_MS`, as the draft landing waits) is unreachable: both open the draft.
+  Leaving `/` while it waits ends the launch (the index route's `onLeave`), so the Mac answering later
+  moves no one. Any later visit or redirect to `/`, and the first `/` of a page load that started
+  elsewhere (a reload on a thread), opens a draft as upstream does. The thread route decides the rest
+  as for any link: a thread still loading shows when it arrives, a settled thread outside the list
+  opens, a deleted or archived one is sent back to `/`, a draft. An installed web app on a Mac (a
+  browser's app window, Safari's Add to Dock) reopens too; the desktop app never does (`isElectron`).
+  Tests: cold starts, each in a file of its own since the environment catalog is module state:
+  `_chat.index.launch-join.browser.test.tsx` (the Mac answers after the first render: the thread),
+  `…launch-bound…` (no answer within 5 s: the draft, which stays when the Mac answers later) and
+  `…launch-left…` (the owner left `/` while it waited: not moved; a later `/` is a draft). Warm, in
+  `ChatView.browser.test.tsx`: phone and iPad, `navigator.standalone` alone, a settled thread, a
+  deleted thread, a Mac no longer paired, a page load that starts on a thread, a later `/`, and a
+  desktop tab. An archived thread has no test: the fake environment holds none. Device only: whether
+  Android restarts a WebAPK at `start_url` after it was stopped, which fetch wins at a real launch,
+  and Safari's `navigator.standalone`.
 - **Back closes an open sheet.** Upstream's sheets never touch history, so the system Back (Android's
   gesture, an iPad's swipe in a Home Screen app) left the thread with the sheet still open.
   `useBackClosesSheet` (`apps/web/src/hooks/`) gives an open sheet one entry of the router's history,

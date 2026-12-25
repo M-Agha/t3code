@@ -827,3 +827,28 @@ export function runningRun(threadId: ThreadId, id: string, ordinal: number, user
 }
 
 export { userItem };
+
+/**
+ * Holds every request for the environment's descriptor until `release`, as a Mac that answers late
+ * does: the app registers the Mac that serves it only from that answer. Install the fake
+ * environment first; disposing releases it.
+ */
+export function holdEnvironmentDescriptor() {
+  const serving = globalThis.fetch;
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  globalThis.fetch = (input, init) =>
+    new URL(input instanceof Request ? input.url : String(input), window.location.href).pathname ===
+    "/.well-known/t3/environment"
+      ? released.then(() => serving(input, init))
+      : serving(input, init);
+  return {
+    release: () => release(),
+    [Symbol.dispose]: () => {
+      release();
+      if (globalThis.fetch !== serving) globalThis.fetch = serving;
+    },
+  };
+}
