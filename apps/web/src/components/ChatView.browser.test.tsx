@@ -62,6 +62,7 @@ import {
   saveVoiceRecording,
 } from "~/lib/voiceRecordingStore";
 import { isRightPanelOpen, useRightPanelStore } from "~/rightPanelStore";
+import { usePinnedJumpStore } from "~/components/chat/pinnedJumpStore";
 import {
   addPreparingComposerImages,
   removePreparingComposerImages,
@@ -1395,6 +1396,26 @@ it("an installed app whose page load starts on a thread opens a draft at its fir
   await atDraft(app);
 });
 
+it("an installed app launched on a first entry a sheet left goes to its thread, not a blank page", async () => {
+  const thread = threadWithHistory("thread-first-leftover", 1);
+  using _environment = installFakeEnvironment([thread]);
+  // With a mouse: no step-off, whose back() from a first entry would leave the test page.
+  await using _device = await emulateDevice(DESKTOP, { touch: false });
+  using _installed = emulateInstalledApp();
+  localStorage.setItem(
+    "t3code:last-shown-thread:v1",
+    JSON.stringify({ environmentId: ENVIRONMENT_ID, threadId: thread.id }),
+  );
+  __resetLaunchThreadForTests();
+  await using app = await openApp("/", undefined, {
+    history: "browser",
+    onFirstEntryLeftover: true,
+  });
+
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${thread.id}`);
+});
+
 it("after the launch, a visit to / in the installed app opens a draft", async () => {
   const thread = threadWithHistory("thread-launch-once", 1);
   await using _device = await emulateDevice(PHONE);
@@ -1666,6 +1687,77 @@ it('Android\'s Back while a page asks "leave?" from a sheet\'s link, then "stay"
   await vi.waitFor(() => expect(view.at()).toBe(view.second));
   expect(mobileSidebarOpen()).toBe(false);
   expect(blocker.asked()).toBe(2);
+  // The router and the browser agree on the place, whatever is left under it.
+  await vi.waitFor(() =>
+    expect(view.index()).toBe(Reflect.get(window.history.state as object, "__TSR_index")),
+  );
+  blocker[Symbol.dispose]();
+  await view.back();
+  await view.back();
+  await vi.waitFor(() => expect(view.at()).toBe(view.first));
+  expect(view.index()).toBe(Reflect.get(window.history.state as object, "__TSR_index"));
+  // The next sheet still closes by Back.
+  await openSidebarSheet();
+  await view.back();
+  await vi.waitFor(() => expect(mobileSidebarOpen()).toBe(false));
+  expect(view.at()).toBe(view.first);
+});
+
+it("closing the phone's sidebar sheet twice by Escape pops its step each time", async () => {
+  await using view = await openSecondThread(PHONE);
+  for (const _ of [1, 2]) {
+    await openSidebarSheet();
+    await vi.waitFor(() => expect(view.index()).toBe(2));
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() => expect(mobileSidebarOpen()).toBe(false));
+    await vi.waitFor(() => expect(view.index()).toBe(1));
+  }
+});
+
+it("a sheet opening over the right panel's sheet leaves the panel open", async () => {
+  await using view = await openSecondThread(PHONE);
+  act(() => useRightPanelStore.getState().open(view.secondRef, "diff"));
+  await vi.waitFor(() => expect(view.index()).toBe(2));
+
+  act(() => useRightPanelStore.getState().setThreadPanelOpen(view.secondRef, "popover", true));
+  await vi.waitFor(() => expect(view.index()).toBe(3));
+  expect(isRightPanelOpen(view.secondRef)).toBe(true);
+});
+
+it("a pinned jump into another thread leaves the right panel's sheet open; one into its own closes it", async () => {
+  await using view = await openSecondThread(PHONE);
+  act(() => useRightPanelStore.getState().open(view.secondRef, "diff"));
+  await vi.waitFor(() => expect(view.index()).toBe(2));
+
+  act(() =>
+    usePinnedJumpStore
+      .getState()
+      .start(
+        scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("thread-back-first"))),
+        "m",
+      ),
+  );
+  expect(isRightPanelOpen(view.secondRef)).toBe(true);
+  act(() => usePinnedJumpStore.getState().start(scopedThreadKey(view.secondRef), "m"));
+  await vi.waitFor(() => expect(isRightPanelOpen(view.secondRef)).toBe(false));
+});
+
+it("with a mouse in a narrow desktop window, a navigation leaves the right panel's sheet open", async () => {
+  await using view = await openSecondThread({ width: 900, height: 800 }, { touch: false });
+  act(() => useRightPanelStore.getState().open(view.secondRef, "diff"));
+  await vi.waitFor(() =>
+    expect(document.querySelector('[data-slot="sheet-popup"]')).not.toBeNull(),
+  );
+
+  await act(() =>
+    view.app.router.navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId: ENVIRONMENT_ID, threadId: ThreadId.make("thread-back-second") },
+      hash: "elsewhere",
+    }),
+  );
+  expect(view.app.router.state.location.hash).toBe("elsewhere");
+  expect(isRightPanelOpen(view.secondRef)).toBe(true);
 });
 
 it("Go two steps back from an open sheet closes it", async () => {
