@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { useEffect, useState } from "react";
 
 import { useSearchableSetting } from "../components/settings/settingsSearch";
@@ -34,7 +34,9 @@ export function PhoneAlertsSettings() {
     ) : status.permission === "denied" ? (
       <T>Blocked by the browser. Allow notifications for this site in its settings.</T>
     ) : status.unreachable.length > 0 ? (
-      <T>Not reachable: {status.unreachable.join(", ")}</T>
+      <T>
+        Not reachable: <Var>{status.unreachable.join(", ")}</Var>
+      </T>
     ) : on ? (
       <T>On. Alerts arrive with Tundra closed.</T>
     ) : (
