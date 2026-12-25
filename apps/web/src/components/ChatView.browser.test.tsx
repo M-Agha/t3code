@@ -61,7 +61,7 @@ import {
   readVoiceRecording,
   saveVoiceRecording,
 } from "~/lib/voiceRecordingStore";
-import { useRightPanelStore } from "~/rightPanelStore";
+import { isRightPanelOpen, useRightPanelStore } from "~/rightPanelStore";
 import {
   addPreparingComposerImages,
   removePreparingComposerImages,
@@ -1318,6 +1318,115 @@ it("a browser tab on the desktop opens a draft at /, after a thread was shown", 
   await using app = await openApp("/");
 
   await vi.waitFor(() => expect(app.router.state.location.pathname).toMatch(/^\/draft\//));
+});
+
+// Fork (Tundra on the phone), item 2: Back closes an open sheet first.
+const mobileSidebarOpen = () =>
+  document.querySelector('[data-slot="sidebar"][data-mobile="true"]')?.hasAttribute("data-open") ===
+  true;
+
+/** Two threads, the second opened from the first, so Back has somewhere to go. */
+async function openSecondThread(size: { readonly width: number; readonly height: number }) {
+  const first = threadWithHistory("thread-back-first", 1);
+  const second = threadWithHistory("thread-back-second", 1);
+  const stack = new AsyncDisposableStack();
+  try {
+    stack.use(installFakeEnvironment([first, second]));
+    stack.use(await emulateDevice(size));
+    const app = stack.use(await openApp(`/${ENVIRONMENT_ID}/${first.id}`));
+    await expect.element(page.getByText(`Answer 0 for ${first.id}.`)).toBeVisible();
+    await act(() =>
+      app.router.navigate({
+        to: "/$environmentId/$threadId",
+        params: { environmentId: ENVIRONMENT_ID, threadId: second.id },
+      }),
+    );
+    await expect.element(page.getByText(`Answer 0 for ${second.id}.`)).toBeVisible();
+    const back = async () => {
+      await act(() => app.router.history.back());
+    };
+    const at = () => app.router.state.location.pathname;
+    return {
+      app,
+      first: `/${ENVIRONMENT_ID}/${first.id}`,
+      second: `/${ENVIRONMENT_ID}/${second.id}`,
+      firstTitle: first.title,
+      back,
+      at,
+      [Symbol.asyncDispose]: () => stack.move().disposeAsync(),
+    };
+  } catch (error) {
+    await stack.disposeAsync();
+    throw error;
+  }
+}
+
+it("Back closes the phone's sidebar sheet and stays on the thread", async () => {
+  await using view = await openSecondThread(PHONE);
+  await page.getByRole("button", { name: "Toggle main sidebar" }).first().click();
+  await vi.waitFor(() => expect(mobileSidebarOpen()).toBe(true));
+
+  await view.back();
+  await vi.waitFor(() => expect(mobileSidebarOpen()).toBe(false));
+  expect(view.at()).toBe(view.second);
+  // The sheet's step is gone: the next Back leaves the thread.
+  await view.back();
+  await vi.waitFor(() => expect(view.at()).toBe(view.first));
+});
+
+it("closing the phone's sidebar sheet without Back, or by opening a thread in it, leaves no extra step", async () => {
+  await using view = await openSecondThread(PHONE);
+  await page.getByRole("button", { name: "Toggle main sidebar" }).first().click();
+  await vi.waitFor(() => expect(mobileSidebarOpen()).toBe(true));
+  await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() => expect(mobileSidebarOpen()).toBe(false));
+  await vi.waitFor(() => expect(view.app.router.state.location.state.__TSR_index).toBe(1));
+
+  await page.getByRole("button", { name: "Toggle main sidebar" }).first().click();
+  await vi.waitFor(() => expect(mobileSidebarOpen()).toBe(true));
+  await page.getByText(view.firstTitle, { exact: true }).first().click();
+  await vi.waitFor(() => expect(view.at()).toBe(view.first));
+  await vi.waitFor(() => expect(mobileSidebarOpen()).toBe(false));
+  await view.back();
+  await vi.waitFor(() => expect(view.at()).toBe(view.second));
+});
+
+it.each([
+  ["phone", PHONE],
+  ["upright iPad", IPAD_PORTRAIT],
+] as const)("Back closes the right panel's sheet and stays on the thread (%s)", async (_, size) => {
+  await using view = await openSecondThread(size);
+  const ref = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make(view.second.split("/").at(-1)!));
+  act(() => useRightPanelStore.getState().open(ref, "diff"));
+  await vi.waitFor(() =>
+    expect(document.querySelector('[data-slot="sheet-popup"]')).not.toBeNull(),
+  );
+
+  await view.back();
+  await vi.waitFor(() => expect(isRightPanelOpen(ref)).toBe(false));
+  expect(view.at()).toBe(view.second);
+});
+
+it("Back closes the thread details on a phone and stays on the thread", async () => {
+  await using view = await openSecondThread(PHONE);
+  await page.getByRole("button", { name: "Toggle thread details panel" }).click();
+  await expect.element(page.getByRole("dialog")).toBeVisible();
+
+  await view.back();
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  expect(view.at()).toBe(view.second);
+});
+
+it("on the desktop, Back with the right panel open leaves the thread, as before", async () => {
+  await using view = await openSecondThread(DESKTOP);
+  const ref = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make(view.second.split("/").at(-1)!));
+  act(() => useRightPanelStore.getState().open(ref, "diff"));
+  await vi.waitFor(() =>
+    expect(document.querySelector("[data-active-tab='true']")).toHaveTextContent("Diff"),
+  );
+
+  await view.back();
+  await vi.waitFor(() => expect(view.at()).toBe(view.first));
 });
 
 it("leaves a deleted thread's link when the environment has no other threads", async () => {
