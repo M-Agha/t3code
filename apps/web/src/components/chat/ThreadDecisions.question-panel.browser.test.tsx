@@ -2318,3 +2318,38 @@ it.each([
     expectTouchTargets(shownButtons(form));
   },
 );
+
+// Fork (Tundra on the phone), item 4: the closed card names its question, and a tap opens it.
+it("on a phone the closed card shows its key words whole", async () => {
+  await using _device = await emulateDevice(PHONE);
+  await using _app = await openThread(threadWithHistory("thread-card-phone", 1), undefined, {
+    questions: [
+      { ...open("Q4", "yes", "it stopped cleanly"), keyWords: "retry cap" },
+      open("Q5", "no", "nothing reads it"),
+    ],
+  });
+  const keyWords = page.getByText("retry cap", { exact: true });
+  await expect.element(keyWords).toBeVisible();
+
+  const element = keyWords.element();
+  expect(element.scrollWidth).toBeLessThanOrEqual(element.clientWidth);
+});
+
+it("on an upright iPad a tap on the middle of the closed card opens it", async () => {
+  await using _device = await emulateDevice(IPAD_PORTRAIT);
+  await using app = await openThread(threadWithHistory("thread-card-ipad", 1));
+  const toggle = option("Show Q4");
+  await expect.element(toggle).toBeVisible();
+
+  // Around the card's middle, where a thumb lands, is the toggle and no answer (its controls start
+  // past two thirds of it).
+  const rect = toggle.element().getBoundingClientRect();
+  const y = rect.top + rect.height / 2;
+  for (let at = 0.3; at <= 0.55; at += 0.05) {
+    const hit = document.elementFromPoint(rect.left + rect.width * at, y);
+    expect(hit?.closest("button"), `${Math.round(at * 100)}%`).toBe(toggle.element());
+  }
+  await userEvent.click(toggle);
+  await expect.element(option("Hide Q4")).toBeVisible();
+  expect(app.draft()).toBe("");
+});
