@@ -72,10 +72,12 @@ const roleFile = () =>
 const skillFile = () =>
   process.env.T3_FORK_SKILL ??
   NodePath.join(NodeOS.homedir(), ".claude", "skills", "t3code-fork", "SKILL.md");
-// The owner's default model; MAIN-85 asks for Opus reviews, and the upgrade is the same model.
+// The newest Opus, by its alias in the server's model catalog: a pinned id went stale when the next
+// Opus came out (MAIN-277, which asks for Opus only: Fable stays pinned). MAIN-85 asks for Opus
+// reviews, and the upgrade is the same model.
 const OPUS = {
   instanceId: "claudeAgent",
-  model: "claude-opus-5-5",
+  model: "opus",
   options: [{ id: "effort", value: "high" }],
 };
 const FABLE = { ...OPUS, model: "claude-fable-5-2" };
@@ -187,10 +189,15 @@ const exec = (
     }),
   );
 };
+// Each git command's limit: long enough for days of upstream's branches on a busy Mac (3m09s on
+// 2026-12-24, after two minutes had cut off all 8 tries, each starting the download again), and
+// short enough that a step of three stays under the hour auto-install.sh waits. A dead ssh ends
+// sooner (FETCH_ENV). Gap: no test pins the length; one that did would take minutes.
+const FETCH_TIMEOUT_MS = 10 * 60_000;
 const network = (checkout: string, ...args: ReadonlyArray<string>) =>
   exec("git", args, {
     cwd: checkout,
-    timeoutMs: msFromEnv("T3_FORK_FETCH_TIMEOUT_MS", 2 * 60_000),
+    timeoutMs: msFromEnv("T3_FORK_FETCH_TIMEOUT_MS", FETCH_TIMEOUT_MS),
     env: FETCH_ENV,
   });
 const gitFetch = (checkout: string, ...args: ReadonlyArray<string>) =>
