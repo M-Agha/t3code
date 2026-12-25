@@ -90,6 +90,7 @@ reasons are the ones they accepted.
 | `(fork) details: a Cache row under Context counts down the prompt cache`                              | Prompt cache row              |
 | `(fork) decisions: the question card starts closed`                                                   | Questions and decisions       |
 | `(fork) phone: an installed app opens on the thread it last showed`                                   | Tundra on the phone           |
+| `(fork) phone: Back closes an open sheet first and stays on the page`                                 | Tundra on the phone           |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -3242,6 +3243,22 @@ Safari: what only a device can show is in each item.
   thread it last showed" (phone and iPad), "…opens a draft when the thread it last showed is gone"
   and "a browser tab on the desktop opens a draft at /". Device only: whether Android restarts a
   WebAPK at `start_url` after it was stopped, and Safari's `navigator.standalone`.
+- **Back closes an open sheet.** Upstream's sheets never touch history, so the system Back (Android's
+  gesture, an iPad's swipe in a Home Screen app) left the thread with the sheet still open.
+  `useBackClosesSheet` (`apps/web/src/hooks/`) gives an open sheet one entry of the router's history,
+  the same URL with a marker in its state: Back pops it and closes the sheet. Closed any other way
+  (a tap outside, Escape, the trigger), the hook pops its own entry; a navigation made from inside
+  the sheet (a thread row) is turned by a history blocker into a replace of that entry, so neither
+  leaves an extra step. Used by the phone's sidebar sheet (`ui/sidebar.tsx`), every right panel shown
+  as a sheet, the Tracker among them (`RightPanelSheet.tsx`, 980 px and under, so also a narrow
+  desktop window), and the thread details popup on a touch screen only (`ThreadDetailsCard.tsx`).
+  A navigation that replaces the entry (rather than pushing) leaves the sheet open with no entry:
+  Back then leaves the page, as before. Tests: `ChatView.browser.test.tsx`, "Back closes the
+  phone's sidebar sheet…", "closing the phone's sidebar sheet without Back, or by opening a thread
+  in it, leaves no extra step", "Back closes the right panel's sheet…" (phone and iPad), "Back
+  closes the thread details on a phone…" and, on the desktop, "Back with the right panel open
+  leaves the thread". Device only: Android's predictive back gesture and an iPad Home Screen app's
+  edge swipe, which the tests stand in for with the router's `back()`.
 
 ## Rules a rebase must keep
 

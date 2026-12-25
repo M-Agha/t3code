@@ -20,6 +20,8 @@ import {
 import { observeResize } from "../../lib/observeResize";
 import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
 import { useOwnerWindow } from "../../lib/ownerWindow";
+import { useBackClosesSheet } from "../../hooks/useBackClosesSheet";
+import { useMediaQuery } from "../../hooks/useMediaQuery";
 
 // Environment and workspace stay visible at compact density so they remain reachable by scrolling
 // without pushing previously compact cards into essential density.
@@ -78,6 +80,12 @@ export function ThreadDetailsCard({
   );
   const popoverOpen = useRightPanelStore((state) =>
     selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, threadRef, "popover"),
+  );
+  // Fork (Tundra on the phone): on a touch screen Back closes the details popup, as it does a
+  // sheet; with a mouse, Back stays the browser's.
+  const coarsePointer = useMediaQuery({ pointer: "coarse" });
+  useBackClosesSheet(mode === "popover" && popoverOpen && coarsePointer, () =>
+    useRightPanelStore.getState().setThreadPanelOpen(threadRef, "popover", false),
   );
   const measurementKey = `${threadRef.environmentId}:${threadRef.threadId}:${preferredPlacement?.width ?? "popup"}:${contentKey}`;
   const [measurements, setMeasurements] = useState({

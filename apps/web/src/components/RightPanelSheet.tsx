@@ -1,6 +1,7 @@
 import { T } from "gt-react";
 import { type ReactNode } from "react";
 
+import { useBackClosesSheet } from "../hooks/useBackClosesSheet";
 import { Sheet, SheetHeader, SheetPopup, SheetTitle } from "./ui/sheet";
 
 export function RightPanelSheet(props: {
@@ -9,6 +10,8 @@ export function RightPanelSheet(props: {
   open: boolean;
   onClose: () => void;
 }) {
+  // Fork (Tundra on the phone): Back closes the Tracker (any right panel shown as a sheet).
+  useBackClosesSheet(props.open, props.onClose);
   return (
     <Sheet
       open={props.open}
