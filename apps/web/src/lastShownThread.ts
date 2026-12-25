@@ -1,16 +1,38 @@
 // Fork (Tundra on the phone): an installed web app reopens where it was. FORK.md, "Tundra on the
-// phone", item 1.
+// phone", "Launch reopens the last thread".
 import { ScopedThreadRef } from "@t3tools/contracts";
 
+import { isElectron } from "./env";
 import { getLocalStorageItem, setLocalStorageItem } from "./hooks/useLocalStorage";
 
 const LAST_SHOWN_THREAD_KEY = "t3code:last-shown-thread:v1";
 
-/** A home-screen app: Android's WebAPK or shortcut, or Safari's Home Screen web app. */
-export const isInstalledWebApp = (): boolean =>
-  window.matchMedia("(display-mode: standalone)").matches ||
-  // Safari on iPadOS marks its Home Screen apps this way too.
-  Reflect.get(navigator, "standalone") === true;
+/**
+ * An installed web app: Android's WebAPK or shortcut, Safari's Home Screen app, or a desktop
+ * browser's app window. Never the desktop app, which keeps upstream's start.
+ */
+const isInstalledWebApp = (): boolean =>
+  !isElectron &&
+  (window.matchMedia("(display-mode: standalone)").matches ||
+    // Safari on iPadOS marks its Home Screen apps this way too.
+    Reflect.get(navigator, "standalone") === true);
+
+let launchTaken = false;
+
+/**
+ * The thread an installed app's launch reopens, once per page load: the first call takes it, and
+ * every later visit (or redirect) to / gets null and opens a draft, as upstream does.
+ */
+export const takeLaunchThread = (): ScopedThreadRef | null => {
+  if (launchTaken) return null;
+  launchTaken = true;
+  return isInstalledWebApp() ? readLastShownThread() : null;
+};
+
+/** Each test boots the app as a new page load would. */
+export const __resetLaunchThreadForTests = (): void => {
+  launchTaken = false;
+};
 
 export const rememberShownThread = (ref: ScopedThreadRef): void => {
   try {
@@ -21,7 +43,7 @@ export const rememberShownThread = (ref: ScopedThreadRef): void => {
   }
 };
 
-export const readLastShownThread = (): ScopedThreadRef | null => {
+const readLastShownThread = (): ScopedThreadRef | null => {
   try {
     return getLocalStorageItem(LAST_SHOWN_THREAD_KEY, ScopedThreadRef);
   } catch (error) {
