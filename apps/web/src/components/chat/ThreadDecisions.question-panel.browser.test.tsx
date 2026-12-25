@@ -43,7 +43,7 @@ import {
   type FakeThread,
 } from "../../../test/fakeEnvironment";
 import { act, fakeTimers, render } from "../../../test/render";
-import { emulateDevice, IPAD_PORTRAIT, PHONE } from "../../../test/touchDevice";
+import { DESKTOP, emulateDevice, IPAD_PORTRAIT, PHONE } from "../../../test/touchDevice";
 import { toastManager } from "../ui/toast";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { useDraftActions } from "./ThreadDecisions";
@@ -2272,7 +2272,7 @@ it("a newer asking that arrives while another thread is open comes up closed on 
   await expect.element(option("Show Q7")).toHaveAttribute("aria-expanded", "false");
 });
 
-// Fork (Tundra on the phone), item 3: touch targets of at least 40 px, none overlapping.
+// Fork (Tundra on the phone), item 3: touch targets of at least 44 px, none overlapping.
 function expectTouchTargets(buttons: ReadonlyArray<Element>) {
   expect(buttons.length).toBeGreaterThan(0);
   const rects = buttons.map((button) => ({
@@ -2280,7 +2280,7 @@ function expectTouchTargets(buttons: ReadonlyArray<Element>) {
     rect: button.getBoundingClientRect(),
   }));
   for (const { name, rect } of rects) {
-    expect(Math.min(rect.width, rect.height), name ?? "").toBeGreaterThanOrEqual(40);
+    expect(Math.min(rect.width, rect.height), name ?? "").toBeGreaterThanOrEqual(44);
   }
   for (const [at, a] of rects.entries()) {
     for (const b of rects.slice(at + 1)) {
@@ -2304,7 +2304,7 @@ it.each([
   ["phone", PHONE],
   ["upright iPad", IPAD_PORTRAIT],
 ] as const)(
-  "on a touch screen, a reply's actions, the question card and the composer are 40 px targets (%s)",
+  "on a touch screen, a reply's actions, the question card and the composer are 44 px targets (%s)",
   async (_, size) => {
     await using _device = await emulateDevice(size);
     const thread = threadWithHistory("thread-touch-targets", 1);
@@ -2353,4 +2353,126 @@ it("on an upright iPad a tap on the middle of the closed card opens it", async (
   await userEvent.click(toggle);
   await expect.element(option("Hide Q4")).toBeVisible();
   expect(app.draft()).toBe("");
+});
+
+// Fork (Tundra on the phone): no control lies under the card's label or key words, in any state,
+// so a tap meant to open or close the card never answers.
+const NARROW_PHONE = { width: 360, height: 780 } as const;
+
+function expectLabelClear(card: Element) {
+  const content = card.querySelector("[data-slot=composer-banner-content]")!;
+  const box = content.getBoundingClientRect();
+  const clips = getComputedStyle(content).overflow === "hidden";
+  const words = [...content.children].filter((child) => !child.matches("[aria-hidden]"));
+  for (const word of words) {
+    const rect = word.getBoundingClientRect();
+    // What shows of it: a clipping label hides what runs past its own box.
+    const left = clips ? Math.max(rect.left, box.left) : rect.left;
+    const right = clips ? Math.min(rect.right, box.right) : rect.right;
+    const top = clips ? Math.max(rect.top, box.top) : rect.top;
+    const bottom = clips ? Math.min(rect.bottom, box.bottom) : rect.bottom;
+    if (right - left <= 0.5 || bottom - top <= 0.5) continue;
+    for (const control of shownButtons(card)) {
+      const other = control.getBoundingClientRect();
+      const overlapX = Math.min(right, other.right) - Math.max(left, other.left);
+      const overlapY = Math.min(bottom, other.bottom) - Math.max(top, other.top);
+      expect(
+        overlapX > 0.5 && overlapY > 0.5,
+        `"${word.textContent}" lies under ${control.getAttribute("aria-label") ?? control.textContent}`,
+      ).toBe(false);
+    }
+  }
+}
+
+const longWords = {
+  ...open("Q4", "yes", "it stopped cleanly"),
+  keyWords: "retry cap for the dead letters",
+};
+const cardStates = [
+  ["closed", [longWords, open("Q5", "no", "nothing reads it")], "", false],
+  ["closed with In draft", [longWords, open("Q5", "no", "nothing reads it")], "Q4: yes", false],
+  [
+    "closed with Drop and Keep",
+    [
+      { ...longWords, staleAfter: "2020-01-01T00:00:00.000Z" },
+      open("Q5", "no", "nothing reads it"),
+    ],
+    "",
+    false,
+  ],
+  ["open with one question", [longWords], "", true],
+  ["open with several", [longWords, open("Q5", "no", "nothing reads it")], "", true],
+] as const;
+
+it.each(
+  [NARROW_PHONE, PHONE].flatMap((size) =>
+    cardStates.map(([state, questions, draft, opened]) => ({
+      size,
+      state,
+      questions,
+      draft,
+      opened,
+    })),
+  ),
+)(
+  "at $size.width px the card's label lies clear of its controls ($state)",
+  async ({ size, state, questions, draft, opened }) => {
+    await using _device = await emulateDevice(size);
+    // A thread of its own per case: the card remembers its open state by thread.
+    const name = `thread-card-clear-${size.width}-${state.replaceAll(" ", "-")}`;
+    await using app = await openThread(threadWithHistory(name, 1), undefined, {
+      questions: [...questions],
+    });
+    app.setDraft(draft);
+    await expect.element(option("Show Q4")).toBeVisible();
+    if (opened) await showCard("Q4");
+    if (draft !== "")
+      await expect.element(page.getByText("In draft", { exact: true })).toBeVisible();
+
+    expectLabelClear(page.getByRole("group", { name: "Question Q4" }).element());
+  },
+);
+
+it("on a phone a tap on the open card's label closes it and adds nothing", async () => {
+  await using _device = await emulateDevice(PHONE);
+  await using app = await openThread(threadWithHistory("thread-card-close", 1));
+  await showCard("Q4");
+  const label = page.getByRole("group", { name: "Question Q4" }).getByText("Q4", { exact: true });
+  const rect = label.element().getBoundingClientRect();
+
+  const x = rect.left + rect.width / 2;
+  const y = rect.top + rect.height / 2;
+  const hit = document.elementFromPoint(x, y)?.closest("button");
+  expect(hit?.getAttribute("aria-label")).toBe("Hide Q4");
+  // At the label's own point, not the toggle's middle, which its controls may cover.
+  const toggle = hit!.getBoundingClientRect();
+  await userEvent.click(hit!, { position: { x: x - toggle.left, y: y - toggle.top } });
+  await expect.element(option("Show Q4")).toBeVisible();
+  expect(app.draft()).toBe("");
+});
+
+it("on a phone the open card's answers are 44 px tall", async () => {
+  await using _device = await emulateDevice(PHONE);
+  await using _app = await openThread(threadWithHistory("thread-card-answers", 1));
+  await showCard("Q4");
+  await expect.element(accept("Q4", "yes")).toBeVisible();
+
+  for (const answer of [
+    accept("Q4", "yes"),
+    drop("Q4"),
+    page.getByRole("button", { name: "Answer Q4 in the composer" }),
+  ]) {
+    expect(answer.element().getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+  }
+});
+
+it("with a mouse, a reply's actions and the card's controls keep their size", async () => {
+  await using _device = await emulateDevice(DESKTOP, { touch: false });
+  const thread = threadWithHistory("thread-mouse-targets", 1);
+  await using _app = await openThread(thread);
+  const copy = page.getByRole("button", { name: "Copy message" }).last();
+  await expect.element(copy).toBeInTheDocument();
+
+  expect(copy.element().getBoundingClientRect().height).toBeLessThan(32);
+  expect(option("Open Tracker").element().getBoundingClientRect().height).toBeLessThan(32);
 });
