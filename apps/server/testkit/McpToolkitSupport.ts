@@ -190,7 +190,9 @@ export const makeMcpTestBaseLayer = (options?: {
   readonly recoverOnStartup?: boolean;
   readonly databaseLayer?: ProviderReplayHarness.ProviderReplayLayerOptions["databaseLayer"];
   readonly adapterRegistry?: Layer.Layer<ProviderAdapterRegistry.ProviderAdapterRegistryV2>;
+  /** Also read by the runtime, such as `DelegateLaunches`' usage reads. */
   readonly providerRegistry?: Layer.Layer<ProviderRegistry.ProviderRegistry>;
+  readonly providerInstances?: ProviderReplayHarness.ProviderReplayLayerOptions["providerInstances"];
 }) => {
   const descriptor = options?.environmentDescriptor ?? defaultEnvironmentDescriptor;
   const layerConfig = ServerConfig.layerTest(options?.baseDir ?? process.cwd(), {
@@ -213,12 +215,19 @@ export const makeMcpTestBaseLayer = (options?: {
         : { runEffectWorker: options?.runEffectWorker ?? false }),
       ...(options?.managedPolicy !== undefined ? { managedPolicy: options.managedPolicy } : {}),
       ...(options?.settings !== undefined ? { settings: options.settings } : {}),
+      ...(options?.providerInstances !== undefined
+        ? { providerInstances: options.providerInstances }
+        : {}),
       continuationRequests: Layer.succeed(
         ProviderContinuationRequests.ProviderContinuationRequests,
         { offer: () => Effect.void, take: Effect.never },
       ),
     },
   );
+  const layerRuntime =
+    options?.providerRegistry === undefined
+      ? layerOrchestrator
+      : layerOrchestrator.pipe(Layer.provide(options.providerRegistry));
   const layerSecrets = ServerSecretStore.layer.pipe(
     Layer.provideMerge(layerConfig),
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -229,7 +238,7 @@ export const makeMcpTestBaseLayer = (options?: {
   );
   const layerThreads = ThreadManagementService.layer.pipe(
     Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
-    Layer.provideMerge(Layer.mergeAll(layerOrchestrator, layerSettings, layerManagedPolicy)),
+    Layer.provideMerge(Layer.mergeAll(layerRuntime, layerSettings, layerManagedPolicy)),
     Layer.provideMerge(EventSink.layer.pipe(Layer.provide(layerStores))),
     Layer.provideMerge(layerStores),
     Layer.provideMerge(layerSecrets),

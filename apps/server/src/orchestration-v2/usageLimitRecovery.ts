@@ -5,11 +5,57 @@ import type * as ProjectionStore from "./ProjectionStore.ts";
 
 export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * The snooze is the arm's own: it was armed with `snooze` and ends at the armed reset. Every
+ * snooze by hand turns `snooze` off; the end is compared too, so a new writer that forgets to
+ * fails closed.
+ */
+export const isArmSnooze = (
+  recovery: { readonly snooze?: boolean | undefined; readonly resetAt: string } | null | undefined,
+  snoozedUntilMs: number,
+) => recovery?.snooze === true && snoozedUntilMs === Date.parse(recovery.resetAt);
+
+export const stoppedAt = (thread: ProjectionStore.ProjectionLimitRecoveryCandidate) =>
+  DateTime.toEpochMillis(
+    thread.latestRunCompletedAt ?? thread.latestRunRequestedAt ?? thread.updatedAt,
+  );
+
+/**
+ * The stop time an armed thread could resume early from, when the account has room
+ * after it; null when only its reset can resume it. A snooze the arm set itself
+ * (ending at the reset) does not hold it; one set by hand does.
+ */
+export function earlyResumeSince(
+  thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
+  nowMs: number,
+): number | null {
+  const recovery = thread.limitRecovery;
+  const resetMs = Date.parse(thread.usageLimitResetAt ?? "");
+  const stopMs = stoppedAt(thread);
+  if (
+    !recovery?.autoResume ||
+    recovery.runId !== thread.latestRunId ||
+    recovery.resetAt !== thread.usageLimitResetAt ||
+    !(resetMs > nowMs)
+  )
+    return null;
+  if (thread.snoozedUntil != null) {
+    const snoozedUntilMs = DateTime.toEpochMillis(thread.snoozedUntil);
+    if (snoozedUntilMs > nowMs && !isArmSnooze(recovery, snoozedUntilMs)) return null;
+  }
+  return stopMs;
+}
+
 export function limitRecoveryCommand(
   thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
   autoResume: boolean,
   nowMs: number,
   snooze = false,
+  /**
+   * The account signed in now has room by a check after the stop. The caller asks only for a
+   * thread `earlyResumeSince` names, so it is not asked again here.
+   */
+  room = false,
 ): OrchestrationV2Command | null {
   if (
     thread.status !== "failed" ||
@@ -23,14 +69,7 @@ export function limitRecoveryCommand(
     return null;
   const resetMs = Date.parse(thread.usageLimitResetAt);
   // An already-expired window reported with a fresh failure cannot start a retry loop.
-  if (
-    !Number.isFinite(resetMs) ||
-    resetMs <=
-      DateTime.toEpochMillis(
-        thread.latestRunCompletedAt ?? thread.latestRunRequestedAt ?? thread.updatedAt,
-      )
-  )
-    return null;
+  if (!Number.isFinite(resetMs) || resetMs <= stoppedAt(thread)) return null;
   const identity = `${thread.id}:${thread.latestRunId}:${resetMs}`;
   const recovery = thread.limitRecovery;
   if (recovery?.runId !== thread.latestRunId || recovery.resetAt !== thread.usageLimitResetAt) {
@@ -54,15 +93,18 @@ export function limitRecoveryCommand(
   }
   if (
     !recovery.autoResume ||
-    resetMs > nowMs ||
-    (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs)
+    (!room &&
+      (resetMs > nowMs ||
+        (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs)))
   )
     return null;
+  // An early resume has its own id, so its refused receipt cannot refuse the one at the reset.
+  const kind = room ? "limit-early" : "limit-resume";
   const deliveryIdentity = `${identity}:${recovery.requestId ?? "legacy"}`;
   return {
     type: "message.dispatch",
-    commandId: CommandId.make(`limit-resume:${deliveryIdentity}`),
-    messageId: MessageId.make(`limit-resume:${deliveryIdentity}`),
+    commandId: CommandId.make(`${kind}:${deliveryIdentity}`),
+    messageId: MessageId.make(`${kind}:${deliveryIdentity}`),
     threadId: thread.id,
     usageLimitContinuationOfRunId: thread.latestRunId,
     ...(recovery.requestId === undefined

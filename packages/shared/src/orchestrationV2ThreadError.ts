@@ -143,39 +143,50 @@ export function usageLimitRecoveryResetAt(
   const limit = run === null ? null : laterUsageLimitReset(run, turnItems);
   if (run === null || limit === null) return null;
   if (limit.resetAt !== null) return limit.resetAt;
-  let refusals = 0;
+  const endedMs = DateTime.toEpochMillis(run.completedAt ?? run.requestedAt);
+  const refusedEnds: Array<number> = [];
+  let kept: string | null = null;
   for (const current of usageLimitContinuationChain(run, runs)) {
-    if (current.usageLimitContinuationOfRunId === undefined) break;
     const refused = laterUsageLimitReset(current, turnItems);
-    if (refused === null || refused.resetAt !== null) break;
-    refusals += 1;
+    if (refused === null) break;
+    if (refused.resetAt !== null) {
+      kept = refused.resetAt;
+      break;
+    }
+    if (current.usageLimitContinuationOfRunId === undefined) break;
+    refusedEnds.push(DateTime.toEpochMillis(current.completedAt ?? current.requestedAt));
   }
+  // Resumes started before the reset the chain was stopped with (the account looked open) and
+  // refused with no reset named keep that reset while it is ahead, and spend none of the retries.
+  const keptMs = kept === null ? Number.NEGATIVE_INFINITY : Date.parse(kept);
+  if (keptMs > endedMs) return kept;
+  const refusals = refusedEnds.filter((ms) => ms >= keptMs).length;
   return refusedContinuationRetryAt(run.completedAt ?? run.requestedAt, refusals);
 }
 
 /** When recovery retries a continuation refused `refusals` times in a row; null once it gives up. */
-export function refusedContinuationRetryAt(endedAt: DateTime.Utc, refusals: number): string | null {
+function refusedContinuationRetryAt(endedAt: DateTime.Utc, refusals: number): string | null {
   const minutes = REFUSED_CONTINUATION_BACKOFF_MINUTES[refusals - 1];
   return minutes === undefined ? null : DateTime.formatIso(DateTime.add(endedAt, { minutes }));
 }
 
 /**
- * `run` and the runs its continuation chain retries, as far as the backoff can count, so a
- * long or cyclic chain costs at most one more step than the backoff has.
+ * `run` and the runs its continuation chain retries, back to the run that began it. Early
+ * resumes refused before a reset can stack any number deep, and the walk has to reach the
+ * run whose reset they keep; a run seen twice ends it, so a cyclic chain stays finite.
  */
 export function usageLimitContinuationChain(
   run: OrchestrationV2Run,
   runs: ReadonlyArray<OrchestrationV2Run>,
 ): ReadonlyArray<OrchestrationV2Run> {
+  const byId = new Map(runs.map((candidate) => [candidate.id, candidate]));
   const chain = [run];
+  const seen = new Set<string>([run.id]);
   let current: OrchestrationV2Run | undefined = run;
-  while (
-    chain.length <= REFUSED_CONTINUATION_BACKOFF_MINUTES.length &&
-    current.usageLimitContinuationOfRunId !== undefined
-  ) {
-    const sourceRunId: string = current.usageLimitContinuationOfRunId;
-    current = runs.find((candidate) => candidate.id === sourceRunId);
-    if (current === undefined) break;
+  while (current.usageLimitContinuationOfRunId !== undefined) {
+    current = byId.get(current.usageLimitContinuationOfRunId);
+    if (current === undefined || seen.has(current.id)) break;
+    seen.add(current.id);
     chain.push(current);
   }
   return chain;

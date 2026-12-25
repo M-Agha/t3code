@@ -351,6 +351,12 @@ export class DelegateLaunches extends Context.Service<
   DelegateLaunches,
   {
     readonly quotaBlocks: Effect.Effect<readonly [ProviderInstanceId, string | null][]>;
+    /** The login's key (the binding and the login on it), when a complete check of it after `since` shows room for `model`. */
+    readonly roomSince: (
+      instanceId: ProviderInstanceId,
+      model: string,
+      since: number,
+    ) => Effect.Effect<string | undefined>;
     readonly acquire: (
       instanceId: ProviderInstanceId,
       parent: ThreadId,
@@ -742,7 +748,7 @@ const make = Effect.gen(function* () {
   });
   yield* dispatch.pipe(Effect.forever, Effect.forkScoped);
 
-  return DelegateLaunches.of({
+  const service = DelegateLaunches.of({
     quotaBlocks: Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
       const blocked: [ProviderInstanceId, string | null][] = [];
@@ -765,6 +771,40 @@ const make = Effect.gen(function* () {
           }
       }
       return blocked;
+    }),
+    // A new login is not room: it can be full too. Only a complete check of the login now
+    // signed in, made after `since`, with no exhausted window for the model and no hold left.
+    roomSince: Effect.fn("DelegateLaunches.roomSince")(function* (instanceId, model, since) {
+      if (!providers) return;
+      const now = yield* Clock.currentTimeMillis;
+      const { sources, latest } = yield* accountSnapshots(yield* providers.getProviders);
+      const source = sources.get(instanceId);
+      if (!source) return;
+      const key = launchKey(source.key, model);
+      // accountSnapshots keeps only the reports of the login signed in now. A usage read alone
+      // can leave the status "unknown", so that counts; "unauthenticated" waits for a health
+      // check (a client in front, or a settings apply) to sign it in again.
+      const reports = (latest.get(key) ?? []).filter((p) => p.auth.status !== "unauthenticated");
+      const complete = reports.findLast(
+        (p) => !p.partial && p.usageLimits?.windows.length && !p.usageLimits.unavailable,
+      );
+      const checkedMs = Date.parse(complete?.usageLimits?.checkedAt ?? "");
+      if (!(checkedMs > since)) return;
+      // That check or a newer one, a running thread's partial one too, can show a window full.
+      if (
+        reports.some(
+          (p) =>
+            Date.parse(p.usageLimits?.checkedAt ?? "") >= checkedMs &&
+            exhaustedUsageWindow(p, now, model),
+        )
+      )
+        return;
+      const blocked = yield* service.quotaBlocks;
+      if (blocked.some(([id, held]) => id === instanceId && (held === null || held === model)))
+        return;
+      // The binding's key stays when the login under it changes; the login is what refuses.
+      const auth = complete?.auth;
+      return [key, auth?.email ?? "", auth?.profileId ?? "", auth?.workspaceId ?? ""].join("\0");
     }),
     acquire: Effect.fn("DelegateLaunches.acquire")(
       function* (instanceId, parent, attemptId, slot, model, checkout) {
@@ -968,6 +1008,7 @@ const make = Effect.gen(function* () {
       }
     }),
   });
+  return service;
 });
 
 export const layer = Layer.effect(DelegateLaunches, make);
