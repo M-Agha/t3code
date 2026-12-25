@@ -22,3 +22,20 @@ it("names the web app plain Tundra outside the desktop app, and Tundra (Dev) in 
   assert.deepInclude(JSON.parse(manifest), { name: "Tundra", short_name: "Tundra" });
   assert.include(indexHtml, "<title>Tundra</title>");
 });
+
+// Fork (Tundra on the phone), item 7.
+it("offers launchers a maskable icon and Safari the Home Screen app tags", () => {
+  assert.deepInclude(JSON.parse(manifest).icons, {
+    src: "/icon-maskable-512x512.png",
+    sizes: "512x512",
+    type: "image/png",
+    purpose: "maskable",
+  });
+  for (const tag of [
+    '<meta name="apple-mobile-web-app-capable" content="yes" />',
+    '<meta name="apple-mobile-web-app-title" content="Tundra" />',
+    '<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />',
+  ]) {
+    assert.include(indexHtml, tag);
+  }
+});
