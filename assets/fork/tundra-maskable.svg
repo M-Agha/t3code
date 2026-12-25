@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="Tundra: Peak, maskable">
+  <!-- The Peak tile (tundra-icon.svg) for a maskable web app icon: the background fills the whole
+       square, and the peak is scaled into the safe zone, the centred circle of 80% of the width
+       that every launcher mask keeps (r 409.6 here; its corners reach r 357). -->
+  <defs>
+    <linearGradient id="bg" x1="200" y1="0" x2="824" y2="1024" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#2A6396"/>
+      <stop offset="0.55" stop-color="#1F4E79"/>
+      <stop offset="1" stop-color="#0E1620"/>
+    </linearGradient>
+    <radialGradient id="halo" cx="512" cy="300" r="360" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#9CC9E8" stop-opacity="0.38"/>
+      <stop offset="1" stop-color="#9CC9E8" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <rect width="1024" height="1024" fill="url(#halo)"/>
+  <g transform="translate(512 512) scale(0.66) translate(-512 -568)">
+    <path d="M512 196L118 940H906Z" fill="#6E9FC8"/>
+    <path d="M512 196L118 940H812Z" fill="#9CC9E8"/>
+    <path d="M512 196L118 940H576Z" fill="#F4F8FB"/>
+    <path d="M512 196L330 540L470 486Z" fill="#D5E6F3"/>
+  </g>
+</svg>
