@@ -3239,29 +3239,43 @@ Safari: what only a device can show is in each item.
 - **Launch reopens the last thread.** An installed web app (`display-mode: standalone`, or Safari's
   `navigator.standalone`) starts at the manifest's `start_url`, `/`, which upstream turns into a new
   draft. The `_chat` route's `onEnter`/`onStay` remember the thread last shown on this device
-  (`lastShownThread.ts`, one localStorage key). The page's first load decides whether it is a launch
-  (`noteFirstLoad`, from `_chat`'s `beforeLoad`): only a load that starts at `/`. The launch's
-  thread is held in the module (`pendingLaunchThread`), not in a route's `beforeLoad` result, which
-  the start-up's second `router.load()` (the router's own, on mount) would replace. `/` waits for the
+  (`lastShownThread.ts`, one localStorage key). The first address under `/_chat` the page loads decides
+  whether it is a launch (`noteFirstLoad`, from `_chat`'s `beforeLoad`): only `/`. The launch's thread
+  is held in the module (`pendingLaunchThread`), not in a route's `beforeLoad` result, which the
+  start-up's second `router.load()` (the router's own, on mount) would replace. `/` waits for the
   thread's Mac to be known (`LaunchToThread` in `_chat.index.tsx`), then goes to the thread's route
   and ends the launch (`endLaunch`). A Mac absent from a complete catalog
-  (`useEnvironmentCatalogComplete`, `state/shell.ts`) is no longer paired, and one still unknown after
-  5 s (`PRIMARY_STARTUP_TIMEOUT_MS`, as the draft landing waits) is unreachable: both open the draft.
-  Leaving `/` while it waits ends the launch (the index route's `onLeave`), so the Mac answering later
-  moves no one. Any later visit or redirect to `/`, and the first `/` of a page load that started
-  elsewhere (a reload on a thread), opens a draft as upstream does. The thread route decides the rest
-  as for any link: a thread still loading shows when it arrives, a settled thread outside the list
-  opens, a deleted or archived one is sent back to `/`, a draft. An installed web app on a Mac (a
-  browser's app window, Safari's Add to Dock) reopens too; the desktop app never does (`isElectron`).
-  Tests: cold starts, each in a file of its own since the environment catalog is module state:
-  `_chat.index.launch-join.browser.test.tsx` (the Mac answers after the first render: the thread),
-  `…launch-bound…` (no answer within 5 s: the draft, which stays when the Mac answers later) and
-  `…launch-left…` (the owner left `/` while it waited: not moved; a later `/` is a draft). Warm, in
-  `ChatView.browser.test.tsx`: phone and iPad, `navigator.standalone` alone, a settled thread, a
-  deleted thread, a Mac no longer paired, a page load that starts on a thread, a later `/`, and a
-  desktop tab. An archived thread has no test: the fake environment holds none. Device only: whether
-  Android restarts a WebAPK at `start_url` after it was stopped, which fetch wins at a real launch,
-  and Safari's `navigator.standalone`.
+  (`useEnvironmentCatalogComplete`, `state/shell.ts`) is no longer paired, and one still unknown at the
+  start-up bound is unreachable: both open the draft. The bound is one for the page, 5 s
+  (`PRIMARY_STARTUP_TIMEOUT_MS`), shared with the draft landing that follows a launch, so a Mac that
+  never answers costs 5 s, not 10. While a sheet the owner opened is on top (the sidebar, its history
+  step), the launch waits for it to close, by Back or a tap, then replaces `/` itself, so `/` is not
+  left under the thread; a thread picked in the sheet ends the launch (the index route's `onLeave`).
+  The draft landing's own `replace` has the same shape and is left as upstream has it: a draft that
+  starts under an open sheet leaves `/` under it, and Back from there opens a second draft. Leaving
+  `/` while it waits ends the launch, so the Mac answering later moves no one. Any later visit or
+  redirect to `/`, and the first `/` of a page load that started elsewhere (a reload on a thread),
+  opens a draft as upstream does. The thread route decides the rest as for any link: a thread still
+  loading shows when it arrives, a settled thread outside the list opens, a deleted or archived one
+  is sent back to `/`, a draft. A paired Mac that is asleep is known from the catalog, so the launch
+  goes to its thread at once: the route shows the saved conversation if there is one, else an empty
+  thread page until the Mac connects; a paired Mac with no enabled connection shows the route's
+  "Thread unavailable" with Open Environments. An installed web app on a Mac (a browser's app window,
+  Safari's Add to Dock) reopens too; the desktop app never does (`isElectron`). Tests: cold starts,
+  each in a file of its own since the environment catalog is module state:
+  `lastShownThread.launch-join.browser.test.tsx` (the Mac answers after the first render: the
+  thread), `lastShownThread.launch-bound.browser.test.tsx` (no answer within 5 s: the draft, which
+  stays when the Mac answers later and when `/` mounts again), `lastShownThread.launch-left.browser.test.tsx`
+  (the owner leaves `/` while it waits and the Mac answers while that navigation still loads: not
+  moved; a later `/` is a draft) and `lastShownThread.launch-sheet.browser.test.tsx` (the owner opens
+  the sidebar while it waits: the launch waits for Back, then the thread with nothing under it).
+  Warm, in `ChatView.browser.test.tsx`: phone and iPad, `navigator.standalone` alone, a settled
+  thread, a deleted thread, a Mac no longer paired, a page load that starts on a thread, a later `/`,
+  and a desktop tab; `lastShownThread.browser.test.ts`: the desktop app. Untested: an archived
+  thread (the fake environment holds none), and the draft within 5 s while the Mac never answers
+  (with that Mac unknown the fake environment has no project to start a draft in, so 5 s and 10 s
+  look the same). Device only: whether Android restarts a WebAPK at `start_url` after it was
+  stopped, which fetch wins at a real launch, and Safari's `navigator.standalone`.
 - **Back closes an open sheet.** Upstream's sheets never touch history, so the system Back (Android's
   gesture, an iPad's swipe in a Home Screen app) left the thread with the sheet still open.
   `useBackClosesSheet` (`apps/web/src/hooks/`) gives an open sheet one entry of the router's history,
@@ -3282,25 +3296,43 @@ Safari: what only a device can show is in each item.
   history at any width, a narrow desktop window and the desktop app's thread pop-out included (a
   pop-out's sheet would otherwise push on the main window's history). Forward onto, or a reload on,
   an entry no sheet owns steps back off it, since it shows the page under it; a sheet open at a
-  reload takes that entry over instead. Ceilings, not built (a few milliseconds each): after a reload
-  with a sheet open and a navigation on, Forward cannot pass that entry; a sheet opening between the
-  step-off's `back()` and its popstate takes the leftover over and is closed by that popstate. Used by
-  the phone's sidebar sheet (`ui/sidebar.tsx`), every right panel shown as a sheet, the Tracker among
-  them (`RightPanelSheet.tsx`), and the thread details popup (`ThreadDetailsCard.tsx`). A navigation
-  that replaces the entry (rather than pushing) leaves the sheet open with no entry: Back then leaves
-  the page, as before; "Show in the chat" the first time is one (its address gains the reply's hash).
-  Tests: `ChatView.browser.test.tsx`, on the page's real history (`test/openApp.tsx`'s
-  `testHistory`; a memory history has no popstate and runs no blocker on Back): Back closes the phone's
-  sidebar sheet; closing it without Back or by opening a thread in it leaves no extra step; a link to
-  the thread already shown only closes it; a page's blocker added before, or after, the sheet opened
-  is asked once for a navigation from it and never for the sheet's steps; a page that answers late
-  leaves the index at the real place; Go two steps back closes the sheet; Forward onto a closed
-  sheet's step steps off it; a reload on a leftover steps off it; a sheet open at a reload takes it
-  over; the right panel's sheet (phone and iPad) and the details close on Back; with a mouse nothing
-  adds a step. `ThreadDecisions.question-panel.browser.test.tsx`: "Show in the chat" from the
-  Tracker's sheet reveals again when tapped a second time. Device only: Android's predictive back
-  gesture and an iPad Home Screen app's edge swipe, which the tests stand in for with the page's
-  `history.back()`.
+  reload takes that entry over instead. Used by the phone's sidebar sheet
+  (`ui/sidebar.tsx`), every right panel shown as a sheet, the Tracker among them
+  (`RightPanelSheet.tsx`), and the thread details popup (`ThreadDetailsCard.tsx`). A navigation that
+  replaces the entry (rather than pushing) leaves the sheet open with no entry: Back then leaves the
+  page, as before. A jump into the chat from a right panel shown as a sheet closes that sheet, which
+  covers most of a phone (`useCloseOnJumpIntoChat` in `RightPanelSheet.tsx`): any navigation (a
+  reply's citation, "Show in the chat", a message link) and a pinned row's in-page jump
+  (`pinnedJumpStore`'s `start`). The destination keeps the sheet's entry, so one Back leaves it; a
+  panel beside the chat stays open. The hook's own steps back go one at a time (`stepBack`): the
+  step-off and a closed sheet's pop can both see one leftover. Ceilings, not built, a line each:
+  - After a reload with a sheet open and a navigation on, Forward cannot pass that entry.
+  - A sheet opening between the step-off's `back()` and its popstate takes the leftover over and is
+    closed by that popstate (a few milliseconds).
+  - Android's Back pressed while a page asks "leave?" for a link in a sheet, then "stay": the owner
+    stays on the page, asked twice, but the browser drops the closed sheet's step back while it
+    undoes the refused Back, so one later Back does nothing visible.
+  - A step-off whose `back()` has no entry under it leaves the history's skip-blocker flag armed (the
+    next real Back skips every page blocker once) and the hook takes no step until the next history
+    event; no restore that leaves such a first entry is known.
+  - A page blocker whose promise never settles keeps `isNavigationBeingAsked` true for the session:
+    each sheet closed after it keeps its entry, one dead Back each. Today's blockers always settle.
+  - With two sheets stacked, a same-page link in the top one can write its state over the lower
+    sheet's entry, which the guard then steps off.
+    Tests: `ChatView.browser.test.tsx`, on the page's real history (`test/openApp.tsx`'s
+    `testHistory`; a memory history has no popstate and runs no blocker on Back): Back closes the
+    phone's sidebar sheet; closing it without Back or by opening a thread in it leaves no extra step; a
+    link to the thread already shown only closes it, asking a page once; a page's blocker added before,
+    or after, the sheet opened is asked once for a navigation from it and never for the sheet's steps;
+    a page that answers "leave" late leaves the index at the real place, and one that answers "stay"
+    late keeps the thread with the sheet's step gone; Android's Back while a page asks, then "stay",
+    keeps the page, asked twice; Go two steps back closes the sheet; Forward onto a closed sheet's step
+    steps off it; a reload on a leftover steps off it; a sheet open at a reload takes it over; the right
+    panel's sheet (phone and iPad) and the details close on Back; with a mouse nothing adds a step.
+    `ThreadDecisions.question-panel.browser.test.tsx`: "Show in the chat" closes the Tracker's sheet each
+    time and reveals again, and a pinned row's Show closes it and leaves no step. Device only:
+    Android's predictive back gesture and an iPad Home Screen app's edge swipe, which the tests stand
+    in for with the page's `history.back()`.
 - **Touch targets of 44 px.** Upstream's Button already gives a touch screen a 44 px hit area (its
   `::after`), but the drawn box stayed 24 to 32 px, so neighbours' hit areas overlapped (a reply's
   actions sat 24 px apart). On a coarse pointer, `COARSE_POINTER_BUTTON_TARGETS`

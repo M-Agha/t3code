@@ -13,16 +13,16 @@ import {
   installFakeEnvironment,
   threadWithHistory,
   type FakeDriver,
-} from "../../test/fakeEnvironment";
-import { openApp } from "../../test/openApp";
-import { act, fakeTimers } from "../../test/render";
-import { emulateDevice, emulateInstalledApp, PHONE } from "../../test/touchDevice";
+} from "../test/fakeEnvironment";
+import { openApp } from "../test/openApp";
+import { act, fakeTimers } from "../test/render";
+import { emulateDevice, emulateInstalledApp, PHONE } from "../test/touchDevice";
 
 // The socket is the only fake layer.
-vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
+vi.mock("../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
   const [actual, { fakeDriver }, Layer] = await Promise.all([
     importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
-    import("../../test/fakeEnvironment"),
+    import("../test/fakeEnvironment"),
     import("effect/Layer"),
   ]);
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
@@ -49,4 +49,9 @@ it("a cold launch opens a draft when its Mac has not answered within 5 s, and st
   // The Mac answered after the bound: the draft stays.
   await expect.element(page.getByText(`Thread ${thread.id}`).first()).toBeInTheDocument();
   expect(app.router.state.location.pathname).toMatch(/^\/draft\//);
+
+  // The page at / again in the same page load (no new launch): the launch it ended stays ended.
+  await app[Symbol.asyncDispose]();
+  await using again = await openApp("/");
+  await vi.waitFor(() => expect(again.router.state.location.pathname).toMatch(/^\/draft\//));
 });

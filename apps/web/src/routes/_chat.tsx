@@ -39,8 +39,9 @@ export const Route = createFileRoute("/_chat")({
     ) {
       throw redirect({ to: "/pair", replace: true });
     }
-    // Fork (Tundra on the phone): the page's first address decides whether it is a launch. The
-    // start-up's own load always comes before any preload, so a preload never decides it.
+    // Fork (Tundra on the phone): the first address under /_chat this page loads decides whether it
+    // is a launch. Usually the start-up's own load; a page that started outside /_chat (/pair,
+    // /welcome) is decided by its first visit here, a preload included.
     noteFirstLoad(location.pathname);
     return { appModalPage: isAppModalPage(location.pathname) };
   },
