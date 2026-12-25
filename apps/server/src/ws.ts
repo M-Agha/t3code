@@ -58,6 +58,10 @@ import {
   type ScheduledTaskListResult,
   WorkflowRequestError,
   AuthSessionId,
+  type PhoneAlertsEndpointInput,
+  type PhoneAlertsInUseInput,
+  type PhoneAlertsOthersInput,
+  type PhoneAlertsSubscribeInput,
   ClientConnectionMethod,
   ClientDeviceType,
   ClientOs,
@@ -177,6 +181,7 @@ import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as ThreadDecisions from "./decisions/ThreadDecisions.ts";
+import * as PhoneAlerts from "./push/PhoneAlerts.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as FeedbackStore from "./feedback/FeedbackStore.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
@@ -2198,6 +2203,27 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
   },
 );
 
+/**
+ * Fork (FORK.md, "Phone alerts"): the `phoneAlerts.*` handlers, apart so a test reaches these lines
+ * against the real service.
+ */
+export const phoneAlertsWsHandlers = (
+  phoneAlerts: PhoneAlerts.PhoneAlerts["Service"],
+  currentSessionId: AuthSessionId,
+) => ({
+  [WS_METHODS.phoneAlertsPublicKey]: (_input: unknown) =>
+    phoneAlerts.publicKey.pipe(Effect.map((publicKey) => ({ publicKey }))),
+  [WS_METHODS.phoneAlertsSubscribe]: (input: PhoneAlertsSubscribeInput) =>
+    phoneAlerts.subscribe(input, currentSessionId),
+  [WS_METHODS.phoneAlertsUnsubscribe]: (input: PhoneAlertsEndpointInput) =>
+    phoneAlerts.unsubscribe(input.endpoint, currentSessionId),
+  [WS_METHODS.phoneAlertsTest]: (input: PhoneAlertsEndpointInput) =>
+    phoneAlerts.test(input.endpoint, currentSessionId),
+  [WS_METHODS.phoneAlertsInUse]: (input: PhoneAlertsInUseInput) => phoneAlerts.inUse(input),
+  [WS_METHODS.phoneAlertsOthers]: (input: PhoneAlertsOthersInput) =>
+    phoneAlerts.others(input, currentSessionId).pipe(Effect.map((count) => ({ count }))),
+});
+
 // A project's layout command is its owner's code: only a session that may already run
 // commands on the host has it run from a worktree request.
 export const projectCommandsForScopes = (
@@ -3479,6 +3505,7 @@ const layerWsRpc = (
         const toWorkflowRequestError = (error: Workflows.WorkflowError) =>
           new WorkflowRequestError({ message: error.message });
         const threadDecisions = yield* ThreadDecisions.ThreadDecisions;
+        const phoneAlerts = yield* PhoneAlerts.PhoneAlerts;
         const secretRequests = yield* SecretRequests.SecretRequests;
         const feedbackStore = yield* FeedbackStore.FeedbackStore;
         const guestShares = yield* GuestShareService.GuestShareService;
@@ -4090,6 +4117,7 @@ const layerWsRpc = (
           [WS_METHODS.threadDecisionsSetPinned]: (input) => threadDecisions.setPinned(input),
           [WS_METHODS.threadDecisionsDismissUnreadLine]: (input) =>
             threadDecisions.dismissUnreadLine(input),
+          ...phoneAlertsWsHandlers(phoneAlerts, currentSessionId),
           [WS_METHODS.scheduledTasksSetEnabled]: (input) =>
             Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
               Effect.andThen(scheduledTasks.setEnabled(input)),
@@ -5320,6 +5348,7 @@ export const layer = Layer.unwrap(
     const issueTrackers = yield* IssueTrackerConnections.IssueTrackerConnections;
     const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
     const threadDecisions = yield* ThreadDecisions.ThreadDecisions;
+    const phoneAlerts = yield* PhoneAlerts.PhoneAlerts;
     const peerLinks = yield* PeerLinks.PeerLinks;
     const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
@@ -5364,6 +5393,7 @@ export const layer = Layer.unwrap(
                 Layer.succeed(IssueTrackerConnections.IssueTrackerConnections, issueTrackers),
               ),
               Layer.provide(Layer.succeed(ThreadDecisions.ThreadDecisions, threadDecisions)),
+              Layer.provide(Layer.succeed(PhoneAlerts.PhoneAlerts, phoneAlerts)),
               Layer.provide(OtlpEndpointCheck.layer),
               Layer.provide(
                 Layer.succeed(

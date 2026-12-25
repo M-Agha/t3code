@@ -264,6 +264,8 @@ import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as WorkflowForge from "./workflows/WorkflowForge.ts";
 import * as DecisionJudge from "./decisions/DecisionJudge.ts";
 import * as ThreadDecisions from "./decisions/ThreadDecisions.ts";
+import * as PhoneAlerts from "./push/PhoneAlerts.ts";
+import * as PhoneAlertsStore from "./push/PhoneAlertsStore.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.ts";
@@ -1064,6 +1066,7 @@ const layerMakeRoutes = Layer.mergeAll(
   ),
   // Layers memoize by reference: the same event sink the orchestrator publishes to.
   ThreadDecisions.layerListener.pipe(Layer.provide(RuntimeLayer.layerEventSink)),
+  PhoneAlerts.layerListener.pipe(Layer.provide(RuntimeLayer.layerEventSink)),
   // Follows delegated tasks running in linked environments, including after a restart.
   Layer.effectDiscard(
     RemoteDelegation.RemoteDelegation.pipe(Effect.flatMap((remote) => remote.start())),
@@ -1091,7 +1094,13 @@ const layerMakeRoutes = Layer.mergeAll(
     ).pipe(Layer.provideMerge(HandoffGit.layer)),
   ),
   // Below ThreadHandoff, which reads a moving thread's Tracker rows from it, as /mcp writes a moved one's.
-  Layer.provide(ThreadDecisions.layer.pipe(Layer.provide(DecisionJudge.layer))),
+  // Phone alerts read a run's questions from ThreadDecisions, so it is merged below them.
+  Layer.provide(
+    PhoneAlerts.layer.pipe(
+      Layer.provideMerge(PhoneAlertsStore.layer),
+      Layer.provideMerge(ThreadDecisions.layer.pipe(Layer.provide(DecisionJudge.layer))),
+    ),
+  ),
   // Share the service so HTTP/WS clients single-flight reads and invalidate each other's cached patches.
   Layer.provide(layerPullRequestService),
   Layer.provide(layerThreadIssueService),

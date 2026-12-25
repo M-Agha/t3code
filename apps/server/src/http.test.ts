@@ -513,6 +513,27 @@ it.layer(
     }),
   );
 
+  // Fork (FORK.md, "Phone alerts"): a browser registers a worker only from a script served as
+  // JavaScript, and checks for a new one only when the response may be revalidated.
+  it.effect("serves the web app's service worker as JavaScript that is revalidated", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const staticDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-static-sw-" });
+      const source = yield* fs.readFileString(
+        path.join(import.meta.dirname, "../../web/public/sw.js"),
+      );
+      yield* fs.writeFileString(path.join(staticDir, "sw.js"), source);
+      const request = yield* makeStaticRequest(staticDir);
+
+      const response = yield* request("/sw.js");
+      expect(response.status).toBe(200);
+      expect(response.headers["content-type"]).toMatch(/^(text|application)\/javascript/);
+      expect(response.headers["cache-control"]).toBe("no-cache");
+      expect(yield* response.text).toBe(source);
+    }),
+  );
+
   it.effect("revalidates non-HTML files and returns changed contents", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

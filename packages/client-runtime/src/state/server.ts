@@ -2200,6 +2200,32 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:thread-decisions:dismiss-unread-line",
       tag: WS_METHODS.threadDecisionsDismissUnreadLine,
     }),
+    // Fork (FORK.md, "Phone alerts"): this device's Web Push subscription with each server.
+    phoneAlertsPublicKey: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:phone-alerts:public-key",
+      tag: WS_METHODS.phoneAlertsPublicKey,
+    }),
+    phoneAlertsSubscribe: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:phone-alerts:subscribe",
+      tag: WS_METHODS.phoneAlertsSubscribe,
+    }),
+    phoneAlertsUnsubscribe: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:phone-alerts:unsubscribe",
+      tag: WS_METHODS.phoneAlertsUnsubscribe,
+    }),
+    phoneAlertsTest: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:phone-alerts:test",
+      tag: WS_METHODS.phoneAlertsTest,
+    }),
+    phoneAlertsOthers: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:phone-alerts:others",
+      tag: WS_METHODS.phoneAlertsOthers,
+    }),
+    phoneAlertsInUse: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:phone-alerts:in-use",
+      tag: WS_METHODS.phoneAlertsInUse,
+    }),
+
     createGuestShare: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:guest-share:create",
       tag: WS_METHODS.guestShareCreate,
