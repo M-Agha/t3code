@@ -21,6 +21,10 @@ import * as Stream from "effect/Stream";
 import { it as effectIt } from "@effect/vitest";
 import { afterEach, expect, it } from "vite-plus/test";
 
+import {
+  BUNDLED_CLAUDE_MODEL_CATALOG,
+  resolveClaudeModelSlug,
+} from "../../apps/server/src/provider/ClaudeModelCatalog.ts";
 import { loadDefinitions } from "../../apps/server/src/workflows/WorkflowRuntime.ts";
 import type * as Workflows from "../../apps/server/src/workflows/Workflows.ts";
 import { type AgentTurnInput, type Case, grade, type World } from "../workflow-authoring/grade.ts";
@@ -1047,7 +1051,7 @@ upgradeIt(
   }),
 );
 
-// Opus r8 F4: an empty T3_FORK_FETCH_TIMEOUT_MS ("" reads as 0) keeps the two minutes.
+// Opus r8 F4: an empty T3_FORK_FETCH_TIMEOUT_MS ("" reads as 0) keeps the default.
 upgradeIt(
   "fetches with its own timeout when T3_FORK_FETCH_TIMEOUT_MS is empty",
   () => ({}),
@@ -1259,8 +1263,13 @@ upgradeIt(
       problems.push(`Its agents ran as ${order.join(", ")}.`);
     }
     const first = turns[0]!;
-    if (first.project !== m.checkout || first.model?.model !== "claude-opus-5-5") {
+    if (first.project !== m.checkout || first.model?.model !== "opus") {
       problems.push(`The upgrade started in ${first.project} on ${first.model?.model}.`);
+    }
+    // The alias means a model only while the server's catalog has it (MAIN-277).
+    const resolved = resolveClaudeModelSlug(BUNDLED_CLAUDE_MODEL_CATALOG, "opus");
+    if (!resolved.startsWith("claude-opus-")) {
+      problems.push(`The server's catalog resolves "opus" to ${resolved}.`);
     }
     // W9, W5: the skill by path, what the workflow adds, and no review of its own.
     for (const words of [
@@ -1282,7 +1291,7 @@ upgradeIt(
     for (const review of turns.filter((turn) => step(turn).startsWith("review-"))) {
       if (
         review.thread !== undefined ||
-        review.model?.model !== "claude-opus-5-5" ||
+        review.model?.model !== "opus" ||
         !review.prompt.includes(`range-diff ${BASE}..fork/main-pre-5150 ${NEWER}..aaa111`) ||
         !review.prompt.includes("submit your result only when you are done")
       ) {
@@ -2475,9 +2484,9 @@ upgradeIt(
     if (git(m.checkout, "rev-parse", "HEAD") !== head) problems.push("The checkout did not move.");
     const models = Object.fromEntries(world.turns.map((turn) => [step(turn), turn.model?.model]));
     const expected = {
-      upgrade: "claude-opus-5-5",
+      upgrade: "opus",
       "review-correctness": "claude-fable-5-2",
-      "review-simplicity": "claude-opus-5-5",
+      "review-simplicity": "opus",
     };
     if (JSON.stringify(models) !== JSON.stringify(expected)) {
       problems.push(`Its agents ran on ${JSON.stringify(models)}.`);
