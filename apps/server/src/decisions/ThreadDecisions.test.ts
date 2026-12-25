@@ -15,6 +15,7 @@ import {
   type ThreadDecisionsError,
 } from "@t3tools/contracts/threadDecisions";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
@@ -36,6 +37,13 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as DecisionJudge from "./DecisionJudge.ts";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as PhoneAlerts from "../push/PhoneAlerts.ts";
+import * as PhoneAlertsStore from "../push/PhoneAlertsStore.ts";
+import { makeStandInPushService, makeSubscriber } from "../push/testkit/standInPushService.ts";
 import ForkMigration0006 from "../persistence/ForkMigrations/006_ThreadArtifactTypes.ts";
 import * as ThreadDecisions from "./ThreadDecisions.ts";
 import { handoffClock } from "./handoffRows.ts";
@@ -7771,4 +7779,91 @@ it.effect("(fork) a closing by the user never reads as the agent's withdrawal", 
       ),
     ),
   ),
+);
+
+// Fork (FORK.md, "Phone alerts"): the alerts read questions from the real Tracker's rows, as its
+// change hub announces them, mid-run.
+it.effect(
+  "phone alerts announce a question an agent asks mid-run, from the Tracker's own rows",
+  () =>
+    Effect.gen(function* () {
+      const decisions = yield* ThreadDecisions.ThreadDecisions;
+      const sql = yield* SqlClient.SqlClient;
+      yield* seed();
+      yield* run("r1", 1, "running", nextAt());
+      yield* sql`
+      INSERT INTO auth_sessions (session_id, subject, scopes, method, issued_at, expires_at)
+      VALUES ('session-1', 'owner', '[]', 'pairing', '1970-01-01T00:00:00.000Z',
+        '2099-01-01T00:00:00.000Z')
+    `;
+      const phone = makeSubscriber("https://fcm.googleapis.com/fcm/send/phone");
+      const service = makeStandInPushService([phone]);
+      const thread = {
+        id: threadId,
+        title: "Thread",
+        lineage: { rootThreadId: threadId, parentThreadId: null, relationshipToParent: null },
+        archivedAt: null,
+        snoozedUntil: null,
+        snoozedAt: null,
+      } as never;
+      const threads = { getAgentAwarenessSnapshot: () => Effect.succeed({ threads: [thread] }) };
+      const alertsLayer = Layer.effect(
+        PhoneAlerts.PhoneAlerts,
+        PhoneAlerts.makeWithSource({ threads, decisions }),
+      ).pipe(
+        Layer.provideMerge(PhoneAlertsStore.layer),
+        Layer.provide(
+          Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+            getEnvironmentId: Effect.succeed(EnvironmentId.make("env-a")),
+          }),
+        ),
+        Layer.provide(FetchHttpClient.layer),
+        Layer.provide(
+          ServerSecretStore.layer.pipe(
+            Layer.provideMerge(
+              ServerConfig.layerTest(process.cwd(), { prefix: "t3-decisions-alerts-" }),
+            ),
+            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+        ),
+      );
+      // A device subscribed just before the question, as the clock reads then.
+      yield* TestClock.setTime(Date.parse(nextAt()));
+      yield* Effect.gen(function* () {
+        const alerts = yield* PhoneAlerts.PhoneAlerts;
+        const publicKey = yield* alerts.publicKey;
+        yield* alerts.subscribe(
+          { endpoint: phone.endpoint, ...phone.keys, publicKey, finished: false },
+          "session-1",
+        );
+        yield* PhoneAlerts.listen({
+          events: { latestSequence: () => Effect.succeed(0), stream: () => Stream.never },
+          threads,
+          changedQuestions: decisions.changed,
+        });
+        for (let i = 0; i < 5; i += 1) yield* Effect.yieldNow;
+        yield* askNow([ASKED]);
+        for (let i = 0; i < 5; i += 1) yield* Effect.yieldNow;
+        yield* TestClock.adjust(PhoneAlerts.QUESTION_SETTLE_MS);
+        for (let i = 0; i < 40; i += 1) yield* Effect.yieldNow;
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(alertsLayer),
+        Effect.provideService(FetchHttpClient.Fetch, service.fetch),
+      );
+      assert.deepEqual(
+        service.deliveries.map((delivery) => delivery.payload),
+        [
+          {
+            v: 1,
+            kind: "question",
+            environmentId: "env-a",
+            threadId,
+            title: "Thread",
+            detail: "Q1, cache database",
+            tag: `thread:env-a:${threadId}`,
+          },
+        ],
+      );
+    }).pipe(Effect.provide(withDecisions)),
 );
