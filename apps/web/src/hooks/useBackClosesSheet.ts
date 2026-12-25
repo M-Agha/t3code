@@ -1,9 +1,13 @@
 // Fork (Tundra on the phone): the system Back closes an open sheet before it leaves the page.
-// FORK.md, "Tundra on the phone", item 2.
-import { useRouter } from "@tanstack/react-router";
+// FORK.md, "Tundra on the phone", "Back closes an open sheet".
+import { type RouterHistory, useRouter } from "@tanstack/react-router";
 import { useEffect, useEffectEvent } from "react";
 
+import { useMediaQuery } from "./useMediaQuery";
+
 const SHEET_ENTRY_KEY = "__t3SheetEntry";
+// The hook's own steps: no page's "leave without saving?" is asked for them.
+const OWN_STEP = { ignoreBlocker: true };
 
 const sheetEntryOf = (state: object): unknown => Reflect.get(state, SHEET_ENTRY_KEY);
 
@@ -11,33 +15,64 @@ const sheetEntryOf = (state: object): unknown => Reflect.get(state, SHEET_ENTRY_
 const liveSheetEntries = new Set<string>();
 let sheetEntryCount = 0;
 
+const isStaleSheetEntry = (state: object) => {
+  const entry = sheetEntryOf(state);
+  return typeof entry === "string" && !liveSheetEntries.has(entry);
+};
+
+const guardedHistories = new WeakSet<RouterHistory>();
+
 /**
- * While `open`, the sheet owns one history entry on top of the page's, with the same URL. Back
- * pops that entry and closes the sheet; the page stays. Closing the sheet any other way pops the
- * entry again, and a navigation made from inside the sheet replaces it, so neither leaves an extra
- * step behind.
+ * Steps back off an entry no sheet owns, which Forward or a reload lands on: it shows the same page
+ * as the entry under it, so staying would cost a Back that does nothing. Once per history. Ceiling:
+ * after a reload with a sheet open and a navigation on, Forward cannot pass that entry.
+ */
+function stepOffStaleSheetEntries(history: RouterHistory) {
+  if (guardedHistories.has(history)) return;
+  guardedHistories.add(history);
+  // A turn later, so a sheet that opens with the page (a reload) takes the entry over first.
+  setTimeout(() => {
+    if (isStaleSheetEntry(history.location.state)) history.back(OWN_STEP);
+  });
+  history.subscribe(({ location, action }) => {
+    if (action.type === "PUSH" || action.type === "REPLACE") return;
+    if (isStaleSheetEntry(location.state)) history.back(OWN_STEP);
+  });
+}
+
+/**
+ * On a touch screen an open sheet owns one history entry with the page's URL: Back pops it and
+ * closes the sheet. Any other close pops it, a navigation from inside replaces it, a link to the
+ * shown page only closes the sheet. With a mouse no sheet touches the history.
  */
 export function useBackClosesSheet(open: boolean, close: () => void): void {
   const router = useRouter();
-  const onBack = useEffectEvent(close);
+  const coarsePointer = useMediaQuery({ pointer: "coarse" });
+  const onClose = useEffectEvent(close);
+  const active = open && coarsePointer;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes, once per router history, the step off entries a closed sheet left behind
+  useEffect(() => {
+    if (!coarsePointer) return;
+    stepOffStaleSheetEntries(router.history);
+  }, [coarsePointer, router]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the router's history in step with the open sheet: one entry while it is open
   useEffect(() => {
-    if (!open) return;
+    if (!active) return;
     const history = router.history;
     // Unique across page loads too: history keeps entries a previous load pushed.
     const entry = `${performance.timeOrigin}:${++sheetEntryCount}`;
     const isSheetEntry = (state: object) => sheetEntryOf(state) === entry;
     const state = { ...history.location.state, [SHEET_ENTRY_KEY]: entry };
-    const stale = sheetEntryOf(history.location.state);
+    // An entry a closed sheet has not popped yet (React's development double mount) is taken over
+    // rather than stacked on.
+    const takeOver = isStaleSheetEntry(history.location.state);
     liveSheetEntries.add(entry);
-    // An entry a closed sheet has not popped yet (React's development double mount, or Forward
-    // back onto one) is taken over rather than stacked on.
-    const takeOver = typeof stale === "string" && !liveSheetEntries.has(stale);
     // Read before the write: with a blocker in place, the write lands a microtask later.
     const entryIndex = history.location.state.__TSR_index + (takeOver ? 0 : 1);
-    if (takeOver) history.replace(history.location.href, state);
-    else history.push(history.location.href, state);
+    if (takeOver) history.replace(history.location.href, state, OWN_STEP);
+    else history.push(history.location.href, state, OWN_STEP);
 
     const unsubscribe = history.subscribe(({ location, action }) => {
       // Back (or Go) to below the entry popped it: close the sheet and stay. A sheet opened on top
@@ -46,7 +81,7 @@ export function useBackClosesSheet(open: boolean, close: () => void): void {
         (action.type === "BACK" || action.type === "GO") &&
         location.state.__TSR_index < entryIndex
       ) {
-        onBack();
+        onClose();
       }
     });
     const unblock = history.block({
@@ -55,20 +90,27 @@ export function useBackClosesSheet(open: boolean, close: () => void): void {
         if (action !== "PUSH" || !isSheetEntry(currentLocation.state)) return false;
         // Another sheet opened over this one stacks its own entry.
         if (sheetEntryOf(nextLocation.state) !== undefined) return false;
-        // The destination takes the sheet's entry: Back from it returns to the page under the sheet.
-        queueMicrotask(() => history.replace(nextLocation.href, nextLocation.state));
+        // A link to the page already shown only closes the sheet, which pops the entry.
+        if (nextLocation.href === currentLocation.href) {
+          onClose();
+          return true;
+        }
+        // The destination takes the sheet's entry: Back from it returns to the page under the
+        // sheet. Blockers before this one have been asked already.
+        queueMicrotask(() => history.replace(nextLocation.href, nextLocation.state, OWN_STEP));
         return true;
       },
     });
     return () => {
       liveSheetEntries.delete(entry);
-      unblock();
       unsubscribe();
       // Closed by a tap, a swipe or Escape: pop the entry. A navigation made in the same handler
-      // runs first, through the blocker above, so the check waits a turn for it.
+      // (a thread row closes the sheet, then navigates) can reach the history after this cleanup,
+      // so the blocker stays a turn longer to take it, and the check waits for it.
       setTimeout(() => {
-        if (isSheetEntry(history.location.state)) history.back();
+        unblock();
+        if (isSheetEntry(history.location.state)) history.back(OWN_STEP);
       });
     };
-  }, [open, router]);
+  }, [active, router]);
 }
