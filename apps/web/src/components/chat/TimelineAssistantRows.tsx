@@ -36,6 +36,7 @@ import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./time
 import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { PinMessageButton } from "./ThreadPinned";
+import { COARSE_POINTER_BUTTON_TARGETS } from "../../lib/touchTargets";
 import { MarkUnreadFromHereButton } from "./UnreadFromHere";
 
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
@@ -187,7 +188,12 @@ export function SentMessageTimelineRow({
         />
       </AssistantCitationSource>
       {/* Fork (Agent pins): a sent message pins as its turn item (FORK.md, "Pinned messages"). */}
-      <div className="mt-1.5 flex opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/sent:opacity-100">
+      <div
+        className={cn(
+          "mt-1.5 flex opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/sent:opacity-100",
+          COARSE_POINTER_BUTTON_TARGETS,
+        )}
+      >
         <PinMessageButton message={{ id: MessageId.make(row.id), streaming: false }} kind="sent" />
       </div>
     </div>
@@ -285,6 +291,7 @@ function AssistantMessageMeta({
     <div
       className={cn(
         "flex items-center gap-2 text-xs tabular-nums transition-opacity duration-200",
+        COARSE_POINTER_BUTTON_TARGETS,
         alwaysVisible
           ? "opacity-100"
           : "opacity-0 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/assistant:opacity-100",
