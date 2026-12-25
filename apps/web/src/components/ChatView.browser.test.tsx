@@ -1348,17 +1348,144 @@ it("a page's own blocker is not asked for the sheet's steps, and once for a navi
   expect(asked).toBe(1);
 });
 
-it("Forward onto the step of a sheet closed by Back steps off it again", async () => {
+it("Forward onto the step of a sheet closed by Back steps off it again, asking no page for its step", async () => {
   await using view = await openSecondThread(PHONE);
   await openSidebarSheet();
   await view.back();
   await vi.waitFor(() => expect(mobileSidebarOpen()).toBe(false));
+  using blocker = countingBlocker(view.app.router);
 
   await view.forward();
   await vi.waitFor(() => expect(view.index()).toBe(1));
+  // Asked once, for the person's own Forward; not for the step back off it.
+  expect(blocker.asked()).toBe(1);
   expect(mobileSidebarOpen()).toBe(false);
   await view.back();
   await vi.waitFor(() => expect(view.at()).toBe(view.first));
+});
+
+/** Counts how often a page's own blocker is asked, as unsaved work would ask "leave?". */
+function countingBlocker(
+  router: {
+    readonly history: {
+      readonly block: (blocker: {
+        enableBeforeUnload: boolean;
+        blockerFn: () => boolean | Promise<boolean>;
+      }) => () => void;
+    };
+  },
+  answer: () => boolean | Promise<boolean> = () => false,
+) {
+  let asked = 0;
+  const unblock = router.history.block({
+    enableBeforeUnload: false,
+    blockerFn: () => {
+      asked += 1;
+      return answer();
+    },
+  });
+  return { asked: () => asked, [Symbol.dispose]: unblock };
+}
+
+it("a page blocker added after the sheet opened is asked once for a navigation from it", async () => {
+  await using view = await openSecondThread(PHONE);
+  await openSidebarSheet();
+  using blocker = countingBlocker(view.app.router);
+
+  await page.getByRole("dialog").getByText(view.firstTitle, { exact: true }).click();
+  await vi.waitFor(() => expect(view.at()).toBe(view.first));
+  expect(blocker.asked()).toBe(1);
+  expect(view.index()).toBe(2);
+});
+
+it('a page that answers its "leave?" late leaves the history\'s index at the real place', async () => {
+  await using view = await openSecondThread(PHONE);
+  let answer: (leave: boolean) => void = () => {};
+  using blocker = countingBlocker(
+    view.app.router,
+    () => new Promise<boolean>((resolve) => (answer = (leave) => resolve(!leave))),
+  );
+  await openSidebarSheet();
+  await page.getByRole("dialog").getByText(view.firstTitle, { exact: true }).click();
+  await vi.waitFor(() => expect(blocker.asked()).toBe(1));
+  await vi.waitFor(() => expect(mobileSidebarOpen()).toBe(false));
+
+  await act(() => answer(true));
+  await vi.waitFor(() => expect(view.at()).toBe(view.first));
+  // The thread took the sheet's entry: 2, the place the browser is at.
+  expect(view.index()).toBe(2);
+  // The page saved: its blocker goes, so Back is not held by a question nobody answers.
+  blocker[Symbol.dispose]();
+  await view.back();
+  await vi.waitFor(() => expect(view.at()).toBe(view.second));
+  expect(view.index()).toBe(1);
+});
+
+it("Go two steps back from an open sheet closes it", async () => {
+  await using view = await openSecondThread(PHONE);
+  await openSidebarSheet();
+  await vi.waitFor(() => expect(view.index()).toBe(2));
+
+  await act(async () => {
+    const popped = new Promise((resolve) =>
+      window.addEventListener("popstate", resolve, { once: true }),
+    );
+    window.history.go(-2);
+    await popped;
+  });
+  await vi.waitFor(() => expect(view.at()).toBe(view.first));
+  await vi.waitFor(() => expect(mobileSidebarOpen()).toBe(false));
+});
+
+it("a reload on the step a sheet left steps back off it, asking no page", async () => {
+  const thread = threadWithHistory("thread-reload-leftover", 1);
+  using _environment = installFakeEnvironment([thread]);
+  await using _device = await emulateDevice(PHONE);
+  let blocker: ReturnType<typeof countingBlocker> | undefined;
+  await using app = await openApp(
+    `/${ENVIRONMENT_ID}/${thread.id}`,
+    (router) => {
+      blocker = countingBlocker(router);
+    },
+    { history: "browser", onLeftoverSheetEntry: true },
+  );
+  using _blocker = blocker!;
+
+  await vi.waitFor(() => expect(app.router.state.location.state.__TSR_index).toBe(0));
+  expect(blocker!.asked()).toBe(0);
+});
+
+it("a sheet open at a reload takes over the step it left, asking no page, and Back closes it", async () => {
+  const thread = threadWithHistory("thread-reload-takeover", 1);
+  using _environment = installFakeEnvironment([thread]);
+  await using _device = await emulateDevice(PHONE);
+  const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  act(() => useRightPanelStore.getState().open(ref, "diff"));
+  using _panel = { [Symbol.dispose]: () => useRightPanelStore.getState().close(ref) };
+  let blocker: ReturnType<typeof countingBlocker> | undefined;
+  await using app = await openApp(
+    `/${ENVIRONMENT_ID}/${thread.id}`,
+    (router) => {
+      blocker = countingBlocker(router);
+    },
+    { history: "browser", onLeftoverSheetEntry: true },
+  );
+  using _blocker = blocker!;
+  await vi.waitFor(() =>
+    expect(document.querySelector('[data-slot="sheet-popup"]')).not.toBeNull(),
+  );
+  expect(app.router.state.location.state.__TSR_index).toBe(1);
+  expect(blocker!.asked()).toBe(0);
+
+  await act(async () => {
+    const popped = new Promise((resolve) =>
+      window.addEventListener("popstate", resolve, { once: true }),
+    );
+    window.history.back();
+    await popped;
+  });
+  await vi.waitFor(() => expect(isRightPanelOpen(ref)).toBe(false));
+  expect(app.router.state.location.state.__TSR_index).toBe(0);
 });
 
 it.each([

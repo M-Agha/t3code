@@ -34,6 +34,7 @@ const state = vi.hoisted(() => ({
 }));
 // The thread's decisions snapshot is stubbed at its atom, so the app's query hook reads it as it would;
 // every other atom is the app's own.
+import { emulateDevice, PHONE } from "../../../test/touchDevice";
 vi.mock(import("@effect/atom-react"), async (importOriginal) => {
   const original = await importOriginal();
   const { AsyncResult } = await import("effect/reactivity");
@@ -755,6 +756,31 @@ const sentEntry = (id: string, text: string) =>
 
 const sentRow = (id: string, text: string) =>
   ({ kind: "sent-message", id, createdAt: minutesAgo(9), text }) satisfies MessagesTimelineRow;
+
+// Fork (Tundra on the phone): FORK.md, "Touch targets of 44 px".
+it("on a phone a sent message's pin button is a 44 px target", async () => {
+  await using _device = await emulateDevice(PHONE);
+  reset([]);
+  const props = timelineProps([
+    entry("u1", "user", "Ship it"),
+    sentEntry("item-s1", "## The diff"),
+  ]);
+  const container = document.createElement("div");
+  container.style.cssText = "height: 800px; width: 400px; display: flex; flex-direction: column;";
+  await using _screen = await render(
+    <SharedTooltipProvider>
+      <MessagesTimeline {...props} />
+    </SharedTooltipProvider>,
+    { container },
+  );
+  const pin = () =>
+    container.querySelector<HTMLButtonElement>(
+      '[data-timeline-row-kind="sent-message"] button[aria-label="Pin this message"]',
+    );
+  await expect.poll(() => pin(), { timeout: 10_000 }).not.toBeNull();
+  const rect = pin()!.getBoundingClientRect();
+  expect(Math.min(rect.width, rect.height)).toBeGreaterThanOrEqual(44);
+});
 
 it("pins a sent message as a sent pin, and reads Unpin once pinned", async () => {
   reset([]);
