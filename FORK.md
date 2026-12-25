@@ -3248,8 +3248,8 @@ Safari: what only a device can show is in each item.
   (`useEnvironmentCatalogComplete`, `state/shell.ts`) is no longer paired, and one still unknown at the
   start-up bound is unreachable: both open the draft. The bound is one for the page, 5 s
   (`PRIMARY_STARTUP_TIMEOUT_MS`), shared with the draft landing that follows a launch, so a Mac that
-  never answers costs 5 s, not 10. While a sheet the owner opened is on top (the sidebar, its history
-  step), the launch waits for it to close, by Back or a tap, then replaces `/` itself, so `/` is not
+  never answers costs 5 s, not 10. While a sheet the owner opened is on top (the sidebar, its live
+  history step; a step a closed sheet left does not count), the launch waits for it to close, by Back or a tap, then replaces `/` itself, so `/` is not
   left under the thread; a thread picked in the sheet ends the launch (the index route's `onLeave`).
   The draft landing's own `replace` has the same shape and is left as upstream has it: a draft that
   starts under an open sheet leaves `/` under it, and Back from there opens a second draft. Leaving
@@ -3270,7 +3270,7 @@ Safari: what only a device can show is in each item.
   moved; a later `/` is a draft) and `lastShownThread.launch-sheet.browser.test.tsx` (the owner opens
   the sidebar while it waits: the launch waits for Back, then the thread with nothing under it).
   Warm, in `ChatView.browser.test.tsx`: phone and iPad, `navigator.standalone` alone, a settled
-  thread, a deleted thread, a Mac no longer paired, a page load that starts on a thread, a later `/`,
+  thread, a deleted thread, a Mac no longer paired, a first entry a closed sheet left, a page load that starts on a thread, a later `/`,
   and a desktop tab; `lastShownThread.browser.test.ts`: the desktop app. Untested: an archived
   thread (the fake environment holds none), and the draft within 5 s while the Mac never answers
   (with that Mac unknown the fake environment has no project to start a draft in, so 5 s and 10 s
@@ -3299,40 +3299,51 @@ Safari: what only a device can show is in each item.
   reload takes that entry over instead. Used by the phone's sidebar sheet
   (`ui/sidebar.tsx`), every right panel shown as a sheet, the Tracker among them
   (`RightPanelSheet.tsx`), and the thread details popup (`ThreadDetailsCard.tsx`). A navigation that
-  replaces the entry (rather than pushing) leaves the sheet open with no entry: Back then leaves the
-  page, as before. A jump into the chat from a right panel shown as a sheet closes that sheet, which
+  replaces the entry (rather than pushing) leaves the sidebar sheet or the details popup open with no
+  entry, and Back then leaves the page, as before; a right panel's sheet closes instead (next). On a
+  touch screen, a jump into the chat from a right panel shown as a sheet closes that sheet, which
   covers most of a phone (`useCloseOnJumpIntoChat` in `RightPanelSheet.tsx`): any navigation (a
-  reply's citation, "Show in the chat", a message link) and a pinned row's in-page jump
-  (`pinnedJumpStore`'s `start`). The destination keeps the sheet's entry, so one Back leaves it; a
-  panel beside the chat stays open. The hook's own steps back go one at a time (`stepBack`): the
-  step-off and a closed sheet's pop can both see one leftover. Ceilings, not built, a line each:
+  reply's citation, "Show in the chat", a message link) and a pinned row's in-page jump into the
+  panel's own thread (`pinnedJumpStore`'s `start`); a sheet opening over it (its history step) is no
+  jump. The destination keeps the sheet's entry, so one Back leaves it. With a mouse nothing closes:
+  a narrow desktop window's panel, and a pop-out's sharing the main window's history, stay open, as
+  does a panel beside the chat. The hook's own steps back go one at a time (`stepBack`): the step-off
+  and a closed sheet's pop can both see one leftover.
+  Tests: `ChatView.browser.test.tsx`, on the page's real history (`test/openApp.tsx`'s
+  `testHistory`; a memory history has no popstate and runs no blocker on Back): Back closes the
+  phone's sidebar sheet; closing it without Back or by opening a thread in it leaves no extra step,
+  and closing it by Escape twice pops its step each time; a link to the thread already shown only
+  closes it, asking a page once; a page's blocker added before, or after, the sheet opened is asked
+  once for a navigation from it and never for the sheet's steps; a page that answers "leave" late
+  leaves the index at the real place, and one that answers "stay" late keeps the thread with the
+  sheet's step gone; Android's Back while a page asks, then "stay", keeps the page, asked twice,
+  with the router's index the browser's, Back twice reaching the first thread and the next sheet
+  closing by Back; a sheet opening over the right panel's sheet leaves it open; a pinned jump into
+  another thread leaves it open and one into its own closes it; with a mouse in a narrow window a
+  navigation leaves it open; Go two steps back closes the sheet; Forward onto a closed sheet's step
+  steps off it; a reload on a leftover steps off it; a sheet open at a reload takes it over; the
+  right panel's sheet (phone and iPad) and the details close on Back; with a mouse nothing adds a
+  step. `ThreadDecisions.question-panel.browser.test.tsx`: "Show in the chat" closes the Tracker's
+  sheet each time and reveals again, and a pinned row's Show closes it and leaves no step. Device
+  only: Android's predictive back gesture and an iPad Home Screen app's edge swipe, which the tests
+  stand in for with the page's `history.back()`.
+  Ceilings, not built, a line each:
   - After a reload with a sheet open and a navigation on, Forward cannot pass that entry.
   - A sheet opening between the step-off's `back()` and its popstate takes the leftover over and is
     closed by that popstate (a few milliseconds).
   - Android's Back pressed while a page asks "leave?" for a link in a sheet, then "stay": the owner
     stays on the page, asked twice, but the browser drops the closed sheet's step back while it
-    undoes the refused Back, so one later Back does nothing visible.
-  - A step-off whose `back()` has no entry under it leaves the history's skip-blocker flag armed (the
-    next real Back skips every page blocker once) and the hook takes no step until the next history
-    event; no restore that leaves such a first entry is known.
+    undoes the refused Back, so one later Back does nothing visible; that dropped step also leaves
+    the history's skip-blocker flag armed, so the next real Back skips every page blocker once.
+  - A step-off whose `back()` has no entry under it arms the same flag, and the hook takes no step
+    until the next history event; no restore that leaves such a first entry is known.
   - A page blocker whose promise never settles keeps `isNavigationBeingAsked` true for the session:
     each sheet closed after it keeps its entry, one dead Back each. Today's blockers always settle.
   - With two sheets stacked, a same-page link in the top one can write its state over the lower
     sheet's entry, which the guard then steps off.
-    Tests: `ChatView.browser.test.tsx`, on the page's real history (`test/openApp.tsx`'s
-    `testHistory`; a memory history has no popstate and runs no blocker on Back): Back closes the
-    phone's sidebar sheet; closing it without Back or by opening a thread in it leaves no extra step; a
-    link to the thread already shown only closes it, asking a page once; a page's blocker added before,
-    or after, the sheet opened is asked once for a navigation from it and never for the sheet's steps;
-    a page that answers "leave" late leaves the index at the real place, and one that answers "stay"
-    late keeps the thread with the sheet's step gone; Android's Back while a page asks, then "stay",
-    keeps the page, asked twice; Go two steps back closes the sheet; Forward onto a closed sheet's step
-    steps off it; a reload on a leftover steps off it; a sheet open at a reload takes it over; the right
-    panel's sheet (phone and iPad) and the details close on Back; with a mouse nothing adds a step.
-    `ThreadDecisions.question-panel.browser.test.tsx`: "Show in the chat" closes the Tracker's sheet each
-    time and reveals again, and a pinned row's Show closes it and leaves no step. Device only:
-    Android's predictive back gesture and an iPad Home Screen app's edge swipe, which the tests stand
-    in for with the page's `history.back()`.
+  - On a phone, a chip in the panel's sheet that links to a side chat's message closes the sheet,
+    though that message shows in the panel's own tab (`lib/sideChatPane.ts` opens the tab, then the
+    message link's jump closes the sheet).
 - **Touch targets of 44 px.** Upstream's Button already gives a touch screen a 44 px hit area (its
   `::after`), but the drawn box stayed 24 to 32 px, so neighbours' hit areas overlapped (a reply's
   actions sat 24 px apart). On a coarse pointer, `COARSE_POINTER_BUTTON_TARGETS`

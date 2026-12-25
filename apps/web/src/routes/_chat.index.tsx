@@ -18,7 +18,7 @@ import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { pickHomeProject } from "../homeDraft";
 import { endLaunch, pendingLaunchThread } from "../lastShownThread";
 import { buildThreadRouteParams } from "../threadRoutes";
-import { isSheetStep } from "../hooks/useBackClosesSheet";
+import { isLiveSheetStep } from "../hooks/useBackClosesSheet";
 import { useDeadlinePassed } from "../hooks/useDeadline";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import {
@@ -78,7 +78,8 @@ function LaunchToThread(props: {
   const router = useRouter();
   const { presentationById } = useEnvironments();
   const catalogComplete = useEnvironmentCatalogComplete();
-  const onSheetStep = useLocation({ select: (location) => isSheetStep(location.state) });
+  // A live step only: a leftover at the first entry can never be stepped off, and would wait forever.
+  const onSheetStep = useLocation({ select: (location) => isLiveSheetStep(location.state) });
   const timedOut = useDeadlinePassed(props.deadline);
   const outcome = presentationById.has(props.threadRef.environmentId)
     ? "thread"

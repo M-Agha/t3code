@@ -15,6 +15,8 @@ export interface TestHistoryOptions {
    * with the page's own entry under it.
    */
   readonly onLeftoverSheetEntry?: boolean;
+  /** Browser only: the app's first entry is itself a step a sheet left (nothing under it). */
+  readonly onFirstEntryLeftover?: boolean;
 }
 
 /**
@@ -27,7 +29,13 @@ export function testHistory(path: string, options: TestHistoryOptions = {}) {
     return { history: createMemoryHistory({ initialEntries: [path] }), [Symbol.dispose]: () => {} };
   }
   const pageAddress = { href: window.location.href, state: window.history.state };
-  window.history.replaceState(null, "", path);
+  window.history.replaceState(
+    options.onFirstEntryLeftover
+      ? { __TSR_index: 0, key: "leftover", __TSR_key: "leftover", __t3SheetEntry: "leftover" }
+      : null,
+    "",
+    path,
+  );
   if (options.onLeftoverSheetEntry) {
     window.history.pushState(
       { __TSR_index: 1, key: "leftover", __TSR_key: "leftover", __t3SheetEntry: "leftover" },

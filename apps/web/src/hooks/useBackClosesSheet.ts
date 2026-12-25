@@ -21,6 +21,12 @@ export const isSheetStep = (state: object): boolean => sheetEntryOf(state) !== u
 
 /** Entries a mounted, open sheet owns. One that is not here was left behind by a closed sheet. */
 const liveSheetEntries = new Set<string>();
+
+/** Whether a history state is the step of a sheet that is open now, not one a closed sheet left. */
+export const isLiveSheetStep = (state: object): boolean => {
+  const entry = sheetEntryOf(state);
+  return typeof entry === "string" && liveSheetEntries.has(entry);
+};
 let sheetEntryCount = 0;
 // Unique across page loads too: history keeps entries a previous load pushed.
 const nextSheetEntry = () => `${performance.timeOrigin}:${++sheetEntryCount}`;
