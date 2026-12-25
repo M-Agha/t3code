@@ -103,12 +103,11 @@ export function useBackClosesSheet(open: boolean, close: () => void): void {
     });
     return () => {
       liveSheetEntries.delete(entry);
+      unblock();
       unsubscribe();
       // Closed by a tap, a swipe or Escape: pop the entry. A navigation made in the same handler
-      // (a thread row closes the sheet, then navigates) can reach the history after this cleanup,
-      // so the blocker stays a turn longer to take it, and the check waits for it.
+      // runs first, through the blocker above, so the check waits a turn for it.
       setTimeout(() => {
-        unblock();
         if (isSheetEntry(history.location.state)) history.back(OWN_STEP);
       });
     };
