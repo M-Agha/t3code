@@ -103,7 +103,7 @@ reasons are the ones they accepted.
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
 upstream release the fork sits on (`git merge-base fork/main upstream/main`). Today that is
-`v0.1.18-nightly.20261223.6683`, whose last upstream migration is 181.
+`v0.1.18-nightly.20261225.6800`, whose last upstream migration is 185.
 
 ### Questions and decisions
 
@@ -2050,7 +2050,8 @@ copy in `apps/web/src`, `apps/mobile/src` and `packages/client-runtime/src`, min
   render in English. `verify` passes a `check:changed` whose only failed step is i18n when that drift
   is the fork's alone (`checkChanged` and `catalogDriftProblem` in `upstream-sync.ts`): it regenerates
   each app's `en.json`, restores the catalogs, and fails on a committed catalog the fork changed, a
-  key the source lost or changed, or a new entry whose words no fork-added line holds. Do not run
+  key the source lost or changed, or a new entry whose words no fork-added lines hold (wrapped JSX
+  copy counts as one line since 6800). Do not run
   `vp run i18n:generate` to silence it: it writes fork keys into every upstream-generated catalog,
   which then conflicts at each rebase.
 - The GT compiler runs only in a production build. A value inside `<T>` that no `<Var>` wraps stops that
@@ -2315,7 +2316,9 @@ scrolled to one message, here or on a linked Mac.
   `packages/client-runtime/src/work-log/itemDetail.ts`). The row calls upstream's `onOpenThread` as
   every row does, and beside it starts the jump under the key of the timeline that opens:
   `linkedThreadTimelineKey` when upstream's `readLinkedThreadOpen`, which the opener itself asks,
-  says the thread is read through a link, else the thread's own (`scopedThreadKey`). So the fork
+  answers "linked", the thread's own (`scopedThreadKey`) when it answers "direct", and no jump when
+  it answers "unavailable" (since 6800, #65021: a machine this client never paired with, whose link
+  is gone; nothing opens to land in, and a waiting jump would land once it is paired). So the fork
   decides no route of its own; a hook that did (6683's first build) could start the jump under one
   key while upstream opened the other, and the thread opened without landing.
   _Superseded:_ the fork's `FoldedSenderHeader`, `useOpenSender` and `ThreadSendLink` (6683).
@@ -2370,8 +2373,9 @@ scrolled to one message, here or on a linked Mac.
   same-environment message link in T3 at that message" (a fork `it` beside upstream's);
   `MessagesTimeline.browser.test.tsx` "opens the thread a send reached at the message it left, …"
   (here, and on a linked machine this client does not know, whose link names have not loaded; the
-  second fails when the jump starts under the thread's own key). The sender link is upstream's, held by its "folds a message from another agent into a
-  one-line preview".
+  second fails when the jump starts under the thread's own key) and "starts no jump for a sent
+  thread whose machine nothing links to any more". The sender link is upstream's, held by its "folds
+  a message from another agent into a one-line preview".
 - **Conflict guidance:** if upstream gives the thread route a `validateSearch` of its own, merge
   `message` into it and keep the `beforeLoad` redirect. If upstream changes `threadLinks.ts`'s v2
   or hosted grammar, keep `?message=` parsing after the thread id and the old form parsing. If
@@ -2947,7 +2951,7 @@ switched off by the dotfiles' environment instead.
   undecided answer (`window.ts`), and `DesktopShellEnvironment.ts`'s held-back cached and fallback
   opt-ins. Upstream's levels cover each (its desktop shell wait included), so those files are
   upstream's again.
-- **Inventory** (swept 2026-12-08 at 5864, again 2026-12-23 at 6683: no new sender file; upstream's
+- **Inventory** (swept 2026-12-08 at 5864, again 2026-12-23 at 6683 and 2026-12-25 at 6800: no new sender file; upstream's
   new senders go through `AnalyticsService`):
 
 | Sender (where)                                                                                                                                                                                                           | Upstream's default                                        | The fork's                               | Turned on by                                                                    |
@@ -3009,7 +3013,9 @@ usage limits, MCP OAuth, speech and devices.
   sender markers (OTLP exporter constructors and deep imports, `RelayTracing.layer`, Axiom's header
   and host, PostHog, the ingest host, Sentry, `crashReporter`, `expo-observe`, `sendBeacon`) and
   fails when the list of files differs from its own. It catches a new file, not a new sender inside
-  a listed one, nor a sender built some other way (a plain HTTP post to a new host).
+  a listed one, nor a sender built some other way (a plain HTTP post to a new host). Since 6800 (deep
+  Effect imports everywhere, #64050) it also sees `apps/server/src/http.ts`, a listed sender now, and
+  `packages/shared/src/observability.ts`, which only decodes OTLP and must match no constructor.
 - **Conflict guidance:** keep `DEFAULT_TELEMETRY_TIER` at `off`; if upstream moves the default
   elsewhere, put `off` there. When upstream adds a sender (the tripwire fails, or a listed file's
   diff shows one), check that it follows the level; if it does not, give it the fork's default:
@@ -3634,7 +3640,8 @@ needless one the second.
   phone dozes.
 - **Seams in upstream files:** `ws.ts` (the service, and `phoneAlertsWsHandlers`, which `layerWsRpc` spreads), `server.ts` (the layer,
   merged with ThreadDecisions', and the listener), `RpcInstrumentation.ts`, `rpc.ts`,
-  `clientRpcPermissions.ts`, `index.ts`; `AppRoot.tsx`, `SettingsPanels.tsx`, `settingsSearch.ts`,
+  `clientRpcPermissions.ts`, `packages/contracts/package.json`; `AppRoot.tsx`, `SettingsPanels.tsx`,
+  `settingsSearch.ts`,
   `packages/client-runtime/src/state/server.ts`, and `ChatView.tsx` (one `data-phone-alerts-chat`
   attribute holding the thread's key). The fork's own seam:
   `ThreadDecisions.changed`.
@@ -3888,8 +3895,9 @@ it fails instead. The steps below are what the script encodes and what stays a p
    - Every upstream file the fork modifies, by its seam. `plan` looks for these full paths: a file
      it reports that is missing here gets "keep both sides"; add it with its seam once resolved.
      - Thread decisions over RPC (the fork's methods beside upstream's, each list growing at once):
-       `packages/contracts/src/rpc.ts`, `packages/contracts/src/index.ts`,
-       `packages/contracts/src/clientRpcPermissions.ts`, `apps/server/src/auth/RpcAuthorization.ts`,
+       `packages/contracts/src/rpc.ts`, `packages/contracts/package.json` (since 6800 its exports
+       replace the deleted `src/index.ts`: one line per fork module, `./threadDecisions` and
+       `./phoneAlerts`), `packages/contracts/src/clientRpcPermissions.ts`, `apps/server/src/auth/RpcAuthorization.ts`,
        `apps/server/src/observability/RpcInstrumentation.ts`, `apps/server/src/ws.ts`,
        `apps/server/src/server.ts`, `packages/client-runtime/src/rpc/client.ts`,
        `packages/client-runtime/src/state/server.ts`; and in tests, each that provides
@@ -4086,6 +4094,30 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/web/src/components/workflows/WorkflowInbox.tsx`,
        `apps/server/src/workflows/Workflows.test.ts`, and the RPC files the thread decisions list
        names.
+     - Tundra on the phone (its section): `apps/web/src/components/chat/ChatRightPanel.tsx` (the
+       sheet's `threadKey`, which every `RightPanelSheet` a test renders needs too:
+       `apps/web/src/browser/BrowserSurfaceSlot.browser.test.tsx`,
+       `apps/web/src/components/diffs/DiffCommentAnnotation.browser.test.tsx`),
+       `apps/web/src/components/RightPanelSheet.tsx` (that prop, `useBackClosesSheet` and
+       `useCloseOnJumpIntoChat`), `apps/web/src/lib/navigationBlockers.ts` (`blockLast`, and
+       whether a navigation is still being asked), `apps/web/src/routes/_chat.tsx`
+       (`noteFirstLoad`, `rememberShownThread`), `apps/web/src/routes/_chat.index.tsx` (the launch
+       to the last shown thread and its one deadline), `apps/web/test/openApp.tsx` (a test's
+       browser history and leftover sheet entries),
+       `apps/web/src/components/chat/ThreadDetailsCard.tsx` and
+       `apps/web/src/components/ui/sidebar.tsx` (`useBackClosesSheet`; the sidebar also has the
+       `stacked-below-md` row), `apps/web/src/components/chat/MarkdownTable.tsx` (finger-sized
+       buttons), `apps/web/src/components/settings/SettingsSidebarNav.tsx` with its test
+       `apps/web/src/components/settings/SettingsSidebarNav.composition.browser.test.tsx` (the
+       rail's names), `apps/web/src/state/shell.ts` (`useEnvironmentCatalogComplete`).
+     - Phone alerts (its section), in tests: `apps/server/src/http.test.ts` (`sw.js`).
+     - Prompt cache row (its section): `apps/web/src/components/chat/ThreadDetailsPanel.tsx`,
+       `apps/web/src/components/chat/ThreadDetailsPanel.browser.test.tsx` (`ThreadDetailsContext`
+       needs `cache`, so an upstream test that renders it gets `cache={null}`),
+       `packages/client-runtime/src/state/contextWindow.test.ts`.
+     - Early resume on room (its section): `apps/server/src/orchestration-v2/usageLimitRecovery.ts`,
+       `apps/server/src/orchestration-v2/UsageLimitRecoveryWorker.test.ts`,
+       `apps/server/src/orchestration-v2/ProjectionStore.test.ts`.
      - Tooling: `vite.config.ts` and `knip.jsonc` (rule 4's exemptions; `knip.jsonc` also lists the
        upgrade workflow as an entry of `evals`; since 6559 the lint exemptions sit at the end of
        `vite.config.ts`'s exported `lintIgnorePatterns`, which `vite.i18n-audit.config.ts` shares),
@@ -4121,6 +4153,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
      judge" task in `TextGeneratorsSettings.tsx`'s `TASKS`, and
      `<DecisionJudgeModelRow />` alone in a fork `tracker` section right after the `text-generation`
      section in `SettingsPanels.tsx` (`ThreadsSettingsPanel`). If upstream reshapes the cleanup setting, reshape this one the same way.
+     Since 6800 `useScopedModelDisabledReason` takes the setting's key first, and `DecisionJudgeModelRow.tsx`
+     passes `decisionJudgeModelSelection`.
      Since 6559 (#57987) `ManagedPolicy.test.ts` wants every manageable setting in
      `apps/server/src/policy/fixtures/current.json`, so the setting has a line there, after
      `continueThreadsAfterServerUpdate`.
@@ -4220,6 +4254,10 @@ it fails instead. The steps below are what the script encodes and what stays a p
      `git grep -l 'oxlint-disable t3code/no-mock-soup-in-tests' -- '*.ts' '*.tsx'`. A new fork test follows the rule.
      `t3code/require-suppression-reason` refuses `@effect-diagnostics`, so the fork's directives are
      `oxlint-disable[-next-line] effecttsgo/<rule> -- <reason>`.
+   - Since 6800 `@t3tools/contracts` has no root export (upstream #64051) and the lint refuses named
+     imports from Effect's barrels (#64050): fork code imports `@t3tools/contracts/<module>` and
+     `import * as X from "effect/<area>/X"`. A new fork contracts module needs its line in
+     `packages/contracts/package.json`'s `exports`.
 4. **On a conflict, re-apply the intent, not the old hunk.** If upstream rebuilt a seam the fork used
    (for example, the right panel's surfaces or the composer's slash commands), attach the feature to
    the new seam the way upstream's own features now do, and record the change here.
@@ -4232,6 +4270,13 @@ it fails instead. The steps below are what the script encodes and what stays a p
      `t3_submit_output`, which carries the same annotation: a keep-both resolution that puts the
      fork's tool inside the other tool's `.annotate(...)` chain still parses (ASI) and silently
      drops that tool's last annotation. `AgentContextBudget.test.ts` caught it in the 5024 rebase.
+   - **An upstream commit that rewrites thousands of files by script** (6800's #64051: 4184 files'
+     imports) goes in as three rebases, not one: onto its parent; then each fork commit's tree put
+     through the same rewrite on top of it, merged three ways with upstream's file; then onto the
+     target. Prove the rewrite first: on upstream's files before that commit it must give upstream's
+     files after it. A direct rebase stops only where a changed line conflicts, so fork files the
+     commit never touched keep the old form until the typecheck. `rebase` does not know this: let it
+     push the backup and record the lease, then `git rebase --abort` and go in stages.
    - Fix-ups go in as `git commit --fixup=<fork commit>`, then
      `GIT_SEQUENCE_EDITOR=true git rebase -i --autosquash <tag>`, so each fork commit stays whole.
      A fix to code goes into the commit that wrote that code (`git log -S '<old text>' <tag>..` names
@@ -4474,8 +4519,9 @@ uninstall`, then reopen it.
   `check:changed` and the fork test files. On the plain `v0.1.18-nightly.20261223.6683` tag (its
   baseline) fifteen fail, each again when its file runs alone there: every one listed below but
   `AnalyticsService.test.ts`'s (fixed upstream), "fetches the selected worktree base", "restores a staged ignored …"
-  and `ClaudeAdapter.test.ts`'s "retries a timed-out MCP command …", which passed. A `t3` failure
-  not listed here is new.
+  and `ClaudeAdapter.test.ts`'s "retries a timed-out MCP command …", which passed. On the plain `v0.1.18-nightly.20261225.6800` tag
+  (its baseline) the same fifteen fail, and that upgrade's `t3`, run alone on the rebased head,
+  failed those fifteen and no other. A `t3` failure not listed here is new.
   - `apps/server/src/assets/AssetAccess.test.ts` "issues URLs the contracts accept for images in
     deeply nested folders": `mkdir` fails with `ENAMETOOLONG`, the nested path passing macOS's
     1024-byte path limit.
@@ -4545,8 +4591,8 @@ uninstall`, then reopen it.
   `v0.1.17-nightly.20261217.6386` tag and in its verify, and on the plain
   `v0.1.18-nightly.20261221.6559` tag and in both its verifies, and on the plain
   `v0.1.18-nightly.20261222.6614` tag and in its verify, and on the plain
-  `v0.1.18-nightly.20261223.6683` tag and in its verify; the fork does not touch
-  `packages/provider-pi`.
+  `v0.1.18-nightly.20261223.6683` and `v0.1.18-nightly.20261225.6800` tags and in their verifies; the
+  fork does not touch `packages/provider-pi`.
 - `apps/web/src/components/chat/useChatShortcuts.browser.test.tsx` "steps find matches with Mod+G
   and Mod+Shift+G from the find input" and "lets the find input take Mod+Shift+G before the branch
   picker binding" (upstream's new Cmd+G, #54799) step no match ("expected [] to deeply equal
@@ -4560,7 +4606,8 @@ uninstall`, then reopen it.
 - `apps/web/src/components/files/FilePreviewPanel.browser.test.tsx` "does not rewrite a file with
   mixed line endings reloaded from disk" (upstream's new case, #58426, 727ae1b7be1) fails on the
   plain `v0.1.17-nightly.20261217.6386`, `v0.1.18-nightly.20261221.6559`,
-  `v0.1.18-nightly.20261222.6614` and `v0.1.18-nightly.20261223.6683` tags (their baselines) and in
+  `v0.1.18-nightly.20261222.6614`, `v0.1.18-nightly.20261223.6683` and
+  `v0.1.18-nightly.20261225.6800` tags (their baselines) and in
   those upgrades' verifies; the fork changes nothing under `apps/web/src/components/files/`.
 - `apps/web/src/components/ComposerPromptEditorTiptap.citationDraft.browser.test.tsx` "keeps the
   citation comment open and draft intact when undoing past the comment's own edits" fails on the
@@ -4629,3 +4676,37 @@ uninstall`, then reopen it.
   panel's was no load: "gives way to the agent's own pending question" also failed alone (2 runs in
   7), as `emitThreadEvent` (`apps/web/test/fakeEnvironment.ts`) threw when the Tracker's snapshot
   showed before the thread's own subscription was live. It waits for the subscription now.
+- `apps/server/src/serverSettings.test.ts` "publishes edits made before the restored settings watch is
+  registered" is an upstream race, new at 6800: run alone in turns, it failed 7 runs in 16 on the
+  plain `v0.1.18-nightly.20261225.6800` tag and 6 in 16 on that upgrade's head. The fork changes one
+  other assertion in the file and nothing in `serverSettings.ts`.
+- The `v0.1.18-nightly.20261225.6800` upgrade's web runs failed a different set of browser tests each
+  time, beside other sessions' work that ran this 18 GB Mac out of memory: 21 on the plain tag, then
+  20 and 57 on the rebased head at the default width (ten headless pages, about 1 GB each), and 34
+  at four pages. Only one page settled them: the 25 files that last run failed and the baseline had
+  not passed 292 of 294 tests, all but two of `FilePreviewPanel.browser.test.tsx`'s. So:
+  - Settle a web failure by running its files with `--maxWorkers=1`. A four-page run is no proof
+    either way: 30 of its 34 failures were not in the baseline, and passed on one page.
+  - `upstream-sync.ts` gives web browser tests four pages in all three of `verify`'s test steps
+    (`WEB_PAGES`; at the default width a run opens ten). It is a memory limit. That it means fewer
+    failures is _unverified_: no run compared the two widths on an idle Mac.
+  - Run one test run, build or dev server at a time on this Mac.
+  - `verify` did not end within an agent's 2-hour limit in two tries at the default width. What
+    settled those: the changed-files tests in parts, then the packages it had not finished run alone
+    and compared with the baseline by name. A third, at four pages and with the Mac quieter (load
+    averages from 5 to 15), ended in 66 minutes with no new failure and one in web, the
+    mixed-line-endings case above. Which of the two helped is not known. Waiting for a lease counts
+    toward the limit, so claim it before starting `verify`.
+- `apps/web/src/components/files/FilePreviewPanel.browser.test.tsx`, under "source file highlight
+  quoting", fails two cases now and then, on the plain `v0.1.18-nightly.20261225.6800` tag too:
+  "quotes a multi-line highlighted selection into the composer and opens comment form from the
+  floating toolbar" and "dismisses the floating toolbar on Escape and when the file reloads from
+  disk". Both wait for the floating toolbar after a Shift selection, and it does not show. In 20
+  pairs of one-page runs, the order swapped each pair, the first failed 2 of 20 on the plain tag
+  and 1 of 20 on the fork, the second 1 and 0; six earlier runs a side gave 0 and 2, then 0 and 0.
+  The fork changes nothing under `apps/web/src/components/files/`. The cause is not traced.
+- The fork's `apps/web/src/pushAlerts/serviceWorker.test.ts` "shows an alert for a push it cannot
+  read, so the browser never counts a silent one" timed out once in the 6800 upgrade (its 5 s poll
+  listed no alert), in a run of 76 web files under load; alone it passed three times out of three.
+  The cause is _unverified_: a guess is the loss `shown` in that file describes, where Chromium drops
+  an alert's record when the alerts are listed as it is displayed.
