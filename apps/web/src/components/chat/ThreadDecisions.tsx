@@ -487,6 +487,11 @@ function QuestionPanel(props: {
   const openTracker =
     props.earlier > 0 ? `Open Tracker (+${props.earlier} earlier)` : "Open Tracker";
   const toggleName = collapsed ? `Show ${question.label}` : `Hide ${question.label}`;
+  // Fork (Tundra on the phone): a closed card keeps its key words whole on a phone, and a tap on
+  // its middle opens it. Yes to all goes from a closed card on a touch screen and under 480 px, and
+  // the pager under 480 px; both are back once it is open.
+  const closedOnTouch = collapsed ? "pointer-coarse:hidden max-[479px]:hidden" : undefined;
+  const closedOnPhone = collapsed ? "max-[479px]:hidden" : undefined;
   const dismissName = `Dismiss ${question.label} without answering (tells the agent nothing)`;
   // One collapse control under the whole row: FORK.md, "Questions and decisions", Display.
   return (
@@ -516,7 +521,7 @@ function QuestionPanel(props: {
               <ComposerBanner.Separator />
               <span
                 className={cn(
-                  "min-w-0 truncate",
+                  "min-w-0 truncate max-[479px]:shrink-0",
                   // An asked question's key words are its title.
                   question.origin === "tool"
                     ? "font-medium text-foreground"
@@ -557,7 +562,7 @@ function QuestionPanel(props: {
             <Button
               size="xs"
               variant="ghost-muted"
-              className="me-1"
+              className={cn("me-1", closedOnTouch)}
               disabled={yesToAllInsert === undefined}
               aria-label="Yes to all (adds to your message)"
               onClick={yesToAllInsert}
@@ -571,18 +576,20 @@ function QuestionPanel(props: {
                 size="icon-xs"
                 variant="ghost"
                 aria-label={gt`Previous question`}
+                className={closedOnPhone}
                 disabled={index === 0}
                 onClick={() => goTo(index - 1)}
               >
                 <ChevronLeftIcon className="size-3.5" />
               </Button>
-              <ComposerBanner.Count>
+              <ComposerBanner.Count className={closedOnPhone}>
                 {index + 1}/{questions.length}
               </ComposerBanner.Count>
               <Button
                 size="icon-xs"
                 variant="ghost"
                 aria-label={gt`Next question`}
+                className={closedOnPhone}
                 disabled={index === questions.length - 1}
                 onClick={() => goTo(index + 1)}
               >

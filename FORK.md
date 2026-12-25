@@ -92,6 +92,7 @@ reasons are the ones they accepted.
 | `(fork) phone: an installed app opens on the thread it last showed`                                   | Tundra on the phone           |
 | `(fork) phone: Back closes an open sheet first and stays on the page`                                 | Tundra on the phone           |
 | `(fork) phone: a reply's actions, the question card and the composer take a finger`                   | Tundra on the phone           |
+| `(fork) phone: the closed question card names its question, and a tap on it opens it`                 | Tundra on the phone           |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -3273,6 +3274,15 @@ Safari: what only a device can show is in each item.
   "on a touch screen, a reply's actions, the question card and the composer are 40 px targets"
   (phone and iPad: every button at least 40 px, none overlapping). Device only: how a real finger
   lands.
+- **The closed question card.** At 412 px its row cut the key words to "Q1 · r…", and with the 44 px
+  targets above they would not show at all; on an upright iPad the middle of the closed card lay
+  under Yes to all, so a tap there added every pick to the message instead of opening the card
+  (the toggle covers the whole row under its controls, "Questions and decisions", Display). On a
+  closed card, Yes to all is hidden on a touch screen and under 480 px, the pager (previous, count,
+  next) under 480 px, and the key words do not shrink under 480 px; all of it is back once the card
+  is open (`ThreadDecisions.tsx`, `closedOnTouch`, `closedOnPhone`). Tests:
+  `ThreadDecisions.question-panel.browser.test.tsx`, "on a phone the closed card shows its key words
+  whole" and "on an upright iPad a tap on the middle of the closed card opens it".
 
 ## Rules a rebase must keep
 
