@@ -3264,8 +3264,8 @@ Safari: what only a device can show is in each item.
   Safari's Add to Dock) reopens too; the desktop app never does (`isElectron`). Tests: cold starts,
   each in a file of its own since the environment catalog is module state:
   `lastShownThread.launch-join.browser.test.tsx` (the Mac answers after the first render: the
-  thread), `lastShownThread.launch-bound.browser.test.tsx` (no answer within 5 s: the draft, which
-  stays when the Mac answers later and when `/` mounts again), `lastShownThread.launch-left.browser.test.tsx`
+  thread), `lastShownThread.launch-bound.browser.test.tsx` (no answer within 5 s: the launch gives
+  up, and `/` mounted again in that page load starts none; the draft when the Mac answers later), `lastShownThread.launch-left.browser.test.tsx`
   (the owner leaves `/` while it waits and the Mac answers while that navigation still loads: not
   moved; a later `/` is a draft) and `lastShownThread.launch-sheet.browser.test.tsx` (the owner opens
   the sidebar while it waits: the launch waits for Back, then the thread with nothing under it).
