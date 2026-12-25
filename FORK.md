@@ -91,6 +91,7 @@ reasons are the ones they accepted.
 | `(fork) decisions: the question card starts closed`                                                   | Questions and decisions       |
 | `(fork) phone: an installed app opens on the thread it last showed`                                   | Tundra on the phone           |
 | `(fork) phone: Back closes an open sheet first and stays on the page`                                 | Tundra on the phone           |
+| `(fork) phone: a reply's actions, the question card and the composer take a finger`                   | Tundra on the phone           |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -3259,6 +3260,19 @@ Safari: what only a device can show is in each item.
   closes the thread details on a phone…" and, on the desktop, "Back with the right panel open
   leaves the thread". Device only: Android's predictive back gesture and an iPad Home Screen app's
   edge swipe, which the tests stand in for with the router's `back()`.
+- **Touch targets of 44 px.** Upstream's Button already gives a touch screen a 44 px hit area (its
+  `::after`), but the drawn box stayed 24 to 32 px, so neighbours' hit areas overlapped (a reply's
+  actions sat 24 px apart). On a coarse pointer, `COARSE_POINTER_BUTTON_TARGETS`
+  (`apps/web/src/lib/touchTargets.ts`) makes every button in a container at least 44 px square, in
+  pixels so the app's text size does not shrink it; icons keep their size. Containers: a reply's and
+  a sent message's actions (`TimelineAssistantRows.tsx`), a table's copy row (`MarkdownTable.tsx`),
+  the question card's row (`ThreadDecisions.tsx`), and the composer's footer and resting controls;
+  the collapsed composer's prompt row and send button grow to 44 px themselves (`ChatComposer.tsx`).
+  Left as upstream has them: the header's 32 px toggles (fixed over the header, whose title has no
+  room to give) and the sidebar's rows. Test: `ThreadDecisions.question-panel.browser.test.tsx`,
+  "on a touch screen, a reply's actions, the question card and the composer are 40 px targets"
+  (phone and iPad: every button at least 40 px, none overlapping). Device only: how a real finger
+  lands.
 
 ## Rules a rebase must keep
 

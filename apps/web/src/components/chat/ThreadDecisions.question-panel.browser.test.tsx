@@ -42,6 +42,7 @@ import {
   type FakeThread,
 } from "../../../test/fakeEnvironment";
 import { act, fakeTimers, render } from "../../../test/render";
+import { emulateDevice, IPAD_PORTRAIT, PHONE } from "../../../test/touchDevice";
 import { toastManager } from "../ui/toast";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { useDraftActions } from "./ThreadDecisions";
@@ -2269,3 +2270,51 @@ it("a newer asking that arrives while another thread is open comes up closed on 
   await expect.element(page.getByRole("group", { name: "Question Q7" })).toBeInTheDocument();
   await expect.element(option("Show Q7")).toHaveAttribute("aria-expanded", "false");
 });
+
+// Fork (Tundra on the phone), item 3: touch targets of at least 40 px, none overlapping.
+function expectTouchTargets(buttons: ReadonlyArray<Element>) {
+  expect(buttons.length).toBeGreaterThan(0);
+  const rects = buttons.map((button) => ({
+    name: button.getAttribute("aria-label") ?? button.textContent,
+    rect: button.getBoundingClientRect(),
+  }));
+  for (const { name, rect } of rects) {
+    expect(Math.min(rect.width, rect.height), name ?? "").toBeGreaterThanOrEqual(40);
+  }
+  for (const [at, a] of rects.entries()) {
+    for (const b of rects.slice(at + 1)) {
+      const overlapX = Math.min(a.rect.right, b.rect.right) - Math.max(a.rect.left, b.rect.left);
+      const overlapY = Math.min(a.rect.bottom, b.rect.bottom) - Math.max(a.rect.top, b.rect.top);
+      expect(overlapX > 0.5 && overlapY > 0.5, `${a.name} overlaps ${b.name}`).toBe(false);
+    }
+  }
+}
+
+// The question card's own toggle lies under its row on purpose; the controls over it are the targets.
+const shownButtons = (container: Element) =>
+  [...container.querySelectorAll("button")].filter(
+    (button) =>
+      button.getClientRects().length > 0 &&
+      button.closest("[inert]") === null &&
+      !button.hasAttribute("data-thread-decision-toggle"),
+  );
+
+it.each([
+  ["phone", PHONE],
+  ["upright iPad", IPAD_PORTRAIT],
+] as const)(
+  "on a touch screen, a reply's actions, the question card and the composer are 40 px targets (%s)",
+  async (_, size) => {
+    await using _device = await emulateDevice(size);
+    const thread = threadWithHistory("thread-touch-targets", 1);
+    await using _app = await openThread(thread);
+    await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+    const copy = page.getByRole("button", { name: "Copy message" }).last();
+    await expect.element(copy).toBeVisible();
+    const form = page.getByTestId("composer-editor").element().closest("form")!;
+
+    expectTouchTargets(shownButtons(copy.element().parentElement!));
+    expectTouchTargets(shownButtons(page.getByRole("group", { name: "Question Q4" }).element()));
+    expectTouchTargets(shownButtons(form));
+  },
+);

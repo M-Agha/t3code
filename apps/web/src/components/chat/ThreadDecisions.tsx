@@ -64,6 +64,7 @@ import { useEnvironmentQuery } from "~/state/query";
 import { serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { cn } from "~/lib/utils";
+import { COARSE_POINTER_BUTTON_TARGETS } from "~/lib/touchTargets";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
@@ -537,7 +538,12 @@ function QuestionPanel(props: {
             </>
           ) : null}
         </ComposerBanner.Content>
-        <ComposerBanner.Actions className="pointer-events-none relative flex-nowrap gap-0 *:[button]:pointer-events-auto">
+        <ComposerBanner.Actions
+          className={cn(
+            "pointer-events-none relative flex-nowrap gap-0 *:[button]:pointer-events-auto",
+            COARSE_POINTER_BUTTON_TARGETS,
+          )}
+        >
           {choice === undefined ? null : (
             <span className="px-1.5 text-muted-foreground">In draft</span>
           )}
