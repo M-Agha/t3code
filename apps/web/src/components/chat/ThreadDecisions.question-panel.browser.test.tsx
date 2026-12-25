@@ -2433,11 +2433,13 @@ it.each(
   },
 );
 
-it("on a phone a tap on the open card's label closes it and adds nothing", async () => {
+it("on a phone a tap on the open card's key words closes it and adds nothing", async () => {
   await using _device = await emulateDevice(PHONE);
   await using app = await openThread(threadWithHistory("thread-card-close", 1));
   await showCard("Q4");
-  const label = page.getByRole("group", { name: "Question Q4" }).getByText("Q4", { exact: true });
+  const label = page
+    .getByRole("group", { name: "Question Q4" })
+    .getByText("Q4 words", { exact: true });
   const rect = label.element().getBoundingClientRect();
 
   const x = rect.left + rect.width / 2;
