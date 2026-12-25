@@ -3,8 +3,7 @@ import { readNewThreadProjectRef } from "../lib/newThreadProject";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { deadlineAfter } from "@t3tools/client-runtime/clock";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
+import { createFileRoute, Navigate, useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
@@ -16,7 +15,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/
 import { SidebarInset } from "../components/ui/sidebar";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { pickHomeProject } from "../homeDraft";
-import { isInstalledWebApp, readLastShownThread } from "../lastShownThread";
+import { takeLaunchThread } from "../lastShownThread";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { useDeadlinePassed } from "../hooks/useDeadline";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
@@ -36,47 +35,31 @@ import { expectsPrimaryEnvironment, useEnvironmentShellHasSnapshot } from "../st
 const PRIMARY_STARTUP_TIMEOUT_MS = 5_000;
 
 function ChatIndexRouteView() {
-  const { authGateState } = Route.useRouteContext();
-  const { environments, isReady } = useEnvironments();
-  const router = useRouter();
-  // Fork (Tundra on the phone): an installed app's launch, the history's first entry, reopens the
-  // thread it last showed. Later visits to / and a browser tab open a draft, as upstream does.
-  const [lastThread] = useState(() =>
-    router.state.location.state.__TSR_index === 0 && isInstalledWebApp()
-      ? readLastShownThread()
-      : null,
-  );
+  const { authGateState, launchThread } = Route.useRouteContext();
+  const { environments, isReady, presentationById } = useEnvironments();
 
   if (authGateState.status === "hosted-static") {
     if (!isReady) return null;
     if (environments.length === 0) return <HostedEmptyState />;
   }
 
-  return lastThread === null ? <IndexDraftLanding /> : <ReopenLastThread threadRef={lastThread} />;
-}
+  // Fork (Tundra on the phone): an installed app's launch goes straight to the thread it last
+  // showed; the thread route sends a gone one back here, to a draft. A Mac no longer paired opens
+  // the draft at once.
+  if (launchThread !== null) {
+    if (!isReady) return null;
+    if (presentationById.has(launchThread.environmentId)) {
+      return (
+        <Navigate
+          to="/$environmentId/$threadId"
+          params={buildThreadRouteParams(launchThread)}
+          replace
+        />
+      );
+    }
+  }
 
-/** Opens the thread once its environment lists it; a thread gone from the list opens a draft. */
-function ReopenLastThread({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
-  const navigate = useNavigate();
-  const threads = useVisibleThreadShells();
-  const bootstrapped = useAllEnvironmentShellsBootstrapped();
-  const listed = threads.some(
-    (thread) =>
-      thread.environmentId === threadRef.environmentId && thread.id === threadRef.threadId,
-  );
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- navigates away from the index once the remembered thread is listed
-  useEffect(() => {
-    if (!listed) return;
-    void navigate({
-      to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams(threadRef),
-      replace: true,
-    });
-  }, [listed, navigate, threadRef]);
-
-  if (listed) return null;
-  return bootstrapped ? <IndexDraftLanding /> : null;
+  return <IndexDraftLanding />;
 }
 
 function IndexDraftLanding() {
@@ -183,5 +166,8 @@ function DraftStartError({ onRetry }: { readonly onRetry: () => void }) {
 }
 
 export const Route = createFileRoute("/_chat/")({
+  // Fork (Tundra on the phone): taken once per page load, so a later visit or redirect to / opens
+  // a draft.
+  beforeLoad: ({ preload }) => ({ launchThread: preload ? null : takeLaunchThread() }),
   component: ChatIndexRouteView,
 });
