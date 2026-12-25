@@ -94,6 +94,7 @@ reasons are the ones they accepted.
 | `(fork) phone: a reply's actions, the question card and the composer take a finger`                   | Tundra on the phone           |
 | `(fork) phone: the closed question card names its question, and a tap on it opens it`                 | Tundra on the phone           |
 | `(fork) phone: the settings rail names its sections`                                                  | Tundra on the phone           |
+| `(fork) phone: a maskable Tundra icon, and the tags of a Home Screen app on the iPad`                 | Tundra on the phone           |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -3292,6 +3293,21 @@ Safari: what only a device can show is in each item.
   stay icons; at md and up nothing changes. Test: `SettingsSidebarNav.composition.browser.test.tsx`,
   "the settings rail shows each section's name whole" (phone, upright iPad and desktop; it injects
   the app's CSS for itself, as the file's other tests run unstyled).
+- **Maskable icon and Apple tags.** The manifest offered only `purpose: any` icons, so Android put
+  the icon on a white plate. `assets/fork/tundra-maskable.svg` is the Peak for a launcher's mask:
+  the sky fills the square and the peak is scaled (0.66) into the safe zone, the centred circle of
+  80% of the width; its 512 px render (`rsvg-convert -w 512 -h 512`) is
+  `assets/fork/tundra-web-maskable-512x512.png`, a `fork*` key in `scripts/lib/brand-assets.ts` that
+  the production brand copies to `icon-maskable-512x512.png` like the other web icons. Development and
+  nightly reuse their own 512 icon there (`apps/web/public/icon-maskable-512x512.png` is the
+  development copy), since only the fork draws a maskable one; `scripts/export-brand-icons.ts`
+  is untouched, as it never renders the fork's icons. `index.html` gains `mobile-web-app-capable`,
+  `apple-mobile-web-app-capable`, `-title` (Tundra) and `-status-bar-style` (`black-translucent`:
+  the page runs under the status bar, which the safe-area insets already allow for). Tests:
+  `branding.tundra.test.ts`, "offers launchers a maskable icon and Safari the Home Screen app tags",
+  and `branding.tundra.browser.test.ts`, "the maskable icon fills its square and keeps the Peak
+  inside the safe zone" (reads its pixels). Device only: each launcher's mask, and how Safari draws
+  the status bar over the page.
 
 ## Rules a rebase must keep
 
