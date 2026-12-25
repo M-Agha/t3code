@@ -98,6 +98,7 @@ reasons are the ones they accepted.
 | `(fork) alerts: a Web Push sender on Node's crypto, to listed push services only`                     | Phone alerts                  |
 | `(fork) alerts: the server alerts each subscribed device when a thread waits or a run ends`           | Phone alerts                  |
 | `(fork) alerts: the web app turns alerts on per device, shows them, and opens the thread on a tap`    | Phone alerts                  |
+| `(fork) recovery: an armed thread resumes early when the account signed in has room`                  | Early resume on room          |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -3634,6 +3635,83 @@ needless one the second.
   `packages/client-runtime/src/state/server.ts`, and `ChatView.tsx` (one `data-phone-alerts-chat`
   attribute holding the thread's key). The fork's own seam:
   `ThreadDecisions.changed`.
+
+### Early resume on room
+
+A thread a usage limit stopped, armed to resume (`autoResumeLimitedThreads`), resumes as soon as the
+account now signed in for its provider has room, not only at the reset it was stopped with. The
+owner's accounts are switched outside T3 within minutes of a limit; the reset is hours away.
+
+- One answer to "has room": `DelegateLaunches.roomSince(instance, model, since)` returns the login's
+  key (the instance's binding with the email, profile and workspace id of the login its complete
+  report names) or nothing; a login switched under one instance is another key. A report that names
+  a field it lacked before (a workspace id, say) is a new key too, one extra try; a report with no
+  email, profile or workspace id shares the binding's own key. Yes needs a complete usage report
+  (not partial, windows present, none unavailable) of the login signed in now (`accountSnapshots`
+  keeps only that login's reports), checked after the stop; no exhausted window for the model in it
+  or in any newer report, a running thread's partial one included (`exhaustedUsageWindow`, so an
+  account limit and a model's own both count); a status other than `unauthenticated` (a usage read
+  alone can leave `unknown`); and nothing for the instance and model in `quotaBlocks`. Anything else
+  is no. A new login is not room: it can be full too.
+- `UsageLimitRecoveryWorker` asks it for each armed thread before its reset (`earlyResumeSince` in
+  `usageLimitRecovery.ts` says which), with the thread's own model. The candidates query passes
+  `includePendingResumes`, or no armed thread is seen before its reset. An early resume has its
+  own command id (`limit-early:`), so its refused receipt cannot refuse the resume at the reset.
+- Pacing, in memory, by the login's key: the first early resume goes alone for a minute (again
+  after ten minutes with no start), then one every 10 s; only a dispatch that started a run takes
+  the slot, and a thread whose early dispatch failed waits 15 minutes. An early run limited again
+  within 10 minutes of its start was refused: that login gets no early resume for 30 minutes from
+  the stop, a fixed wait. A login that refuses all night costs one thread one try each half hour
+  until its reset. A run limited later than that was no refusal and marks nothing. Another login
+  is another key and is free at once. A restart forgets the marks: one more try per login. A
+  room check that fails reads as no room; the thread keeps its reset.
+- An early resume refused with no reset named keeps its source run's reset while that is ahead of
+  the refusal (`usageLimitRecoveryResetAt` in `packages/shared/src/orchestrationV2ThreadError.ts`),
+  instead of the 2, 5, 15 minute retries that end in giving up. Refusals that ended before that
+  reset spend none of those retries: one at the reset retries after 2 minutes however many early
+  ones came before. `usageLimitContinuationChain` walks back to the run that began the chain,
+  ending at a run seen twice (upstream stopped at four). The candidates query computes a refused
+  continuation's retry time with that same function, so the decider and the query agree,
+  remembered by the run's id (a pure function of a history a later run would change). Only a
+  read that worked is remembered: a thread whose history does not read is left out of that sweep
+  only, logged once per run, and the others go on.
+- Who looks while every thread is idle: the provider probes run only for a foreground client, so
+  while a thread waits the worker calls `refreshUsageLimits(instance)` at most every 5 minutes.
+  For Claude each call is a usage-only SDK probe (one process start and one usage request, no
+  tokens) and, with usage access on, a reset-credits request (`ClaudeResetCredits`). Its wake
+  time is the earliest of the reset, the next read, the next paced start and a refusal's end.
+  `providers.streamChanges` also wakes it while a thread waits; after a change it sweeps for 10 s
+  before it sleeps, since `DelegateLaunches` handles the same change on its own fiber.
+- A snooze the arm set (ending at the reset) does not hold an early resume; one set by hand does.
+- Known limit: the banner still says "Resumes {time}" with the reset time
+  (`UsageLimitRecoveryBanner.tsx`); the thread can resume before it.
+- **Tests:** `apps/server/src/orchestration-v2/DelegateLaunches.test.ts` (what is and is not room,
+  and the login's key); `UsageLimitRecoveryWorker.test.ts`, "earlyResumeSince" and "early resume
+  when the account has room": pacing, the 30-minute hold after a refusal and what is no refusal,
+  another login, the kept reset, a dispatch that dies, both snoozes, provider changes, the 5-minute
+  read, and one test on the runtime's own wiring (`layerUsageLimitRecoveryWorker`), all through the
+  real candidates query and decider. `ProjectionStore.test.ts`, "a refused continuation's retry
+  time" (read once per run, a given-up thread, a history that does not read);
+  `packages/shared/src/orchestrationV2ThreadError.test.ts` (the kept reset and the retries).
+  `apps/server/testkit/FakeProviderInstances.ts` registers instances for `quotaBlocks`;
+  `makeMcpTestBaseLayer` now hands `providerRegistry` to the runtime and takes `providerInstances`.
+- **Seams in upstream files:**
+  - `apps/server/src/orchestration-v2/Orchestrator.ts`: the `usageLimitContinuationOfRunId`
+    check in the message decider (no refusal before the reset; an arm's own snooze does not
+    count).
+  - `apps/server/src/orchestration-v2/ProjectionStore.ts`: `resumeModel` and
+    `latestRunContinuationOfRunId` on the candidate rows; refused continuations no longer
+    counted in SQL (`refusedSourceOf` is gone) but timed by `usageLimitRecoveryResetAt`.
+  - `packages/shared/src/orchestrationV2ThreadError.ts`: the kept reset and the chain's bound.
+  - `apps/server/src/orchestration-v2/DelegateLaunches.ts`: `roomSince`, which reads
+    `accountSnapshots`, `launchKey`, `quotaBlocks` and `exhaustedUsageWindow` as they are.
+  - `apps/server/src/orchestration-v2/UsageLimitRecoveryWorker.ts`, `usageLimitRecovery.ts`.
+  - `apps/server/src/orchestration-v2/runtimeLayer.ts`: `layerUsageLimitRecoveryWorker`, given
+    the same `DelegateLaunches.layer` the run path observes through.
+- **Conflict guidance:** if upstream restores a reset check in that decider branch, early resumes
+  are refused silently and the arm stays; keep the exemption. If upstream changes
+  `refusedContinuationRetryAt`'s steps, the kept reset still comes first. If upstream resumes on
+  room itself, drop this.
 
 ## Rules a rebase must keep
 
