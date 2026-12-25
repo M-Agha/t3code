@@ -187,11 +187,14 @@ it.each([
     </SidebarProvider>,
     { router: "/settings/general" },
   );
-  for (const name of ["General", "Appearance", "Keybindings", "Scheduled tasks"]) {
-    const label = page.getByRole("button", { name, exact: true }).getByText(name, { exact: true });
-    await expect.element(label).toBeVisible();
-    const element = label.element();
-    expect(element.getBoundingClientRect().width, name).toBeGreaterThan(1);
-    expect(element.scrollWidth, name).toBeLessThanOrEqual(element.clientWidth);
+  await expect.element(page.getByRole("button", { name: "General", exact: true })).toBeVisible();
+  const sections = [...document.querySelectorAll("[data-settings-section]")];
+  expect(sections.length).toBeGreaterThan(20);
+  for (const section of sections) {
+    const label = section.querySelector(":scope > span:last-child")!;
+    const name = section.getAttribute("data-settings-section")!;
+    expect(label.getBoundingClientRect().width, name).toBeGreaterThan(1);
+    expect(label.scrollWidth, name).toBeLessThanOrEqual(label.clientWidth);
+    expect(label.scrollHeight, name).toBeLessThanOrEqual(label.clientHeight);
   }
 });
