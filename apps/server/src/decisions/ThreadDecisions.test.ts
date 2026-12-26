@@ -7661,6 +7661,44 @@ it.effect("(fork) how the agent closed a question and its Keep move with a threa
   }).pipe(Effect.provide(withDecisions)),
 );
 
+it.effect("(fork) records when it learned of a choice, once, and of what a move brings", () =>
+  Effect.gen(function* () {
+    const decisions = yield* ThreadDecisions.ThreadDecisions;
+    const sql = yield* SqlClient.SqlClient;
+    const learned = Effect.fn("learned")(function* (id: ThreadId) {
+      const rows = yield* sql<{ readonly at: string | null }>`
+        SELECT recorded_at AS at FROM fork_thread_decided_without_asking WHERE thread_id = ${id}
+        UNION ALL SELECT recorded_at FROM fork_thread_decision_questions WHERE thread_id = ${id}
+      `;
+      return rows.map((row) => row.at);
+    });
+    yield* seed();
+    yield* run("r1", 1, "completed");
+    const reply = decided("Kept the index.", asks("Q1"));
+    yield* message("a1", "r1", "assistant", reply);
+    // Read an hour after the reply began, then read again whole.
+    yield* TestClock.setTime(Date.parse(nextAt()) + 3_600_000);
+    const first = DateTime.formatIso(yield* DateTime.now);
+    yield* decisions.sync(threadId);
+    // The question tells its asking, which nothing compares with the mark.
+    assert.deepEqual(yield* learned(threadId), [first, null]);
+    yield* TestClock.adjust("1 hour");
+    yield* sql`UPDATE fork_thread_decision_sync SET after_created_at = '', after_message_id = ''`;
+    yield* decisions.sync(threadId);
+    assert.deepEqual(yield* learned(threadId), [first, null]);
+
+    const rows = yield* decisions.handoffRows(threadId, [MessageId.make("a1")]);
+    assert.isDefined(rows);
+    const there = ThreadId.make("thread:import:learned");
+    yield* seed(null, there);
+    yield* importedHistory(there, [{ role: "assistant", text: reply, createdAt: nextAt() }]);
+    yield* TestClock.adjust("1 hour");
+    const moved = DateTime.formatIso(yield* DateTime.now);
+    yield* receiveRows(there, rows);
+    assert.deepEqual(yield* learned(there), [moved, moved]);
+  }).pipe(Effect.provide(withDecisions)),
+);
+
 // Withdrawals under a model that closes whatever it is sent: the prefilter alone keeps these open.
 const withdrawingThread = Effect.fn("withdrawingThread")(function* (
   ...labels: ReadonlyArray<string>

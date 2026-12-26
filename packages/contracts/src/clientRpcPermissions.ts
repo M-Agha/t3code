@@ -114,6 +114,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.phoneAlertsInUse]: AuthOrchestrationOperateScope,
   // Removing other devices' alerts, as `test` sends to one.
   [WS_METHODS.phoneAlertsOthers]: AuthOrchestrationOperateScope,
+  [WS_METHODS.catchUpSetMark]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: AuthOrchestrationOperateScope,
   // An answer, a resume, a start and a cancel each decide what a run's agents do next.
   [WS_METHODS.workflowsAnswer]: AuthOrchestrationOperateScope,

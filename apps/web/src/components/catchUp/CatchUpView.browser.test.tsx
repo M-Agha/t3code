@@ -25,15 +25,44 @@ const leftOut = (...words: ReadonlyArray<string>) =>
 
 /** Every panel with more rows than it shows, each as long as rows get. */
 const FULL: CatchUpModel = {
-  needs: rows("need", 9),
+  needs: rows("need", 9).map((row) => ({
+    ...row,
+    blocks: "merging the slice-1 build and every step that builds on it afterwards",
+    options: ["You enable Codex", "Fable only", "Hold the merge"],
+    oneWay: false,
+  })),
   needsLeftOut: leftOut(
     "older than three days",
     "waiting for usage to come back",
     "paused workflow runs",
   ),
+  notYours: leftOut(
+    "from helpers that ended",
+    "from helpers to their lead agent",
+    "in settled threads",
+    "in workflow steps",
+    "in work for another machine",
+    "in side chats",
+    "in archived threads",
+  ),
+  merged: rows("merge", 14).map((row) => ({
+    key: row.key,
+    line: row.line,
+    url: `https://github.com/acme/web/pull/${row.key}`,
+    at: row.at!,
+  })),
+  mergedTotal: 14,
+  mergedWhere: "13 in dotfiles · 1 in corne-zmk-config",
   replies: rows("reply", 9),
-  finishedLeftOut: leftOut("unread in settled threads"),
-  running: rows("run", 12).map((row, index) => ({ ...row, line: "working", silent: index === 0 })),
+  finishedLeftOut: leftOut("unread replies in settled threads", "unread replies from before then"),
+  decided: rows("choice", 9).map((row, index) => ({ ...row, vetoed: index === 1 })),
+  decidedTotal: 9,
+  decidedLeftOut: leftOut("made inside delegated work, for its lead agent to review"),
+  running: rows("run", 12).map((row, index) => ({
+    ...row,
+    line: "working, 12 helpers at work",
+    silent: index === 0,
+  })),
   runningLeftOut: leftOut("quiet with nothing new", "snoozed", "at work for another machine"),
 };
 
@@ -50,6 +79,7 @@ const setup = (
       environmentId={EnvironmentId.make("env")}
       model={model}
       nowMs={NOW}
+      notice={null}
       otherMachines={["Work Mac"]}
     />,
     { container },
@@ -89,6 +119,11 @@ it("is one column at 390 px, its counts on top and every button 44 px", async ()
     .filter((one) => one.getBoundingClientRect().height < 44)
     .map((one) => one.textContent);
   expect(small).toEqual([]);
+  // A row that says much must not squeeze the thread's name out.
+  const names = [...screen.container.querySelectorAll("section b")].filter(
+    (one) => one.getBoundingClientRect().width < 80 && one.textContent!.includes("thread"),
+  );
+  expect(names.map((one) => one.textContent)).toEqual([]);
 
   await page.getByRole("button", { name: "and 6 more waiting" }).click();
   await expect.element(page.getByRole("link", { name: /^Open need thread 8/ })).toBeInTheDocument();
@@ -101,10 +136,30 @@ it("says that one thing needs you, not need you", async () => {
   expect(screen.container.querySelector("[role=status]")!.textContent).toMatch(/^1 needs you, /);
 });
 
-it("names one reply left out as one", async () => {
+it("names one left out as one: a reply, a question", async () => {
   await using _screen = await setup(
     { width: 1110, height: 808 },
-    { ...FULL, replies: FULL.replies.slice(0, 4) },
+    {
+      ...FULL,
+      replies: FULL.replies.slice(0, 4),
+      notYours: [{ count: 1, words: "in a settled thread" }],
+    },
   );
   await expect.element(page.getByText("and 1 more reply", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "1 other open question is not yours" }).click();
+  await expect.element(page.getByText("That is 1 in a settled thread.")).toBeVisible();
+});
+
+it("gives merged work the rows no reply needs, and one line to the questions that are not yours", async () => {
+  await using _screen = await setup({ width: 1110, height: 808 }, { ...FULL, replies: [] });
+  await expect.element(page.getByText("and 8 more merged")).toBeVisible();
+
+  const others = page.getByRole("button", { name: "77 other open questions are not yours" });
+  await expect.element(page.getByText(/from helpers that ended/)).not.toBeInTheDocument();
+  await others.click();
+  await expect.element(page.getByText(/^They are 11 from helpers that ended/)).toBeVisible();
+  // The panel was full, so it moves to show them whole.
+  const reasons = page.getByText(/^They are 11/).element();
+  const panel = reasons.closest("section")!;
+  expect(reasons.getBoundingClientRect().bottom).toBeLessThan(panel.getBoundingClientRect().bottom);
 });

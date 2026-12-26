@@ -202,6 +202,7 @@ import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
+import * as CatchUp from "./catchUp/CatchUp.ts";
 import * as ThreadDecisions from "./decisions/ThreadDecisions.ts";
 import * as PhoneAlerts from "./push/PhoneAlerts.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
@@ -3526,6 +3527,7 @@ const layerWsRpc = (
           new WorkflowRequestError({ message: error.message });
         const threadDecisions = yield* ThreadDecisions.ThreadDecisions;
         const phoneAlerts = yield* PhoneAlerts.PhoneAlerts;
+        const catchUp = yield* CatchUp.CatchUp;
         const secretRequests = yield* SecretRequests.SecretRequests;
         const feedbackStore = yield* FeedbackStore.FeedbackStore;
         const guestShares = yield* GuestShareService.GuestShareService;
@@ -4139,6 +4141,7 @@ const layerWsRpc = (
           [WS_METHODS.threadDecisionsDismissUnreadLine]: (input) =>
             threadDecisions.dismissUnreadLine(input),
           ...phoneAlertsWsHandlers(phoneAlerts, currentSessionId),
+          ...CatchUp.catchUpWsHandlers(catchUp),
           [WS_METHODS.scheduledTasksSetEnabled]: (input) =>
             Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
               Effect.andThen(scheduledTasks.setEnabled(input)),
@@ -5386,6 +5389,7 @@ export const layer = Layer.unwrap(
     const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
     const threadDecisions = yield* ThreadDecisions.ThreadDecisions;
     const phoneAlerts = yield* PhoneAlerts.PhoneAlerts;
+    const catchUp = yield* CatchUp.CatchUp;
     const peerLinks = yield* PeerLinks.PeerLinks;
     const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
@@ -5435,6 +5439,7 @@ export const layer = Layer.unwrap(
                 Layer.mergeAll(
                   Layer.succeed(ThreadDecisions.ThreadDecisions, threadDecisions),
                   Layer.succeed(PhoneAlerts.PhoneAlerts, phoneAlerts),
+                  Layer.succeed(CatchUp.CatchUp, catchUp),
                 ),
               ),
               Layer.provide(OtlpEndpointCheck.layer),
