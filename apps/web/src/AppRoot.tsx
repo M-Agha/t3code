@@ -5,6 +5,7 @@ import { useGT, useMessages } from "gt-react";
 import { useEffect, useState } from "react";
 
 import { startBackgroundThreadAnnouncements } from "./components/BackgroundThreadAnnouncer";
+import { startLeftPresses } from "./components/catchUp/catchUpPress";
 import { startHostFreezeToasts } from "./components/HostFreezeToastCoordinator";
 import { startLegacyThreadMigrationToast } from "./components/LegacyThreadMigrationToast";
 import { startPermissionUpdateNotices } from "./components/PermissionUpdateNotice";
@@ -39,6 +40,7 @@ function AppNotifications({ router }: { readonly router: AppRouter }) {
       startGuideRunNotifications(appAtomRegistry, router, m),
       startWorkflowNotifications(appAtomRegistry, router, m),
       startPhoneAlerts(appAtomRegistry, router, m),
+      startLeftPresses(),
     ];
     if (isElectron) stop.push(startDesktopUpdateLaunchNotice(m));
     return () => {

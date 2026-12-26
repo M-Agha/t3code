@@ -5,7 +5,7 @@ import {
   ThreadDecisionOption,
   type ThreadDecisionQuestion,
 } from "@t3tools/contracts/threadDecisions";
-import { answerPart, splitQuestion } from "@t3tools/shared/sessionKit/decisions";
+import { answerPart, closingFor, splitQuestion } from "@t3tools/shared/sessionKit/decisions";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -184,7 +184,7 @@ export const decisionSql = (sql: SqlClient.SqlClient) => {
   `;
 
   /** The user's messages with a veto line that reached, or wait to reach, the agent; `where` over `message`. */
-  const vetoMessages = (where: Statement.Fragment) => sql<VetoMessage>`
+  const vetoMessages = (where: Statement.Fragment) => sql<UserMessage>`
     SELECT message.thread_id AS "threadId", message.created_at AS "createdAt",
       json_extract(message.payload_json, '$.text') AS text
     FROM orchestration_v2_projection_messages AS message
@@ -207,7 +207,36 @@ export const decisionSql = (sql: SqlClient.SqlClient) => {
   };
 };
 
-interface VetoMessage {
+/**
+ * The open questions that wait on their user still. The Tracker reads a message sent while the agent works
+ * once its run ends, so until then an answered question's row stays open: `unread`, its thread's messages it
+ * has not read yet, oldest first, are read here by its own rules for an explicit answer (`closingFor`).
+ */
+export const stillWaiting = <
+  Row extends Pick<QuestionRow, "label" | "sourceMessageId" | "askedAt" | "askedInRun"> & {
+    readonly threadId: string;
+  },
+>(
+  open: ReadonlyArray<Row>,
+  unread: ReadonlyArray<UserMessage>,
+): ReadonlyArray<Row> =>
+  unread.reduce((left, message) => {
+    const asked = left.filter(
+      (row) => row.threadId === message.threadId && row.askedAt < message.createdAt,
+    );
+    const { answered, dropped } = closingFor(
+      message.text,
+      asked.map(({ label, askedAt, askedInRun, sourceMessageId }) => ({
+        label,
+        askedAt,
+        turn: askedInRun ?? sourceMessageId,
+      })),
+    );
+    const closed = new Set([...answered, ...dropped]);
+    return left.filter((row) => !(asked.includes(row) && closed.has(row.label)));
+  }, open);
+
+interface UserMessage {
   readonly threadId: string;
   readonly createdAt: string;
   readonly text: string;
@@ -217,7 +246,7 @@ interface VetoMessage {
  * Whether a choice is vetoed: a message its user sent after it holds the panel's line `Veto: <text>`,
  * trimmed as the panel reads its draft.
  */
-export const vetoedBy = (messages: ReadonlyArray<VetoMessage>) => {
+export const vetoedBy = (messages: ReadonlyArray<UserMessage>) => {
   const read = messages.map((message) => ({
     ...message,
     lines: new Set(message.text.split("\n").map((line) => line.trim())),

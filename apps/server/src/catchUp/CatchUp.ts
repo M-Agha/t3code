@@ -1,4 +1,5 @@
-import { MessageId } from "@t3tools/contracts/baseSchemas";
+import type { AuthSessionId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, MessageId } from "@t3tools/contracts/baseSchemas";
 import {
   CATCH_UP_LIST_LIMIT,
   CatchUpError,
@@ -7,13 +8,20 @@ import {
   type CatchUpNotYours,
   type CatchUpQuestion,
   type CatchUpReading,
+  type CatchUpSend,
+  type CatchUpSendInput,
+  type CatchUpSendResult,
   type CatchUpSetMarkInput,
   type CatchUpSnapshot,
+  catchUpAnswerMessage,
+  catchUpChoices,
+  catchUpWrongMessage,
   questionOwner,
 } from "@t3tools/contracts/catchUp";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { ENDED_RUN_STATUSES } from "@t3tools/contracts/threadDecisions";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import * as Context from "effect/Context";
@@ -27,11 +35,15 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { toThreadDecisionQuestion, vetoedBy } from "../decisions/questionRows.ts";
 import * as ThreadDecisions from "../decisions/ThreadDecisions.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import type * as ServerRuntimeStartup from "../serverRuntimeStartup.ts";
 import { threadPullRequestKeyOf } from "../sourceControl/threadPullRequests.ts";
+import * as Workflows from "../workflows/Workflows.ts";
 import * as CatchUpStore from "./CatchUpStore.ts";
 
 // Fork-only (FORK.md, "The catch-up page").
@@ -50,8 +62,16 @@ const RETRY = "10 seconds";
  * read every few minutes, but the Mac may have slept. Ceiling: one read later than this never shows.
  */
 const LATE_MERGE_MS = 3 * DAY_MS;
+/**
+ * How many presses that sent no message are remembered, so one repeated acts once and says so. A press is
+ * good for 5 minutes. Ceiling: a restart forgets them; its repeat then reads as "has changed".
+ */
+const REMEMBERED_PRESSES = 100;
 
-/** What changes the page beside the Tracker's own rows: a thread's place, its pull requests, its helpers. */
+/**
+ * What changes the page beside the Tracker's own rows: a thread's place, its pull requests, its helpers, and
+ * a message of the owner, which answers a question or vetoes a choice before the Tracker reads it.
+ */
 const EVENT_TYPES = [
   "thread.settled",
   "thread.unsettled",
@@ -62,7 +82,14 @@ const EVENT_TYPES = [
   "thread.pull-request-link-updated",
   "subagent.updated",
   "run.updated",
+  "message.updated",
 ] as const satisfies ReadonlyArray<OrchestrationV2DomainEvent["type"]>;
+
+/** Whether such an event can change it: not a run that goes on, nor the agent's own words. */
+const mayChange = (event: OrchestrationV2DomainEvent) => {
+  if (event.type === "run.updated") return ENDED_RUN_STATUSES.has(event.payload.status);
+  return event.type !== "message.updated" || event.payload.role === "user";
+};
 
 export class CatchUp extends Context.Service<
   CatchUp,
@@ -74,6 +101,11 @@ export class CatchUp extends Context.Service<
      */
     readonly subscribe: Stream.Stream<CatchUpReading>;
     readonly setMark: (input: CatchUpSetMarkInput) => Effect.Effect<void, CatchUpError>;
+    /** Sends a press if what it answers still stands. `answeredBy`: who a workflow's answer is from. */
+    readonly send: (
+      input: CatchUpSendInput,
+      answeredBy: { readonly label: string; readonly sessionId: string },
+    ) => Effect.Effect<CatchUpSendResult, CatchUpError>;
   }
 >()("t3/catchUp/CatchUp") {}
 
@@ -100,6 +132,10 @@ export const layer = Layer.effect(
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const decisions = yield* ThreadDecisions.ThreadDecisions;
     const events = yield* EventSink.EventSinkV2;
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const workflows = yield* Workflows.Workflows;
+    const sends = yield* KeyedLock.make<string>();
+    const actedOn = yield* Ref.make<ReadonlyArray<MessageId>>([]);
     /** The mark moved: every page reads at once. */
     const markMoved = yield* PubSub.sliding<void>(1);
     const failWith = (message: string) => (cause: unknown) =>
@@ -185,6 +221,7 @@ export const layer = Layer.effect(
       const open = yield* store.openQuestions;
       const decided = yield* store.decided(since.at);
       const answered = yield* store.agentAnswered(since.at);
+      const unread = yield* store.unreadThreads;
       const requests = yield* pullRequests(mark, Date.parse(since.at), nowMs);
 
       const notYours: { -readonly [K in keyof CatchUpNotYours]: number } = {
@@ -242,7 +279,9 @@ export const layer = Layer.effect(
         })),
         decidedTotal: ownChoices.length,
         decidedByHelpers: decided.length - ownChoices.length,
-        agentAnswered: answered.filter(own).map(toQuestion),
+        agentAnswered: answered
+          .filter(own)
+          .map((row) => ({ ...toQuestion(row), canBringBack: !unread.has(row.threadId) })),
         merged: requests.merged.slice(0, CATCH_UP_LIST_LIMIT),
         mergedTotal: requests.merged.length,
         openPullRequests: requests.open,
@@ -262,13 +301,13 @@ export const layer = Layer.effect(
           [
             decisions.changed.pipe(Stream.as(undefined)),
             ...EVENT_TYPES.map((eventType) =>
-              events.stream({ afterSequence, eventType, bounded: true }).pipe(
-                Stream.filter(
-                  ({ event }) =>
-                    event.type !== "run.updated" || ENDED_RUN_STATUSES.has(event.payload.status),
+              // Every step of every reply is a message's event: bounded, a burst of them would end this.
+              events
+                .stream({ afterSequence, eventType, bounded: eventType !== "message.updated" })
+                .pipe(
+                  Stream.filter(({ event }) => mayChange(event)),
+                  Stream.as(undefined),
                 ),
-                Stream.as(undefined),
-              ),
             ),
           ],
           { concurrency: "unbounded" },
@@ -325,9 +364,96 @@ export const layer = Layer.effect(
       }),
     ).pipe(Stream.changesWith((previous, next) => Equal.equals(said(previous), said(next))));
 
+    /**
+     * What an answer or a Wrong sends, written from the server's own row; undefined when that row is not as
+     * the page showed it: answered, asked anew, vetoed, or without the choice the press names.
+     */
+    const messageOf = Effect.fn("CatchUp.messageOf")(function* (
+      send: Extract<CatchUpSend, { readonly kind: "answer" | "wrong" }>,
+    ) {
+      if (send.kind === "answer") {
+        const asked = (yield* store.openQuestions).find(
+          (row) =>
+            row.threadId === send.threadId &&
+            row.label === send.label &&
+            row.sourceMessageId === send.sourceMessageId,
+        );
+        return asked !== undefined &&
+          catchUpChoices(toThreadDecisionQuestion(asked)).includes(send.choice)
+          ? catchUpAnswerMessage(asked.label, send.choice)
+          : undefined;
+      }
+      const choice = yield* store.choice(send);
+      if (choice === undefined) return undefined;
+      const vetoes = yield* store.vetoes([send.threadId], choice.createdAt);
+      return vetoedBy(vetoes)({ threadId: send.threadId, ...choice })
+        ? undefined
+        : catchUpWrongMessage(choice.text);
+    });
+
+    // One at a time for a thread or a run, so the second of two devices' answers finds the first one's
+    // message. Between the check and the send an agent can still ask anew, or the owner answer in the
+    // thread: a few milliseconds, as between reading a question and pressing Enter in the composer.
+    const sendIfStands = Effect.fnUntraced(function* (
+      { messageId, send }: CatchUpSendInput,
+      answeredBy: { readonly label: string; readonly sessionId: string },
+    ) {
+      const commandId = CommandId.make(`catch-up:${messageId}`);
+      // It went out before: the reply to that was lost with the connection, or another tab sent it.
+      if (yield* threads.hasAcceptedReceipt(commandId)) return { sent: true };
+      if ((yield* Ref.get(actedOn)).includes(messageId)) return { sent: true };
+      const acted = Ref.update(actedOn, (all) => [...all, messageId].slice(-REMEMBERED_PRESSES));
+      switch (send.kind) {
+        case "workflow": {
+          const waits = (yield* workflows.questions).some(
+            ({ runId, name, askedAt }) =>
+              runId === send.runId && name === send.name && askedAt === send.askedAt,
+          );
+          if (!waits) return { sent: false };
+          // The run refuses a choice its question does not offer.
+          yield* workflows.answer(send.runId, send.name, { choice: send.choice }, answeredBy);
+          yield* acted;
+          break;
+        }
+        case "reopen":
+          if (!(yield* store.isAgentAnswered(send))) return { sent: false };
+          if ((yield* store.unreadThreads).has(send.threadId)) return { sent: false };
+          yield* decisions.reopen(send);
+          yield* acted;
+          break;
+        default: {
+          const text = yield* messageOf(send);
+          if (text === undefined) return { sent: false };
+          // As the composer sends it: a running turn takes it as a steer where it can, else it is the
+          // next turn, and the thread keeps its own modes.
+          yield* threads.dispatch({
+            type: "message.dispatch",
+            commandId,
+            createdBy: "user",
+            creationSource: "web",
+            threadId: send.threadId,
+            messageId,
+            text,
+            attachments: [],
+            deliveryIntent: "auto",
+            dispatchMode: { type: "start_immediately" },
+          });
+        }
+      }
+      return { sent: true };
+    });
+
     return CatchUp.of({
       snapshot,
       subscribe,
+      send: Effect.fn("CatchUp.send")(function (input, answeredBy) {
+        return sends
+          .withLock(
+            input.send.kind === "workflow" ? input.send.runId : input.send.threadId,
+            sendIfStands(input, answeredBy),
+          )
+          .pipe(Effect.catch(failWith("Could not send this. Try again, or answer in its thread.")));
+      }),
       setMark: Effect.fn("CatchUp.setMark")(function* (input) {
         const moved = yield* store
           .setMark(input)
@@ -344,7 +470,29 @@ export const layer = Layer.effect(
   }),
 );
 
-export const catchUpWsHandlers = (catchUp: CatchUp["Service"]) => ({
+/** `enqueue` holds a command until the server has started; a page can connect before that. */
+export const catchUpWsHandlers = (
+  catchUp: CatchUp["Service"],
+  client: {
+    readonly enqueue: ServerRuntimeStartup.ServerRuntimeStartup["Service"]["enqueueCommand"];
+    readonly sessionId: AuthSessionId;
+    readonly sessions: ReturnType<EnvironmentAuth.EnvironmentAuth["Service"]["listClientSessions"]>;
+  },
+) => ({
   [WS_METHODS.catchUpSubscribe]: (_input: unknown) => catchUp.subscribe,
   [WS_METHODS.catchUpSetMark]: (input: CatchUpSetMarkInput) => catchUp.setMark(input),
+  [WS_METHODS.catchUpSend]: (input: CatchUpSendInput) =>
+    client.sessions.pipe(
+      Effect.map((sessions) => sessions.find((session) => session.current)?.client),
+      Effect.orElseSucceed(() => undefined),
+      Effect.map((device) => ({
+        label: EnvironmentAuth.clientSessionLabel(device),
+        sessionId: client.sessionId,
+      })),
+      Effect.flatMap((answeredBy) => client.enqueue(catchUp.send(input, answeredBy))),
+      Effect.catchTags({
+        ServerRuntimeStartupError: () =>
+          Effect.fail(new CatchUpError({ message: "The server is not ready." })),
+      }),
+    ),
 });

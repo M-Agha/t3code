@@ -1,6 +1,9 @@
 import type { CatchUpMark, QuestionThreadFacts } from "@t3tools/contracts/catchUp";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ThreadDecisionOrigin } from "@t3tools/contracts/threadDecisions";
+import type {
+  ThreadDecisionOrigin,
+  ThreadDecisionQuestionInput,
+} from "@t3tools/contracts/threadDecisions";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -9,7 +12,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 import type * as Statement from "effect/sql/Statement";
 
-import { decisionSql, type QuestionRow } from "../decisions/questionRows.ts";
+import { decisionSql, type QuestionRow, stillWaiting } from "../decisions/questionRows.ts";
 
 // Fork-only (FORK.md, "The catch-up page"): the page's reads over every thread at once. Of upstream's tables
 // it only reads. The fork's own hold hundreds of rows and are scanned; past tens of thousands, give the open
@@ -50,6 +53,7 @@ export class CatchUpStore extends Context.Service<
     }) => Sql<boolean>;
     /** When the owner sent each of their own messages after `after`, oldest first. */
     readonly ownMessageTimes: (after: string) => Sql<ReadonlyArray<string>>;
+    /** Those that wait on the owner still: one answered in a message the Tracker has yet to read does not. */
     readonly openQuestions: Sql<ReadonlyArray<CatchUpQuestionRow>>;
     /**
      * Questions their own agent closed as answered, learned after `after`, newest first. "Learned" is
@@ -58,6 +62,19 @@ export class CatchUpStore extends Context.Service<
     readonly agentAnswered: (after: string) => Sql<ReadonlyArray<CatchUpQuestionRow>>;
     /** Choices made without asking, learned after `after`, newest first. */
     readonly decided: (after: string) => Sql<ReadonlyArray<CatchUpDecidedRow>>;
+    /**
+     * The threads, of those with a question that is open or that their agent answered, where the Tracker has
+     * yet to read a message of the owner. It may close a question brought back before then, so that waits.
+     */
+    readonly unreadThreads: Sql<ReadonlySet<string>>;
+    /** Whether the question is still this asking, and closed by its own agent. */
+    readonly isAgentAnswered: (input: ThreadDecisionQuestionInput) => Sql<boolean>;
+    /** The choice, while its reply is still in the thread. */
+    readonly choice: (input: {
+      readonly threadId: string;
+      readonly messageId: string;
+      readonly ordinal: number;
+    }) => Sql<{ readonly text: string; readonly createdAt: string } | undefined>;
     /** The user's messages after `after` with a veto line, in these threads. */
     readonly vetoes: (
       threadIds: ReadonlyArray<string>,
@@ -104,7 +121,7 @@ export const layer = Layer.effect(
   CatchUpStore,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const { userAuthored, questionColumns, vetoMessages } = decisionSql(sql);
+    const { userAuthored, reached, questionColumns, vetoMessages } = decisionSql(sql);
 
     // Over a left-joined threads row named `thread`; IS keeps each 0 or 1 where a field, or the thread, is absent.
     // The statuses are ProjectionStore's ENDED_SUBAGENT_STATUSES: any other is a task still open.
@@ -133,6 +150,30 @@ export const layer = Layer.effect(
           ON thread.thread_id = fork_thread_decision_questions.thread_id
         WHERE ${where}
       `.pipe(Effect.map((rows) => rows.map((row) => ({ ...row, ...factsOf(row) }))));
+
+    // The owner's messages past what the Tracker has read of each thread with a question below. CROSS JOIN
+    // keeps that order, so each thread's index of messages starts at the message read last.
+    const unreadMessages = sql<{
+      readonly threadId: string;
+      readonly createdAt: string;
+      readonly text: string;
+    }>`
+      SELECT message.thread_id AS "threadId", message.created_at AS "createdAt",
+        json_extract(message.payload_json, '$.text') AS text
+      FROM (
+        SELECT DISTINCT thread_id FROM fork_thread_decision_questions
+        WHERE state = 'open' OR (state = 'answered' AND settled_by = 'agent')
+      ) AS asked
+      LEFT JOIN fork_thread_decision_sync AS sync ON sync.thread_id = asked.thread_id
+      CROSS JOIN orchestration_v2_projection_messages AS message
+        ON message.thread_id = asked.thread_id
+        AND (message.created_at, message.message_id) >
+          (COALESCE(sync.after_created_at, ''), COALESCE(sync.after_message_id, ''))
+      LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = message.run_id
+      WHERE message.role = 'user' AND ${userAuthored()} AND ${reached()}
+        AND json_extract(message.payload_json, '$.text') IS NOT NULL
+      ORDER BY message.created_at, message.message_id
+    `;
 
     const mark = sql<{ readonly seenAt: string | null; readonly merges: string | null }>`
       SELECT seen_at AS "seenAt", merges_json AS merges FROM fork_catch_up WHERE id = 1
@@ -173,8 +214,14 @@ export const layer = Layer.effect(
           ORDER BY message.created_at
         `.pipe(Effect.map((rows) => rows.map((row) => row.at)));
       }),
-      openQuestions: questions(sql`state = 'open' ORDER BY asked_at`).pipe(
-        Effect.withSpan("CatchUpStore.openQuestions"),
+      openQuestions: Effect.gen(function* () {
+        // The messages first: one the Tracker reads in between is then also in the questions it closed.
+        const unread = yield* unreadMessages;
+        return stillWaiting(yield* questions(sql`state = 'open' ORDER BY asked_at`), unread);
+      }).pipe(Effect.withSpan("CatchUpStore.openQuestions")),
+      unreadThreads: Effect.map(
+        unreadMessages,
+        (messages) => new Set(messages.map(({ threadId }) => threadId)),
       ),
       agentAnswered: Effect.fn("CatchUpStore.agentAnswered")(function (after: string) {
         return questions(
@@ -194,6 +241,24 @@ export const layer = Layer.effect(
           ORDER BY MAX(choice.created_at, COALESCE(choice.recorded_at, '')) DESC,
             choice.created_at DESC, choice.ordinal
         `.pipe(Effect.map((rows) => rows.map((row) => ({ ...row, ...factsOf(row) }))));
+      }),
+      isAgentAnswered: Effect.fn("CatchUpStore.isAgentAnswered")(function ({
+        threadId,
+        label,
+        sourceMessageId,
+      }: ThreadDecisionQuestionInput) {
+        return sql`
+          SELECT 1 FROM fork_thread_decision_questions
+          WHERE thread_id = ${threadId} AND label = ${label}
+            AND source_message_id = ${sourceMessageId}
+            AND state = 'answered' AND settled_by = 'agent'
+        `.pipe(Effect.map((rows) => rows.length > 0));
+      }),
+      choice: Effect.fn("CatchUpStore.choice")(function ({ threadId, messageId, ordinal }) {
+        return sql<{ readonly text: string; readonly createdAt: string }>`
+          SELECT text, created_at AS "createdAt" FROM fork_thread_decided_without_asking
+          WHERE thread_id = ${threadId} AND message_id = ${messageId} AND ordinal = ${ordinal}
+        `.pipe(Effect.map(([row]) => row));
       }),
       vetoes: (threadIds, after) =>
         threadIds.length === 0

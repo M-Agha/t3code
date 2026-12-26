@@ -1,7 +1,17 @@
 import * as Schema from "effect/Schema";
 
-import { ForwardCompatibleArray, IsoDateTime, PositiveInt, ThreadId } from "./baseSchemas.ts";
-import { ThreadDecidedWithoutAsking, ThreadDecisionQuestion } from "./threadDecisions.ts";
+import {
+  ForwardCompatibleArray,
+  IsoDateTime,
+  MessageId,
+  PositiveInt,
+  ThreadId,
+} from "./baseSchemas.ts";
+import {
+  ThreadDecidedWithoutAsking,
+  ThreadDecisionQuestion,
+  ThreadDecisionQuestionInput,
+} from "./threadDecisions.ts";
 
 // Fork-only (FORK.md, "The catch-up page"): what the page needs that no client holds. Threads, their
 // requests and their runs come from the thread list, workflow questions from `workflows.subscribe`.
@@ -64,6 +74,13 @@ export const CatchUpQuestion = Schema.Struct({
 });
 export type CatchUpQuestion = typeof CatchUpQuestion.Type;
 
+/** A question its agent closed as answered. */
+export const CatchUpAgentAnswered = Schema.Struct({
+  ...CatchUpQuestion.fields,
+  /** Not while the Tracker has yet to read a message of the owner there, which may close it again. */
+  canBringBack: Schema.Boolean,
+});
+
 export const CatchUpDecided = Schema.Struct({
   ...CatchUpThread,
   headline,
@@ -118,7 +135,7 @@ export const CatchUpSnapshot = Schema.Struct({
   /** Choices made since then inside delegated work, which the agent that leads it reviews. */
   decidedByHelpers: Schema.Int,
   /** Questions of the owner's threads their agent closed as answered since then. */
-  agentAnswered: ForwardCompatibleArray(CatchUpQuestion),
+  agentAnswered: ForwardCompatibleArray(CatchUpAgentAnswered),
   merged: ForwardCompatibleArray(CatchUpMerged),
   mergedTotal: Schema.Int,
   openPullRequests: Schema.Int,
@@ -144,6 +161,67 @@ export const CatchUpSetMarkInput = Schema.Struct({
   expected: Schema.NullOr(IsoDateTime),
 });
 export type CatchUpSetMarkInput = typeof CatchUpSetMarkInput.Type;
+
+/** What a press can answer a question with: its options, by their labels, or its pick where it has none. */
+export const catchUpChoices = ({
+  options,
+  pick,
+}: Pick<ThreadDecisionQuestion, "options" | "pick">): ReadonlyArray<string> =>
+  options?.map(({ label }) => label) ?? (pick === "" ? [] : [pick]);
+
+/** What an answer sends to the question's thread: the line the Tracker reads, `Q7: yes`. */
+export const catchUpAnswerMessage = (label: string, choice: string): string =>
+  `${label}: ${choice}`;
+
+/**
+ * What "Wrong" sends to a choice's thread. The first line is the one the Tracker reads, so the choice
+ * turns Vetoed there and on the page; the second is for the agent.
+ */
+export const catchUpWrongMessage = (choice: string): string =>
+  `Veto: ${choice}
+You decided this without asking me, and it is wrong. Stop what builds on it and ask me.`;
+
+/**
+ * One press of the page. Each names what it answers as the page showed it (a question by its asking,
+ * a workflow's by when it was asked), so the server can tell that it still stands. None carries a
+ * message: the server writes it from its own row, so this is no second way to send any text.
+ */
+export const CatchUpSend = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("answer"),
+    ...ThreadDecisionQuestionInput.fields,
+    /** One of the question's `catchUpChoices`. */
+    choice: Schema.String,
+  }),
+  /** Says a choice made without asking is wrong. */
+  Schema.Struct({
+    kind: Schema.Literal("wrong"),
+    threadId: ThreadId,
+    messageId: MessageId,
+    ordinal: Schema.Int,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("workflow"),
+    runId: Schema.String,
+    name: Schema.String,
+    askedAt: Schema.String,
+    choice: Schema.String,
+  }),
+  /** Brings back a question its agent answered. */
+  Schema.Struct({ kind: Schema.Literal("reopen"), ...ThreadDecisionQuestionInput.fields }),
+]);
+export type CatchUpSend = typeof CatchUpSend.Type;
+
+export const CatchUpSendInput = Schema.Struct({
+  /** The id of the message it sends, if it sends one; the same press sent twice acts once. */
+  messageId: MessageId,
+  send: CatchUpSend,
+});
+export type CatchUpSendInput = typeof CatchUpSendInput.Type;
+
+/** `sent: false`: what it answers has changed since the page showed it, and nothing went out. */
+export const CatchUpSendResult = Schema.Struct({ sent: Schema.Boolean });
+export type CatchUpSendResult = typeof CatchUpSendResult.Type;
 
 export class CatchUpError extends Schema.TaggedError<CatchUpError>()("CatchUpError", {
   message: Schema.String,

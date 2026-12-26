@@ -1,12 +1,13 @@
 import "~/index.css";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { expect, it } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import { emulateDevice } from "../../../test/touchDevice";
 import type { CatchUpModel, CatchUpRow } from "./catchUp.logic";
 import { CatchUpView } from "./CatchUpView";
+import { type CatchUpPress, usePressedActions } from "./pressedActions";
 
 const NOW = Date.parse("2026-12-25T20:00:00.000Z");
 const LONG =
@@ -23,12 +24,35 @@ const rows = (name: string, count: number): ReadonlyArray<CatchUpRow> =>
 const leftOut = (...words: ReadonlyArray<string>) =>
   words.map((one) => ({ count: 11, words: one }));
 
+const says = (row: CatchUpRow, words: string, text: string): CatchUpPress => ({
+  key: row.key,
+  says: words,
+  title: "Sending",
+  description: text,
+  send: {
+    kind: "wrong",
+    threadId: ThreadId.make(row.key),
+    messageId: MessageId.make("reply"),
+    ordinal: 0,
+  },
+});
+
+/** What the sidebar (256 px at least) and the header (52) leave of 1366 x 860. */
+const DESKTOP = { width: 1110, height: 808 };
+
 /** Every panel with more rows than it shows, each as long as rows get. */
 const FULL: CatchUpModel = {
-  needs: rows("need", 9).map((row) => ({
+  needs: rows("need", 9).map((row, index) => ({
     ...row,
-    blocks: "merging the slice-1 build and every step that builds on it afterwards",
-    options: ["You enable Codex", "Fable only", "Hold the merge"],
+    picked: true,
+    // A workflow's question says more; one row of the three shown.
+    about: index === 0 ? LONG : null,
+    blocks:
+      index === 0 ? null : "merging the slice-1 build and every step that builds on it afterwards",
+    answers: ["You enable Codex", "Fable only", "Hold the merge"].map((label) => ({
+      label,
+      press: says(row, label, `Q7: ${label}`),
+    })),
     oneWay: false,
   })),
   needsLeftOut: leftOut(
@@ -55,7 +79,13 @@ const FULL: CatchUpModel = {
   mergedWhere: "13 in dotfiles · 1 in corne-zmk-config",
   replies: rows("reply", 9),
   finishedLeftOut: leftOut("unread replies in settled threads", "unread replies from before then"),
-  decided: rows("choice", 9).map((row, index) => ({ ...row, vetoed: index === 1 })),
+  decided: rows("choice", 9).map((row, index) => ({
+    ...row,
+    vetoed: index === 1,
+    message: "Veto: Kept it.\nStop.",
+    wait: null,
+    press: index === 1 ? null : says(row, "it is wrong", "Veto: Kept it.\nStop."),
+  })),
   decidedTotal: 9,
   decidedLeftOut: leftOut("made inside delegated work, for its lead agent to review"),
   running: rows("run", 12).map((row, index) => ({
@@ -69,6 +99,7 @@ const FULL: CatchUpModel = {
 const setup = (
   size: { readonly width: number; readonly height: number },
   model: CatchUpModel = FULL,
+  press: (press: CatchUpPress) => void = () => {},
 ) => {
   const container = document.createElement("div");
   container.className = "flex flex-col";
@@ -81,6 +112,7 @@ const setup = (
       nowMs={NOW}
       notice={null}
       otherMachines={["Work Mac"]}
+      press={press}
     />,
     { container },
   );
@@ -92,10 +124,16 @@ const overflow = (element: Element) => ({
   across: element.scrollWidth - element.clientWidth,
 });
 
+/** The row pressed as the app holds it, until the test ends. */
+const holding = (): Disposable & { readonly press: (press: CatchUpPress) => void } => ({
+  press: (one) =>
+    usePressedActions.setState(new Map([[one.key, { says: one.says, sent: false }]]), true),
+  [Symbol.dispose]: () => usePressedActions.setState(new Map(), true),
+});
+
 it("holds four full panels on a 1366 x 860 screen beside the sidebar, with nothing cut off", async () => {
   await using _device = await emulateDevice({ width: 1366, height: 860 }, { touch: false });
-  // The sidebar takes 256 px at least, the header 52.
-  await using screen = await setup({ width: 1110, height: 808 });
+  await using screen = await setup(DESKTOP);
   await expect.element(page.getByText("and 6 more waiting")).toBeVisible();
 
   const parts = [
@@ -126,32 +164,41 @@ it("is one column at 390 px, its counts on top and every button 44 px", async ()
   expect(names.map((one) => one.textContent)).toEqual([]);
 
   await page.getByRole("button", { name: "and 6 more waiting" }).click();
-  await expect.element(page.getByRole("link", { name: /^Open need thread 8/ })).toBeInTheDocument();
+  await expect
+    .element(page.getByRole("link", { name: /^Read it: need thread 8/ }))
+    .toBeInTheDocument();
 });
 
 it("says that one thing needs you, not need you", async () => {
-  const size = { width: 1110, height: 808 };
-  await using screen = await setup(size, { ...FULL, needs: FULL.needs.slice(0, 1) });
+  await using screen = await setup(DESKTOP, { ...FULL, needs: FULL.needs.slice(0, 1) });
   await expect.element(page.getByRole("region", { name: "1 needs you" })).toBeVisible();
   expect(screen.container.querySelector("[role=status]")!.textContent).toMatch(/^1 needs you, /);
 });
 
+it("says why a question cannot be brought back yet, in place of its button", async () => {
+  const wait = "Bring back works once its agent is done";
+  const [row] = FULL.decided;
+  await using _screen = await setup(DESKTOP, {
+    ...FULL,
+    decided: [{ ...row!, message: null, press: null, wait }],
+  });
+  await expect.element(page.getByText(wait)).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Bring back/ })).not.toBeInTheDocument();
+});
+
 it("names one left out as one: a reply, a question", async () => {
-  await using _screen = await setup(
-    { width: 1110, height: 808 },
-    {
-      ...FULL,
-      replies: FULL.replies.slice(0, 4),
-      notYours: [{ count: 1, words: "in a settled thread" }],
-    },
-  );
+  await using _screen = await setup(DESKTOP, {
+    ...FULL,
+    replies: FULL.replies.slice(0, 4),
+    notYours: [{ count: 1, words: "in a settled thread" }],
+  });
   await expect.element(page.getByText("and 1 more reply", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "1 other open question is not yours" }).click();
   await expect.element(page.getByText("That is 1 in a settled thread.")).toBeVisible();
 });
 
 it("gives merged work the rows no reply needs, and one line to the questions that are not yours", async () => {
-  await using _screen = await setup({ width: 1110, height: 808 }, { ...FULL, replies: [] });
+  await using _screen = await setup(DESKTOP, { ...FULL, replies: [] });
   await expect.element(page.getByText("and 8 more merged")).toBeVisible();
 
   const others = page.getByRole("button", { name: "77 other open questions are not yours" });
@@ -162,4 +209,56 @@ it("gives merged work the rows no reply needs, and one line to the questions tha
   const reasons = page.getByText(/^They are 11/).element();
   const panel = reasons.closest("section")!;
   expect(reasons.getBoundingClientRect().bottom).toBeLessThan(panel.getBoundingClientRect().bottom);
+});
+
+it("answers with one press, moves on to the next row, and says what is sent until its Undo passes", async () => {
+  using held = holding();
+  const press = vi.fn(held.press);
+  await using _screen = await setup(DESKTOP, FULL, press);
+  await page.getByRole("button", { name: "Fable only" }).first().click();
+  expect(press.mock.calls).toEqual([[says(FULL.needs[0]!, "Fable only", "Q7: Fable only")]]);
+
+  await expect.element(page.getByText("Sending: Fable only")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Undo" })).toBeVisible();
+  // Two of the three rows shown still offer their answers, and the next one has the focus.
+  expect(page.getByRole("button", { name: "Fable only" }).elements()).toHaveLength(2);
+  const next = page.getByRole("button", { name: "You enable Codex" }).first().element();
+  expect(document.activeElement).toBe(next);
+});
+
+it("gives a question that cannot be undone no answer button, only the way to read it", async () => {
+  const needs = FULL.needs.slice(0, 1).map((need) => ({ ...need, oneWay: true }));
+  await using _screen = await setup(DESKTOP, { ...FULL, needs });
+  await expect.element(page.getByText(/^Cannot be undone, so read it first/)).toBeVisible();
+  await expect.element(page.getByRole("link", { name: /^Read it: need thread 0/ })).toBeVisible();
+  expect(page.getByRole("button", { name: "Fable only" }).elements()).toEqual([]);
+});
+
+it("marks the agent's pick, and no answer of a question that comes with none", async () => {
+  const [picked, plain] = FULL.needs;
+  const needs = [picked!, { ...plain!, picked: false }];
+  await using _screen = await setup(DESKTOP, { ...FULL, needs });
+  const strong = () =>
+    page
+      .getByRole("button", { name: /^(You enable Codex|Fable only)$/ })
+      .elements()
+      .map((button) => button.classList.contains("bg-primary"));
+  await expect.element(page.getByRole("button", { name: "Fable only" }).first()).toBeVisible();
+  expect(strong()).toEqual([true, false, false, false]);
+});
+
+it("shows Wrong's whole message, and sends it only from there", async () => {
+  const press = vi.fn();
+  await using _screen = await setup(DESKTOP, FULL, press);
+  await page
+    .getByRole("button", { name: /^Wrong/ })
+    .first()
+    .click();
+  await expect.element(page.getByText("Veto: Kept it. Stop.")).toBeVisible();
+  expect(press).not.toHaveBeenCalled();
+
+  await expect.element(page.getByRole("button", { name: "Send" })).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  expect(press).toHaveBeenCalledTimes(1);
+  await expect.element(page.getByText("Veto: Kept it. Stop.")).not.toBeInTheDocument();
 });
