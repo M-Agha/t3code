@@ -17,22 +17,33 @@ const isInstalledWebApp = (): boolean =>
     // Safari on iPadOS marks its Home Screen apps this way too.
     Reflect.get(navigator, "standalone") === true);
 
-/** The launch's thread until the page uses it or rules it out; "none" once decided against. */
-let launch: { readonly thread: ScopedThreadRef } | "none" | undefined;
+/**
+ * The launch's thread, or the catch-up page (FORK.md, "The catch-up page"), until the page uses it
+ * or rules it out; "none" once decided against.
+ */
+let launch: { readonly thread: ScopedThreadRef } | "catch-up" | "none" | undefined;
 
 /**
- * Decided by the page's first load: only a load that starts at / is a launch. Any other start, and
- * every later visit or redirect to /, opens a draft as upstream does.
+ * Decided by the page's first load: only a load that starts at / is a launch. An installed web app
+ * reopens its last thread; any other launch shows the catch-up page. Every other start, and every
+ * later visit or redirect to /, opens a draft as upstream does.
  */
 export const noteFirstLoad = (pathname: string): void => {
   if (launch !== undefined) return;
-  const thread = pathname === "/" && isInstalledWebApp() ? readLastShownThread() : null;
-  launch = thread === null ? "none" : { thread };
+  if (pathname !== "/") {
+    launch = "none";
+    return;
+  }
+  const thread = isInstalledWebApp() ? readLastShownThread() : null;
+  launch = thread === null ? "catch-up" : { thread };
 };
 
 /** The thread the launch is still to open, until `endLaunch`. */
 export const pendingLaunchThread = (): ScopedThreadRef | null =>
   typeof launch === "object" ? launch.thread : null;
+
+/** Whether this launch shows the catch-up page where / would start a draft, until `endLaunch`. */
+export const launchesToCatchUp = (): boolean => launch === "catch-up";
 
 export const endLaunch = (): void => {
   launch = "none";

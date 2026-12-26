@@ -16,7 +16,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/
 import { SidebarInset } from "../components/ui/sidebar";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { pickHomeProject } from "../homeDraft";
-import { endLaunch, pendingLaunchThread } from "../lastShownThread";
+import { endLaunch, launchesToCatchUp, pendingLaunchThread } from "../lastShownThread";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { isLiveSheetStep } from "../hooks/useBackClosesSheet";
 import { useDeadlinePassed } from "../hooks/useDeadline";
@@ -112,6 +112,7 @@ function IndexDraftLanding({ deadline }: { readonly deadline: number }) {
   const primaryHasSnapshot = useEnvironmentShellHasSnapshot(primary?.environmentId ?? null);
   const connected = useConnectedEnvironmentIds();
   const handleNewThread = useNewThreadHandler();
+  const navigate = useNavigate();
   const router = useRouter();
   // Read at effect time; this page can stay mounted while the router is already navigating away.
   const isStillOnIndex = useEffectEvent(() => router.state.location.pathname === "/");
@@ -150,6 +151,12 @@ function IndexDraftLanding({ deadline }: { readonly deadline: number }) {
       return;
     }
     startedAttemptRef.current = attempt;
+    // Fork (Catch up): only a page load that starts at / shows the page; later visits open a draft.
+    if (launchesToCatchUp()) {
+      endLaunch();
+      void navigate({ to: "/catch-up", replace: true });
+      return;
+    }
     void handleNewThread(readNewThreadProjectRef(projectRef), { replace: true })
       .then((opened) => {
         if (opened === null) {
@@ -159,7 +166,7 @@ function IndexDraftLanding({ deadline }: { readonly deadline: number }) {
       .catch(() => {
         setStartState((state) => ({ ...state, failed: true }));
       });
-  }, [attempt, handleNewThread, mostRecentProject]);
+  }, [attempt, handleNewThread, mostRecentProject, navigate]);
 
   if (mostRecentProject !== null) {
     return startState.failed ? (

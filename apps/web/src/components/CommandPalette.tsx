@@ -91,6 +91,7 @@ import {
   MessageCircleQuestionIcon,
   ArchiveIcon,
   ShapesIcon,
+  ListChecksIcon,
 } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
 import { preloadThreadPullRequestsPanel } from "./chat/rightPanelSurfacePreload";
@@ -2123,6 +2124,19 @@ function OpenCommandPaletteDialog(props: {
     icon: <GiftIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       await navigate({ to: "/wrapped" });
+    },
+  });
+
+  // Fork (Catch up): FORK.md, "The catch-up page".
+  actionItems.push({
+    kind: "action",
+    value: "action:catch-up",
+    searchTerms: ["catch up", "status", "what needs me", "home", "summary", "decided"],
+    title: gt`Open catch up`,
+    icon: <ListChecksIcon className={ITEM_ICON_CLASS} />,
+    shortcutCommand: "catchUp.open",
+    run: async () => {
+      await navigate({ to: "/catch-up" });
     },
   });
 
