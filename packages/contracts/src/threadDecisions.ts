@@ -477,6 +477,11 @@ const HandoffKey = Schema.String.check(Schema.isMaxLength(2_000));
 /** The whole of `ThreadHandoffRows` as JSON, in UTF-8 bytes. */
 const THREAD_HANDOFF_ROWS_MAX_BYTES = 2 * 1024 * 1024;
 
+/** An agent's plain words; absent from a build before the catch-up page, and the version stays 1. */
+const HandoffHeadline = Schema.NullOr(HandoffText).pipe(
+  Schema.withDecodingDefaultKey(Effect.succeed(null)),
+);
+
 const handoffTable = <S extends Schema.Top>(row: S) =>
   Schema.Array(row).check(Schema.isMaxLength(HANDOFF_ROWS_PER_TABLE));
 
@@ -552,6 +557,7 @@ export const ThreadHandoffRows = Schema.Struct({
         Schema.withDecodingDefaultKey(Effect.succeed(null)),
       ),
       keptAt: Schema.NullOr(HandoffTime).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
+      headline: HandoffHeadline,
     }),
   ),
   revisions: handoffTable(
@@ -568,6 +574,7 @@ export const ThreadHandoffRows = Schema.Struct({
       context: Schema.NullOr(HandoffText),
       blocks: Schema.NullOr(HandoffText),
       oneWay: Schema.Int,
+      headline: HandoffHeadline,
     }),
   ),
   decided: handoffTable(
@@ -578,6 +585,7 @@ export const ThreadHandoffRows = Schema.Struct({
       text: HandoffText,
       createdAt: HandoffTime,
       origin: ThreadDecisionOrigin,
+      headline: HandoffHeadline,
     }),
   ),
   finderLines: handoffTable(

@@ -102,6 +102,7 @@ reasons are the ones they accepted.
 | `(fork) catch-up: one page says what needs you, what finished and what runs`                          | The catch-up page             |
 | `(fork) catch-up: questions, choices and merges since you last looked, with a mark and its Undo`      | The catch-up page             |
 | `(fork) catch-up: answer, Wrong and Bring back on the page, each held 10 seconds for its Undo`        | The catch-up page             |
+| `(fork) catch-up: agents give each question, choice and pull request a headline in plain words`       | The catch-up page             |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -3822,7 +3823,19 @@ speed up my flow"). One page answers it from stored data; it starts no agent tur
   the server, and a new HTTP route that a closing page could still reach.
 - **Merged pull requests** fill the rows the replies leave: those with an agent's plain words (`headline`)
   first, then the others by their title (the lead's ruling: a panel that only counted them told the owner
-  nothing). 017 makes the headline columns; nothing writes them yet.
+  nothing).
+- **Headlines** are an agent's plain words for one row: a field of `t3_question`'s `ask` and `decided` and of
+  `link_pull_request` and `pull_request_create`, whose texts say what plain means and turn one builder's line
+  into a plain one. Always asked for, never required: a session from before them still works, and the page
+  then falls back to the question's asking sentence, the choice's first sentence or the pull request's title.
+  `decided` answers how many it missed. A poor headline is trimmed to one line (`headlineOf`), never refused,
+  so it cannot cost the question it came with. A revision keeps its own, so a rewind brings the earlier one
+  back; a moved thread carries them. A pull request's is stored by pull request
+  (`fork_pull_request_headlines`), since several threads link one, and linking it again replaces it.
+  Questions and choices written in a reply have no field, so they always use the fallback. _Rejected:_ a
+  model that words the rows, since the page calls none.
+- **The tool list grew by 832 bytes** (`agentContextBudget.json`, 68,852 to 69,684). The four `headline-*`
+  cases in `questions.ndjson` were built with `--dry-run` only: there is no API key here.
 - **Cost** (2026-12-25, a copy of the live database, through T3's own client): 8 to 15 ms a reading, the
   median of 25 back to back. In a running server 32 readings took 11 to 290 ms, the median 100, and the first
   540, at a load of 21 on 11 cores. None of their statements waited over 6 ms for a connection, and the same
@@ -3839,7 +3852,8 @@ speed up my flow"). One page answers it from stored data; it starts no agent tur
   contracts and shared, `promptLinks.ts`, `commandPaletteCommands.ts`, `CommandPalette.tsx`,
   `KeybindingsSettings.logic.ts`, `ThreadPopoutHost.tsx`, `SidebarChrome.tsx`, `AppRoot.tsx`; `ws.ts`,
   `server.ts`, `RpcAuthorization.ts`, `RpcInstrumentation.ts`, `rpc.ts`, `clientRpcPermissions.ts`,
-  `packages/contracts/package.json`, `packages/client-runtime/src/state/server.ts` and `src/rpc/client.ts`; in
+  `packages/contracts/package.json`, `packages/client-runtime/src/state/server.ts` and `src/rpc/client.ts`;
+  `McpHttpServer.ts` and the pull request toolkit's `tools.ts`, `handlers.ts` and `handlers.test.ts`; in
   `ChatView.browser.test.tsx` upstream's "a draft opened with a pull request chip …" ends the launch first, so
   it passes run alone.
 - **Tests:** `CatchUp.test.ts` (every open question in one place and the places adding up, settle and
@@ -3848,7 +3862,8 @@ speed up my flow"). One page answers it from stored data; it starts no agent tur
   nobody looks, each kind of press sent once and only while it stands, its message written by the server, a
   question answered while its agent still works); `RpcAuthorization.test.ts` "requires provider management to
   send /logout through chat"; `ForkMigrations.test.ts` "017 …";
-  `ThreadDecisions.test.ts` "(fork) records when it learned of a choice …";
+  `ThreadDecisions.test.ts` "(fork) records when it learned of a choice …" and "(fork) keeps an agent's
+  plain words …"; `core.test.ts` and the pull request toolkit's (a call without a headline still works);
   `catchUp.logic.test.ts`; `CatchUpView.browser.test.tsx` (four full panels fit 1366 x 860 beside the
   sidebar; one column and 44 px targets at 390 px; no answer button on a one-way question; Wrong's message
   before Send); `pressedActions.browser.test.tsx` (nothing before 10 s, once after, none after Undo, left

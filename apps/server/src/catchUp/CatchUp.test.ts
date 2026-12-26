@@ -579,12 +579,11 @@ const pullRequest = (number: number, state: string, mergedHoursAgo?: number) => 
 
 it.effect("counts each merge once, whichever threads link it, archived ones and helpers too", () =>
   Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
     yield* markAt(10);
-    yield* sql`
-      INSERT INTO fork_pull_request_headlines (host, repository, number, headline, updated_at)
-      VALUES ('github.com', 'acme/web', 1, 'The bar no longer flickers', ${hoursAgo(2)})
-    `;
+    const { setPullRequestHeadline } = yield* CatchUpStore.CatchUpStore;
+    const first = { host: "github.com", repository: "acme/web", number: 1 };
+    yield* setPullRequestHeadline({ ...first, headline: "The bar redraws less" });
+    yield* setPullRequestHeadline({ ...first, headline: "The bar no longer flickers" });
     yield* thread("owner", {
       payload: { pullRequests: [pullRequest(1, "merged", 2), pullRequest(4, "open")] },
     });

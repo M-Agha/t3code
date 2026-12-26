@@ -99,7 +99,9 @@ import {
   askProblem,
   decidedProblem,
   type ToolAskQuestion,
+  type ToolDecidedItem,
   trimmedAsk,
+  trimmedDecided,
 } from "./toolAsks.ts";
 
 // Fork-only. Questions are derived from projected messages; only resolutions are irreplaceable.
@@ -590,7 +592,7 @@ export class ThreadDecisions extends Context.Service<
     /** Records choices its agent made without asking (t3_question's `decided`); each gets a Veto. */
     readonly decided: (input: {
       readonly threadId: ThreadId;
-      readonly items: ReadonlyArray<string>;
+      readonly items: ReadonlyArray<ToolDecidedItem>;
     }) => Effect.Effect<void, ThreadDecisionsError>;
     /**
      * Starts the one-time judging of the thread's messages from before the judge took over, in the
@@ -912,9 +914,10 @@ export const layer = Layer.effect(
           readonly context: string | null;
           readonly blocks: string | null;
           readonly oneWay: number;
+          readonly headline: string | null;
         }>`
           SELECT asked_in AS "askedIn", asked_at AS "askedAt", text, options_json AS "optionsJson",
-            pick, reason, context, blocks, one_way AS "oneWay"
+            pick, reason, context, blocks, one_way AS "oneWay", headline
           FROM fork_thread_decision_question_revisions
           WHERE thread_id = ${threadId} AND label = ${label}
           ORDER BY revision DESC
@@ -926,7 +929,8 @@ export const layer = Layer.effect(
               UPDATE fork_thread_decision_questions
               SET text = ${kept.text}, source_message_id = ${kept.askedIn}, asked_at = ${kept.askedAt},
                 options_json = ${kept.optionsJson}, pick = ${kept.pick}, reason = ${kept.reason},
-                context = ${kept.context}, blocks = ${kept.blocks}, one_way = ${kept.oneWay}
+                context = ${kept.context}, blocks = ${kept.blocks}, one_way = ${kept.oneWay},
+                headline = ${kept.headline}
               WHERE thread_id = ${threadId} AND label = ${label}
             `;
       }
@@ -2727,21 +2731,22 @@ export const layer = Layer.effect(
           yield* sql`
             INSERT INTO fork_thread_decision_question_revisions (
               thread_id, label, revision, asked_in, run_id, asked_at, text, options_json, pick, reason,
-              context, blocks, one_way
+              context, blocks, one_way, headline
             ) VALUES (
               ${threadId}, ${label}, ${(revision?.last ?? 0) + 1}, ${askedIn}, ${run?.runId ?? null},
               ${now}, ${text}, ${optionsJson}, ${q.pick}, ${q.reason}, ${q.context}, ${q.blocks},
-              ${oneWay}
+              ${oneWay}, ${q.headline}
             )
           `;
           if (question.label === undefined) {
             yield* sql`
               INSERT INTO fork_thread_decision_questions (
                 thread_id, label, label_number, text, source_message_id, asked_at, state, origin,
-                options_json, pick, reason, context, blocks, one_way
+                options_json, pick, reason, context, blocks, one_way, headline
               ) VALUES (
                 ${threadId}, ${label}, ${Number(label.slice(1))}, ${text}, ${askedIn}, ${now}, 'open',
-                'tool', ${optionsJson}, ${q.pick}, ${q.reason}, ${q.context}, ${q.blocks}, ${oneWay}
+                'tool', ${optionsJson}, ${q.pick}, ${q.reason}, ${q.context}, ${q.blocks}, ${oneWay},
+                ${q.headline}
               )
             `;
             asked.push({
@@ -2758,7 +2763,8 @@ export const layer = Layer.effect(
             UPDATE fork_thread_decision_questions
             SET text = ${text}, source_message_id = ${askedIn}, asked_at = ${now},
               options_json = ${optionsJson}, pick = ${q.pick}, reason = ${q.reason},
-              context = ${q.context}, blocks = ${q.blocks}, one_way = ${oneWay}, state = 'open',
+              context = ${q.context}, blocks = ${q.blocks}, one_way = ${oneWay},
+              headline = ${q.headline}, state = 'open',
               answer_text = NULL, answer_message_id = NULL, resolved_at = NULL, settled_by = NULL,
               settled_how = NULL, settled_in = NULL, matched_option = NULL
             WHERE thread_id = ${threadId} AND label = ${label}
@@ -2789,7 +2795,7 @@ export const layer = Layer.effect(
     // section is, under the call's own id (no message names them), with the calling run for a rewind.
     const decided = Effect.fn("ThreadDecisions.decided")(function* (input: {
       readonly threadId: ThreadId;
-      readonly items: ReadonlyArray<string>;
+      readonly items: ReadonlyArray<ToolDecidedItem>;
     }) {
       yield* refuseUnlessMain(input.threadId);
       const problem = decidedProblem(input.items);
@@ -2800,13 +2806,13 @@ export const layer = Layer.effect(
       const askedIn = newCallId();
       yield* Effect.gen(function* () {
         const run = yield* callerRun(input.threadId);
-        for (const [ordinal, text] of input.items.entries()) {
+        for (const [ordinal, { text, headline }] of trimmedDecided(input.items).entries()) {
           yield* sql`
             INSERT INTO fork_thread_decided_without_asking (
-              thread_id, message_id, ordinal, text, created_at, origin, run_id
+              thread_id, message_id, ordinal, text, created_at, origin, run_id, headline
             ) VALUES (
-              ${input.threadId}, ${askedIn}, ${ordinal}, ${text.trim()}, ${now}, 'tool',
-              ${run?.runId ?? null}
+              ${input.threadId}, ${askedIn}, ${ordinal}, ${text}, ${now}, 'tool',
+              ${run?.runId ?? null}, ${headline}
             )
           `;
         }

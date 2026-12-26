@@ -17,6 +17,8 @@ export interface ToolAskQuestion {
   readonly oneWay?: boolean | undefined;
   /** A re-ask of a question this thread's agent asked through `ask` before. */
   readonly label?: string | undefined;
+  /** Plain words for the catch-up page (`headlineOf`). */
+  readonly headline?: string | undefined;
   /** Labels of this thread's open questions this one replaces; each closes as replaced by it. */
   readonly replaces?: ReadonlyArray<string> | undefined;
 }
@@ -185,18 +187,42 @@ export const askProblem = (questions: ReadonlyArray<ToolAskQuestion>): string | 
   return problems.length === 0 ? undefined : problems.join("\n");
 };
 
+/** A choice as `decided` takes it: its text alone, as every session before the catch-up page sends it. */
+export type ToolDecidedItem =
+  | string
+  | { readonly text: string; readonly headline?: string | undefined };
+
+/** The page cuts a headline to two lines; past this it is no headline. */
+const HEADLINE_LENGTH = 200;
+
+/**
+ * An agent's plain words for a question, a choice or a pull request, as they are stored: one line, null for
+ * none. A poor one is trimmed, never refused: it must not cost the user the question it came with.
+ */
+export const headlineOf = (headline: string | undefined): string | null =>
+  headline?.replace(/\s+/g, " ").trim().slice(0, HEADLINE_LENGTH) || null;
+
+/** The choices as they are stored. */
+export const trimmedDecided = (items: ReadonlyArray<ToolDecidedItem>) =>
+  items.map((item) =>
+    typeof item === "string"
+      ? { text: item.trim(), headline: null }
+      : { text: item.text.trim(), headline: headlineOf(item.headline) },
+  );
+
 /** Every problem with `decided`'s items, or undefined when there is none. */
-export const decidedProblem = (items: ReadonlyArray<string>): string | undefined => {
+export const decidedProblem = (items: ReadonlyArray<ToolDecidedItem>): string | undefined => {
   if (items.length === 0 || items.length > ASK_LIMITS.decidedItems) {
     return `items: give 1 to ${ASK_LIMITS.decidedItems}.`;
   }
-  const problems = items.flatMap((item, index) =>
-    blank(item) || item.length > ASK_LIMITS.decidedLength || item.includes("\n")
+  const problems = items.flatMap((item, index) => {
+    const text = typeof item === "string" ? item : item.text;
+    return blank(text) || text.length > ASK_LIMITS.decidedLength || text.includes("\n")
       ? [
           `items[${index}]: one line saying what you chose, at most ${ASK_LIMITS.decidedLength} characters.`,
         ]
-      : [],
-  );
+      : [];
+  });
   return problems.length === 0 ? undefined : problems.join("\n");
 };
 
@@ -227,6 +253,7 @@ export const trimmedAsk = (q: ToolAskQuestion) => {
     reason: q.reason.trim(),
     blocks: q.blocks?.trim() ?? null,
     oneWay: q.oneWay === true,
+    headline: headlineOf(q.headline),
   };
 };
 
