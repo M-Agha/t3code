@@ -37,6 +37,7 @@ import * as Stream from "effect/Stream";
 import * as McpSchema from "effect/ai/McpSchema";
 import type * as Tool from "effect/ai/Tool";
 
+import * as CatchUpStore from "../../../catchUp/CatchUpStore.ts";
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
 import {
   gitManagerTestLayer,
@@ -198,6 +199,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
   const commands = yield* Ref.make<ReadonlyArray<OrchestrationCommand>>([]);
   const guideRequests = yield* Ref.make<ReadonlyArray<PullRequestRef>>([]);
   const syncRequests = yield* Ref.make<ReadonlyArray<number>>([]);
+  const headlines = yield* Ref.make<ReadonlyArray<string>>([]);
   const thread = options.thread ?? makeThread([]);
   const project = options.project ?? makeProject();
   const dispatch: Orchestrator.OrchestratorV2Shape["dispatch"] = (command) =>
@@ -221,6 +223,15 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
         requestSync: (key) => Ref.update(syncRequests, (recorded) => [...recorded, key.number]),
       }),
     ),
+    // The page's rows are tested with the store itself (CatchUp.test.ts).
+    Layer.succeed(CatchUpStore.CatchUpStore, {
+      setPullRequestHeadline: ({
+        repository,
+        number,
+        headline,
+      }: Parameters<CatchUpStore.CatchUpStore["Service"]["setPullRequestHeadline"]>[0]) =>
+        Ref.update(headlines, (all) => [...all, `${repository}#${number}: ${headline}`]),
+    } as unknown as CatchUpStore.CatchUpStore["Service"]),
     Layer.succeed(
       PullRequestWatchService.PullRequestWatchService,
       PullRequestWatchService.PullRequestWatchService.of({
@@ -356,7 +367,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       ),
       Effect.provide(layerDependencies),
     );
-  return { commands, guideRequests, syncRequests, call };
+  return { commands, guideRequests, headlines, syncRequests, call };
 });
 
 it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
@@ -416,6 +427,22 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
             number: 123,
             source: "agent",
           },
+        ]);
+      }),
+    );
+
+    it.effect("keeps the plain words a link comes with, for one linked before too", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({ thread: makeThread([makeLink(5)]) });
+        yield* harness.call("link_pull_request", {
+          number: 5,
+          headline: " It no longer\nflickers ",
+        });
+        // A session from before the field, and an empty one.
+        yield* harness.call("link_pull_request", { number: 6 });
+        yield* harness.call("link_pull_request", { number: 7, headline: " " });
+        expect(yield* Ref.get(harness.headlines)).toEqual([
+          "t3tools/t3code#5: It no longer flickers",
         ]);
       }),
     );
@@ -1539,11 +1566,15 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         });
         const result = yield* harness.call("pull_request_create", {
           title: "Add tools",
+          headline: "You can merge from the chat",
           body: "Adds tools.",
           draft: true,
           private: true,
         });
         expect(result).toMatchObject({ number: 43, created: true });
+        expect(yield* Ref.get(harness.headlines)).toEqual([
+          "t3tools/t3code#43: You can merge from the chat",
+        ]);
         expect(opened).toEqual([{ cwd: "/workspace/worktree", draft: true, private: true }]);
         expect(yield* Ref.get(harness.commands)).toMatchObject([
           { type: "thread.pull-request.link", number: 43, source: "created" },

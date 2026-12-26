@@ -5,6 +5,7 @@ import type {
   ThreadDecisionQuestionInput,
 } from "@t3tools/contracts/threadDecisions";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -98,6 +99,13 @@ export class CatchUpStore extends Context.Service<
         readonly headline: string;
       }>
     >;
+    /** Keeps an agent's plain words for a pull request, over any earlier ones. */
+    readonly setPullRequestHeadline: (input: {
+      readonly host: string;
+      readonly repository: string;
+      readonly number: number;
+      readonly headline: string;
+    }) => Sql<void>;
     readonly parkedForYou: Sql<number>;
   }
 >()("t3/catchUp/CatchUpStore") {}
@@ -288,6 +296,16 @@ export const layer = Layer.effect(
       pullRequestHeadlines: sql`
         SELECT host, repository, number, headline FROM fork_pull_request_headlines
       `,
+      setPullRequestHeadline: Effect.fn("CatchUpStore.setPullRequestHeadline")(function* (input) {
+        const { host, repository, number, headline } = input;
+        const now = DateTime.formatIso(yield* DateTime.now);
+        yield* sql`
+          INSERT INTO fork_pull_request_headlines (host, repository, number, headline, updated_at)
+          VALUES (${host}, ${repository}, ${number}, ${headline}, ${now})
+          ON CONFLICT (host, repository, number)
+          DO UPDATE SET headline = excluded.headline, updated_at = excluded.updated_at
+        `;
+      }),
       parkedForYou: sql<{ readonly count: number }>`
         SELECT COUNT(*) AS count FROM fork_thread_parked_items WHERE state = 'open' AND kind = 'me'
       `.pipe(Effect.map(([row]) => row?.count ?? 0)),

@@ -89,6 +89,14 @@ export const PullRequestTargetInput = Schema.Struct({
 });
 export type PullRequestTargetInput = typeof PullRequestTargetInput.Type;
 
+/** Fork (Catch up): FORK.md, "The catch-up page". Optional, so a session from before it still links. */
+const Headline = Schema.optional(
+  Schema.String.annotate({
+    description:
+      'Always give it: what the merge changes for the user, in everyday words without code names. Not "fix(auth): refresh race", but "You stay signed in after a restart".',
+  }),
+);
+
 const BranchDefaultNumber = Schema.optional(
   PositiveInt.annotate({ description: "Default: branch PR." }),
 );
@@ -407,7 +415,7 @@ export type ListThreadPullRequestsResult = typeof ListThreadPullRequestsResult.T
 const LinkPullRequestTool = Tool.make("link_pull_request", {
   description:
     "Link a PR to this thread. Needs url or number. For several, use `link_pull_requests`.",
-  parameters: PullRequestTargetInput,
+  parameters: Schema.Struct({ ...PullRequestTargetInput.fields, headline: Headline }),
   success: LinkPullRequestResult,
   failure: PullRequestToolError,
   dependencies,
@@ -854,6 +862,7 @@ const CreatePullRequestTool = Tool.make("pull_request_create", {
     environmentId: OrchestratorMcpEnvironmentTarget,
     head: Schema.optional(TrimmedNonEmptyString),
     title: TrimmedNonEmptyString,
+    headline: Headline,
     body: Schema.String,
     base: Schema.optional(TrimmedNonEmptyString),
     draft: Schema.optional(Schema.Boolean),

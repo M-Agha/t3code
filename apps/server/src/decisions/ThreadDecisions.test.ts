@@ -5238,7 +5238,9 @@ const askNow = Effect.fn("askNow")(function* (
   return yield* decisions.ask({ threadId, questions });
 });
 
-const decideNow = Effect.fn("decideNow")(function* (items: ReadonlyArray<string>) {
+const decideNow = Effect.fn("decideNow")(function* (
+  items: Parameters<ThreadDecisions.ThreadDecisions["Service"]["decided"]>[0]["items"],
+) {
   yield* TestClock.setTime(Date.parse(nextAt()));
   const decisions = yield* ThreadDecisions.ThreadDecisions;
   yield* decisions.decided({ threadId, items });
@@ -7696,6 +7698,49 @@ it.effect("(fork) records when it learned of a choice, once, and of what a move 
     const moved = DateTime.formatIso(yield* DateTime.now);
     yield* receiveRows(there, rows);
     assert.deepEqual(yield* learned(there), [moved, moved]);
+  }).pipe(Effect.provide(withDecisions)),
+);
+
+it.effect("(fork) keeps an agent's plain words through a re-ask, a rewind and a move", () =>
+  Effect.gen(function* () {
+    const decisions = yield* ThreadDecisions.ThreadDecisions;
+    const sql = yield* SqlClient.SqlClient;
+    const headlines = Effect.fn("headlines")(function* (id: ThreadId) {
+      const rows = yield* sql<{ readonly headline: string | null }>`
+        SELECT headline FROM fork_thread_decision_questions WHERE thread_id = ${id}
+        UNION ALL SELECT headline FROM fork_thread_decided_without_asking WHERE thread_id = ${id}
+      `;
+      return rows.map((row) => row.headline);
+    });
+    yield* seed();
+    yield* run("r1", 1, "running", nextAt());
+    const [asked] = yield* askNow([{ ...ASKED, headline: "  Where the page\nkeeps its data " }]);
+    // As a session from before headlines sends a choice, and as one does now.
+    yield* decideNow(["Kept the index.", { text: "Named it x.", headline: "It has a new name" }]);
+    const first = ["Where the page keeps its data", null, "It has a new name"];
+    assert.deepEqual(yield* headlines(threadId), first);
+
+    yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'completed' WHERE run_id = 'r1'`;
+    yield* run("r2", 2, "running", nextAt());
+    yield* askNow([{ ...ASKED, label: asked!.label, headline: "Where it keeps its files" }]);
+    assert.equal((yield* headlines(threadId))[0], "Where it keeps its files");
+    yield* rewind("r2");
+    yield* decisions.sync(threadId);
+    assert.deepEqual(yield* headlines(threadId), first);
+
+    const rows = yield* decisions.handoffRows(threadId, []);
+    assert.isDefined(rows);
+    const there = ThreadId.make("thread:import:headlines");
+    yield* seed(null, there);
+    yield* TestClock.setTime(Date.parse(nextAt()));
+    yield* receiveRows(there, rows);
+    assert.deepEqual(yield* headlines(there), first);
+
+    // A build from before them sends none.
+    const [choice] = rows.decided;
+    assert.isDefined(choice);
+    const { headline: _headline, ...older } = choice;
+    assert.isNull(decodeHandoffRows({ ...NO_ROWS, decided: [older] }).decided[0]?.headline);
   }).pipe(Effect.provide(withDecisions)),
 );
 

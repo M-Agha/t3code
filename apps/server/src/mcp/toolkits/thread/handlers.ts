@@ -37,6 +37,7 @@ import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import type * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as ThreadDecisions from "../../../decisions/ThreadDecisions.ts";
+import { trimmedDecided } from "../../../decisions/toolAsks.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
 import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
@@ -226,8 +227,9 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         if (input.action === "decided") {
           const items = yield* required(input.items, "items");
           yield* decisions.decided({ threadId, items }).pipe(Effect.mapError(questionFailure));
+          const bare = trimmedDecided(items).filter((item) => item.headline === null).length;
           return {
-            message: `Recorded in the user's Tracker under Decided without asking; they can veto each there.`,
+            message: `Recorded in the user's Tracker under Decided without asking; they can veto each there.${bare === 0 ? "" : ` ${bare} had no \`headline\`, so the user's catch-up page shows its text; give each one next time.`}`,
           };
         }
         const question = {

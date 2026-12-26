@@ -473,12 +473,20 @@ it.effect(
       });
       const asked = yield* ask(threadId, { action: "ask", questions: [question] });
       expect(asked.structuredContent).toMatchObject({ asked: [{ label: "Q6", state: "open" }] });
-      expect(
-        (yield* ask(threadId, { action: "decided", items: ["Kept the index."] })).isError,
-      ).not.toBe(true);
+      const decidedWith = (item: unknown) =>
+        ask(threadId, { action: "decided", items: [item] }).pipe(
+          Effect.map((result) => JSON.stringify(result.structuredContent)),
+        );
+      // An item as sessions from before headlines send it is recorded, and told what is missing.
+      expect(yield* decidedWith("Kept the index.")).toContain("1 had no `headline`");
+      const worded = { text: "Named it x.", headline: "It has a new name" };
+      expect(yield* decidedWith(worded)).not.toContain("headline");
       const after = yield* decisions.snapshot(threadId);
       expect(after.questions.find((q) => q.label === "Q6")?.origin).toBe("tool");
-      expect(after.decidedWithoutAsking.map((item) => item.text)).toEqual(["Kept the index."]);
+      expect(after.decidedWithoutAsking.map((item) => item.text).sort()).toEqual([
+        "Kept the index.",
+        "Named it x.",
+      ]);
       for (const [caller, refusal] of [
         [subagent, ThreadDecisions.QUESTION_REFUSAL.subagent],
         [step, ThreadDecisions.QUESTION_REFUSAL.workflowStep],
