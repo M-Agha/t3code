@@ -85,7 +85,7 @@ import {
   type FakeDriver,
   type FakeThread,
 } from "../../test/fakeEnvironment";
-import { __resetLaunchThreadForTests } from "~/lastShownThread";
+import { __resetLaunchThreadForTests, endLaunch } from "~/lastShownThread";
 import { openApp } from "../../test/openApp";
 import { trackPendingWorkspaceDefault } from "~/lib/draftWorkspaceDefaults";
 import {
@@ -635,6 +635,8 @@ it("a stashed prompt ending in a file chip restores with the chip", async () => 
 // regression: #52584 "Ask a question" left the caret before the pull request chip, so `/` opened no menu
 it("a draft opened with a pull request chip starts with the caret after the chip", async () => {
   using _environment = installFakeEnvironment([]);
+  // Fork (Catch up): / opens a draft once the page load's launch is over.
+  endLaunch();
   await using app = await openApp("/");
   await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
 
@@ -1427,12 +1429,22 @@ it("after the launch, a visit to / in the installed app opens a draft", async ()
   await atDraft(launched.app);
 });
 
-it("a browser tab on the desktop opens a draft at /, after a thread was shown", async () => {
+// Fork (Catch up): FORK.md, "The catch-up page".
+it("a page load at / shows the catch-up page, and every later / opens a draft", async () => {
   const thread = threadWithHistory("thread-desktop-index", 1);
   await using _device = await emulateDevice(DESKTOP, { touch: false });
   await using launched = await launchAfterShowing(thread, { installed: false });
+  const { router } = launched.app;
 
+  await expect.element(page.getByRole("heading", { name: "Catch up", level: 1 })).toBeVisible();
+  expect(router.state.location.pathname).toBe("/catch-up");
+  await expect.element(page.getByRole("main", { name: "Catch up" })).toHaveFocus();
+
+  await act(() => router.navigate({ to: "/" }));
   await atDraft(launched.app);
+  // The page's key, from the draft's composer.
+  await userEvent.keyboard("{ControlOrMeta>}{Shift>}u{/Shift}{/ControlOrMeta}");
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/catch-up"));
 });
 
 // Fork (Tundra on the phone), item 2: Back closes an open sheet first. On the page's real history,

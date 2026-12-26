@@ -99,6 +99,7 @@ reasons are the ones they accepted.
 | `(fork) alerts: the server alerts each subscribed device when a thread waits or a run ends`           | Phone alerts                  |
 | `(fork) alerts: the web app turns alerts on per device, shows them, and opens the thread on a tap`    | Phone alerts                  |
 | `(fork) recovery: an armed thread resumes early when the account signed in has room`                  | Early resume on room          |
+| `(fork) catch-up: one page says what needs you, what finished and what runs`                          | The catch-up page             |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -3268,7 +3269,8 @@ Safari: what only a device can show is in each item.
   starts under an open sheet leaves `/` under it, and Back from there opens a second draft. Leaving
   `/` while it waits ends the launch, so the Mac answering later moves no one. Any later visit or
   redirect to `/`, and the first `/` of a page load that started elsewhere (a reload on a thread),
-  opens a draft as upstream does. The thread route decides the rest as for any link: a thread still
+  opens a draft as upstream does. A launch with no thread to reopen (the desktop app, a browser tab, a
+  first launch) shows "The catch-up page". The thread route decides the rest as for any link: a thread still
   loading shows when it arrives, a settled thread outside the list opens, a deleted or archived one
   is sent back to `/`, a draft. A paired Mac that is asleep is known from the catalog, so the launch
   goes to its thread at once: the route shows the saved conversation if there is one, else an empty
@@ -3722,6 +3724,38 @@ owner's accounts are switched outside T3 within minutes of a limit; the reset is
   are refused silently and the arm stays; keep the exemption. If upstream changes
   `refusedContinuationRetryAt`'s steps, the kept reset still comes first. If upstream resumes on
   room itself, drop this.
+
+### The catch-up page
+
+The owner reads no replies and asks for status instead (2026-12-25, MAIN-285: "new things that could
+speed up my flow"). One page answers it from stored data; it starts no agent turn and calls no model.
+
+- **Where:** `/catch-up`, `mod+shift+u` (`catchUp.open`), "Open catch up" in the palette, an icon in the
+  sidebar's footer (the phone's way in), and `t3code://catch-up` (`promptLinkAppPath`, the one gate the
+  desktop's link handling asks).
+- **`/` shows it only as the first address of a page load** (`launchesToCatchUp` in `lastShownThread.ts`;
+  the lead's ruling, Q1). About 17 callers use `/` to mean "a fresh draft" (archive, delete, the wordmark),
+  so every later visit still opens one. The page takes over where the draft would start, so the hosted
+  app's and an empty workspace's own screens show as before. _Rejected:_ the page on every `/`.
+  Upstream's scenarios that open `/` and wait for the composer (96 files in `scripts/scenarios`) meet
+  the page instead; the fork runs none of them.
+- **From what the client holds** (`catchUp.logic.ts`, no request): requests, failed runs, unread
+  replies and running threads from the thread list, workflow questions from `workflowsLive`, which
+  "Workflow notifications" already subscribes. A request counts wherever its thread sits, settled or
+  delegated from another machine too, since it stops an agent.
+- **Counts are honest:** what a panel leaves out is named there with its number, and other machines are
+  named as not counted.
+- **"Silent"** is no update for 15 minutes, of the thread and every live helper. It does not say
+  "stuck": a long test run looks the same.
+- English only, as the Tracker ("Translation"). Neither mobile app has it (rule 5).
+- **Seams in upstream files:** `_chat.index.tsx`, `routeTree.gen.ts` (generated), `keybindings.ts` in
+  contracts and shared, `promptLinks.ts`, `commandPaletteCommands.ts`, `CommandPalette.tsx`,
+  `KeybindingsSettings.logic.ts`, `ThreadPopoutHost.tsx`, `SidebarChrome.tsx`; in
+  `ChatView.browser.test.tsx` upstream's "a draft opened with a pull request chip …" ends the launch
+  first, so it passes run alone.
+- **Tests:** `catchUp.logic.test.ts`; `CatchUpView.browser.test.tsx` (four full panels fit 1366 x 860
+  beside the sidebar; one column and 44 px targets at 390 px); `ChatView.browser.test.tsx` "a page load
+  at / shows the catch-up page, and every later / opens a draft"; `promptLinks.test.ts`.
 
 ## Rules a rebase must keep
 

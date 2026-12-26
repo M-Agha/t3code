@@ -243,6 +243,8 @@ export function promptLinkAppPath(
     if (url.host === "new" && (url.pathname === "" || url.pathname === "/")) {
       return `/new${url.search}`;
     }
+    // Fork (Catch up): FORK.md, "The catch-up page".
+    if (url.host === "catch-up" && /^\/?$/.test(url.pathname)) return "/catch-up";
     const thread = url.host === "threads" ? THREAD_PATH.exec(url.pathname) : null;
     return thread ? `/${thread[1]}/${thread[2]}${url.search}` : null;
   }

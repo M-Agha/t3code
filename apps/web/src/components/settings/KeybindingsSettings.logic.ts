@@ -660,6 +660,7 @@ const LATE_COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "preview.find": msg("Preview: Find on Page"),
   // The fork's right panel is shown as Tracker; its command id stays, so saved bindings still apply.
   "decisions.toggle": msg("Tracker: Toggle"),
+  "catchUp.open": msg("Catch Up: Open"),
 };
 
 export function commandLabel(
