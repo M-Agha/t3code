@@ -1,5 +1,6 @@
+/* oxlint-disable t3code/no-untranslated-copy -- Fork-only English copy: upstream's translation catalogs have no entries for it, so wrapping it would change nothing on screen. FORK.md, "Translation". */
 // Fork-only (FORK.md, "The catch-up page"): what the page says, worked out from the thread list and
-// the workflow list this client already holds. No request, no model.
+// the workflow list this client already holds, and the server's `catchUp.subscribe` for the rest.
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
 import { isThreadRunWorking } from "@t3tools/client-runtime/state/thread-inbox";
@@ -10,8 +11,13 @@ import {
   resolveThreadRequest,
 } from "@t3tools/client-runtime/state/thread-status";
 import { readWorkflowQuestion } from "@t3tools/client-runtime/workflows";
+import type { MessageId } from "@t3tools/contracts/baseSchemas";
+import type { CatchUpMerged, CatchUpQuestion, CatchUpSnapshot } from "@t3tools/contracts/catchUp";
 import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
-import { THREAD_DECISION_STALE_AFTER_MS } from "@t3tools/contracts/threadDecisions";
+import {
+  isUntravelledMessageId,
+  THREAD_DECISION_STALE_AFTER_MS,
+} from "@t3tools/contracts/threadDecisions";
 import type { WorkflowRunsSnapshot } from "@t3tools/contracts/workflow";
 import * as DateTime from "effect/DateTime";
 
@@ -19,7 +25,12 @@ import * as DateTime from "effect/DateTime";
 const SILENT_AFTER_MS = 15 * 60_000;
 
 export type CatchUpTarget =
-  | { readonly kind: "thread"; readonly threadId: EnvironmentThreadShell["id"] }
+  | {
+      readonly kind: "thread";
+      readonly threadId: EnvironmentThreadShell["id"];
+      /** The message to open it at. */
+      readonly messageId?: MessageId;
+    }
   | { readonly kind: "workflow"; readonly runId: string };
 
 export interface CatchUpRow {
@@ -30,6 +41,26 @@ export interface CatchUpRow {
   /** ISO time it began or happened; null when unknown. */
   readonly at: string | null;
   readonly target: CatchUpTarget;
+}
+
+export interface CatchUpNeed extends CatchUpRow {
+  /** What waits on the answer. */
+  readonly blocks: string | null;
+  /** The answers offered, the agent's pick first; empty without. */
+  readonly options: ReadonlyArray<string>;
+  readonly oneWay: boolean;
+}
+
+export interface CatchUpDecidedRow extends CatchUpRow {
+  readonly vetoed: boolean;
+}
+
+export interface CatchUpMergedRow {
+  readonly key: string;
+  /** The agent's plain words for it, else its title. */
+  readonly line: string;
+  readonly url: string;
+  readonly at: string;
 }
 
 export interface CatchUpRunningRow extends CatchUpRow {
@@ -43,10 +74,20 @@ export interface CatchUpPart {
 }
 
 export interface CatchUpModel {
-  readonly needs: ReadonlyArray<CatchUpRow>;
+  readonly needs: ReadonlyArray<CatchUpNeed>;
   readonly needsLeftOut: ReadonlyArray<CatchUpPart>;
+  /** The other open questions, each counted by why it is not the owner's to answer. */
+  readonly notYours: ReadonlyArray<CatchUpPart>;
+  /** Merged pull requests, those with plain words first. */
+  readonly merged: ReadonlyArray<CatchUpMergedRow>;
+  readonly mergedTotal: number;
+  /** "13 in dotfiles · 1 in corne". */
+  readonly mergedWhere: string;
   readonly replies: ReadonlyArray<CatchUpRow>;
   readonly finishedLeftOut: ReadonlyArray<CatchUpPart>;
+  readonly decided: ReadonlyArray<CatchUpDecidedRow>;
+  readonly decidedTotal: number;
+  readonly decidedLeftOut: ReadonlyArray<CatchUpPart>;
   readonly running: ReadonlyArray<CatchUpRunningRow>;
   readonly runningLeftOut: ReadonlyArray<CatchUpPart>;
 }
@@ -70,8 +111,9 @@ const cutAtWord = (text: string, limit: number): string => {
   return `${space > 0 ? cut.slice(0, space) : cut}…`;
 };
 
+/** Its first sentence, past any heading: "## Done" says less than what follows it. */
 export const firstSentence = (text: string, limit = 150): string => {
-  const line = plain(text);
+  const line = plain(text.replace(/^#{1,6}\s.*$/gm, ""));
   return cutAtWord(/^.+?[.!?](?=\s|$)/.exec(line)?.[0] ?? line, limit);
 };
 
@@ -97,10 +139,31 @@ export const ago = (iso: string, nowMs: number): string => {
   return hours < 24 ? `${hours} h ago` : `${Math.floor(hours / 24)} d ago`;
 };
 
+/** What the page must say of itself: that it lacks the server's part, or shows an older reading of it. */
+export const pageNotice = (page: {
+  readonly connected: boolean;
+  readonly error: string | null;
+  /** The server's newest reading failed. */
+  readonly behind: boolean;
+  /** When the reading shown was made, in words; null without one. */
+  readonly readAt: string | null;
+}): string | null => {
+  const problem = !page.connected
+    ? "Not connected"
+    : (page.error ?? (page.behind ? "The server could not read what changed" : null));
+  if (problem === null) return null;
+  return page.readAt === null
+    ? `${problem}, so questions, choices and merges are missing here.`
+    : `${problem}. This page is not up to date: its last reading is from ${page.readAt}.`;
+};
+
+/** The parts with something in them; `one` is a part's words for a count of 1, where they differ. */
 const leftOut = (
-  ...parts: ReadonlyArray<readonly [count: number, words: string]>
+  ...parts: ReadonlyArray<readonly [count: number, words: string, one?: string]>
 ): ReadonlyArray<CatchUpPart> =>
-  parts.flatMap(([count, words]) => (count > 0 ? [{ count, words }] : []));
+  parts.flatMap(([count, words, one]) =>
+    count > 0 ? [{ count, words: count === 1 ? (one ?? words) : words }] : [],
+  );
 
 /** A thread the owner reads in their list: not a helper, a side chat, a workflow's step or a moved copy. */
 const isListed = (thread: EnvironmentThreadShell) =>
@@ -144,6 +207,37 @@ const helpersByThread = (threads: ReadonlyArray<EnvironmentThreadShell>) => {
   return helpers;
 };
 
+/** Where to open a question: the reply that asked it, or that of the run whose `ask` did. */
+const askedAtMessage = ({ question }: CatchUpQuestion) => {
+  const messageId =
+    question.origin === "reply" ? question.sourceMessageId : question.askedInRunReply;
+  return messageId === null || isUntravelledMessageId(messageId) ? {} : { messageId };
+};
+
+const questionLine = ({ headline, question }: CatchUpQuestion, limit?: number) =>
+  headline ?? askingSentence(question.question, limit);
+
+const readMerged = (merged: ReadonlyArray<CatchUpMerged>) => {
+  const plainFirst = [
+    ...merged.filter((one) => one.headline !== null),
+    ...merged.filter((one) => one.headline === null),
+  ];
+  const byRepository = new Map<string, number>();
+  for (const { repository } of merged) {
+    const name = repository.split("/").at(-1) ?? repository;
+    byRepository.set(name, (byRepository.get(name) ?? 0) + 1);
+  }
+  return {
+    merged: plainFirst.map((one): CatchUpMergedRow => ({
+      key: one.url,
+      line: one.headline ?? plain(one.title),
+      url: one.url,
+      at: one.mergedAt,
+    })),
+    mergedWhere: [...byRepository].map(([name, count]) => `${count} in ${name}`).join(" · "),
+  };
+};
+
 const newestFirst = (a: CatchUpRow, b: CatchUpRow) => (b.at ?? "").localeCompare(a.at ?? "");
 const oldestFirst = (a: CatchUpRow, b: CatchUpRow) => (a.at ?? "").localeCompare(b.at ?? "");
 
@@ -155,17 +249,24 @@ export const readCatchUp = (input: {
   /** When each running thread last changed, epoch ms: the quiet list holds that time back. */
   readonly movedAt: ReadonlyMap<string, number>;
   readonly workflows: WorkflowRunsSnapshot | null;
+  /** Null when it could not be read; the page then says what is missing. */
+  readonly server: CatchUpSnapshot | null;
   readonly nowMs: number;
 }): CatchUpModel => {
-  const { nowMs } = input;
+  const { nowMs, server } = input;
+  const sinceMs = server === null ? 0 : Date.parse(server.since.at);
+  const replyText = new Map(server?.replies.map((reply) => [reply.threadId, reply.text]));
   const now = new Date(nowMs).toISOString();
   const helpers = helpersByThread(input.threads);
-  const needs: CatchUpRow[] = [];
+  const needs: CatchUpNeed[] = [];
+  const need = (row: CatchUpRow) =>
+    needs.push({ ...row, blocks: null, options: [], oneWay: false });
   const replies: CatchUpRow[] = [];
   const running: CatchUpRunningRow[] = [];
   let limited = 0;
   let snoozed = 0;
   let settledReplies = 0;
+  let earlierReplies = 0;
   let forOtherMachine = 0;
   let quiet = 0;
 
@@ -181,7 +282,7 @@ export const readCatchUp = (input: {
     // stops an agent until the owner acts, wherever its thread sits.
     const request = resolveThreadRequest(thread);
     if (request !== null) {
-      needs.push({ ...row, line: REQUEST_LINE[request], at: requestedAt(thread) });
+      need({ ...row, line: REQUEST_LINE[request], at: requestedAt(thread) });
       continue;
     }
 
@@ -221,19 +322,25 @@ export const readCatchUp = (input: {
     const status = resolveThreadListStatus(thread);
     if (status === "limited") limited += 1;
     else if (status === "failed") {
-      needs.push({
+      need({
         ...row,
         line: "Stopped on an error and is not trying again.",
         at: thread.latestRun?.completedAt ?? thread.updatedAt,
       });
-    } else if (finished) {
-      replies.push({ ...row, line: "New reply.", at: thread.latestRun?.completedAt ?? null });
-    } else quiet += 1;
+    } else if (!finished) quiet += 1;
+    else if (Date.parse(thread.latestRun?.completedAt ?? "") <= sinceMs) earlierReplies += 1;
+    else {
+      replies.push({
+        ...row,
+        line: firstSentence(replyText.get(thread.id) ?? "", 130) || "New reply.",
+        at: thread.latestRun?.completedAt ?? null,
+      });
+    }
   }
 
   const runs = input.workflows?.runs ?? [];
   for (const question of input.workflows?.questions ?? []) {
-    needs.push({
+    need({
       key: `${question.runId}:${question.name}`,
       who: runs.find((run) => run.runId === question.runId)?.title ?? "A workflow",
       line: askingSentence(readWorkflowQuestion(question).title),
@@ -243,24 +350,97 @@ export const readCatchUp = (input: {
   }
   const paused = runs.filter((run) => run.status === "paused" && run.resumesAt === null).length;
 
-  const isOld = (row: CatchUpRow) =>
-    row.at !== null && nowMs - Date.parse(row.at) > THREAD_DECISION_STALE_AFTER_MS;
-  const fresh = needs.filter((row) => !isOld(row)).sort(oldestFirst);
+  let old = 0;
+  const fresh = needs.filter((row) => {
+    const isOld = row.at !== null && nowMs - Date.parse(row.at) > THREAD_DECISION_STALE_AFTER_MS;
+    if (isOld) old += 1;
+    return !isOld;
+  });
+  for (const asked of server?.questions ?? []) {
+    const { question } = asked;
+    // The Tracker's own "stale?", which Keep puts off.
+    if (question.staleAfter !== null && Date.parse(question.staleAfter) <= nowMs) {
+      old += 1;
+      continue;
+    }
+    fresh.push({
+      key: `${asked.threadId}:${question.label}`,
+      who: asked.threadTitle,
+      line: questionLine(asked),
+      at: question.askedAt,
+      target: { kind: "thread", threadId: asked.threadId, ...askedAtMessage(asked) },
+      blocks: question.blocks === null ? null : firstSentence(question.blocks, 90),
+      options:
+        question.options?.map((option) => option.label) ?? (question.pick ? [question.pick] : []),
+      oneWay: question.oneWay,
+    });
+  }
+
+  const decided = [
+    ...(server?.decided ?? []).map((made): CatchUpDecidedRow => ({
+      key: `${made.threadId}:${made.choice.messageId}:${made.choice.ordinal}`,
+      who: made.threadTitle,
+      line: made.headline ?? firstSentence(made.choice.text),
+      at: made.choice.createdAt,
+      target: { kind: "thread", threadId: made.threadId },
+      vetoed: made.choice.vetoed,
+    })),
+    ...(server?.agentAnswered ?? []).map((asked): CatchUpDecidedRow => ({
+      key: `${asked.threadId}:${asked.question.label}`,
+      who: asked.threadTitle,
+      line: `${questionLine(asked, 110)} Took: ${asked.question.answerText ?? "its own pick"}`,
+      at: asked.question.resolvedAt,
+      target: { kind: "thread", threadId: asked.threadId, ...askedAtMessage(asked) },
+      vetoed: false,
+    })),
+  ];
+  const others = server?.notYours;
   return {
-    needs: fresh,
+    needs: fresh.sort(oldestFirst),
     needsLeftOut: leftOut(
-      [needs.length - fresh.length, "older than three days"],
+      [old, "older than three days"],
       [limited, "waiting for usage to come back"],
-      [paused, "paused workflow runs"],
-      [input.workflows?.unlisted?.questions ?? 0, "more workflow questions"],
+      [paused, "paused workflow runs", "paused workflow run"],
+      [
+        input.workflows?.unlisted?.questions ?? 0,
+        "more workflow questions",
+        "more workflow question",
+      ],
+      [server?.parkedForYou ?? 0, "notes parked for you", "note parked for you"],
     ),
+    notYours: leftOut(
+      [others?.helperEnded ?? 0, "from helpers that ended", "from a helper that ended"],
+      [
+        others?.helperAsking ?? 0,
+        "from helpers to their lead agent",
+        "from a helper to its lead agent",
+      ],
+      [others?.settled ?? 0, "in settled threads", "in a settled thread"],
+      [others?.workflowStep ?? 0, "in workflow steps", "in a workflow step"],
+      [others?.delegated ?? 0, "in work for another machine"],
+      [others?.sideChat ?? 0, "in side chats", "in a side chat"],
+      [others?.gone ?? 0, "in archived threads", "in an archived thread"],
+    ),
+    ...readMerged(server?.merged ?? []),
+    mergedTotal: server?.mergedTotal ?? 0,
     replies: replies.sort(newestFirst),
-    finishedLeftOut: leftOut([settledReplies, "unread in settled threads"]),
+    finishedLeftOut: leftOut(
+      [(server?.mergedTotal ?? 0) - (server?.merged.length ?? 0), "more merged, older than these"],
+      [earlierReplies, "unread replies from before then", "unread reply from before then"],
+      [settledReplies, "unread replies in settled threads", "unread reply in a settled thread"],
+    ),
+    decided: decided.sort(newestFirst),
+    decidedTotal: (server?.decidedTotal ?? 0) + (server?.agentAnswered.length ?? 0),
+    decidedLeftOut: leftOut(
+      [(server?.decidedTotal ?? 0) - (server?.decided.length ?? 0), "more, older than these"],
+      [server?.decidedByHelpers ?? 0, "made inside delegated work, for its lead agent to review"],
+    ),
     running: running.sort(
       (a, b) => Number(b.silent) - Number(a.silent) || a.who.localeCompare(b.who),
     ),
     runningLeftOut: leftOut(
       [quiet, "quiet with nothing new"],
+      [server?.openPullRequests ?? 0, "pull requests open", "pull request open"],
       [snoozed, "snoozed"],
       [forOtherMachine, "at work for another machine"],
       [input.hiddenCount, "hidden by your tag filter"],

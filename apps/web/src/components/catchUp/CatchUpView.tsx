@@ -3,13 +3,16 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { Link } from "@tanstack/react-router";
 import { type ReactNode, useId, useRef, useState } from "react";
 
+import { useOpenChangeRequestLink } from "../../lib/openPullRequestLink";
 import { cn } from "../../lib/utils";
 import { COARSE_POINTER_BUTTON_TARGETS } from "../../lib/touchTargets";
 import { textDirection } from "../../textDirection";
 import { Button } from "../ui/button";
 import {
   ago,
+  type CatchUpMergedRow,
   type CatchUpModel,
+  type CatchUpNeed,
   type CatchUpPart,
   type CatchUpRow,
   type CatchUpTarget,
@@ -17,9 +20,11 @@ import {
 } from "./catchUp.logic";
 
 /** Rows a panel shows before "and N more", so four full panels fit 1366 x 860 beside the sidebar. */
-const SHOWN = { needs: 3, replies: 3, running: 6 } as const;
+const SHOWN = { needs: 3, finished: 6, replies: 3, decided: 4, running: 6 } as const;
 
 const MARK = {
+  merged: "text-tracker-draft",
+  vetoed: "text-destructive-foreground",
   reply: "text-tracker-pick",
   running: "text-muted-foreground",
   silent: "text-warning-foreground",
@@ -38,6 +43,7 @@ function TargetLink(props: {
     <Link
       to="/$environmentId/$threadId"
       params={{ environmentId, threadId: target.threadId }}
+      {...(target.messageId === undefined ? {} : { search: { message: target.messageId } })}
       {...link}
     />
   ) : (
@@ -91,8 +97,11 @@ function Panel(props: {
   );
 }
 
+/** Puts a ghost button's words, not its padding, on the panel's text edge. */
+const TEXT_EDGE = "-ms-2";
+
 /** The rows, the first `shown` of them until "and N more" is pressed; the rest open in the panel. */
-function Rows<Row extends CatchUpRow>(props: {
+function Rows<Row extends { readonly key: string }>(props: {
   readonly rows: ReadonlyArray<Row>;
   readonly shown: number;
   /** What the rest are called, by their number. */
@@ -105,7 +114,7 @@ function Rows<Row extends CatchUpRow>(props: {
   return (
     <ul className="divide-y divide-border/50">
       {(open ? props.rows : props.rows.slice(0, props.shown)).map((row) => (
-        <li key={row.key} className="py-1.5">
+        <li key={row.key} className="py-1">
           {props.children(row)}
         </li>
       ))}
@@ -114,6 +123,7 @@ function Rows<Row extends CatchUpRow>(props: {
           <Button
             size="xs"
             variant="ghost-muted"
+            className={TEXT_EDGE}
             aria-expanded={open}
             onClick={() => setOpen(!open)}
           >
@@ -136,6 +146,36 @@ function LeftOut(props: { readonly parts: ReadonlyArray<CatchUpPart>; readonly l
   );
 }
 
+/** Its panel may be full, so what was just opened would start below the fold. */
+const showWhole = (node: HTMLElement | null) => node?.scrollIntoView({ block: "nearest" });
+
+/** The open questions that are not the owner's: one number, and why each is not once opened. */
+function NotYours(props: { readonly parts: ReadonlyArray<CatchUpPart> }) {
+  const [open, setOpen] = useState(false);
+  const total = props.parts.reduce((sum, part) => sum + part.count, 0);
+  if (total === 0) return null;
+  return (
+    <>
+      <Button
+        size="xs"
+        variant="ghost-muted"
+        className={cn("self-start", TEXT_EDGE)}
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        {total === 1
+          ? "1 other open question is not yours"
+          : `${total} other open questions are not yours`}
+      </Button>
+      {open ? (
+        <div ref={showWhole}>
+          <LeftOut parts={props.parts} lead={total === 1 ? "That is " : "They are "} />
+        </div>
+      ) : null}
+    </>
+  );
+}
+
 function When(props: {
   readonly at: string | null;
   readonly nowMs: number;
@@ -150,11 +190,41 @@ function When(props: {
   );
 }
 
+function Mark(props: { readonly is: keyof typeof MARK }) {
+  return (
+    <span className={cn("w-13 shrink-0 text-xs font-medium", MARK[props.is])}>{props.is}</span>
+  );
+}
+
+const ROW_LINK =
+  "flex items-baseline gap-2 rounded-sm text-sm outline-hidden hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset @max-md/catch-up:flex-wrap";
+
+function MergedRow(props: { readonly row: CatchUpMergedRow; readonly nowMs: number }) {
+  const { row } = props;
+  const openInApp = useOpenChangeRequestLink();
+  return (
+    <a
+      href={row.url}
+      target="_blank"
+      rel="noreferrer"
+      onClick={(event) => openInApp(event, row.url)}
+      className={ROW_LINK}
+    >
+      <Mark is="merged" />
+      <span dir={textDirection(row.line)} className="line-clamp-2 min-w-0 flex-1">
+        {row.line}
+      </span>
+      <When at={row.at} nowMs={props.nowMs} />
+    </a>
+  );
+}
+
 /** One line that opens its thread: a mark, the thread's name with what it says, and when. */
 function LineRow(props: {
   readonly environmentId: EnvironmentId;
   readonly row: CatchUpRow;
-  readonly mark: keyof typeof MARK;
+  /** None for a row its panel already names. */
+  readonly mark?: keyof typeof MARK;
   readonly nowMs: number;
   readonly lead?: string;
   /** A short line keeps its whole text beside a cut name, for rows that say little. */
@@ -162,16 +232,10 @@ function LineRow(props: {
 }) {
   const { row } = props;
   return (
-    <TargetLink
-      environmentId={props.environmentId}
-      target={row.target}
-      className="flex items-baseline gap-2 rounded-sm text-sm outline-hidden hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset @max-md/catch-up:flex-wrap"
-    >
-      <span className={cn("w-13 shrink-0 text-xs font-medium", MARK[props.mark])}>
-        {props.mark}
-      </span>
+    <TargetLink environmentId={props.environmentId} target={row.target} className={ROW_LINK}>
+      {props.mark === undefined ? null : <Mark is={props.mark} />}
       {props.oneLine ? (
-        <span className="flex min-w-0 flex-1 items-baseline gap-2">
+        <span className="flex min-w-0 flex-1 items-baseline gap-x-2 @max-md/catch-up:flex-col @max-md/catch-up:items-stretch">
           <b dir={textDirection(row.who)} className="truncate font-medium">
             {row.who}
           </b>
@@ -193,15 +257,16 @@ function LineRow(props: {
 
 function NeedRow(props: {
   readonly environmentId: EnvironmentId;
-  readonly row: CatchUpRow;
+  readonly row: CatchUpNeed;
   readonly nowMs: number;
 }) {
   const { row } = props;
+  const [pick, ...others] = row.options;
   return (
     <div className="flex items-start gap-3">
       <div className="min-w-0 flex-1">
-        <p className="flex flex-wrap items-baseline gap-x-2 text-sm">
-          <b dir={textDirection(row.who)} className="max-w-full truncate font-medium">
+        <p className="flex items-baseline gap-2 text-sm">
+          <b dir={textDirection(row.who)} className="min-w-0 truncate font-medium">
             {row.who}
           </b>
           <When at={row.at} nowMs={props.nowMs} />
@@ -209,6 +274,19 @@ function NeedRow(props: {
         <p dir={textDirection(row.line)} className="line-clamp-2 text-sm">
           {row.line}
         </p>
+        {pick === undefined && row.blocks === null ? null : (
+          <p dir="auto" className="truncate text-xs text-muted-foreground">
+            {row.oneWay ? "Cannot be undone. " : ""}
+            {pick === undefined ? null : (
+              <>
+                Its pick: <b className="font-medium text-foreground">{pick}</b>
+                {others.length > 0 ? `, or ${others.join(", ")}` : ""}
+              </>
+            )}
+            {pick !== undefined && row.blocks !== null ? " · " : ""}
+            {row.blocks === null ? "" : `holds up: ${row.blocks}`}
+          </p>
+        )}
       </div>
       <Button
         size="xs"
@@ -262,6 +340,8 @@ export function CatchUpView(props: {
   readonly environmentId: EnvironmentId;
   readonly model: CatchUpModel;
   readonly nowMs: number;
+  /** That the page lacks something or is behind, in words. */
+  readonly notice: string | null;
   /** Machines this page does not count, by name. */
   readonly otherMachines: ReadonlyArray<string>;
 }) {
@@ -272,6 +352,9 @@ export function CatchUpView(props: {
   const silent = model.running.filter((row) => row.silent).length;
   const needYou = model.needs.length === 1 ? "needs you" : "need you";
   const row = { environmentId, nowMs };
+  const finished = model.mergedTotal + model.replies.length;
+  // Merged work takes the rows the replies leave.
+  const mergedShown = SHOWN.finished - Math.min(SHOWN.replies, model.replies.length);
   return (
     <div
       ref={page}
@@ -282,12 +365,13 @@ export function CatchUpView(props: {
     >
       <div className="flex flex-col gap-2.5 @3xl/catch-up:h-full">
         <p role="status" className="sr-only">
-          {`${model.needs.length} ${needYou}, ${model.replies.length} finished, ${model.running.length} running.`}
+          {`${model.needs.length} ${needYou}, ${finished} finished, ${model.decidedTotal} decided, ${model.running.length} running.`}
         </p>
         <Counts
           items={[
             { id: "needs", count: model.needs.length, words: needYou },
-            { id: "finished", count: model.replies.length, words: "finished" },
+            { id: "finished", count: finished, words: "finished" },
+            { id: "decided", count: model.decidedTotal, words: "decided" },
             { id: "running", count: model.running.length, words: "running" },
           ]}
           onJump={(name) =>
@@ -296,14 +380,32 @@ export function CatchUpView(props: {
               ?.scrollIntoView({ block: "start" })
           }
         />
-        <div className="grid min-h-0 flex-1 grid-cols-1 gap-2.5 @3xl/catch-up:grid-cols-2 @3xl/catch-up:grid-rows-[minmax(0,1.3fr)_minmax(0,1fr)]">
+        {props.notice === null ? null : (
+          <p role="alert" className="text-sm text-warning-foreground">
+            {props.notice}
+          </p>
+        )}
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-2.5 @3xl/catch-up:grid-cols-2 @3xl/catch-up:grid-rows-[minmax(0,1.4fr)_minmax(0,1fr)]">
           <Panel id={id("needs")} count={model.needs.length} title={needYou} urgent>
             <Rows rows={model.needs} shown={SHOWN.needs} more={() => "waiting"}>
               {(need) => <NeedRow row={need} {...row} />}
             </Rows>
             <LeftOut parts={model.needsLeftOut} />
+            <NotYours parts={model.notYours} />
           </Panel>
-          <Panel id={id("finished")} count={model.replies.length} title="finished">
+          <Panel
+            id={id("finished")}
+            count={finished}
+            title="finished"
+            sub={
+              model.mergedTotal === 0
+                ? undefined
+                : `${model.mergedTotal} merged (${model.mergedWhere})`
+            }
+          >
+            <Rows rows={model.merged} shown={mergedShown} more={() => "merged"}>
+              {(one) => <MergedRow row={one} nowMs={nowMs} />}
+            </Rows>
             <Rows
               rows={model.replies}
               shown={SHOWN.replies}
@@ -312,6 +414,14 @@ export function CatchUpView(props: {
               {(reply) => <LineRow row={reply} mark="reply" {...row} />}
             </Rows>
             <LeftOut parts={model.finishedLeftOut} />
+          </Panel>
+          <Panel id={id("decided")} count={model.decidedTotal} title="decided for you">
+            <Rows rows={model.decided} shown={SHOWN.decided} more={() => "decided"}>
+              {(one) => (
+                <LineRow row={one} {...(one.vetoed ? { mark: "vetoed" as const } : {})} {...row} />
+              )}
+            </Rows>
+            <LeftOut parts={model.decidedLeftOut} lead="Also: " />
           </Panel>
           <Panel
             id={id("running")}

@@ -1,9 +1,17 @@
-import { ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { MessageId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { CatchUpSnapshot } from "@t3tools/contracts/catchUp";
 import type { WorkflowRunsSnapshot } from "@t3tools/contracts/workflow";
 import { describe, expect, it } from "vite-plus/test";
 
 import { makeThreadFixture, type ThreadFixtureOverrides } from "../../test-fixtures";
-import { ago, askingSentence, firstSentence, plain, readCatchUp } from "./catchUp.logic";
+import {
+  ago,
+  askingSentence,
+  firstSentence,
+  pageNotice,
+  plain,
+  readCatchUp,
+} from "./catchUp.logic";
 
 const NOW = Date.parse("2026-12-25T20:00:00.000Z");
 const minutesAgo = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
@@ -52,7 +60,8 @@ const helperOf = (parent: string, name: string, minutes: number) =>
 const read = (
   threads: ReadonlyArray<ReturnType<typeof thread>>,
   workflows: WorkflowRunsSnapshot | null = null,
-) => readCatchUp({ threads, hiddenCount: 0, movedAt: new Map(), workflows, nowMs: NOW });
+  server: CatchUpSnapshot | null = null,
+) => readCatchUp({ threads, hiddenCount: 0, movedAt: new Map(), workflows, server, nowMs: NOW });
 const who = (rows: ReadonlyArray<{ readonly who: string }>) => rows.map((row) => row.who);
 
 describe("readCatchUp", () => {
@@ -85,7 +94,9 @@ describe("readCatchUp", () => {
       { count: 1, words: "waiting for usage to come back" },
     ]);
     expect(who(model.replies)).toEqual(["unread"]);
-    expect(model.finishedLeftOut).toEqual([{ count: 1, words: "unread in settled threads" }]);
+    expect(model.finishedLeftOut).toEqual([
+      { count: 1, words: "unread reply in a settled thread" },
+    ]);
     expect(who(model.running)).toEqual(["running"]);
     expect(model.runningLeftOut).toEqual([
       { count: 1, words: "quiet with nothing new" },
@@ -109,6 +120,123 @@ describe("readCatchUp", () => {
     ]);
     // A thread whose helpers still work has not finished.
     expect(model.replies).toEqual([]);
+  });
+
+  it("adds the server's part: questions by staleness, merges by plain words, replies since the mark", () => {
+    const question = (label: string, extra: object) => ({
+      threadId: ThreadId.make("asker"),
+      threadTitle: "asker",
+      headline: null,
+      question: {
+        label,
+        keyWords: "codex access",
+        question: "It is off. Will you enable it?",
+        pick: "yes",
+        reason: "it passed",
+        sourceMessageId: MessageId.make("ask-1"),
+        askedAt: minutesAgo(5 * 24 * 60),
+        state: "open",
+        answerText: null,
+        resolvedAt: null,
+        origin: "tool",
+        options: [{ label: "yes" }, { label: "no" }],
+        blocks: null,
+        oneWay: false,
+        askedInRunReply: MessageId.make("reply-1"),
+        staleAfter: minutesAgo(-60),
+        ...extra,
+      },
+    });
+    const merge = (number: number, headline: string | null) => ({
+      host: "github.com",
+      repository: "acme/dotfiles",
+      number,
+      url: `https://github.com/acme/dotfiles/pull/${number}`,
+      title: `tests: change #${number}`,
+      headline,
+      mergedAt: minutesAgo(number),
+    });
+    const server = {
+      readAt: minutesAgo(0),
+      mark: { seenAt: minutesAgo(60), merges: [] },
+      knownMerges: [],
+      since: { at: minutesAgo(60), from: "mark" },
+      // Asked five days ago and kept yesterday: not old. The other's time has passed.
+      questions: [
+        question("Q1", {}),
+        question("Q2", { staleAfter: minutesAgo(1) }),
+        { ...question("Q4", { askedAt: minutesAgo(3) }), headline: "May the bar be faster?" },
+      ],
+      notYours: {
+        settled: 11,
+        helperEnded: 43,
+        helperAsking: 0,
+        delegated: 0,
+        sideChat: 0,
+        workflowStep: 0,
+        gone: 0,
+      },
+      decided: [
+        {
+          threadId: ThreadId.make("asker"),
+          threadTitle: "asker",
+          headline: "Search stays as slow as today",
+          choice: {
+            messageId: MessageId.make("choice-1"),
+            ordinal: 0,
+            text: "Kept the old index.",
+            createdAt: minutesAgo(12),
+            origin: "tool",
+            vetoed: false,
+          },
+        },
+      ],
+      decidedTotal: 1,
+      decidedByHelpers: 4,
+      agentAnswered: [
+        question("Q3", { state: "answered", answerText: "go on", resolvedAt: minutesAgo(9) }),
+      ],
+      merged: [merge(1, null), merge(2, "The bar no longer flickers")],
+      mergedTotal: 60,
+      openPullRequests: 1,
+      replies: [{ threadId: "unread", text: "The backup **passed**. More." }],
+      parkedForYou: 5,
+    } as unknown as CatchUpSnapshot;
+    const model = read(
+      [thread("unread", ran("completed", 20)), thread("before", ran("completed", 90))],
+      null,
+      server,
+    );
+
+    expect(model.needs).toMatchObject([
+      {
+        line: "Will you enable it?",
+        options: ["yes", "no"],
+        target: { kind: "thread", threadId: "asker", messageId: "reply-1" },
+      },
+      { line: "May the bar be faster?" },
+    ]);
+    expect(model.needsLeftOut).toEqual([
+      { count: 1, words: "older than three days" },
+      { count: 5, words: "notes parked for you" },
+    ]);
+    expect(model.notYours.map((part) => part.count)).toEqual([43, 11]);
+    expect(model.merged.map((row) => row.line)).toEqual([
+      "The bar no longer flickers",
+      "tests: change",
+    ]);
+    expect(model.replies.map((row) => [row.who, row.line])).toEqual([
+      ["unread", "The backup passed."],
+    ]);
+    expect(model.finishedLeftOut).toEqual([
+      { count: 58, words: "more merged, older than these" },
+      { count: 1, words: "unread reply from before then" },
+    ]);
+    expect(model.decided.map((row) => row.line)).toEqual([
+      "Will you enable it? Took: go on",
+      "Search stays as slow as today",
+    ]);
+    expect(model.decidedTotal).toBe(2);
   });
 
   it("lists open workflow questions, and counts paused runs and the questions the list leaves out", () => {
@@ -136,7 +264,7 @@ describe("readCatchUp", () => {
       },
     ]);
     expect(model.needsLeftOut).toEqual([
-      { count: 1, words: "paused workflow runs" },
+      { count: 1, words: "paused workflow run" },
       { count: 2, words: "more workflow questions" },
     ]);
   });
@@ -145,9 +273,21 @@ describe("readCatchUp", () => {
 it("reads stored text as plain words", () => {
   expect(plain("(fork) tracker: **pin** any `message` (#54)")).toBe("tracker: pin any message");
   expect(plain("TWOMACS: usage of both Macs")).toBe("usage of both Macs");
-  expect(firstSentence("The backup passed. It took 3 min.")).toBe("The backup passed.");
+  expect(firstSentence("## Done\n\nThe backup passed. It took 3 min.")).toBe("The backup passed.");
   expect(
     askingSentence("Q84, codex access: It is off. Will you enable it? My pick is yes: why"),
   ).toBe("Will you enable it?");
   expect(ago(minutesAgo(125), NOW)).toBe("2 h 05 min ago");
+});
+
+it("says when the page is behind, and from when its reading is", () => {
+  const fine = { connected: true, error: null, behind: false, readAt: "9:14 AM" };
+  expect(pageNotice(fine)).toBeNull();
+  const old = "This page is not up to date: its last reading is from 9:14 AM.";
+  expect(pageNotice({ ...fine, behind: true })).toBe(
+    `The server could not read what changed. ${old}`,
+  );
+  expect(pageNotice({ ...fine, connected: false })).toBe(`Not connected. ${old}`);
+  expect(pageNotice({ ...fine, error: "It broke" })).toBe(`It broke. ${old}`);
+  expect(pageNotice({ ...fine, connected: false, readAt: null })).toMatch(/are missing here\.$/);
 });

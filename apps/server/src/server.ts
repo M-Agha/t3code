@@ -269,6 +269,8 @@ import * as RuntimeLayer from "./orchestration-v2/runtimeLayer.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as WorkflowForge from "./workflows/WorkflowForge.ts";
 import * as DecisionJudge from "./decisions/DecisionJudge.ts";
+import * as CatchUp from "./catchUp/CatchUp.ts";
+import * as CatchUpStore from "./catchUp/CatchUpStore.ts";
 import * as ThreadDecisions from "./decisions/ThreadDecisions.ts";
 import * as PhoneAlerts from "./push/PhoneAlerts.ts";
 import * as PhoneAlertsStore from "./push/PhoneAlertsStore.ts";
@@ -1111,7 +1113,14 @@ const layerMakeRoutes = Layer.mergeAll(
   // Below ThreadHandoff, which reads a moving thread's Tracker rows from it, as /mcp writes a moved one's.
   // Phone alerts read a run's questions from ThreadDecisions, so it is merged below them.
   Layer.provide(
-    PhoneAlerts.layer.pipe(
+    Layer.merge(
+      PhoneAlerts.layer,
+      CatchUp.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(CatchUpStore.layer, ProjectionStoreV2.layer, RuntimeLayer.layerEventSink),
+        ),
+      ),
+    ).pipe(
       Layer.provideMerge(PhoneAlertsStore.layer),
       Layer.provideMerge(ThreadDecisions.layer.pipe(Layer.provide(DecisionJudge.layer))),
     ),

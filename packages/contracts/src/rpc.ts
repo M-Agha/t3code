@@ -532,6 +532,7 @@ import {
   PhoneAlertsSubscribeInput,
   PhoneAlertsTestResult,
 } from "./phoneAlerts.ts";
+import { CatchUpError, CatchUpReading, CatchUpSetMarkInput } from "./catchUp.ts";
 import {
   SecretRequestAnswerInput,
   SecretRequestError,
@@ -781,6 +782,8 @@ export const WS_METHODS = {
   phoneAlertsTest: "phoneAlerts.test",
   phoneAlertsInUse: "phoneAlerts.inUse",
   phoneAlertsOthers: "phoneAlerts.others",
+  catchUpSubscribe: "catchUp.subscribe",
+  catchUpSetMark: "catchUp.setMark",
 
   cloudGetRelayClientStatus: "cloud.getRelayClientStatus",
   cloudInstallRelayClient: "cloud.installRelayClient",
@@ -2854,6 +2857,20 @@ const WsPhoneAlertsOthersRpc = Rpc.make(WS_METHODS.phoneAlertsOthers, {
   error: Schema.Union([PhoneAlertsError, EnvironmentAuthorizationError]),
 });
 
+// Fork (Catch up): FORK.md, "The catch-up page".
+const WsCatchUpSubscribeRpc = Rpc.make(WS_METHODS.catchUpSubscribe, {
+  payload: Schema.Struct({}),
+  success: CatchUpReading,
+  error: Schema.Union([CatchUpError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsCatchUpSetMarkRpc = Rpc.make(WS_METHODS.catchUpSetMark, {
+  payload: CatchUpSetMarkInput,
+  success: Schema.Void,
+  error: Schema.Union([CatchUpError, EnvironmentAuthorizationError]),
+});
+
 const WsScheduledTasksUpsertRpc = Rpc.make(WS_METHODS.scheduledTasksUpsert, {
   payload: ScheduledTaskUpsertInput,
   success: ScheduledTaskMutationResult,
@@ -3100,6 +3117,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsPhoneAlertsTestRpc,
   WsPhoneAlertsInUseRpc,
   WsPhoneAlertsOthersRpc,
+  WsCatchUpSubscribeRpc,
+  WsCatchUpSetMarkRpc,
   WsServerReportClientActivityRpc,
   WsCloudGetRelayClientStatusRpc,
   WsCloudInstallRelayClientRpc,

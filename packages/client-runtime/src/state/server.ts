@@ -1783,6 +1783,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:thread-decisions:live",
       tag: WS_METHODS.threadDecisionsSubscribe,
     }),
+    catchUpLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:catch-up:live",
+      tag: WS_METHODS.catchUpSubscribe,
+    }),
     // A cold transcript scan is measured in seconds, so persist settled daily summaries
     // locally and keep results warm across window switches and revisits. Automatic reads
     // allow the server to reuse a recent superset scan; explicit Refresh forces a fresh scan.
@@ -2249,6 +2253,11 @@ export function createServerEnvironmentAtoms<R, E>(
     dismissThreadDecisionUnreadLine: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:thread-decisions:dismiss-unread-line",
       tag: WS_METHODS.threadDecisionsDismissUnreadLine,
+    }),
+    // Fork (FORK.md, "The catch-up page").
+    setCatchUpMark: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:catch-up:set-mark",
+      tag: WS_METHODS.catchUpSetMark,
     }),
     // Fork (FORK.md, "Phone alerts"): this device's Web Push subscription with each server.
     phoneAlertsPublicKey: createEnvironmentRpcCommand(runtime, {

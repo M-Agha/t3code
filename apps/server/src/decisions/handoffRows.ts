@@ -434,12 +434,12 @@ export const writeHandoffRows = Effect.fn("writeHandoffRows")(function* (
       INSERT INTO fork_thread_decision_questions (
         thread_id, label, label_number, text, source_message_id, asked_at, state, answer_text,
         answer_message_id, resolved_at, settled_by, origin, options_json, pick, reason, context,
-        blocks, one_way, matched_option, settled_how, kept_at
+        blocks, one_way, matched_option, settled_how, kept_at, recorded_at
       ) VALUES (
         ${threadId}, ${q.label}, ${labelNumber}, ${q.text}, ${resolve(q.askedIn)}, ${q.askedAt},
         ${q.state}, ${q.answerText}, ${answerMessageId}, ${q.resolvedAt}, ${q.settledBy},
         ${q.origin}, ${q.optionsJson}, ${q.pick}, ${q.reason}, ${q.context}, ${q.blocks},
-        ${q.oneWay}, ${q.matchedOption}, ${q.settledHow}, ${q.keptAt}
+        ${q.oneWay}, ${q.matchedOption}, ${q.settledHow}, ${q.keptAt}, ${clock.now}
       )
     `;
   }
@@ -458,9 +458,10 @@ export const writeHandoffRows = Effect.fn("writeHandoffRows")(function* (
   for (const d of rows.decided) {
     yield* sql`
       INSERT INTO fork_thread_decided_without_asking (
-        thread_id, message_id, ordinal, text, created_at, origin, run_id
+        thread_id, message_id, ordinal, text, created_at, origin, run_id, recorded_at
       ) VALUES (
-        ${threadId}, ${resolve(d.message)}, ${d.ordinal}, ${d.text}, ${d.createdAt}, ${d.origin}, NULL
+        ${threadId}, ${resolve(d.message)}, ${d.ordinal}, ${d.text}, ${d.createdAt}, ${d.origin}, NULL,
+        ${clock.now}
       )
     `;
   }

@@ -100,6 +100,7 @@ reasons are the ones they accepted.
 | `(fork) alerts: the web app turns alerts on per device, shows them, and opens the thread on a tap`    | Phone alerts                  |
 | `(fork) recovery: an armed thread resumes early when the account signed in has room`                  | Early resume on room          |
 | `(fork) catch-up: one page says what needs you, what finished and what runs`                          | The catch-up page             |
+| `(fork) catch-up: questions, choices and merges since you last looked, with a mark and its Undo`      | The catch-up page             |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -3743,17 +3744,57 @@ speed up my flow"). One page answers it from stored data; it starts no agent tur
   replies and running threads from the thread list, workflow questions from `workflowsLive`, which
   "Workflow notifications" already subscribes. A request counts wherever its thread sits, settled or
   delegated from another machine too, since it stops an agent.
+- **From the server** (`catchUp.subscribe`, `apps/server/src/catchUp/`): what no client holds: the open
+  questions of every thread, choices made without asking, questions the agent answered, merged pull
+  requests, the start of each last reply (upstream's shell sends `latestVisibleMessage` as null, always). It
+  listens and reads only while a page is open, settles changes for 500 ms and sends a reading only when it
+  says something new. A reading that fails is logged, told to the page (`behind`) and tried again after 10
+  s, one retry at a time for each page, and lost events are listened for again: the stream never ends by
+  itself. The page says it is not up to
+  date, with the time of its last reading, while it is behind or not connected. Pull requests come from
+  `getThreadsWithPullRequests`, whose index and decode cache upstream keeps; the Tracker's own readers of a
+  question's row and of `Veto:` lines moved to `decisions/questionRows.ts`, so both pages say the same of
+  one question.
+- **Whose a question is:** `questionOwner` in `packages/contracts/src/catchUp.ts`; any other count of
+  "questions for the owner" uses it. A question of a settled thread, or of a helper that ended, is not the
+  owner's, and nothing is written: its row stays `open`, the Tracker shows it as before, and it comes back
+  when the thread is unsettled or the helper runs again (the lead's ruling, Q2). That keeps "Stale
+  questions" whole: only the agent's word or a press closes one. _Rejected:_ closing the row on settle.
+- **"Since"** is one stored mark (fork migration 017, `fork_catch_up`), so the phone and the Mac agree.
+  "I've seen this" stores the moment the page was read, not the press, so what came between stays; its Undo
+  (10 s) puts the old mark back; a device showing an older mark is refused. With no mark: the owner's last
+  own message before a gap of 4 hours in the last 3 days ("since your last break"), else a day ago.
+- **The mark hides only what the page showed.** Some rows tell a time before this server learned of them: a
+  choice is dated by its reply, which is read once its run ended, and a moved thread's rows keep their old
+  times. So choices and answers carry `recorded_at` where that is later, and the mark compares with it; the
+  page still shows the row's own time. GitHub tells when a pull request merged, not when it was read as
+  merged, so the mark keeps the merges its reading knew of the last 3 days (`merges`), and one it did not
+  know still shows once. _Rejected:_ the time of the pull request's last reading, which moves each time it
+  is read and would bring back what was seen.
+- **Merged pull requests** fill the rows the replies leave: those with an agent's plain words (`headline`)
+  first, then the others by their title (the lead's ruling: a panel that only counted them told the owner
+  nothing). 017 makes the headline columns; nothing writes them yet.
+- **Cost** (2026-12-25, a copy of the live database, through T3's own client): 8 to 15 ms a reading, the
+  median of 25 back to back. In a running server 32 readings took 11 to 290 ms, the median 100, and the first
+  540, at a load of 21 on 11 cores. None of their statements waited over 6 ms for a connection, and the same
+  reads outside the server, one each 1.2 s, slowed the same way with 5 to 13 ms of CPU: a slow reading is a
+  busy Mac. A partial index on the questions changed nothing past noise, so there is none.
 - **Counts are honest:** what a panel leaves out is named there with its number, and other machines are
-  named as not counted.
+  named as not counted. "Pull requests open" leaves out those only an archived thread links: upstream's
+  sweep reads them no more, so "open" there may be long past.
 - **"Silent"** is no update for 15 minutes, of the thread and every live helper. It does not say
   "stuck": a long test run looks the same.
 - English only, as the Tracker ("Translation"). Neither mobile app has it (rule 5).
 - **Seams in upstream files:** `_chat.index.tsx`, `routeTree.gen.ts` (generated), `keybindings.ts` in
   contracts and shared, `promptLinks.ts`, `commandPaletteCommands.ts`, `CommandPalette.tsx`,
-  `KeybindingsSettings.logic.ts`, `ThreadPopoutHost.tsx`, `SidebarChrome.tsx`; in
+  `KeybindingsSettings.logic.ts`, `ThreadPopoutHost.tsx`, `SidebarChrome.tsx`; `ws.ts`, `server.ts`,
+  `RpcAuthorization.ts`, `RpcInstrumentation.ts`, `rpc.ts`, `clientRpcPermissions.ts`,
+  `packages/contracts/package.json`, `packages/client-runtime/src/state/server.ts` and `src/rpc/client.ts`; in
   `ChatView.browser.test.tsx` upstream's "a draft opened with a pull request chip …" ends the launch
   first, so it passes run alone.
-- **Tests:** `catchUp.logic.test.ts`; `CatchUpView.browser.test.tsx` (four full panels fit 1366 x 860
+- **Tests:** `CatchUp.test.ts` (every open question in one place and the places adding up, settle and
+  unsettle with the row unchanged, the mark, the gap, a merge counted once, vetoes, nothing read while
+  nobody looks); `ForkMigrations.test.ts` "017 …"; `catchUp.logic.test.ts`; `CatchUpView.browser.test.tsx` (four full panels fit 1366 x 860
   beside the sidebar; one column and 44 px targets at 390 px); `ChatView.browser.test.tsx` "a page load
   at / shows the catch-up page, and every later / opens a draft"; `promptLinks.test.ts`.
 
@@ -3815,6 +3856,11 @@ speed up my flow"). One page answers it from stored data; it starts no agent tur
      It was changed in review round 1 (the `public_key` column) before any database ran it, as 007
      was. No ledger was read (the brief kept this work off `~/.t3`), and no branch of this checkout
      had a 016.
+   - 017 (`CatchUp`) creates `fork_catch_up` and `fork_pull_request_headlines`, adds `headline` to the
+     questions, their revisions and the choices, and `recorded_at` to the questions and the choices ("The
+     catch-up page"); every existing row reads null. It was changed in review round 1 (`recorded_at`, the
+     mark's `merges_json`) before any database but copies ran it: this Mac's ledger was at 15 (a copy read
+     2026-12-26), and no pushed branch held a 017 (`git ls-remote`).
    - A new value in a TEXT state column needs no migration: `dismissed` (Questions and decisions,
      Dismissing) went into `fork_thread_decision_questions.state`, which has no CHECK.
    - _Rejected:_ new orchestration event types, since official builds reject unknown events on

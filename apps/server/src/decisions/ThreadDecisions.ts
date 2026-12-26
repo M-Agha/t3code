@@ -25,7 +25,6 @@ import {
   type ThreadPinnedMessage,
   type ThreadPinnedBy,
   type ThreadPinKind,
-  THREAD_DECISION_STALE_AFTER_MS,
   ThreadDecisionOption,
   ENDED_RUN_STATUSES,
   ThreadDecisionsError,
@@ -47,7 +46,6 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import { artifactLinksIn, parseArtifactLink } from "@t3tools/shared/sessionKit/artifacts";
 import {
-  answerPart,
   type Closing,
   askingLine,
   asksByPattern,
@@ -87,9 +85,16 @@ import * as EventSink from "../orchestration-v2/EventSink.ts";
 import { CORE_ARTIFACT_TYPE_NAMES, readArtifactCall } from "./artifactCalls.ts";
 import * as DecisionJudge from "./DecisionJudge.ts";
 import { type HandoffClock, readHandoffRows, writeHandoffRows } from "./handoffRows.ts";
+import {
+  answerPreview,
+  decisionSql,
+  optionsOf,
+  type QuestionRow,
+  toThreadDecisionQuestion,
+  vetoedBy,
+} from "./questionRows.ts";
 import { sweepDeletedThreads } from "./sweepDeletedThreads.ts";
 import {
-  askedParts,
   askedText,
   askProblem,
   decidedProblem,
@@ -99,29 +104,7 @@ import {
 
 // Fork-only. Questions are derived from projected messages; only resolutions are irreplaceable.
 
-// The line the Tracker's Veto adds for a choice made without asking (`decisionMessages.veto`).
-const VETO_PREFIX = "Veto: ";
 const VETO_LINE = /^\s*Veto: /m;
-
-// The full answer stays in the database; the snapshot carries a preview of the question's own part.
-const ANSWER_TEXT_LIMIT = 300;
-
-const preview = (text: string) =>
-  text.length > ANSWER_TEXT_LIMIT ? `${text.slice(0, ANSWER_TEXT_LIMIT - 1)}…` : text;
-
-/** A question's own part of the message that answered it (answerPart), cut to a preview. */
-const answerPreview = (message: string, label: string) => preview(answerPart(message, label));
-
-/**
- * When an open question reads as stale: N past its current wording's asking (`asked_at`, which a re-ask
- * moves to its newest revision) or past Keep, whichever is later.
- */
-const staleAfter = (askedAt: string, keptAt: string | null) =>
-  DateTime.formatIso(
-    DateTime.add(DateTime.makeUnsafe(keptAt !== null && keptAt > askedAt ? keptAt : askedAt), {
-      milliseconds: THREAD_DECISION_STALE_AFTER_MS,
-    }),
-  );
 
 /**
  * A closed question's answer as its agent reads it: a message's answer is the whole message, so its own part;
@@ -186,36 +169,6 @@ interface MessageRow {
   readonly judged: number | null;
 }
 
-interface QuestionRow {
-  readonly label: string;
-  readonly text: string;
-  readonly sourceMessageId: string;
-  readonly askedAt: string;
-  readonly state: ThreadDecisionQuestion["state"];
-  readonly answerText: string | null;
-  readonly answerMessageId: string | null;
-  readonly resolvedAt: string | null;
-  /** 'agent' when t3_question settled it (fork migration 008); NULL otherwise. */
-  readonly settledBy: string | null;
-  /** Beside settled_by 'agent': 'replaced' or 'withdrawn' (fork migration 014); NULL otherwise. */
-  readonly settledHow: ThreadDecisionQuestion["settledHow"];
-  /** When the owner pressed Keep on it while stale (fork migration 014). */
-  readonly keptAt: string | null;
-  /** The columns fork migration 011 added: a tool-asked question's parts, NULL on a reply's. */
-  readonly origin: "reply" | "tool";
-  readonly optionsJson: string | null;
-  readonly pick: string | null;
-  readonly reason: string | null;
-  readonly context: string | null;
-  readonly blocks: string | null;
-  readonly oneWay: number | null;
-  readonly matchedOption: string | null;
-  /** The run whose `ask` asked its current wording (`askingRun`); NULL for a reply's. */
-  readonly askedInRun: string | null;
-  /** That run's reply (`askingReply`); NULL until it has one to show. */
-  readonly askedInRunReply: string | null;
-}
-
 /** A question a reply withdraws, with the asking it was read in and the reply's sentence saying so. */
 interface ReadWithdrawal {
   readonly label: string;
@@ -229,12 +182,6 @@ interface ReadClosing {
   readonly dropped: ReadonlyArray<{ readonly label: string; readonly askedIn: string }>;
 }
 
-// A tool-asked question's options as stored (fork migration 011); the server wrote them, from a checked ask.
-const decodeOptions = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Array(ThreadDecisionOption)),
-);
-const optionsOf = (json: string | null) =>
-  json === null ? null : Option.getOrNull(decodeOptions(json));
 const encodeOptions = Schema.encodeSync(Schema.fromJsonString(Schema.Array(ThreadDecisionOption)));
 
 // The id of one `ask` or `decided` call: what its rows name as the reply that asked them (`askedIn`). Not a
@@ -732,6 +679,16 @@ export const layer = Layer.effect(
 
     yield* sweepDeletedThreads;
 
+    const {
+      userAuthored,
+      neverStarted,
+      inTranscript,
+      askingRun,
+      reached,
+      questionColumns,
+      vetoMessages,
+    } = decisionSql(sql);
+
     // Fork migration 005 writes the one row; without it no message counts as judged.
     const cutoff = yield* sql`SELECT 1 FROM fork_decision_judge_cutoff`;
     if (cutoff.length === 0) {
@@ -740,25 +697,6 @@ export const layer = Layer.effect(
       );
     }
 
-    // Upstream's user-authored test (ProjectionStore), plus the payloads that mark automation, over a
-    // messages row named `message`.
-    const userAuthored = () => sql`(
-      json_extract(message.payload_json, '$.createdBy') = 'user'
-      AND json_type(message.payload_json, '$.idleCompaction') IS NULL
-      AND json_type(message.payload_json, '$.senderThreadId') IS NULL
-      AND json_type(message.payload_json, '$.scheduledTaskId') IS NULL
-      AND json_type(message.payload_json, '$.linkedSender') IS NULL
-      AND json_type(message.payload_json, '$.delegatedCompletion') IS NULL
-      AND json_type(message.payload_json, '$.notification') IS NULL
-    )`;
-
-    // A runs row named `run` that ended before it started: a queued run cancelled, or one that failed to start
-    // (the Orchestrator's failQueuedRunStart marks it `failed`). The agent never received its messages. NULL
-    // without a run.
-    const neverStarted = () => sql`(
-      run.status IN ('cancelled', 'failed') AND json_extract(run.payload_json, '$.startedAt') IS NULL
-    )`;
-
     // A messages row whose run, a runs row named `run`, has begun (a steer joins one that has), or that has
     // no run: the agent has it. A send still queued is not, and the owner may yet cancel it, or anyone edit
     // it through t3_queue.
@@ -766,47 +704,11 @@ export const layer = Layer.effect(
       run.run_id IS NULL OR json_extract(run.payload_json, '$.startedAt') IS NOT NULL
     )`;
 
-    // True for a messages or turn-items row (its run joined as `run`, NULL without one) that no rewind took
-    // out of the transcript. A rewind keeps the rows and marks the runs after the edited message
-    // `rolled_back` (CheckpointRollbackService); upstream's timeline hides them
-    // (createOrchestrationV2TurnItemVisibility), and the Tracker reads the same transcript.
-    const inTranscript = () => sql`(run.status IS NOT 'rolled_back')`;
-
     // A messages row (its run joined as `run`) a person typed that reached the agent: what t3_question's
     // `answer` may cite (MAIN-127). A send still queued is not one: the owner can cancel it, t3_queue edit it.
     const typedToAgent = () => sql`(
       message.role = 'user' AND ${userAuthored()} AND ${runStarted()} AND ${inTranscript()}
     )`;
-
-    // The run whose t3_question `ask` asked a question's current wording (its revision of that `askedIn`),
-    // for the fork_thread_decision_questions row in scope; NULL for a reply's question, or an ask from no run.
-    // One run's calls are one asking, as one reply's questions are: "go with your picks" and the composer's
-    // card take them together.
-    const askingRun = () => sql`(
-      SELECT revision.run_id FROM fork_thread_decision_question_revisions AS revision
-      WHERE revision.thread_id = fork_thread_decision_questions.thread_id
-        AND revision.label = fork_thread_decision_questions.label
-        AND revision.asked_in = fork_thread_decision_questions.source_message_id
-    )`;
-
-    // The reply of the row's asking run (askingRun) in scope: the run's last assistant message, as
-    // syncMessages' replyByRun reads a run's reply, once the run has ended and that message is done; NULL
-    // while the run goes on, once a rewind took it, and without an asking run. The Tracker's Show jumps
-    // to it: the reply the owner read when the questions arrived.
-    const askingReply = () => sql`(
-      SELECT CASE WHEN message.streaming = 0 THEN message.message_id END
-      FROM orchestration_v2_projection_messages AS message
-      JOIN orchestration_v2_projection_runs AS run ON run.run_id = message.run_id
-      WHERE message.thread_id = fork_thread_decision_questions.thread_id
-        AND message.run_id = ${askingRun()} AND message.role = 'assistant'
-        AND run.status IN ${sql.in([...ENDED_RUN_STATUSES])} AND ${inTranscript()}
-      ORDER BY message.created_at DESC, message.message_id DESC
-      LIMIT 1
-    )`;
-
-    // A messages row (its run joined as `run`) that reached, or waits to reach, the agent: its run did not
-    // end before it started, and no rewind took it out. Not runStarted: a send still queued counts here.
-    const reached = () => sql`(${neverStarted()} IS NOT 1 AND ${inTranscript()})`;
 
     // The ids of the thread's messages a rewind took out of the transcript: through its rewound runs (by the
     // runs' thread index), then their messages (by run).
@@ -1262,15 +1164,23 @@ export const layer = Layer.effect(
             `;
             changed ||= closed.length > 0;
           }
-          yield* sql`
-            DELETE FROM fork_thread_decided_without_asking
-            WHERE thread_id = ${threadId} AND message_id = ${row.messageId}
-          `;
+          // A reply is read again whole; a choice learned before keeps the time it was learned.
+          const learned = new Map(
+            (yield* sql<{ readonly text: string; readonly at: string }>`
+              DELETE FROM fork_thread_decided_without_asking
+              WHERE thread_id = ${threadId} AND message_id = ${row.messageId}
+              RETURNING text, COALESCE(recorded_at, created_at) AS at
+            `).map(({ text, at }) => [text, at]),
+          );
+          const recordedAt = DateTime.formatIso(yield* DateTime.now);
           for (const [ordinal, text] of read.decidedWithoutAsking.entries()) {
             yield* sql`
               INSERT INTO fork_thread_decided_without_asking (
-                thread_id, message_id, ordinal, text, created_at
-              ) VALUES (${threadId}, ${row.messageId}, ${ordinal}, ${text}, ${row.createdAt})
+                thread_id, message_id, ordinal, text, created_at, recorded_at
+              ) VALUES (
+                ${threadId}, ${row.messageId}, ${ordinal}, ${text}, ${row.createdAt},
+                ${learned.get(text) ?? recordedAt}
+              )
             `;
             changed = true;
           }
@@ -2163,15 +2073,7 @@ export const layer = Layer.effect(
         const questions = yield* sql<QuestionRow>`
           SELECT * FROM (
             SELECT
-              label, text, source_message_id AS "sourceMessageId", asked_at AS "askedAt", state,
-              answer_text AS "answerText",
-              answer_message_id AS "answerMessageId",
-              resolved_at AS "resolvedAt",
-              settled_by AS "settledBy",
-              CASE WHEN settled_by = 'agent' THEN settled_how END AS "settledHow", kept_at AS "keptAt",
-              origin, options_json AS "optionsJson", pick, reason, context, blocks,
-              one_way AS "oneWay", matched_option AS "matchedOption", ${askingRun()} AS "askedInRun",
-              ${askingReply()} AS "askedInRunReply", label_number
+              ${questionColumns()}, label_number
             FROM fork_thread_decision_questions
             WHERE thread_id = ${threadId}
           )
@@ -2199,21 +2101,10 @@ export const layer = Layer.effect(
         const vetoes =
           oldest === undefined
             ? []
-            : yield* sql<{ readonly createdAt: string; readonly text: string }>`
-                SELECT message.created_at AS "createdAt",
-                  json_extract(message.payload_json, '$.text') AS text
-                FROM orchestration_v2_projection_messages AS message
-                LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = message.run_id
-                WHERE message.thread_id = ${threadId} AND message.role = 'user'
-                  AND message.created_at > ${oldest}
-                  AND ${userAuthored()}
-                  AND ${reached()}
-                  AND instr(json_extract(message.payload_json, '$.text'), ${VETO_PREFIX}) > 0
-              `;
-        const vetoLines = vetoes.map((message) => ({
-          createdAt: message.createdAt,
-          lines: new Set(message.text.split("\n").map((line) => line.trim())),
-        }));
+            : yield* vetoMessages(
+                sql`message.thread_id = ${threadId} AND message.created_at > ${oldest}`,
+              );
+        const vetoed = vetoedBy(vetoes);
         const parkedRows = yield* sql<ThreadParkedItem>`
           SELECT * FROM (
             SELECT id, kind, text, state, parked_by AS "parkedBy", created_at AS "createdAt",
@@ -2366,48 +2257,11 @@ export const layer = Layer.effect(
         `;
         return {
           threadId,
-          questions: questions.map((row): ThreadDecisionQuestion => ({
-            label: row.label,
-            ...(row.origin === "tool"
-              ? {
-                  ...askedParts(row.label, row.text, row.pick ?? "", row.reason ?? ""),
-                  pick: row.pick ?? "",
-                  reason: row.reason ?? "",
-                }
-              : splitQuestion(row.text)),
-            sourceMessageId: MessageId.make(row.sourceMessageId),
-            askedAt: row.askedAt,
-            state: row.state,
-            // A withdrawal's sentence, or "Replaced by Q<n>", is shown whole, never cut at a label it names.
-            answerText:
-              row.answerText === null
-                ? null
-                : row.settledHow === null
-                  ? answerPreview(row.answerText, row.label)
-                  : preview(row.answerText),
-            answerMessageId:
-              row.answerMessageId === null ? null : MessageId.make(row.answerMessageId),
-            resolvedAt: row.resolvedAt,
-            settledByAgent: row.settledBy === "agent",
-            origin: row.origin,
-            options: optionsOf(row.optionsJson),
-            context: row.context,
-            blocks: row.blocks,
-            oneWay: row.oneWay === 1,
-            matchedOption: row.matchedOption,
-            askedInRun: row.askedInRun,
-            askedInRunReply:
-              row.askedInRunReply === null ? null : MessageId.make(row.askedInRunReply),
-            settledHow: row.settledHow,
-            staleAfter: row.state === "open" ? staleAfter(row.askedAt, row.keptAt) : null,
-          })),
+          questions: questions.map(toThreadDecisionQuestion),
           decidedWithoutAsking: decided.map((row) => ({
             ...row,
             messageId: MessageId.make(row.messageId),
-            vetoed: vetoLines.some(
-              (message) =>
-                message.createdAt > row.createdAt && message.lines.has(`${VETO_PREFIX}${row.text}`),
-            ),
+            vetoed: vetoed({ ...row, threadId }),
           })),
           openCount: questions.filter((row) => row.state === "open").length,
           parked,

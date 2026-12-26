@@ -20,6 +20,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
+import { CatchUpReading } from "@t3tools/contracts/catchUp";
 import {
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2ProviderThread,
@@ -44,10 +45,12 @@ import { cdp, page, userEvent } from "vite-plus/test/browser";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
+import "~/components/catchUp/CatchUpPage";
 import { deriveTimelineWorking } from "~/components/ChatView.logic";
 import { environmentCatalog } from "~/connection/catalog";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { serverEnvironment } from "~/state/server";
 import { environmentThreadDetails } from "~/state/threads";
 import {
   composerFileNeedsReattach,
@@ -77,6 +80,7 @@ import {
   ENVIRONMENT_ID,
   PROJECT_ID,
   answerRpc,
+  answerStreamRpc,
   dispatchedCommands,
   installFakeEnvironment,
   pushThreadEvent,
@@ -1436,15 +1440,88 @@ it("a page load at / shows the catch-up page, and every later / opens a draft", 
   await using launched = await launchAfterShowing(thread, { installed: false });
   const { router } = launched.app;
 
-  await expect.element(page.getByRole("heading", { name: "Catch up", level: 1 })).toBeVisible();
+  await expect.element(page.getByRole("heading", { name: "Catch up", level: 1 })).toHaveFocus();
   expect(router.state.location.pathname).toBe("/catch-up");
-  await expect.element(page.getByRole("main", { name: "Catch up" })).toHaveFocus();
 
   await act(() => router.navigate({ to: "/" }));
   await atDraft(launched.app);
   // The page's key, from the draft's composer.
   await userEvent.keyboard("{ControlOrMeta>}{Shift>}u{/Shift}{/ControlOrMeta}");
   await vi.waitFor(() => expect(router.state.location.pathname).toBe("/catch-up"));
+});
+
+const decodeReading = Schema.decodeUnknownSync(CatchUpReading);
+const READ_AT = "2026-12-25T20:00:00.000Z";
+
+/** What the server sends the page, with `part` in place of its empty lists. */
+const readingOf = (part: object = {}, behind = false) => {
+  const none = { settled: 0, helperEnded: 0, helperAsking: 0, delegated: 0, sideChat: 0 };
+  return decodeReading({
+    behind,
+    snapshot: {
+      readAt: READ_AT,
+      mark: null,
+      knownMerges: [],
+      since: { at: READ_AT, from: "day" },
+      questions: [],
+      notYours: { ...none, workflowStep: 0, gone: 0 },
+      decided: [],
+      decidedTotal: 0,
+      decidedByHelpers: 0,
+      agentAnswered: [],
+      merged: [],
+      mergedTotal: 0,
+      openPullRequests: 0,
+      replies: [],
+      parkedForYou: 0,
+      ...part,
+    },
+  });
+};
+
+/** The page's server part. The registry outlives a test's app, so an earlier subscription is dropped. */
+const catchUpReads = (first: CatchUpReading) => {
+  const answer = answerStreamRpc(WS_METHODS.catchUpSubscribe, first);
+  appAtomRegistry.refresh(
+    serverEnvironment.catchUpLive({ environmentId: ENVIRONMENT_ID, input: {} }),
+  );
+  return answer;
+};
+
+it("marks the reading shown, not the press, and its Undo puts the old mark back", async () => {
+  await using _device = await emulateDevice(DESKTOP, { touch: false });
+  await using _environment = installFakeEnvironment([]);
+  const mark = { seenAt: "2026-12-25T09:00:00.000Z", merges: ["old"] };
+  using reads = catchUpReads(readingOf({ mark, knownMerges: ["old", "new"] }));
+  const moves: Array<unknown> = [];
+  using _moves = answerRpc(WS_METHODS.catchUpSetMark, (input) =>
+    Effect.sync(() => void moves.push(input)),
+  );
+  await using _app = await openApp("/catch-up");
+  const seen = page.getByRole("button", { name: "I’ve seen this" });
+  await seen.click();
+  const next = { seenAt: READ_AT, merges: ["old", "new"] };
+  await vi.waitFor(() => expect(moves).toEqual([{ mark: next, expected: mark.seenAt }]));
+  // Until the server's next reading, a second press could only be refused.
+  await expect.element(seen).toBeDisabled();
+
+  await page.getByRole("button", { name: "Undo" }).click();
+  await vi.waitFor(() => expect(moves.slice(1)).toEqual([{ mark, expected: READ_AT }]));
+  await reads.push(readingOf({ readAt: "2026-12-25T20:00:01.000Z", mark }));
+  await expect.element(seen).toBeEnabled();
+});
+
+it("says that the page is behind while its server cannot read, and stops once it can", async () => {
+  await using _device = await emulateDevice(DESKTOP, { touch: false });
+  await using _environment = installFakeEnvironment([]);
+  using reads = catchUpReads(readingOf());
+  await using _app = await openApp("/catch-up");
+  await expect.element(page.getByRole("button", { name: "I’ve seen this" })).toBeVisible();
+  await expect.element(page.getByText(/not up to date/)).not.toBeInTheDocument();
+  await reads.push(readingOf({}, true));
+  await expect.element(page.getByText(/not up to date: its last reading is from/)).toBeVisible();
+  await reads.push(readingOf());
+  await expect.element(page.getByText(/not up to date/)).not.toBeInTheDocument();
 });
 
 // Fork (Tundra on the phone), item 2: Back closes an open sheet first. On the page's real history,
