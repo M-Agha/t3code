@@ -1,5 +1,5 @@
 import { MessageId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { CatchUpSnapshot } from "@t3tools/contracts/catchUp";
+import { type CatchUpSnapshot, catchUpWrongMessage } from "@t3tools/contracts/catchUp";
 import type { WorkflowRunsSnapshot } from "@t3tools/contracts/workflow";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -56,6 +56,8 @@ const helperOf = (parent: string, name: string, minutes: number) =>
       relationshipToParent: "subagent",
     },
   });
+
+const ASKED = { kind: "answer", threadId: "asker", sourceMessageId: "ask-1" };
 
 const read = (
   threads: ReadonlyArray<ReturnType<typeof thread>>,
@@ -166,6 +168,8 @@ describe("readCatchUp", () => {
         question("Q1", {}),
         question("Q2", { staleAfter: minutesAgo(1) }),
         { ...question("Q4", { askedAt: minutesAgo(3) }), headline: "May the bar be faster?" },
+        // As a reply asks it, with a pick alone; and one that cannot be undone.
+        question("Q5", { askedAt: minutesAgo(2), options: null, pick: "wait", oneWay: true }),
       ],
       notYours: {
         settled: 11,
@@ -190,11 +194,32 @@ describe("readCatchUp", () => {
             vetoed: false,
           },
         },
+        {
+          threadId: ThreadId.make("asker"),
+          threadTitle: "asker",
+          headline: null,
+          choice: {
+            messageId: MessageId.make("choice-1"),
+            ordinal: 1,
+            text: "Named it catch-up. It is short.",
+            createdAt: minutesAgo(13),
+            origin: "tool",
+            vetoed: true,
+          },
+        },
       ],
-      decidedTotal: 1,
+      decidedTotal: 2,
       decidedByHelpers: 4,
       agentAnswered: [
-        question("Q3", { state: "answered", answerText: "go on", resolvedAt: minutesAgo(9) }),
+        {
+          ...question("Q3", { state: "answered", answerText: "go on", resolvedAt: minutesAgo(9) }),
+          canBringBack: true,
+        },
+        // Its thread has a message of the owner the Tracker has yet to read.
+        {
+          ...question("Q6", { state: "answered", answerText: "stop", resolvedAt: minutesAgo(8) }),
+          canBringBack: false,
+        },
       ],
       merged: [merge(1, null), merge(2, "The bar no longer flickers")],
       mergedTotal: 60,
@@ -211,10 +236,23 @@ describe("readCatchUp", () => {
     expect(model.needs).toMatchObject([
       {
         line: "Will you enable it?",
-        options: ["yes", "no"],
+        answers: [
+          {
+            label: "yes",
+            press: {
+              send: { ...ASKED, label: "Q1", choice: "yes" },
+              description: "Q1: yes (to asker)",
+            },
+          },
+          { label: "no", press: { send: { ...ASKED, label: "Q1", choice: "no" } } },
+        ],
         target: { kind: "thread", threadId: "asker", messageId: "reply-1" },
       },
-      { line: "May the bar be faster?" },
+      { line: "May the bar be faster?", picked: true, oneWay: false },
+      {
+        oneWay: true,
+        answers: [{ label: "wait", press: { send: { ...ASKED, label: "Q5", choice: "wait" } } }],
+      },
     ]);
     expect(model.needsLeftOut).toEqual([
       { count: 1, words: "older than three days" },
@@ -233,10 +271,32 @@ describe("readCatchUp", () => {
       { count: 1, words: "unread reply from before then" },
     ]);
     expect(model.decided.map((row) => row.line)).toEqual([
+      "Will you enable it? Took: stop",
       "Will you enable it? Took: go on",
       "Search stays as slow as today",
+      "Named it catch-up.",
     ]);
-    expect(model.decidedTotal).toBe(2);
+    expect(model.decided.map((row) => row.press?.send)).toEqual([
+      undefined,
+      // It goes back to the questions, with no turn for the agent.
+      { kind: "reopen", threadId: "asker", label: "Q3", sourceMessageId: "ask-1" },
+      // The Tracker reads the choice's own words, not the page's.
+      {
+        kind: "wrong",
+        threadId: "asker",
+        messageId: "choice-1",
+        ordinal: 0,
+      },
+      undefined,
+    ]);
+    expect(model.decided.map((row) => row.wait)).toEqual([
+      "Bring back works once its agent is done",
+      null,
+      null,
+      null,
+    ]);
+    expect(model.decided[2]?.message).toBe(catchUpWrongMessage("Kept the old index."));
+    expect(model.decidedTotal).toBe(4);
   });
 
   it("lists open workflow questions, and counts paused runs and the questions the list leaves out", () => {
@@ -248,7 +308,12 @@ describe("readCatchUp", () => {
         {
           runId: "r1",
           name: "go-on",
-          request: { title: "Checks failed. May I go on?", choices: ["Go on", "Stop"] },
+          request: {
+            title: "Checks failed. May I go on?",
+            choices: ["Go on", "Stop"],
+            choiceDetails: [{ value: "Stop", requireReason: true }],
+            data: { body: "Two tests timed out. The rest passed." },
+          },
           askedAt: minutesAgo(58),
           thread: null,
         },
@@ -261,6 +326,24 @@ describe("readCatchUp", () => {
         who: "Upgrading the fork",
         line: "May I go on?",
         target: { kind: "workflow", runId: "r1" },
+        picked: false,
+        about: "Two tests timed out.",
+        // Stop wants a reason, which the run asks for.
+        answers: [
+          {
+            label: "Go on",
+            press: {
+              send: {
+                kind: "workflow",
+                runId: "r1",
+                name: "go-on",
+                askedAt: minutesAgo(58),
+                choice: "Go on",
+              },
+            },
+          },
+          { label: "Stop", press: null },
+        ],
       },
     ]);
     expect(model.needsLeftOut).toEqual([

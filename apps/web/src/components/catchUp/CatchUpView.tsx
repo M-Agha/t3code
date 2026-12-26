@@ -1,7 +1,7 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Fork-only English copy: upstream's translation catalogs have no entries for it, so wrapping it would change nothing on screen. FORK.md, "Translation". */
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { Link } from "@tanstack/react-router";
-import { type ReactNode, useId, useRef, useState } from "react";
+import { createContext, type ReactNode, use, useId, useRef, useState } from "react";
 
 import { useOpenChangeRequestLink } from "../../lib/openPullRequestLink";
 import { cn } from "../../lib/utils";
@@ -10,6 +10,7 @@ import { textDirection } from "../../textDirection";
 import { Button } from "../ui/button";
 import {
   ago,
+  type CatchUpDecidedRow,
   type CatchUpMergedRow,
   type CatchUpModel,
   type CatchUpNeed,
@@ -18,6 +19,7 @@ import {
   type CatchUpTarget,
   plural,
 } from "./catchUp.logic";
+import { type CatchUpPress, undoPressed, usePressedActions } from "./pressedActions";
 
 /** Rows a panel shows before "and N more", so four full panels fit 1366 x 860 beside the sidebar. */
 const SHOWN = { needs: 3, finished: 6, replies: 3, decided: 4, running: 6 } as const;
@@ -29,6 +31,12 @@ const MARK = {
   running: "text-muted-foreground",
   silent: "text-warning-foreground",
 } as const;
+
+/** Sends a press after its Undo; null for a connection that may not. */
+const PressContext = createContext<((press: CatchUpPress) => void) | null>(null);
+
+/** Its panel may be full, so what was just opened would start below the fold. */
+const showWhole = (node: HTMLElement | null) => node?.scrollIntoView({ block: "nearest" });
 
 /** The link a target opens; `children` is what it looks like. */
 function TargetLink(props: {
@@ -72,7 +80,8 @@ function Panel(props: {
       <header className="flex items-baseline gap-2 pb-1">
         <h2
           id={heading}
-          className="flex items-baseline gap-2 text-sm font-medium text-muted-foreground"
+          tabIndex={-1}
+          className="flex items-baseline gap-2 text-sm font-medium text-muted-foreground outline-hidden"
         >
           <span
             className={cn(
@@ -145,9 +154,6 @@ function LeftOut(props: { readonly parts: ReadonlyArray<CatchUpPart>; readonly l
     </p>
   );
 }
-
-/** Its panel may be full, so what was just opened would start below the fold. */
-const showWhole = (node: HTMLElement | null) => node?.scrollIntoView({ block: "nearest" });
 
 /** The open questions that are not the owner's: one number, and why each is not once opened. */
 function NotYours(props: { readonly parts: ReadonlyArray<CatchUpPart> }) {
@@ -255,48 +261,183 @@ function LineRow(props: {
   );
 }
 
+/** The pressed button goes, so focus moves on: the next row's first button, else the panel's heading. */
+const focusNextRow = (pressed: HTMLElement) => {
+  const next = pressed.closest("li")?.nextElementSibling;
+  const to =
+    next?.querySelector<HTMLElement>("button") ??
+    next?.querySelector<HTMLElement>("a") ??
+    pressed.closest("section")?.querySelector("h2");
+  to?.focus();
+};
+
+/** A row's buttons, until one is pressed: then what it sends, with Undo while it can be undone. */
+function Buttons(props: { readonly rowKey: string; readonly children: ReactNode }) {
+  const pressed = usePressedActions((all) => all.get(props.rowKey));
+  if (pressed === undefined) return props.children;
+  const undo = (button: HTMLElement) => {
+    const row = button.closest("li");
+    undoPressed(props.rowKey);
+    // The buttons are back once React has drawn the row.
+    requestAnimationFrame(() => row?.querySelector("button")?.focus());
+  };
+  return (
+    <p className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+      <span dir="auto" className="min-w-0 truncate">
+        {pressed.sent ? "Sent: " : "Sending: "}
+        <b className="font-medium text-foreground">{pressed.says}</b>
+      </span>
+      {pressed.sent ? null : (
+        <Button size="xs" variant="outline" onClick={(event) => undo(event.currentTarget)}>
+          Undo
+        </Button>
+      )}
+    </p>
+  );
+}
+
+const ANSWER = "max-w-full shrink justify-start";
+
 function NeedRow(props: {
   readonly environmentId: EnvironmentId;
   readonly row: CatchUpNeed;
   readonly nowMs: number;
 }) {
   const { row } = props;
-  const [pick, ...others] = row.options;
+  const press = use(PressContext);
+  const open = <TargetLink environmentId={props.environmentId} target={row.target} />;
+  const aside = row.blocks === null ? row.about : `holds up: ${row.blocks}`;
   return (
-    <div className="flex items-start gap-3">
-      <div className="min-w-0 flex-1">
-        <p className="flex items-baseline gap-2 text-sm">
-          <b dir={textDirection(row.who)} className="min-w-0 truncate font-medium">
-            {row.who}
-          </b>
-          <When at={row.at} nowMs={props.nowMs} />
+    <>
+      <p className="flex items-baseline gap-2 text-sm">
+        <b dir={textDirection(row.who)} className="min-w-20 truncate font-medium">
+          {row.who}
+        </b>
+        <When at={row.at} nowMs={props.nowMs} />
+        {aside === null ? null : (
+          <span dir="auto" className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+            {aside}
+          </span>
+        )}
+      </p>
+      <p
+        dir={textDirection(row.line)}
+        className="line-clamp-2 text-sm @max-md/catch-up:line-clamp-4"
+      >
+        {row.line}
+      </p>
+      {row.oneWay ? (
+        <p dir="auto" className="truncate text-xs text-muted-foreground">
+          Cannot be undone, so read it first. It offers:{" "}
+          {row.answers.map((answer) => answer.label).join(", ")}
         </p>
-        <p dir={textDirection(row.line)} className="line-clamp-2 text-sm">
-          {row.line}
-        </p>
-        {pick === undefined && row.blocks === null ? null : (
-          <p dir="auto" className="truncate text-xs text-muted-foreground">
-            {row.oneWay ? "Cannot be undone. " : ""}
-            {pick === undefined ? null : (
-              <>
-                Its pick: <b className="font-medium text-foreground">{pick}</b>
-                {others.length > 0 ? `, or ${others.join(", ")}` : ""}
-              </>
-            )}
-            {pick !== undefined && row.blocks !== null ? " · " : ""}
-            {row.blocks === null ? "" : `holds up: ${row.blocks}`}
+      ) : null}
+      <div className="flex flex-wrap items-center gap-1.5 pt-1">
+        <Buttons rowKey={row.key}>
+          {row.oneWay
+            ? null
+            : row.answers.map((answer, index) =>
+                answer.press === null ? (
+                  <Button
+                    key={answer.label}
+                    size="xs"
+                    variant="outline"
+                    className={ANSWER}
+                    render={open}
+                  >
+                    <span className="truncate">{answer.label}, with a reason…</span>
+                  </Button>
+                ) : (
+                  <Button
+                    key={answer.label}
+                    size="xs"
+                    variant={row.picked && index === 0 ? "default" : "outline"}
+                    className={ANSWER}
+                    disabled={press === null}
+                    title={answer.label}
+                    onClick={(event) => {
+                      if (press === null || answer.press === null) return;
+                      focusNextRow(event.currentTarget);
+                      press(answer.press);
+                    }}
+                  >
+                    <span dir="auto" className="truncate">
+                      {answer.label}
+                    </span>
+                  </Button>
+                ),
+              )}
+        </Buttons>
+        <Button size="xs" variant="ghost-muted" aria-label={`Read it: ${row.who}`} render={open}>
+          Read it
+        </Button>
+      </div>
+    </>
+  );
+}
+
+/** A choice with its Wrong, which shows the message before it is sent; or an answer to bring back. */
+function DecidedRow(props: {
+  readonly environmentId: EnvironmentId;
+  readonly row: CatchUpDecidedRow;
+  readonly nowMs: number;
+}) {
+  const { row, ...rest } = props;
+  const { press, message } = row;
+  const send = use(PressContext);
+  const pressed = usePressedActions((all) => all.has(row.key));
+  const [reading, setReading] = useState(false);
+  const act = (button: HTMLElement) => {
+    if (press === null || send === null) return;
+    focusNextRow(button);
+    setReading(false);
+    send(press);
+  };
+  return (
+    <>
+      <div className="flex items-start gap-2 @max-md/catch-up:flex-col">
+        <div className="min-w-0 flex-1 @max-md/catch-up:w-full">
+          <LineRow row={row} {...(row.vetoed ? { mark: "vetoed" as const } : {})} {...rest} />
+        </div>
+        {row.wait === null ? null : (
+          <p className="max-w-36 shrink-0 text-xs text-muted-foreground @max-md/catch-up:max-w-none">
+            {row.wait}
           </p>
         )}
+        {press === null ? null : (
+          <Buttons rowKey={row.key}>
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={send === null}
+              aria-label={`${message === null ? "Bring back" : "Wrong"}: ${row.line}`}
+              {...(message === null ? {} : { "aria-expanded": reading })}
+              onClick={(event) =>
+                message === null ? act(event.currentTarget) : setReading(!reading)
+              }
+            >
+              {message === null ? "Bring back" : "Wrong"}
+            </Button>
+          </Buttons>
+        )}
       </div>
-      <Button
-        size="xs"
-        variant="outline"
-        aria-label={`Open ${row.who}`}
-        render={<TargetLink environmentId={props.environmentId} target={row.target} />}
-      >
-        Open
-      </Button>
-    </div>
+      {reading && !pressed && message !== null ? (
+        <div ref={showWhole} className="mt-1 rounded-md border border-border/60 p-2 text-xs">
+          <p className="text-muted-foreground">This goes to {row.who}:</p>
+          <p dir="auto" className="py-1 whitespace-pre-line">
+            {message}
+          </p>
+          <div className="flex gap-1.5">
+            <Button size="xs" autoFocus onClick={(event) => act(event.currentTarget)}>
+              Send
+            </Button>
+            <Button size="xs" variant="ghost-muted" onClick={() => setReading(false)}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      ) : null}
+    </>
   );
 }
 
@@ -344,6 +485,8 @@ export function CatchUpView(props: {
   readonly notice: string | null;
   /** Machines this page does not count, by name. */
   readonly otherMachines: ReadonlyArray<string>;
+  /** Sends a press after its Undo; null for a connection that may not. */
+  readonly press: ((press: CatchUpPress) => void) | null;
 }) {
   const { environmentId, model, nowMs } = props;
   const page = useRef<HTMLDivElement>(null);
@@ -356,99 +499,99 @@ export function CatchUpView(props: {
   // Merged work takes the rows the replies leave.
   const mergedShown = SHOWN.finished - Math.min(SHOWN.replies, model.replies.length);
   return (
-    <div
-      ref={page}
-      className={cn(
-        "@container/catch-up min-h-0 flex-1 overflow-y-auto px-(--workspace-gutter-start) pb-3 pointer-coarse:[&_a]:min-h-[44px]",
-        COARSE_POINTER_BUTTON_TARGETS,
-      )}
-    >
-      <div className="flex flex-col gap-2.5 @3xl/catch-up:h-full">
-        <p role="status" className="sr-only">
-          {`${model.needs.length} ${needYou}, ${finished} finished, ${model.decidedTotal} decided, ${model.running.length} running.`}
-        </p>
-        <Counts
-          items={[
-            { id: "needs", count: model.needs.length, words: needYou },
-            { id: "finished", count: finished, words: "finished" },
-            { id: "decided", count: model.decidedTotal, words: "decided" },
-            { id: "running", count: model.running.length, words: "running" },
-          ]}
-          onJump={(name) =>
-            page.current
-              ?.querySelector(`#${CSS.escape(id(name))}`)
-              ?.scrollIntoView({ block: "start" })
-          }
-        />
-        {props.notice === null ? null : (
-          <p role="alert" className="text-sm text-warning-foreground">
-            {props.notice}
-          </p>
+    <PressContext value={props.press}>
+      <div
+        ref={page}
+        className={cn(
+          "@container/catch-up min-h-0 flex-1 overflow-y-auto px-(--workspace-gutter-start) pb-3 pointer-coarse:[&_a]:min-h-[44px]",
+          COARSE_POINTER_BUTTON_TARGETS,
         )}
-        <div className="grid min-h-0 flex-1 grid-cols-1 gap-2.5 @3xl/catch-up:grid-cols-2 @3xl/catch-up:grid-rows-[minmax(0,1.4fr)_minmax(0,1fr)]">
-          <Panel id={id("needs")} count={model.needs.length} title={needYou} urgent>
-            <Rows rows={model.needs} shown={SHOWN.needs} more={() => "waiting"}>
-              {(need) => <NeedRow row={need} {...row} />}
-            </Rows>
-            <LeftOut parts={model.needsLeftOut} />
-            <NotYours parts={model.notYours} />
-          </Panel>
-          <Panel
-            id={id("finished")}
-            count={finished}
-            title="finished"
-            sub={
-              model.mergedTotal === 0
-                ? undefined
-                : `${model.mergedTotal} merged (${model.mergedWhere})`
-            }
-          >
-            <Rows rows={model.merged} shown={mergedShown} more={() => "merged"}>
-              {(one) => <MergedRow row={one} nowMs={nowMs} />}
-            </Rows>
-            <Rows
-              rows={model.replies}
-              shown={SHOWN.replies}
-              more={(rest) => (rest === 1 ? "reply" : "replies")}
-            >
-              {(reply) => <LineRow row={reply} mark="reply" {...row} />}
-            </Rows>
-            <LeftOut parts={model.finishedLeftOut} />
-          </Panel>
-          <Panel id={id("decided")} count={model.decidedTotal} title="decided for you">
-            <Rows rows={model.decided} shown={SHOWN.decided} more={() => "decided"}>
-              {(one) => (
-                <LineRow row={one} {...(one.vetoed ? { mark: "vetoed" as const } : {})} {...row} />
-              )}
-            </Rows>
-            <LeftOut parts={model.decidedLeftOut} lead="Also: " />
-          </Panel>
-          <Panel
-            id={id("running")}
-            count={model.running.length}
-            title="running"
-            sub={silent > 0 ? `${plural(silent, "thread")} silent over 15 min` : undefined}
-          >
-            <Rows rows={model.running} shown={SHOWN.running} more={() => "running"}>
-              {(one) => (
-                <LineRow
-                  row={one}
-                  mark={one.silent ? "silent" : "running"}
-                  lead="moved "
-                  oneLine
-                  {...row}
-                />
-              )}
-            </Rows>
-            <LeftOut parts={model.runningLeftOut} lead="Also: " />
-          </Panel>
-        </div>
-        {props.otherMachines.length > 0 ? (
-          <p className="text-xs text-muted-foreground">
-            Not in these counts: {props.otherMachines.join(", ")}.
+      >
+        <div className="flex flex-col gap-2.5 @3xl/catch-up:h-full">
+          <p role="status" className="sr-only">
+            {`${model.needs.length} ${needYou}, ${finished} finished, ${model.decidedTotal} decided, ${model.running.length} running.`}
           </p>
-        ) : null}
+          <Counts
+            items={[
+              { id: "needs", count: model.needs.length, words: needYou },
+              { id: "finished", count: finished, words: "finished" },
+              { id: "decided", count: model.decidedTotal, words: "decided" },
+              { id: "running", count: model.running.length, words: "running" },
+            ]}
+            onJump={(name) =>
+              page.current
+                ?.querySelector(`#${CSS.escape(id(name))}`)
+                ?.scrollIntoView({ block: "start" })
+            }
+          />
+          {props.notice === null ? null : (
+            <p role="alert" className="text-sm text-warning-foreground">
+              {props.notice}
+            </p>
+          )}
+          <div className="grid min-h-0 flex-1 grid-cols-1 gap-2.5 @3xl/catch-up:grid-cols-2 @3xl/catch-up:grid-rows-[minmax(0,1.4fr)_minmax(0,1fr)]">
+            <Panel id={id("needs")} count={model.needs.length} title={needYou} urgent>
+              <Rows rows={model.needs} shown={SHOWN.needs} more={() => "waiting"}>
+                {(need) => <NeedRow row={need} {...row} />}
+              </Rows>
+              <LeftOut parts={model.needsLeftOut} />
+              <NotYours parts={model.notYours} />
+            </Panel>
+            <Panel
+              id={id("finished")}
+              count={finished}
+              title="finished"
+              sub={
+                model.mergedTotal === 0
+                  ? undefined
+                  : `${model.mergedTotal} merged (${model.mergedWhere})`
+              }
+            >
+              <Rows rows={model.merged} shown={mergedShown} more={() => "merged"}>
+                {(one) => <MergedRow row={one} nowMs={nowMs} />}
+              </Rows>
+              <Rows
+                rows={model.replies}
+                shown={SHOWN.replies}
+                more={(rest) => (rest === 1 ? "reply" : "replies")}
+              >
+                {(reply) => <LineRow row={reply} mark="reply" {...row} />}
+              </Rows>
+              <LeftOut parts={model.finishedLeftOut} />
+            </Panel>
+            <Panel id={id("decided")} count={model.decidedTotal} title="decided for you">
+              <Rows rows={model.decided} shown={SHOWN.decided} more={() => "decided"}>
+                {(one) => <DecidedRow row={one} {...row} />}
+              </Rows>
+              <LeftOut parts={model.decidedLeftOut} lead="Also: " />
+            </Panel>
+            <Panel
+              id={id("running")}
+              count={model.running.length}
+              title="running"
+              sub={silent > 0 ? `${plural(silent, "thread")} silent over 15 min` : undefined}
+            >
+              <Rows rows={model.running} shown={SHOWN.running} more={() => "running"}>
+                {(one) => (
+                  <LineRow
+                    row={one}
+                    mark={one.silent ? "silent" : "running"}
+                    lead="moved "
+                    oneLine
+                    {...row}
+                  />
+                )}
+              </Rows>
+              <LeftOut parts={model.runningLeftOut} lead="Also: " />
+            </Panel>
+          </div>
+          {props.otherMachines.length > 0 ? (
+            <p className="text-xs text-muted-foreground">
+              Not in these counts: {props.otherMachines.join(", ")}.
+            </p>
+          ) : null}
+        </div>
       </div>
-    </div>
+    </PressContext>
   );
 }

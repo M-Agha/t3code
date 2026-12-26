@@ -532,7 +532,13 @@ import {
   PhoneAlertsSubscribeInput,
   PhoneAlertsTestResult,
 } from "./phoneAlerts.ts";
-import { CatchUpError, CatchUpReading, CatchUpSetMarkInput } from "./catchUp.ts";
+import {
+  CatchUpError,
+  CatchUpReading,
+  CatchUpSendInput,
+  CatchUpSendResult,
+  CatchUpSetMarkInput,
+} from "./catchUp.ts";
 import {
   SecretRequestAnswerInput,
   SecretRequestError,
@@ -784,6 +790,7 @@ export const WS_METHODS = {
   phoneAlertsOthers: "phoneAlerts.others",
   catchUpSubscribe: "catchUp.subscribe",
   catchUpSetMark: "catchUp.setMark",
+  catchUpSend: "catchUp.send",
 
   cloudGetRelayClientStatus: "cloud.getRelayClientStatus",
   cloudInstallRelayClient: "cloud.installRelayClient",
@@ -2871,6 +2878,12 @@ const WsCatchUpSetMarkRpc = Rpc.make(WS_METHODS.catchUpSetMark, {
   error: Schema.Union([CatchUpError, EnvironmentAuthorizationError]),
 });
 
+const WsCatchUpSendRpc = Rpc.make(WS_METHODS.catchUpSend, {
+  payload: CatchUpSendInput,
+  success: CatchUpSendResult,
+  error: Schema.Union([CatchUpError, EnvironmentAuthorizationError]),
+});
+
 const WsScheduledTasksUpsertRpc = Rpc.make(WS_METHODS.scheduledTasksUpsert, {
   payload: ScheduledTaskUpsertInput,
   success: ScheduledTaskMutationResult,
@@ -3119,6 +3132,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsPhoneAlertsOthersRpc,
   WsCatchUpSubscribeRpc,
   WsCatchUpSetMarkRpc,
+  WsCatchUpSendRpc,
   WsServerReportClientActivityRpc,
   WsCloudGetRelayClientStatusRpc,
   WsCloudInstallRelayClientRpc,

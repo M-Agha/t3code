@@ -163,6 +163,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.phoneAlertsOthers]: "phoneAlerts",
   [WS_METHODS.catchUpSubscribe]: "catchUp",
   [WS_METHODS.catchUpSetMark]: "catchUp",
+  [WS_METHODS.catchUpSend]: "catchUp",
   [WS_METHODS.secretsAnswerRequest]: "secrets",
   [WS_METHODS.secretsStorePasted]: "secrets",
   [WS_METHODS.agentFeedbackAnswerRequest]: "agentFeedback",

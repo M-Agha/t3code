@@ -18,6 +18,7 @@ import {
   EnvironmentAuthorizationError,
   type AuthEnvironmentScope,
 } from "@t3tools/contracts/auth";
+import type { CatchUpSendInput } from "@t3tools/contracts/catchUp";
 import {
   CLIENT_GUARDED_RPC_SCOPES,
   clientRpcRequiredScopes,
@@ -325,6 +326,13 @@ const sendsProviderSignOutPrompt = (method: string, payload: unknown): boolean =
   if (method === ORCHESTRATION_V2_WS_METHODS.launchThread) {
     const message = (payload as OrchestrationV2ThreadLaunchInput).initialMessage;
     return message !== undefined && isProviderSignOutPrompt(message);
+  }
+  // Fork (FORK.md, "The catch-up page"): the server writes this one's message, so no field is one. Read
+  // whole, so a field added later that is one is caught here.
+  if (method === WS_METHODS.catchUpSend) {
+    return Object.values((payload as CatchUpSendInput).send).some((value) =>
+      isProviderSignOutPrompt({ text: String(value), attachments: [] }),
+    );
   }
   if (method !== ORCHESTRATION_V2_WS_METHODS.dispatchCommand) return false;
   const command = payload as OrchestrationV2Command;

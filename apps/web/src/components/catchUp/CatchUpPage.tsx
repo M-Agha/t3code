@@ -33,7 +33,9 @@ import { toastManager } from "../ui/toast";
 import { useWorkflowEnvironmentIds } from "../workflows/useWorkflowEnvironmentIds";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { ago, pageNotice, readCatchUp } from "./catchUp.logic";
+import { useCatchUpPress } from "./catchUpPress";
 import { CatchUpView } from "./CatchUpView";
+import { UNDO_MS } from "./pressedActions";
 
 const threadsAtom = quietThreadShellList(environmentThreadShells.visibleThreadShellsAtom);
 
@@ -56,9 +58,6 @@ const movedAtAtom = Atom.map(
       ),
     ),
 ).pipe(Atom.withEquality(sameTimes));
-
-/** How long "I've seen this" offers its Undo. */
-const UNDO_MS = 10_000;
 
 const SINCE_WORDS = { mark: "since", gap: "since your last break,", day: "in the last day, since" };
 
@@ -152,6 +151,8 @@ export function CatchUpPage() {
       : null,
   );
   const connected = useEnvironmentConnected(environmentId);
+  const press = useCatchUpPress(environmentId);
+  const canOperate = useAtomValue(serverEnvironment.setCatchUpMark.permissionAtom(environmentId));
   const server = useEnvironmentQuery(
     environmentId === null ? null : serverEnvironment.catchUpLive({ environmentId, input: {} }),
   );
@@ -213,6 +214,7 @@ export function CatchUpPage() {
             nowMs,
           })}
           notice={notice}
+          press={canOperate ? press : null}
           otherMachines={environments
             .filter((environment) => environment.environmentId !== environmentId)
             .map((environment) => environment.label)}

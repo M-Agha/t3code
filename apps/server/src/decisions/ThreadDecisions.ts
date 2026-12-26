@@ -1516,17 +1516,16 @@ export const layer = Layer.effect(
           { ...row, text: row.text },
           judgedThread && row.judged === 1,
         ))?.closing;
-        // A message read while questions were open publishes even when it closes none: the composer hides
-        // them from the send until the snapshot's `lastTypedMessageRead` names it (FORK.md, "Hidden while a send is judged").
-        changed =
-          (yield* applyRows(
-            threadId,
-            [row],
-            replies,
-            new Map(closing === undefined ? [] : [[row.messageId, closing]]),
-          )) ||
-          closing !== undefined ||
-          changed;
+        yield* applyRows(
+          threadId,
+          [row],
+          replies,
+          new Map(closing === undefined ? [] : [[row.messageId, closing]]),
+        );
+        // A message read publishes even when it closes none: the composer hides open questions from the send
+        // until the snapshot's `lastTypedMessageRead` names it (FORK.md, "Hidden while a send is judged"), and
+        // the catch-up page offers Bring back only once it is read.
+        changed = true;
         start = index + 1;
       }
       const rest = ready.slice(start);

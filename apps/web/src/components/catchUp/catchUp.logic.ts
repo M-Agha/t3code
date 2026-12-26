@@ -12,7 +12,15 @@ import {
 } from "@t3tools/client-runtime/state/thread-status";
 import { readWorkflowQuestion } from "@t3tools/client-runtime/workflows";
 import type { MessageId } from "@t3tools/contracts/baseSchemas";
-import type { CatchUpMerged, CatchUpQuestion, CatchUpSnapshot } from "@t3tools/contracts/catchUp";
+import {
+  type CatchUpMerged,
+  type CatchUpQuestion,
+  type CatchUpSend,
+  type CatchUpSnapshot,
+  catchUpAnswerMessage,
+  catchUpChoices,
+  catchUpWrongMessage,
+} from "@t3tools/contracts/catchUp";
 import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
 import {
   isUntravelledMessageId,
@@ -20,6 +28,8 @@ import {
 } from "@t3tools/contracts/threadDecisions";
 import type { WorkflowRunsSnapshot } from "@t3tools/contracts/workflow";
 import * as DateTime from "effect/DateTime";
+
+import type { CatchUpPress } from "./pressedActions";
 
 /** No update for this long reads as "silent": a long test run looks the same as a stuck one. */
 const SILENT_AFTER_MS = 15 * 60_000;
@@ -43,16 +53,33 @@ export interface CatchUpRow {
   readonly target: CatchUpTarget;
 }
 
+export interface CatchUpAnswer {
+  readonly label: string;
+  /** Null for a workflow's choice that wants a reason: the run asks for it. */
+  readonly press: CatchUpPress | null;
+}
+
 export interface CatchUpNeed extends CatchUpRow {
   /** What waits on the answer. */
   readonly blocks: string | null;
-  /** The answers offered, the agent's pick first; empty without. */
-  readonly options: ReadonlyArray<string>;
+  /** The answers offered; empty without. */
+  readonly answers: ReadonlyArray<CatchUpAnswer>;
+  /** The first answer is the agent's pick. A workflow recommends none. */
+  readonly picked: boolean;
+  /** What a workflow wrote behind its question, its first sentence. */
+  readonly about: string | null;
+  /** It cannot be undone, so it is answered where it was asked, after reading. */
   readonly oneWay: boolean;
 }
 
 export interface CatchUpDecidedRow extends CatchUpRow {
   readonly vetoed: boolean;
+  /** What "Wrong" sends, shown before it goes; null for an answer to bring back, which sends nothing. */
+  readonly message: string | null;
+  /** Says it is wrong, or brings back a question the agent answered; null once vetoed, and with a `wait`. */
+  readonly press: CatchUpPress | null;
+  /** Why it cannot be brought back yet, in place of the button. */
+  readonly wait: string | null;
 }
 
 export interface CatchUpMergedRow {
@@ -217,6 +244,20 @@ const askedAtMessage = ({ question }: CatchUpQuestion) => {
 const questionLine = ({ headline, question }: CatchUpQuestion, limit?: number) =>
   headline ?? askingSentence(question.question, limit);
 
+const answerPress = (
+  key: string,
+  who: string,
+  label: string,
+  text: string,
+  send: CatchUpSend,
+): CatchUpPress => ({
+  key,
+  says: label,
+  title: "Sending your answer",
+  description: `${text} (to ${who})`,
+  send,
+});
+
 const readMerged = (merged: ReadonlyArray<CatchUpMerged>) => {
   const plainFirst = [
     ...merged.filter((one) => one.headline !== null),
@@ -260,7 +301,7 @@ export const readCatchUp = (input: {
   const helpers = helpersByThread(input.threads);
   const needs: CatchUpNeed[] = [];
   const need = (row: CatchUpRow) =>
-    needs.push({ ...row, blocks: null, options: [], oneWay: false });
+    needs.push({ ...row, blocks: null, answers: [], picked: false, about: null, oneWay: false });
   const replies: CatchUpRow[] = [];
   const running: CatchUpRunningRow[] = [];
   let limited = 0;
@@ -340,12 +381,32 @@ export const readCatchUp = (input: {
 
   const runs = input.workflows?.runs ?? [];
   for (const question of input.workflows?.questions ?? []) {
-    need({
-      key: `${question.runId}:${question.name}`,
-      who: runs.find((run) => run.runId === question.runId)?.title ?? "A workflow",
-      line: askingSentence(readWorkflowQuestion(question).title),
-      at: question.askedAt,
-      target: { kind: "workflow", runId: question.runId },
+    const { runId, name, askedAt } = question;
+    const { title, choices, body } = readWorkflowQuestion(question);
+    const key = `${runId}:${name}:${askedAt}`;
+    const who = runs.find((run) => run.runId === runId)?.title ?? "A workflow";
+    needs.push({
+      key,
+      who,
+      line: askingSentence(title),
+      at: askedAt,
+      target: { kind: "workflow", runId },
+      blocks: null,
+      picked: false,
+      about: body === null ? null : firstSentence(body),
+      answers: choices.map(({ value, requireReason }) => ({
+        label: value,
+        press: requireReason
+          ? null
+          : answerPress(key, who, value, value, {
+              kind: "workflow",
+              runId,
+              name,
+              askedAt,
+              choice: value,
+            }),
+      })),
+      oneWay: false,
     });
   }
   const paused = runs.filter((run) => run.status === "paused" && run.resumesAt === null).length;
@@ -363,36 +424,85 @@ export const readCatchUp = (input: {
       old += 1;
       continue;
     }
+    const { threadId, threadTitle } = asked;
+    // With its asking, so one asked again is a row of its own.
+    const key = `${threadId}:${question.label}:${question.askedAt}`;
     fresh.push({
-      key: `${asked.threadId}:${question.label}`,
-      who: asked.threadTitle,
+      key,
+      who: threadTitle,
       line: questionLine(asked),
       at: question.askedAt,
-      target: { kind: "thread", threadId: asked.threadId, ...askedAtMessage(asked) },
+      target: { kind: "thread", threadId, ...askedAtMessage(asked) },
+      picked: true,
+      about: null,
       blocks: question.blocks === null ? null : firstSentence(question.blocks, 90),
-      options:
-        question.options?.map((option) => option.label) ?? (question.pick ? [question.pick] : []),
+      answers: catchUpChoices(question).map((choice) => ({
+        label: choice,
+        press: answerPress(key, threadTitle, choice, catchUpAnswerMessage(question.label, choice), {
+          kind: "answer",
+          threadId,
+          label: question.label,
+          sourceMessageId: question.sourceMessageId,
+          choice,
+        }),
+      })),
       oneWay: question.oneWay,
     });
   }
 
   const decided = [
-    ...(server?.decided ?? []).map((made): CatchUpDecidedRow => ({
-      key: `${made.threadId}:${made.choice.messageId}:${made.choice.ordinal}`,
-      who: made.threadTitle,
-      line: made.headline ?? firstSentence(made.choice.text),
-      at: made.choice.createdAt,
-      target: { kind: "thread", threadId: made.threadId },
-      vetoed: made.choice.vetoed,
-    })),
-    ...(server?.agentAnswered ?? []).map((asked): CatchUpDecidedRow => ({
-      key: `${asked.threadId}:${asked.question.label}`,
-      who: asked.threadTitle,
-      line: `${questionLine(asked, 110)} Took: ${asked.question.answerText ?? "its own pick"}`,
-      at: asked.question.resolvedAt,
-      target: { kind: "thread", threadId: asked.threadId, ...askedAtMessage(asked) },
-      vetoed: false,
-    })),
+    ...(server?.decided ?? []).map((made): CatchUpDecidedRow => {
+      const { threadId, threadTitle, choice } = made;
+      const key = `${threadId}:${choice.messageId}:${choice.ordinal}`;
+      return {
+        key,
+        who: threadTitle,
+        line: made.headline ?? firstSentence(choice.text),
+        at: choice.createdAt,
+        target: { kind: "thread", threadId },
+        vetoed: choice.vetoed,
+        message: catchUpWrongMessage(choice.text),
+        wait: null,
+        press: choice.vetoed
+          ? null
+          : {
+              key,
+              says: "it is wrong",
+              title: "Saying it is wrong",
+              description: `To ${threadTitle}`,
+              send: {
+                kind: "wrong",
+                threadId,
+                messageId: choice.messageId,
+                ordinal: choice.ordinal,
+              },
+            },
+      };
+    }),
+    ...(server?.agentAnswered ?? []).map((asked): CatchUpDecidedRow => {
+      const { threadId, threadTitle, question } = asked;
+      const { label, sourceMessageId } = question;
+      const key = `${threadId}:${label}:${question.resolvedAt}`;
+      return {
+        key,
+        who: threadTitle,
+        line: `${questionLine(asked, 110)} Took: ${question.answerText ?? "its own pick"}`,
+        at: question.resolvedAt,
+        target: { kind: "thread", threadId, ...askedAtMessage(asked) },
+        vetoed: false,
+        message: null,
+        press: asked.canBringBack
+          ? {
+              key,
+              says: "bring it back",
+              title: `Bringing back ${label}`,
+              description: `It waits for you again, in ${threadTitle}`,
+              send: { kind: "reopen", threadId, label, sourceMessageId },
+            }
+          : null,
+        wait: asked.canBringBack ? null : "Bring back works once its agent is done",
+      };
+    }),
   ];
   const others = server?.notYours;
   return {

@@ -2259,6 +2259,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:catch-up:set-mark",
       tag: WS_METHODS.catchUpSetMark,
     }),
+    sendCatchUpPress: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:catch-up:send",
+      tag: WS_METHODS.catchUpSend,
+    }),
     // Fork (FORK.md, "Phone alerts"): this device's Web Push subscription with each server.
     phoneAlertsPublicKey: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:phone-alerts:public-key",

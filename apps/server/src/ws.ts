@@ -4107,7 +4107,11 @@ const layerWsRpc = (
           [WS_METHODS.threadDecisionsDismissUnreadLine]: (input) =>
             threadDecisions.dismissUnreadLine(input),
           ...phoneAlertsWsHandlers(phoneAlerts, currentSessionId),
-          ...CatchUp.catchUpWsHandlers(catchUp),
+          ...CatchUp.catchUpWsHandlers(catchUp, {
+            enqueue: startup.enqueueCommand,
+            sessionId: currentSessionId,
+            sessions: serverAuth.listClientSessions(currentSessionId),
+          }),
           [WS_METHODS.scheduledTasksSetEnabled]: (input) =>
             Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
               Effect.andThen(scheduledTasks.setEnabled(input)),

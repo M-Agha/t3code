@@ -101,6 +101,7 @@ reasons are the ones they accepted.
 | `(fork) recovery: an armed thread resumes early when the account signed in has room`                  | Early resume on room          |
 | `(fork) catch-up: one page says what needs you, what finished and what runs`                          | The catch-up page             |
 | `(fork) catch-up: questions, choices and merges since you last looked, with a mark and its Undo`      | The catch-up page             |
+| `(fork) catch-up: answer, Wrong and Bring back on the page, each held 10 seconds for its Undo`        | The catch-up page             |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -675,10 +676,10 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   already has: the sent message, its run's status (`ENDED_RUN_STATUSES`, which
   `packages/contracts/src/threadDecisions.ts` exports for the server and the client) and the
   snapshot's `lastTypedMessageRead` (read in `snapshot` from `fork_thread_decision_sync`'s
-  watermark). The server publishes a snapshot whenever it reads a person-typed message with text
-  while questions are open, even one that closes nothing; every composer send has text (an
-  image-only one carries `ATTACHMENT_ONLY_BOOTSTRAP_PROMPT`), and a message without text would show
-  only at its run's end. The panel's `actions.questionsHeld` carries it to the card
+  watermark). The server publishes a snapshot whenever it reads a person-typed message with text,
+  even one that closes nothing, and with no question open too ("The catch-up page" offers Bring back
+  from then); every composer send has text (an image-only one carries
+  `ATTACHMENT_ONLY_BOOTSTRAP_PROMPT`), and a message without text would show only at its run's end. The panel's `actions.questionsHeld` carries it to the card
   (`threadDecisionsBannerItem`) and the Tracker. (2026-11-21, the owner: "hide the questions till we
   get back a response from the judge or we get back your answer fully". 2026-11-26, MAIN-126,
   decided by the lead: the Tracker read "Reading your message", empty, for a whole queue wait, so a
@@ -3745,16 +3746,15 @@ speed up my flow"). One page answers it from stored data; it starts no agent tur
   "Workflow notifications" already subscribes. A request counts wherever its thread sits, settled or
   delegated from another machine too, since it stops an agent.
 - **From the server** (`catchUp.subscribe`, `apps/server/src/catchUp/`): what no client holds: the open
-  questions of every thread, choices made without asking, questions the agent answered, merged pull
-  requests, the start of each last reply (upstream's shell sends `latestVisibleMessage` as null, always). It
-  listens and reads only while a page is open, settles changes for 500 ms and sends a reading only when it
-  says something new. A reading that fails is logged, told to the page (`behind`) and tried again after 10
-  s, one retry at a time for each page, and lost events are listened for again: the stream never ends by
-  itself. The page says it is not up to
-  date, with the time of its last reading, while it is behind or not connected. Pull requests come from
-  `getThreadsWithPullRequests`, whose index and decode cache upstream keeps; the Tracker's own readers of a
-  question's row and of `Veto:` lines moved to `decisions/questionRows.ts`, so both pages say the same of
-  one question.
+  questions of every thread, choices made without asking, questions the agent answered, merged pull requests,
+  the start of each last reply (upstream's shell sends `latestVisibleMessage` as null, always). It listens and
+  reads only while a page is open, settles changes for 500 ms and sends a reading only when it says something
+  new. A reading that fails is logged, told to the page (`behind`) and tried again after 10 s, one retry at a
+  time for each page, and lost events are listened for again: the stream never ends by itself. The page says
+  it is not up to date, with the time of its last reading, while it is behind or not connected. Pull requests
+  come from `getThreadsWithPullRequests`, whose index and decode cache upstream keeps; the Tracker's own
+  readers of a question's row and of `Veto:` lines moved to `decisions/questionRows.ts`, so both pages say the
+  same of one question.
 - **Whose a question is:** `questionOwner` in `packages/contracts/src/catchUp.ts`; any other count of
   "questions for the owner" uses it. A question of a settled thread, or of a helper that ended, is not the
   owner's, and nothing is written: its row stays `open`, the Tracker shows it as before, and it comes back
@@ -3771,6 +3771,55 @@ speed up my flow"). One page answers it from stored data; it starts no agent tur
   merged, so the mark keeps the merges its reading knew of the last 3 days (`merges`), and one it did not
   know still shows once. _Rejected:_ the time of the pull request's last reading, which moves each time it
   is read and would bring back what was seen.
+- **Answered while its agent still works:** the Tracker reads a message sent during a run once that run ends,
+  so the question's row stays `open` until then. The page and the check before a send count it as answered
+  already (`stillWaiting` in `questionRows.ts`): the owner's messages the Tracker has not read yet, by its own
+  rules for an explicit answer (`closingFor`). Nothing is closed early. So a question answered on another
+  device, or typed in its thread, leaves the page about a second later, and no second answer goes out. That
+  holds for an answer those rules read. Three ceilings, all the Tracker's own, leave the question on the page
+  and let a second answer go out: an option they do not read as one ("Keep both?", 2 of 1,079 options asked so
+  far); an answer typed without its label ("use Postgres"), which only the judge reads, once the run ended;
+  and an answer on the agent's own card, which also counts once the run ended.
+- **Acting:** a press names what it chose, and the server writes the message from its own row
+  (`catchUpAnswerMessage`, `catchUpWrongMessage`); a choice the question does not offer is refused.
+  `catchUp.send` takes no text, since it needs only `orchestration:operate`: with free text it was a way to
+  send `/logout` without `providers:manage`. `RpcAuthorization` still asks for that scope if any of its fields
+  says so. An answer button sends `Q7: <option>` to the question's thread, the text the Tracker's own button
+  writes, so the Tracker closes it as if typed. "Wrong" shows its message first (`catchUpWrongMessage`): the
+  Tracker's `Veto: <choice>` line, then a line telling the agent to stop. An answer the agent took for the
+  owner has "Bring back", the Tracker's Reopen, with no turn. It works, and has its button, only once the
+  Tracker has read every message of the owner in that thread, so not while the agent still works on one: that
+  message, or the judge's reading of it, may close the question again. Until then the row says so, and a Bring
+  back held for it is refused. The Tracker tells the page once it has read one, also one that closed nothing.
+  Two ceilings: if the Tracker missed the run's end (a restart then, or another build ran the thread), the row
+  keeps saying "once its agent is done" and refuses, until the thread is opened, which reads it; and an answer
+  given on the agent's own card, which the Tracker reads apart from messages, can close a question brought
+  back before it was read. A workflow's choice answers its run; one that wants a reason opens the run. A
+  one-way question has no answer button, and approvals, cards and failed runs only open: the page does not
+  hold what they need read.
+- **Each press waits 10 s for its Undo** in `pressedActions.ts`, above the page, so moving inside Tundra
+  keeps the seconds and the toast (the lead's ruling, Q4). Its clock is its own, since a toast stops
+  counting while the window is in the background and the agent would wait. A row says "Sent" for 10 s more,
+  then has its buttons again: the same asking can come back (Reopen, a rewind).
+- **A press goes out only if it still stands**, whichever way it goes: the timer, the next load, a page shown
+  again. The client drops one over 5 minutes old (a phone locked or a lid closed within the 10 s wakes hours
+  later). The server decides the rest in `catchUp.send`: the question still waits and is still that asking
+  (`source_message_id`), a workflow's wait is the one asked then, a choice is not yet vetoed, a question to
+  bring back is still its agent's answer, and the owner's messages there are read. It checks and sends under
+  one lock for a thread, so of two devices' answers one goes out. Between the check and the send an agent can
+  still ask anew, or the owner answer in the thread: milliseconds. The same press sent twice acts once: a
+  message by its receipt, a workflow's answer and a Bring back by the last 100 ids the server remembers until
+  it restarts. A dropped press says so in a toast, and its row has its buttons back. _Rejected:_ the check in
+  the client, which may hold no snapshot then and does not know the other device's answer.
+- **A page that goes** (`pagehide`: a reload, a quit) cannot send any more: a command takes tasks the browser
+  no longer runs, and a live check on 2026-12-26 saw nothing arrive. So it adds what it held to local storage,
+  and the next load, or the page itself if the browser shows it again, sends it once its server is connected
+  (`startLeftPresses`, from `AppRoot`). A press whose time passed is stored too while it is on its way, for a
+  page that goes in that moment. Each stays stored until the server answered or it was dropped, and Web Locks
+  let one tab send what was left; over plain HTTP, without locks, the server acts on one message id once. A
+  storage that is full or closed is logged: a press on its way still goes out, one held as the page goes is
+  lost. The Tracker's held Reopen (`useReopenWithUndo`) still sends from `pagehide`. _Rejected:_ the hold on
+  the server, and a new HTTP route that a closing page could still reach.
 - **Merged pull requests** fill the rows the replies leave: those with an agent's plain words (`headline`)
   first, then the others by their title (the lead's ruling: a panel that only counted them told the owner
   nothing). 017 makes the headline columns; nothing writes them yet.
@@ -3778,7 +3827,8 @@ speed up my flow"). One page answers it from stored data; it starts no agent tur
   median of 25 back to back. In a running server 32 readings took 11 to 290 ms, the median 100, and the first
   540, at a load of 21 on 11 cores. None of their statements waited over 6 ms for a connection, and the same
   reads outside the server, one each 1.2 s, slowed the same way with 5 to 13 ms of CPU: a slow reading is a
-  busy Mac. A partial index on the questions changed nothing past noise, so there is none.
+  busy Mac. The messages the Tracker has not read yet add 2 ms (2026-12-26). A partial index on the questions
+  changed nothing past noise, so there is none.
 - **Counts are honest:** what a panel leaves out is named there with its number, and other machines are
   named as not counted. "Pull requests open" leaves out those only an archived thread links: upstream's
   sweep reads them no more, so "open" there may be long past.
@@ -3787,16 +3837,23 @@ speed up my flow"). One page answers it from stored data; it starts no agent tur
 - English only, as the Tracker ("Translation"). Neither mobile app has it (rule 5).
 - **Seams in upstream files:** `_chat.index.tsx`, `routeTree.gen.ts` (generated), `keybindings.ts` in
   contracts and shared, `promptLinks.ts`, `commandPaletteCommands.ts`, `CommandPalette.tsx`,
-  `KeybindingsSettings.logic.ts`, `ThreadPopoutHost.tsx`, `SidebarChrome.tsx`; `ws.ts`, `server.ts`,
-  `RpcAuthorization.ts`, `RpcInstrumentation.ts`, `rpc.ts`, `clientRpcPermissions.ts`,
+  `KeybindingsSettings.logic.ts`, `ThreadPopoutHost.tsx`, `SidebarChrome.tsx`, `AppRoot.tsx`; `ws.ts`,
+  `server.ts`, `RpcAuthorization.ts`, `RpcInstrumentation.ts`, `rpc.ts`, `clientRpcPermissions.ts`,
   `packages/contracts/package.json`, `packages/client-runtime/src/state/server.ts` and `src/rpc/client.ts`; in
-  `ChatView.browser.test.tsx` upstream's "a draft opened with a pull request chip …" ends the launch
-  first, so it passes run alone.
+  `ChatView.browser.test.tsx` upstream's "a draft opened with a pull request chip …" ends the launch first, so
+  it passes run alone.
 - **Tests:** `CatchUp.test.ts` (every open question in one place and the places adding up, settle and
-  unsettle with the row unchanged, the mark, the gap, a merge counted once, vetoes, nothing read while
-  nobody looks); `ForkMigrations.test.ts` "017 …"; `catchUp.logic.test.ts`; `CatchUpView.browser.test.tsx` (four full panels fit 1366 x 860
-  beside the sidebar; one column and 44 px targets at 390 px); `ChatView.browser.test.tsx` "a page load
-  at / shows the catch-up page, and every later / opens a draft"; `promptLinks.test.ts`.
+  unsettle with the row unchanged, the mark, the gap, what is learned after the mark shown once, a merge
+  counted once, vetoes, each event that is read for, a failed reading told and caught up, nothing read while
+  nobody looks, each kind of press sent once and only while it stands, its message written by the server, a
+  question answered while its agent still works); `RpcAuthorization.test.ts` "requires provider management to
+  send /logout through chat"; `ForkMigrations.test.ts` "017 …";
+  `ThreadDecisions.test.ts` "(fork) records when it learned of a choice …";
+  `catchUp.logic.test.ts`; `CatchUpView.browser.test.tsx` (four full panels fit 1366 x 860 beside the
+  sidebar; one column and 44 px targets at 390 px; no answer button on a one-way question; Wrong's message
+  before Send); `pressedActions.browser.test.tsx` (nothing before 10 s, once after, none after Undo, left
+  for the next load on `pagehide`); `ChatView.browser.test.tsx`, the tests from "a page load at / shows the
+  catch-up page …" to "sends an answer still held as the page goes …"; `promptLinks.test.ts`.
 
 ## Rules a rebase must keep
 

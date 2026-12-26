@@ -1,8 +1,16 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
-import { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { CatchUpReading, CatchUpSnapshot } from "@t3tools/contracts/catchUp";
+import type { AuthClientSession } from "@t3tools/contracts/auth";
+import { type AuthSessionId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  type CatchUpQuestion,
+  type CatchUpReading,
+  type CatchUpSend,
+  type CatchUpSnapshot,
+  catchUpWrongMessage,
+} from "@t3tools/contracts/catchUp";
 import type { OrchestrationV2StoredEvent } from "@t3tools/contracts/orchestrationV2";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -18,7 +26,9 @@ import * as DecisionJudge from "../decisions/DecisionJudge.ts";
 import * as ThreadDecisions from "../decisions/ThreadDecisions.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as Workflows from "../workflows/Workflows.ts";
 import * as CatchUp from "./CatchUp.ts";
 import * as CatchUpStore from "./CatchUpStore.ts";
 
@@ -26,30 +36,40 @@ const NOW = Date.UTC(2026, 11, 25, 20, 0);
 const hoursAgo = (hours: number) =>
   DateTime.formatIso(DateTime.makeUnsafe(NOW - Math.round(hours * 3_600_000)));
 
-/** The event stream's stand-in: what happened, and how many streams were opened on it. */
+/** The event stream's stand-in: what happened, how many streams were opened on it, and which without a bound. */
 class Happenings extends Context.Service<
   Happenings,
   {
     readonly events: PubSub.PubSub<OrchestrationV2StoredEvent>;
     readonly streams: Ref.Ref<number>;
+    readonly unbounded: Ref.Ref<ReadonlyArray<string | undefined>>;
   }
 >()("t3/catchUp/CatchUp.test/Happenings") {}
 
 const layerHappenings = Layer.effect(
   Happenings,
-  Effect.all({ events: PubSub.unbounded<OrchestrationV2StoredEvent>(), streams: Ref.make(0) }),
+  Effect.all({
+    events: PubSub.unbounded<OrchestrationV2StoredEvent>(),
+    streams: Ref.make(0),
+    unbounded: Ref.make<ReadonlyArray<string | undefined>>([]),
+  }),
 );
 
 const layerEvents = Layer.effect(
   EventSink.EventSinkV2,
   Effect.map(
     Happenings,
-    ({ events, streams }) =>
+    ({ events, streams, unbounded }) =>
       ({
         latestSequence: () => Effect.succeed(0),
-        stream: (input?: { readonly eventType?: string }) =>
+        stream: (input?: { readonly eventType?: string; readonly bounded?: boolean }) =>
           Stream.unwrap(
             Ref.update(streams, (count) => count + 1).pipe(
+              Effect.andThen(
+                Ref.update(unbounded, (all) =>
+                  input?.bounded === true ? all : [...all, input?.eventType],
+                ),
+              ),
               Effect.as(
                 Stream.fromPubSub(events).pipe(
                   // As a reader too slow for the live buffer.
@@ -67,20 +87,96 @@ const layerEvents = Layer.effect(
   ),
 );
 
-// No question here is closed by a message, so nothing asks the judge.
-const layerNoJudge = Layer.succeed(
-  DecisionJudge.DecisionJudge,
-  {} as unknown as DecisionJudge.DecisionJudge["Service"],
+// No model here, so the rules alone read an answer.
+const layerNoJudge = Layer.succeed(DecisionJudge.DecisionJudge, {
+  judge: () => Effect.undefined,
+} as unknown as DecisionJudge.DecisionJudge["Service"]);
+
+/** One that writes down what was open at each call, and answers with `verdict`. */
+const layerJudge = (
+  calls: Array<ReadonlyArray<string>>,
+  verdict:
+    | { readonly answered: ReadonlyArray<string>; readonly dropped: ReadonlyArray<string> }
+    | undefined,
+) =>
+  Layer.succeed(DecisionJudge.DecisionJudge, {
+    judge: ({ open }: { readonly open: ReadonlyArray<{ readonly label: string }> }) =>
+      Effect.sync(() => {
+        calls.push(open.map(({ label }) => label));
+        return verdict;
+      }),
+  } as unknown as DecisionJudge.DecisionJudge["Service"]);
+
+/** What went out: commands to threads, answers to workflow runs. */
+class Outbox extends Context.Service<
+  Outbox,
+  {
+    readonly commands: Ref.Ref<ReadonlyArray<Record<string, unknown>>>;
+    readonly answers: Ref.Ref<ReadonlyArray<unknown>>;
+  }
+>()("t3/catchUp/CatchUp.test/Outbox") {}
+
+const layerOutbox = Layer.effect(
+  Outbox,
+  Effect.all({
+    commands: Ref.make<ReadonlyArray<Record<string, unknown>>>([]),
+    answers: Ref.make<ReadonlyArray<unknown>>([]),
+  }),
 );
 
-const layerTest = CatchUp.layer.pipe(
-  Layer.provideMerge(CatchUpStore.layer),
-  Layer.provideMerge(ThreadDecisions.layer.pipe(Layer.provide(layerNoJudge))),
-  Layer.provide(ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest))),
-  Layer.provide(layerEvents),
-  Layer.provideMerge(layerHappenings),
-  Layer.provideMerge(SqlitePersistence.layerMemory),
+/** Takes a message as the orchestrator does: its receipt, and the message in the thread. */
+const layerThreads = Layer.effect(
+  ThreadManagementService.ThreadManagementService,
+  Effect.gen(function* () {
+    const { commands } = yield* Outbox;
+    const sql = yield* SqlClient.SqlClient;
+    return {
+      hasAcceptedReceipt: (id: string) =>
+        Effect.map(Ref.get(commands), (all) => all.some((command) => command.commandId === id)),
+      dispatch: (command: Record<string, unknown>) =>
+        Effect.gen(function* () {
+          // As a real one, it gives others their turn before its message is there.
+          yield* Effect.yieldNow;
+          yield* Ref.update(commands, (all) => [...all, command]);
+          const now = DateTime.formatIso(yield* DateTime.now);
+          yield* sql`
+            INSERT INTO orchestration_v2_projection_messages (
+              message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at,
+              payload_json
+            ) VALUES (${String(command.messageId)}, ${String(command.threadId)}, NULL, NULL, 'user', 0,
+              ${now}, ${now}, ${JSON.stringify({ text: command.text, createdBy: "user" })})
+          `;
+        }),
+    } as unknown as ThreadManagementService.ThreadManagementService["Service"];
+  }),
 );
+
+const WAITING = { runId: "run", name: "go-on", askedAt: "2026-12-25T19:00:00.000Z" };
+const layerWorkflows = Layer.effect(
+  Workflows.Workflows,
+  Effect.map(
+    Outbox,
+    ({ answers }) =>
+      ({
+        questions: Effect.succeed([{ ...WAITING, request: {}, thread: null }]),
+        answer: (...answer: ReadonlyArray<unknown>) =>
+          Ref.update(answers, (all) => [...all, answer]),
+      }) as unknown as Workflows.Workflows["Service"],
+  ),
+);
+
+const layerWith = (judge: Layer.Layer<DecisionJudge.DecisionJudge>) =>
+  CatchUp.layer.pipe(
+    Layer.provideMerge(CatchUpStore.layer),
+    Layer.provideMerge(ThreadDecisions.layer.pipe(Layer.provide(judge))),
+    Layer.provide(ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest))),
+    Layer.provide(layerEvents),
+    Layer.provideMerge(layerHappenings),
+    Layer.provide(Layer.merge(layerThreads, layerWorkflows)),
+    Layer.provideMerge(layerOutbox),
+    Layer.provideMerge(SqlitePersistence.layerMemory),
+  );
+const layerTest = layerWith(layerNoJudge);
 
 interface ThreadSeed {
   readonly lineage?: object;
@@ -128,6 +224,20 @@ const task = Effect.fn("task")(function* (id: string, child: string, status: str
       subagent_id, thread_id, parent_node_id, provider, child_thread_id, origin, status, updated_at,
       payload_json
     ) VALUES (${id}, 'owner', 'node', 'codex', ${child}, 'app_owned', ${status}, ${hoursAgo(1)}, '{}')
+  `;
+});
+
+/** The owner's thread at work: its reply so far, which the Tracker reads nothing past. */
+const working = Effect.fn("working")(function* (status = "running") {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    INSERT INTO orchestration_v2_projection_runs (
+      run_id, thread_id, ordinal, provider, status, requested_at, payload_json
+    ) VALUES ('turn', 'owner', 1, 'codex', ${status}, ${hoursAgo(1)}, '{}')
+  `;
+  yield* message("owner", "assistant", "Looking into it.", 0.9);
+  yield* sql`
+    UPDATE orchestration_v2_projection_messages SET run_id = 'turn' WHERE role = 'assistant'
   `;
 });
 
@@ -554,6 +664,424 @@ it.effect(
     }).pipe(Effect.provide(layerTest)),
 );
 
+const PHONE = { label: "Phone", sessionId: "session" };
+const press = (id: string, send: CatchUpSend) =>
+  Effect.flatMap(CatchUp.CatchUp, (catchUp) =>
+    catchUp.send({ messageId: MessageId.make(id), send }, PHONE),
+  );
+const ASKING = {
+  threadId: ThreadId.make("owner"),
+  label: "Q1" as CatchUpQuestion["question"]["label"],
+  sourceMessageId: MessageId.make("reply"),
+};
+const texts = Effect.flatMap(Outbox, ({ commands }) =>
+  Effect.map(Ref.get(commands), (all) => all.map((command) => command.text)),
+);
+
+const answer = (choice: string, label = "Q1") =>
+  ({ kind: "answer", ...ASKING, label: label as typeof ASKING.label, choice }) as const;
+
+it.effect("sends an answer once, and none to a question answered or asked anew meanwhile", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* TestClock.setTime(NOW);
+    yield* thread("owner");
+    yield* question("owner");
+    // One reply asked both, and another thread has a question of the same name.
+    yield* question("owner", "Q2");
+    yield* thread("other");
+    yield* question("other");
+    assert.deepEqual(yield* press("mac", answer("yes")), { sent: true });
+    const [command] = yield* Ref.get((yield* Outbox).commands);
+    assert.deepEqual(command, {
+      type: "message.dispatch",
+      commandId: "catch-up:mac",
+      createdBy: "user",
+      creationSource: "web",
+      threadId: "owner",
+      messageId: "mac",
+      text: "Q1: yes",
+      attachments: [],
+      deliveryIntent: "auto",
+      dispatchMode: { type: "start_immediately" },
+    });
+    // The other device's answer, a moment later; and the first again, its reply lost on the way.
+    assert.deepEqual(yield* press("phone", answer("yes")), { sent: false });
+    assert.deepEqual(yield* press("mac", answer("yes")), { sent: true });
+    assert.deepEqual(yield* texts, ["Q1: yes"]);
+
+    // The same label, asked anew with other words.
+    yield* sql`
+      UPDATE fork_thread_decision_questions
+      SET source_message_id = 'reply-2', asked_at = ${hoursAgo(-1)} WHERE thread_id = 'owner'
+    `;
+    assert.deepEqual(yield* press("late", answer("yes")), { sent: false });
+    assert.deepEqual(yield* texts, ["Q1: yes"]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("sends one of two answers pressed at the same moment", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(NOW);
+    yield* thread("owner");
+    yield* question("owner");
+    const both = yield* Effect.all([press("mac", answer("yes")), press("phone", answer("yes"))], {
+      concurrency: "unbounded",
+    });
+    assert.deepEqual(both.map(({ sent }) => sent).toSorted(), [false, true]);
+    assert.deepEqual(yield* texts, ["Q1: yes"]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("takes only what the question offers, and writes the message itself", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* TestClock.setTime(NOW);
+    yield* thread("owner");
+    yield* question("owner");
+    yield* question("owner", "Q2");
+    yield* sql`
+      UPDATE fork_thread_decision_questions
+      SET origin = 'tool', pick = 'SQLite', reason = 'it is here',
+        options_json = '[{"label":"SQLite"},{"label":"Postgres"}]' WHERE label = 'Q2'
+    `;
+    yield* question("owner", "Q3");
+    yield* sql`UPDATE fork_thread_decision_questions SET text = 'Q3: Which?' WHERE label = 'Q3'`;
+    for (const [index, send] of [
+      answer("/logout"),
+      answer("no"),
+      answer("yes", "Q2"),
+      answer("", "Q3"),
+    ].entries()) {
+      assert.deepEqual(yield* press(`refused-${index}`, send), { sent: false });
+    }
+    assert.deepEqual(yield* texts, []);
+    assert.deepEqual(yield* press("option", answer("Postgres", "Q2")), { sent: true });
+    assert.deepEqual(yield* texts, ["Q2: Postgres"]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "counts a question as answered while its agent still works, by the page or in the thread",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const decisions = yield* ThreadDecisions.ThreadDecisions;
+      const waiting = Effect.map(read, (snapshot) =>
+        snapshot.questions.map((row) => `${row.threadId} ${row.question.label}`),
+      );
+      yield* TestClock.setTime(NOW);
+      yield* thread("owner");
+      yield* working();
+      for (const label of ["Q1", "Q2", "Q3", "Q4", "Q5"]) yield* question("owner", label);
+      // Written before it was asked, so no answer to it.
+      yield* message("owner", "user", "Q5: yes", 0.6);
+      yield* sql`
+        UPDATE fork_thread_decision_questions SET asked_at = ${hoursAgo(0.2)} WHERE label = 'Q5'
+      `;
+      // A question of the same name, elsewhere.
+      yield* thread("other");
+      yield* question("other", "Q2");
+
+      assert.deepEqual(yield* press("mac", answer("yes")), { sent: true });
+      // Typed in the thread while another press is held.
+      yield* message("owner", "user", "Q2: no", 0.5);
+      // Asks back: no answer. And one the agent never got.
+      yield* message("owner", "user", "Q3: why?", 0.4);
+      yield* message("owner", "user", "Q4: no", 0.3);
+      yield* sql`
+      INSERT INTO orchestration_v2_projection_runs (
+        run_id, thread_id, ordinal, provider, status, requested_at, payload_json
+      ) VALUES ('never', 'owner', 2, 'codex', 'cancelled', ${hoursAgo(0.3)}, '{}')
+    `;
+      yield* sql`
+      UPDATE orchestration_v2_projection_messages SET run_id = 'never'
+      WHERE message_id = 'owner-user-0.3'
+    `;
+      yield* decisions.sync(ThreadId.make("owner"));
+      // The Tracker waits for the run's end, and nothing here closes a row.
+      const states = sql<{ readonly state: string }>`
+      SELECT state FROM fork_thread_decision_questions WHERE thread_id = 'owner' ORDER BY label
+    `.pipe(Effect.map((rows) => rows.map(({ state }) => state)));
+      assert.deepEqual(yield* states, ["open", "open", "open", "open", "open"]);
+
+      const rest = ["other Q2", "owner Q3", "owner Q4", "owner Q5"];
+      assert.sameMembers([...(yield* waiting)], rest);
+      assert.deepEqual(yield* press("phone", answer("yes")), { sent: false });
+      assert.deepEqual(yield* press("held", answer("yes", "Q2")), { sent: false });
+      assert.deepEqual(yield* texts, ["Q1: yes"]);
+
+      // The run ends, and the Tracker reads them. Opened again by hand, Q2's old answer is no answer.
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'completed' WHERE run_id = 'turn'`;
+      yield* sql`DELETE FROM orchestration_v2_projection_messages WHERE message_id = 'owner-user-0.4'`;
+      yield* decisions.sync(ThreadId.make("owner"));
+      assert.deepEqual(yield* states, ["answered", "answered", "open", "open", "open"]);
+      yield* decisions.reopen({ ...ASKING, label: "Q2" as typeof ASKING.label });
+      assert.sameMembers([...(yield* waiting)], [...rest, "owner Q2"]);
+      assert.deepEqual(yield* press("again", answer("yes", "Q2")), { sent: true });
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("reads the owner's unread messages as the Tracker will, and no one else's", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    // Asked one after the other: Q1 by an earlier run, Q2 and Q3 by two calls of one run.
+    yield* thread("picks");
+    for (const [label, call, run, hours] of [
+      ["Q1", "call-1", "run-1", 3],
+      ["Q2", "call-2", "run-2", 2],
+      ["Q3", "call-3", "run-2", 1.9],
+    ] as const) {
+      yield* question("picks", label);
+      yield* sql`
+        UPDATE fork_thread_decision_questions
+        SET source_message_id = ${call}, asked_at = ${hoursAgo(hours)}
+        WHERE thread_id = 'picks' AND label = ${label}
+      `;
+      yield* sql`
+        INSERT INTO fork_thread_decision_question_revisions (
+          thread_id, label, revision, asked_in, run_id, asked_at, text, pick, reason, one_way
+        ) VALUES ('picks', ${label}, 1, ${call}, ${run}, ${hoursAgo(hours)}, '', 'yes', '', 0)
+      `;
+    }
+    yield* message("picks", "user", "Go with your picks", 0.5);
+    yield* thread("dropped");
+    yield* question("dropped");
+    yield* message("dropped", "user", "Q1: not a decision", 0.5);
+    // Another thread's agent wrote this one.
+    yield* thread("led");
+    yield* question("led");
+    yield* message("led", "user", "Q1: yes", 0.5, { senderThreadId: "lead" });
+    assert.sameMembers(
+      (yield* read).questions.map((row) => `${row.threadId} ${row.question.label}`),
+      ["picks Q1", "led Q1"],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each([
+  // It gives no verdict, so the rules' reading stands.
+  { reads: "the rules alone read", verdict: undefined, left: ["other Q2", "owner Q1", "owner Q2"] },
+  // It takes any message for the answer to Q2.
+  {
+    reads: "the judge reads too",
+    verdict: { answered: ["Q2"], dropped: [] },
+    left: ["other Q2", "owner Q1"],
+  },
+])(
+  "offers Bring back once the Tracker has read the owner's messages, which $reads",
+  ({ verdict, left }) => {
+    const calls: Array<ReadonlyArray<string>> = [];
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const catchUp = yield* CatchUp.CatchUp;
+      const decisions = yield* ThreadDecisions.ThreadDecisions;
+      const threadId = ThreadId.make("owner");
+      const listed = Effect.map(read, (snapshot) =>
+        snapshot.agentAnswered.map((row) => [
+          `${row.threadId} ${row.question.label}`,
+          row.canBringBack,
+        ]),
+      );
+      const waiting = Effect.map(read, (snapshot) =>
+        snapshot.questions.map((row) => `${row.threadId} ${row.question.label}`),
+      );
+      const back = {
+        kind: "reopen",
+        ...ASKING,
+        label: "Q2" as typeof ASKING.label,
+      } as const;
+      yield* TestClock.setTime(NOW);
+      yield* thread("owner");
+      // The judge reads only a thread the Tracker has read before.
+      yield* message("owner", "user", "Begin.", 2);
+      yield* decisions.sync(threadId);
+      yield* working();
+      // Q1 stays open, so the judge has something to read for.
+      yield* question("owner");
+      yield* question("owner", "Q2");
+      // It names no label: only its agent, and the judge, take it for an answer.
+      yield* message("owner", "user", "the second as you like", 0.5);
+      yield* decisions.settle({
+        threadId,
+        label: "Q2",
+        askedIn: "reply",
+        action: "answer",
+        words: "as you like",
+      });
+      // Another thread, where nothing is unread: the first one's message holds nothing back there.
+      yield* thread("other");
+      yield* question("other", "Q2");
+      yield* sql`
+        UPDATE fork_thread_decision_questions
+        SET state = 'answered', settled_by = 'agent', resolved_at = ${hoursAgo(0.2)}
+        WHERE thread_id = 'other'
+      `;
+      assert.deepEqual(yield* listed, [
+        ["owner Q2", false],
+        ["other Q2", true],
+      ]);
+      assert.deepEqual(yield* press("early", back), { sent: false });
+      assert.deepEqual(yield* press("elsewhere", { ...back, threadId: ThreadId.make("other") }), {
+        sent: true,
+      });
+
+      // The mark hides it: the page has shown it. Its Undo shows it again.
+      const seen = yield* read;
+      yield* catchUp.setMark({ mark: markOf(seen), expected: null });
+      assert.deepEqual(yield* listed, []);
+      yield* catchUp.setMark({ mark: null, expected: seen.readAt });
+
+      assert.deepEqual(calls, []);
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'completed' WHERE run_id = 'turn'`;
+      yield* decisions.sync(threadId);
+      // Q2 was closed then, so no reading of that message could answer it.
+      assert.deepEqual(calls, [["Q1"]]);
+      assert.deepEqual(yield* listed, [["owner Q2", true]]);
+      assert.deepEqual(yield* press("later", back), { sent: true });
+      // The old answer is past: nothing reads it again.
+      yield* decisions.sync(threadId);
+      assert.deepEqual(calls, [["Q1"]]);
+      assert.sameMembers([...(yield* waiting)], ["other Q2", "owner Q1", "owner Q2"]);
+
+      // A new message is read for it, and here the two cases part.
+      yield* message("owner", "user", "as I said", 0.1);
+      yield* decisions.sync(threadId);
+      assert.deepEqual(
+        calls.slice(1).map((open) => open.toSorted()),
+        [["Q1", "Q2"]],
+      );
+      assert.sameMembers([...(yield* waiting)], left);
+    }).pipe(Effect.provide(layerWith(layerJudge(calls, verdict))));
+  },
+);
+
+it.effect(
+  "shows Bring back on an open page as soon as the Tracker has read the owner's message",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const decisions = yield* ThreadDecisions.ThreadDecisions;
+      const threadId = ThreadId.make("owner");
+      yield* TestClock.setTime(NOW);
+      yield* thread("owner");
+      yield* working();
+      yield* question("owner");
+      yield* message("owner", "user", "Q1: yes", 0.5);
+      yield* decisions.settle({
+        threadId,
+        label: "Q1",
+        askedIn: "reply",
+        action: "answer",
+        words: "yes",
+      });
+      const page = yield* follow;
+      const offered = Effect.map(page.readings, (all) =>
+        all.at(-1)?.snapshot?.agentAnswered.map((row) => row.canBringBack),
+      );
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'completed' WHERE run_id = 'turn'`;
+      // The page reads at the run's end, here before the Tracker does.
+      yield* page.happened("run.updated", { status: "completed" });
+      assert.deepEqual(yield* offered, [false]);
+      yield* decisions.sync(threadId);
+      yield* pass(4);
+      assert.deepEqual(yield* offered, [true]);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+it.effect("sends Wrong's message, which vetoes the choice in the Tracker, and never twice", () =>
+  Effect.gen(function* () {
+    const decisions = yield* ThreadDecisions.ThreadDecisions;
+    yield* thread("owner");
+    yield* choice("owner", "Kept the old index.", 5);
+    yield* choice("owner", "Named it catch-up.", 4);
+    yield* TestClock.setTime(NOW);
+    const wrong = (text: string) =>
+      ({
+        kind: "wrong",
+        threadId: ThreadId.make("owner"),
+        messageId: MessageId.make(`reply-${text}`),
+        ordinal: 0,
+      }) as const;
+    assert.deepEqual(yield* press("one", wrong("Kept the old index.")), { sent: true });
+    assert.deepEqual(yield* press("two", wrong("Kept the old index.")), { sent: false });
+    // Its reply was rewound.
+    assert.deepEqual(yield* press("three", wrong("Never made.")), { sent: false });
+    assert.deepEqual(yield* texts, [catchUpWrongMessage("Kept the old index.")]);
+
+    const expected = [
+      ["Named it catch-up.", false],
+      ["Kept the old index.", true],
+    ];
+    const tracker = yield* decisions.snapshot(ThreadId.make("owner"));
+    assert.deepEqual(
+      tracker.decidedWithoutAsking.map((row) => [row.text, row.vetoed]),
+      expected,
+    );
+    assert.deepEqual(
+      (yield* read).decided.map((row) => [row.choice.text, row.choice.vetoed]),
+      expected,
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("brings back only what the agent answered, and answers only the wait that is open", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* TestClock.setTime(NOW);
+    yield* thread("owner");
+    yield* question("owner");
+    const answeredBy = (by: string | null) => sql`
+      UPDATE fork_thread_decision_questions
+      SET state = 'answered', settled_by = ${by}, resolved_at = ${hoursAgo(1)}
+    `;
+    const states = sql`SELECT state FROM fork_thread_decision_questions WHERE label = 'Q1'`;
+    // The owner answered it themselves since; of the same reply, the agent answered another.
+    yield* question("owner", "Q2");
+    yield* answeredBy("agent");
+    yield* sql`UPDATE fork_thread_decision_questions SET settled_by = NULL WHERE label = 'Q1'`;
+    assert.deepEqual(yield* press("one", { kind: "reopen", ...ASKING }), { sent: false });
+    assert.deepEqual(yield* states, [{ state: "answered" }]);
+    yield* answeredBy("agent");
+    assert.deepEqual(yield* press("two", { kind: "reopen", ...ASKING }), { sent: true });
+    assert.deepEqual(yield* states, [{ state: "open" }]);
+    // The same press again, its reply lost on the way: it went out, and does nothing more.
+    yield* answeredBy("agent");
+    assert.deepEqual(yield* press("two", { kind: "reopen", ...ASKING }), { sent: true });
+    assert.deepEqual(yield* states, [{ state: "answered" }]);
+
+    const waiting = { kind: "workflow", ...WAITING, choice: "Go on" } as const;
+    // Asked again under the same name.
+    const before = { ...waiting, askedAt: hoursAgo(9) };
+    assert.deepEqual(yield* press("three", before), { sent: false });
+    assert.deepEqual(yield* press("other-run", { ...waiting, runId: "2" }), { sent: false });
+    assert.deepEqual(yield* press("other-wait", { ...waiting, name: "2" }), { sent: false });
+    assert.deepEqual(yield* press("four", waiting), { sent: true });
+    assert.deepEqual(yield* press("four", waiting), { sent: true });
+    const { answers, commands } = yield* Outbox;
+    assert.deepEqual(yield* Ref.get(answers), [["run", "go-on", { choice: "Go on" }, PHONE]]);
+    assert.deepEqual(yield* Ref.get(commands), []);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("signs a workflow's answer with the device that pressed", () =>
+  Effect.gen(function* () {
+    const catchUp = yield* CatchUp.CatchUp;
+    const handlers = CatchUp.catchUpWsHandlers(catchUp, {
+      enqueue: (effect) => effect,
+      sessionId: "session" as AuthSessionId,
+      sessions: Effect.succeed([
+        { current: false, client: { label: "Mac" } },
+        { current: true, client: { label: "Phone" } },
+      ] as unknown as ReadonlyArray<AuthClientSession>),
+    });
+    const send = { kind: "workflow", ...WAITING, choice: "Go on" } as const;
+    yield* handlers[WS_METHODS.catchUpSend]({ messageId: MessageId.make("one"), send });
+    const [sent] = yield* Ref.get((yield* Outbox).answers);
+    assert.deepEqual(sent, ["run", "go-on", { choice: "Go on" }, PHONE]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 /** Time in small steps, so a wait begun on the way ends too. */
 const pass = (halfSeconds: number) =>
   Effect.repeat(TestClock.adjust("500 millis"), { times: halfSeconds });
@@ -586,10 +1114,12 @@ it.effect(
     Effect.gen(function* () {
       yield* thread("owner");
       yield* question("owner");
-      const { streams } = yield* Happenings;
+      const { streams, unbounded } = yield* Happenings;
       assert.equal(yield* Ref.get(streams), 0);
       const page = yield* follow;
       assert.isAbove(yield* Ref.get(streams), 0);
+      // Each step of each reply passes there: a bound would end it in a burst.
+      assert.deepEqual(yield* Ref.get(unbounded), ["message.updated"]);
       // Something moved, and the page says the same.
       yield* page.happened("thread.unsettled");
       assert.deepEqual(asked(yield* page.readings), [1]);
@@ -614,6 +1144,7 @@ it.effect("reads again for each thing that changes the page, and for no run stil
       ["thread.pull-request-link-updated"],
       ["subagent.updated"],
       ["run.updated", { status: "completed" }],
+      ["message.updated", { role: "user" }],
     ] as const) {
       yield* askOne;
       yield* page.happened(type, payload);
@@ -621,6 +1152,7 @@ it.effect("reads again for each thing that changes the page, and for no run stil
     }
     yield* askOne;
     yield* page.happened("run.updated", { status: "running" });
+    yield* page.happened("message.updated", { role: "assistant" });
     assert.equal(asked(yield* page.readings).at(-1), count - 1);
     // The Tracker's own changes: this closes one of them.
     yield* decisions.dismiss({

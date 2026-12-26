@@ -20,7 +20,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
-import { CatchUpReading } from "@t3tools/contracts/catchUp";
+import { CatchUpError, CatchUpReading, type CatchUpSendInput } from "@t3tools/contracts/catchUp";
 import {
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2ProviderThread,
@@ -66,6 +66,7 @@ import {
 } from "~/lib/voiceRecordingStore";
 import { chatThreadOf } from "~/pushAlerts/phoneAlerts.logic";
 import { isRightPanelOpen, useRightPanelStore } from "~/rightPanelStore";
+import { UNDO_MS, usePressedActions } from "~/components/catchUp/pressedActions";
 import { usePinnedJumpStore } from "~/components/chat/pinnedJumpStore";
 import {
   addPreparingComposerImages,
@@ -99,7 +100,7 @@ import {
   IPAD_PORTRAIT,
   PHONE,
 } from "../../test/touchDevice";
-import { act, stubGlobal } from "../../test/render";
+import { act, fakeTimers, stubGlobal } from "../../test/render";
 
 const PNG = Uint8Array.from(
   atob(
@@ -1522,6 +1523,217 @@ it("says that the page is behind while its server cannot read, and stops once it
   await expect.element(page.getByText(/not up to date: its last reading is from/)).toBeVisible();
   await reads.push(readingOf());
   await expect.element(page.getByText(/not up to date/)).not.toBeInTheDocument();
+});
+
+/** A question of `thread` as the server sends it. */
+const askedBy = (
+  thread: FakeThread,
+  label: string,
+  options: ReadonlyArray<string>,
+  state = {},
+) => ({
+  threadId: thread.id,
+  threadTitle: "The asking thread",
+  headline: null,
+  question: {
+    label,
+    keyWords: "ship it",
+    question: `Shall I ship ${label}?`,
+    pick: options[0],
+    reason: "it passed",
+    sourceMessageId: `ask-${label}`,
+    askedAt: READ_AT,
+    state: "open",
+    answerText: null,
+    answerMessageId: null,
+    resolvedAt: null,
+    origin: "tool",
+    options: options.map((one) => ({ label: one })),
+    ...state,
+  },
+});
+
+/** The page with Q7 and Q8 open and Q9 answered by its agent; `sends` is what it sent. */
+const catchUpPressing = (name: string, sent: boolean | "lost" = true) => {
+  const thread = threadWithHistory(name, 1);
+  const stack = new DisposableStack();
+  stack.use(installFakeEnvironment([thread]));
+  stack.use(
+    catchUpReads(
+      readingOf({
+        questions: [
+          askedBy(thread, "Q7", ["yes", "not yet"]),
+          askedBy(thread, "Q8", ["keep", "drop"]),
+        ],
+        agentAnswered: [
+          {
+            ...askedBy(thread, "Q9", ["go", "stop"], { state: "answered", resolvedAt: READ_AT }),
+            canBringBack: true,
+          },
+        ],
+      }),
+    ),
+  );
+  const sends: Array<CatchUpSendInput["send"]> = [];
+  stack.use(
+    answerRpc(WS_METHODS.catchUpSend, (input) =>
+      Effect.suspend(() => {
+        sends.push((input as CatchUpSendInput).send);
+        return sent === "lost"
+          ? Effect.fail(new CatchUpError({ message: "The server went away." }))
+          : Effect.succeed({ sent });
+      }),
+    ),
+  );
+  stack.defer(() => {
+    usePressedActions.setState(new Map(), true);
+    localStorage.removeItem("t3code:catch-up-left-presses:v1");
+  });
+  const asking = (label: string) => ({
+    threadId: thread.id,
+    label,
+    sourceMessageId: `ask-${label}`,
+  });
+  return {
+    thread,
+    sends,
+    asking,
+    notYet: { kind: "answer", ...asking("Q7"), choice: "not yet" },
+    [Symbol.dispose]: () => stack.dispose(),
+  };
+};
+
+it("keeps a held answer and its Undo while the user reads another page, then sends it once", async () => {
+  await using _device = await emulateDevice(DESKTOP, { touch: false });
+  using pressing = catchUpPressing("thread-catch-up-held");
+  const { thread, sends, notYet } = pressing;
+  await using app = await openApp("/catch-up");
+  await expect.element(page.getByRole("button", { name: "not yet" })).toBeVisible();
+
+  using _timers = fakeTimers({ shouldAdvanceTime: true });
+  await page.getByRole("button", { name: "not yet" }).click();
+  await page.getByRole("button", { name: "keep" }).click();
+  await act(() =>
+    app.router.navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId: ENVIRONMENT_ID, threadId: thread.id },
+    }),
+  );
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  await expect.element(page.getByText("Q7: not yet (to The asking thread)")).toBeInTheDocument();
+  expect(sends).toEqual([]);
+
+  // The newest toast is the second answer's.
+  await page.getByRole("button", { name: "Undo" }).first().click();
+  await act(() => vi.advanceTimersByTimeAsync(UNDO_MS));
+  await vi.waitFor(() => expect(sends).toEqual([notYet]));
+  await act(() => app.router.navigate({ to: "/catch-up" }));
+  await expect.element(page.getByText("Sent: not yet")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "keep" })).toBeVisible();
+  await act(() => vi.advanceTimersByTimeAsync(UNDO_MS));
+  expect(sends).toHaveLength(1);
+});
+
+it("brings a question back from its agent, and says so when it had changed", async () => {
+  await using _device = await emulateDevice(DESKTOP, { touch: false });
+  using pressing = catchUpPressing("thread-catch-up-changed", false);
+  await using _app = await openApp("/catch-up");
+  const back = page.getByRole("button", { name: /^Bring back/ });
+  await expect.element(back).toBeVisible();
+  using _timers = fakeTimers({ shouldAdvanceTime: true });
+  await back.click();
+  await expect.element(back).not.toBeInTheDocument();
+  await act(() => vi.advanceTimersByTimeAsync(UNDO_MS));
+  await vi.waitFor(() =>
+    expect(pressing.sends).toEqual([{ kind: "reopen", ...pressing.asking("Q9") }]),
+  );
+  await expect.element(page.getByText("Not sent: this question has changed")).toBeInTheDocument();
+  await expect.element(back).toBeVisible();
+});
+
+it("does not say Sent of a press whose reply never came", async () => {
+  await using _device = await emulateDevice(DESKTOP, { touch: false });
+  using pressing = catchUpPressing("thread-catch-up-lost", "lost");
+  await using _app = await openApp("/catch-up");
+  const notYet = page.getByRole("button", { name: "not yet" });
+  await expect.element(notYet).toBeVisible();
+  using _timers = fakeTimers({ shouldAdvanceTime: true });
+  await notYet.click();
+  await act(() => vi.advanceTimersByTimeAsync(UNDO_MS));
+  await expect.element(page.getByText("It may not have been sent")).toBeInTheDocument();
+  // At once, not after the 10 s that "Sent" would stand.
+  await expect.element(notYet, { timeout: 2_000 }).toBeVisible();
+  expect(pressing.sends).toHaveLength(1);
+});
+
+it("drops and tells a press left over 5 minutes ago, whether its server is here or not", async () => {
+  await using _device = await emulateDevice(DESKTOP, { touch: false });
+  using pressing = catchUpPressing("thread-catch-up-left-late");
+  const { thread, sends, notYet } = pressing;
+  const LEFT = "t3code:catch-up-left-presses:v1";
+  const pressText = { says: "not yet", title: "Sending your answer", description: "Q7: not yet" };
+  localStorage.setItem(
+    LEFT,
+    JSON.stringify([
+      {
+        environmentId: "a-server-not-connected",
+        messageId: "left-late",
+        // Long ago.
+        at: 0,
+        press: { key: "left-late", ...pressText, send: notYet },
+      },
+    ]),
+  );
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect
+    .element(page.getByText("Not sent: it waited for over 5 minutes"))
+    .toBeInTheDocument();
+  await vi.waitFor(() => expect(localStorage.getItem(LEFT)).toBeNull());
+  expect(sends).toEqual([]);
+});
+
+it("sends nothing pressed over 5 minutes ago, as a phone locked meanwhile would, and says so", async () => {
+  await using _device = await emulateDevice(DESKTOP, { touch: false });
+  using pressing = catchUpPressing("thread-catch-up-late");
+  await using _app = await openApp("/catch-up");
+  const notYet = page.getByRole("button", { name: "not yet" });
+  await expect.element(notYet).toBeVisible();
+  using _timers = fakeTimers({ shouldAdvanceTime: true });
+  await notYet.click();
+  // The clock went on; the page's timers did not.
+  vi.setSystemTime(Date.now() + 5 * 60_000);
+  await act(() => vi.advanceTimersByTimeAsync(UNDO_MS));
+  await expect
+    .element(page.getByText("Not sent: it waited for over 5 minutes"))
+    .toBeInTheDocument();
+  await expect.element(notYet).toBeVisible();
+  expect(pressing.sends).toEqual([]);
+});
+
+it("sends an answer still held as the page goes: by the next load, or itself once shown again", async () => {
+  await using _device = await emulateDevice(DESKTOP, { touch: false });
+  using pressing = catchUpPressing("thread-catch-up-left");
+  const { thread, sends, notYet } = pressing;
+  const shown = (persisted: boolean) =>
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted }));
+  {
+    await using _going = await openApp("/catch-up");
+    await page.getByRole("button", { name: "not yet" }).click();
+    window.dispatchEvent(new Event("pagehide"));
+  }
+  expect(sends).toEqual([]);
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await vi.waitFor(() => expect(sends).toEqual([notYet]));
+
+  await act(() => app.router.navigate({ to: "/catch-up" }));
+  await page.getByRole("button", { name: "keep" }).click();
+  window.dispatchEvent(new Event("pagehide"));
+  shown(false);
+  // Behind whoever would be sending it now.
+  await navigator.locks.request("t3code:catch-up-left-presses:v1", () => {});
+  expect(sends).toHaveLength(1);
+  shown(true);
+  await vi.waitFor(() => expect(sends).toHaveLength(2));
 });
 
 // Fork (Tundra on the phone), item 2: Back closes an open sheet first. On the page's real history,
