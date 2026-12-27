@@ -3,6 +3,7 @@ import {
   ArrowRightIcon,
   ChartNoAxesColumnIcon,
   ListChecksIcon,
+  WorkflowIcon,
   SettingsIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -13,6 +14,7 @@ import { Link, useLocation, useNavigate, useRouter } from "@tanstack/react-route
 import { useAtomValue } from "@effect/atom-react";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
+import { useWorkflowEnvironmentIds } from "../workflows/useWorkflowEnvironmentIds";
 import { isHomeDraftOpen } from "../../homeDraft";
 import { shortcutLabelForCommand } from "../../keybindings";
 import {
@@ -247,6 +249,8 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
   const [hiddenEntries] = useHiddenNavigationEntries();
+  // Fork (Tundra on the phone): elsewhere the command palette's shortcut opens Workflows.
+  const showWorkflows = useWorkflowEnvironmentIds().length > 0 && isMobile;
   const closeMobileSidebar = () => {
     if (isMobile) {
       setOpenMobile(false);
@@ -278,6 +282,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const handleCatchUpClick = () => {
     closeMobileSidebar();
     void navigate({ to: "/catch-up" });
+  };
+
+  const handleWorkflowsClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/workflows" });
   };
 
   const handleBackClick = () => {
@@ -319,6 +328,13 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             label={gt`Catch up`}
             onClick={handleCatchUpClick}
           />
+          {showWorkflows ? (
+            <SidebarUtilityItem
+              icon={<WorkflowIcon />}
+              label={gt`Workflows`}
+              onClick={handleWorkflowsClick}
+            />
+          ) : null}
           {pullRequestsSupported && !hiddenEntries.includes("pullRequests") ? (
             <SidebarUtilityItem
               icon={<PullRequestGlyph.pullRequest />}

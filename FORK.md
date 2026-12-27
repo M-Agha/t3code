@@ -108,6 +108,7 @@ reasons are the ones they accepted.
 | `(fork) recovery: a thread row that does not decode leaves out its thread, not every limit restart`   | Early resume on room          |
 | `(fork) phone: the header's toggles take a finger, with details and the terminal in a menu`           | Tundra on the phone           |
 | `(fork) phone: settings opens on a list, and a section takes the whole width`                         | Tundra on the phone           |
+| `(fork) phone: the sidebar opens Workflows`                                                           | Tundra on the phone           |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -3490,6 +3491,14 @@ Safari: what only a device can show is in each item.
   the phone's list…", "on the phone's list an MCP warning…", and upstream's two compact-search tests, which now open the search by its shortcut), and
   `EnvironmentRow.browser.test.tsx`.
 
+- **Workflows in the phone's sidebar.** The page's one way in was "Open workflows" in the command
+  palette, which opens by a shortcut a phone does not have. Below md the sidebar's footer has a
+  Workflows button while a connected machine has workflows on (`SidebarChrome.tsx`); wider, the
+  footer is as before, since its row is full at the narrowest sidebar. Below sm the page's top bar
+  (`WorkflowsPage.tsx`) has a second row, for the server and "Needs you" / "All runs": in one row
+  "All runs" was cut and Definitions was off the screen. Tests:
+  `ChatView.browser.test.tsx`, "on a phone the sidebar opens Workflows…" and "the sidebar has no
+  Workflows link on…".
 - **Maskable icon and Apple tags.** The manifest offered only `purpose: any` icons, so Android put
   the icon on a white plate. `assets/fork/tundra-maskable.svg` is the Peak for a launcher's mask:
   the sky fills the square and the peak is scaled (0.66) into the safe zone, the centred circle of

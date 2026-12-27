@@ -242,8 +242,17 @@ export function WorkflowsPage() {
     >
       <div className="flex min-h-0 min-w-0 flex-1">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-          <WorkspacePageHeader electron={isElectron} className="border-b">
-            <WorkspaceBreadcrumb ariaLabel={gt`Workflows breadcrumb`} className="flex-1">
+          {/* Fork (Tundra on the phone): below sm the bar is as high as its content, and the server
+              and the view's two buttons take a second row, where one row ran off the screen. */}
+          <WorkspacePageHeader
+            electron={isElectron}
+            className="border-b max-sm:h-auto! max-sm:max-h-none! max-sm:flex-wrap max-sm:gap-y-0"
+          >
+            <span aria-hidden className="order-1 hidden w-full max-sm:block" />
+            <WorkspaceBreadcrumb
+              ariaLabel={gt`Workflows breadcrumb`}
+              className="flex-1 max-sm:h-(--workspace-topbar-height) max-sm:content-center"
+            >
               <WorkspaceBreadcrumbItem current={!editing}>
                 {editing ? (
                   <button
@@ -317,7 +326,7 @@ export function WorkflowsPage() {
               >
                 <SelectTrigger
                   size="sm"
-                  className="w-auto max-w-72"
+                  className="w-auto max-w-72 max-sm:order-1 max-sm:mb-2 max-sm:max-w-none max-sm:min-w-0 max-sm:flex-1"
                   aria-label={gt({ context: "a T3 Code server to pick" })`Environment`}
                 >
                   <SelectValue>{serverLabel}</SelectValue>
@@ -339,6 +348,7 @@ export function WorkflowsPage() {
             )}
             {environmentId === null || editing ? null : (
               <ToggleGroup
+                className="max-sm:order-1 max-sm:mb-2"
                 aria-label={gt`How to show workflows`}
                 size="sm"
                 value={[queue ? "queue" : "all"]}
