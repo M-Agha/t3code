@@ -120,16 +120,25 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
               {showThreadPanelControl ? (
                 // A plain item: on a phone the details are a popover, which the press that opens this
                 // menu dismisses, so a check here would never show.
-                <MenuItem onClick={onToggleThreadPanel}>{gt`Thread details`}</MenuItem>
+                <MenuItem onClick={onToggleThreadPanel}>
+                  <SquareMenuIcon />
+                  {gt`Thread details`}
+                </MenuItem>
               ) : null}
               {showTerminalControl ? (
                 <MenuCheckboxItem
                   checked={terminalOpen}
                   closeOnClick
                   disabled={!terminalAvailable}
+                  // The check goes last, so this icon and label line up with the item above.
+                  indicatorPlacement="end"
                   onCheckedChange={onToggleTerminal}
                 >
-                  {gt`Terminal`}
+                  <span className="flex items-center gap-2">
+                    {/* As `MenuItem` draws an icon of its own. */}
+                    <PanelBottomIcon className="-mx-0.5 text-muted-foreground opacity-80" />
+                    {gt`Terminal`}
+                  </span>
                 </MenuCheckboxItem>
               ) : null}
             </MenuGroup>
