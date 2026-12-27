@@ -1,4 +1,5 @@
 import {
+  EllipsisIcon,
   PanelBottomIcon,
   PanelRightIcon,
   SquareMenuIcon,
@@ -13,6 +14,8 @@ import { useOwnerWindow } from "~/lib/ownerWindow";
 import { requestWorkspaceContentFocus } from "~/lib/workspaceFocus";
 
 import type { ThreadPanelPresentation } from "../../rightPanelLayout";
+import { Button } from "../ui/button";
+import { Menu, MenuCheckboxItem, MenuGroup, MenuPopup, MenuTrigger } from "../ui/menu";
 import { PopoverCreateHandle, PopoverTrigger } from "../ui/popover";
 import { useMobileSidebarSheetMounted } from "../ui/sidebar";
 import { Toggle } from "../ui/toggle";
@@ -21,6 +24,13 @@ import { preloadThreadTerminalDrawer } from "../PersistentThreadTerminals";
 
 /** Matches the right inset of `ThreadPanelHeaderControl`. */
 const THREAD_PANEL_HEADER_INSET_PX = 12;
+
+// Fork (FORK.md, "Tundra on the phone", the header): on a phone's touch screen every toggle is a
+// 44 px target, and the details and terminal toggles move into one menu, as four 44 px toggles
+// leave the title no room. A mouse, and any window 640 px or wider, keep the row as it is.
+const HIDDEN_ON_PHONE_TOUCH = "pointer-coarse:max-sm:hidden";
+const PHONE_TOUCH_TARGETS =
+  "pointer-coarse:max-sm:[&_button]:min-h-[44px] pointer-coarse:max-sm:[&_button]:min-w-[44px]";
 
 export interface PanelLayoutControlsProps {
   showThreadPanelControl?: boolean;
@@ -78,7 +88,9 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   );
   const threadPanelControl = (
     <SharedTooltipTrigger
-      render={<span className="flex shrink-0" data-thread-panel-toggle />}
+      render={
+        <span className={cn("flex shrink-0", HIDDEN_ON_PHONE_TOUCH)} data-thread-panel-toggle />
+      }
       label={
         threadPanelShortcutLabel
           ? gt`Toggle thread details (${{ shortcut: threadPanelShortcutLabel }})`
@@ -94,15 +106,55 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
     </SharedTooltipTrigger>
   );
 
+  const phoneMenu =
+    showThreadPanelControl || showTerminalControl ? (
+      <span className="hidden shrink-0 pointer-coarse:max-sm:flex">
+        <Menu>
+          <MenuTrigger
+            render={<Button variant="ghost" size="icon-sm" aria-label={gt`More actions`} />}
+          >
+            <EllipsisIcon className="size-4" />
+          </MenuTrigger>
+          <MenuPopup align="end">
+            <MenuGroup className="[&_[role=menuitemcheckbox]]:min-h-[44px]">
+              {showThreadPanelControl ? (
+                <MenuCheckboxItem
+                  checked={threadPanelOpen}
+                  closeOnClick
+                  onCheckedChange={onToggleThreadPanel}
+                >
+                  {gt`Thread details`}
+                </MenuCheckboxItem>
+              ) : null}
+              {showTerminalControl ? (
+                <MenuCheckboxItem
+                  checked={terminalOpen}
+                  closeOnClick
+                  disabled={!terminalAvailable}
+                  onCheckedChange={onToggleTerminal}
+                >
+                  {gt`Terminal`}
+                </MenuCheckboxItem>
+              ) : null}
+            </MenuGroup>
+          </MenuPopup>
+        </Menu>
+      </span>
+    ) : null;
+
   return (
     <div
-      className="flex h-full shrink-0 items-center gap-1 [-webkit-app-region:no-drag]"
+      className={cn(
+        "flex h-full shrink-0 items-center gap-1 [-webkit-app-region:no-drag]",
+        PHONE_TOUCH_TARGETS,
+      )}
       data-panel-layout-controls
     >
       {showThreadPanelControl ? threadPanelControl : null}
+      {phoneMenu}
       {showTerminalControl ? (
         <SharedTooltipTrigger
-          render={<span className="flex shrink-0" />}
+          render={<span className={cn("flex shrink-0", HIDDEN_ON_PHONE_TOUCH)} />}
           label={
             terminalAvailable
               ? terminalShortcutLabel

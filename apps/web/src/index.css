@@ -181,6 +181,11 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --workspace-titlebar-control-size: 1.75rem;
   }
 
+  /* Fork (FORK.md, "Tundra on the phone", the header): the sidebar toggle is a finger's target. */
+  @media (pointer: coarse) and (width < 40rem) {
+    --workspace-titlebar-control-size: 44px;
+  }
+
   @variant dark {
     --appearance-contrast-target: white;
     /* Keeps the idle thumb above 3:1 (WCAG 1.4.11) on #000; 35% renders as gray 89, just under. */
