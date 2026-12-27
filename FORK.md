@@ -3465,12 +3465,15 @@ Safari: what only a device can show is in each item.
     section that a link opened. The arrow stands for the breadcrumb's "Settings /". What each
     history entry showed is kept in session storage (`noteSettingsEntry`, called for every move in
     the history by `startMainAppLocationTracking`), since a reload keeps the history and a rotated phone turns the
-    list's entry into General's. Known limit: after a reload, the close button still leaves the list
-    one Back away, since upstream's own record of the page under settings is not kept.
+    list's entry into General's. Known limits: after a reload, the close button still leaves the
+    list one Back away, since upstream's own record of the page under settings is not kept; and a
+    new page loaded in the same tab (a typed address) counts its entries from 0 over the old record,
+    so after going back past that load the arrow can step to the wrong page.
   - The machine or project chosen in a section goes with the next section opened from the list
     (`sectionScope`): the list's own entry is older than the choice.
   - Opening a section moves the focus to it, and coming back moves it to the section's row, for a
-    keyboard or a screen reader: what had it is hidden or gone.
+    keyboard or a screen reader: what had it is hidden or gone. A setting opened from the search
+    keeps the focus it was given, since its highlight ends with it.
   - The nav is hidden by visibility on a section's page, so the list keeps its scroll place. The
     search shortcuts (`/`, Cmd+F) still open it over the page; upstream's search icon went with the
     rail, so Escape returns focus to what had it when the shortcut was pressed.
@@ -3484,12 +3487,14 @@ Safari: what only a device can show is in each item.
     can work on, not this app's own connections.
 
   Tests: `ChatView.browser.test.tsx` ("on a phone settings opens on its list…", "on a phone the
-  arrow finds the list after a reload…", "on a phone the machine chosen in one section…", "Escape on
-  the phone's settings list…", "on a phone a section opened by a link…", "on a small phone a saved machine's row…", "settings opens on General
-  with its sections beside it on the desktop…"), and `SettingsSidebarNav.composition.browser.test.tsx`
-  ("the settings nav shows each section's name whole", "a search on the phone's list…", "a second tap on
-  the phone's list…", "on the phone's list an MCP warning…", and upstream's two compact-search tests, which now open the search by its shortcut), and
-  `EnvironmentRow.browser.test.tsx`.
+  arrow finds the list the app started on…", "on a phone the machine chosen in one section…", "a
+  setting found from the phone's list…", "Escape on the phone's settings list…", "on a phone a
+  section opened by a link…", "on a small phone a saved machine's row…", "settings opens on General
+  with its sections beside it on the desktop…"), `SettingsSidebarNav.composition.browser.test.tsx`
+  ("the settings nav shows each section's name whole", "a search on the phone's list…", "a second
+  tap on the phone's list…", "on the phone's list an MCP warning…", and upstream's two
+  compact-search tests, which now open the search by its shortcut),
+  `EnvironmentRow.browser.test.tsx` and `settingsList.test.ts` (the record over a reload).
 
 - **Workflows in the phone's sidebar.** The page's one way in was "Open workflows" in the command
   palette, which opens by a shortcut a phone does not have. Below md the sidebar's footer has a

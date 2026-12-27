@@ -129,7 +129,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
 };
 
 // Detail pages without a nav entry highlight the page that links to them.
-const SETTINGS_DETAIL_PAGE_PARENTS: Readonly<Record<string, SettingsPath>> = {
+export const SETTINGS_DETAIL_PAGE_PARENTS: Readonly<Record<string, SettingsPath>> = {
   "/settings/diagnostics": "/settings/maintenance",
   "/settings/open-source-licenses": "/settings/about",
 };
@@ -233,15 +233,7 @@ export function SettingsSidebarNav({
   // From the list, a section is one step in, so the phone's Back returns to the list. Asked of the
   // pending page: a second tap while the first section loads takes that section's entry.
   const replace = !isSettingsList(pathname);
-  // Named in full: `retainSettingsScope` would else keep the list's own, older scope.
-  const search = () =>
-    listShown && sectionScope
-      ? {
-          project: sectionScope.project,
-          machine: sectionScope.machine,
-          checkout: sectionScope.checkout,
-        }
-      : {};
+  const search = () => (listShown && sectionScope) || {};
   const handleSectionClick = (to: SettingsPath) => {
     setCompactSearchOpen(false);
     void navigate({

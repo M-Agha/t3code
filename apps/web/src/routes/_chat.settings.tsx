@@ -8,7 +8,10 @@ import { useSettingsRestore } from "../components/settings/SettingsPanels";
 
 import { AppRouteModal, AppRouteModalClose } from "../components/AppRouteModal";
 import { SettingsBreadcrumb } from "../components/settings/SettingsBreadcrumb";
-import { SettingsSidebarNav } from "../components/settings/SettingsSidebarNav";
+import {
+  SETTINGS_DETAIL_PAGE_PARENTS,
+  SettingsSidebarNav,
+} from "../components/settings/SettingsSidebarNav";
 import {
   isSettingsList,
   SETTINGS_LIST_QUERY,
@@ -176,7 +179,9 @@ function SettingsContentLayout() {
   const isNarrow = useMediaQuery(SETTINGS_LIST_QUERY);
   const backToList = useBackToSettingsList();
   // As the address has it: Providers and others resolve "all" to one machine for themselves.
-  const addressScope = Route.useSearch();
+  // Named in full: `retainSettingsScope` would else keep the list's own, older scope.
+  const { project, machine, checkout } = Route.useSearch();
+  const addressScope = { project, machine, checkout };
   const [sectionScope, setSectionScope] = useState(addressScope);
   if (!listShown && JSON.stringify(sectionScope) !== JSON.stringify(addressScope)) {
     setSectionScope(addressScope);
@@ -189,9 +194,12 @@ function SettingsContentLayout() {
     shownRef.current = pathname;
     if (!isNarrow || isSettingsList(previous) === listShown) return;
     const next = listShown
-      ? document.querySelector<HTMLElement>(`[data-settings-section="${previous}"]`)
+      ? document.querySelector<HTMLElement>(
+          `[data-settings-section="${SETTINGS_DETAIL_PAGE_PARENTS[previous] ?? previous}"]`,
+        )
       : contentRef.current;
-    next?.focus({ preventScroll: true });
+    // A setting opened from the search has the focus already, and loses its highlight without it.
+    if (!next?.contains(document.activeElement)) next?.focus({ preventScroll: true });
   }, [isNarrow, listShown, pathname]);
 
   return (
@@ -233,7 +241,7 @@ function SettingsContentLayout() {
           {listShown ? (
             // A window widened over the list has the nav beside an empty page.
             isNarrow ? null : (
-              <Navigate to="/settings/general" replace />
+              <Navigate to="/settings/general" search={sectionScope} replace />
             )
           ) : (
             <div

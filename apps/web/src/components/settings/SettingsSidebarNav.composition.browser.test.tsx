@@ -187,6 +187,14 @@ it("navigates from a section label in the compact search overlay and closes on b
   await expect.element(opener).toHaveFocus();
   expect(documentEscapes).toBe(0);
 
+  // With the opener gone, the hidden search still lets go, before the browser would make it.
+  await userEvent.keyboard("/");
+  await expect.element(search).toHaveFocus();
+  const input = search.element();
+  opener.element().remove();
+  input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  expect(document.activeElement).not.toBe(input);
+
   await page.viewport(1280, 800);
   await search.click();
   await userEvent.keyboard("{Escape}");
@@ -196,6 +204,7 @@ it("navigates from a section label in the compact search overlay and closes on b
 // Fork (Tundra on the phone): the settings list on a phone, the nav beside the page elsewhere.
 it.each([
   ["phone", PHONE, true, "/settings"],
+  ["small phone", { width: 360, height: 780 }, true, "/settings"],
   ["upright iPad", IPAD_PORTRAIT, true, "/settings/general"],
   ["desktop", DESKTOP, false, "/settings/general"],
 ] as const)(
