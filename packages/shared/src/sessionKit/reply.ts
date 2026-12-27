@@ -1,4 +1,4 @@
-// Verbatim copy of ~/repos/dotfiles/.claude/mods/session-kit/hooks/reply.ts at dotfiles main 1bf683ba (blob 3db888a22f0526fd116cd2446a5b8c6a45a01180).
+// Verbatim copy of ~/repos/dotfiles/.claude/mods/session-kit/hooks/reply.ts at dotfiles main 6ed83cb0 (blob f827b54cacce65cba6298ca6858e044e608b47fa).
 // Fork-only: refresh with ./recopy.sh (FORK.md); drift.test.ts holds the body to the source and the blob.
 // Fork logic built on it lives in ./decisions.ts, never in this file.
 // ---- verbatim copy below ----
@@ -210,7 +210,9 @@ export const trailingQuestions = (answer: string): Asked[] => {
 // stays Q2's, and "your picks for Q1 and Q2" answers those two alone. "Not a decision" with no label drops them all.
 // Anything else leaves every question open, which is the point of the board. A clause that turns the picks down or
 // asks about them ("don't go with your picks", "why go with the picks?") accepts nothing. Quoted (`> `) and fenced
-// lines are left out: they are the reply's words pasted back, not the person's answer. Ceilings: a typo ("G wit hall
+// lines are left out: they are the reply's words pasted back, not the person's answer, except that a label opening
+// its line over nothing but such lines was answered with them ("Q4:" over a code block), unless they doubt or ask. A
+// label whose answer only says yes to another ("Q4: yes to Q5") answers that one and stays open itself. Ceilings: a typo ("G wit hall
 // your picks") or "use your picks sparingly" is misread; a question later in the same sentence takes the form before
 // it to the judge ("Q2 yes, and why Q1?"), as does a refusal word beside an assent that refuses something else
 // ("yes to Q4, the old one was wrong"); an assent that answers something else ("ok, Q4.") closes Q4. The Questions tab's buttons put
@@ -255,8 +257,13 @@ export const labelMentions = (text: string): Mention[] => [...text.matchAll(LABE
 const ASSENT = String.raw`(?:yes|no|ok|okay|sure|fine|agreed|alright)`
 const ASSENT_LEAD = new RegExp(String.raw`(?:^|,)[\s*]*(?:${ASSENT}\W+)*${ASSENT}\b[\s,:]*(?:to\s+)?\**$`, 'i')
 const PICK_FOR = /\bpicks?\s+for\s+\**$/i
-const SAID_AFTER = /^\**(?:\s*:|[ \t]+[-–—][ \t]+|[\s,:]*(?:(?:is|was|are|were)\s+)?(?:also\s+)?not\s+a\s+decision\b)/i
+const SAID_AFTER = /^\**(?:\s*:|[ \t]+[-–—](?:[ \t]+|(?=\n))|[\s,:]*(?:(?:is|was|are|were)\s+)?(?:also\s+)?not\s+a\s+decision\b)/i
 const CLAUSE_END = /^\**[ \t]*(?:[.!;,)\n]|$)/
+// A label's own colon or dash, on its line or ending it, then only an assent and "to", or a pick given for, before the
+// next label: "Q4: yes to Q5", "Q4: ok, yes to Q5", "Q4: (yes to Q5)", "Q4: go with your pick for Q5". Assents joined by
+// a comma only, so "Q4: yes. Yes to Q5" answers both. Ceiling: a word ASSENT lacks ("Q4: yep to Q5") answers Q4.
+const POINTER = new RegExp(String.raw`^\**[ \t]*(?::|[ \t]+[-–—])[*_: \t(]*(?:\n\s*(?:(?:[-*+]|\d+[.)])[ \t]+)?)?[\s*]*`
+  + String.raw`(?:(?:${ASSENT}[ \t,]+)*${ASSENT}\s+to|go\s+with\s+(?:your|the)\s+picks?\s+for)\s+\**$`, 'i')
 // An assent ends its clause at punctuation, the line's end, a courtesy ("Q4 yes please") or the next label, so "Q1 yes
 // Q2 no Q3 ok" answers all three.
 const ASSENT_AFTER = new RegExp(String.raw`^\**[ \t]+${ASSENT}\**(?:[ \t]+(?:please|thanks|thank you))?[ \t]*(?:[.!;,)\n]|$|(?=\**Q\d))`, 'i')
@@ -313,11 +320,26 @@ const NOT_A_DECISION = /\bnot a decision\b/i
 const clauses = (prompt: string): string[] => prompt.split(/(?<=[.!?;\n])|,|\bbut\b/i)
 
 // The person's own words: quoted (`> `) and fenced lines blanked, so a pasted question line is not their answer.
-const ownWords = (prompt: string): string => unfenced(prompt.split('\n')).map(line => (/^\s*>/.test(line) ? '' : line)).join('\n')
+// `pasted` holds each blanked line's text by its index, the quote marks taken off, where any is left: a fence's own
+// line and a bare `>` hold none. A label opening its line, its colon ending it, over such lines and no words was
+// answered with a code block or a quote ("Q4:" over a fenced `select 1`); readMentions reads them for doubt.
+type Own = { text: string; pasted: ReadonlyMap<number, string> }
+const ownWords = (prompt: string): Own => {
+  const raw = prompt.split('\n')
+  const fenced = unfenced(raw)
+  const lines = fenced.map(line => (/^\s*>/.test(line) ? '' : line))
+  const pasted = new Map(raw.flatMap((line, n): Array<[number, string]> => {
+    const inFence = fenced[n] === '' && line !== ''
+    const said = inFence ? (FENCE.test(line) ? '' : line) : /^\s*>/.test(line) ? line.replace(/^\s*(?:>\s?)+/, '') : ''
+    return said.trim() === '' ? [] : [[n, said]]
+  }))
+  return { text: lines.join('\n'), pasted }
+}
+const lineOf = (text: string, at: number): number => text.slice(0, at).split('\n').length - 1
 
 // Each mention in the person's own words, and whether an explicit form names it.
 type Heard = Mention & { explicit: boolean }
-const readMentions = (text: string): Heard[] => {
+const readMentions = ({ text, pasted }: Own): Heard[] => {
   const ends = bounds(text)
   const found = [...text.matchAll(LABEL)]
   const spans = found.map((m, n) => {
@@ -332,7 +354,13 @@ const readMentions = (text: string): Heard[] => {
     // about the second") is not seen.
     const below = /^[*_ \t]*(?::|[ \t]+[-–—])[*_: \t]*\n\s*(?:(?:[-*+]|\d+[.)])[ \t]+)?/.exec(text.slice(end))?.[0]
     const words = end + (below?.length ?? 0)
-    const to = ends.find(at => at >= words) ?? text.length
+    const [prev, next] = [found[n - 1], found[n + 1]]
+    // When the next words are the next label's ("Q3:" over a block, then "Q4: why?"), the sentence ends on this
+    // label's own line.
+    const ownLineEnd = text.indexOf('\n', end)
+    const to = next !== undefined && words >= next.index
+      ? (ownLineEnd === -1 ? text.length : ownLineEnd) - 1
+      : ends.find(at => at >= words) ?? text.length
     const sentence = text.slice(from, to + 1)
     const lineEnd = text.indexOf('\n', words)
     const answerEnd = Math.min(found[n + 1]?.index ?? text.length, lineEnd === -1 ? text.length : lineEnd)
@@ -340,11 +368,28 @@ const readMentions = (text: string): Heard[] => {
     const before = text.slice(from, start)
     const ahead = text.slice(end)
     const body = text.slice(words, answerEnd)
+    // A colon or a dash with nothing after it ("Q4:" alone, or "Q3:" with "Q4:" on the next line) answers nothing,
+    // unless a code block or a quote sits between it and the next words, under a label that opens its line (a list
+    // marker or emphasis before it at most: "Not sure about Q4:" over a quote answers nothing). The pasted text is
+    // read for doubt as words on the label's line are, a question mark anywhere in it included, so the question
+    // pasted back under its own label asks; a code block with a `?` in it stays open too.
+    const labelLine = lineOf(text, start)
+    const pastedIn = (from: number, to: number): string[] => [...pasted].flatMap(([line, said]) => (line > from && line <= to ? [said] : []))
+    const opensLine = /^\s*(?:(?:[-*+]|\d+[.)])\s+)?[*_]*$/.test(text.slice(text.lastIndexOf('\n', start - 1) + 1, start))
+    const paste = opensLine ? pastedIn(labelLine, lineOf(text, words)).join('\n') : ''
     const doubts = ASKS.test(sentence) || DOUBT.test(answer) || ASKS_MORE.test(body)
-    // A colon or a dash with nothing after it ("Q4:" alone, or "Q3:" with "Q4:" on the next line) answers nothing.
-    return { labels: labelsOf(m), index: start, end, ahead, lead: ASSENT_LEAD.test(before) || PICK_FOR.test(before),
-      said: SAID_AFTER.test(ahead) && /[^\s*_:\-–—]/.test(body), assent: ASSENT_AFTER.test(ahead), doubts,
-      refuses: doubts || REFUSAL_WORD.test(sentence) }
+      || /\?[)\]"'’”*_]*(?=\s|$)/.test(paste) || DOUBT.test(paste) || ASKS_MORE.test(paste)
+    // A label whose answer only assents to the next label ("Q4: yes to Q5", "Q4:" over "yes to Q5") answers that
+    // one, not itself: the words name Q5, and Q4 stays open. Not across a pasted line: "Q4:" over a block, then
+    // "yes to Q5", answers both.
+    const reaches = (a: RegExpExecArray, b: RegExpExecArray): boolean =>
+      POINTER.test(text.slice(a.index + a[0].length, b.index)) && pastedIn(lineOf(text, a.index), lineOf(text, b.index)).length === 0
+    const points = next !== undefined && reaches(m, next)
+    const pointed = prev !== undefined && reaches(prev, m)
+    return { labels: labelsOf(m), index: start, end, ahead,
+      lead: ASSENT_LEAD.test(before) || PICK_FOR.test(before) || pointed,
+      said: SAID_AFTER.test(ahead) && (/[^\s*_:\-–—]/.test(body) || paste !== '') && !points,
+      assent: ASSENT_AFTER.test(ahead), doubts, refuses: doubts || REFUSAL_WORD.test(sentence) }
   })
   // runs of labels listed together
   const lists: number[][] = []
@@ -377,8 +422,9 @@ const readMentions = (text: string): Heard[] => {
 }
 
 export const readReply = (prompt: string): Reply => {
-  const text = ownWords(prompt)
-  const hits = readMentions(text)
+  const own = ownWords(prompt)
+  const { text } = own
+  const hits = readMentions(own)
   const answer: string[] = []
   const drop: string[] = []
   hits.forEach((m, n) => {

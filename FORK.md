@@ -105,6 +105,7 @@ reasons are the ones they accepted.
 | `(fork) catch-up: agents give each question, choice and pull request a headline in plain words`       | The catch-up page             |
 | `(fork) phone: an iPad's mouse and keyboard work: the cursor, the buttons, Cmd+1 to 9`                | Tundra on the phone           |
 | `(fork) alerts: a question's alert shows the whole question and its choices`                          | Phone alerts                  |
+| `(fork) decisions: a label over only a code block or a quote is answered; "Q4: yes to Q3" answers Q3` | Questions and decisions       |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -126,7 +127,10 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   (`closingFor`, over session-kit's `readReply`) close only an explicit answer: `Q4: yes`, `Q4 - x`,
   `yes to Q4`, "go with your picks", "not a decision"; a label in passing ("Why Q4?", "Q4 is next")
   or in a sentence that asks ("Q4: what do you mean?") answers nothing by rule, and "go with your
-  picks except Q2" leaves Q2 open (`Reply.passing`, which `settles` reads). The verdict is added to
+  picks except Q2" leaves Q2 open (`Reply.passing`, which `settles` reads). A bare `Q4:` opening
+  its line over nothing but a code block or a quote is answered by it, unless the paste doubts or
+  asks; a label whose answer only says "yes to" another ("Q4: yes to Q3") answers that one and stays
+  open itself, and with a doubt in the words neither closes (2026-12-27: doubt never closes a question). The verdict is added to
   the explicit answers and never reverses one (so "go with your picks" closes every open question
   with a pick even when the verdict lists none, where fork/main's verdict could veto it) (`judgedClosing` through `withVerdict` in the
   `board-file.ts` shim: session-kit's merge, whose scope there is the labels named in passing, since

@@ -218,6 +218,20 @@ describe("closingFor", () => {
     ],
     ["a bare label closes nothing", "Q4: ", [], []],
     ["a label alone on its line, then an answer under it, closes it", "Q4:\nmerge it", ["Q4"], []],
+    // A code block or a quote under a bare label is its answer, though the reader leaves those lines out.
+    ["a label over only a code block closes it", "Q4:\n```sql\nselect 1\n```", ["Q4"], []],
+    ["a label over only a quote closes it", "Q4: \n> use the old table", ["Q4"], []],
+    // "yes to Q3" names Q3: the label above it is left open, not answered with those words.
+    ["a label that only says yes to another closes that one", "Q4:\nyes to Q3", ["Q3"], []],
+    ["the same on one line", "Q4: yes to Q3", ["Q3"], []],
+    [
+      "a paste under a label that does not open its line closes nothing",
+      "Not sure about Q4:\n> use it",
+      [],
+      [],
+    ],
+    ["a pasted doubt closes nothing", "Q4:\n> not sure", [], []],
+    ["the same with a doubt closes neither", "Q4: yes to Q3, not sure", [], []],
     // Listed labels borrow the last one's doubt with its assent, on the assent path as after a colon.
     ["listed labels with a doubtful assent close nothing", "Q3 and Q4 yes, not sure", [], []],
     [
