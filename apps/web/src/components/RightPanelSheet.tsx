@@ -20,6 +20,7 @@ export function RightPanelSheet(props: {
   useCloseOnJumpIntoChat(props.open, props.threadKey, props.onClose);
   return (
     <Sheet
+      swipeToClose="right"
       open={props.open}
       onOpenChange={(open, eventDetails) => {
         if (open) return;

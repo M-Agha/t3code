@@ -114,6 +114,7 @@ import {
   IPAD_PORTRAIT,
   isShown,
   PHONE,
+  swipe,
 } from "../../test/touchDevice";
 import appCss from "../index.css?inline";
 import { act, fakeTimers, render, stubGlobal } from "../../test/render";
@@ -1886,6 +1887,15 @@ async function saveOtherMachine(httpBaseUrl: string): Promise<AsyncDisposable> {
   };
 }
 
+/** Where the open sheet rests once it has slid in. */
+const restingSheet = async () => {
+  const sheet = document.querySelector(
+    '[data-slot="sheet-popup"][data-open], [data-mobile][data-open]',
+  )!;
+  await vi.waitFor(() => expect(sheet.getAnimations()).toHaveLength(0));
+  return sheet.getBoundingClientRect();
+};
+
 const openSidebarSheet = async () => {
   await page.getByRole("button", { name: "Toggle main sidebar" }).first().click();
   await vi.waitFor(() => expect(mobileSidebarOpen()).toBe(true));
@@ -2231,6 +2241,55 @@ it.each([
   await view.back();
   await vi.waitFor(() => expect(isRightPanelOpen(view.secondRef)).toBe(false));
   expect(view.at()).toBe(view.second);
+});
+
+// Fork (FORK.md, "A swipe closes a sheet"): with the app's styles, so the sheets have their size.
+it.each([
+  ["phone", PHONE],
+  ["upright iPad", IPAD_PORTRAIT],
+] as const)(
+  "a swipe closes the right panel's sheet and leaves no extra step (%s)",
+  async (_, size) => {
+    using _styles = injectAppCss();
+    await using view = await openSecondThread(size);
+    act(() => useRightPanelStore.getState().open(view.secondRef, "diff"));
+    await vi.waitFor(() => expect(view.index()).toBe(2));
+    const sheet = await restingSheet();
+    const y = sheet.top + sheet.height * 0.6;
+    await swipe({ x: sheet.left + 40, y }, { x: sheet.right - 10, y }, { stepMs: 8 });
+    await vi.waitFor(() => expect(isRightPanelOpen(view.secondRef)).toBe(false));
+    await vi.waitFor(() => expect(view.index()).toBe(1));
+    expect(view.at()).toBe(view.second);
+    await view.back();
+    await vi.waitFor(() => expect(view.at()).toBe(view.first));
+  },
+);
+
+it("a swipe on a thread's row closes the phone's sidebar, opens nothing and drags nothing", async () => {
+  using _styles = injectAppCss();
+  await using view = await openSecondThread(PHONE);
+  await openSidebarSheet();
+  await vi.waitFor(() => expect(view.index()).toBe(2));
+  const sheet = await restingSheet();
+  const row = page.getByRole("dialog").getByText(view.firstTitle, { exact: true }).element();
+  const box = row.getBoundingClientRect();
+  const y = box.top + box.height / 2;
+  let dragged = false;
+  using watch = new DisposableStack();
+  const observer = watch.adopt(
+    new MutationObserver(() => {
+      // What dnd-kit tells a screen reader once a drag has started.
+      const said = document.querySelector('[id^="DndLiveRegion"]')?.textContent ?? "";
+      dragged ||= /Picked up|was moved/.test(said);
+    }),
+    (it) => it.disconnect(),
+  );
+  observer.observe(document.body, { subtree: true, characterData: true, childList: true });
+  await swipe({ x: sheet.right - 30, y }, { x: sheet.left + 10, y }, { steps: 20, stepMs: 8 });
+  await vi.waitFor(() => expect(mobileSidebarOpen()).toBe(false));
+  await vi.waitFor(() => expect(view.index()).toBe(1));
+  expect(view.at()).toBe(view.second);
+  expect(dragged).toBe(false);
 });
 
 // Fork (Tundra on the phone): a phone has no shortcut for the command palette, the other way in.

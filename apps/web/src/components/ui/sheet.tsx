@@ -1,19 +1,52 @@
 import { Dialog as SheetPrimitive } from "@base-ui/react/dialog";
 import { useGT } from "gt-react";
 import { XIcon } from "lucide-react";
-import type { CSSProperties } from "react";
+import type { ComponentProps, CSSProperties } from "react";
 import { cn } from "~/lib/utils";
 import { Button } from "~/components/ui/button";
 import { ControlledOpenContext, renderRetainedPopup } from "~/components/ui/dialog";
 import { PopupActionsProvider, renderWithCloseOnBack, usePopupActionsRef } from "./open-popups";
 import { usePortalContainer } from "./portal-container";
+import {
+  SWIPE_BACKDROP_CLASS,
+  SWIPE_INSTANT_BACKDROP_CLASS,
+  SWIPE_INSTANT_POPUP_CLASS,
+  SWIPE_POPUP_BASE_CLASS,
+  SWIPE_POPUP_CLASS,
+  swipeDurationStyle,
+  SwipeSheetPopup,
+  SwipeSheetRoot,
+  SwipeSheetViewport,
+  SwipeSideContext,
+  type SwipeSide,
+  useSheetSwipeSide,
+  useSwipeSideOnTouch,
+} from "./swipe-sheet";
 
-function Sheet<Payload>(props: SheetPrimitive.Root.Props<Payload>) {
+function Sheet<Payload>({
+  swipeToClose,
+  ...props
+}: Omit<SheetPrimitive.Root.Props<Payload>, "handle" | "onOpenChange"> & {
+  onOpenChange?: ComponentProps<typeof SwipeSheetRoot>["onOpenChange"];
+  /**
+   * Fork (Tundra on the phone): on a touch screen, a swipe to this edge closes the sheet. The sheet
+   * must be controlled (`open`), or it is not told of a swipe; its popup must be `keepMounted` and
+   * takes no `render`: nothing keeps the content while it closes otherwise.
+   */
+  swipeToClose?: SwipeSide;
+}) {
   const actionsRef = usePopupActionsRef(props.actionsRef);
+  const swipeSide = useSwipeSideOnTouch(swipeToClose);
   return (
     <ControlledOpenContext value={props.open}>
       <PopupActionsProvider value={actionsRef}>
-        <SheetPrimitive.Root {...props} actionsRef={actionsRef} />
+        {swipeSide ? (
+          <SwipeSheetRoot {...props} side={swipeSide} actionsRef={actionsRef} />
+        ) : (
+          <SwipeSideContext value={null}>
+            <SheetPrimitive.Root {...props} actionsRef={actionsRef} />
+          </SwipeSideContext>
+        )}
       </PopupActionsProvider>
     </ControlledOpenContext>
   );
@@ -24,10 +57,12 @@ function SheetPortal(props: SheetPrimitive.Portal.Props) {
 }
 
 function SheetBackdrop({ className, ...props }: SheetPrimitive.Backdrop.Props) {
+  const swipeSide = useSheetSwipeSide();
   return (
     <SheetPrimitive.Backdrop
       className={cn(
         "fixed inset-0 z-(--z-sheet) bg-background/60 backdrop-blur-xs transition-all duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0",
+        swipeSide && SWIPE_BACKDROP_CLASS,
         className,
       )}
       data-slot="sheet-backdrop"
@@ -45,8 +80,9 @@ function SheetViewport({
   side?: "right" | "left" | "top" | "bottom";
   variant?: "default" | "inset";
 }) {
+  const Viewport = useSheetSwipeSide() ? SwipeSheetViewport : SheetPrimitive.Viewport;
   return (
-    <SheetPrimitive.Viewport
+    <Viewport
       className={cn(
         "fixed inset-0 z-(--z-sheet) grid [-webkit-app-region:no-drag]",
         side === "bottom" && "grid grid-rows-[1fr_auto] pt-12",
@@ -80,24 +116,29 @@ function SheetPopup({
   variant?: "default" | "inset";
 }) {
   const gt = useGT();
-  const transitionStyle =
-    transitionDurationMs === undefined
+  const swipeSide = useSheetSwipeSide();
+  const transitionStyle = swipeSide
+    ? swipeDurationStyle(transitionDurationMs)
+    : transitionDurationMs === undefined
       ? undefined
       : ({ transitionDuration: `${transitionDurationMs}ms` } satisfies CSSProperties);
   const instant = transitionDurationMs === 0;
+  const Popup = swipeSide ? SwipeSheetPopup : SheetPrimitive.Popup;
 
   return (
     <SheetPortal keepMounted={keepMounted}>
       <SheetBackdrop
         className={
-          instant
-            ? "transition-none! data-ending-style:opacity-100! data-starting-style:opacity-100!"
-            : undefined
+          instant && swipeSide
+            ? SWIPE_INSTANT_BACKDROP_CLASS
+            : instant
+              ? "transition-none! data-ending-style:opacity-100! data-starting-style:opacity-100!"
+              : undefined
         }
         style={transitionStyle}
       />
       <SheetViewport side={side} variant={variant}>
-        <SheetPrimitive.Popup
+        <Popup
           className={cn(
             "relative flex max-h-full min-h-0 w-full min-w-0 flex-col bg-popover not-dark:bg-clip-padding text-popover-foreground shadow-lg/5 transition-[opacity,translate] duration-200 ease-in-out will-change-transform before:pointer-events-none before:absolute before:inset-0 before:shadow-[0_1px_--theme(--color-black/4%)] data-ending-style:opacity-0 data-starting-style:opacity-0 max-sm:before:hidden dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
             side === "bottom" &&
@@ -110,8 +151,11 @@ function SheetPopup({
               "col-start-2 w-[calc(100%-(--spacing(12)))] max-w-md border-s data-ending-style:translate-x-8 data-starting-style:translate-x-8",
             variant === "inset" &&
               "before:hidden sm:rounded-2xl sm:border sm:before:rounded-[calc(var(--radius-2xl)-1px)] sm:**:data-[slot=sheet-footer]:rounded-b-[calc(var(--radius-2xl)-1px)]",
+            swipeSide && [SWIPE_POPUP_BASE_CLASS, SWIPE_POPUP_CLASS[swipeSide]],
             instant &&
-              "transition-none! will-change-auto! data-ending-style:translate-x-0! data-starting-style:translate-x-0! data-ending-style:translate-y-0! data-starting-style:translate-y-0! data-ending-style:opacity-100! data-starting-style:opacity-100!",
+              (swipeSide ? SWIPE_INSTANT_POPUP_CLASS : "transition-none! will-change-auto!"),
+            instant &&
+              "data-ending-style:translate-x-0! data-starting-style:translate-x-0! data-ending-style:translate-y-0! data-starting-style:translate-y-0! data-ending-style:opacity-100! data-starting-style:opacity-100!",
             className,
           )}
           data-slot="sheet-popup"
@@ -129,7 +173,7 @@ function SheetPopup({
               <XIcon />
             </SheetPrimitive.Close>
           )}
-        </SheetPrimitive.Popup>
+        </Popup>
       </SheetViewport>
     </SheetPortal>
   );

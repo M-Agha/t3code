@@ -42,7 +42,7 @@ import {
 } from "../../../test/fakeEnvironment";
 import { act, fakeTimers, render } from "../../../test/render";
 import { testHistory } from "../../../test/openApp";
-import { DESKTOP, emulateDevice, IPAD_PORTRAIT, PHONE } from "../../../test/touchDevice";
+import { DESKTOP, emulateDevice, IPAD_PORTRAIT, PHONE, swipe } from "../../../test/touchDevice";
 import { toastManager } from "../ui/toast";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { useDraftActions } from "./ThreadDecisions";
@@ -2347,6 +2347,34 @@ it("on a phone the closed card shows its key words whole", async () => {
 
   const element = keyWords.element();
   expect(element.scrollWidth).toBeLessThanOrEqual(element.clientWidth);
+});
+
+// Fork (FORK.md, "A swipe closes a sheet"). The owner: not from an edge, anywhere on the panel.
+it("on a phone a swipe from the middle of the Tracker's list closes it, and up scrolls it", async () => {
+  await using _device = await emulateDevice(PHONE);
+  await using _app = await openThread(threadWithHistory("thread-tracker-swipe", 1), undefined, {
+    questions: Array.from({ length: 30 }, (_, at) => open(`Q${at + 4}`, "yes", "it is long")),
+  });
+  await page.getByRole("button", { name: /^Open Tracker/ }).click();
+  const view = page.getByLabelText("Tracker view");
+  await expect.element(view).toBeVisible();
+  const sheet = view.element().closest('[data-slot="sheet-popup"]')!;
+  await vi.waitFor(() => expect(sheet.getAnimations()).toHaveLength(0));
+  const { left, width, height } = sheet.getBoundingClientRect();
+  const middle = { x: left + width / 2, y: height / 2 };
+  let list = document.elementFromPoint(middle.x, middle.y);
+  while (list && list.scrollHeight <= list.clientHeight + 200) list = list.parentElement;
+  expect(sheet.contains(list)).toBe(true);
+
+  // Chrome lets no page take a finger that lands while the list still coasts.
+  const coasted = new Promise((resolve) => list!.addEventListener("scrollend", resolve));
+  await swipe(middle, { x: middle.x, y: middle.y - 200 }, { stepMs: 8 });
+  await coasted;
+  expect(list!.scrollTop).toBeGreaterThan(50);
+  await expect.element(view).toBeVisible();
+
+  await swipe(middle, { x: middle.x + 150, y: middle.y }, { stepMs: 8 });
+  await expect.element(view).not.toBeInTheDocument();
 });
 
 it("on an upright iPad a tap on the middle of the closed card opens it", async () => {

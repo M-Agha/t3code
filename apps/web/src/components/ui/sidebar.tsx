@@ -359,6 +359,7 @@ function Sidebar({
     return (
       <SidebarInstanceContext value={instanceContextValue}>
         <Sheet
+          swipeToClose={side}
           onOpenChange={setOpenMobile}
           onOpenChangeComplete={(open) => {
             if (!open) setMobileSheetMounted(false);

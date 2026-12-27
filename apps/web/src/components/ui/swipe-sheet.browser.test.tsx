@@ -1,0 +1,425 @@
+// Fork (Tundra on the phone), "A swipe closes a sheet" (FORK.md). Real touches through CDP, so the
+// browser's own scrolling and pointer cancels take part.
+import { useState } from "react";
+import { expect, it, vi } from "vite-plus/test";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
+
+import { act, render } from "../../../test/render";
+import { DESKTOP, emulateDevice, PHONE, swipe } from "../../../test/touchDevice";
+import appCss from "../../index.css?inline";
+import { Sheet, SheetPopup, SheetTitle } from "./sheet";
+
+const spies = () => ({ onClose: vi.fn(), onDrag: vi.fn(), onPointerCancel: vi.fn() });
+
+function TestSheet({
+  side,
+  durationMs,
+  onClose,
+  onDrag,
+  onPointerCancel,
+}: ReturnType<typeof spies> & { side: "left" | "right"; durationMs?: number }) {
+  const [open, setOpen] = useState(true);
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)}>
+        Open again
+      </button>
+      <Sheet
+        open={open}
+        swipeToClose={side}
+        onOpenChange={(next, details) => {
+          onClose(details.reason);
+          setOpen(next);
+        }}
+      >
+        <SheetPopup
+          side={side}
+          keepMounted
+          showCloseButton={false}
+          className="w-80"
+          {...(durationMs === undefined ? {} : { transitionDurationMs: durationMs })}
+        >
+          <SheetTitle>Panel</SheetTitle>
+          <button type="button">First</button>
+          <div
+            data-testid="plain"
+            className="h-20 shrink-0 touch-manipulation"
+            onPointerCancel={onPointerCancel}
+          >
+            Plain words to select
+          </div>
+          <div
+            data-testid="handle"
+            className="h-10 shrink-0 touch-none"
+            onPointerMove={onDrag}
+            onPointerCancel={onPointerCancel}
+          />
+          <div
+            data-testid="slider"
+            className="h-10 shrink-0 touch-pan-y"
+            onPointerMove={onDrag}
+            onPointerCancel={onPointerCancel}
+          />
+          {/* As the terminal: up and down are its own, sideways is the browser's. */}
+          <div
+            data-testid="terminal"
+            className="h-40 shrink-0 touch-pan-x"
+            onPointerMove={onDrag}
+            onPointerCancel={onPointerCancel}
+          />
+          <div data-testid="strip" className="h-20 shrink-0 overflow-x-auto">
+            <div className="h-10 w-[2000px]">Wide</div>
+          </div>
+          <div data-testid="list" className="min-h-0 flex-1 overflow-y-auto">
+            <div className="h-[3000px]">Tall</div>
+          </div>
+        </SheetPopup>
+      </Sheet>
+    </>
+  );
+}
+
+async function openSheet(
+  side: "left" | "right" = "right",
+  options: { readonly touch?: boolean; readonly durationMs?: number } = {},
+) {
+  const stack = new AsyncDisposableStack();
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  stack.defer(() => style.remove());
+  stack.use(await emulateDevice(options.touch === false ? DESKTOP : PHONE, options));
+  const spied = spies();
+  stack.use(await render(<TestSheet side={side} {...options} {...spied} />));
+  const popup = document.querySelector<HTMLElement>('[data-slot="sheet-popup"]')!;
+  await vi.waitFor(() => expect(popup.getAnimations({ subtree: false })).toHaveLength(0));
+  const backdrop = document.querySelector<HTMLElement>('[data-slot="sheet-backdrop"]')!;
+  const rest = popup.getBoundingClientRect().left;
+  return {
+    ...spied,
+    popup,
+    backdrop,
+    dimmed: () => Number(getComputedStyle(backdrop).opacity),
+    /** What animates now; with `animated`, which hears of it a frame later, nothing slips by. */
+    animating: () => [...popup.getAnimations(), ...backdrop.getAnimations()],
+    /** What starts to animate from here on, on the panel or behind it. */
+    animated: () => {
+      const started = vi.fn();
+      for (const node of [popup, backdrop]) {
+        node.addEventListener("transitionrun", ({ target, propertyName }) => {
+          if (target === node) started(node.dataset.slot, propertyName);
+        });
+      }
+      return started;
+    },
+    openAgain: async () => {
+      await page.getByRole("button", { name: "Open again" }).click();
+      await vi.waitFor(() => {
+        expect(popup.hasAttribute("data-open")).toBe(true);
+        expect(popup.hasAttribute("data-starting-style")).toBe(false);
+      });
+    },
+    part: (id: string) => page.getByTestId(id).element(),
+    /** The middle of a part, moved by dx and dy. */
+    on: (id: string, dx = 0, dy = 0) => {
+      const box = page.getByTestId(id).element().getBoundingClientRect();
+      return { x: box.left + box.width / 2 + dx, y: box.top + Math.min(box.height / 2, 200) + dy };
+    },
+    moved: () => popup.getBoundingClientRect().left - rest,
+    /** Not on its way out either: the owner hears of a swipe only once the sheet is gone. */
+    expectStays: () => {
+      expect(popup.hasAttribute("data-swipe-dismiss")).toBe(false);
+      expect(popup.hasAttribute("data-open")).toBe(true);
+      expect(spied.onClose).not.toHaveBeenCalled();
+    },
+    [Symbol.asyncDispose]: () => stack.disposeAsync(),
+  };
+}
+
+it.each(["plain", "list"])("follows the finger and closes past the middle (%s)", async (id) => {
+  await using sheet = await openSheet();
+  await swipe(sheet.on(id, -120), sheet.on(id, 80), {
+    stepMs: 40,
+    during: () => {
+      expect(sheet.moved()).toBeGreaterThan(150);
+      expect(sheet.moved()).toBeLessThanOrEqual(200);
+      expect(sheet.dimmed()).toBeCloseTo(1 - sheet.moved() / 320, 1);
+    },
+  });
+  await vi.waitFor(() => expect(sheet.onClose.mock.calls).toEqual([["swipe"]]));
+  await vi.waitFor(() => expect(sheet.popup.hidden).toBe(true));
+
+  await sheet.openAgain();
+});
+
+it("a short slow swipe springs back, a quick flick as short closes", async () => {
+  await using sheet = await openSheet();
+  await swipe(sheet.on("plain"), sheet.on("plain", 70), { stepMs: 40 });
+  await vi.waitFor(() => expect(sheet.moved()).toBe(0));
+  sheet.expectStays();
+
+  await swipe(sheet.on("plain"), sheet.on("plain", 70), { steps: 4, stepMs: 8 });
+  await vi.waitFor(() => expect(sheet.onClose.mock.calls).toEqual([["swipe"]]));
+});
+
+it("the left sheet closes to the left and not to the right", async () => {
+  await using sheet = await openSheet("left");
+  await swipe(sheet.on("list", -100), sheet.on("list", 100), { stepMs: 8 });
+  sheet.expectStays();
+  await swipe(sheet.on("list", 100), sheet.on("list", -100), { stepMs: 8 });
+  await vi.waitFor(() => expect(sheet.onClose.mock.calls).toEqual([["swipe"]]));
+});
+
+it("a mostly vertical move scrolls the list and leaves the sheet", async () => {
+  await using sheet = await openSheet();
+  await swipe(sheet.on("list", 0, 100), sheet.on("list", 60, -100), {
+    stepMs: 8,
+    during: () => expect(sheet.moved()).toBe(0),
+  });
+  await vi.waitFor(() => expect(sheet.part("list").scrollTop).toBeGreaterThan(50));
+  sheet.expectStays();
+});
+
+it("something that scrolls sideways scrolls, and the sheet stays", async () => {
+  await using sheet = await openSheet();
+  sheet.part("strip").scrollLeft = 600;
+  await swipe(sheet.on("strip", -100), sheet.on("strip", 100), {
+    stepMs: 8,
+    during: () => expect(sheet.moved()).toBe(0),
+  });
+  await vi.waitFor(() => expect(sheet.part("strip").scrollLeft).toBeLessThan(550));
+  sheet.expectStays();
+});
+
+it("something that scrolls sideways, at its start already, lets the swipe close the sheet", async () => {
+  await using sheet = await openSheet();
+  await swipe(sheet.on("strip", -100), sheet.on("strip", 100), { stepMs: 8 });
+  await vi.waitFor(() => expect(sheet.onClose.mock.calls).toEqual([["swipe"]]));
+});
+
+it.each(["handle", "slider"])(
+  "something that takes a sideways finger keeps it (%s)",
+  async (id) => {
+    await using sheet = await openSheet();
+    await swipe(sheet.on(id, -100), sheet.on(id, 100), {
+      stepMs: 8,
+      during: () => expect(sheet.moved()).toBe(0),
+    });
+    expect(sheet.onDrag.mock.calls.length).toBeGreaterThan(5);
+    expect(sheet.onPointerCancel).not.toHaveBeenCalled();
+    sheet.expectStays();
+  },
+);
+
+it("a terminal scrolls by its own moves up and down, and lets a sideways swipe close", async () => {
+  await using sheet = await openSheet();
+  await swipe(sheet.on("terminal", 0, 60), sheet.on("terminal", 15, -60), { stepMs: 8 });
+  expect(sheet.onDrag.mock.calls.length).toBeGreaterThan(5);
+  expect(sheet.onPointerCancel).not.toHaveBeenCalled();
+  expect(sheet.moved()).toBe(0);
+  await swipe(sheet.on("terminal", -100), sheet.on("terminal", 100), { stepMs: 8 });
+  await vi.waitFor(() => expect(sheet.onClose.mock.calls).toEqual([["swipe"]]));
+});
+
+// CDP has no pen on a touch screen. Chrome sends a pen's touch events beside its pointer events.
+it.each(["pointerup", "pointercancel"])("a pen does not swipe (%s)", async (end) => {
+  await using sheet = await openSheet();
+  const target = sheet.part("plain");
+  const from = sheet.on("plain", -120);
+  const send = (pointer: string, touch: string, dx: number) => {
+    const at = { clientX: from.x + dx, clientY: from.y };
+    const common = { bubbles: true, cancelable: true, composed: true };
+    const buttons = touch === "touchmove" || touch === "touchstart" ? 1 : 0;
+    target.dispatchEvent(
+      new PointerEvent(pointer, {
+        ...common,
+        ...at,
+        pointerId: 7,
+        pointerType: "pen",
+        isPrimary: true,
+        buttons,
+      }),
+    );
+    const touches = buttons ? [new Touch({ identifier: 7, target, ...at })] : [];
+    target.dispatchEvent(new TouchEvent(touch, { ...common, touches, targetTouches: touches }));
+  };
+  await act(() => send("pointerdown", "touchstart", 0));
+  for (let dx = 20; dx <= 220; dx += 20) await act(() => send("pointermove", "touchmove", dx));
+  expect(sheet.moved()).toBe(0);
+  await act(() => send(end, end === "pointerup" ? "touchend" : "touchcancel", 220));
+  sheet.expectStays();
+});
+
+it("keeps what is in it when the pointer changes", async () => {
+  await using sheet = await openSheet();
+  const pointer = matchMedia("(pointer: coarse)");
+  await act(async () => {
+    const changed = new Promise((resolve) =>
+      pointer.addEventListener("change", resolve, { once: true }),
+    );
+    await cdp().send("Emulation.setTouchEmulationEnabled", { enabled: false });
+    await changed;
+  });
+  expect(pointer.matches).toBe(false);
+  expect(document.querySelector('[data-slot="sheet-popup"]')).toBe(sheet.popup);
+});
+
+it("a plain sheet inside one that swipes stays plain", async () => {
+  await using _device = await emulateDevice(PHONE);
+  await using _view = await render(
+    <Sheet open swipeToClose="right">
+      <SheetPopup side="right" keepMounted>
+        <SheetTitle>Outer</SheetTitle>
+        <Sheet open>
+          <SheetPopup side="right" keepMounted>
+            <SheetTitle>Inner</SheetTitle>
+          </SheetPopup>
+        </Sheet>
+      </SheetPopup>
+    </Sheet>,
+  );
+  const swipes = (name: string) =>
+    page
+      .getByRole("dialog", { name, includeHidden: true })
+      .element()
+      .hasAttribute("data-swipe-direction");
+  expect(swipes("Outer")).toBe(true);
+  expect(swipes("Inner")).toBe(false);
+});
+
+it("selected text in the sheet keeps the finger", async () => {
+  await using sheet = await openSheet();
+  document.getSelection()!.selectAllChildren(sheet.part("plain"));
+  await swipe(sheet.on("plain", -100), sheet.on("plain", 100), { stepMs: 8 });
+  sheet.expectStays();
+});
+
+it("cancels the press under a swipe, as a scroll does, and not the press of a tap", async () => {
+  await using sheet = await openSheet();
+  await swipe(sheet.on("plain"), sheet.on("plain", 2), { steps: 1 });
+  expect(sheet.onPointerCancel).not.toHaveBeenCalled();
+  await swipe(sheet.on("plain"), sheet.on("plain", 70), { stepMs: 40 });
+  expect(sheet.onPointerCancel).toHaveBeenCalledOnce();
+});
+
+it("springs back when the system takes the finger over", async () => {
+  await using sheet = await openSheet();
+  await swipe(sheet.on("plain", -120), sheet.on("plain", 100), { stepMs: 8, end: "touchCancel" });
+  await vi.waitFor(() => expect(sheet.moved()).toBe(0));
+  sheet.expectStays();
+  expect(sheet.popup.hidden).toBe(false);
+});
+
+/** The transition of a property now running on a part of the sheet. */
+const running = (node: HTMLElement, property: string) => {
+  const transition = node
+    .getAnimations()
+    .find((it) => it instanceof CSSTransition && it.transitionProperty === property);
+  return transition!.effect as KeyframeEffect;
+};
+const slideOf = (popup: HTMLElement) => running(popup, "transform");
+
+it.each([
+  ["right", 1],
+  ["left", -1],
+] as const)("leaves by its own edge, from where the finger let go (%s)", async (side, way) => {
+  await using sheet = await openSheet(side, { durationMs: 2000 });
+  await swipe(sheet.on("plain", way * -120), sheet.on("plain", way * 80), { stepMs: 100 });
+  const slide = await vi.waitFor(() => slideOf(sheet.popup));
+  expect(slide.getTiming().duration).toBe(2000);
+  const [from, to] = slide.getKeyframes();
+  expect(way * new DOMMatrix(String(from!.transform)).e).toBeGreaterThan(150);
+  expect(to!.transform).toBe(`translateX(${way * 100}%)`);
+  // It slides away whole; the plain close's fade and shift are not run.
+  expect(
+    sheet.popup
+      .getAnimations()
+      .map((it) => (it instanceof CSSTransition ? it.transitionProperty : null)),
+  ).toEqual(["transform"]);
+});
+
+it("with panel animations off a swipe still slides, and every other close is at once", async () => {
+  await using sheet = await openSheet("right", { durationMs: 0 });
+  await swipe(sheet.on("plain"), sheet.on("plain", 70), { stepMs: 40 });
+  await vi.waitFor(() => expect(slideOf(sheet.popup).getTiming().duration).toBe(200));
+  await vi.waitFor(() => expect(sheet.moved()).toBe(0));
+
+  await swipe(sheet.on("plain", -120), sheet.on("plain", 80), { stepMs: 100 });
+  const [slide, fade] = await vi.waitFor(() => [
+    slideOf(sheet.popup).getKeyframes(),
+    running(sheet.backdrop, "opacity").getKeyframes(),
+  ]);
+  expect(slide![1]!.transform).toBe("translateX(100%)");
+  // The page behind clears from where the finger left it; it does not dim again.
+  expect(Number(fade![0]!.opacity)).toBeLessThan(0.5);
+  expect(fade![1]!.opacity).toBe("0");
+  // The owner hears of it once the sheet is out: it may take the panel off the page at once.
+  expect(sheet.onClose).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(sheet.onClose.mock.calls).toEqual([["swipe"]]));
+  expect(sheet.popup.hidden).toBe(true);
+
+  const started = sheet.animated();
+  await sheet.openAgain();
+  expect(sheet.animating()).toEqual([]);
+  expect(started).not.toHaveBeenCalled();
+  expect(sheet.moved()).toBe(0);
+});
+
+it("with panel animations off Escape closes with no animation", async () => {
+  await using sheet = await openSheet("right", { durationMs: 0 });
+  const started = sheet.animated();
+  await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() => expect(sheet.popup.hidden).toBe(true));
+  await sheet.openAgain();
+  expect(sheet.animating()).toEqual([]);
+  expect(started).not.toHaveBeenCalled();
+});
+
+it("with reduced motion a swipe closes and springs back without a slide", async () => {
+  await using motion = new AsyncDisposableStack();
+  const media = (value: string) =>
+    cdp().send("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-reduced-motion", value }],
+    });
+  await media("reduce");
+  motion.defer(async () => void (await media("")));
+  await using sheet = await openSheet();
+  const started = sheet.animated();
+  await swipe(sheet.on("plain"), sheet.on("plain", 70), { stepMs: 40 });
+  await vi.waitFor(() => expect(sheet.moved()).toBe(0));
+  await swipe(sheet.on("plain", -120), sheet.on("plain", 80), { stepMs: 40 });
+  await vi.waitFor(() => expect(sheet.onClose.mock.calls).toEqual([["swipe"]]));
+  expect(started).not.toHaveBeenCalled();
+});
+
+it("leaves faster after a flick", async () => {
+  await using sheet = await openSheet("right", { durationMs: 2000 });
+  await swipe(sheet.on("plain", -120), sheet.on("plain", 80), { stepMs: 8 });
+  const slide = await vi.waitFor(() => slideOf(sheet.popup));
+  expect(slide.getTiming().duration).toBeLessThan(1000);
+});
+
+it.each([
+  ["touch screen", true],
+  ["desktop", false],
+] as const)("opens with the focus on its first control (%s)", async (_, touch) => {
+  await using _sheet = await openSheet("right", { touch });
+  await expect.element(page.getByRole("button", { name: "First" })).toHaveFocus();
+});
+
+it.each([
+  ["touch screen", true],
+  ["desktop", false],
+] as const)("a mouse selects text and does not move the sheet (%s)", async (_, touch) => {
+  await using sheet = await openSheet("right", { touch });
+  // With a mouse alone it is upstream's own sheet.
+  expect(sheet.popup.hasAttribute("data-swipe-direction")).toBe(touch);
+  await userEvent.dragAndDrop(page.getByTestId("plain"), page.getByTestId("plain"), {
+    sourcePosition: { x: 5, y: 10 },
+    targetPosition: { x: 300, y: 10 },
+    steps: 20,
+  });
+  expect(document.getSelection()?.toString()).toContain("words");
+  expect(sheet.moved()).toBe(0);
+  sheet.expectStays();
+});

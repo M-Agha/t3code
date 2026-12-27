@@ -111,6 +111,7 @@ reasons are the ones they accepted.
 | `(fork) phone: the sidebar opens Workflows`                                                           | Tundra on the phone           |
 | `(fork) phone: the header's menu shows its toggles' icons`                                            | Tundra on the phone           |
 | `(fork) phone: Enter on an Android phone adds a line, and never sends`                                | Tundra on the phone           |
+| `(fork) phone: a swipe closes the sidebar and the right panel's sheet`                                | Tundra on the phone           |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -3423,6 +3424,47 @@ Safari: what only a device can show is in each item.
   - On a phone, a chip in the panel's sheet that links to a side chat's message closes the sheet,
     though that message shows in the panel's own tab (`lib/sideChatPane.ts` opens the tab, then the
     message link's jump closes the sheet).
+- **A swipe closes a sheet.** The owner (2026-12-27): "swipe right on, for example, the side panels
+  like the tracker and then close it that way without clicking Back", from anywhere on the panel, not
+  an edge. On a touch screen the right panel's sheet closes with a swipe to the right and the phone's
+  sidebar with one to the left: it follows the finger, closes past its middle or on a flick (a mean
+  speed of 0.5 px/ms over the gesture, Base UI's rule, so a slow drag that ends in a flick springs
+  back), else springs back. The gesture is Base UI's own `Drawer`, the same dialog underneath:
+  `Sheet`'s `swipeToClose` swaps in the drawer's root, viewport and popup (`ui/swipe-sheet.tsx`), and
+  everything else is the plain sheet's. The pointer is read once, when the sheet mounts: the drawer is
+  another component, so a later change would remount the panel. With a mouse alone the sheet is
+  upstream's. _Rejected:_ a gesture hook of our own (Base UI's already settles scrolling against
+  swiping, on iOS too). What `swipe-sheet.tsx` adds to the drawer:
+  - The slide ends before the owner hears of the close (`leaving`): with panel animations off, the
+    default, the app takes a closed panel off the page at once, which under a finger looked broken.
+    So a swipe always slides, except with reduced motion; every other close keeps the setting. The
+    owner's `onOpenChange` then runs as for a tap outside, and `useBackClosesSheet` pops its step. It
+    cannot refuse a swipe.
+  - A `touchcancel` springs back. The system sends one when it takes the finger for its own edge
+    gesture, and Base UI ends it like a release: the sheet would close, then Back leave the page.
+  - The viewport is marked `data-base-ui-swipe-ignore="y"`, so a swipe starts only once the finger
+    goes sideways. Without it Base UI claims a finger at the touch wherever it sees no scroller, and
+    a terminal, which scrolls by its own pointer moves, could not be scrolled. The mark also keeps a
+    mouse and a pen (an S Pen) from swiping: they select text.
+  - Something with a `touch-action` that keeps a finger from panning sideways (a drag handle, the
+    remote browser or device) keeps it. A sideways scroller scrolls, and only at its own start does
+    the swipe move the sheet; selected text in the sheet keeps the finger (both Base UI's).
+  - Once the swipe has the finger, the pointer under it is cancelled, as a scrolling browser does:
+    without that a swipe on a thread's row dragged the thread.
+  - The first focus is the first control, as in the plain sheet, and Android's `CloseWatcher` is the
+    drawer's own, so `CloseOnBack` is left out. The sheet must be controlled, and
+    its popup `keepMounted` with no `render`.
+
+  Limits: Chrome lets no page take a finger that lands while a list still coasts, so that first swipe
+  only stops the list. On an iPad a tap that drifts more than 6 px sideways counts as a swipe begun and
+  may lose its click (not seen, no device). Settings on a phone is a page, not a sheet, so a swipe there does nothing yet.
+  Tests, with real touches (`swipe` in `test/touchDevice.ts`, CDP): `ui/swipe-sheet.browser.test.tsx`;
+  `ui/swipe-sheet.android.browser.test.tsx` (Back, one watcher); `ChatView.browser.test.tsx`, "a swipe
+  closes…" and "a swipe on a thread's row…" (no extra history step, nothing dragged);
+  `ThreadDecisions.question-panel.browser.test.tsx`, from the middle of the Tracker's list. A pen is
+  sent as synthetic events. Device only: the system's edge gestures beside it, a real pen, Safari, and
+  how it feels.
+
 - **Touch targets of 44 px.** Upstream's Button already gives a touch screen a 44 px hit area (its
   `::after`), but the drawn box stayed 24 to 32 px, so neighbours' hit areas overlapped (a reply's
   actions sat 24 px apart). On a coarse pointer, `COARSE_POINTER_BUTTON_TARGETS`
@@ -4446,6 +4488,9 @@ it fails instead. The steps below are what the script encodes and what stays a p
        and one description), `apps/web/src/state/shell.ts` (`useEnvironmentCatalogComplete`),
        and for Android's Enter `apps/web/src/composer-logic.ts` and
        `apps/web/src/components/ComposerPromptEditorTiptap.tsx` (`browserClientOs`).
+       For the swipe, `apps/web/src/components/ui/sheet.tsx` (`swipeToClose`, and the drawer's parts
+       where it is on), with the prop in `RightPanelSheet.tsx` and `ui/sidebar.tsx`: after a Base UI
+       upgrade rerun `ui/swipe-sheet*.test.tsx`, as they rest on the drawer's behaviour.
      - Phone alerts (its section), in tests: `apps/server/src/http.test.ts` (`sw.js`).
      - Prompt cache row (its section): `apps/web/src/components/chat/ThreadDetailsPanel.tsx`,
        `apps/web/src/components/chat/ThreadDetailsPanel.browser.test.tsx` (`ThreadDetailsContext`

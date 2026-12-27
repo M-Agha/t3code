@@ -76,3 +76,55 @@ export const isShown = (locator: Locator) => {
   }
   return opacity === 1 && getComputedStyle(locator.element()).pointerEvents !== "none";
 };
+
+type Point = { readonly x: number; readonly y: number };
+
+/**
+ * A finger from one point to another, as the browser hears one: hit-testing, native scrolling and
+ * pointer cancels included. `during` runs before the finger lifts; `end: "touchCancel"` is the
+ * system taking the finger over, as for Android's edge gesture.
+ */
+export async function swipe(
+  from: Point,
+  to: Point,
+  {
+    steps = 12,
+    stepMs = 16,
+    during,
+    end = "touchEnd",
+  }: {
+    readonly steps?: number;
+    readonly stepMs?: number;
+    readonly during?: () => void | Promise<void>;
+    readonly end?: "touchEnd" | "touchCancel";
+  } = {},
+): Promise<void> {
+  // CDP counts from the browser page; the tests run in a frame of it.
+  const frame = window.frameElement?.getBoundingClientRect();
+  const scale = frame ? frame.width / window.innerWidth : 1;
+  const at = ({ x, y }: Point) => ({
+    x: (frame?.left ?? 0) + x * scale,
+    y: (frame?.top ?? 0) + y * scale,
+  });
+  // Each event says when it happened, so a flick is as fast as asked however slowly CDP answers.
+  let timestamp = Date.now() / 1000;
+  const send = (
+    type: "touchStart" | "touchMove" | "touchEnd" | "touchCancel",
+    touchPoints: Point[],
+  ) => cdp().send("Input.dispatchTouchEvent", { type, touchPoints, timestamp });
+  await send("touchStart", [at(from)]);
+  for (let step = 1; step <= steps; step++) {
+    timestamp += stepMs / 1000;
+    const along = step / steps;
+    await send("touchMove", [
+      at({ x: from.x + (to.x - from.x) * along, y: from.y + (to.y - from.y) * along }),
+    ]);
+  }
+  await during?.();
+  // On the window, after every handler of the page: what the lift does has been done.
+  const lifted = new Promise((resolve) =>
+    window.addEventListener(end.toLowerCase(), resolve, { once: true }),
+  );
+  await send(end, []);
+  await lifted;
+}
