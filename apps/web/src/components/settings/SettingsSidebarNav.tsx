@@ -57,7 +57,8 @@ import {
   SidebarInput,
 } from "../ui/sidebar";
 import { scrollToSettingsTarget } from "./settingsLayout";
-import { SETTINGS_LIST_QUERY } from "./settingsList";
+import { isSettingsList, SETTINGS_LIST_QUERY } from "./settingsList";
+import type { SettingsScopeSearch } from "./settingsScope";
 import { useSettingsSectionPrefetch } from "./useSettingsSectionPrefetch";
 import {
   searchSettings,
@@ -145,10 +146,13 @@ function SettingsSectionIcon({ to }: { to: SettingsPath }) {
 export function SettingsSidebarNav({
   pathname,
   listShown = false,
+  sectionScope,
 }: {
   pathname: string;
   /** Fork (Tundra on the phone): below md the nav is the page on screen, the settings list. */
   listShown?: boolean;
+  /** The scope the last section had, for the next one the list opens: Back leaves it behind. */
+  sectionScope?: SettingsScopeSearch;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -226,13 +230,25 @@ export function SettingsSidebarNav({
     if (compactSearchOpen) searchInputRef.current?.focus();
   }, [compactSearchOpen]);
 
+  // From the list, a section is one step in, so the phone's Back returns to the list. Asked of the
+  // pending page: a second tap while the first section loads takes that section's entry.
+  const replace = !isSettingsList(pathname);
+  // Named in full: `retainSettingsScope` would else keep the list's own, older scope.
+  const search = () =>
+    listShown && sectionScope
+      ? {
+          project: sectionScope.project,
+          machine: sectionScope.machine,
+          checkout: sectionScope.checkout,
+        }
+      : {};
   const handleSectionClick = (to: SettingsPath) => {
     setCompactSearchOpen(false);
     void navigate({
       to,
       hash: "",
-      // From the list, a section is one step in: the phone's Back returns to the list.
-      replace: !listShown,
+      search,
+      replace,
       hashScrollIntoView: false,
     });
   };
@@ -255,7 +271,8 @@ export function SettingsSidebarNav({
     void navigate({
       to: item.to,
       hash: targetId,
-      replace: !listShown,
+      search,
+      replace,
       hashScrollIntoView: false,
       state: { settingsTargetHighlight: true },
     });
@@ -308,7 +325,10 @@ export function SettingsSidebarNav({
     event.preventDefault();
     event.stopPropagation();
     flushSync(() => setCompactSearchOpen(false));
-    if (event.target === searchInputRef.current) compactSearchOpenerRef.current?.focus();
+    if (event.target !== searchInputRef.current) return;
+    // The opener may be out of sight or gone; the hidden input must not keep the focus then.
+    searchInputRef.current?.blur();
+    compactSearchOpenerRef.current?.focus();
   };
 
   return (
@@ -388,7 +408,7 @@ export function SettingsSidebarNav({
                   <XIcon className="size-3" />
                 </Button>
               ) : (
-                <Kbd className="pointer-coarse:hidden">/</Kbd>
+                <Kbd className="max-md:pointer-coarse:hidden">/</Kbd>
               )}
             </div>
             {isSearching && results.length === 0 ? (
@@ -474,7 +494,7 @@ export function SettingsSidebarNav({
                               void navigate({
                                 to: "/settings/tools",
                                 search: { machine: environmentId },
-                                replace: !listShown,
+                                replace,
                               });
                             }}
                           >

@@ -1,6 +1,6 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { Navigate, Outlet, createFileRoute, useLocation, useRouter } from "@tanstack/react-router";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { ArrowLeftIcon, RotateCcwIcon } from "lucide-react";
 import { Button } from "../components/ui/button";
@@ -175,13 +175,39 @@ function SettingsContentLayout() {
   const listShown = isSettingsList(pathname);
   const isNarrow = useMediaQuery(SETTINGS_LIST_QUERY);
   const backToList = useBackToSettingsList();
+  // As the address has it: Providers and others resolve "all" to one machine for themselves.
+  const addressScope = Route.useSearch();
+  const [sectionScope, setSectionScope] = useState(addressScope);
+  if (!listShown && JSON.stringify(sectionScope) !== JSON.stringify(addressScope)) {
+    setSectionScope(addressScope);
+  }
+  const contentRef = useRef<HTMLDivElement>(null);
+  const shownRef = useRef(pathname);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the list and a section hide each other below md, with whatever had focus; a keyboard or screen reader goes on from the section, or from its row
+  useEffect(() => {
+    const previous = shownRef.current;
+    shownRef.current = pathname;
+    if (!isNarrow || isSettingsList(previous) === listShown) return;
+    const next = listShown
+      ? document.querySelector<HTMLElement>(`[data-settings-section="${previous}"]`)
+      : contentRef.current;
+    next?.focus({ preventScroll: true });
+  }, [isNarrow, listShown, pathname]);
 
   return (
     <AppRouteModal label={gt`Settings`}>
       {/* Fork (Tundra on the phone): below md every settings page reads one text size up. */}
       <div className="relative flex min-h-0 flex-1 max-md:[--text-sm:1rem] max-md:[--text-xs:0.875rem] max-md:**:[.text-2xs]:text-xs">
-        <SettingsSidebarNav pathname={navPathname} listShown={listShown} />
-        <div {...contentArea} className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <SettingsSidebarNav
+          pathname={navPathname}
+          listShown={listShown}
+          sectionScope={sectionScope}
+        />
+        <div
+          {...contentArea}
+          ref={contentRef}
+          className="flex min-h-0 min-w-0 flex-1 flex-col outline-none"
+        >
           <header className="flex h-12 shrink-0 items-center gap-3 border-b ps-5 pe-2 max-md:ps-4">
             {listShown ? null : (
               <Button

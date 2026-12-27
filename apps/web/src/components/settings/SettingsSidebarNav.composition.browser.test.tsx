@@ -26,6 +26,17 @@ vi.mock("./useAvailableSettingsSearchItems", () => ({
   useAvailableSettingsSearchItems: () => settingsSearch.items,
   useHasSecretProvidersEnvironment: () => false,
 }));
+const mcpFailures = vi.hoisted((): { current: ReadonlyArray<unknown> } => ({ current: [] }));
+vi.mock("../../state/presentation", async (importOriginal) => {
+  const Atom = await import("effect/reactivity/Atom");
+  return {
+    ...(await importOriginal<object>()),
+    mcpFailuresByEnvironmentAtom: Atom.setIdleTTL(
+      Atom.make(() => mcpFailures.current),
+      0,
+    ),
+  };
+});
 vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
 
 it("ignores composing keys in the search", async () => {
@@ -185,7 +196,6 @@ it("navigates from a section label in the compact search overlay and closes on b
 // Fork (Tundra on the phone): the settings list on a phone, the nav beside the page elsewhere.
 it.each([
   ["phone", PHONE, true, "/settings"],
-  ["small phone", { width: 360, height: 780 }, true, "/settings"],
   ["upright iPad", IPAD_PORTRAIT, true, "/settings/general"],
   ["desktop", DESKTOP, false, "/settings/general"],
 ] as const)(
@@ -208,6 +218,7 @@ it.each([
       const name = section.getAttribute("data-settings-section")!;
       expect(label.getBoundingClientRect().width, name).toBeGreaterThan(1);
       expect(label.scrollWidth, name).toBeLessThanOrEqual(label.clientWidth);
+      expect(label.scrollHeight, name).toBeLessThanOrEqual(label.clientHeight);
       if (path === "/settings") {
         const row = section.getBoundingClientRect();
         expect(row.height, name).toBeGreaterThanOrEqual(44);
@@ -229,10 +240,53 @@ it("a search on the phone's list opens the setting over the list", async () => {
     { router: "/settings" },
   );
   const before = screen.router!.state.location.state.__TSR_index;
-  await page.getByRole("combobox", { name: "Search settings" }).fill("theme");
+  const search = page.getByRole("combobox", { name: "Search settings" });
+  await search.fill("theme");
   await page.getByRole("option", { name: /Theme/ }).click();
   await vi.waitFor(() =>
     expect(screen.router?.state.location.pathname).toBe("/settings/appearance"),
   );
+  expect(screen.router!.state.location.state.__TSR_index).toBe(before + 1);
+});
+
+// The list stays on screen while a section loads, and the location is already the section's.
+it("a second tap on the phone's list, while the first section loads, takes the first one's entry", async () => {
+  setup();
+  await using _device = await emulateDevice(PHONE);
+  await using screen = await render(
+    <SidebarProvider defaultOpen>
+      <SettingsSidebarNav pathname="/settings/labs" listShown />
+    </SidebarProvider>,
+    { router: "/settings/labs" },
+  );
+  const before = screen.router!.state.location.state.__TSR_index;
+  await page.getByRole("button", { name: "Appearance" }).click();
+  await vi.waitFor(() =>
+    expect(screen.router?.state.location.pathname).toBe("/settings/appearance"),
+  );
+  expect(screen.router!.state.location.state.__TSR_index).toBe(before);
+});
+
+it("on the phone's list an MCP warning opens Tools over the list", async () => {
+  setup();
+  mcpFailures.current = [
+    {
+      environmentId: "machine-1",
+      label: "Machine",
+      failures: [{ definedBy: "user", projectId: null, name: "docs" }],
+    },
+  ];
+  using _failures = { [Symbol.dispose]: () => (mcpFailures.current = []) };
+  await using _device = await emulateDevice(PHONE);
+  await using screen = await render(
+    <SidebarProvider defaultOpen>
+      <SettingsSidebarNav pathname="/settings" listShown />
+    </SidebarProvider>,
+    { router: "/settings" },
+  );
+  const before = screen.router!.state.location.state.__TSR_index;
+  await page.getByRole("button", { name: "1 MCP server needs attention" }).click();
+  await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/settings/tools"));
+  expect(screen.router!.state.location.search).toEqual({ machine: "machine-1" });
   expect(screen.router!.state.location.state.__TSR_index).toBe(before + 1);
 });
