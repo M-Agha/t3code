@@ -3762,9 +3762,11 @@ owner's accounts are switched outside T3 within minutes of a limit; the reset is
   read that worked is remembered: a thread whose history does not read is left out of that sweep
   only, logged once per run, and the others go on. A thread row or failure item that does not
   decode, or a thread row that is not JSON at all (read as null in the query, so `json_extract`
-  cannot fail the sweep), is left out the same way, logged once with its thread's id until it reads
-  again, as
-  upstream's #65251 (in 6859) does with a warning on every sweep; the other threads still restart.
+  cannot fail the sweep), is left out the same way, and the other threads still restart. When the
+  query reaches it, it is logged once with its thread's id until it reads again (upstream's #65251,
+  in 6859, warns on every sweep). With auto-resume and snooze both off the query's own filters drop
+  a thread row that is not JSON before the decode, so it is left out silently. A provider session
+  whose payload is not JSON reads as no last error rather than failing the sweep.
 - Who looks while every thread is idle: the provider probes run only for a foreground client, so
   while a thread waits the worker calls `refreshUsageLimits(instance)` at most every 5 minutes.
   For Claude each call is a usage-only SDK probe (one process start and one usage request, no

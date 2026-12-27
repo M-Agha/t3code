@@ -2128,7 +2128,10 @@ const overlayThreadUpdatedAt = <T extends { readonly updatedAt: DateTime.Utc }>(
     : { ...thread, updatedAt };
 };
 
-const decodeThreadRow = (row: ThreadPayloadRow) =>
+// A payload that is not JSON reaches here as null from the limit-recovery candidates query, and fails to decode.
+const decodeThreadRow = (
+  row: Omit<ThreadPayloadRow, "payload_json"> & { readonly payload_json: string | null },
+) =>
   decodeThreadPayload(row.payload_json).pipe(
     Effect.map((thread) => overlayThreadUpdatedAt(thread, row.updated_at)),
   );
@@ -7565,7 +7568,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       function* (options: Parameters<ProjectionStoreV2Shape["getLimitRecoveryCandidates"]>[0]) {
         const rows = yield* sql<{
           readonly thread_id: string;
-          readonly payload_json: string;
+          readonly payload_json: string | null;
           readonly updated_at: string;
           readonly run_id: string;
           readonly completed_at: string | null;
@@ -7582,7 +7585,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             json_extract(r.payload_json, '$.usageLimitContinuationOfRunId') AS continuation_of_run_id,
             ${refusedContinuation} AS refused,
             (
-              SELECT json_extract(session.payload_json, '$.lastError')
+              SELECT CASE WHEN json_valid(session.payload_json)
+                THEN json_extract(session.payload_json, '$.lastError') END
               -- Keep bindings outermost: one provider instance can hold every session.
               FROM orchestration_v2_projection_provider_session_bindings binding
               CROSS JOIN orchestration_v2_projection_provider_sessions session

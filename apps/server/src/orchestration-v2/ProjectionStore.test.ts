@@ -9368,6 +9368,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       () =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
+          const store = yield* ProjectionStore.ProjectionStoreV2;
           const badThread = yield* limitChain("bad-thread", 60, []);
           const badItem = yield* limitChain("bad-item", 60, []);
           const notJson = yield* limitChain("not-json", 60, []);
@@ -9422,7 +9423,15 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
                 notJson.candidate,
                 beside.candidate,
               ]);
-              for (const [thread, item, malformedThread, other] of [yield* sweep, yield* sweep]) {
+              const first = yield* sweep;
+              // A read of one other thread finds nothing damaged, and clears none of it.
+              yield* store.getLimitRecoveryCandidates({
+                now: yield* DateTime.now,
+                autoResume: true,
+                snooze: false,
+                threadId: beside.threadId,
+              });
+              for (const [thread, item, malformedThread, other] of [first, yield* sweep]) {
                 assert.isUndefined(thread);
                 assert.isUndefined(item);
                 assert.isUndefined(malformedThread);
@@ -9445,6 +9454,69 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             Logger.layer([logger], { mergeWithExisting: false }),
           );
         }),
+    );
+
+    it.effect("a provider session whose payload is not JSON leaves its thread a candidate", () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const now = yield* DateTime.now;
+        const chain = yield* limitChain("bad-session", 60, []);
+        const sessionId = ProviderSessionId.make("session:bad-session");
+        yield* store.apply({
+          id: EventId.make("event:bad-session:bind"),
+          type: "provider-session.attached",
+          threadId: chain.threadId,
+          driver,
+          providerInstanceId,
+          occurredAt: now,
+          payload: makeProviderSession(sessionId, now, { lastError: "Plan limit reached." }),
+        });
+        const [row] = yield* sql<{ readonly payload_json: string }>`SELECT payload_json
+          FROM orchestration_v2_projection_provider_sessions WHERE provider_session_id = ${sessionId}`;
+        assert.equal((yield* chain.candidate)?.lastErrorClass, "usage_limit");
+        yield* sql`UPDATE orchestration_v2_projection_provider_sessions SET payload_json = '{not json'
+          WHERE provider_session_id = ${sessionId}`;
+        assert.equal((yield* chain.candidate)?.lastErrorClass, "usage_limit");
+        yield* sql`UPDATE orchestration_v2_projection_provider_sessions SET payload_json = ${row!.payload_json}
+          WHERE provider_session_id = ${sessionId}`;
+      }),
+    );
+
+    it.effect("reads the threads through their key, with no co-routine or materialized copy", () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const chain = yield* limitChain("plan", 60, []);
+        // The sweep, and one thread's read.
+        for (const threadId of [undefined, chain.threadId]) {
+          const trace = traceSqlStatements();
+          yield* store
+            .getLimitRecoveryCandidates({
+              now: yield* DateTime.now,
+              autoResume: true,
+              snooze: false,
+              ...(threadId === undefined ? {} : { threadId }),
+            })
+            .pipe(Effect.withTracer(trace.tracer));
+          const query = trace.statements.find((statement) =>
+            statement.includes("FROM orchestration_v2_projection_threads\n"),
+          );
+          assert.isDefined(query);
+          const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+            `EXPLAIN QUERY PLAN ${query}`,
+          ))
+            .map((row) => row.detail)
+            .join("\n");
+          assert.notInclude(plan, "CO-ROUTINE");
+          assert.notInclude(plan, "MATERIALIZE");
+          assert.notMatch(plan, /SCAN orchestration_v2_projection_threads\b/);
+          assert.match(
+            plan,
+            /SEARCH orchestration_v2_projection_threads USING INDEX \S+ \(thread_id=\?\)/,
+          );
+        }
+      }),
     );
   });
 
