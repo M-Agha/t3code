@@ -9,7 +9,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { T } from "gt-react";
 import { CircleCheckIcon, CircleDotIcon, ExternalLinkIcon, LinkIcon } from "lucide-react";
 
-import { isElectron } from "~/env";
+import { hasOwnAppWindow, isElectron } from "~/env";
 import { isTerminalFocused } from "../../lib/terminalFocus";
 import { cn } from "../../lib/utils";
 import { ISSUES_PANEL_REF, useRightPanelStore } from "../../rightPanelStore";
@@ -100,7 +100,7 @@ const shortcutContext = () => ({
   previewFocus: false,
   previewOpen: false,
   isWeb: !isElectron,
-  isDesktop: isElectron,
+  isDesktop: hasOwnAppWindow(),
 });
 
 /** Opens the reference on its own page, where it has the whole window. Null for a kind with none. */

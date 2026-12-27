@@ -74,7 +74,7 @@ Combine with `!`, `&&`, `||`, and parentheses:
 { "key": "mod+j", "command": "terminal.toggle", "when": "terminalOpen && !terminalFocus" }
 ```
 
-> Tip: `mod+1`–`mod+9` default to `isDesktop` so they don't hijack browser tabs. Remove that condition in Settings if you want thread jumps on web.
+> Tip: `mod+1`–`mod+9` default to `isDesktop` so they don't hijack browser tabs. Installed as a web app, T3 Code has no browser tabs, so `isDesktop` is true there too. Remove that condition in Settings if you want thread jumps on web.
 
 ## Precedence
 

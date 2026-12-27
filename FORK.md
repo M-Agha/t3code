@@ -103,6 +103,7 @@ reasons are the ones they accepted.
 | `(fork) catch-up: questions, choices and merges since you last looked, with a mark and its Undo`      | The catch-up page             |
 | `(fork) catch-up: answer, Wrong and Bring back on the page, each held 10 seconds for its Undo`        | The catch-up page             |
 | `(fork) catch-up: agents give each question, choice and pull request a headline in plain words`       | The catch-up page             |
+| `(fork) phone: an iPad's mouse and keyboard work: the cursor, the buttons, Cmd+1 to 9`                | Tundra on the phone           |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -3294,6 +3295,39 @@ Safari: what only a device can show is in each item.
   (with that Mac unknown the fake environment has no project to start a draft in, so 5 s and 10 s
   look the same). Device only: whether Android restarts a WebAPK at `start_url` after it was
   stopped, which fetch wins at a real launch, and Safari's `navigator.standalone`.
+- **A mouse and keyboard on an iPad.** The owner's plan (2026-12-26): the iPad, with keyboard and
+  mouse, as "another" machine, running Tundra from the Home Screen. WebKit reports an iPad's primary
+  pointer as coarse without hover whatever is attached (`WebPageIOS.mm`); a mouse or trackpad turns on
+  `any-hover` (and `any-pointer: fine`, which a stylus does too). Upstream asks for the primary
+  pointer, so the iPad was treated as touch only. Three changes:
+  - The cursor goes to the message box on opening a thread, on coming back to the window, on clicking
+    the open thread's row and on closing a composer menu, and to the search on opening the model picker
+    or changing its provider. Upstream skips these on `pointer: coarse`, since focus raises the
+    on-screen keyboard. `focusRaisesKeyboardQuery` (`lib/focusKeyboard.ts`) asks for no `any-hover` too, on
+    Apple's touch devices only: some Samsung phones report a mouse they do not have
+    (https://www.ctrl.blog/entry/css-media-hover-samsung/). Every other touch device is as upstream has it.
+  - Buttons that showed only on `hover:` and had no other way in show always on a touch screen
+    (`pointer-coarse:`, upstream's own pattern): a linked pull request's menu, a diff comment's delete,
+    a project script's edit, the preview's open in browser and a recent address's remove (invisible
+    before, yet it took taps). Not `any-hover:` for what is left (a draft's discard, which its context
+    menu has; a setting's source marker; a tool row's time): a Samsung phone that claims a mouse would let a
+    tap land on the hidden discard. Hover colours still need `hover:`, so nothing lights up under an iPad's mouse.
+  - Cmd+1 to 9 (threads, models) and Ctrl+Tab. Their stock rules ask for `isDesktop`, so that a
+    browser tab keeps those keys; saved keybindings hold the same rules. `isDesktop` is now true in an
+    installed web app too (`hasOwnAppWindow`, `env.ts`), so no rule or saved file changes; every shortcut
+    context reads that one function. `isWeb` stays true there. A touch screen
+    hides the model picker's own key hints (the iPad's too), since a phone has no such keys.
+
+  Tests: `ipadPointer.browser.test.tsx` (the buttons on touch and hidden on the desktop; the composer
+  menu), `useFocusComposerOnThreadOpen.browser.test.tsx` (the side chat) and `ChatView.browser.test.tsx`
+  ("an iPad", "a Samsung phone", "Cmd and a digit", "a saved isDesktop shortcut"). Untested: `isDesktop` on
+  the pull requests, issues and workflow pages (the same function), and two looks: the hidden key hints
+  and the room the pull request row leaves for its menu. Device only: that focus with a keyboard attached leaves the on-screen
+  one down, with a mouse alone too, and which of these keys iPadOS passes to a Home Screen app.
+  Conflict guidance: a new upstream `pointer: coarse` test around a `focus()` takes
+  `focusRaisesKeyboardQuery()`, except `Sidebar.tsx`'s click on the open thread's row, where the chat's own
+  focus return already covers the iPad; a new shortcut context takes `hasOwnAppWindow()` for `isDesktop`.
+
 - **Back closes an open sheet.** Upstream's sheets never touch history, so the system Back (Android's
   gesture, an iPad's swipe in a Home Screen app) left the thread with the sheet still open.
   `useBackClosesSheet` (`apps/web/src/hooks/`) gives an open sheet one entry of the router's history,

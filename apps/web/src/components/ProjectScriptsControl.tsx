@@ -236,7 +236,7 @@ export default function ProjectScriptsControl({
                   <MenuShortcut className="ms-0">{shortcutLabel}</MenuShortcut>
                 </span>
               )}
-              <span className="absolute right-0 top-1/2 flex -translate-y-1/2 opacity-0 pointer-events-none transition-opacity group-hover:opacity-100 group-hover:pointer-events-auto group-focus-visible:opacity-100 group-focus-visible:pointer-events-auto">
+              <span className="absolute right-0 top-1/2 flex -translate-y-1/2 opacity-0 pointer-events-none transition-opacity group-hover:opacity-100 group-hover:pointer-events-auto group-focus-visible:opacity-100 group-focus-visible:pointer-events-auto pointer-coarse:pointer-events-auto pointer-coarse:static pointer-coarse:translate-y-0 pointer-coarse:opacity-100">
                 <Button
                   type="button"
                   variant="ghost"

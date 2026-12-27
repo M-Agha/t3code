@@ -1,5 +1,6 @@
 import { useComposerHandleContext } from "../../composerHandleContext";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
+import { focusRaisesKeyboardQuery } from "../../lib/focusKeyboard";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 
 const COMPOSER_FLOATING_LAYER_SELECTOR = [
@@ -13,14 +14,14 @@ export const composerFloatingLayerProps = {
 
 export function useComposerMenuProps() {
   const composerRef = useComposerHandleContext();
-  const isCoarsePointer = useMediaQuery({ pointer: "coarse" });
+  const focusRaisesKeyboard = useMediaQuery(focusRaisesKeyboardQuery());
   const ownerDocument = useOwnerWindow().document;
 
   return {
     ...composerFloatingLayerProps,
     // Focusing the editor on a touch device opens the on-screen keyboard, so the menu keeps its own focus return.
     finalFocus:
-      composerRef && !isCoarsePointer
+      composerRef && !focusRaisesKeyboard
         ? () => {
             const activeElement = ownerDocument.activeElement;
             if (

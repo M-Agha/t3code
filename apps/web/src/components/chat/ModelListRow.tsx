@@ -145,7 +145,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
           label={props.isFavorite ? gt`Remove from favorites` : gt`Add to favorites`}
           align="center"
         />
-        {props.jumpLabel ? <Kbd>{props.jumpLabel}</Kbd> : null}
+        {props.jumpLabel ? <Kbd className="pointer-coarse:hidden">{props.jumpLabel}</Kbd> : null}
       </div>
     </ComboboxItem>
   );
