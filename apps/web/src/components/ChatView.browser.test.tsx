@@ -29,11 +29,13 @@ import {
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   decodeComposerContextFragment,
 } from "@t3tools/shared/composerContextClipboard";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
@@ -65,6 +67,7 @@ import {
   saveVoiceRecording,
 } from "~/lib/voiceRecordingStore";
 import { chatThreadOf } from "~/pushAlerts/phoneAlerts.logic";
+import { focusRaisesKeyboardQuery } from "~/lib/focusKeyboard";
 import { isRightPanelOpen, useRightPanelStore } from "~/rightPanelStore";
 import { UNDO_MS, usePressedActions } from "~/components/catchUp/pressedActions";
 import { usePinnedJumpStore } from "~/components/chat/pinnedJumpStore";
@@ -97,9 +100,13 @@ import {
   DESKTOP,
   emulateDevice,
   emulateInstalledApp,
+  emulateIpad,
+  emulateMouseBesideTouch,
   IPAD_PORTRAIT,
+  isShown,
   PHONE,
 } from "../../test/touchDevice";
+import appCss from "../index.css?inline";
 import { act, fakeTimers, stubGlobal } from "../../test/render";
 
 const PNG = Uint8Array.from(
@@ -2352,6 +2359,214 @@ it("clicking the open thread's sidebar row again keeps the composer ready to typ
 
   await userEvent.click(betaRow);
   await expect.element(editor).toHaveFocus();
+});
+
+// Fork (Tundra on the phone): FORK.md, "A mouse and keyboard on an iPad".
+it.each([
+  { device: "an iPad with a mouse", focuses: true },
+  { device: "an iPad without one", focuses: false },
+  { device: "a Samsung phone that claims a mouse", focuses: false },
+] as const)(
+  "$device: opening or returning to a thread focuses the message box: $focuses",
+  async ({ device, focuses }) => {
+    const alpha = threadWithHistory("ipad-alpha", 1);
+    using _environment = installFakeEnvironment([alpha]);
+    await using _device = device.startsWith("an iPad")
+      ? await emulateIpad({ mouse: focuses })
+      : await emulateDevice(IPAD_PORTRAIT);
+    using _claimed = device.startsWith("a Samsung") ? emulateMouseBesideTouch() : undefined;
+    await using _app = await openApp(`/${ENVIRONMENT_ID}/${alpha.id}`);
+    await expect.element(page.getByText(`Answer 0 for ${alpha.id}.`)).toBeVisible();
+    const editor = page.getByTestId("composer-editor");
+    await expect.element(editor).toBeVisible();
+    const hasFocus = () => editor.element() === document.activeElement;
+    expect(hasFocus()).toBe(focuses);
+
+    // Coming back to the window moves focus two frames later.
+    using _frames = fakeTimers();
+    await act(() => {
+      (document.activeElement as HTMLElement | null)?.blur();
+      window.dispatchEvent(new FocusEvent("blur"));
+      window.dispatchEvent(new FocusEvent("focus"));
+    });
+    for (let frame = 0; frame < 3; frame += 1) await act(() => vi.advanceTimersToNextFrame());
+    expect(hasFocus()).toBe(focuses);
+  },
+);
+
+it.each([true, false])(
+  "on an iPad (mouse: %s) the open thread's row and the model picker put the cursor to type",
+  async (mouse) => {
+    const alpha = threadWithHistory("ipad-refocus", 1);
+    using _environment = installFakeEnvironment([alpha]);
+    await using _device = await emulateIpad({ mouse });
+    await using _app = await openApp(`/${ENVIRONMENT_ID}/${alpha.id}`);
+    const editor = page.getByTestId("composer-editor");
+    await expect.element(editor).toBeVisible();
+    const row = await vi.waitFor(() => {
+      const key = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, alpha.id));
+      const found = document.querySelector<HTMLElement>(
+        `[role="button"][data-sidebar-row="${key}"]`,
+      );
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    await userEvent.click(page.elementLocator(row));
+    expect(editor.element() === document.activeElement).toBe(mouse);
+
+    await userEvent.click(
+      page.elementLocator(document.querySelector("[data-chat-provider-model-picker=true]")!),
+    );
+    const search = page.getByPlaceholder("Search models...");
+    await expect.element(search).toBeVisible();
+    await vi.waitFor(() => expect(document.activeElement).not.toBe(document.body));
+    const searchHasFocus = () => search.element() === document.activeElement;
+    // The open menu takes focus once: on its search with a mouse, on itself without one.
+    await vi.waitFor(() =>
+      expect(document.activeElement?.closest("[role=dialog]")?.contains(search.element())).toBe(
+        true,
+      ),
+    );
+    expect(searchHasFocus()).toBe(mouse);
+
+    // Choosing a provider moves focus a frame later.
+    using _frames = fakeTimers();
+    await userEvent.click(page.getByRole("button", { name: "Favorites" }));
+    for (let frame = 0; frame < 3; frame += 1) await act(() => vi.advanceTimersToNextFrame());
+    expect(searchHasFocus()).toBe(mouse);
+  },
+);
+
+it("a mouse connected to an iPad mid-typing leaves the cursor where it is", async () => {
+  const alpha = threadWithHistory("ipad-mouse-connects", 1);
+  using _environment = installFakeEnvironment([alpha]);
+  await using _device = await emulateIpad({ mouse: false });
+  // WebKit's own order when a mouse connects: the query answers anew, then its listeners hear of it.
+  const realMatchMedia = window.matchMedia.bind(window);
+  const listeners = new Set<() => void>();
+  let mouse = false;
+  using _media = vi.spyOn(window, "matchMedia").mockImplementation((query) => {
+    const list = realMatchMedia(
+      mouse ? query.replace("(any-hover: none)", "(max-width: 0px)") : query,
+    );
+    list.addEventListener = (_type: string, listener: unknown) =>
+      void listeners.add(listener as () => void);
+    return list;
+  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${alpha.id}`);
+  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+  const search = page.getByRole("combobox", { name: "Search threads" });
+  await userEvent.click(search);
+  expect(search.element() === document.activeElement).toBe(true);
+
+  mouse = true;
+  expect(listeners.size).toBeGreaterThan(0);
+  expect(window.matchMedia(focusRaisesKeyboardQuery()).matches).toBe(false);
+  await act(() => listeners.forEach((listener) => listener()));
+  expect(search.element() === document.activeElement).toBe(true);
+});
+
+it("a linked pull request's actions need no hover on a touch screen", async () => {
+  const at = "2026-01-01T00:00:00.000Z";
+  const base = threadWithHistory("ipad-pull-request", 1);
+  const thread = {
+    ...base,
+    pullRequests: [
+      ThreadPullRequestLink.make({
+        host: "github.com",
+        repository: "acme/widgets",
+        number: 7,
+        url: "https://github.com/acme/widgets/pull/7",
+        source: "manual",
+        linkedAt: at,
+        snapshot: null,
+        stack: null,
+      }),
+    ],
+  };
+  // The other tests here run without the app's styles.
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
+  using _environment = installFakeEnvironment([thread]);
+  await using _device = await emulateDevice(IPAD_PORTRAIT);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await act(() =>
+    useRightPanelStore.getState().open(scopeThreadRef(ENVIRONMENT_ID, thread.id), "pull-requests"),
+  );
+  const actions = page.getByRole("button", { name: "Actions for #7" });
+  await expect.element(actions).toBeInTheDocument();
+  await expect.poll(() => isShown(actions)).toBe(true);
+  await actions.click();
+  await expect.element(page.getByRole("menuitem", { name: "Copy link" })).toBeVisible();
+});
+
+it("a saved isDesktop shortcut for the chat works in an installed app", async () => {
+  const thread = threadWithHistory("installed-shortcut", 1);
+  await using _device = await emulateDevice(DESKTOP, { touch: false });
+  using _environment = installFakeEnvironment([thread], {
+    keybindings: compileResolvedKeybindingsConfig([
+      { key: "alt+9", command: "rightPanel.toggle", when: "isDesktop" },
+    ]),
+  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  const press = () =>
+    act(() =>
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "9", code: "Digit9", altKey: true, bubbles: true }),
+      ),
+    );
+  await press();
+  expect(isRightPanelOpen(ref)).toBe(false);
+  using _installed = emulateInstalledApp();
+  await press();
+  expect(isRightPanelOpen(ref)).toBe(true);
+});
+
+it("Cmd and a digit open that thread in an installed app and stay the browser's in a tab", async () => {
+  const alpha = threadWithHistory("jump-alpha", 1);
+  const beta = threadWithHistory("jump-beta", 1);
+  await using _device = await emulateDevice(DESKTOP, { touch: false });
+  using _environment = installFakeEnvironment([alpha, beta]);
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${alpha.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${alpha.id}.`)).toBeVisible();
+  const press = (digit: number) => {
+    const event = new KeyboardEvent("keydown", {
+      key: String(digit),
+      code: `Digit${digit}`,
+      [navigator.platform.startsWith("Mac") ? "metaKey" : "ctrlKey"]: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    (document.activeElement ?? document.body).dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  // Drafts other tests left come first in the list, and take a digit each.
+  const digitOf = (thread: { readonly id: ThreadId }) => {
+    const rows = [...document.querySelectorAll<HTMLElement>('[role="button"][data-sidebar-row]')];
+    const key = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, thread.id));
+    return rows.findIndex((row) => row.dataset.sidebarRow === key) + 1;
+  };
+  await vi.waitFor(() => expect(Math.min(digitOf(alpha), digitOf(beta))).toBeGreaterThan(0));
+  expect([press(digitOf(alpha)), press(digitOf(beta))]).toEqual([false, false]);
+
+  using _installed = emulateInstalledApp();
+  for (const thread of [beta, alpha]) {
+    expect(press(digitOf(thread))).toBe(true);
+    await vi.waitFor(() =>
+      expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${thread.id}`),
+    );
+  }
+
+  // Open, the model picker takes the digits (the sidebar stands back), by the shortcut defaults' rule.
+  await userEvent.click(
+    page.elementLocator(document.querySelector("[data-chat-provider-model-picker=true]")!),
+  );
+  await expect.element(page.getByPlaceholder("Search models...")).toBeVisible();
+  expect(press(1)).toBe(true);
 });
 
 it("F2 right after clicking the open thread's sidebar row still starts its rename", async () => {

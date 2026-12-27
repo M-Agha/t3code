@@ -256,6 +256,8 @@ function LinkRowImpl({
         data-workspace-focus-default={focusDefault ? "" : undefined}
       >
         <PullRequestRowLines
+          // Keeps the date clear of the actions a touch screen always shows.
+          metaClassName="pointer-coarse:pr-9"
           number={
             <SharedTooltipTrigger
               // The number and the title beside it share a baseline; the row's glyphs stay centered.
@@ -410,7 +412,8 @@ function LinkRowImpl({
         className={cn(
           "absolute right-0 bottom-0.5 flex items-center rounded-r-md bg-background pr-1 pl-5",
           "[mask-image:linear-gradient(to_right,transparent,black_1rem)]",
-          // Hidden controls would intercept link taps on touch screens.
+          // Hidden controls would intercept link taps, so a touch screen always shows them.
+          "pointer-coarse:pointer-events-auto pointer-coarse:opacity-100",
           "pointer-events-none opacity-0 group-hover/pr-row:pointer-events-auto group-hover/pr-row:opacity-100",
           "has-[[data-popup-open]]:pointer-events-auto has-[[data-popup-open]]:opacity-100",
           "has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100",

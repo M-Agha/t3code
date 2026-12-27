@@ -2,20 +2,10 @@
 // phone", "Launch reopens the last thread".
 import { ScopedThreadRef } from "@t3tools/contracts/environment";
 
-import { isElectron } from "./env";
+import { isInstalledWebApp } from "./env";
 import { getLocalStorageItem, setLocalStorageItem } from "./hooks/useLocalStorage";
 
 const LAST_SHOWN_THREAD_KEY = "t3code:last-shown-thread:v1";
-
-/**
- * An installed web app: Android's WebAPK or shortcut, Safari's Home Screen app, or a desktop
- * browser's app window. Never the desktop app, which keeps upstream's start.
- */
-const isInstalledWebApp = (): boolean =>
-  !isElectron &&
-  (window.matchMedia("(display-mode: standalone)").matches ||
-    // Safari on iPadOS marks its Home Screen apps this way too.
-    Reflect.get(navigator, "standalone") === true);
 
 /**
  * The launch's thread, or the catch-up page (FORK.md, "The catch-up page"), until the page uses it

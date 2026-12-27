@@ -214,7 +214,7 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { isElectron } from "../env";
+import { hasOwnAppWindow, isElectron } from "../env";
 import { useActiveThreadRef } from "../hooks/useActiveThreadRef";
 import { formatAssistantCitationForComposer } from "../composer-logic";
 import {
@@ -269,6 +269,7 @@ import {
 import { BranchToolbar, type BranchToolbarHandle } from "./BranchToolbar";
 import { ComposerContextPermissions } from "./ComposerContextPermissions";
 import { makeWorkspaceFileDropHandlers } from "./chat/workspaceFileDrop";
+import { focusRaisesKeyboardQuery } from "../lib/focusKeyboard";
 import { isEditableFocused } from "../lib/editableFocus";
 import { backgroundVoiceInput, hasPresentedActiveVoiceInput } from "../speech/voiceInputSession";
 import { DEFAULT_RESOLVED_KEYBINDINGS, isMacPlatform } from "@t3tools/shared/keybindings";
@@ -570,8 +571,6 @@ type ChatViewProps =
     };
 
 const DismissedFallbackWindowSchema = Schema.NullOr(Schema.String);
-
-const ignoreComposerFocus = () => {};
 
 function createPromptHistoryReader(input: {
   readonly threadRef: ScopedThreadRef | null;
@@ -1005,8 +1004,6 @@ export default function ChatView(props: ChatViewProps) {
   }, [isWorkspaceFileDragActive, view]);
   const prefersPlanSidebarSheet = useRightPanelSheetLayout();
   const isMobileViewport = useMediaQuery("max-sm");
-  // Focusing the composer without a tap raises the on-screen keyboard on touch devices.
-  const isCoarsePointer = useMediaQuery({ pointer: "coarse" });
   const [workspaceLayoutElement, setWorkspaceLayoutElement] = useState<HTMLDivElement | null>(null);
   const threadPanelPopoverAnchorRef = useRef<HTMLElement | null>(null);
   const [terminalUiLaunchContext, setTerminalUiLaunchContext] =
@@ -2756,23 +2753,22 @@ export default function ChatView(props: ChatViewProps) {
     setTimelineAnchor,
   });
 
+  // Focusing the composer without a tap raises the on-screen keyboard on touch devices. Asked at each
+  // focus, not held as state: an iPad's mouse coming or going must not itself move the focus.
+  const focusComposerWithoutTap = useStableCallback(() => {
+    if (!view.matchMedia(focusRaisesKeyboardQuery()).matches) focusComposerStable();
+  });
   useFocusComposerOnThreadOpen(
     activeThreadRef,
     workspaceLayoutElement,
     !embedded,
     terminalUiState.terminalOpen,
-    isCoarsePointer ? ignoreComposerFocus : focusComposerStable,
+    focusComposerWithoutTap,
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window focus listener that refocuses the composer after the window regains focus on a fine pointer
   useEffect(() => {
-    if (
-      embedded ||
-      !activeThread?.id ||
-      terminalUiState.terminalOpen ||
-      isMobileViewport ||
-      isCoarsePointer
-    ) {
+    if (embedded || !activeThread?.id || terminalUiState.terminalOpen || isMobileViewport) {
       return;
     }
     let frame: number | null = null;
@@ -2796,7 +2792,7 @@ export default function ChatView(props: ChatViewProps) {
             !isInSideChatPane(doc.activeElement) &&
             shouldRefocusComposerOnWindowFocus(doc.activeElement, doc.getSelection())
           ) {
-            focusComposerStable();
+            focusComposerWithoutTap();
           }
         });
       });
@@ -2811,8 +2807,7 @@ export default function ChatView(props: ChatViewProps) {
   }, [
     activeThread?.id,
     embedded,
-    focusComposerStable,
-    isCoarsePointer,
+    focusComposerWithoutTap,
     isMobileViewport,
     terminalUiState.terminalOpen,
     view,
@@ -3509,7 +3504,7 @@ export default function ChatView(props: ChatViewProps) {
       }),
       composerRequiresModifier: composerRequiresModifier(settings.sendShortcut, promptRef.current),
       isWeb: !isElectron,
-      isDesktop: isElectron,
+      isDesktop: hasOwnAppWindow(),
     };
   };
   const getShortcutContextStable = useStableCallback(getShortcutContext);

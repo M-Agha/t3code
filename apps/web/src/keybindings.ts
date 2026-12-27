@@ -24,7 +24,7 @@ import {
   shiftedBracketKey,
   shortcutKeyFromEvent as sharedShortcutKeyFromEvent,
 } from "@t3tools/shared/keybindings";
-import { isElectron } from "./env";
+import { hasOwnAppWindow, isElectron } from "./env";
 import { isEditableFocused } from "./lib/editableFocus";
 import { projectScriptIdFromCommand } from "./projectScripts";
 import { getKeyboardLayoutMap } from "@t3tools/shared/keyboardLayout";
@@ -92,7 +92,7 @@ function resolveContext(options: ShortcutMatchOptions | undefined): ShortcutMatc
     previewFocus: false,
     previewOpen: false,
     isWeb: !isElectron,
-    isDesktop: isElectron,
+    isDesktop: hasOwnAppWindow(),
     editableFocus: false,
     isMac: isMacPlatform(resolvePlatform(options)),
     ...options?.context,
