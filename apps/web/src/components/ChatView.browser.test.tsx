@@ -107,7 +107,8 @@ import {
   PHONE,
 } from "../../test/touchDevice";
 import appCss from "../index.css?inline";
-import { act, fakeTimers, stubGlobal } from "../../test/render";
+import { act, fakeTimers, render, stubGlobal } from "../../test/render";
+import { PanelLayoutControls } from "~/components/chat/PanelLayoutControls";
 
 const PNG = Uint8Array.from(
   atob(
@@ -2154,7 +2155,9 @@ it.each([
 
 it("Back closes the thread details on a phone and stays on the thread", async () => {
   await using view = await openSecondThread(PHONE);
-  await page.getByRole("button", { name: "Toggle thread details panel" }).click();
+  // On a phone's touch screen the details toggle is in the header's menu.
+  await page.getByRole("button", { name: "More actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Thread details" }).click();
   await expect.element(page.getByRole("dialog")).toBeVisible();
 
   await view.back();
@@ -2179,6 +2182,141 @@ it.each([
     await vi.waitFor(() => expect(view.at()).toBe(view.first));
   },
 );
+
+// Fork (FORK.md, "Tundra on the phone", the header): a phone's touch screen gets 44 px toggles,
+// the details and terminal toggles in a menu; with the app's styles, which the rest here run without.
+async function openHeader(
+  size: { readonly width: number; readonly height: number },
+  touch: boolean,
+): Promise<AsyncDisposable> {
+  const stack = new AsyncDisposableStack();
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  stack.defer(() => style.remove());
+  const thread = {
+    ...threadWithHistory("thread-header", 1),
+    title: "Retry queue backoff with jitter",
+  };
+  stack.use(installFakeEnvironment([thread]));
+  stack.use(await emulateDevice(size, { touch }));
+  stack.use(await openApp(`/${ENVIRONMENT_ID}/${thread.id}`));
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  return stack;
+}
+
+const headerRect = (name: string) =>
+  page.getByRole("button", { name, exact: true }).element().getBoundingClientRect();
+
+it.each([
+  ["360", { width: 360, height: 780 }],
+  ["412", PHONE],
+  ["639", { width: 639, height: 900 }],
+] as const)(
+  "on a %s px phone's touch screen the header's toggles are 44 px targets, clear of the title",
+  async (_, size) => {
+    await using _header = await openHeader(size, true);
+    const title = page.getByRole("button", { name: /^Thread actions for / });
+    await expect.element(title).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Toggle thread details panel" }))
+      .not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole("button", { name: "Toggle terminal drawer" }))
+      .not.toBeInTheDocument();
+
+    const targets = ["Toggle main sidebar", "More actions", "Toggle right panel"].map((name) => ({
+      name,
+      rect: headerRect(name),
+    }));
+    const titleRect = title.element().getBoundingClientRect();
+    expect(titleRect.width).toBeGreaterThanOrEqual(100);
+    for (const [at, a] of targets.entries()) {
+      expect(Math.min(a.rect.width, a.rect.height), a.name).toBeGreaterThanOrEqual(44);
+      for (const b of [...targets.slice(at + 1), { name: "the title", rect: titleRect }]) {
+        const apart = a.rect.right <= b.rect.left || b.rect.right <= a.rect.left;
+        expect(apart, `${a.name} overlaps ${b.name}`).toBe(true);
+      }
+    }
+  },
+);
+
+it("on a phone's touch screen the header's menu opens the thread details and closes", async () => {
+  await using _header = await openHeader(PHONE, true);
+  await userEvent.click(page.getByRole("button", { name: "More actions", exact: true }));
+  const details = page.getByRole("menuitem", { name: "Thread details" });
+  expect(details.element().getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+  await userEvent.click(details);
+  await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+  await expect.element(page.getByRole("dialog")).toBeVisible();
+});
+
+it("on a phone's touch screen the header's menu opens the terminal, closes, and shows it open", async () => {
+  await using _header = await openHeader(PHONE, true);
+  const more = page.getByRole("button", { name: "More actions", exact: true });
+  await userEvent.click(more);
+  const terminal = page.getByRole("menuitemcheckbox", { name: "Terminal" });
+  await expect.element(terminal).toHaveAttribute("aria-checked", "false");
+  expect(terminal.element().getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+  await userEvent.click(terminal);
+  await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+  await expect.element(page.getByRole("region", { name: "Terminal" })).toBeVisible();
+  await userEvent.click(more);
+  await expect
+    .element(page.getByRole("menuitemcheckbox", { name: "Terminal" }))
+    .toHaveAttribute("aria-checked", "true");
+});
+
+it("on a phone's touch screen, with no project, the header's menu offers no terminal", async () => {
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
+  await using _device = await emulateDevice(PHONE);
+  await using _screen = await render(
+    <PanelLayoutControls
+      terminalAvailable={false}
+      terminalOpen={false}
+      terminalShortcutLabel={null}
+      threadPanelOpen={false}
+      threadPanelPresentation="inline"
+      threadPanelShortcutLabel={null}
+      rightPanelAvailable={false}
+      rightPanelOpen={false}
+      rightPanelShortcutLabel={null}
+      onToggleTerminal={() => undefined}
+      onToggleThreadPanel={() => undefined}
+      onToggleRightPanel={() => undefined}
+    />,
+    { router: false },
+  );
+  await userEvent.click(page.getByRole("button", { name: "More actions", exact: true }));
+  await expect
+    .element(page.getByRole("menuitemcheckbox", { name: "Terminal" }))
+    .toHaveAttribute("aria-disabled", "true");
+});
+
+it.each([
+  ["with a mouse in the desktop", DESKTOP, false],
+  ["with a mouse in a phone-width window", PHONE, false],
+  ["on an upright iPad's touch screen", IPAD_PORTRAIT, true],
+  ["on a 640 px touch screen", { width: 640, height: 900 }, true],
+] as const)("%s the header keeps its toggles as they are", async (_, size, touch) => {
+  await using _header = await openHeader(size, touch);
+  await expect.element(page.getByRole("button", { name: "Toggle right panel" })).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "More actions", exact: true }))
+    .not.toBeInTheDocument();
+  for (const name of [
+    "Toggle thread details panel",
+    "Toggle terminal drawer",
+    "Toggle right panel",
+  ]) {
+    await expect.element(page.getByRole("button", { name })).toBeVisible();
+    expect(headerRect(name).height, name).toBeLessThanOrEqual(32);
+  }
+  expect(headerRect("Toggle main sidebar").height).toBeLessThanOrEqual(32);
+});
 
 it("with a mouse on a phone-width window, the thread details add no step", async () => {
   await using view = await openSecondThread(PHONE, { touch: false });
