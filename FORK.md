@@ -113,7 +113,7 @@ reasons are the ones they accepted.
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
 upstream release the fork sits on (`git merge-base fork/main upstream/main`). Today that is
-`v0.1.18-nightly.20261225.6800`, whose last upstream migration is 185.
+`v0.1.19-nightly.20261227.6872`, whose last upstream migration is 189.
 
 ### Questions and decisions
 
@@ -1681,7 +1681,9 @@ the fork's program is the grant holder, `t3-grant-holder`: the name the owner se
   holder on disk, else it runs `service install`. Upstream code renders without the holder (an
   official app's `~/.t3/bin/t3 service install`), which leaves the fork anyway ("Leaving the fork").
 - **A missing runtime:** the holder exits 127 with a line naming the program, and launchd starts it
-  again every ~5 s (`ThrottleInterval`), so the service log gains a line each time. Accepted: a
+  again every ~5 s (`ThrottleInterval`), so the service log gains a line each time (since 6872,
+  #25407, `~/Library/Logs/T3Code/boot-service.log` on macOS; `t3 service install` moves an older
+  unit there). Accepted: a
   missing runtime fails the same way without the holder.
 - **Upstream's fixed launcher (6253, cafe3870bd):** upstream's launch agent now runs a copy of the
   runtime at a fixed path, `~/.t3/runtime/launcher/t3`, which `t3 service install` and each update's
@@ -1726,7 +1728,9 @@ menu item" and answered Q64 "yes, with the divider" (2026-11-21; _rejected:_ the
   needs `orchestration:operate` (`apps/server/src/auth/RpcAuthorization.ts`, checked 2026-11-21).
   It takes the menu's path with the message's time:
   `thread.mark-unread` carries an optional `from`, and the server sets the watermark 1 ms before
-  the earlier of `from` and the latest run's end. No new storage and no new event; an official
+  the earlier of `from` and the latest result's end: upstream's `latestResultCompletedAt`, the
+  latest run's end unless that run was a quiet scheduled one, then the result before it (since
+  6872, #65186). No new storage and no new event; an official
   server drops `from` on decode (Effect Schema's default for a struct, checked 2026-11-21; its RPC
   layer's own options _unverified_) and marks from its latest run.
 - **The divider:** a "New" separator above the first unread entry of the visit, against the
@@ -1748,6 +1752,12 @@ menu item" and answered Q64 "yes, with the divider" (2026-11-21; _rejected:_ the
   the composer grows (a question card docking) is one, and the jump wins over it.
   _Rejected:_ feeding the divider into upstream's opening restore itself, which needs the rows when
   the thread changes (they often load later) and touches every reader of the remembered position.
+- _Known limit_ (since 6872): a quiet scheduled run after an unread result leaves the thread unread
+  in the sidebar, which reads the shell's `lastResultAt`; the timeline is not given it, so
+  `firstUnreadEntryId` shows a divider only where a loaded agent message started after the
+  watermark, and none for the menu's mark (that result's end less 1 ms). With Labs' "Fold background
+  updates" on, an update folded because a newer reply replaced it holds no divider either; the newer
+  reply does.
 - **Follow's deferred scroll to end** (2026-11-28): upstream's `scrollToEnd` in `useTimelineFollow.ts`
   scrolls a frame after it is called and settled only while follow still follows. The fork added
   the same check before that first scroll; since 6253 upstream's own `isCancelled` makes it there,
@@ -1788,7 +1798,8 @@ menu item" and answered Q64 "yes, with the divider" (2026-11-21; _rejected:_ the
   as ChatView does and switch threads, then record the position on every scroll: a card docking during
   the opening restore and late rows with a card fail without the follow check. Not covered:
   ChatView itself.
-- **Conflict guidance:** if upstream gives `thread.mark-unread` a time of its own, drop the fork's
+- **Conflict guidance:** clamp `from` to whatever upstream's own mark rewinds to, in the decider and in
+  `markUnread` alike. If upstream gives `thread.mark-unread` a time of its own, drop the fork's
   field and call upstream's. If upstream moves an agent message's actions, put the button with them.
   If upstream rebuilds the timeline's rows or its opening restore, keep the divider on the row that
   holds (or folds) the first unread entry and the jump after the restore; if upstream renames a
@@ -2353,7 +2364,10 @@ scrolled to one message, here or on a linked Mac.
   `apps/web/src/components/chat/McpAppFrame.tsx` (`openLink`'s `messageLinkSearch`),
   `apps/web/src/components/chat/LinkedThreadPane.tsx` (its key),
   `apps/web/src/components/chat/MessagesTimeline.tsx` (`ready`, `useJumpLanding` and
-  `openFoldHolding`, which reads `foldsHolding`),
+  `openFoldHolding`, which reads `foldsHolding`; it gives `timelineTurnFoldRunIdsByEntryId` every
+  display option upstream's own two calls there give it, `foldBackgroundUpdates` since 6872: the
+  options are optional, so the fork types its own as `Required`, and a new one fails the typecheck
+  until the jump passes it),
   `apps/web/src/components/chat/TimelineWorkEntryRow.tsx` (`WorkEntryLogRow`'s
   `openRelatedThread`, `ThreadNameLink`'s `onOpenThread`, which starts a send's jump beside
   upstream's opener),
@@ -2961,7 +2975,7 @@ switched off by the dotfiles' environment instead.
   undecided answer (`window.ts`), and `DesktopShellEnvironment.ts`'s held-back cached and fallback
   opt-ins. Upstream's levels cover each (its desktop shell wait included), so those files are
   upstream's again.
-- **Inventory** (swept 2026-12-08 at 5864, again 2026-12-23 at 6683 and 2026-12-25 at 6800: no new sender file; upstream's
+- **Inventory** (swept 2026-12-08 at 5864, again 2026-12-23 at 6683, 2026-12-25 at 6800 and 2026-12-27 at 6872: no new sender file; upstream's
   new senders go through `AnalyticsService`):
 
 | Sender (where)                                                                                                                                                                                                           | Upstream's default                                        | The fork's                               | Turned on by                                                                    |
@@ -3312,9 +3326,9 @@ Safari: what only a device can show is in each item.
     Apple's touch devices only: some Samsung phones report a mouse they do not have
     (https://www.ctrl.blog/entry/css-media-hover-samsung/). Every other touch device is as upstream has it.
   - Buttons that showed only on `hover:` and had no other way in show always on a touch screen
-    (`pointer-coarse:`, upstream's own pattern): a linked pull request's menu, a diff comment's delete,
-    a project script's edit, the preview's open in browser and a recent address's remove (invisible
-    before, yet it took taps). Not `any-hover:` for what is left (a draft's discard, which its context
+    (`pointer-coarse:`, upstream's own pattern): a linked pull request's menu,
+    a project script's edit and the preview's open in browser. A diff comment's delete and a recent
+    address's remove are upstream's since 6872 (#66003). Not `any-hover:` for what is left (a draft's discard, which its context
     menu has; a setting's source marker; a tool row's time): a Samsung phone that claims a mouse would let a
     tap land on the hidden discard. Hover colours still need `hover:`, so nothing lights up under an iPad's mouse.
   - Cmd+1 to 9 (threads, models) and Ctrl+Tab. Their stock rules ask for `isDesktop`, so that a
@@ -3384,6 +3398,12 @@ Safari: what only a device can show is in each item.
   sheet each time and reveals again, and a pinned row's Show closes it and leaves no step. Device
   only: Android's predictive back gesture and an iPad Home Screen app's edge swipe, which the tests
   stand in for with the page's `history.back()`.
+  Since 6872 upstream closes any open layer (menus, dialogs, sheets, popups) on Android's Back too,
+  with the browser's `CloseWatcher` (#63713, `ui/open-popups.tsx`): Android only, no history entry,
+  nothing on an iPad. The two work together: upstream's watcher takes the Back and closes the sheet,
+  and the hook then pops its own entry, as for any close without Back (probed 2026-12-27 with an
+  Android user agent and a fake `CloseWatcher`, the sidebar sheet and the thread details, twice each).
+  So on Android the hook matters only where the browser has no `CloseWatcher` or ignores it.
   Ceilings, not built, a line each:
   - After a reload with a sheet open and a navigation on, Forward cannot pass that entry.
   - A sheet opening between the step-off's `back()` and its popstate takes the leftover over and is
@@ -3843,8 +3863,8 @@ owner's accounts are switched outside T3 within minutes of a limit; the reset is
     `latestRunContinuationOfRunId` on the candidate rows; refused continuations no longer
     counted in SQL (`refusedSourceOf` is gone) but timed by `usageLimitRecoveryResetAt`. The
     candidates loop's decode is upstream's #65251 hunk, with `unreadableThreads` checked in its
-    `tapError` so a damaged thread warns once: on a rebase onto 6859 or later, take
-    upstream's hunk and keep that set and its clean-up beside the refused runs'.
+    `tapError` so a damaged thread warns once, and that set's clean-up beside the refused runs'
+    (6872 has #65251, so only the set is the fork's now).
   - `packages/shared/src/orchestrationV2ThreadError.ts`: the kept reset and the chain's bound.
   - `apps/server/src/orchestration-v2/DelegateLaunches.ts`: `roomSince`, which reads
     `accountSnapshots`, `launchKey`, `quotaBlocks` and `exhaustedUsageWindow` as they are.
@@ -3870,10 +3890,12 @@ speed up my flow"). One page answers it from stored data; it starts no agent tur
   app's and an empty workspace's own screens show as before. _Rejected:_ the page on every `/`.
   Upstream's scenarios that open `/` and wait for the composer (96 files in `scripts/scenarios`) meet
   the page instead; the fork runs none of them.
-- **From what the client holds** (`catchUp.logic.ts`, no request): requests, failed runs, unread
-  replies and running threads from the thread list, workflow questions from `workflowsLive`, which
+- **From what the client holds** (`catchUp.logic.ts`, no request): requests, failed runs, runs that
+  ended on blocked tool calls (as the sidebar's row reads them since 6872), unread replies and running
+  threads from the thread list, workflow questions from `workflowsLive`, which
   "Workflow notifications" already subscribes. A request counts wherever its thread sits, settled or
-  delegated from another machine too, since it stops an agent.
+  delegated from another machine too, since it stops an agent. A reply left unread by a quiet
+  scheduled check is dated and compared with the mark by `lastResultAt`, not by the check's end.
 - **From the server** (`catchUp.subscribe`, `apps/server/src/catchUp/`): what no client holds: the open
   questions of every thread, choices made without asking, questions the agent answered, merged pull requests,
   the start of each last reply (upstream's shell sends `latestVisibleMessage` as null, always). It listens and
@@ -3981,7 +4003,8 @@ speed up my flow"). One page answers it from stored data; it starts no agent tur
   `KeybindingsSettings.logic.ts`, `ThreadPopoutHost.tsx`, `SidebarChrome.tsx`, `AppRoot.tsx`; `ws.ts`,
   `server.ts`, `RpcAuthorization.ts`, `RpcInstrumentation.ts`, `rpc.ts`, `clientRpcPermissions.ts`,
   `packages/contracts/package.json`, `packages/client-runtime/src/state/server.ts` and `src/rpc/client.ts`;
-  `McpHttpServer.ts` and the pull request toolkit's `tools.ts`, `handlers.ts` and `handlers.test.ts`; in
+  `McpHttpServer.ts` and the pull request toolkit's `tools.ts`, `handlers.ts` and `handlers.test.ts`;
+  `SidebarUpdatePill.browser.test.tsx` (the footer's button counts); in
   `ChatView.browser.test.tsx` upstream's "a draft opened with a pull request chip …" ends the launch first, so
   it passes run alone.
 - **Tests:** `CatchUp.test.ts` (every open question in one place and the places adding up, settle and
@@ -4189,7 +4212,12 @@ it fails instead. The steps below are what the script encodes and what stays a p
        Since 6253 (5a1f427aae) `ws.ts` builds its handlers in split groups, and the fork's `threadDecisions*` handlers sit in
        `layerWsRpc`'s remaining group (`RemainingWsRpcGroup.of`) after `scheduledTasksUpsert`, with
        `threadDecisions` taken beside `toWorkflowRequestError`; upstream's tests and wire benchmark
-       build only the split groups, so `ws.test.ts` and the benchmark need no fork mock. The MCP
+       build only the split groups, so `ws.test.ts` and the benchmark need no fork mock. Since 6872 the
+       fork's services reach `layerWsRpc` through one `Layer.provide(Layer.mergeAll(…))`: `pipe` takes
+       at most 20 arguments, and one more breaks type inference across the whole server (194 errors,
+       none at the cause). Upstream's list has 19 at 6872 and the fork's entry is the 20th. A new fork
+       service goes in that `mergeAll`; when upstream adds one more, fold the fork's entry into one of
+       upstream's `Layer.provide` calls. The MCP
        tests run on upstream's real service graph, `McpToolkitSupport.ts`'s
        `layerMcpToolkitSupport`, which holds the real `ThreadDecisions` with its `DecisionJudge` in
        `layerWorkspaceServices` (below `ThreadHandoff`, which reads it; the judge's `TextGeneration`
@@ -4399,6 +4427,40 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/web/src/components/chat/ThreadDetailsPanel.browser.test.tsx` (`ThreadDetailsContext`
        needs `cache`, so an upstream test that renders it gets `cache={null}`),
        `packages/client-runtime/src/state/contextWindow.test.ts`.
+     - The catch-up page (its section, "Seams in upstream files"), where the RPC files above do not
+       cover it: `apps/server/src/mcp/McpHttpServer.ts`,
+       `apps/server/src/mcp/toolkits/pullRequests/tools.ts`,
+       `apps/server/src/mcp/toolkits/pullRequests/handlers.ts`,
+       `apps/server/src/mcp/toolkits/pullRequests/handlers.test.ts`, `apps/web/src/routeTree.gen.ts`
+       (generated: keep both routes, then let a web run write it), `apps/web/src/components/CommandPalette.tsx`,
+       `apps/web/src/shortcuts/commandPaletteCommands.ts`, `apps/web/src/components/ThreadPopoutHost.tsx`,
+       `packages/shared/src/promptLinks.ts`, `packages/shared/src/promptLinks.test.ts`, and
+       `apps/web/src/components/sidebar/SidebarUpdatePill.browser.test.tsx`, whose counts are upstream's
+       footer buttons plus the fork's one. In 6872 upstream's Wrapped button raised them by one too, so
+       git dropped the fork's commit as already upstream: after such a drop, count again.
+     - An iPad's mouse and keyboard, and touch ("Tundra on the phone"): `apps/web/src/env.ts`
+       (`hasOwnAppWindow`), which these read for `isDesktop`: `apps/web/src/keybindings.ts`,
+       `apps/web/src/components/ChatView.tsx`,
+       `apps/web/src/components/Sidebar.logic.ts`, `apps/web/src/components/issue/IssuesPage.tsx`,
+       `apps/web/src/components/pullRequest/PullRequestsPage.tsx`,
+       `apps/web/src/components/workflows/WorkflowReferences.tsx`, with `docs/user/keybindings.md`;
+       `focusRaisesKeyboardQuery` in `apps/web/src/components/chat/composerEventScope.ts`,
+       `apps/web/src/components/chat/ModelPickerContent.tsx`,
+       `apps/web/src/components/chat/ProviderModelPicker.tsx`,
+       `apps/web/src/components/chat/useFocusComposerOnThreadOpen.ts` and its
+       `apps/web/src/components/chat/useFocusComposerOnThreadOpen.browser.test.tsx`; `pointer-coarse`
+       classes in `apps/web/src/components/ProjectScriptsControl.tsx`,
+       `apps/web/src/components/chat/ModelListRow.tsx`,
+       `apps/web/src/components/preview/PreviewChromeRow.tsx` and
+       `apps/web/src/components/pullRequest/ThreadPullRequestsPanel.tsx` (`PreviewRecentUrlCard.tsx`'s
+       and `DiffCommentAnnotation.tsx`'s are upstream's own since 6872); the header's menu in
+       `apps/web/src/components/chat/PanelLayoutControls.tsx`; and the settings list in
+       `apps/web/src/components/sidebar/mainAppLocation.ts` (`noteSettingsEntry`),
+       `apps/web/src/components/settings/settingsLayout.tsx`,
+       `apps/web/src/components/settings/SettingsBreadcrumb.tsx`,
+       `apps/web/src/components/settings/EnvironmentRow.tsx`,
+       `apps/web/src/components/settings/SavedEnvironmentRows.tsx` and
+       `apps/web/src/components/settings/LinkedEnvironmentsSettings.tsx`.
      - Early resume on room (its section): `apps/server/src/orchestration-v2/usageLimitRecovery.ts`,
        `apps/server/src/orchestration-v2/UsageLimitRecoveryWorker.test.ts`,
        `apps/server/src/orchestration-v2/ProjectionStore.test.ts`.
@@ -4479,7 +4541,7 @@ it fails instead. The steps below are what the script encodes and what stays a p
      and of `onUpdate`, before upstream's stale-skill check, whose condition also counts
      `PARKED_CHIPS_REMOVED` as part of the undo; its `insertClipboardText`, which upstream's
      `handlePaste` and (since 5191) `handleDrop` call, strips parked chips right after its code-block
-     branch (a paste into a fence stays literal, as upstream has it), so a dropped chip goes the way a
+     and (since 6872) inline-code branches (a paste into code stays literal, as upstream has it), so a dropped chip goes the way a
      pasted one does. Since 5319 both it and
      `composerInlineTokenPaste.ts`'s `importPastedComposerText` take upstream's parsed
      `PastedComposerClipboard` (`readPastedComposerClipboard`), and strip its `text`; upstream's
@@ -4524,7 +4586,13 @@ it fails instead. The steps below are what the script encodes and what stays a p
      placeholder), and reads the stored kind through `parkKind`, and `composerSend.logic.test.ts`,
      `useQueuedRunEdit.browser.test.tsx` and `apps/web/src/components/ChatView.logic.test.ts`'s
      `snapshotComposerSend` case
-     (since 5864) carry the `parkedContexts` slot.
+     (since 5864) carry the `parkedContexts` slot, and since 6872
+     `apps/web/src/questionAttachments.test.ts`. Since 6872 (#65359) a queued edit's context goes
+     through `apps/web/src/components/chat/queuedMessageEdit.ts`: `parked` is among its owned kinds, in
+     `HydratedQueuedEditContext` and in `draftContextRecords`, and `useQueuedRunEdit.ts` writes it back
+     with `setParkedContexts`; `canMoveEditToStash` still keeps an edit with a parked chip out of
+     the stash. `ContextHandoffService.ts`'s `"payload" in record` test needs no `parked` exception:
+     it reads only comments, annotations, elements and terminals.
    - Most conflicts are two lists growing at once (imports, surface kinds, layers, test cases):
      keep both.
    - `apps/server/src/provider/agentContextBudget.json` must equal the measured size exactly; the fork's
@@ -4805,7 +4873,10 @@ uninstall`, then reopen it.
   `AnalyticsService.test.ts`'s (fixed upstream), "fetches the selected worktree base", "restores a staged ignored …"
   and `ClaudeAdapter.test.ts`'s "retries a timed-out MCP command …", which passed. On the plain `v0.1.18-nightly.20261225.6800` tag
   (its baseline) the same fifteen fail, and that upgrade's `t3`, run alone on the rebased head,
-  failed those fifteen and no other. A `t3` failure not listed here is new.
+  failed those fifteen and no other. On the plain `v0.1.19-nightly.20261227.6872` tag (its baseline)
+  and in that upgrade's verify sixteen fail: those fifteen and `ClaudeAdapter.test.ts`'s "retries a
+  timed-out MCP command …", which fails alone on the rebased head too. A `t3` failure not listed here
+  is new.
   - `apps/server/src/assets/AssetAccess.test.ts` "issues URLs the contracts accept for images in
     deeply nested folders": `mkdir` fails with `ENAMETOOLONG`, the nested path passing macOS's
     1024-byte path limit.
@@ -4949,9 +5020,8 @@ uninstall`, then reopen it.
 - The `v0.1.18-nightly.20261223.6683` upgrade's suites ran beside other work on this Mac (load
   averages from 10 to 76), in its baseline and its verifies alike. Each failure outside the plain
   tag's own passed when its file ran alone, so read these as load: `apps/desktop`'s
-  `DesktopCliCommand.test.ts` "in WSL-only mode installs t3 in the distro, …",
-  `DesktopCliShim.test.ts` "keeps the install's T3 home under sudo, …" and
-  `DesktopBackendManager.test.ts` (above); `packages/client-runtime`'s
+  `DesktopBackendManager.test.ts` (above; its `DesktopCliCommand` and `DesktopCliShim` failures then
+  were the tracer's, below); `packages/client-runtime`'s
   `benchmarks/routingAndFailover.test.ts`; mobile's `ThreadMarkdownImage.test.tsx` "still renders an
   SVG …"; and web's `MarkdownCodeBlock`, `PullRequestSummaryTab`,
   `PullRequestDetailPanel.permissions`, `ProviderModelsSection`, `SecretSourceInput`,
@@ -4994,3 +5064,18 @@ uninstall`, then reopen it.
   listed no alert), in a run of 76 web files under load; alone it passed three times out of three.
   The cause is _unverified_: a guess is the loss `shown` in that file describes, where Chromium drops
   an alert's record when the alerts are listed as it is displayed.
+- On macOS a cached `vp run` task runs under Vite+'s file tracer, an injected dylib that breaks Apple's
+  own binaries (`/bin/sh` becomes Vite+'s `osh`, `PlistBuddy` aborts), so `suite` and `verify` pass
+  `--no-cache` (`runPackage`). Cached, the plain `v0.1.19-nightly.20261227.6872` tag failed 45 tests; uncached
+  it fails 18: `t3`'s sixteen, `provider-pi`'s `pi update --self` case and web's mixed-line-endings case
+  (all above). The other 27 were `packages/ssh/src/tunnel.test.ts`'s and `apps/desktop`'s, and ten of
+  `evals/fork/upstream-upgrade.test.ts` failed the same way on the fork. A package's `test` script run by
+  hand needs `--no-cache` too.
+- `evals/fork/upstream-upgrade.test.ts` run by hand without the root `vite.config.ts` has the 5 s default
+  timeout, which six of its cases exceed: give it `--testTimeout=120000`.
+- Worktrees under `.claude/worktrees/` break `check:changed` here: its `check` step lints them too
+  (56,372 errors at 6872, with six there, the ones outside them all `duplicate-package`), and its
+  test step and the fork test files also run their copies of each file ("Vitest failed to find the
+  current suite"). Read only the failures outside that folder, run `vp run check <paths>` over the
+  workspace's folders, and, since `verify` reads the catalog drift only when i18n alone failed, do
+  that comparison by hand (`forkOnlyCatalogDrift` in `upstream-sync.ts`).
