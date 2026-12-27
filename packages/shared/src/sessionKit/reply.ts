@@ -1,4 +1,4 @@
-// Verbatim copy of ~/repos/dotfiles/.claude/mods/session-kit/hooks/reply.ts at dotfiles main 3279e583 (blob 12f9a31965677b96498ed133cb5a0418a750c8df).
+// Verbatim copy of ~/repos/dotfiles/.claude/mods/session-kit/hooks/reply.ts at dotfiles main cd92c324 (blob fba4aeb771ad69507cb6052c99b8b83e5f49fe52).
 // Fork-only: refresh with ./recopy.sh (FORK.md); drift.test.ts holds the body to the source and the blob.
 // Fork logic built on it lives in ./decisions.ts, never in this file.
 // ---- verbatim copy below ----
@@ -257,11 +257,15 @@ export const labelMentions = (text: string): Mention[] => [...text.matchAll(LABE
 const ASSENT = String.raw`(?:yes|no|ok|okay|sure|fine|agreed|alright)`
 const ASSENT_LEAD = new RegExp(String.raw`(?:^|,)[\s*]*(?:${ASSENT}\W+)*${ASSENT}\b[\s,:]*(?:to\s+)?\**$`, 'i')
 const PICK_FOR = /\bpicks?\s+for\s+\**$/i
-const SAID_AFTER = /^\**(?:\s*:|[ \t]+[-–—][ \t]+|[\s,:]*(?:(?:is|was|are|were)\s+)?(?:also\s+)?not\s+a\s+decision\b)/i
+const SAID_AFTER = /^\**(?:\s*:|[ \t]+[-–—][ \t]+(?=\S)|[\s,:]*(?:(?:is|was|are|were)\s+)?(?:also\s+)?not\s+a\s+decision\b)/i
 const CLAUSE_END = /^\**[ \t]*(?:[.!;,)\n]|$)/
 // A dash that ends its line ("Q4 -"), read like a colon only under a label that opens its line, so "Still waiting on
 // Q4 -" over a next line answers nothing.
-const DASH_ENDS = /^\**[ \t]+[-–—](?=\n)/
+const DASH_ENDS = /^\**[ \t]+[-–—][ \t]*(?=\n)/
+// What a label's body may hold and still be no words of its own, when the next label follows it.
+const LEADS_NEXT = /^[\s\p{P}\p{S}]*(?:(?:and|also|plus|then|or)\b[\s\p{P}\p{S}]*)?$/iu
+// A paste that asks or doubts, read as words on a label's line are, a question mark anywhere in it included.
+const asks = (paste: string): boolean => /\?[)\]"'’”*_]*(?=\s|$)/.test(paste) || DOUBT.test(paste) || ASKS_MORE.test(paste)
 // A label's own colon or dash, on its line or ending it, then only an assent and "to", or a pick given for, before the
 // next label: "Q4: yes to Q5", "Q4: ok, yes to Q5", "Q4: (yes to Q5)", "Q4: go with your pick for Q5". Assents joined by
 // a comma only, so "Q4: yes. Yes to Q5" answers both. Ceiling: a word ASSENT lacks ("Q4: yep to Q5") answers Q4.
@@ -390,14 +394,18 @@ const readMentions = ({ text, pasted }: Own): Heard[] => {
     const head = found[first]?.index ?? start
     const opensLine = /^\s*(?:(?:[-*+]|\d+[.)])\s+)?\**$/.test(text.slice(text.lastIndexOf('\n', head - 1) + 1, head))
     const paste = opensLine ? pastedIn(labelLine, lineOf(text, words)).join('\n') : ''
-    const hasWords = /[^\s*_:\-–—]/.test(body)
-    const pasteAsks = !hasWords && (/\?[)\]"'’”*_]*(?=\s|$)/.test(paste) || DOUBT.test(paste) || ASKS_MORE.test(paste))
+    // Punctuation or a connective alone before the next label ("and Q5: yes", "(Q5: yes)", "## Q5: yes") is none of
+    // this label's own words.
+    const hasWords = /[^\s*_:\-–—]/.test(body) && !(next !== undefined && answerEnd === next.index && LEADS_NEXT.test(body))
+    const pasteAsks = !hasWords && asks(paste)
     const doubts = ASKS.test(sentence) || DOUBT.test(answer) || ASKS_MORE.test(body) || pasteAsks
     // A label whose answer only assents to the next label ("Q4: yes to Q5", "Q4:" over "yes to Q5") answers that
-    // one, not itself: the words name Q5, and Q4 stays open. Not across a pasted line: "Q4:" over a block, then
-    // "yes to Q5", answers both.
-    const reaches = (a: RegExpExecArray, b: RegExpExecArray): boolean =>
-      POINTER.test(text.slice(a.index + a[0].length, b.index)) && pastedIn(lineOf(text, a.index), lineOf(text, b.index)).length === 0
+    // one, not itself: the words name Q5, and Q4 stays open. Not across a paste that is itself an answer: "Q4:" over
+    // a block, then "yes to Q5", answers both; over a quoted "Merge now?" it answers Q5 alone.
+    const reaches = (a: RegExpExecArray, b: RegExpExecArray): boolean => {
+      const between = pastedIn(lineOf(text, a.index), lineOf(text, b.index)).join('\n')
+      return POINTER.test(text.slice(a.index + a[0].length, b.index)) && (between === '' || asks(between))
+    }
     const points = next !== undefined && reaches(m, next)
     const pointed = prev !== undefined && reaches(prev, m)
     return { labels: labelsOf(m), index: start, end, ahead,

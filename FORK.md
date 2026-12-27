@@ -3767,7 +3767,9 @@ owner's accounts are switched outside T3 within minutes of a limit; the reset is
   query reaches it, it is logged once with its thread's id until it reads again (upstream's #65251,
   in 6859, warns on every sweep). With auto-resume and snooze both off the query's own filters drop
   a thread row that is not JSON before the decode, so it is left out silently. A provider session
-  whose payload is not JSON reads as no last error rather than failing the sweep.
+  whose payload is not JSON reads as no last error rather than failing the sweep. Left as it was: a
+  failed run whose own payload is not JSON still fails the whole sweep, through `json_extract` on
+  the run's payload in the same query.
 - Who looks while every thread is idle: the provider probes run only for a foreground client, so
   while a thread waits the worker calls `refreshUsageLimits(instance)` at most every 5 minutes.
   For Claude each call is a usage-only SDK probe (one process start and one usage request, no

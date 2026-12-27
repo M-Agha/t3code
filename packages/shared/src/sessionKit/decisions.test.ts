@@ -232,6 +232,12 @@ describe("closingFor", () => {
     ],
     ["a pasted doubt closes nothing", "Q4:\n> not sure", [], []],
     ["a quoted question over a real answer closes it", "Q4:\n> Merge now?\nyes", ["Q4"], []],
+    [
+      "a quoted question over a yes to another closes that one",
+      "Q4:\n> Merge now?\nyes to Q5",
+      ["Q5"],
+      [],
+    ],
     ["the same with a doubt closes neither", "Q4: yes to Q3, not sure", [], []],
     // Listed labels borrow the last one's doubt with its assent, on the assent path as after a colon.
     ["listed labels with a doubtful assent close nothing", "Q3 and Q4 yes, not sure", [], []],
