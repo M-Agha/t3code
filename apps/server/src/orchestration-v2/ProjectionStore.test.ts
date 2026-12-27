@@ -9362,6 +9362,90 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.isDefined(yield* broken.candidate);
       }),
     );
+
+    it.effect(
+      "a thread row or failure item that does not decode leaves out only its thread, logged once",
+      () =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const badThread = yield* limitChain("bad-thread", 60, []);
+          const badItem = yield* limitChain("bad-item", 60, []);
+          const notJson = yield* limitChain("not-json", 60, []);
+          const beside = yield* limitChain("beside-bad", 60, []);
+          // Rows this build cannot decode, and back, so later reads of the shared database decode.
+          const itemId = TurnItemId.make("error:bad-item:0");
+          const threadPayload = (threadId: string) =>
+            sql<{ readonly payload_json: string }>`SELECT payload_json
+              FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}`.pipe(
+              Effect.map(([row]) => row!.payload_json),
+            );
+          const [thread, malformed] = [
+            yield* threadPayload(badThread.threadId),
+            yield* threadPayload(notJson.threadId),
+          ];
+          const [item] = yield* sql<{ readonly payload_json: string }>`SELECT payload_json
+          FROM orchestration_v2_projection_turn_items WHERE turn_item_id = ${itemId}`;
+          const breakThread = (broken: boolean) =>
+            sql`UPDATE orchestration_v2_projection_threads
+              SET payload_json = ${
+                broken
+                  ? sql`json_set(payload_json, '$.settledOverride', 'from-a-newer-build')`
+                  : thread
+              }
+              WHERE thread_id = ${badThread.threadId}`;
+          const damage = (broken: boolean) =>
+            Effect.all([
+              breakThread(broken),
+              sql`UPDATE orchestration_v2_projection_turn_items
+              SET payload_json = ${
+                broken
+                  ? sql`json_set(payload_json, '$.ordinal', 'not a number')`
+                  : item!.payload_json
+              }
+              WHERE turn_item_id = ${itemId}`,
+              // Not JSON at all, which json_extract in the query itself would raise on.
+              sql`UPDATE orchestration_v2_projection_threads
+              SET payload_json = ${broken ? "{not json" : malformed}
+              WHERE thread_id = ${notJson.threadId}`,
+            ]);
+          const lines: Array<string> = [];
+          const logger = Logger.make(({ message }) => {
+            const text = NodeUtil.inspect(message, { depth: null });
+            if (text.includes("unreadable thread")) lines.push(text);
+          });
+          yield* Effect.provide(
+            Effect.gen(function* () {
+              yield* damage(true);
+              const sweep = Effect.all([
+                badThread.candidate,
+                badItem.candidate,
+                notJson.candidate,
+                beside.candidate,
+              ]);
+              for (const [thread, item, malformedThread, other] of [yield* sweep, yield* sweep]) {
+                assert.isUndefined(thread);
+                assert.isUndefined(item);
+                assert.isUndefined(malformedThread);
+                assert.isDefined(other);
+              }
+              assert.lengthOf(lines, 3);
+              for (const threadId of [badThread.threadId, badItem.threadId, notJson.threadId])
+                assert.isTrue(lines.some((line) => line.includes(threadId)));
+              yield* damage(false);
+              assert.isDefined(yield* badThread.candidate);
+              assert.isDefined(yield* badItem.candidate);
+              assert.isDefined(yield* notJson.candidate);
+              // A thread that read again and breaks again is logged again, once.
+              yield* breakThread(true);
+              yield* badThread.candidate;
+              yield* badThread.candidate;
+              assert.lengthOf(lines, 4);
+              yield* breakThread(false);
+            }),
+            Logger.layer([logger], { mergeWithExisting: false }),
+          );
+        }),
+    );
   });
 
   it.effect("projects only the latest failed root turn's limit into SQL and memory shells", () =>
