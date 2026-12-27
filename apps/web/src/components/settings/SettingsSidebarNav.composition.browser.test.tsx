@@ -299,3 +299,20 @@ it("on the phone's list an MCP warning opens Tools over the list", async () => {
   expect(screen.router!.state.location.search).toEqual({ machine: "machine-1" });
   expect(screen.router!.state.location.state.__TSR_index).toBe(before + 1);
 });
+
+// A scope change still loading is in the address first; the page on screen has the older one.
+it("beside a section, a click keeps the address's scope", async () => {
+  setup();
+  await using _device = await emulateDevice(DESKTOP, { touch: false });
+  await using screen = await render(
+    <SidebarProvider defaultOpen>
+      <SettingsSidebarNav pathname="/settings/general" sectionScope={{ machine: "older" }} />
+    </SidebarProvider>,
+    { router: "/settings/general?machine=newer" },
+  );
+  await page.getByRole("button", { name: "Appearance" }).click();
+  await vi.waitFor(() =>
+    expect(screen.router?.state.location.pathname).toBe("/settings/appearance"),
+  );
+  expect(screen.router!.state.location.search).not.toHaveProperty("machine", "older");
+});
