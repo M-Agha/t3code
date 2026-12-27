@@ -121,6 +121,8 @@ const payload = {
   threadId: "thread-1",
   title: "Release notes",
   detail: "Q4, ship order",
+  question: "Parser first, or exporter?\n• Parser\n• Exporter",
+  more: 1,
   tag: "thread:env-a:thread-1",
 };
 
@@ -130,12 +132,20 @@ it("shows a delivered push as the thread's alert, sounding again for the same th
   expect(await shown("/push/env-a/")).toEqual([
     {
       title: "Release notes",
-      body: "Has a question for you: Q4, ship order",
+      body: "Q4, ship order (+1): Parser first, or exporter?\n• Parser\n• Exporter",
       tag: "thread:env-a:thread-1",
       renotify: true,
       data: { kind: "question", environmentId: "env-a", threadId: "thread-1" },
     },
   ]);
+  await closeAll("/push/env-a/");
+});
+
+it("names the question of a server that sends no more than its key words", async () => {
+  await deliver("/push/env-a/", JSON.stringify({ ...payload, question: undefined }));
+  expect((await shown("/push/env-a/"))[0]?.body).toBe(
+    "Has a question for you: Q4, ship order (+1)",
+  );
   await closeAll("/push/env-a/");
 });
 
@@ -149,7 +159,7 @@ it("writes the alert in the app's words when the app stored them", async () => {
   });
   await deliver(
     "/push/env-a/",
-    JSON.stringify({ ...payload, kind: "approval", detail: undefined }),
+    JSON.stringify({ ...payload, kind: "approval", detail: undefined, question: undefined }),
   );
   expect((await shown("/push/env-a/"))[0]?.body).toBe("Attend ton accord");
   await closeAll("/push/env-a/");

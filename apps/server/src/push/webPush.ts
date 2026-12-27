@@ -101,6 +101,11 @@ export interface PushSubscriptionKeys {
 }
 
 const RECORD_SIZE = 4096;
+/**
+ * The most bytes one message can carry: a push service must take a body of 4096 (RFC 8030 §7.2) and
+ * may refuse a longer one, and ours adds an 86-byte header, the record's delimiter and its 16-byte tag.
+ */
+export const MAX_PUSH_PLAINTEXT = 4096 - 86 - 1 - 16;
 
 const hkdf = (ikm: Buffer, salt: Buffer, info: Buffer, length: number) =>
   Buffer.from(NodeCrypto.hkdfSync("sha256", ikm, salt, info, length));

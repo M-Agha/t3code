@@ -49,7 +49,14 @@ self.addEventListener("push", (event) => {
       }
       const word = (data && copy[data.kind]) || copy.fallback;
       const more = Number.isInteger(data?.more) && data.more > 0 ? ` (+${data.more})` : "";
-      const body = data?.detail ? `${word}: ${data.detail}${more}` : word;
+      // The question's own words take the place of "Has a question for you". A server older than
+      // `question` sends only its label and key words.
+      let body = word;
+      if (data?.detail) {
+        body = data.question
+          ? `${data.detail}${more}: ${data.question}`
+          : `${word}: ${data.detail}${more}`;
+      }
       const tag = typeof data?.tag === "string" ? data.tag : "tundra";
       await self.registration.showNotification(data?.title || copy.fallback, {
         body,

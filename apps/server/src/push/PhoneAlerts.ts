@@ -33,6 +33,7 @@ import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 import * as PhoneAlertsStore from "./PhoneAlertsStore.ts";
 import {
   generateVapidKeys,
+  MAX_PUSH_PLAINTEXT,
   pushTopic,
   refusePushEndpoint,
   sendPush,
@@ -49,8 +50,8 @@ export const QUESTION_SETTLE_MS = 5_000;
 /** How far back the startup catch-up looks for runs that ended while the server was down. */
 export const CATCH_UP_MS = 15 * 60_000;
 const ALERT_RETENTION_MS = 30 * 24 * 60 * 60_000;
-/** A push body holds about 4 KB; a title past this is cut. */
-const MAX_TITLE_LENGTH = 120;
+/** A push body holds about 4 KB; a title, or a label with its key words, past this is cut. */
+const MAX_LINE_LENGTH = 120;
 export const VAPID_SECRET = "fork-web-push-vapid";
 const SEND_CONCURRENCY = 4;
 const LISTENER_RETRY_MAX_MS = 60_000;
@@ -65,7 +66,8 @@ export const RELEASE_RETRY_MAX_MS = 15 * 60_000;
 export type AlertKind = "answer" | "approval" | "failed" | "question" | "finished";
 
 // What the service worker reads (apps/web/public/sw.js). It writes the words itself, in the app's
-// language, from `kind`; `detail` is a question's label and key words. No reply text.
+// language, from `kind`, except for a question: `detail` is its label and key words, `question` its
+// own words and the choices offered. Only this device can read them (webPush.ts encrypts the whole payload).
 const AlertPayload = Schema.Struct({
   v: Schema.Literal(1),
   kind: Schema.Literals(["answer", "approval", "failed", "question", "finished", "test"]),
@@ -73,6 +75,8 @@ const AlertPayload = Schema.Struct({
   threadId: Schema.optional(Schema.String),
   title: Schema.String,
   detail: Schema.optional(Schema.String),
+  /** The first question whole, a line per choice after it. An older worker shows `detail` alone. */
+  question: Schema.optional(Schema.String),
   /** Questions asked with the first one. */
   more: Schema.optional(Schema.Int),
   /** "request": the thread's own runtime request, which the app can see answered. */
@@ -80,6 +84,21 @@ const AlertPayload = Schema.Struct({
   tag: Schema.String,
 });
 const encodePayload = Schema.encodeEffect(Schema.fromJsonString(AlertPayload));
+
+const jsonBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+
+/** Cuts the question's text, and nothing else, to what one push holds; the thread has the rest. */
+const fitQuestion = (payload: typeof AlertPayload.Type & { readonly question: string }) => {
+  if (jsonBytes(payload) <= MAX_PUSH_PLAINTEXT) return payload;
+  let room = MAX_PUSH_PLAINTEXT - jsonBytes({ ...payload, question: "…" });
+  let question = "";
+  for (const character of payload.question) {
+    room -= jsonBytes(character) - 2;
+    if (room < 0) break;
+    question += character;
+  }
+  return { ...payload, question: `${question}…` };
+};
 
 const VapidKeysJson = Schema.fromJsonString(
   Schema.Struct({ publicKey: Schema.String, privateKey: Schema.String }),
@@ -105,6 +124,7 @@ interface Alert {
   readonly questions?: ReadonlyArray<{
     readonly label: string;
     readonly keyWords: string;
+    readonly text: string;
     readonly askedAt: number;
   }>;
 }
@@ -142,8 +162,11 @@ const ownThread = (thread: AgentAwarenessThread) =>
   thread.delegatedFrom == null &&
   thread.archivedAt === null;
 
-const cutTitle = (title: string) =>
-  title.length <= MAX_TITLE_LENGTH ? title : `${title.slice(0, MAX_TITLE_LENGTH - 1)}…`;
+// A high surrogate at the cut is half an emoji: it goes too.
+const cutLine = (line: string) =>
+  line.length <= MAX_LINE_LENGTH
+    ? line
+    : `${line.slice(0, MAX_LINE_LENGTH - 1).replace(/[\uD800-\uDBFF]$/, "")}…`;
 
 const questionKey = (question: ThreadDecisionsSnapshot["questions"][number]) =>
   `q:${question.label}:${question.sourceMessageId}`;
@@ -303,7 +326,7 @@ export const makeWithSource = Effect.fn("PhoneAlerts.makeWithSource")(function* 
       kind: alert.kind,
       environmentId,
       threadId: alert.threadId,
-      title: cutTitle(alert.title),
+      title: cutLine(alert.title),
       ...(alert.waitsOn === undefined ? {} : { waitsOn: alert.waitsOn }),
       tag: `thread:${environmentId}:${alert.threadId}`,
     };
@@ -312,11 +335,12 @@ export const makeWithSource = Effect.fn("PhoneAlerts.makeWithSource")(function* 
     const asked = alert.questions.filter((question) => question.askedAt >= since);
     const [first] = asked;
     if (first === undefined) return null;
-    return {
+    return fitQuestion({
       ...base,
-      detail: first.keyWords === "" ? first.label : `${first.label}, ${first.keyWords}`,
+      detail: cutLine(first.keyWords === "" ? first.label : `${first.label}, ${first.keyWords}`),
+      question: first.text,
       ...(asked.length > 1 ? { more: asked.length - 1 } : {}),
-    };
+    });
   };
 
   /** Posts each device its payload; the topic is the thread's, so one replaces the last. */
@@ -406,6 +430,9 @@ export const makeWithSource = Effect.fn("PhoneAlerts.makeWithSource")(function* 
     const questions = fresh.map((question) => ({
       label: question.label,
       keyWords: question.keyWords,
+      text: [question.question, ...(question.options ?? []).map(({ label }) => `• ${label}`)].join(
+        "\n",
+      ),
       askedAt: Date.parse(question.askedAt),
     }));
     return {

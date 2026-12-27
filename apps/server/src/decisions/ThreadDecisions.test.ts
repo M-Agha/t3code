@@ -7944,6 +7944,7 @@ it.effect(
             threadId,
             title: "Thread",
             detail: "Q1, cache database",
+            question: "Which database should the cache use?\n• SQLite\n• Postgres",
             tag: `thread:env-a:${threadId}`,
           },
         ],
