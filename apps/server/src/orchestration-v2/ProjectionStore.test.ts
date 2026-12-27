@@ -9362,6 +9362,162 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.isDefined(yield* broken.candidate);
       }),
     );
+
+    it.effect(
+      "a thread row or failure item that does not decode leaves out only its thread, logged once",
+      () =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const store = yield* ProjectionStore.ProjectionStoreV2;
+          const badThread = yield* limitChain("bad-thread", 60, []);
+          const badItem = yield* limitChain("bad-item", 60, []);
+          const notJson = yield* limitChain("not-json", 60, []);
+          const beside = yield* limitChain("beside-bad", 60, []);
+          // Rows this build cannot decode, and back, so later reads of the shared database decode.
+          const itemId = TurnItemId.make("error:bad-item:0");
+          const threadPayload = (threadId: string) =>
+            sql<{ readonly payload_json: string }>`SELECT payload_json
+              FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}`.pipe(
+              Effect.map(([row]) => row!.payload_json),
+            );
+          const [thread, malformed] = [
+            yield* threadPayload(badThread.threadId),
+            yield* threadPayload(notJson.threadId),
+          ];
+          const [item] = yield* sql<{ readonly payload_json: string }>`SELECT payload_json
+          FROM orchestration_v2_projection_turn_items WHERE turn_item_id = ${itemId}`;
+          const breakThread = (broken: boolean) =>
+            sql`UPDATE orchestration_v2_projection_threads
+              SET payload_json = ${
+                broken
+                  ? sql`json_set(payload_json, '$.settledOverride', 'from-a-newer-build')`
+                  : thread
+              }
+              WHERE thread_id = ${badThread.threadId}`;
+          const damage = (broken: boolean) =>
+            Effect.all([
+              breakThread(broken),
+              sql`UPDATE orchestration_v2_projection_turn_items
+              SET payload_json = ${
+                broken
+                  ? sql`json_set(payload_json, '$.ordinal', 'not a number')`
+                  : item!.payload_json
+              }
+              WHERE turn_item_id = ${itemId}`,
+              // Not JSON at all, which json_extract in the query itself would raise on.
+              sql`UPDATE orchestration_v2_projection_threads
+              SET payload_json = ${broken ? "{not json" : malformed}
+              WHERE thread_id = ${notJson.threadId}`,
+            ]);
+          const lines: Array<string> = [];
+          const logger = Logger.make(({ message }) => {
+            const text = NodeUtil.inspect(message, { depth: null });
+            if (text.includes("unreadable thread")) lines.push(text);
+          });
+          yield* Effect.provide(
+            Effect.gen(function* () {
+              yield* damage(true);
+              const sweep = Effect.all([
+                badThread.candidate,
+                badItem.candidate,
+                notJson.candidate,
+                beside.candidate,
+              ]);
+              const first = yield* sweep;
+              // A read of one other thread finds nothing damaged, and clears none of it.
+              yield* store.getLimitRecoveryCandidates({
+                now: yield* DateTime.now,
+                autoResume: true,
+                snooze: false,
+                threadId: beside.threadId,
+              });
+              for (const [thread, item, malformedThread, other] of [first, yield* sweep]) {
+                assert.isUndefined(thread);
+                assert.isUndefined(item);
+                assert.isUndefined(malformedThread);
+                assert.isDefined(other);
+              }
+              assert.lengthOf(lines, 3);
+              for (const threadId of [badThread.threadId, badItem.threadId, notJson.threadId])
+                assert.isTrue(lines.some((line) => line.includes(threadId)));
+              yield* damage(false);
+              assert.isDefined(yield* badThread.candidate);
+              assert.isDefined(yield* badItem.candidate);
+              assert.isDefined(yield* notJson.candidate);
+              // A thread that read again and breaks again is logged again, once.
+              yield* breakThread(true);
+              yield* badThread.candidate;
+              yield* badThread.candidate;
+              assert.lengthOf(lines, 4);
+              yield* breakThread(false);
+            }),
+            Logger.layer([logger], { mergeWithExisting: false }),
+          );
+        }),
+    );
+
+    it.effect("a provider session whose payload is not JSON leaves its thread a candidate", () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const now = yield* DateTime.now;
+        const chain = yield* limitChain("bad-session", 60, []);
+        const sessionId = ProviderSessionId.make("session:bad-session");
+        yield* store.apply({
+          id: EventId.make("event:bad-session:bind"),
+          type: "provider-session.attached",
+          threadId: chain.threadId,
+          driver,
+          providerInstanceId,
+          occurredAt: now,
+          payload: makeProviderSession(sessionId, now, { lastError: "Plan limit reached." }),
+        });
+        const [row] = yield* sql<{ readonly payload_json: string }>`SELECT payload_json
+          FROM orchestration_v2_projection_provider_sessions WHERE provider_session_id = ${sessionId}`;
+        assert.equal((yield* chain.candidate)?.lastErrorClass, "usage_limit");
+        yield* sql`UPDATE orchestration_v2_projection_provider_sessions SET payload_json = '{not json'
+          WHERE provider_session_id = ${sessionId}`;
+        assert.equal((yield* chain.candidate)?.lastErrorClass, "usage_limit");
+        yield* sql`UPDATE orchestration_v2_projection_provider_sessions SET payload_json = ${row!.payload_json}
+          WHERE provider_session_id = ${sessionId}`;
+      }),
+    );
+
+    it.effect("reads the threads through their key, with no co-routine or materialized copy", () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const chain = yield* limitChain("plan", 60, []);
+        // The sweep, and one thread's read.
+        for (const threadId of [undefined, chain.threadId]) {
+          const trace = traceSqlStatements();
+          yield* store
+            .getLimitRecoveryCandidates({
+              now: yield* DateTime.now,
+              autoResume: true,
+              snooze: false,
+              ...(threadId === undefined ? {} : { threadId }),
+            })
+            .pipe(Effect.withTracer(trace.tracer));
+          const query = trace.statements.find((statement) =>
+            statement.includes("FROM orchestration_v2_projection_threads\n"),
+          );
+          assert.isDefined(query);
+          const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+            `EXPLAIN QUERY PLAN ${query}`,
+          ))
+            .map((row) => row.detail)
+            .join("\n");
+          assert.notInclude(plan, "CO-ROUTINE");
+          assert.notInclude(plan, "MATERIALIZE");
+          assert.notMatch(plan, /SCAN orchestration_v2_projection_threads\b/);
+          assert.match(
+            plan,
+            /SEARCH orchestration_v2_projection_threads USING INDEX \S+ \(thread_id=\?\)/,
+          );
+        }
+      }),
+    );
   });
 
   it.effect("projects only the latest failed root turn's limit into SQL and memory shells", () =>
