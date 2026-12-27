@@ -1802,13 +1802,18 @@ const mobileSidebarOpen = () =>
 /** Two threads, the second opened from the first, so Back has somewhere to go. */
 async function openSecondThread(
   size: { readonly width: number; readonly height: number },
-  options: { readonly touch?: boolean } = {},
+  options: { readonly touch?: boolean; readonly settings?: Record<string, unknown> } = {},
 ) {
   const first = threadWithHistory("thread-back-first", 1);
   const second = threadWithHistory("thread-back-second", 1);
   const stack = new AsyncDisposableStack();
   try {
-    stack.use(installFakeEnvironment([first, second]));
+    stack.use(
+      installFakeEnvironment(
+        [first, second],
+        options.settings ? { settings: options.settings } : undefined,
+      ),
+    );
     // The right panel's open state is stored per thread and outlives the app.
     stack.defer(() =>
       useRightPanelStore.getState().close(scopeThreadRef(ENVIRONMENT_ID, second.id)),
@@ -1853,6 +1858,32 @@ async function openSecondThread(
     await stack.disposeAsync();
     throw error;
   }
+}
+
+/** A second machine this app has saved; the fake environment answers for it too. */
+async function saveOtherMachine(httpBaseUrl: string): Promise<AsyncDisposable> {
+  const environmentId = EnvironmentId.make("environment-other-phone");
+  const connectionId = "bearer:other-phone";
+  await runAtomCommand(
+    appAtomRegistry,
+    environmentCatalog.register,
+    new BearerConnectionRegistration({
+      target: new BearerConnectionTarget({ environmentId, label: "Other", connectionId }),
+      profile: new BearerConnectionProfile({
+        connectionId,
+        environmentId,
+        label: "Other",
+        httpBaseUrl,
+        wsBaseUrl: httpBaseUrl.replace("https", "wss"),
+      }),
+      credential: new BearerConnectionCredential({ token: "token" }),
+    }),
+  );
+  return {
+    [Symbol.asyncDispose]: async () => {
+      await runAtomCommand(appAtomRegistry, environmentCatalog.remove, environmentId);
+    },
+  };
 }
 
 const openSidebarSheet = async () => {
@@ -2202,6 +2233,47 @@ it.each([
   expect(view.at()).toBe(view.second);
 });
 
+// Fork (Tundra on the phone): a phone has no shortcut for the command palette, the other way in.
+it("on a phone the sidebar opens Workflows, where a machine runs them", async () => {
+  using _styles = injectAppCss();
+  await using view = await openSecondThread(PHONE, { settings: { workflowsEnabled: true } });
+  await openSidebarSheet();
+  const link = page.getByRole("button", { name: "Workflows", exact: true });
+  await expect.element(link).toBeVisible();
+  const footer = link.element().closest("[data-sidebar=footer]")!.getBoundingClientRect();
+  for (const button of link.element().closest("ul")!.querySelectorAll("button")) {
+    expect(button.getBoundingClientRect().right).toBeLessThanOrEqual(footer.right);
+  }
+  await link.click();
+  await vi.waitFor(() => expect(view.at()).toBe("/workflows"));
+  await vi.waitFor(() => expect(mobileSidebarOpen()).toBe(false));
+  // With a second machine the page's bar has the picker too, and all of it still fits.
+  await page.viewport(360, 780);
+  await using _other = await saveOtherMachine("https://other.example");
+  const machines = page.getByRole("combobox", { name: "Environment" });
+  await expect.element(machines).toBeVisible();
+  expect(machines.element().getBoundingClientRect().width).toBeGreaterThan(80);
+  for (const name of ["Needs you", "All runs", "Definitions"]) {
+    const button = page.getByRole("button", { name, exact: true });
+    await expect.element(button).toBeVisible();
+    expect(button.element().getBoundingClientRect().right, name).toBeLessThanOrEqual(360);
+  }
+  await view.back();
+  await vi.waitFor(() => expect(view.at()).toBe(view.second));
+});
+
+it.each([
+  ["a phone whose machines run no workflows", PHONE, true, false],
+  ["the desktop", DESKTOP, false, true],
+] as const)("the sidebar has no Workflows link on %s", async (_, size, touch, workflowsEnabled) => {
+  await using _view = await openSecondThread(size, { touch, settings: { workflowsEnabled } });
+  if (touch) await openSidebarSheet();
+  await expect.element(page.getByRole("button", { name: "Catch up" })).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Workflows", exact: true }))
+    .not.toBeInTheDocument();
+});
+
 it("Back closes the thread details on a phone and stays on the thread", async () => {
   await using view = await openSecondThread(PHONE);
   // On a phone's touch screen the details toggle is in the header's menu.
@@ -2292,6 +2364,9 @@ it("on a phone the arrow finds the list after a reload, and forgets a list that 
   await act(() => view.app.router.navigate({ to: "/settings" }));
   await settingsSection("Labs").click();
   await vi.waitFor(() => expect(view.at()).toBe("/settings/labs"));
+  // A page opened from a section is one more step above the list.
+  await act(() => view.app.router.navigate({ to: "/settings/about" }));
+  await vi.waitFor(() => expect(view.index()).toBe(4));
   // A reload keeps the history and the tab's storage, and nothing the page held.
   await act(() => view.app.router.navigate({ to: "/usage" }));
   await view.back();
@@ -2368,28 +2443,8 @@ it("on a phone a section opened by a link gives its own entry to the list", asyn
 it("on a small phone a saved machine's row shows its state, routes and permissions whole", async () => {
   using _styles = injectAppCss();
   await using view = await openSecondThreadForSettings({ width: 360, height: 780 });
-  const other = EnvironmentId.make("environment-other-phone");
-  await using cleanup = new AsyncDisposableStack();
-  cleanup.defer(async () => {
-    await runAtomCommand(appAtomRegistry, environmentCatalog.remove, other);
-  });
-  const connectionId = "bearer:other-phone";
   const httpBaseUrl = "https://amachinewithaverylongnameofitsown.tailnet.example";
-  await runAtomCommand(
-    appAtomRegistry,
-    environmentCatalog.register,
-    new BearerConnectionRegistration({
-      target: new BearerConnectionTarget({ environmentId: other, label: "Other", connectionId }),
-      profile: new BearerConnectionProfile({
-        connectionId,
-        environmentId: other,
-        label: "Other",
-        httpBaseUrl,
-        wsBaseUrl: httpBaseUrl.replace("https", "wss"),
-      }),
-      credential: new BearerConnectionCredential({ token: "token" }),
-    }),
-  );
+  await using _other = await saveOtherMachine(httpBaseUrl);
   await act(() => view.app.router.navigate({ to: "/settings/connections" }));
   const state = page.getByText(`${httpBaseUrl} · Connected`);
   await expect.element(state).toBeVisible();
