@@ -330,6 +330,11 @@ function projectOverrides(
   });
 }
 
+// Fork (Tundra on the phone): below md a switch sits beside its setting's name. Wider controls keep
+// the line of their own that a narrow row gives them.
+const SWITCH_BESIDE_TITLE_BELOW_MD =
+  "max-md:has-[>[data-slot=settings-row-control]_[data-slot=switch]:first-child]:grid max-md:has-[>[data-slot=settings-row-control]_[data-slot=switch]:first-child]:grid-cols-[minmax(0,1fr)_auto] max-md:has-[>[data-slot=settings-row-control]_[data-slot=switch]:first-child]:items-start max-md:has-[>[data-slot=settings-row-control]_[data-slot=switch]:first-child]:gap-4";
+
 export function SettingsRow({
   title,
   description,
@@ -518,7 +523,12 @@ export function SettingsRow({
         className,
       )}
     >
-      <div className="flex flex-col gap-3 @min-[32rem]/settings-row:grid @min-[32rem]/settings-row:grid-cols-[minmax(0,1fr)_auto] @min-[32rem]/settings-row:items-center @min-[32rem]/settings-row:gap-8">
+      <div
+        className={cn(
+          "flex flex-col gap-3 @min-[32rem]/settings-row:grid @min-[32rem]/settings-row:grid-cols-[minmax(0,1fr)_auto] @min-[32rem]/settings-row:items-center @min-[32rem]/settings-row:gap-8",
+          SWITCH_BESIDE_TITLE_BELOW_MD,
+        )}
+      >
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex min-h-5 items-center gap-1.5">
             <h3 id={titleId} className="min-w-0 text-sm font-medium text-foreground">
@@ -553,7 +563,10 @@ export function SettingsRow({
           ) : null}
         </div>
         {renderedControl ? (
-          <div className="flex w-full min-w-0 shrink-0 items-center gap-2 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:justify-end @min-[32rem]/settings-row:[&_[data-slot=select-trigger]]:min-w-40">
+          <div
+            data-slot="settings-row-control"
+            className="flex w-full min-w-0 shrink-0 items-center gap-2 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:justify-end @min-[32rem]/settings-row:[&_[data-slot=select-trigger]]:min-w-40"
+          >
             {renderedControl}
           </div>
         ) : null}
@@ -794,7 +807,7 @@ export function SettingsPageContainer({
         className="topbar-scroll-fade scrollbar-gutter-both flex-1 overflow-y-auto"
         data-settings-page-scroll
       >
-        <WorkspacePageContainer width={width} className={cn("gap-8", className)}>
+        <WorkspacePageContainer width={width} className={cn("gap-8 max-md:px-4", className)}>
           {banner}
           <SettingsScopeSentence />
           {children}

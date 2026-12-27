@@ -109,13 +109,16 @@ export function EnvironmentRow({
         className={cn("size-4 text-muted-foreground", dimmed && "opacity-60")}
       />
       <div className={cn("min-w-0", dimmed && "opacity-60")}>
+        {/* Fork (Tundra on the phone): below md the name and the line under it wrap, never cut. */}
         <p
-          className="truncate text-left text-sm font-medium text-foreground"
+          className="truncate max-md:whitespace-normal text-left text-sm font-medium text-foreground"
           dir={textDirection(label)}
         >
           {label}
         </p>
-        <div className="truncate text-xs text-muted-foreground">{subtitle}</div>
+        <div className="truncate text-xs text-muted-foreground max-md:whitespace-normal max-md:wrap-anywhere">
+          {subtitle}
+        </div>
         {below}
       </div>
       <div className="flex shrink-0 items-center gap-1">{children}</div>

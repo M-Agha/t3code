@@ -107,6 +107,7 @@ reasons are the ones they accepted.
 | `(fork) alerts: a question's alert shows the whole question and its choices`                          | Phone alerts                  |
 | `(fork) recovery: a thread row that does not decode leaves out its thread, not every limit restart`   | Early resume on room          |
 | `(fork) phone: the header's toggles take a finger, with details and the terminal in a menu`           | Tundra on the phone           |
+| `(fork) phone: settings opens on a list, and a section takes the whole width`                         | Tundra on the phone           |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -3451,15 +3452,33 @@ Safari: what only a device can show is in each item.
   pager", "on a phone the closed card shows its key words whole" and "on an upright iPad a tap on the
   middle of the closed card opens it". On a closed stale card the middle is Keep, a visible button
   (the lead's ruling, round 2); the tests open a card on its label.
-- **The settings rail names its sections.** Below md (768 px) upstream's settings nav is a 56 px
-  rail of 28 icons with their names for screen readers only. The rail is now 96 px and each
-  section's name sits under its icon in small type, hyphenated where a word is long
-  (`SettingsSidebarNav.tsx`, through a `stacked-below-md` size of `SidebarMenuButton` in
-  `ui/sidebar.tsx`, since that component owns its spacing). The search button and an MCP warning
-  stay icons; at md and up nothing changes. Test: `SettingsSidebarNav.composition.browser.test.tsx`,
-  "the settings rail shows each section's name whole" (every section the rail shows; phone, upright
-  iPad and desktop; it injects
-  the app's CSS for itself, as the file's other tests run unstyled).
+- **Settings on a phone.** The owner (2026-12-27), of settings on their phone: "It is very hard to
+  read on a phone". Below md (768 px) upstream keeps its nav beside the page as an icon rail; with
+  names under the icons (this fork's first try) it took a quarter of a phone. Below md, at any
+  pointer, `/settings` is now a page of its own, the list of sections with the search on top
+  (`SettingsSidebarNav`'s `listShown`), and a section opens over it on the whole width:
+  - `redirectSettingsEntry` leaves `/settings` alone there; `/settings#<setting>` still goes to the
+    page that holds it. A window widened over the list goes to General.
+  - A section is pushed over the list, so Back returns to it; the header's arrow
+    (`useBackToSettingsList`, `settingsList.ts`) goes back to the list's own entry, or replaces a
+    section that a link opened. The arrow stands for the breadcrumb's "Settings /".
+  - The nav is hidden by visibility on a section's page, so the list keeps its scroll place. The
+    search shortcuts (`/`, Cmd+F) still open it over the page; upstream's search icon went with the
+    rail, so Escape returns focus to what had it when the shortcut was pressed.
+  - Text is a size up: the settings page sets Tailwind's `--text-sm` and `--text-xs` to 16 and 14 px
+    below md, which every settings page reads. `text-2xs` is inlined by the theme and is raised by
+    a class. Text in a dialog or menu opened from settings sits outside and keeps its size.
+  - `SettingsRow` puts a switch beside the setting's name below md; a select, an input or a button
+    keeps the line of its own.
+  - `EnvironmentRow` wraps its name and the line under it, so a machine's state, Routes and
+    Permissions are never cut; "Linked environments" says whose links they are.
+
+  Tests: `ChatView.browser.test.tsx` ("on a phone settings opens on its list…", "on a phone a
+  section opened by a link…", "on a small phone a saved machine's row…", "settings opens on General
+  with its sections beside it on the desktop…"), and `SettingsSidebarNav.composition.browser.test.tsx`
+  ("the settings nav shows each section's name whole", "a search on the phone's list…", and
+  upstream's two compact-search tests, which now open the search by its shortcut).
+
 - **Maskable icon and Apple tags.** The manifest offered only `purpose: any` icons, so Android put
   the icon on a white plate. `assets/fork/tundra-maskable.svg` is the Peak for a launcher's mask:
   the sky fills the square and the peak is scaled (0.66) into the safe zone, the centred circle of
@@ -4339,10 +4358,14 @@ it fails instead. The steps below are what the script encodes and what stays a p
        browser history and leftover sheet entries),
        `apps/web/src/components/chat/ThreadDetailsCard.tsx` and
        `apps/web/src/components/ui/sidebar.tsx` (`useBackClosesSheet`; the sidebar also has the
-       `stacked-below-md` row), `apps/web/src/components/chat/MarkdownTable.tsx` (finger-sized
+       `touch-below-md` row), `apps/web/src/components/chat/MarkdownTable.tsx` (finger-sized
        buttons), `apps/web/src/components/settings/SettingsSidebarNav.tsx` with its test
-       `apps/web/src/components/settings/SettingsSidebarNav.composition.browser.test.tsx` (the
-       rail's names), `apps/web/src/state/shell.ts` (`useEnvironmentCatalogComplete`).
+       `apps/web/src/components/settings/SettingsSidebarNav.composition.browser.test.tsx`,
+       `apps/web/src/routes/_chat.settings.tsx`,
+       `apps/web/src/components/settings/settingsScopeNavigation.ts` (the settings list on a phone),
+       `settingsLayout.tsx`, `SettingsBreadcrumb.tsx`, `EnvironmentRow.tsx`,
+       `SavedEnvironmentRows.tsx` and `LinkedEnvironmentsSettings.tsx` beside it (classes below md,
+       and one description), `apps/web/src/state/shell.ts` (`useEnvironmentCatalogComplete`).
      - Phone alerts (its section), in tests: `apps/server/src/http.test.ts` (`sw.js`).
      - Prompt cache row (its section): `apps/web/src/components/chat/ThreadDetailsPanel.tsx`,
        `apps/web/src/components/chat/ThreadDetailsPanel.browser.test.tsx` (`ThreadDetailsContext`

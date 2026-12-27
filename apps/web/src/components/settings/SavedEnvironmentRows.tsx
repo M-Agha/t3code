@@ -285,7 +285,9 @@ export function SavedBackendListRow({
       label={environment.label}
       dimmed={!enabled}
       subtitle={
-        <span className="flex min-w-0 items-center gap-1">
+        // Fork (Tundra on the phone): below md the state and the two toggles wrap onto lines of their
+        // own, so none is cut; the dots between them go.
+        <span className="flex min-w-0 items-center gap-1 max-md:flex-wrap max-md:gap-x-4">
           <Tooltip>
             {/* The status can change while the tooltip is open, and base-ui only
                 re-measures the popup when the trigger's payload changes. */}
@@ -294,7 +296,7 @@ export function SavedBackendListRow({
               render={
                 <span
                   className={cn(
-                    "min-w-0 truncate",
+                    "min-w-0 truncate max-md:whitespace-normal",
                     enabled &&
                       status.tone === "error" &&
                       !resumingServerUpdate &&
@@ -310,14 +312,14 @@ export function SavedBackendListRow({
               {statusTooltip}
             </TooltipPopup>
           </Tooltip>
-          <span aria-hidden className="shrink-0">
+          <span aria-hidden className="shrink-0 max-md:hidden">
             ·
           </span>
           <button
             type="button"
             aria-expanded={routesOpen}
             onClick={() => setRoutesOpen((open) => !open)}
-            className="inline-flex shrink-0 items-center gap-0.5 rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+            className="inline-flex shrink-0 items-center gap-0.5 rounded-sm max-md:py-1.5 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
           >
             {routeCount === 1
               ? gt`Routes`
@@ -336,7 +338,7 @@ export function SavedBackendListRow({
               )}
             />
           </button>
-          <span aria-hidden className="shrink-0">
+          <span aria-hidden className="shrink-0 max-md:hidden">
             ·
           </span>
           <button
@@ -344,7 +346,7 @@ export function SavedBackendListRow({
             aria-expanded={permissionsOpen}
             aria-controls={`remote-permissions-${environmentId}`}
             onClick={() => setPermissionsOpen((open) => !open)}
-            className="inline-flex shrink-0 items-center gap-0.5 rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+            className="inline-flex shrink-0 items-center gap-0.5 rounded-sm max-md:py-1.5 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
           >
             <T>Permissions</T>
             <ChevronRightIcon
