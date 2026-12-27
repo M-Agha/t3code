@@ -111,7 +111,7 @@ export function EnvironmentRow({
       <div className={cn("min-w-0", dimmed && "opacity-60")}>
         {/* Fork (Tundra on the phone): below md the name and the line under it wrap, never cut. */}
         <p
-          className="truncate max-md:whitespace-normal text-left text-sm font-medium text-foreground"
+          className="truncate max-md:whitespace-normal max-md:wrap-anywhere text-left text-sm font-medium text-foreground"
           dir={textDirection(label)}
         >
           {label}

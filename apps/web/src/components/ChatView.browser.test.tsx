@@ -49,6 +49,7 @@ import { cdp, page, userEvent } from "vite-plus/test/browser";
 import "~/components/ChatView";
 import "~/components/catchUp/CatchUpPage";
 import { deriveTimelineWorking } from "~/components/ChatView.logic";
+import { startMainAppLocationTracking } from "~/components/sidebar/mainAppLocation";
 import { environmentCatalog } from "~/connection/catalog";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -2176,10 +2177,24 @@ function injectAppCss(): Disposable {
 const settingsSection = (name: string) =>
   page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name });
 const backToSettings = page.getByRole("button", { name: "Back to all settings" });
+/** `openSecondThread`, with the app's record of what each history entry shows, as the app starts it. */
+async function openSecondThreadForSettings(
+  ...args: Parameters<typeof openSecondThread>
+): ReturnType<typeof openSecondThread> {
+  const view = await openSecondThread(...args);
+  const stop = startMainAppLocationTracking(view.app.router);
+  return {
+    ...view,
+    [Symbol.asyncDispose]: async () => {
+      stop();
+      await view[Symbol.asyncDispose]();
+    },
+  };
+}
 
 it("on a phone settings opens on its list, and a section opens over it on the whole width", async () => {
   using _styles = injectAppCss();
-  await using view = await openSecondThread(PHONE);
+  await using view = await openSecondThreadForSettings(PHONE);
   await act(() => view.app.router.navigate({ to: "/settings" }));
   const labs = settingsSection("Labs");
   await expect.element(labs).toBeVisible();
@@ -2208,17 +2223,89 @@ it("on a phone settings opens on its list, and a section opens over it on the wh
   // Back and the arrow both return to the list's own entry; one more Back leaves settings.
   await view.back();
   await expect.element(labs).toBeVisible();
+  await expect.element(labs).toHaveFocus();
+  const list = labs.element().closest("[data-slot=scroll-area-viewport]")!;
+  const scrolled = list.scrollTop;
+  expect(scrolled).toBeGreaterThan(0);
   await labs.click();
+  await expect.element(page.getByRole("region", { name: "Settings content" })).toHaveFocus();
   await backToSettings.click();
+  await vi.waitFor(() => expect(list.checkVisibility({ visibilityProperty: true })).toBe(true));
+  expect(list.scrollTop).toBe(scrolled);
   await expect.element(labs).toBeVisible();
   await vi.waitFor(() => expect(view.index()).toBe(2));
   await view.back();
   await vi.waitFor(() => expect(view.at()).toBe(view.second));
 });
 
+it("on a phone the arrow finds the list after a reload, and forgets a list that was widened away", async () => {
+  using _styles = injectAppCss();
+  await using view = await openSecondThreadForSettings(PHONE);
+  await act(() => view.app.router.navigate({ to: "/settings" }));
+  await settingsSection("Labs").click();
+  await vi.waitFor(() => expect(view.at()).toBe("/settings/labs"));
+  // A reload keeps the history and the tab's storage, and nothing the page held.
+  await act(() => view.app.router.navigate({ to: "/usage" }));
+  await view.back();
+  await backToSettings.click();
+  await expect.element(settingsSection("Labs")).toBeVisible();
+  await vi.waitFor(() => expect(view.index()).toBe(2));
+
+  // Turned sideways, the list's entry becomes General's.
+  await page.viewport(DESKTOP.width, DESKTOP.height);
+  await vi.waitFor(() => expect(view.at()).toBe("/settings/general"));
+  await act(() => view.app.router.navigate({ to: "/settings/labs" }));
+  await page.viewport(PHONE.width, PHONE.height);
+  await vi.waitFor(() => expect(view.index()).toBe(3));
+  await backToSettings.click();
+  await expect.element(settingsSection("Labs")).toBeVisible();
+  expect(view.at()).toBe("/settings");
+});
+
+it("on a phone the machine chosen in one section is kept for the next one", async () => {
+  using _styles = injectAppCss();
+  await using view = await openSecondThreadForSettings(PHONE);
+  await act(() => view.app.router.navigate({ to: "/settings" }));
+  await settingsSection("General").click();
+  await vi.waitFor(() => expect(view.at()).toBe("/settings/general"));
+  await act(() =>
+    view.app.router.navigate({
+      to: "/settings/general",
+      search: { machine: ENVIRONMENT_ID },
+      replace: true,
+    }),
+  );
+  await backToSettings.click();
+  await settingsSection("Threads").click();
+  await vi.waitFor(() => expect(view.at()).toBe("/settings/threads"));
+  expect(view.app.router.state.location.search).toMatchObject({ machine: ENVIRONMENT_ID });
+
+  // "All" is a choice too: the list must not bring the machine back.
+  await act(() =>
+    view.app.router.navigate({
+      to: "/settings/threads",
+      search: { project: undefined, machine: undefined, checkout: undefined },
+      replace: true,
+    }),
+  );
+  await backToSettings.click();
+  await settingsSection("General").click();
+  await vi.waitFor(() => expect(view.at()).toBe("/settings/general"));
+  expect(view.app.router.state.location.search).not.toHaveProperty("machine", ENVIRONMENT_ID);
+});
+
+it("Escape on the phone's settings list closes settings", async () => {
+  using _styles = injectAppCss();
+  await using view = await openSecondThreadForSettings(PHONE);
+  await act(() => view.app.router.navigate({ to: "/settings" }));
+  await page.getByRole("combobox", { name: "Search settings" }).click();
+  await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() => expect(view.at()).toBe(view.second));
+});
+
 it("on a phone a section opened by a link gives its own entry to the list", async () => {
   using _styles = injectAppCss();
-  await using view = await openSecondThread(PHONE);
+  await using view = await openSecondThreadForSettings(PHONE);
   // A link that names a setting goes to the page that holds it, not to the list.
   await act(() => view.app.router.navigate({ href: "/settings#authorized-clients" }));
   await vi.waitFor(() => expect(view.at()).toBe("/settings/access"));
@@ -2232,7 +2319,7 @@ it("on a phone a section opened by a link gives its own entry to the list", asyn
 
 it("on a small phone a saved machine's row shows its state, routes and permissions whole", async () => {
   using _styles = injectAppCss();
-  await using view = await openSecondThread({ width: 360, height: 780 });
+  await using view = await openSecondThreadForSettings({ width: 360, height: 780 });
   const other = EnvironmentId.make("environment-other-phone");
   await using cleanup = new AsyncDisposableStack();
   cleanup.defer(async () => {
@@ -2276,7 +2363,7 @@ it("on a small phone a saved machine's row shows its state, routes and permissio
 
 it("settings opens on General with its sections beside it on the desktop, and when the list is widened", async () => {
   using _styles = injectAppCss();
-  await using view = await openSecondThread(DESKTOP, { touch: false });
+  await using view = await openSecondThreadForSettings(DESKTOP, { touch: false });
   await act(() => view.app.router.navigate({ to: "/settings" }));
   const heading = page.getByRole("heading", { name: "Thread notifications", exact: true });
   await expect.element(heading).toBeVisible();

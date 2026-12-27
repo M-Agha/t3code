@@ -3461,7 +3461,15 @@ Safari: what only a device can show is in each item.
     page that holds it. A window widened over the list goes to General.
   - A section is pushed over the list, so Back returns to it; the header's arrow
     (`useBackToSettingsList`, `settingsList.ts`) goes back to the list's own entry, or replaces a
-    section that a link opened. The arrow stands for the breadcrumb's "Settings /".
+    section that a link opened. The arrow stands for the breadcrumb's "Settings /". What each
+    history entry showed is kept in session storage (`noteSettingsEntry`, called for every move in
+    the history by `startMainAppLocationTracking`), since a reload keeps the history and a rotated phone turns the
+    list's entry into General's. Known limit: after a reload, the close button still leaves the list
+    one Back away, since upstream's own record of the page under settings is not kept.
+  - The machine or project chosen in a section goes with the next section opened from the list
+    (`sectionScope`): the list's own entry is older than the choice.
+  - Opening a section moves the focus to it, and coming back moves it to the section's row, for a
+    keyboard or a screen reader: what had it is hidden or gone.
   - The nav is hidden by visibility on a section's page, so the list keeps its scroll place. The
     search shortcuts (`/`, Cmd+F) still open it over the page; upstream's search icon went with the
     rail, so Escape returns focus to what had it when the shortcut was pressed.
@@ -3471,13 +3479,16 @@ Safari: what only a device can show is in each item.
   - `SettingsRow` puts a switch beside the setting's name below md; a select, an input or a button
     keeps the line of its own.
   - `EnvironmentRow` wraps its name and the line under it, so a machine's state, Routes and
-    Permissions are never cut; "Linked environments" says whose links they are.
+    Permissions are never cut. "Linked environments" says at every width that they are what agents
+    can work on, not this app's own connections.
 
-  Tests: `ChatView.browser.test.tsx` ("on a phone settings opens on its list…", "on a phone a
-  section opened by a link…", "on a small phone a saved machine's row…", "settings opens on General
+  Tests: `ChatView.browser.test.tsx` ("on a phone settings opens on its list…", "on a phone the
+  arrow finds the list after a reload…", "on a phone the machine chosen in one section…", "Escape on
+  the phone's settings list…", "on a phone a section opened by a link…", "on a small phone a saved machine's row…", "settings opens on General
   with its sections beside it on the desktop…"), and `SettingsSidebarNav.composition.browser.test.tsx`
-  ("the settings nav shows each section's name whole", "a search on the phone's list…", and
-  upstream's two compact-search tests, which now open the search by its shortcut).
+  ("the settings nav shows each section's name whole", "a search on the phone's list…", "a second tap on
+  the phone's list…", "on the phone's list an MCP warning…", and upstream's two compact-search tests, which now open the search by its shortcut), and
+  `EnvironmentRow.browser.test.tsx`.
 
 - **Maskable icon and Apple tags.** The manifest offered only `purpose: any` icons, so Android put
   the icon on a white plate. `assets/fork/tundra-maskable.svg` is the Peak for a launcher's mask:

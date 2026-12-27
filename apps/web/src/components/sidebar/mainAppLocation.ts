@@ -1,7 +1,13 @@
-import { useNavigate, useRouter, type AnyRouter } from "@tanstack/react-router";
+import {
+  useNavigate,
+  useRouter,
+  type AnyRouter,
+  type HistoryLocation,
+} from "@tanstack/react-router";
 
 import { GUEST_PAGE_PATH } from "../../guestPage";
 import { withoutAssistantCitationHash } from "../../lib/assistantCitationNavigation";
+import { noteSettingsEntry } from "../settings/settingsList";
 import { resolveThreadRouteTarget, type ThreadRouteTarget } from "../../threadRoutes";
 
 /** Settings and Usage open as modals over the last main-app view. */
@@ -126,6 +132,11 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
     if (!isSidebarUtilityPage(pathname)) mainAppHref = href;
   };
   record();
+  noteSettingsEntry(router.history.location);
+  // From the history, not "onResolved": that skips a page left before it loaded.
+  const unsubscribeSettingsEntries = router.history.subscribe(
+    ({ location }: { readonly location: HistoryLocation }) => noteSettingsEntry(location),
+  );
   // Forward onto a dismissed modal returns to the page it closed to instead of reopening it.
   const unsubscribeLoad = router.subscribe("onBeforeLoad", ({ fromLocation, toLocation }) => {
     const key = toLocation.state.__TSR_key;
@@ -135,6 +146,7 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
   });
   const unsubscribeResolved = router.subscribe("onResolved", record);
   return () => {
+    unsubscribeSettingsEntries();
     unsubscribeLoad();
     unsubscribeResolved();
   };

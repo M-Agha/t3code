@@ -27,8 +27,6 @@ import { PlusIcon } from "lucide-react";
 import { getMessages, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { type ReactNode, useId, useRef, useState } from "react";
 import { textDirection } from "../../textDirection";
-import { useMediaQuery } from "../../hooks/useMediaQuery";
-import { SETTINGS_LIST_QUERY } from "./settingsList";
 
 import { requestConfirmDialog } from "~/confirmDialog";
 import { useEnvironment } from "~/state/environments";
@@ -132,9 +130,6 @@ export function LinkedEnvironmentsSettings({
   const search = searchableSetting("linked-environments");
   // A batch needs at least two other machines this app has saved.
   const otherMachines = useEnvironments().environments.length - 1;
-  // Fork (Tundra on the phone): stacked under this device's own connections, a machine's links
-  // read as more of them.
-  const isNarrow = useMediaQuery(SETTINGS_LIST_QUERY);
   return (
     <SettingsSection
       {...(isSearchTarget ? { id: search.id } : {})}
@@ -150,8 +145,9 @@ export function LinkedEnvironmentsSettings({
         )
       }
       description={
-        !isNarrow ? null : environmentLabel === null ? (
-          <T>Machines its agents can work on. Your own connections are under Environments.</T>
+        // Fork: right under this app's own connections, a machine's links read as more of them.
+        environmentLabel === null ? (
+          <T>Machines that agents here can work on. Your own connections are under Environments.</T>
         ) : (
           gt`Machines that agents on ${{ label: environmentLabel }} can work on. Your own connections are under Environments.`
         )
