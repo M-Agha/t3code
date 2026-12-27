@@ -146,6 +146,7 @@ import {
   withoutParkedReferences,
 } from "@t3tools/shared/parkedReferences";
 import { PARKED_CHIPS_REMOVED, removeParkedChips } from "~/composer-parked-chips";
+import { browserClientOs } from "~/connection/clientMetadata";
 import { resolveDiffThemeName } from "~/lib/diffRendering";
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { isRichTextFormattingShortcut } from "~/keybindings";
@@ -1821,6 +1822,17 @@ function ComposerPromptEditorTiptapInner(
               code: event.code,
               shiftKey: event.key === "Enter" && event.shiftKey,
             };
+            // Fork (FORK.md, "Tundra on the phone"): in Chrome on Android ProseMirror drops the real
+            // Enter and replays one for a change in the text, which Ctrl+Enter and Meta+Enter lack.
+            // Plain Enter stays with the replay: handled early, it corrupts a keyboard app's input.
+            if (
+              event.key === "Enter" &&
+              (event.ctrlKey || event.metaKey) &&
+              browserClientOs(navigator) === "Android"
+            ) {
+              view.someProp("handleKeyDown", (handler) => handler(view, event));
+              return true;
+            }
             // ProseMirror claims every Escape, which hid it from app commands such as stopping a turn.
             if (event.key === "Escape" && !event.isComposing && event.keyCode !== 229) {
               // Some browsers drop isComposing mid-composition; keep that Escape from app commands.

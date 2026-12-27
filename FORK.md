@@ -110,6 +110,7 @@ reasons are the ones they accepted.
 | `(fork) phone: settings opens on a list, and a section takes the whole width`                         | Tundra on the phone           |
 | `(fork) phone: the sidebar opens Workflows`                                                           | Tundra on the phone           |
 | `(fork) phone: the header's menu shows its toggles' icons`                                            | Tundra on the phone           |
+| `(fork) phone: Enter on an Android phone adds a line, and never sends`                                | Tundra on the phone           |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -3455,6 +3456,24 @@ Safari: what only a device can show is in each item.
   "with no project, the header's menu offers no terminal", and "with a mouse in the desktop / a phone-width window, on an
   upright iPad's touch screen, and on a 640 px touch screen, the header keeps its toggles as they
   are".
+- **Enter on an Android phone.** The owner (2026-12-27, Brave on a Samsung): "Enter on the phone
+  actually sends the text, the prompt, and doesn't add a new line." Upstream knows an on-screen
+  keyboard's Enter by its empty `code`, or by a keyboard it sees open, which it misses on Android; a
+  keyboard app that names a `code` gets past both (inferred from Chromium's source, not seen on the
+  phone). So in an Android browser (`browserClientOs`), Enter with neither Ctrl nor Meta never
+  sends, whatever its `code` (`composerSubmissionIntentForKey`, `composer-logic.ts`): the send
+  button does. A Bluetooth keyboard there sends with Ctrl+Enter, which in an idle thread also goes
+  to the next one, as `mod+Enter` does everywhere; Meta+Enter sends and stays, if the phone passes
+  it to the page. In Chrome on Android ProseMirror drops every real Enter and replays one for a
+  change in the text, which Ctrl+Enter does not make, so it did nothing at all; the editor now hands
+  it to the key handlers itself, and leaves plain Enter to the replay, as handling that early
+  corrupts a keyboard app's input (`handleDOMEvents.keydown`, `ComposerPromptEditorTiptap.tsx`). An
+  iPad and a computer are as upstream has them: a real keyboard's Enter sends. Limits: "Desktop
+  site" hides Android from the page, so upstream's rule alone holds there; a citation's comment
+  field still takes Enter as done, and the guest page's message box (`GuestPage.tsx`) still sends on
+  it. Tests: `composer-logic.test.ts`, "on an Android phone / an iPad's own keyboard, Enter with a
+  key code…"; `ComposerPromptEditorTiptap.android.browser.test.tsx`, real key presses on
+  ProseMirror's Android path. Device only: the phone's own keyboard, and a Bluetooth one.
 - **The question card on a phone.** The card's toggle covers its whole row under its controls
   ("Questions and decisions", Display), so wherever a control lay under the label, a tap meant to
   open or close the card answered instead: at 412 px the open card's "Q1 · retry cap" lay under Yes
@@ -4424,7 +4443,9 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/web/src/components/settings/settingsScopeNavigation.ts` (the settings list on a phone),
        `settingsLayout.tsx`, `SettingsBreadcrumb.tsx`, `EnvironmentRow.tsx`,
        `SavedEnvironmentRows.tsx` and `LinkedEnvironmentsSettings.tsx` beside it (classes below md,
-       and one description), `apps/web/src/state/shell.ts` (`useEnvironmentCatalogComplete`).
+       and one description), `apps/web/src/state/shell.ts` (`useEnvironmentCatalogComplete`),
+       and for Android's Enter `apps/web/src/composer-logic.ts` and
+       `apps/web/src/components/ComposerPromptEditorTiptap.tsx` (`browserClientOs`).
      - Phone alerts (its section), in tests: `apps/server/src/http.test.ts` (`sw.js`).
      - Prompt cache row (its section): `apps/web/src/components/chat/ThreadDetailsPanel.tsx`,
        `apps/web/src/components/chat/ThreadDetailsPanel.browser.test.tsx` (`ThreadDetailsContext`
