@@ -2157,7 +2157,7 @@ it("Back closes the thread details on a phone and stays on the thread", async ()
   await using view = await openSecondThread(PHONE);
   // On a phone's touch screen the details toggle is in the header's menu.
   await page.getByRole("button", { name: "More actions", exact: true }).click();
-  await page.getByRole("menuitemcheckbox", { name: "Thread details" }).click();
+  await page.getByRole("menuitem", { name: "Thread details" }).click();
   await expect.element(page.getByRole("dialog")).toBeVisible();
 
   await view.back();
@@ -2211,6 +2211,7 @@ const headerRect = (name: string) =>
 it.each([
   ["360", { width: 360, height: 780 }],
   ["412", PHONE],
+  ["639", { width: 639, height: 900 }],
 ] as const)(
   "on a %s px phone's touch screen the header's toggles are 44 px targets, clear of the title",
   async (_, size) => {
@@ -2240,34 +2241,31 @@ it.each([
   },
 );
 
-it.each([
-  ["thread details", "Thread details"],
-  ["terminal", "Terminal"],
-] as const)(
-  "on a phone's touch screen the header's menu opens the %s and closes",
-  async (_, item) => {
-    await using _header = await openHeader(PHONE, true);
-    const more = page.getByRole("button", { name: "More actions", exact: true });
-    await userEvent.click(more);
-    const entry = page.getByRole("menuitemcheckbox", { name: item });
-    await expect.element(entry).toHaveAttribute("aria-checked", "false");
-    expect(entry.element().getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
-    await userEvent.click(entry);
-    await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
-    await expect
-      .element(
-        item === "Terminal"
-          ? page.getByRole("region", { name: "Terminal" })
-          : page.getByRole("dialog"),
-      )
-      .toBeVisible();
-    // The details are a popover, which the press on the menu dismisses; the terminal stays open.
-    await userEvent.click(more);
-    await expect
-      .element(page.getByRole("menuitemcheckbox", { name: item }))
-      .toHaveAttribute("aria-checked", item === "Terminal" ? "true" : "false");
-  },
-);
+it("on a phone's touch screen the header's menu opens the thread details and closes", async () => {
+  await using _header = await openHeader(PHONE, true);
+  await userEvent.click(page.getByRole("button", { name: "More actions", exact: true }));
+  const details = page.getByRole("menuitem", { name: "Thread details" });
+  expect(details.element().getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+  await userEvent.click(details);
+  await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+  await expect.element(page.getByRole("dialog")).toBeVisible();
+});
+
+it("on a phone's touch screen the header's menu opens the terminal, closes, and shows it open", async () => {
+  await using _header = await openHeader(PHONE, true);
+  const more = page.getByRole("button", { name: "More actions", exact: true });
+  await userEvent.click(more);
+  const terminal = page.getByRole("menuitemcheckbox", { name: "Terminal" });
+  await expect.element(terminal).toHaveAttribute("aria-checked", "false");
+  expect(terminal.element().getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+  await userEvent.click(terminal);
+  await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+  await expect.element(page.getByRole("region", { name: "Terminal" })).toBeVisible();
+  await userEvent.click(more);
+  await expect
+    .element(page.getByRole("menuitemcheckbox", { name: "Terminal" }))
+    .toHaveAttribute("aria-checked", "true");
+});
 
 it("on a phone's touch screen, with no project, the header's menu offers no terminal", async () => {
   const style = document.createElement("style");
@@ -2302,6 +2300,7 @@ it.each([
   ["with a mouse in the desktop", DESKTOP, false],
   ["with a mouse in a phone-width window", PHONE, false],
   ["on an upright iPad's touch screen", IPAD_PORTRAIT, true],
+  ["on a 640 px touch screen", { width: 640, height: 900 }, true],
 ] as const)("%s the header keeps its toggles as they are", async (_, size, touch) => {
   await using _header = await openHeader(size, touch);
   await expect.element(page.getByRole("button", { name: "Toggle right panel" })).toBeVisible();

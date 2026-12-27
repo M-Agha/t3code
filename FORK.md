@@ -3423,16 +3423,17 @@ Safari: what only a device can show is in each item.
   the title's end. On a coarse pointer under 640 px (`pointer-coarse:max-sm`), the sidebar toggle
   (`--workspace-titlebar-control-size`, `index.css`) and the right panel's are 44 px, and the
   details and terminal toggles move into a 44 px "More actions" menu whose items are 44 px tall
-  (`PanelLayoutControls.tsx`): two targets fit the reserve, and the title loses only the sidebar
+  (`PanelLayoutControls.tsx`; Thread details is a plain item, since the press that opens the menu
+  dismisses the details' popover, so a check there would never show): two targets fit the reserve, and the title loses only the sidebar
   toggle's 6 px. _Rejected:_ four 44 px toggles, which leave a 360 px phone's title about 70 px.
   The Tracker's toggle stays out, being the one a question sends the owner to. A mouse, and any
   window 640 px or wider, keep the row; the menu's labels reuse catalog strings. Tests:
-  `ChatView.browser.test.tsx`, "on a 360/412 px phone's touch screen the header's toggles are 44
-  px targets, clear of the title", "the header's menu opens the thread details / terminal and
-  closes" (the menu's items are `closeOnClick`, which Base UI's checkbox items are not by default),
+  `ChatView.browser.test.tsx`, "on a 360/412/639 px phone's touch screen the header's toggles are
+  44 px targets, clear of the title", "the header's menu opens the thread details / the terminal and
+  closes" (the Terminal item is `closeOnClick`, which Base UI's checkbox items are not by default),
   "with no project, the header's menu offers no terminal", and "with a mouse in the desktop / a
-  phone-width window, and on an upright iPad's touch screen, the header keeps its toggles as they
-  are".
+  phone-width window, on an upright iPad's touch screen, and on a 640 px touch screen, the header
+  keeps its toggles as they are".
 - **The question card on a phone.** The card's toggle covers its whole row under its controls
   ("Questions and decisions", Display), so wherever a control lay under the label, a tap meant to
   open or close the card answered instead: at 412 px the open card's "Q1 · retry cap" lay under Yes

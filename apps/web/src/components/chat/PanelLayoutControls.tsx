@@ -15,7 +15,7 @@ import { requestWorkspaceContentFocus } from "~/lib/workspaceFocus";
 
 import type { ThreadPanelPresentation } from "../../rightPanelLayout";
 import { Button } from "../ui/button";
-import { Menu, MenuCheckboxItem, MenuGroup, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Menu, MenuCheckboxItem, MenuGroup, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { PopoverCreateHandle, PopoverTrigger } from "../ui/popover";
 import { useMobileSidebarSheetMounted } from "../ui/sidebar";
 import { Toggle } from "../ui/toggle";
@@ -116,15 +116,11 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
             <EllipsisIcon className="size-4" />
           </MenuTrigger>
           <MenuPopup align="end">
-            <MenuGroup className="[&_[role=menuitemcheckbox]]:min-h-[44px]">
+            <MenuGroup className="[&_[role^=menuitem]]:min-h-[44px]">
               {showThreadPanelControl ? (
-                <MenuCheckboxItem
-                  checked={threadPanelOpen}
-                  closeOnClick
-                  onCheckedChange={onToggleThreadPanel}
-                >
-                  {gt`Thread details`}
-                </MenuCheckboxItem>
+                // A plain item: on a phone the details are a popover, which the press that opens this
+                // menu dismisses, so a check here would never show.
+                <MenuItem onClick={onToggleThreadPanel}>{gt`Thread details`}</MenuItem>
               ) : null}
               {showTerminalControl ? (
                 <MenuCheckboxItem
