@@ -11,6 +11,13 @@ const settingsSearch = vi.hoisted((): { items: ReadonlyArray<SettingsSearchItem>
   items: [],
 }));
 
+/** The nav is shown or hidden by its classes; tests that need neither run unstyled. */
+async function injectAppCss(): Promise<Disposable> {
+  const style = document.head.appendChild(document.createElement("style"));
+  style.textContent = (await import("~/index.css?inline")).default;
+  return { [Symbol.dispose]: () => style.remove() };
+}
+
 function setup(items: ReadonlyArray<SettingsSearchItem> = [THEME_ITEM]) {
   settingsSearch.items = items;
 }
@@ -113,13 +120,16 @@ it("keeps the query after opening a result on a wide layout and clears it when n
   await expect.element(search).toHaveValue("");
   await expect.element(page.getByRole("option", { name: /Theme accent/ })).not.toBeInTheDocument();
   await expect.element(page.getByRole("button", { name: "Appearance" })).toBeInTheDocument();
-  await page.getByRole("button", { name: "Search settings" }).click();
+  await userEvent.keyboard("{Control>}f{/Control}");
   await search.fill("theme");
   await expect.element(page.getByRole("option", { name: /Theme accent/ })).toBeVisible();
 });
 
+// Fork (Tundra on the phone): below md the nav is out of sight on a section's page, so a search
+// shortcut opens it there, where upstream had an icon rail with a search button.
 it("navigates from a section label in the compact search overlay and closes on blank space or Escape", async () => {
   setup();
+  using _styles = await injectAppCss();
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   await using _viewport = {
     [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
@@ -127,22 +137,25 @@ it("navigates from a section label in the compact search overlay and closes on b
   await page.viewport(640, 800);
   await using screen = await render(
     <SidebarProvider defaultOpen>
+      <button type="button">Elsewhere</button>
       <SettingsSidebarNav pathname="/settings/general" />
     </SidebarProvider>,
     { router: "/settings/general" },
   );
-  await page.getByRole("button", { name: "Search settings" }).click();
-  await expect.element(page.getByRole("combobox", { name: "Search settings" })).toHaveFocus();
+  const search = page.getByRole("combobox", { name: "Search settings" });
+  await expect.element(search).not.toBeInTheDocument();
+  await userEvent.keyboard("/");
+  await expect.element(search).toHaveFocus();
 
   await page.getByText("Appearance").click();
   await vi.waitFor(() =>
     expect(screen.router?.state.location.pathname).toBe("/settings/appearance"),
   );
-  await expect.element(page.getByRole("button", { name: "Search settings" })).toBeVisible();
+  await expect.element(search).not.toBeInTheDocument();
 
-  await page.getByRole("button", { name: "Search settings" }).click();
+  await userEvent.keyboard("/");
   await page.getByRole("heading", { name: "Agents" }).click();
-  await expect.element(page.getByRole("button", { name: "Search settings" })).toBeVisible();
+  await expect.element(search).not.toBeInTheDocument();
 
   let documentEscapes = 0;
   const countEscape = (event: KeyboardEvent) => {
@@ -152,14 +165,15 @@ it("navigates from a section label in the compact search overlay and closes on b
   using _listener = {
     [Symbol.dispose]: () => document.removeEventListener("keydown", countEscape),
   };
-  const searchButton = page.getByRole("button", { name: "Search settings" });
-  const search = page.getByRole("combobox", { name: "Search settings" });
-  await searchButton.click();
+  const opener = page.getByRole("button", { name: "Elsewhere" });
+  await act(() => (opener.element() as HTMLElement).focus());
+  await userEvent.keyboard("/");
   await search.fill("theme");
   await userEvent.keyboard("{Escape}");
   await expect.element(search).toHaveValue("");
   await userEvent.keyboard("{Escape}");
-  await expect.element(searchButton).toHaveFocus();
+  await expect.element(search).not.toBeInTheDocument();
+  await expect.element(opener).toHaveFocus();
   expect(documentEscapes).toBe(0);
 
   await page.viewport(1280, 800);
@@ -168,32 +182,57 @@ it("navigates from a section label in the compact search overlay and closes on b
   expect(documentEscapes).toBe(1);
 });
 
-// Fork (Tundra on the phone), item 6: the narrow rail names its sections.
+// Fork (Tundra on the phone): the settings list on a phone, the nav beside the page elsewhere.
 it.each([
-  ["phone", PHONE, true],
-  ["upright iPad", IPAD_PORTRAIT, true],
-  ["desktop", DESKTOP, false],
-] as const)("the settings rail shows each section's name whole (%s)", async (_, size, touch) => {
+  ["phone", PHONE, true, "/settings"],
+  ["small phone", { width: 360, height: 780 }, true, "/settings"],
+  ["upright iPad", IPAD_PORTRAIT, true, "/settings/general"],
+  ["desktop", DESKTOP, false, "/settings/general"],
+] as const)(
+  "the settings nav shows each section's name whole (%s)",
+  async (_, size, touch, path) => {
+    setup();
+    using _styles = await injectAppCss();
+    await using _device = await emulateDevice(size, { touch });
+    await using _screen = await render(
+      <SidebarProvider defaultOpen>
+        <SettingsSidebarNav pathname={path} listShown={path === "/settings"} />
+      </SidebarProvider>,
+      { router: path },
+    );
+    await expect.element(page.getByRole("button", { name: "General", exact: true })).toBeVisible();
+    const sections = [...document.querySelectorAll("[data-settings-section]")];
+    expect(sections.length).toBeGreaterThan(20);
+    for (const section of sections) {
+      const label = section.querySelector(":scope > span:last-child")!;
+      const name = section.getAttribute("data-settings-section")!;
+      expect(label.getBoundingClientRect().width, name).toBeGreaterThan(1);
+      expect(label.scrollWidth, name).toBeLessThanOrEqual(label.clientWidth);
+      if (path === "/settings") {
+        const row = section.getBoundingClientRect();
+        expect(row.height, name).toBeGreaterThanOrEqual(44);
+        expect(row.width, name).toBeGreaterThan(size.width * 0.9);
+      }
+    }
+  },
+);
+
+// A search from the list, on a phone, puts the setting's page over the list.
+it("a search on the phone's list opens the setting over the list", async () => {
   setup();
-  // The rail's labels are shown or hidden by its classes; the file's other tests run unstyled.
-  const style = document.head.appendChild(document.createElement("style"));
-  style.textContent = (await import("~/index.css?inline")).default;
-  using _style = { [Symbol.dispose]: () => style.remove() };
-  await using _device = await emulateDevice(size, { touch });
-  await using _screen = await render(
+  using _styles = await injectAppCss();
+  await using _device = await emulateDevice(PHONE);
+  await using screen = await render(
     <SidebarProvider defaultOpen>
-      <SettingsSidebarNav pathname="/settings/general" />
+      <SettingsSidebarNav pathname="/settings" listShown />
     </SidebarProvider>,
-    { router: "/settings/general" },
+    { router: "/settings" },
   );
-  await expect.element(page.getByRole("button", { name: "General", exact: true })).toBeVisible();
-  const sections = [...document.querySelectorAll("[data-settings-section]")];
-  expect(sections.length).toBeGreaterThan(20);
-  for (const section of sections) {
-    const label = section.querySelector(":scope > span:last-child")!;
-    const name = section.getAttribute("data-settings-section")!;
-    expect(label.getBoundingClientRect().width, name).toBeGreaterThan(1);
-    expect(label.scrollWidth, name).toBeLessThanOrEqual(label.clientWidth);
-    expect(label.scrollHeight, name).toBeLessThanOrEqual(label.clientHeight);
-  }
+  const before = screen.router!.state.location.state.__TSR_index;
+  await page.getByRole("combobox", { name: "Search settings" }).fill("theme");
+  await page.getByRole("option", { name: /Theme/ }).click();
+  await vi.waitFor(() =>
+    expect(screen.router?.state.location.pathname).toBe("/settings/appearance"),
+  );
+  expect(screen.router!.state.location.state.__TSR_index).toBe(before + 1);
 });

@@ -57,6 +57,7 @@ import {
   SidebarInput,
 } from "../ui/sidebar";
 import { scrollToSettingsTarget } from "./settingsLayout";
+import { SETTINGS_LIST_QUERY } from "./settingsList";
 import { useSettingsSectionPrefetch } from "./useSettingsSectionPrefetch";
 import {
   searchSettings,
@@ -141,7 +142,14 @@ function SettingsSectionIcon({ to }: { to: SettingsPath }) {
   return <Icon className="size-4 shrink-0 text-(--sidebar-icon-color)" />;
 }
 
-export function SettingsSidebarNav({ pathname }: { pathname: string }) {
+export function SettingsSidebarNav({
+  pathname,
+  listShown = false,
+}: {
+  pathname: string;
+  /** Fork (Tundra on the phone): below md the nav is the page on screen, the settings list. */
+  listShown?: boolean;
+}) {
   const gt = useGT();
   const m = useMessages();
   const navArea = workspaceAreaProps("settings-nav", 0, gt`Settings sections`);
@@ -150,11 +158,11 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const currentHash = useLocation({ select: (location) => location.hash });
   const activePath = SETTINGS_DETAIL_PAGE_PARENTS[pathname] ?? pathname;
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const compactSearchButtonRef = useRef<HTMLButtonElement>(null);
+  const compactSearchOpenerRef = useRef<HTMLElement>(null);
   const [query, setQuery] = useState("");
-  // Below md the nav is an icon rail; searching expands it over the page.
+  // Below md the nav is out of sight on a section's page; a search shortcut opens it over the page.
   const [compactSearchOpen, setCompactSearchOpen] = useState(false);
-  const isNarrow = useMediaQuery("(width < 48rem)");
+  const isNarrow = useMediaQuery(SETTINGS_LIST_QUERY);
   const [activeResultIndex, setActiveResultIndex] = useState(0);
   const [scrollActiveResult, setScrollActiveResult] = useState(true);
   const mcpIssues = useAtomValue(mcpFailuresByEnvironmentAtom);
@@ -202,6 +210,9 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
       }
 
       event.preventDefault();
+      if (target instanceof HTMLElement && target !== searchInputRef.current) {
+        compactSearchOpenerRef.current = target;
+      }
       setCompactSearchOpen(true);
       searchInputRef.current?.focus();
       searchInputRef.current?.select();
@@ -220,7 +231,8 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
     void navigate({
       to,
       hash: "",
-      replace: true,
+      // From the list, a section is one step in: the phone's Back returns to the list.
+      replace: !listShown,
       hashScrollIntoView: false,
     });
   };
@@ -230,8 +242,8 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
     setScrollActiveResult(true);
     setActiveResultIndex(0);
   };
-  // The narrow nav collapses to an icon strip with no room for results.
-  if (isNarrow && isSearching && !compactSearchOpen) clearSearch();
+  // Out of sight, the narrow nav must not hold a search.
+  if (isNarrow && isSearching && !compactSearchOpen && !listShown) clearSearch();
   const handleSearchResultClick = (item: SettingsSearchItem) => {
     setCompactSearchOpen(false);
     const targetId = item.targetId ?? item.id;
@@ -243,7 +255,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
     void navigate({
       to: item.to,
       hash: targetId,
-      replace: true,
+      replace: !listShown,
       hashScrollIntoView: false,
       state: { settingsTargetHighlight: true },
     });
@@ -292,11 +304,11 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
       searchInputRef.current?.focus();
       return;
     }
-    if (!compactSearchOpen || isSearching || !window.matchMedia("(width < 48rem)").matches) return;
+    if (!compactSearchOpen || isSearching || listShown || !isNarrow) return;
     event.preventDefault();
     event.stopPropagation();
     flushSync(() => setCompactSearchOpen(false));
-    if (event.target === searchInputRef.current) compactSearchButtonRef.current?.focus();
+    if (event.target === searchInputRef.current) compactSearchOpenerRef.current?.focus();
   };
 
   return (
@@ -324,21 +336,16 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
         }
       }}
       className={cn(
-        // Fork (Tundra on the phone): the narrow rail is wide enough for each section's name.
-        "flex w-60 shrink-0 flex-col border-e bg-sidebar text-sidebar-foreground max-md:w-24",
-        compactSearchOpen &&
-          "max-md:absolute max-md:inset-y-0 max-md:start-0 max-md:z-10 max-md:w-full",
+        // Fork (Tundra on the phone): below md it fills the page under the header (h-12). Hidden by
+        // visibility, so the list keeps its scroll place while a section is open.
+        "flex w-60 shrink-0 flex-col border-e bg-sidebar text-sidebar-foreground max-md:absolute max-md:inset-x-0 max-md:top-12 max-md:bottom-0 max-md:z-10 max-md:w-full max-md:border-e-0",
+        !listShown && !compactSearchOpen && "max-md:invisible",
       )}
     >
       <SidebarContent className="overflow-x-hidden">
         <SidebarGroup>
           <div className="flex flex-col gap-2">
-            <div
-              className={cn(
-                "flex h-8 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
-                !compactSearchOpen && "max-md:hidden",
-              )}
-            >
+            <div className="flex h-8 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground max-md:h-11 max-md:bg-sidebar-row-hover max-md:px-3">
               <SearchIcon className="size-4 shrink-0 text-sidebar-muted-foreground/80" />
               {/* Native search inputs clear on Escape even during IME composition. */}
               <SidebarInput
@@ -381,7 +388,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                   <XIcon className="size-3" />
                 </Button>
               ) : (
-                <Kbd>/</Kbd>
+                <Kbd className="pointer-coarse:hidden">/</Kbd>
               )}
             </div>
             {isSearching && results.length === 0 ? (
@@ -442,19 +449,6 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
               </SidebarMenu>
             ) : (
               <div className="flex flex-col gap-4">
-                {compactSearchOpen ? null : (
-                  <SidebarMenu className="md:hidden">
-                    <SidebarMenuItem>
-                      <SidebarMenuButton
-                        ref={compactSearchButtonRef}
-                        aria-label={gt`Search settings`}
-                        onClick={() => setCompactSearchOpen(true)}
-                      >
-                        <SearchIcon />
-                      </SidebarMenuButton>
-                    </SidebarMenuItem>
-                  </SidebarMenu>
-                )}
                 <div onKeyDown={handleSettingsSectionKeyDown} className="flex flex-col gap-4">
                   {mcpIssues.map(({ environmentId, label, failures }) => {
                     const count = new Set(
@@ -480,19 +474,14 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                               void navigate({
                                 to: "/settings/tools",
                                 search: { machine: environmentId },
-                                replace: true,
+                                replace: !listShown,
                               });
                             }}
                           >
                             <span className="shrink-0 text-warning">
                               <CircleAlertIcon className="size-4" />
                             </span>
-                            <span
-                              className={cn(
-                                "min-w-0 text-xs",
-                                !compactSearchOpen && "max-md:sr-only",
-                              )}
-                            >
+                            <span className="min-w-0 text-xs">
                               <span className="block whitespace-normal leading-tight">
                                 {message}
                               </span>
@@ -516,7 +505,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                         id={`settings-nav-group-${index}`}
                         className={cn(
                           "px-2 text-xs font-medium text-sidebar-muted-foreground/80",
-                          group.headingHidden ? "sr-only" : !compactSearchOpen && "max-md:sr-only",
+                          group.headingHidden && "sr-only",
                         )}
                       >
                         {m(group.heading)}
@@ -536,18 +525,10 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                                   onPointerEnter={() => preloadSection(to)}
                                   onFocus={() => preloadSection(to)}
                                   onClick={() => handleSectionClick(to)}
-                                  // Fork (Tundra on the phone): below md the name sits under the icon,
-                                  // in small type, where upstream kept only the icon.
-                                  size={compactSearchOpen ? "default" : "stacked-below-md"}
+                                  size="touch-below-md"
                                 >
                                   <Icon />
-                                  <span
-                                    className={cn(
-                                      "truncate",
-                                      !compactSearchOpen &&
-                                        "max-md:w-full max-md:text-center max-md:text-2xs max-md:leading-tight max-md:whitespace-normal! max-md:hyphens-auto",
-                                    )}
-                                  >
+                                  <span className="truncate max-md:text-sidebar-foreground">
                                     {m(SETTINGS_NAV_LABELS[to])}
                                   </span>
                                 </SidebarMenuButton>

@@ -29,8 +29,11 @@ export function SettingsBreadcrumb({ pathname }: { pathname: string }) {
     <WorkspaceBreadcrumb ariaLabel={gt`Settings breadcrumb`}>
       {sectionLabel ? (
         <>
-          <WorkspaceBreadcrumbItem>{m(SETTINGS_LABEL)}</WorkspaceBreadcrumbItem>
-          <WorkspaceBreadcrumbSeparator />
+          {/* Fork (Tundra on the phone): below md the header's back arrow stands for "Settings /". */}
+          <WorkspaceBreadcrumbItem className="max-md:hidden">
+            {m(SETTINGS_LABEL)}
+          </WorkspaceBreadcrumbItem>
+          <WorkspaceBreadcrumbSeparator className="max-md:hidden" />
         </>
       ) : null}
       <WorkspaceBreadcrumbItem current className="truncate">

@@ -1,6 +1,7 @@
 import { redirect, type ParsedLocation, type SearchMiddleware } from "@tanstack/react-router";
 
 import { validateSettingsScopeSearch, type SettingsScopeSearch } from "./settingsScope";
+import { isSettingsList, settingsHasListPage } from "./settingsList";
 import { movedSettingsPath } from "./settingsSearch";
 
 export function validateSettingsRouteSearch(raw: Record<string, unknown>) {
@@ -34,7 +35,9 @@ export const retainSettingsScope: SearchMiddleware<SettingsScopeSearch> = ({ sea
 
 export function redirectSettingsEntry({ location }: { location: ParsedLocation }) {
   const pathname = location.pathname.replace(/\/+$/, "");
-  if (pathname === "/settings") {
+  if (isSettingsList(pathname)) {
+    // Fork (Tundra on the phone): a hash names a setting, which General resolves.
+    if (location.hash === "" && settingsHasListPage()) return;
     throw redirect({ to: "/settings/general", hash: true, replace: true });
   }
   const moved = movedSettingsPath(pathname, location.hash);

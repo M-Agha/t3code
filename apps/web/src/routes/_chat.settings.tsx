@@ -1,14 +1,20 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
-import { Outlet, createFileRoute, useLocation, useRouter } from "@tanstack/react-router";
+import { Navigate, Outlet, createFileRoute, useLocation, useRouter } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { RotateCcwIcon } from "lucide-react";
+import { ArrowLeftIcon, RotateCcwIcon } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { useSettingsRestore } from "../components/settings/SettingsPanels";
 
 import { AppRouteModal, AppRouteModalClose } from "../components/AppRouteModal";
 import { SettingsBreadcrumb } from "../components/settings/SettingsBreadcrumb";
 import { SettingsSidebarNav } from "../components/settings/SettingsSidebarNav";
+import {
+  isSettingsList,
+  SETTINGS_LIST_QUERY,
+  useBackToSettingsList,
+} from "../components/settings/settingsList";
+import { useMediaQuery } from "../hooks/useMediaQuery";
 import {
   SettingsScopeProvider,
   useSettingsScope,
@@ -165,13 +171,29 @@ function SettingsContentLayout() {
       ? environment?.environmentId
       : JSON.stringify(search);
   const [restoreSignal, setRestoreSignal] = useState(0);
+  // Fork (Tundra on the phone): the list of sections, a page of its own below md.
+  const listShown = isSettingsList(pathname);
+  const isNarrow = useMediaQuery(SETTINGS_LIST_QUERY);
+  const backToList = useBackToSettingsList();
 
   return (
     <AppRouteModal label={gt`Settings`}>
-      <div className="relative flex min-h-0 flex-1">
-        <SettingsSidebarNav pathname={navPathname} />
+      {/* Fork (Tundra on the phone): below md every settings page reads one text size up. */}
+      <div className="relative flex min-h-0 flex-1 max-md:[--text-sm:1rem] max-md:[--text-xs:0.875rem] max-md:**:[.text-2xs]:text-xs">
+        <SettingsSidebarNav pathname={navPathname} listShown={listShown} />
         <div {...contentArea} className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <header className="flex h-12 shrink-0 items-center gap-3 border-b ps-5 pe-2">
+          <header className="flex h-12 shrink-0 items-center gap-3 border-b ps-5 pe-2 max-md:ps-4">
+            {listShown ? null : (
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                className="-ms-1.5 md:hidden"
+                aria-label={gt`Back to all settings`}
+                onClick={backToList}
+              >
+                <ArrowLeftIcon className="rtl:-scale-x-100" />
+              </Button>
+            )}
             <SettingsBreadcrumb pathname={pathname} />
             <div className="ms-auto flex shrink-0 items-center gap-1">
               {pathname === "/settings/general" ? (
@@ -182,11 +204,21 @@ function SettingsContentLayout() {
               <AppRouteModalClose />
             </div>
           </header>
-          <div key={`${contentScopeKey}:${restoreSignal}`} className="min-h-0 flex flex-1 flex-col">
-            <SettingsScopeBoundary pathname={pathname}>
-              <Outlet />
-            </SettingsScopeBoundary>
-          </div>
+          {listShown ? (
+            // A window widened over the list has the nav beside an empty page.
+            isNarrow ? null : (
+              <Navigate to="/settings/general" replace />
+            )
+          ) : (
+            <div
+              key={`${contentScopeKey}:${restoreSignal}`}
+              className="min-h-0 flex flex-1 flex-col"
+            >
+              <SettingsScopeBoundary pathname={pathname}>
+                <Outlet />
+              </SettingsScopeBoundary>
+            </div>
+          )}
         </div>
       </div>
     </AppRouteModal>

@@ -2165,6 +2165,134 @@ it("Back closes the thread details on a phone and stays on the thread", async ()
   expect(view.at()).toBe(view.second);
 });
 
+/** Most tests here run without the app's styles; those that measure the page add them. */
+function injectAppCss(): Disposable {
+  const style = document.head.appendChild(document.createElement("style"));
+  style.textContent = appCss;
+  return { [Symbol.dispose]: () => style.remove() };
+}
+
+// Fork (FORK.md, "Settings on a phone"): below md the sections are a page of their own.
+const settingsSection = (name: string) =>
+  page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name });
+const backToSettings = page.getByRole("button", { name: "Back to all settings" });
+
+it("on a phone settings opens on its list, and a section opens over it on the whole width", async () => {
+  using _styles = injectAppCss();
+  await using view = await openSecondThread(PHONE);
+  await act(() => view.app.router.navigate({ to: "/settings" }));
+  const labs = settingsSection("Labs");
+  await expect.element(labs).toBeVisible();
+  expect(view.at()).toBe("/settings");
+  expect(view.index()).toBe(2);
+  await expect.element(backToSettings).not.toBeInTheDocument();
+  const row = labs.element().getBoundingClientRect();
+  expect(row.width).toBeGreaterThan(PHONE.width * 0.9);
+  expect(row.height).toBeGreaterThanOrEqual(44);
+
+  await labs.click();
+  const setting = page.getByRole("heading", { name: "Thread groups", exact: true });
+  await expect.element(setting).toBeVisible();
+  expect(view.at()).toBe("/settings/labs");
+  await expect.element(labs).not.toBeInTheDocument();
+  const settingRow = setting.element().closest("[data-slot=settings-row]")!;
+  expect(settingRow.getBoundingClientRect().width).toBeGreaterThan(PHONE.width * 0.85);
+  // The switch is beside the setting's name, and the text is a size up.
+  const name = setting.element().getBoundingClientRect();
+  const toggle = settingRow.querySelector("[data-slot=switch]")!.getBoundingClientRect();
+  expect(toggle.left).toBeGreaterThanOrEqual(name.right);
+  expect(toggle.top).toBeLessThan(name.bottom);
+  expect(getComputedStyle(setting.element()).fontSize).toBe("16px");
+  expect(getComputedStyle(settingRow.querySelector("p")!).fontSize).toBe("14px");
+
+  // Back and the arrow both return to the list's own entry; one more Back leaves settings.
+  await view.back();
+  await expect.element(labs).toBeVisible();
+  await labs.click();
+  await backToSettings.click();
+  await expect.element(labs).toBeVisible();
+  await vi.waitFor(() => expect(view.index()).toBe(2));
+  await view.back();
+  await vi.waitFor(() => expect(view.at()).toBe(view.second));
+});
+
+it("on a phone a section opened by a link gives its own entry to the list", async () => {
+  using _styles = injectAppCss();
+  await using view = await openSecondThread(PHONE);
+  // A link that names a setting goes to the page that holds it, not to the list.
+  await act(() => view.app.router.navigate({ href: "/settings#authorized-clients" }));
+  await vi.waitFor(() => expect(view.at()).toBe("/settings/access"));
+  await backToSettings.click();
+  await expect.element(settingsSection("Labs")).toBeVisible();
+  expect(view.at()).toBe("/settings");
+  expect(view.index()).toBe(2);
+  await view.back();
+  await vi.waitFor(() => expect(view.at()).toBe(view.second));
+});
+
+it("on a small phone a saved machine's row shows its state, routes and permissions whole", async () => {
+  using _styles = injectAppCss();
+  await using view = await openSecondThread({ width: 360, height: 780 });
+  const other = EnvironmentId.make("environment-other-phone");
+  await using cleanup = new AsyncDisposableStack();
+  cleanup.defer(async () => {
+    await runAtomCommand(appAtomRegistry, environmentCatalog.remove, other);
+  });
+  const connectionId = "bearer:other-phone";
+  const httpBaseUrl = "https://amachinewithaverylongnameofitsown.tailnet.example";
+  await runAtomCommand(
+    appAtomRegistry,
+    environmentCatalog.register,
+    new BearerConnectionRegistration({
+      target: new BearerConnectionTarget({ environmentId: other, label: "Other", connectionId }),
+      profile: new BearerConnectionProfile({
+        connectionId,
+        environmentId: other,
+        label: "Other",
+        httpBaseUrl,
+        wsBaseUrl: httpBaseUrl.replace("https", "wss"),
+      }),
+      credential: new BearerConnectionCredential({ token: "token" }),
+    }),
+  );
+  await act(() => view.app.router.navigate({ to: "/settings/connections" }));
+  const state = page.getByText(`${httpBaseUrl} · Connected`);
+  await expect.element(state).toBeVisible();
+  const row = state.element().closest(".group\\/env-row")!;
+  const pin = page.getByRole("button", { name: /^Pin / });
+  const end = pin.element().getBoundingClientRect().left;
+  for (const part of [
+    state,
+    page.getByRole("button", { name: "Routes" }),
+    page.getByRole("button", { name: "Permissions" }),
+  ]) {
+    // No ancestor in the row cuts it, and it stops before the row's controls.
+    for (let node = part.element(); node !== row; node = node.parentElement!) {
+      expect(node.scrollWidth, node.className).toBeLessThanOrEqual(node.clientWidth || Infinity);
+    }
+    expect(part.element().getBoundingClientRect().right).toBeLessThanOrEqual(end);
+  }
+});
+
+it("settings opens on General with its sections beside it on the desktop, and when the list is widened", async () => {
+  using _styles = injectAppCss();
+  await using view = await openSecondThread(DESKTOP, { touch: false });
+  await act(() => view.app.router.navigate({ to: "/settings" }));
+  const heading = page.getByRole("heading", { name: "Thread notifications", exact: true });
+  await expect.element(heading).toBeVisible();
+  await expect.element(settingsSection("Labs")).toBeVisible();
+  await expect.element(backToSettings).not.toBeInTheDocument();
+  expect(getComputedStyle(heading.element()).fontSize).toBe("14px");
+
+  await page.viewport(PHONE.width, PHONE.height);
+  await backToSettings.click();
+  await vi.waitFor(() => expect(view.at()).toBe("/settings"));
+  await page.viewport(DESKTOP.width, DESKTOP.height);
+  await vi.waitFor(() => expect(view.at()).toBe("/settings/general"));
+  await expect.element(heading).toBeVisible();
+  await expect.element(settingsSection("Labs")).toBeVisible();
+});
+
 it.each([
   ["a narrow desktop window, where the right panel is a sheet", { width: 900, height: 800 }],
   ["the desktop", DESKTOP],
@@ -2622,11 +2750,7 @@ it("a linked pull request's actions need no hover on a touch screen", async () =
       }),
     ],
   };
-  // The other tests here run without the app's styles.
-  const style = document.createElement("style");
-  style.textContent = appCss;
-  document.head.append(style);
-  using _style = { [Symbol.dispose]: () => style.remove() };
+  using _styles = injectAppCss();
   using _environment = installFakeEnvironment([thread]);
   await using _device = await emulateDevice(IPAD_PORTRAIT);
   await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
