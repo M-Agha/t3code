@@ -2344,6 +2344,9 @@ it("on a phone the arrow finds the list the app started on, and forgets one that
   expect(view.at()).toBe("/settings");
 });
 
+// The address is what is carried; that no such project exists here does not matter to it.
+const chosen = { project: "a-project", machine: ENVIRONMENT_ID, checkout: "a-checkout" };
+
 it("on a phone the machine chosen in one section is kept for the next one", async () => {
   using _styles = injectAppCss();
   await using view = await openSecondThreadForSettings(PHONE);
@@ -2353,29 +2356,33 @@ it("on a phone the machine chosen in one section is kept for the next one", asyn
   await act(() =>
     view.app.router.navigate({
       to: "/settings/general",
-      search: { machine: ENVIRONMENT_ID },
+      search: chosen,
       replace: true,
     }),
   );
   await backToSettings.click();
   await settingsSection("Threads").click();
   await vi.waitFor(() => expect(view.at()).toBe("/settings/threads"));
-  expect(view.app.router.state.location.search).toMatchObject({ machine: ENVIRONMENT_ID });
+  expect(view.app.router.state.location.search).toEqual(chosen);
 
   // The search and a turned phone take it along too.
   await backToSettings.click();
   await page.getByRole("combobox", { name: "Search settings" }).fill("labs");
   await page.getByRole("option", { name: /Thread groups/ }).click();
   await vi.waitFor(() => expect(view.at()).toBe("/settings/labs"));
-  expect(view.app.router.state.location.search).toMatchObject({ machine: ENVIRONMENT_ID });
+  expect(view.app.router.state.location.search).toEqual(chosen);
   await backToSettings.click();
   await vi.waitFor(() => expect(view.at()).toBe("/settings"));
   await page.viewport(DESKTOP.width, DESKTOP.height);
   await vi.waitFor(() => expect(view.at()).toBe("/settings/general"));
-  expect(view.app.router.state.location.search).toMatchObject({ machine: ENVIRONMENT_ID });
-  await page.viewport(PHONE.width, PHONE.height);
+  expect(view.app.router.state.location.search).toEqual(chosen);
+});
 
-  // "All" is a choice too: the list, whose own address now has the machine, must not bring it back.
+it("on a phone 'All' chosen in a section is kept for the next one, over the list's own machine", async () => {
+  using _styles = injectAppCss();
+  await using view = await openSecondThreadForSettings(PHONE);
+  // A section a link opened gives its entry, scope and all, to the list.
+  await act(() => view.app.router.navigate({ to: "/settings/general", search: chosen }));
   await backToSettings.click();
   await settingsSection("Threads").click();
   await vi.waitFor(() => expect(view.at()).toBe("/settings/threads"));
@@ -2388,10 +2395,12 @@ it("on a phone the machine chosen in one section is kept for the next one", asyn
   );
   await backToSettings.click();
   await vi.waitFor(() => expect(view.at()).toBe("/settings"));
-  expect(view.app.router.state.location.search).toMatchObject({ machine: ENVIRONMENT_ID });
+  expect(view.app.router.state.location.search).toEqual(chosen);
   await settingsSection("General").click();
   await vi.waitFor(() => expect(view.at()).toBe("/settings/general"));
-  expect(view.app.router.state.location.search).not.toHaveProperty("machine", ENVIRONMENT_ID);
+  for (const [axis, value] of Object.entries(chosen)) {
+    expect(view.app.router.state.location.search).not.toHaveProperty(axis, value);
+  }
 });
 
 it("a setting found from the phone's list has the focus and its highlight; a detail page returns to its section", async () => {
