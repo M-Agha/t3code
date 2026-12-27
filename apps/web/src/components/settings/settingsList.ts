@@ -14,6 +14,8 @@ export const settingsHasListPage = () =>
 
 // What each history entry last showed, by its index, for settings' own entries. The history does
 // not say what is under the current entry. In session storage, since a reload keeps the history.
+// Known limit: a new page loaded in the same tab counts its entries from 0 again over the old
+// record, so after going back past that load the arrow can step to the wrong page.
 const ENTRIES_KEY = "t3code:fork:settings-entries";
 type SettingsEntries = Readonly<Record<string, "list" | "section">>;
 
@@ -42,7 +44,7 @@ export function noteSettingsEntry({ pathname, state }: HistoryLocation) {
 }
 
 /** Steps from this entry down to the list it was opened from, or 0 with no list under it. */
-function stepsToSettingsList(index: number): number {
+export function stepsToSettingsList(index: number): number {
   const entries = readEntries();
   let at = index - 1;
   while (entries[at] === "section") at -= 1;

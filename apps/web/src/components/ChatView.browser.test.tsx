@@ -2310,16 +2310,19 @@ it("on a phone settings opens on its list, and a section opens over it on the wh
   await vi.waitFor(() => expect(view.at()).toBe(view.second));
 });
 
-it("on a phone the arrow finds the list after a reload, and forgets a list that was widened away", async () => {
+it("on a phone the arrow finds the list the app started on, and forgets one that was widened away", async () => {
   using _styles = injectAppCss();
-  await using view = await openSecondThreadForSettings(PHONE);
+  // The tab's record, which the tests before this one wrote to.
+  sessionStorage.clear();
+  await using view = await openSecondThread(PHONE);
   await act(() => view.app.router.navigate({ to: "/settings" }));
+  using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(view.app.router) };
   await settingsSection("Labs").click();
   await vi.waitFor(() => expect(view.at()).toBe("/settings/labs"));
   // A page opened from a section is one more step above the list.
   await act(() => view.app.router.navigate({ to: "/settings/about" }));
   await vi.waitFor(() => expect(view.index()).toBe(4));
-  // A reload keeps the history and the tab's storage, and nothing the page held.
+  // Leaving settings and coming back starts its layout afresh.
   await act(() => view.app.router.navigate({ to: "/usage" }));
   await view.back();
   await backToSettings.click();
@@ -2329,6 +2332,10 @@ it("on a phone the arrow finds the list after a reload, and forgets a list that 
   // Turned sideways, the list's entry becomes General's.
   await page.viewport(DESKTOP.width, DESKTOP.height);
   await vi.waitFor(() => expect(view.at()).toBe("/settings/general"));
+  await expect
+    .element(page.getByRole("heading", { name: "Thread notifications", exact: true }))
+    .toBeVisible();
+  await expect.element(page.getByRole("region", { name: "Settings content" })).not.toHaveFocus();
   await act(() => view.app.router.navigate({ to: "/settings/labs" }));
   await page.viewport(PHONE.width, PHONE.height);
   await vi.waitFor(() => expect(view.index()).toBe(3));
@@ -2355,7 +2362,23 @@ it("on a phone the machine chosen in one section is kept for the next one", asyn
   await vi.waitFor(() => expect(view.at()).toBe("/settings/threads"));
   expect(view.app.router.state.location.search).toMatchObject({ machine: ENVIRONMENT_ID });
 
-  // "All" is a choice too: the list must not bring the machine back.
+  // The search and a turned phone take it along too.
+  await backToSettings.click();
+  await page.getByRole("combobox", { name: "Search settings" }).fill("labs");
+  await page.getByRole("option", { name: /Thread groups/ }).click();
+  await vi.waitFor(() => expect(view.at()).toBe("/settings/labs"));
+  expect(view.app.router.state.location.search).toMatchObject({ machine: ENVIRONMENT_ID });
+  await backToSettings.click();
+  await vi.waitFor(() => expect(view.at()).toBe("/settings"));
+  await page.viewport(DESKTOP.width, DESKTOP.height);
+  await vi.waitFor(() => expect(view.at()).toBe("/settings/general"));
+  expect(view.app.router.state.location.search).toMatchObject({ machine: ENVIRONMENT_ID });
+  await page.viewport(PHONE.width, PHONE.height);
+
+  // "All" is a choice too: the list, whose own address now has the machine, must not bring it back.
+  await backToSettings.click();
+  await settingsSection("Threads").click();
+  await vi.waitFor(() => expect(view.at()).toBe("/settings/threads"));
   await act(() =>
     view.app.router.navigate({
       to: "/settings/threads",
@@ -2364,9 +2387,30 @@ it("on a phone the machine chosen in one section is kept for the next one", asyn
     }),
   );
   await backToSettings.click();
+  await vi.waitFor(() => expect(view.at()).toBe("/settings"));
+  expect(view.app.router.state.location.search).toMatchObject({ machine: ENVIRONMENT_ID });
   await settingsSection("General").click();
   await vi.waitFor(() => expect(view.at()).toBe("/settings/general"));
   expect(view.app.router.state.location.search).not.toHaveProperty("machine", ENVIRONMENT_ID);
+});
+
+it("a setting found from the phone's list has the focus and its highlight; a detail page returns to its section", async () => {
+  using _styles = injectAppCss();
+  await using view = await openSecondThreadForSettings(PHONE);
+  await act(() => view.app.router.navigate({ to: "/settings" }));
+  await page.getByRole("combobox", { name: "Search settings" }).fill("thread groups");
+  await page.getByRole("option", { name: /Thread groups/ }).click();
+  await vi.waitFor(() => expect(view.at()).toBe("/settings/labs"));
+  await vi.waitFor(() => {
+    const target = document.activeElement;
+    expect(target?.textContent).toContain("Thread groups");
+    expect([...(target?.classList ?? [])]).toContain("settings-search-target-pulse");
+  });
+
+  await act(() => view.app.router.navigate({ to: "/settings/diagnostics" }));
+  await vi.waitFor(() => expect(view.index()).toBe(4));
+  await backToSettings.click();
+  await expect.element(settingsSection("Maintenance")).toHaveFocus();
 });
 
 it("Escape on the phone's settings list closes settings", async () => {
