@@ -105,6 +105,7 @@ reasons are the ones they accepted.
 | `(fork) catch-up: agents give each question, choice and pull request a headline in plain words`       | The catch-up page             |
 | `(fork) phone: an iPad's mouse and keyboard work: the cursor, the buttons, Cmd+1 to 9`                | Tundra on the phone           |
 | `(fork) alerts: a question's alert shows the whole question and its choices`                          | Phone alerts                  |
+| `(fork) recovery: a thread row that does not decode leaves out its thread, not every limit restart`   | Early resume on room          |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -3739,7 +3740,15 @@ owner's accounts are switched outside T3 within minutes of a limit; the reset is
   continuation's retry time with that same function, so the decider and the query agree,
   remembered by the run's id (a pure function of a history a later run would change). Only a
   read that worked is remembered: a thread whose history does not read is left out of that sweep
-  only, logged once per run, and the others go on.
+  only, logged once per run, and the others go on. A thread row or failure item that does not
+  decode, or a thread row that is not JSON at all (read as null in the query, so `json_extract`
+  cannot fail the sweep), is left out the same way, and the other threads still restart. When the
+  query reaches it, it is logged once with its thread's id until it reads again (upstream's #65251,
+  in 6859, warns on every sweep). With auto-resume and snooze both off the query's own filters drop
+  a thread row that is not JSON before the decode, so it is left out silently. A provider session
+  whose payload is not JSON reads as no last error rather than failing the sweep. Left as it was: a
+  failed run whose own payload is not JSON still fails the whole sweep, through `json_extract` on
+  the run's payload in the same query.
 - Who looks while every thread is idle: the provider probes run only for a foreground client, so
   while a thread waits the worker calls `refreshUsageLimits(instance)` at most every 5 minutes.
   For Claude each call is a usage-only SDK probe (one process start and one usage request, no
@@ -3756,7 +3765,9 @@ owner's accounts are switched outside T3 within minutes of a limit; the reset is
   another login, the kept reset, a dispatch that dies, both snoozes, provider changes, the 5-minute
   read, and one test on the runtime's own wiring (`layerUsageLimitRecoveryWorker`), all through the
   real candidates query and decider. `ProjectionStore.test.ts`, "a refused continuation's retry
-  time" (read once per run, a given-up thread, a history that does not read);
+  time" (read once per run, a given-up thread, a history that does not read, a thread row or
+  failure item that does not decode, a row that is not JSON, and a thread that reads, then breaks
+  again);
   `packages/shared/src/orchestrationV2ThreadError.test.ts` (the kept reset and the retries).
   `apps/server/testkit/FakeProviderInstances.ts` registers instances for `quotaBlocks`;
   `makeMcpTestBaseLayer` now hands `providerRegistry` to the runtime and takes `providerInstances`.
@@ -3766,7 +3777,10 @@ owner's accounts are switched outside T3 within minutes of a limit; the reset is
     count).
   - `apps/server/src/orchestration-v2/ProjectionStore.ts`: `resumeModel` and
     `latestRunContinuationOfRunId` on the candidate rows; refused continuations no longer
-    counted in SQL (`refusedSourceOf` is gone) but timed by `usageLimitRecoveryResetAt`.
+    counted in SQL (`refusedSourceOf` is gone) but timed by `usageLimitRecoveryResetAt`. The
+    candidates loop's decode is upstream's #65251 hunk, with `unreadableThreads` checked in its
+    `tapError` so a damaged thread warns once: on a rebase onto 6859 or later, take
+    upstream's hunk and keep that set and its clean-up beside the refused runs'.
   - `packages/shared/src/orchestrationV2ThreadError.ts`: the kept reset and the chain's bound.
   - `apps/server/src/orchestration-v2/DelegateLaunches.ts`: `roomSince`, which reads
     `accountSnapshots`, `launchKey`, `quotaBlocks` and `exhaustedUsageWindow` as they are.
