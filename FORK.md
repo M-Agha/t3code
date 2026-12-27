@@ -104,6 +104,7 @@ reasons are the ones they accepted.
 | `(fork) catch-up: answer, Wrong and Bring back on the page, each held 10 seconds for its Undo`        | The catch-up page             |
 | `(fork) catch-up: agents give each question, choice and pull request a headline in plain words`       | The catch-up page             |
 | `(fork) phone: an iPad's mouse and keyboard work: the cursor, the buttons, Cmd+1 to 9`                | Tundra on the phone           |
+| `(fork) alerts: a question's alert shows the whole question and its choices`                          | Phone alerts                  |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -3504,8 +3505,8 @@ needless one the second.
     `snapshot` and alert each open question not alerted yet, keyed `q:<label>:<source message>`.
     That holds mid-run, while background work holds the run open, and after another run started.
     Questions asked together settle 5 s (`QUESTION_SETTLE_MS`) and make one alert: the first one's
-    label and key words, and how many more. The hub slides at 256 and is lost on a restart, so a
-    run's end and the start-up catch-up look at the thread's questions too. The alerts never call
+    label, key words, whole text and choices (a line each), and how many more. The hub slides at 256
+    and is lost on a restart, so a run's end and the start-up catch-up look at the thread's questions too. The alerts never call
     `sync`.
   - **Results** (`consider` at a run's end): "failed" and "finished" wait 30 s (`RESULT_WAIT_MS`),
     and say nothing if the thread ran again by then (an automatic retry, an account switch, an
@@ -3591,9 +3592,21 @@ needless one the second.
   registrations with two keys on one origin gave two endpoints in Chromium, 2026-12-24). No fetch
   handler. A push always shows an alert (WebKit revokes a subscription whose pushes show nothing),
   titled with the thread (cut at 120 characters) and worded from `kind` in the app's language (the
-  page stores its words in Cache Storage, `/push/copy.json`; English otherwise), tag per thread
-  with `renotify`. A tap posts the thread to an open Tundra window (`matchAll` with
+  page stores its words in Cache Storage, `/push/copy.json`; English otherwise), a question by its
+  own words (below), tag per thread with `renotify`. A tap posts the thread to an open Tundra window (`matchAll` with
   `includeUncontrolled`), which navigates and is focused; with none open it opens the route.
+- **The whole question** (the owner, 2026-12-27: "Show everything", for every server, the work Mac's
+  included; before, the label and key words alone). It may hold words no outside service may read,
+  which rests on the encryption above: the push service gets the device's address, the topic (a
+  hash), the VAPID token, the size and the time. `fitQuestion` cuts the question's text alone, on a
+  whole character, to what one push holds (`MAX_PUSH_PLAINTEXT`); the choices come last, so a cut
+  drops them first. `detail` still goes along, for a worker from an older server, and a push with no
+  `question`, from an older server, is worded as before. `detail` is cut at 120 characters, since a
+  reply's key words have no limit of their own and would push the body past what is taken.
+  _Left out:_ the agent's pick and each choice's detail (one tap away), and the words of a provider's own question card ("answer"): the
+  thread's awareness row does not carry them. The official app's alerts are another road, through
+  T3's relay, which reads the thread's and the project's names (never the question): "Publish agent
+  activity" turns it on.
 - **No withdraw push** (Chrome may show its own "updated in the background" notice for a push that
   shows nothing). A thread's alerts close when it is shown on this device while in use; on every
   start and return
@@ -3643,7 +3656,10 @@ needless one the second.
 - **Tests:** `webPush.test.ts` (the vector; the stand-in push service, `push/testkit/
   standInPushService.ts`, as `FetchHttpClient.Fetch`, checks the ES256 token, decrypts the body,
   and asserts no trace headers; retries and a reason without an address; gone; no redirect; the
-  host list); `PhoneAlerts.test.ts` (every kind, the cards and the events that carry them, the
+  host list); `PhoneAlerts.test.ts` (the whole question with its choices, none of it in the
+  address, headers or body the push service receives; the exact header names and Topic; a cut on a
+  whole character, and none at an exact fit of 4096 bytes; long key words;
+  every kind, the cards and the events that carry them, the
   turn-item filter, questions mid-run and together, whose threads, finished beside a question,
   failed and a retry, the lease held, renewed, run out and at start, seen before and after its
   moment, a seen ahead of the server's now, a key held again, a seen elsewhere, each step of the

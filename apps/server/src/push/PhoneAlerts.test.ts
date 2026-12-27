@@ -135,6 +135,8 @@ const snapshotWith = (
     askedAt: number;
     state?: string;
     source?: string;
+    question?: string;
+    options?: ReadonlyArray<{ label: string; detail?: string }>;
   }>,
 ) =>
   decodeSnapshot({
@@ -142,7 +144,8 @@ const snapshotWith = (
     questions: questions.map((q) => ({
       label: q.label,
       keyWords: q.keyWords,
-      question: "Ship it today?",
+      question: q.question ?? "Ship it today?",
+      options: q.options ?? null,
       pick: "yes",
       reason: "CI passed.",
       sourceMessageId: q.source ?? "message-1",
@@ -473,6 +476,152 @@ it.effect("alerts a question as the Tracker shows it, while the run still works"
       assert.deepStrictEqual(kinds(world.service.deliveries), [
         [PHONE(world), "question", "Q4, ship order", 0],
       ]);
+    }),
+  ),
+);
+
+it.effect("carries the whole question and its choices, readable by the device alone", () =>
+  inWorld((world) =>
+    Effect.gen(function* () {
+      yield* turnOn(world.phone);
+      world.put(shell());
+      world.decisions.snapshot = snapshotWith([
+        {
+          label: "Q4",
+          keyWords: "ship order",
+          askedAt: T0 + 45_000,
+          question: "Ship the parser first, or the exporter?",
+          options: [{ label: "Parser", detail: "It blocks two others." }, { label: "Exporter" }],
+        },
+        { label: "Q5", keyWords: "rollback", askedAt: T0 + 45_000 },
+      ]);
+      yield* considerQuestions();
+      const [delivery] = world.service.deliveries;
+      expect(delivery?.payload).toMatchObject({
+        title: "Release notes",
+        detail: "Q4, ship order",
+        question: "Ship the parser first, or the exporter?\n• Parser\n• Exporter",
+        more: 1,
+      });
+      // What the push service itself receives: the address, the headers and the body.
+      const [request] = world.service.requests;
+      const received = [
+        request?.endpoint,
+        ...[...(request?.headers ?? [])].flat(),
+        request?.body.toString("latin1"),
+      ].join("\n");
+      expect(received).toContain("aes128gcm");
+      // Named whole, so nothing can ride along encoded either.
+      expect(request?.endpoint).toBe(world.phone.endpoint);
+      expect(Object.fromEntries(request?.headers ?? [])).toEqual({
+        // The token's first part is base64url of {"typ":"JWT","alg":"ES256"}; its claims are below.
+        authorization: expect.stringMatching(
+          /^vapid t=eyJ0eXAiOiJKV1QiLCJhbGciOiJFUzI1NiJ9\.[\w-]+\.[\w-]{86}, k=[\w-]{87}$/,
+        ),
+        "content-encoding": "aes128gcm",
+        "content-type": "application/octet-stream",
+        // The SHA-256 of "env-a:thread-a", base64url, its first 32 characters (by openssl).
+        topic: "-Vch0HNhsin7dOMZD_w7avLD5WEGCtQe",
+        ttl: "86400",
+        urgency: "high",
+      });
+      expect(delivery?.claims).toEqual({
+        aud: "https://fcm.googleapis.com",
+        exp: expect.any(Number),
+        sub: "mailto:alerts@tundra.invalid",
+      });
+      for (const secret of [
+        "Release notes",
+        "ship order",
+        "parser",
+        "Parser",
+        "Exporter",
+        THREAD,
+      ]) {
+        expect(received).not.toContain(secret);
+      }
+    }),
+  ),
+);
+
+it.effect("cuts a question to what a push service takes, on a whole character", () =>
+  inWorld((world) =>
+    Effect.gen(function* () {
+      yield* turnOn(world.phone);
+      world.put(shell());
+      const question = '🙂"é\n'.repeat(1_000);
+      world.decisions.snapshot = snapshotWith([
+        { label: "Q4", keyWords: "ship order", askedAt: T0 + 45_000, question },
+      ]);
+      yield* considerQuestions();
+      const size = world.service.requests[0]?.body.length ?? 0;
+      // The most every push service must take (RFC 8030 §7.2), and no more than one character short of it.
+      expect(size).toBeLessThanOrEqual(4096);
+      expect(size).toBeGreaterThan(4096 - 4);
+      const payload = world.service.deliveries[0]?.payload as { question: string; detail: string };
+      expect(payload.detail).toBe("Q4, ship order");
+      expect(payload.question.endsWith("…")).toBe(true);
+      expect(question.startsWith(payload.question.slice(0, -1))).toBe(true);
+      expect(payload.question.isWellFormed()).toBe(true);
+    }),
+  ),
+);
+
+it.effect("leaves a question that just fits whole, and cuts one a character longer", () =>
+  inWorld((world) =>
+    Effect.gen(function* () {
+      yield* turnOn(world.phone);
+      world.put(shell());
+      const ask = Effect.fnUntraced(function* (length: number) {
+        const question = "a".repeat(length);
+        world.decisions.snapshot = snapshotWith([
+          {
+            label: "Q4",
+            keyWords: "ship order",
+            askedAt: T0 + 45_000,
+            source: `message-${length}`,
+            question,
+          },
+        ]);
+        yield* considerQuestions();
+        const payload = world.service.deliveries.at(-1)?.payload as { question: string };
+        return { size: world.service.requests.at(-1)?.body.length ?? 0, text: payload.question };
+      });
+      const short = yield* ask(100);
+      const most = 100 + 4096 - short.size;
+      expect(yield* ask(most)).toEqual({ size: 4096, text: "a".repeat(most) });
+      // The "…" takes three bytes.
+      expect(yield* ask(most + 1)).toEqual({ size: 4096, text: `${"a".repeat(most - 3)}…` });
+    }),
+  ),
+);
+
+it.effect("cuts key words that would leave the question no room", () =>
+  inWorld((world) =>
+    Effect.gen(function* () {
+      yield* turnOn(world.phone);
+      world.put(shell());
+      world.decisions.snapshot = snapshotWith([
+        { label: "Q4", keyWords: "k".repeat(5_000), askedAt: T0 + 45_000 },
+      ]);
+      yield* considerQuestions();
+      expect(world.service.deliveries[0]?.payload).toMatchObject({
+        detail: `Q4, ${"k".repeat(115)}…`,
+        question: "Ship it today?",
+      });
+      // An emoji across the cut goes whole: half of one shows as a broken mark.
+      world.decisions.snapshot = snapshotWith([
+        {
+          label: "Q4",
+          keyWords: `${"k".repeat(114)}🙂 more`,
+          askedAt: T0 + 45_000,
+          source: "message-2",
+        },
+      ]);
+      yield* considerQuestions();
+      expect(world.service.deliveries[1]?.payload).toMatchObject({
+        detail: `Q4, ${"k".repeat(114)}…`,
+      });
     }),
   ),
 );

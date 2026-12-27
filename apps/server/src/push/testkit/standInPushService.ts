@@ -93,12 +93,17 @@ export type StandInAnswer = number | "network" | "hang";
 /**
  * A push service as `FetchHttpClient.Fetch`: it checks each POST's VAPID token and decrypts its body
  * with the subscriber's private key. `status` answers each endpoint (201 by default); `answers`
- * gives one answer per call, in turn, before that. Every call's headers are kept in `requests`.
+ * gives one answer per call, in turn, before that. Every call's headers and body, as a push service
+ * receives them, are kept in `requests`.
  */
 export const makeStandInPushService = (subscribers: ReadonlyArray<Subscriber>) => {
   const deliveries: Array<Delivery> = [];
   const calls: Array<string> = [];
-  const requests: Array<{ readonly endpoint: string; readonly headers: Headers }> = [];
+  const requests: Array<{
+    readonly endpoint: string;
+    readonly headers: Headers;
+    readonly body: Buffer;
+  }> = [];
   const status = new Map<string, number>();
   const answers = new Map<string, Array<StandInAnswer>>();
   const fetch = async (
@@ -106,7 +111,9 @@ export const makeStandInPushService = (subscribers: ReadonlyArray<Subscriber>) =
   ): Promise<Response> => {
     const endpoint = String(input);
     calls.push(endpoint);
-    requests.push({ endpoint, headers: new Headers(init?.headers) });
+    if (!(init?.body instanceof Uint8Array)) throw new Error("the body is not bytes");
+    const body = Buffer.from(init.body);
+    requests.push({ endpoint, headers: new Headers(init.headers), body });
     const queued = answers.get(endpoint)?.shift();
     if (queued === "network") throw new TypeError(`fetch failed for ${endpoint}`);
     if (queued === "hang") {
@@ -125,14 +132,12 @@ export const makeStandInPushService = (subscribers: ReadonlyArray<Subscriber>) =
     }
     const subscriber = subscribers.find((candidate) => candidate.endpoint === endpoint);
     if (subscriber === undefined) return new Response(null, { status: 404 });
-    const headers = new Headers(init?.headers);
+    const headers = new Headers(init.headers);
     const { claims, key } = verifyVapid(headers.get("authorization") ?? "");
-    if (!(init?.body instanceof Uint8Array)) throw new Error("the body is not bytes");
-    const body = Buffer.from(init.body);
     deliveries.push({
       endpoint,
       headers,
-      redirect: init?.redirect,
+      redirect: init.redirect,
       claims,
       vapidPublicKey: key,
       payload: decrypt(subscriber, body),
