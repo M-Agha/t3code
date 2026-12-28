@@ -269,6 +269,7 @@ import {
   environmentContextReference,
 } from "~/lib/composerContextRecords";
 import { rememberCopiedComposerAttachments } from "~/lib/copiedComposerAttachments";
+import { browserClientOs } from "~/connection/clientMetadata";
 import { useThreadContextDrop, threadContextDropTargetProps } from "./threadContextDrag";
 import { droppedThreadContextRecord } from "./threadContextDrop.logic";
 import { readThreadShell } from "~/state/entities";
@@ -315,7 +316,7 @@ import {
   isComposerSubmissionBlocked,
   submitComposerDraft,
 } from "./composerSubmission";
-import { ComposerPasteButton } from "./ComposerPasteButton";
+import { ComposerPasteButton, ComposerPictureButton } from "./ComposerPasteButton";
 import { ComposerPromptLengthValidation } from "./ComposerPromptLengthValidation";
 import { notifyIfDraftWorkPending, pendingDraftWork } from "./pendingDraftWork";
 import { importComposerThreadAttachment } from "./composerThreadImport";
@@ -1511,6 +1512,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const pasteAsTextShortcutUntilRef = useRef(0);
   const composerFormRef = useRef<HTMLFormElement>(null);
   const composerAttachInputRef = useRef<HTMLInputElement>(null);
+  const composerPictureInputRef = useRef<HTMLInputElement>(null);
   const composerSurfaceRef = useRef<HTMLDivElement>(null);
   const providerInputRejectedRef = useRef(false);
   const composerSelectLockRef = useRef(false);
@@ -5129,9 +5131,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       />
     ) : null;
   // Fork (Tundra on the phone): beside the paperclip, and on the closed composer, where one tap is all.
-  const composerPasteButton = composerAttachButton ? (
+  const isAndroid = browserClientOs(navigator) === "Android";
+  const composerTouchButton = !composerAttachButton ? null : isAndroid ? (
+    <ComposerPictureButton onOpenPicker={() => composerPictureInputRef.current?.click()} />
+  ) : (
     <ComposerPasteButton formRef={composerFormRef} draftKeyRef={attachmentTargetKeyRef} />
-  ) : null;
+  );
   // Resolved outside the footer's JSX: inline, the prompt becomes a dependency of the whole footer and every typed character rebuilds it.
   const alternateSendShortcutLabel = shortcutLabelForCommand(
     keybindings,
@@ -5265,6 +5270,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           onPickFiles={addComposerAttachmentsAndFocus}
         />
       ) : null}
+      {composerAttachButton && isAndroid ? (
+        <ComposerAttachInput
+          ref={composerPictureInputRef}
+          onPickFiles={addComposerAttachmentsAndFocus}
+          onePicture
+        />
+      ) : null}
       <div className="relative">
         <div
           data-chat-composer-main-surface="true"
@@ -5317,7 +5329,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   )}
                 </button>
                 {collapsedComposerImagePreviews}
-                {composerPasteButton}
+                {composerTouchButton}
                 <CollapsedComposerStopAction
                   key={`${environmentId}:${activeThreadId ?? "new"}`}
                   canOperateThread={canOperateThread}
@@ -5623,7 +5635,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 {composerAttachButton ? (
                   <div className="me-2 flex">
                     {composerAttachButton}
-                    {composerPasteButton}
+                    {composerTouchButton}
                   </div>
                 ) : null}
                 {keys.length > 0 ? (

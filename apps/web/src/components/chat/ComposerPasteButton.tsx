@@ -1,7 +1,8 @@
-// Fork (Tundra on the phone): FORK.md, "Tundra on the phone", "A Paste button".
+// Fork (Tundra on the phone): FORK.md, "Tundra on the phone", "A Paste button" and "A picture button
+// on Android".
 import { useGT } from "gt-react";
-import { ClipboardPasteIcon } from "lucide-react";
-import type { RefObject } from "react";
+import { ClipboardPasteIcon, ImageIcon } from "lucide-react";
+import type { ReactNode, RefObject } from "react";
 
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 
@@ -34,6 +35,54 @@ async function readClipboard(): Promise<DataTransfer> {
   return transfer;
 }
 
+/** A finger's button beside the paperclip and on the closed composer; nothing with a mouse. */
+function ComposerTouchButton({
+  label,
+  onClick,
+  children,
+}: {
+  readonly label: string;
+  readonly onClick: () => void;
+  readonly children: ReactNode;
+}) {
+  const coarsePointer = useMediaQuery({ pointer: "coarse" });
+  if (!coarsePointer) return null;
+  return (
+    <SharedTooltipTrigger
+      render={
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          // The closed composer's row does not size its buttons for a finger; the footer does.
+          className="min-h-[44px] min-w-[44px]"
+          // Keeps the editor's focus, and with it the keyboard and the caret.
+          onPointerDown={(event) => event.preventDefault()}
+          onClick={onClick}
+          aria-label={label}
+        />
+      }
+      label={label}
+    >
+      {children}
+    </SharedTooltipTrigger>
+  );
+}
+
+/**
+ * Opens Android's picture picker through the composer's image-only input. It stands in for Paste
+ * there: on a Samsung, the page's read right after a screenshot brought the last copied text, and
+ * nothing tells the two apart.
+ */
+export function ComposerPictureButton({ onOpenPicker }: { readonly onOpenPicker: () => void }) {
+  const gt = useGT();
+  return (
+    <ComposerTouchButton label={gt`Add a picture`} onClick={onOpenPicker}>
+      <ImageIcon />
+    </ComposerTouchButton>
+  );
+}
+
 /**
  * Pastes the clipboard into the message on a touch screen, whose keyboard may refuse a picture. It
  * hands the editor an ordinary paste event, so limits, folding and the offer to store a key are the
@@ -47,8 +96,7 @@ export function ComposerPasteButton({
   readonly draftKeyRef: RefObject<string>;
 }) {
   const gt = useGT();
-  const coarsePointer = useMediaQuery({ pointer: "coarse" });
-  if (!coarsePointer || !navigator.clipboard?.read) return null;
+  if (!navigator.clipboard?.read) return null;
 
   const paste = () => {
     const draftKey = draftKeyRef.current;
@@ -76,8 +124,8 @@ export function ComposerPasteButton({
       // The question can outlast the chat it was asked in.
       let taken = false;
       if (editor && draftKeyRef.current === draftKey) {
-        // A phone's keyboard is almost always composing a word, and text put beside an open one
-        // garbles it. Leaving the editor ends the word; coming straight back keeps the composer open.
+        // The keyboard may still be composing a word, and text put beside an open one garbles it.
+        // Leaving the editor ends the word; coming straight back keeps the composer open.
         if (editor.matches(":focus")) {
           editor.blur();
           editor.focus({ preventScroll: true });
@@ -103,23 +151,8 @@ export function ComposerPasteButton({
   };
 
   return (
-    <SharedTooltipTrigger
-      render={
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          // The closed composer's row does not size its buttons for a finger; the footer does.
-          className="min-h-[44px] min-w-[44px]"
-          // Keeps the editor's focus, and with it the keyboard and the caret.
-          onPointerDown={(event) => event.preventDefault()}
-          onClick={paste}
-          aria-label={gt`Paste`}
-        />
-      }
-      label={gt`Paste`}
-    >
+    <ComposerTouchButton label={gt`Paste`} onClick={paste}>
       <ClipboardPasteIcon />
-    </SharedTooltipTrigger>
+    </ComposerTouchButton>
   );
 }

@@ -835,15 +835,20 @@ export function ComposerQueuedAttachmentRow({
 export function ComposerAttachInput({
   ref,
   onPickFiles,
+  onePicture = false,
 }: {
   readonly ref: Ref<HTMLInputElement>;
+  /** Fork (Tundra on the phone): an image-only input opens Android's picture picker, and without
+   * `multiple` one tap on a picture is all. */
+  readonly onePicture?: boolean;
   readonly onPickFiles: (files: File[]) => void;
 }) {
   return (
     <input
       ref={ref}
       type="file"
-      multiple
+      multiple={!onePicture}
+      accept={onePicture ? "image/*" : undefined}
       className="hidden"
       onChange={(event) => {
         const files = Array.from(event.currentTarget.files ?? []);

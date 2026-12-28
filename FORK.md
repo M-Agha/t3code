@@ -113,6 +113,7 @@ reasons are the ones they accepted.
 | `(fork) phone: Enter on an Android phone adds a line, and never sends`                                | Tundra on the phone           |
 | `(fork) phone: a swipe closes the sidebar and the right panel's sheet`                                | Tundra on the phone           |
 | `(fork) phone: a Paste button puts the clipboard into the message`                                    | Tundra on the phone           |
+| `(fork) phone: on Android a picture button takes the Paste button's place`                            | Tundra on the phone           |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -3469,24 +3470,38 @@ Safari: what only a device can show is in each item.
 - **A Paste button.** The owner (2026-12-27): "I take a screenshot, it's already in my clipboard, and
   then I paste it". Their Brave answers the Samsung keyboard's own paste with "does not support image
   pasting here" (Chromium's `kAndroidMediaInsertion` is off by default). `ComposerPasteButton`
-  (`chat/`) sits beside the paperclip and on the closed composer, so one tap is enough there. It shows
-  on a coarse pointer where `navigator.clipboard.read` exists, wherever a file can be attached. The
-  read is the tap's first act, since a browser allows it only there. What it brings is handed to the
-  editor as an ordinary `paste` event, so size limits, folding, links and the offer to store a key are
-  the paste's own. _Rejected:_ calling the attachment intake directly (text would need a second path).
-  The browser's question blurs the editor, which closes the composer and unmounts the button, so the
-  editor is looked up when the answer comes. A focused editor is left and entered again first, which
-  ends the word a phone's keyboard is almost always composing (text put beside an open one garbles
-  it); as any blur does, it also releases the typing guard. A send meanwhile is stopped with a line,
-  as for any attachment on its way; one that already waits for another picture goes on. An empty
-  clipboard, a refused read and a paste nobody took each say so in a line: the last is an editor
-  closed to text, another chat by then, a page without one, or Firefox, which leaves out what a page
-  puts in the event. Tests: `ChatView.browser.test.tsx`, "Paste…" and "a picture that arrives after
-  the browser asked…", most with Chromium's real clipboard; `ComposerPasteButton.android.browser.test.tsx`,
-  the open word, with the editor's Android branch; the offer to store a key was checked once by hand
-  (2026-12-27: the fake environment does not offer it). Device only: whether a Samsung
-  screenshot reaches the browser's clipboard or stays in the keyboard's own, where "Nothing to paste"
-  is the sign; the permission question; whether the leave and return makes a real keyboard flicker; Safari.
+  (`chat/`) sits beside the paperclip and on the closed composer, so one tap is enough there. It
+  shows on a coarse pointer where `navigator.clipboard.read` exists, wherever a file can be attached;
+  on Android a picture button takes its place (next item). The read is the tap's first act, since a
+  browser allows it only there. What it brings is handed to the editor as an ordinary `paste` event,
+  so size limits, folding, links and the offer to store a key are the paste's own. _Rejected:_
+  calling the attachment intake directly (text would need a second path). The browser's question
+  blurs the editor, which closes the composer and unmounts the button, so the editor is looked up
+  when the answer comes. A focused editor is left and entered again first, which ends a word the
+  keyboard may still be composing (text put beside an open one garbles it); as any blur does, it also
+  releases the typing guard. A send meanwhile is stopped with a line, as for any attachment on its
+  way; one that already waits for another picture goes on. An empty clipboard, a refused read and a
+  paste nobody took each say so in a line: the last is an editor closed to text, another chat by
+  then, a page without one, or Firefox, which leaves out what a page puts in the event. Tests:
+  `ChatView.browser.test.tsx`, "Paste…" and "a picture that arrives after the browser asked…", most
+  with Chromium's real clipboard; the offer to store a key was checked once by hand (2026-12-27: the
+  fake environment does not offer it). Device only: whether a copied screenshot reaches the clipboard
+  on an iPhone or iPad; the permission question; whether the leave and return makes a real keyboard
+  flicker; Safari.
+- **A picture button on Android.** On the owner's Samsung S23 Ultra, Paste right after a screenshot
+  "pasted old text" (2026-12-28): the clipboard the page reads still held the last copied text.
+  Samsung's keyboard probably keeps the screenshot in a clipboard of its own (not confirmed on that
+  phone). The page cannot tell this from an ordinary paste, so on Android (`browserClientOs`)
+  `ComposerPictureButton` ("Add a picture") takes the Paste button's place; text pastes from the
+  keyboard. It opens a second hidden input (`ComposerAttachInput`'s `onePicture`): Chromium's
+  `SelectFileDialog.java` gives an input that accepts only images Android's own picture picker, not
+  the file chooser the paperclip gets, and without `multiple` asks it for one picture. What is picked
+  takes the paperclip's path. _Rejected:_ Paste beside it (it misleads after a screenshot); `multiple`
+  (the picker then wants a Done; the paperclip takes several). Chrome's "Desktop site" hides Android
+  from the page, which then shows Paste. Brave's own refusal of a keyboard's picture may end with
+  Chromium 160, where `enable-android-media-insertion` can be switched on again (it expired at 155);
+  if the keyboard's paste then works, reconsider this button. Tests: `ChatView.browser.test.tsx`, "on
+  Android…". Device only: that the picker opens on the newest picture and closes on one tap.
 
 - **Touch targets of 44 px.** Upstream's Button already gives a touch screen a 44 px hit area (its
   `::after`), but the drawn box stayed 24 to 32 px, so neighbours' hit areas overlapped (a reply's
@@ -4514,8 +4529,9 @@ it fails instead. The steps below are what the script encodes and what stays a p
        For the swipe, `apps/web/src/components/ui/sheet.tsx` (`swipeToClose`, and the drawer's parts
        where it is on), with the prop in `RightPanelSheet.tsx` and `ui/sidebar.tsx`: after a Base UI
        upgrade rerun `ui/swipe-sheet*.test.tsx`, as they rest on the drawer's behaviour.
-       For the Paste button, `apps/web/src/components/chat/ChatComposer.tsx` (`composerPasteButton`, in
-       the closed composer's row and beside the paperclip).
+       For the Paste button and Android's picture button, `apps/web/src/components/chat/ChatComposer.tsx`
+       (`composerTouchButton`, in the closed composer's row and beside the paperclip, and the picture
+       input) and `apps/web/src/components/chat/ComposerAttachmentStrip.tsx` (`onePicture`).
      - Phone alerts (its section), in tests: `apps/server/src/http.test.ts` (`sw.js`).
      - Prompt cache row (its section): `apps/web/src/components/chat/ThreadDetailsPanel.tsx`,
        `apps/web/src/components/chat/ThreadDetailsPanel.browser.test.tsx` (`ThreadDetailsContext`

@@ -700,6 +700,16 @@ async function openPhoneComposer(
     draftKey: composerTargetKey(scopeThreadRef(ENVIRONMENT_ID, thread.id)),
     pasteButton: page.getByRole("button", { name: "Paste", exact: true }),
     picture: page.getByRole("button", { name: "Preview image.png" }),
+    /** As a dialog of the browser does. A blur while the composer still opens is ignored, so again. */
+    closeByBlur: () =>
+      vi.waitFor(() => {
+        if (closed.query() === null) {
+          const element = editor.element() as HTMLElement;
+          element.focus();
+          element.blur();
+        }
+        expect(closed.query()).not.toBeNull();
+      }),
     [Symbol.asyncDispose]: () => stack.disposeAsync(),
   };
 }
@@ -842,16 +852,8 @@ it.each(["same chat", "another chat", "a page without a chat"] as const)(
     (view.pasteButton.element() as HTMLElement).click();
     // Within the tap itself: a browser refuses a read that comes later.
     expect(read).toHaveBeenCalledOnce();
-    // The browser's question blurs the editor, which closes the phone's composer. A blur while it
-    // still opens is ignored, so blur again until it closes.
-    const editor = view.editor.element() as HTMLElement;
-    await vi.waitFor(() => {
-      if (view.closed.query() === null) {
-        editor.focus();
-        editor.blur();
-      }
-      expect(view.closed.query()).not.toBeNull();
-    });
+    // The browser's question blurs the editor, which closes the phone's composer.
+    await view.closeByBlur();
     if (then === "another chat") {
       await view.app.router.navigate({ to: `/${ENVIRONMENT_ID}/${view.other.id}` });
       await expect.element(page.getByText(`Answer 0 for ${view.other.id}.`)).toBeVisible();
@@ -963,6 +965,91 @@ it("there is no Paste button with a mouse, nor where the browser cannot read the
     .mockReturnValue({} as Clipboard);
   await using view = await openPhoneComposer("thread-paste-unread");
   expect(view.pasteButton.query()).toBeNull();
+});
+
+/** Reports Chrome on an Android phone to the page, until disposed. */
+const reportAndroid = (): Disposable =>
+  vi
+    .spyOn(navigator, "userAgent", "get")
+    .mockReturnValue(
+      "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36",
+    );
+
+/** Which inputs asked for the system's file picker, which stays shut, until disposed. */
+function holdFilePicker(): Disposable & { readonly asked: HTMLInputElement[] } {
+  const asked: HTMLInputElement[] = [];
+  const hold = (event: MouseEvent) => {
+    if (event.target instanceof HTMLInputElement && event.target.type === "file") {
+      event.preventDefault();
+      asked.push(event.target);
+    }
+  };
+  window.addEventListener("click", hold, true);
+  return { asked, [Symbol.dispose]: () => window.removeEventListener("click", hold, true) };
+}
+
+it.each([
+  ["open", true],
+  ["closed", false],
+] as const)(
+  "on Android a picture button takes Paste's place and attaches the picture picked (composer %s)",
+  async (state, open) => {
+    using _android = reportAndroid();
+    await using view = await openPhoneComposer(`thread-picture-${state}`, { open });
+    using picker = holdFilePicker();
+    const button = page.getByRole("button", { name: "Add a picture" });
+    await expect.element(button).toBeVisible();
+    expect(view.pasteButton.query()).toBeNull();
+    const { width, height } = button.element().getBoundingClientRect();
+    expect(Math.min(width, height)).toBeGreaterThanOrEqual(44);
+
+    await button.click();
+    expect(picker.asked).toHaveLength(1);
+    const input = picker.asked[0]!;
+    // Pictures only opens Android's picture picker; one picture makes a single tap enough there.
+    expect([input.accept, input.multiple]).toEqual(["image/*", false]);
+
+    // The picker blurs the editor, which closes the phone's composer.
+    await view.closeByBlur();
+    const files = new DataTransfer();
+    files.items.add(new File([PNG], "image.png", { type: "image/png" }));
+    input.files = files.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    await expect.element(view.picture).toBeVisible();
+  },
+);
+
+it("on Android the paperclip still takes any file, and several", async () => {
+  using _android = reportAndroid();
+  await using _view = await openPhoneComposer("thread-picture-paperclip");
+  using picker = holdFilePicker();
+  await page.getByRole("button", { name: "Attach files" }).click();
+  expect(picker.asked.map((input) => [input.accept, input.multiple])).toEqual([["", true]]);
+});
+
+it("on Android the picture button needs no clipboard, which a page on plain HTTP lacks", async () => {
+  using _android = reportAndroid();
+  using _clipboard = vi
+    .spyOn(Navigator.prototype, "clipboard", "get")
+    .mockReturnValue({} as Clipboard);
+  await using _view = await openPhoneComposer("thread-picture-no-clipboard");
+  await expect.element(page.getByRole("button", { name: "Add a picture" })).toBeVisible();
+});
+
+it("on Android there is no picture button with a mouse, nor where the server takes no files", async () => {
+  using _android = reportAndroid();
+  const button = page.getByRole("button", { name: "Add a picture" });
+  {
+    await using _view = await openPhoneComposer("thread-picture-mouse", { touch: false });
+    await expect.element(page.getByRole("button", { name: "Attach files" })).toBeVisible();
+    expect(button.query()).toBeNull();
+  }
+  await using view = await openPhoneComposer("thread-picture-no-files", {
+    open: false,
+    takesFiles: false,
+  });
+  await expect.element(view.closed).toBeVisible();
+  expect(button.query()).toBeNull();
 });
 
 it("a stashed prompt ending in a file chip restores with the chip", async () => {
