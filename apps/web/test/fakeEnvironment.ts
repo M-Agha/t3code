@@ -82,6 +82,7 @@ const descriptor = {
     threadStop: true,
   },
 };
+const { fileAttachments: _, ...capabilitiesWithoutFiles } = descriptor.capabilities;
 const auth = {
   policy: "loopback-browser",
   bootstrapMethods: ["one-time-token"],
@@ -121,11 +122,15 @@ const makeServerConfig = (
   supportsIssues = false,
   settings: Record<string, unknown> = {},
   scratchWorkspaceRoot?: string,
+  takesFiles = true,
 ): ServerConfig => ({
   ...decodeServerConfig({
     environment: {
       ...descriptor,
-      capabilities: { ...descriptor.capabilities, issues: supportsIssues },
+      capabilities: {
+        ...(takesFiles ? descriptor.capabilities : capabilitiesWithoutFiles),
+        issues: supportsIssues,
+      },
     },
     auth,
     cwd: "/workspace/render",
@@ -678,6 +683,8 @@ export function installFakeEnvironment(
     readonly providers?: ReadonlyArray<unknown>;
     readonly settings?: Record<string, unknown>;
     readonly scratchWorkspaceRoot?: string;
+    /** False: a server that takes no attached files. */
+    readonly takesFiles?: boolean;
     /** Groups the project with its copy on another machine. */
     readonly repositoryIdentity?: OrchestrationProjectShell["repositoryIdentity"];
   },
@@ -689,6 +696,7 @@ export function installFakeEnvironment(
       fixtures.some((thread) => (thread.issues?.length ?? 0) > 0),
       options?.settings,
       options?.scratchWorkspaceRoot,
+      options?.takesFiles,
     ),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
   };

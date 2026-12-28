@@ -112,6 +112,7 @@ reasons are the ones they accepted.
 | `(fork) phone: the header's menu shows its toggles' icons`                                            | Tundra on the phone           |
 | `(fork) phone: Enter on an Android phone adds a line, and never sends`                                | Tundra on the phone           |
 | `(fork) phone: a swipe closes the sidebar and the right panel's sheet`                                | Tundra on the phone           |
+| `(fork) phone: a Paste button puts the clipboard into the message`                                    | Tundra on the phone           |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -3465,6 +3466,28 @@ Safari: what only a device can show is in each item.
   sent as synthetic events. Device only: the system's edge gestures beside it, a real pen, Safari, and
   how it feels.
 
+- **A Paste button.** The owner (2026-12-27): "I take a screenshot, it's already in my clipboard, and
+  then I paste it". Their Brave answers the Samsung keyboard's own paste with "does not support image
+  pasting here" (Chromium's `kAndroidMediaInsertion` is off by default). `ComposerPasteButton`
+  (`chat/`) sits beside the paperclip and on the closed composer, so one tap is enough there. It shows
+  on a coarse pointer where `navigator.clipboard.read` exists, wherever a file can be attached. The
+  read is the tap's first act, since a browser allows it only there. What it brings is handed to the
+  editor as an ordinary `paste` event, so size limits, folding, links and the offer to store a key are
+  the paste's own. _Rejected:_ calling the attachment intake directly (text would need a second path).
+  The browser's question blurs the editor, which closes the composer and unmounts the button, so the
+  editor is looked up when the answer comes. A focused editor is left and entered again first, which
+  ends the word a phone's keyboard is almost always composing (text put beside an open one garbles
+  it); as any blur does, it also releases the typing guard. A send meanwhile is stopped with a line,
+  as for any attachment on its way; one that already waits for another picture goes on. An empty
+  clipboard, a refused read and a paste nobody took each say so in a line: the last is an editor
+  closed to text, another chat by then, a page without one, or Firefox, which leaves out what a page
+  puts in the event. Tests: `ChatView.browser.test.tsx`, "Paste…" and "a picture that arrives after
+  the browser asked…", most with Chromium's real clipboard; `ComposerPasteButton.android.browser.test.tsx`,
+  the open word, with the editor's Android branch; the offer to store a key was checked once by hand
+  (2026-12-27: the fake environment does not offer it). Device only: whether a Samsung
+  screenshot reaches the browser's clipboard or stays in the keyboard's own, where "Nothing to paste"
+  is the sign; the permission question; whether the leave and return makes a real keyboard flicker; Safari.
+
 - **Touch targets of 44 px.** Upstream's Button already gives a touch screen a 44 px hit area (its
   `::after`), but the drawn box stayed 24 to 32 px, so neighbours' hit areas overlapped (a reply's
   actions sat 24 px apart). On a coarse pointer, `COARSE_POINTER_BUTTON_TARGETS`
@@ -4491,6 +4514,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
        For the swipe, `apps/web/src/components/ui/sheet.tsx` (`swipeToClose`, and the drawer's parts
        where it is on), with the prop in `RightPanelSheet.tsx` and `ui/sidebar.tsx`: after a Base UI
        upgrade rerun `ui/swipe-sheet*.test.tsx`, as they rest on the drawer's behaviour.
+       For the Paste button, `apps/web/src/components/chat/ChatComposer.tsx` (`composerPasteButton`, in
+       the closed composer's row and beside the paperclip).
      - Phone alerts (its section), in tests: `apps/server/src/http.test.ts` (`sw.js`).
      - Prompt cache row (its section): `apps/web/src/components/chat/ThreadDetailsPanel.tsx`,
        `apps/web/src/components/chat/ThreadDetailsPanel.browser.test.tsx` (`ThreadDetailsContext`
