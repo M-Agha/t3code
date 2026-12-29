@@ -20,8 +20,8 @@ export const startJumpWhereOpened = async (
 ): Promise<void> => {
   const open = await readLinkedThreadOpen(viaEnvironmentId, target.environmentId);
   if (open === "unavailable") return;
-  // By name, so a way to open that upstream adds (6800's "unavailable") is a type error here: give
-  // its timeline's key, or return above when it shows none.
+  // By name, so one more answer from upstream's opener (since 6800 it can say "unavailable") is a type
+  // error here: give its timeline's key, or return above when it shows none.
   const timelineKey = {
     direct: scopedThreadKey(target),
     linked: linkedThreadTimelineKey({ viaEnvironmentId, ...target }),
