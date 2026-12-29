@@ -1,7 +1,7 @@
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useEffect } from "react";
 
-import { focusRaisesKeyboardQuery } from "../../lib/focusKeyboard";
+import { focusRaisesKeyboardQuery } from "../../lib/focusKeyboard"; // Fork (Tundra on the phone)
 import { restoreFocusOnThreadEnter } from "../../lib/terminalFocus";
 import { canReturnFocusTo, requestWorkspaceFocus } from "../../lib/workspaceFocus";
 
@@ -24,7 +24,7 @@ export function useFocusComposerOnThreadOpen(
         if (active?.matches("[data-sidebar-row] input, [data-draft-project-trigger]")) return;
         // Thread pop-outs leave conversation tabs in the main window.
         if (sideChatId && root.ownerDocument === document) {
-          if (window.matchMedia(focusRaisesKeyboardQuery()).matches) return;
+          if (window.matchMedia(focusRaisesKeyboardQuery()).matches) return; // Fork (Tundra on the phone)
           const selector = `[data-side-chat-pane="${CSS.escape(sideChatId)}"] [data-workspace-area="composer"] [contenteditable="true"]`;
           const editor = document.querySelector<HTMLElement>(selector);
           if (editor && canReturnFocusTo(editor)) {

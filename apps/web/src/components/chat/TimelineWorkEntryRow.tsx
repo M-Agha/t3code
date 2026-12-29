@@ -27,7 +27,6 @@ import {
 import { t3ToolResultIndicatesFailure } from "@t3tools/client-runtime/t3ToolSummary";
 import {
   threadActionReference,
-  threadSendMessageId,
   threadReadTarget,
   turnItemDetailRevision,
   turnItemNeedsDetailFetch,
@@ -71,11 +70,10 @@ import { workEntryDisplayLabel, workEntryReadOutput } from "./MessagesTimeline.l
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import type { MessageResolver } from "~/i18n/messages";
+import { withSentMessageJump } from "./openThreadAt"; // Fork (Message links)
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { FetchedToolOutput, TurnItemDetailStatus, V2ItemInspector } from "./V2ItemInspector";
 import { ThreadNameLink } from "./ThreadNameLink";
-// Fork (Message links): FORK.md, "Message links".
-import { startJumpWhereOpened } from "./openThreadAt";
 import { SubagentNotificationLink } from "./V2LifecycleRow";
 import {
   TimelineRowCtx,
@@ -411,7 +409,7 @@ export function ViewedImagesTimelineRow({
 
 function WorkEntryLogRow(props: WorkEntryRowProps) {
   const { workEntry, workspaceRoot, displayLabel, groupAnchorKey } = props;
-  const ctx = use(TimelineRowCtx);
+  const ctx = withSentMessageJump(use(TimelineRowCtx), workEntry.projectedItem?.item); // Fork (Message links)
   const serverIcon = useMcpServerIcon(workEntry.toolSource?.key);
   const gt = useGT();
   const m = useMessages();
@@ -434,18 +432,6 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const relatedThreads = canOpenThreads
     ? rowRelatedThreads(workEntry.projectedItem?.item, ctx.activeThreadEnvironmentId)
     : [];
-  // Fork (Message links): a send's link opens the thread at the message it left (FORK.md).
-  const sentMessageId = threadSendMessageId(workEntry.projectedItem?.item);
-  const openRelatedThread: typeof ctx.onOpenThread = (threadId, environmentId, intent) => {
-    ctx.onOpenThread(threadId, environmentId, intent);
-    if (sentMessageId === null) return;
-    const via = ctx.activeThreadEnvironmentId;
-    void startJumpWhereOpened(
-      via,
-      { environmentId: environmentId ?? via, threadId },
-      sentMessageId,
-    );
-  };
   const groupView = use(WorkGroupViewCtx);
   const expandedEntries =
     groupView?.state.expandedEntries ?? ctx.workGroupViewState.expandedEntries;
@@ -734,7 +720,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       key={`${reference.environmentId ?? ""}:${reference.threadId}`}
       environmentId={ctx.activeThreadEnvironmentId}
       reference={reference}
-      onOpenThread={openRelatedThread}
+      onOpenThread={ctx.onOpenThread}
     />
   );
   const rowToggleProps = canExpandProjectedItem

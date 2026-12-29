@@ -2,11 +2,14 @@
 // `onOpenThread`; a t3_thread_send row's link also opens it at the message the send left there.
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { threadSendMessageId } from "@t3tools/client-runtime/work-log/item-detail";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 
 import { linkedThreadTimelineKey } from "../../linkedThreadSurface";
 import { readLinkedThreadOpen } from "../../state/linkedThreadView";
 import { usePinnedJumpStore } from "./pinnedJumpStore";
+import type { TimelineRowSharedState } from "./timelineRowContext";
 
 /**
  * Starts the jump under the key of the timeline upstream's opener shows `target` in. Call it beside
@@ -27,4 +30,30 @@ export const startJumpWhereOpened = async (
     linked: linkedThreadTimelineKey({ viaEnvironmentId, ...target }),
   }[open];
   usePinnedJumpStore.getState().start(timelineKey, messageId);
+};
+
+/**
+ * A row's context, whose opener also jumps to the message a t3_thread_send left in the thread. Only
+ * the row's related threads open through it on such a row; any other row keeps `ctx` as it is.
+ */
+export const withSentMessageJump = (
+  ctx: TimelineRowSharedState,
+  item: OrchestrationV2TurnItem | undefined,
+): TimelineRowSharedState => {
+  const sentMessageId = threadSendMessageId(item);
+  if (sentMessageId === null) return ctx;
+  const onOpenThread: TimelineRowSharedState["onOpenThread"] = (
+    threadId,
+    environmentId,
+    intent,
+  ) => {
+    ctx.onOpenThread(threadId, environmentId, intent);
+    const via = ctx.activeThreadEnvironmentId;
+    void startJumpWhereOpened(
+      via,
+      { environmentId: environmentId ?? via, threadId },
+      sentMessageId,
+    );
+  };
+  return { ...ctx, onOpenThread };
 };
