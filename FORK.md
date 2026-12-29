@@ -140,6 +140,7 @@ reasons are the ones they accepted.
 | `(fork) phone: a thread in its own window is judged by that window, and one in a tab keeps its panel` | Tundra on the phone           |
 | `(fork) phone: a linked pull request's menu button takes taps in its own row, all of it`              | Tundra on the phone           |
 | `(fork) phone: a long press on a reply or a file's line shows Cite and its neighbours`                | Tundra on the phone           |
+| `(fork) phone: a quote's comment box stays when the keyboard scrolls the quote away`                  | Tundra on the phone           |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
@@ -3846,7 +3847,9 @@ Safari: what only a device can show is in each item.
   drops the selection. A hold on a link or a picture selects nothing, so it shows none.
   It stands 36 px below the selection, under the browser's handles; where the composer leaves no room
   there, 64 px above it, over the browser's own bar; else at the foot of the open chat. Its buttons are
-  44 px (`forkTouch.css`). A mouse, its right click included, and a pen are as upstream has them.
+  44 px (`forkTouch.css`). The box for a comment that opens after Cite stands by the quote; when the
+  keyboard scrolls the quote away it stands on the composer, closed or open (`AssistantCitationChip.tsx`:
+  a closed composer hides the pencil it stood on, and the box went with it). A mouse, its right click included, and a pen are as upstream has them.
   The file viewer's Quote and Comment go by the same observer and get the same. An HTML preview's
   selection is watched inside its frame by its own script, so there only the buttons' size changes.
   Seams: `lib/selectionActions.ts` (`touch`), `AssistantSelectionToolbar.tsx` (`composerInset`,
@@ -4982,8 +4985,9 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `min-w-28`); for a long press on Send, `apps/web/src/components/chat/ComposerPrimaryActions.tsx`
        and `ChatComposer.tsx`'s closed Send. For Cite with a finger, `apps/web/src/lib/selectionActions.ts`,
        `apps/web/src/components/chat/AssistantSelectionToolbar.tsx`,
-       `apps/web/src/components/chat/MessagesTimeline.tsx` (its `composerInset`) and
-       `apps/web/src/components/files/FileSelectionToolbar.tsx`.
+       `apps/web/src/components/chat/MessagesTimeline.tsx` (its `composerInset`),
+       `apps/web/src/components/files/FileSelectionToolbar.tsx` and
+       `apps/web/src/components/chat/AssistantCitationChip.tsx` (`closed`).
      - Prompt cache row (its section): `apps/web/src/components/chat/ThreadDetailsPanel.tsx`,
        `apps/web/src/components/chat/ThreadDetailsPanel.browser.test.tsx` (`ThreadDetailsContext`
        needs `cache`, so an upstream test that renders it gets `cache={null}`).

@@ -246,7 +246,7 @@ export function AssistantCitationChip({
   const [scrolledSource, setScrolledSource] = useState<AssistantCitationSourceAnchor>();
   const [pencil, setPencil] = useState<{
     source: AssistantCitationSourceAnchor | null;
-    contextElement: HTMLButtonElement;
+    contextElement: HTMLElement;
     getBoundingClientRect: () => DOMRect;
   }>();
   const draftCommentRef = useRef<string | null>(null);
@@ -292,9 +292,12 @@ export function AssistantCitationChip({
     const trigger = triggerRef.current;
     if (!commentOpen || !trigger) return;
     const composer = trigger.closest("[data-composer-rich-text]");
+    // Fork (Cite with a finger): a phone's closed composer hides its editor, chip and pencil included.
+    const closed = trigger.closest<HTMLElement>('[data-chat-composer-mobile-collapsed="true"]');
     const fallback = {
-      contextElement: trigger,
+      contextElement: closed ?? trigger,
       getBoundingClientRect: () => {
+        if (closed) return closed.getBoundingClientRect();
         const rect = trigger.getBoundingClientRect();
         const box = composer?.getBoundingClientRect();
         if (box) rect.y = Math.min(Math.max(rect.y, box.top), box.bottom - rect.height);

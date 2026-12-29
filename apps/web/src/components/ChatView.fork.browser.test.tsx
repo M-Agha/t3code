@@ -2094,6 +2094,27 @@ it("a word right above the composer has the bar over the browser's own", async (
   expect(barBox().bottom).toBeLessThan(line.getBoundingClientRect().top);
 });
 
+it("the comment box of a quote takes words with the keyboard up", async () => {
+  const { view, word } = await openReplyToHold("thread-cite-c");
+  await press(word, HOLD_MS);
+  await expect.element(selectionBar).toBeVisible();
+  await press(centreOf(citeButton.element()), 50);
+  const comment = page.getByRole("textbox", { name: /comment/i });
+  await expect.element(comment).toBeVisible();
+  await page.viewport(PHONE.width, 520);
+  await vi.waitFor(() => {
+    const box = comment.element().getBoundingClientRect();
+    expect(box.top).toBeGreaterThanOrEqual(0);
+    expect(box.bottom).toBeLessThanOrEqual(520);
+  });
+  await comment.fill("too vague");
+  await page.getByRole("button", { name: /^Save/ }).click();
+  await expect.element(comment).not.toBeInTheDocument();
+  // The composer is open or closed by now; its draft has the comment either way.
+  const draft = useComposerDraftStore.getState().getComposerDraft(view.secondRef);
+  expect(draft?.prompt).toContain("comment=too+vague");
+});
+
 // Fork (FORK.md, "A swipe closes a sheet"): with the app's styles, so the sheets have their size.
 it.each([
   ["phone", PHONE],
