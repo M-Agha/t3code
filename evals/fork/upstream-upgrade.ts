@@ -588,7 +588,7 @@ const readUpstream = Effect.fn("readUpstream")(function* (checkout: string) {
 });
 
 // The recorded role. None, or anything else, stops the run: a guess is wrong on one of the machines,
-// and a wrong upgrader races the other to force-push fork/main.
+// and a wrong upgrader races the other to push fork/main.
 const readRole = Effect.tryPromise({
   try: () => NodeFSP.readFile(roleFile(), "utf8"),
   catch: (error) =>
@@ -641,7 +641,7 @@ const readForkMain = Effect.fn("readForkMain")(function* (checkout: string) {
 });
 
 // The checkout, on a clean fork/main, moved to `sha` without a checkout of anything else: a reset,
-// which a fast-forward is one case of (fork/main is rebased, so it seldom is). A head that holds
+// which a fast-forward is one case of (the usual one, since upgrades merge). A head that holds
 // `sha` already stays, local commits and all; a reset never drops a commit origin's fork/main never
 // held, and anything else stops the run rather than lose work. Its head afterwards.
 const moveCheckout = Effect.fn("moveCheckout")(function* (checkout: string, sha: string) {
@@ -658,7 +658,7 @@ const moveCheckout = Effect.fn("moveCheckout")(function* (checkout: string, sha:
       new Error(`${checkout} has changes: ${dirty.split("\n").slice(0, 5).join("; ")}`),
     );
   }
-  // upstream-sync.ts's rebase carries commits on top of origin's fork/main.
+  // Commits on top of origin's fork/main stay below the merge upstream-sync.ts makes.
   if (yield* contains(checkout, "HEAD", sha)) return yield* git("rev-parse", "HEAD");
   // What origin's fork/main held, per its reflog (old and new values; zeros: none). Without one
   // (reftable, or entries gc expired, after 30 days for commits it no longer holds) only `sha`
@@ -706,9 +706,9 @@ const buildCheckout = Effect.fn("buildCheckout")(function* (checkout: string) {
 });
 
 const Verify = Schema.Struct({
-  /** Each failure FORK.md's Known noise covers, with the entry that covers it. */
+  /** Each failure verify sorted as upstream's own or unsteady, with FORK.md's Known noise entry where one covers it. */
   knownNoise: Schema.Array(Schema.String),
-  /** Every other failure. */
+  /** Every failure verify calls new, and whatever else fails it. */
   newFailures: Schema.Array(Schema.String),
 });
 const NeedsOwner = Schema.Struct({
@@ -719,7 +719,8 @@ const NeedsOwner = Schema.Struct({
 const Built = Schema.Struct({
   outcome: Schema.Literal("built"),
   pushedSha: Schema.String,
-  backupBranch: Schema.String,
+  /** The commit that merged the target into fork/main, conflict resolutions and nothing else. */
+  mergeSha: Schema.String,
   // Only the reviewers' brief reads it now (the install takes build.sh's record); a value that is not
   // a fork version still pauses the run. For v7: make it optional or drop it.
   buildVersion: BuildVersion,
@@ -775,13 +776,13 @@ const upgradeBrief = (role: Role, upstream: Upstream, target: string) =>
     "What this workflow adds to the skill:",
     `- The target is fixed at ${target}: do not chase a newer Nightly.`,
     "- STOP BEFORE step 6, Install: the workflow asks the owner and installs. Hand over no install steps.",
-    "- Judge verify against FORK.md's Known noise, not by its exit code (it exits 1 when only Known noise fails).",
+    "- verify must exit 0: it passes over upstream's own failures and unsteady ones by itself, and every new failure is fixed before the push, in a commit after the merge.",
     `- ${noReview(role)}`,
     `- ${BUILD}`,
     `- ${WHEN_DONE}`,
     "",
     "Your result (t3_submit_output):",
-    "- Done: outcome \"built\", the pushed fork/main's full SHA, the backup branch, the build version, verify's failures split into Known noise (each with the entry that covers it) and new ones, and `report`: what plan listed and how each item was settled, each conflict and how it was resolved (FORK.md seams file by file), verify's result quoted with the baseline comparison, the live check, and where the plan, verify and build logs are.",
+    "- Done: outcome \"built\", the pushed fork/main's full SHA, the merge commit's SHA, the build version, verify's failures split into upstream's own or unsteady (each with FORK.md's Known noise entry where one covers it) and new ones, and `report`: what plan listed and how each item was settled, each conflict and how it was resolved (FORK.md seams file by file), verify's sorted lists quoted, what you read of each file it listed, the live check, and where the plan, verify and build logs are.",
     '- At every point the skill or FORK.md says to ask the owner: outcome "needs-owner" with the question in plain words and your pick. The owner\'s answer comes back in this thread.',
   ].join("\n");
 
@@ -792,20 +793,20 @@ const reviewBrief = (
   built: typeof Built.Type,
 ) =>
   [
-    `Read-only ${focus === "correctness" ? "CORRECTNESS" : "SIMPLICITY AND THE OWNER'S RULES"} review of an upstream rebase (a second reviewer covers ${focus === "correctness" ? "simplicity and the owner's rules" : "correctness"}).`,
+    `Read-only ${focus === "correctness" ? "CORRECTNESS" : "SIMPLICITY AND THE OWNER'S RULES"} review of an upstream merge (a second reviewer covers ${focus === "correctness" ? "simplicity and the owner's rules" : "correctness"}).`,
     "",
-    `Under review: the rebase of the owner's T3 Code fork (M-Agha/t3code, checkout ${upstream.checkout}) from upstream ${upstream.base} onto ${target} (${scope(upstream)}). fork/main = ${built.pushedSha}, pushed; the old head is ${built.backupBranch}. Built as ${built.buildVersion}, not yet installed: the install waits on this review.`,
+    `Under review: the merge of upstream ${target} into the owner's T3 Code fork (M-Agha/t3code, checkout ${upstream.checkout}), which was on ${upstream.base} (${scope(upstream)}). fork/main = ${built.pushedSha}, pushed; the merge is ${built.mergeSha}, and the old head its first parent. Built as ${built.buildVersion}, not yet installed: the install waits on this review.`,
     "Read only: do not switch branches, fetch, push or change files; start no app; ~/.t3 read-only (sqlite3 -readonly). Run focused tests with `cd <checkout> && env -u T3CODE_PORT -u T3CODE_HOST mise exec node@<engines.node> -- node_modules/.bin/vp test run <paths>`.",
-    `What the rebase changed in the fork's own patches: \`git -C ${upstream.checkout} range-diff ${upstream.base}..${built.backupBranch} ${target}..${built.pushedSha}\`. Runbook and the owner's rulings: FORK.md at ${built.pushedSha}.`,
+    `How each conflict was resolved: \`git -C ${upstream.checkout} show --remerge-diff ${built.mergeSha}\`. The fixes after it: \`git -C ${upstream.checkout} log -p ${built.mergeSha}..${built.pushedSha}\`. What changed in one file's fork patch, conflict or not: \`git diff ${upstream.base} ${built.mergeSha}^1 -- <file>\` against \`git diff ${target} ${built.pushedSha} -- <file>\`. Runbook and the owner's rulings: FORK.md at ${built.pushedSha}.`,
     "",
     "The upgrade agent's account:",
     built.report,
     "",
-    `Verify: Known noise ${JSON.stringify(built.verify.knownNoise)}; other failures ${JSON.stringify(built.verify.newFailures)}.`,
+    `Verify: upstream's own or unsteady ${JSON.stringify(built.verify.knownNoise)}; new failures ${JSON.stringify(built.verify.newFailures)}.`,
     "",
     focus === "correctness"
-      ? "Look hardest at: each conflict resolution (lost or misplaced entries in lists that grew on both sides), every fix the rebase added (right, complete, tested), the migrations the target adds against the fork's reads and scripts/fork/auto-install.sh's SQL, and upstream changes to the seams FORK.md lists."
-      : `The owner's rules: ${NodePath.join(NodeOS.homedir(), ".claude", "rules", "minimal.md")} and engineering-standards.md beside it. Look for: resolutions that grew a seam more than needed, duplicated code from keep-both merges, FORK.md accuracy (base line, seams by full path, Known noise tags), and each fork commit whole (fixups squashed into the right commit).`,
+      ? "Look hardest at: each conflict resolution (lost or misplaced entries in lists that grew on both sides), every file mergiraf merged alone (the account names them), every fix made after the merge (right, complete, tested), the migrations the target adds against the fork's reads and scripts/fork/auto-install.sh's SQL, and upstream changes to the seams FORK.md lists."
+      : `The owner's rules: ${NodePath.join(NodeOS.homedir(), ".claude", "rules", "minimal.md")} and engineering-standards.md beside it. Look for: resolutions that grew a seam more than needed, duplicated code from keep-both merges, FORK.md accuracy (base line, seams by full path, Known noise tags), and a merge commit that holds conflict resolutions only, each fix in a commit of its own after it.`,
     "",
     WHEN_DONE,
     "Your result (t3_submit_output): every finding, most severe first, with severity P1 (blocks the install), P2 or P3, file and line (line null when none applies), a concrete failure scenario, the fix, and whether you verified it or inferred it. No findings is an empty list.",
@@ -820,7 +821,7 @@ const fixBrief = (role: Role, findings: ReadonlyArray<{ readonly id: string } & 
         `${finding.id} (${finding.severity}, ${finding.verified ? "verified" : "inferred"}) ${finding.file}${finding.line === null ? "" : `:${finding.line}`}: ${finding.scenario} Fix: ${finding.fix}`,
     ),
     "",
-    "Fold each fix into the fork commit it belongs to (`git commit --fixup=<commit>`, then FORK.md step 4's autosquash), run verify again, rebuild with scripts/fork/build.sh, and push fork/main with the leased command verify prints. Stop before Install, as before.",
+    "Make each fix a commit of its own on fork/main (nothing pushed is amended, rebased or force-pushed), push it to the upgrade's branch and run verify again as the skill's step 4 says, rebuild with scripts/fork/build.sh, and push with `git push origin fork/main`. Stop before Install, as before.",
     noReview(role),
     BUILD,
     WHEN_DONE,
@@ -964,7 +965,7 @@ const canUpgrade = Effect.fn("canUpgrade")(function* (checkout: string) {
     try: () => NodeFSP.access(skillFile(), NodeFSP.constants.R_OK),
     catch: () => new Error(`no t3code-fork skill at ${skillFile()}`),
   });
-  // A rebase rewrites every fork commit as this identity, into a public repository. git var
+  // The merge and its fixes are committed as this identity, into a public repository. git var
   // resolves it as a commit would: user.email, author/committer.email and the environment.
   const email = (ident: string) =>
     Effect.map(exec("git", ["var", ident], { cwd: checkout }), (line) =>
@@ -1037,7 +1038,7 @@ const install = Effect.fn("install")(function* (
 });
 
 // The installer's run once fork/main is not the commit the Tundra app was built from: asks, then
-// moves the checkout to it, builds and launches the install. It never rebases, reviews or pushes.
+// moves the checkout to it, builds and launches the install. It never merges, reviews or pushes.
 const buildForkMain = Effect.fn("buildForkMain")(function* (
   self: string,
   forkMain: ForkMain,
@@ -1152,9 +1153,9 @@ const moveToOrigin = Effect.fn("moveToOrigin")(function* (checkout: string, base
   return sha;
 });
 
-// The upgrade, once the owner answered yes: the claims, the checkout moved to origin's fork/main (an
-// upgrade pushed from the other machine is no descendant of the local one), the agent and its
-// questions, both reviews, one fix round, and the install question.
+// The upgrade, once the owner answered yes: the claims, the checkout moved to origin's fork/main (the
+// other machine may have pushed since the morning), the agent and its questions, both reviews, one
+// fix round, and the install question.
 const upgradeAndInstall = Effect.fn("upgradeAndInstall")(function* (
   self: string,
   role: Role,
@@ -1372,13 +1373,13 @@ type TriggerOf<F> =
     : never;
 const EIGHT_O_CLOCK = daily("08:00") as TriggerOf<typeof HandOrTick.Type>;
 
-// Version 10 reads which app this Mac is on (`desktop-app`). Version 8 (a run started by hand, with no `scheduledAt`, reads its due time in `started-at` and
-// offers an installer's upgrade at once, FORK.md "Run now"). Version 7 is not kept: the server holds
-// a file back while it drops a version with unfinished runs, and loads it once they end
+// Version 11: an upgrade merges the target, so `Built` names the merge commit, not a backup branch.
+// Version 10, which reads which app this Mac is on (`desktop-app`), is not kept: the server holds a
+// file back while it drops a version with unfinished runs, and loads it once they end
 // (WorkflowRuntime.ts, HELD_RETRY).
 export default workflow(
   NAME,
-  { version: 10, payload: HandOrTick, triggers: [EIGHT_O_CLOCK] },
+  { version: 11, payload: HandOrTick, triggers: [EIGHT_O_CLOCK] },
   Effect.fn(function* (tick, self) {
     // Only the schedule says when a run was due; one started by hand (Run now, `t3 workflow start`)
     // is due when it starts, read in a step so a replay gets the same time.
@@ -1515,7 +1516,7 @@ export default workflow(
             ? `fork/main is on ${upstream.base}, first seen behind today.`
             : `The personal Mac hasn't upgraded the fork: fork/main has been on ${upstream.base} since ${since}'s run.`,
           `Upgrade here from ${upstream.base} to ${target}? (${scope(upstream)})`,
-          `This Mac rebases, verifies, runs the ${REVIEWERS.installer.names} reviews and pushes fork/main, then asks before installing.`,
+          `This Mac merges it, verifies, runs the ${REVIEWERS.installer.names} reviews and pushes fork/main, then asks before installing.`,
           ...(held === null ? [] : [takesOver(held, "Upgrade here")]),
         ].join(" "),
         choices: ["Upgrade here", "Wait"],
