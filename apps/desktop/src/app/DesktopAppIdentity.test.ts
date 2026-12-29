@@ -157,32 +157,26 @@ describe("DesktopAppIdentity", () => {
     ),
   );
 
-  it.effect.each([{ stage: "Fork", environment: {} }])(
-    "uses a valid native User-Agent product name for $stage",
-    ({ stage, environment }) => {
-      const calls: ElectronAppCalls = {
-        setAboutPanelOptions: [],
-        setDockIcon: [],
-        setName: [],
-      };
+  it.effect("uses the Fork runtime name and About panel title", () => {
+    const calls: ElectronAppCalls = {
+      setAboutPanelOptions: [],
+      setDockIcon: [],
+      setName: [],
+    };
 
-      return withIdentity(
-        Effect.gen(function* () {
-          const identity = yield* DesktopAppIdentity.DesktopAppIdentity;
-          yield* identity.configure;
+    return withIdentity(
+      Effect.gen(function* () {
+        const identity = yield* DesktopAppIdentity.DesktopAppIdentity;
+        yield* identity.configure;
 
-          const runtimeName = calls.setName[0];
-          assert.isDefined(runtimeName);
-          assert.equal(runtimeName, `T3 Code ${stage}`);
-          assert.match(runtimeName.replaceAll(" ", ""), /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/);
-          // Fork (Tundra branding): the About panel shows Tundra, while setName keeps the old name.
-          assert.deepInclude(calls.setAboutPanelOptions[0], {
-            applicationName: "Tundra",
-            credits: "An unofficial fork based on the T3 Code source code.",
-          });
-        }),
-        { calls, environment },
-      );
-    },
-  );
+        assert.strictEqual(calls.setName[0], "T3 Code Fork");
+        // Fork (Tundra branding): the About panel shows Tundra, while setName keeps the old name.
+        assert.deepInclude(calls.setAboutPanelOptions[0], {
+          applicationName: "Tundra",
+          credits: "An unofficial fork based on the T3 Code source code.",
+        });
+      }),
+      { calls },
+    );
+  });
 });
