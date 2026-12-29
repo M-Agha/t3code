@@ -4,34 +4,16 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
+import { fakeMergiraf, forkRepo, logged, mergedRepo, NEW, OLD } from "./testing.ts";
 import {
-  fakeGitHub,
-  fakeMergiraf,
-  fakeVp,
-  forkRepo,
-  NEW,
-  OLD,
-  verifiable,
-  verifiableFork,
-  type FakeJob,
-  type ForkRepo,
-} from "./testing.ts";
-import {
-  lost,
-  lostTitles,
   MUST_RUN,
   mustRunProblems,
   patchChanges,
-  testTitles,
   verifyRefusal,
   type VerifyState,
 } from "./verify.ts";
 
 const read = (file: string) => NodeFS.readFileSync(file, "utf8");
-const logged = (log: string) =>
-  read(log)
-    .split("\n")
-    .filter((line) => line !== "");
 
 describe("what verify reads before it runs anything", () => {
   it("refuses a rebase, an uncommitted merge, changes, and another branch", () => {
@@ -41,38 +23,6 @@ describe("what verify reads before it runs anything", () => {
     expect(verifyRefusal({ ...ok, merging: true })).toContain("the merge is not committed");
     expect(verifyRefusal({ ...ok, dirty: true })).toContain("untracked files");
     expect(verifyRefusal({ ...ok, branch: "(detached)" })).toContain("HEAD is (detached)");
-  });
-  it("counts what is lost, so one test of two with a name is missed too", () => {
-    expect(lost(["a", "b", "b"], ["b", "a"])).toEqual(["b"]);
-    expect(lost(["a"], ["a", "c"])).toEqual([]);
-  });
-  it("reads a test's name whatever the call: each, effect, a modifier, any quote", () => {
-    expect(
-      testTitles(
-        [
-          'it("one", () => {});',
-          "it.effect('two', () => run);",
-          'test.each([[1, f(2)], [3, 4]])("three %s", () => {});',
-          "it.skipIf(process.platform === `win32`)(`four`, () => {});",
-          'it.effect(\n  "five \\"quoted\\"",\n  () => {});',
-          'const edit = submit("not a test");',
-        ].join("\n"),
-      ),
-    ).toEqual(["one", "two", "three %s", "four", 'five \\"quoted\\"']);
-  });
-  it("misses the target's tests and the fork's own, but not one either side meant to drop", () => {
-    const file = (...names: string[]) => names.map((name) => `it("${name}", x);`).join("\n");
-    const sides = {
-      base: file("old", "dropped by the fork", "dropped by upstream"),
-      before: file("old", "dropped by upstream", "the fork's"),
-      target: file("old", "dropped by the fork", "upstream's new"),
-      head: file("old", "upstream's new", "the fork's"),
-    };
-    expect(lostTitles(sides)).toEqual([]);
-    expect(lostTitles({ ...sides, head: file("old") })).toEqual(["upstream's new", "the fork's"]);
-    // A file new at the target, and one only the fork has.
-    expect(lostTitles({ base: null, before: null, target: file("n"), head: "" })).toEqual(["n"]);
-    expect(lostTitles({ base: null, before: file("f"), target: null, head: "" })).toEqual(["f"]);
   });
   it("tells the fork's own changed lines from upstream's moving around them", () => {
     const before = new Map([
@@ -120,41 +70,48 @@ describe("the tests that must run", () => {
   });
 });
 
-/** The fork repo with verify's needs in place and the next Nightly merged in. */
-const mergedRepo = (
-  body: (
-    repo: ForkRepo & {
-      readonly log: string;
-      readonly verify: ForkRepo["sync"];
-      /** A finished GitHub run of HEAD, which verify then finds. */
-      readonly onGitHub: (
-        jobs: ReadonlyArray<FakeJob>,
-        run?: Readonly<Record<string, unknown>>,
-      ) => void;
-    },
-  ) => void,
-  more: Parameters<typeof forkRepo>[1] = {},
-) =>
-  forkRepo(
-    (repo) => {
-      const log = fakeVp(repo.dir);
-      let env: Readonly<Record<string, string>> = { MERGIRAF: fakeMergiraf(repo.dir) };
-      const merged = repo.sync(["merge", "--target", NEW], env);
-      expect(merged.status, merged.out).toBe(0);
-      body({
-        ...repo,
-        log,
-        verify: (args) => repo.sync(["verify", "--target", NEW, ...args], env),
-        onGitHub: (jobs, run) => {
-          env = { ...env, ...fakeGitHub(repo, jobs, run) };
-        },
-      });
-    },
-    {
-      upstream: { ...verifiable, ...more.upstream },
-      fork: { ...verifiableFork(), ...more.fork },
-      ...(more.next === undefined ? {} : { next: more.next }),
-    },
+/** Sends verify a SIGTERM, to it alone, as `kill` does, once each file is there and holds its text. */
+const stopWhen = (
+  dir: string,
+  ready: ReadonlyArray<readonly [file: string, text: string]>,
+): unknown => {
+  const script = NodePath.join(dir, "scripts/fork/upstream-sync.ts");
+  const stop = `
+    const fs = require("node:fs");
+    const child = require("node:child_process").spawn(process.execPath, ${JSON.stringify([script, "verify", "--target", NEW])}, { stdio: "ignore" });
+    const has = ([file, text]) => fs.existsSync(file) && fs.readFileSync(file, "utf8").includes(text);
+    const wait = setInterval(() => {
+      if (!${JSON.stringify(ready)}.every(has)) return;
+      clearInterval(wait);
+      child.kill("SIGTERM");
+    }, 50);
+    child.on("close", (code, signal) => { clearInterval(wait); console.log(JSON.stringify({ code, signal })); });`;
+  const { stdout } = NodeChildProcess.spawnSync(process.execPath, ["-e", stop], {
+    cwd: dir,
+    encoding: "utf8",
+    env: { ...process.env, MERGIRAF: fakeMergiraf(dir) },
+    timeout: 60_000,
+  });
+  return JSON.parse(stdout);
+};
+/** A `gt` that writes each app's catalog from its source, as `gt generate` does; `held` makes it hang. */
+const fakeGt = (held = "") => `const fs = require("node:fs");
+const copy = fs.readFileSync("src/copy.ts", "utf8");
+if (copy.includes("no such tag")) { console.error("gt: cannot parse"); process.exit(1); }
+if (copy.includes("stray")) fs.writeFileSync("src/i18n/translations/de.json", "{}");
+const words = [...copy.matchAll(/"([^"]+)"/g)].map(([, text]) => [text, text]);
+fs.writeFileSync("src/i18n/translations/en.json", JSON.stringify(Object.fromEntries(words)));
+if (${JSON.stringify(held)}) { fs.writeFileSync(${JSON.stringify(held)}, ""); setTimeout(() => {}, 60_000); }
+`;
+const APPS = ["apps/web", "apps/mobile", "apps/desktop"];
+const catalog = (app: string) => `${app}/src/i18n/translations/en.json`;
+/** Each app's source and its catalog, in step. */
+const catalogs = (): Record<string, string> =>
+  Object.fromEntries(
+    APPS.flatMap((app) => [
+      [`${app}/src/copy.ts`, 'm("Settings");\n'],
+      [catalog(app), '{"Settings":"Settings"}'],
+    ]),
   );
 
 describe("verify, in a repo of its own", () => {
@@ -166,7 +123,7 @@ describe("verify, in a repo of its own", () => {
         const { status, stdout, out } = verify([]);
         expect(status, out).toBe(1);
         expect(out).not.toMatch(/Nothing to resume|starts over|run vp i if|does not start here/);
-        expect(out).not.toContain("gone from files the fork edits");
+        expect(out).not.toMatch(/are gone|is gone|stopped running|Accepted with/);
         expect(out).toContain("It runs here: origin is not on GitHub.");
         const sorted = stdout.slice(stdout.indexOf("== The suite, sorted"));
         expect(sorted).toMatch(
@@ -193,7 +150,7 @@ describe("verify, in a repo of its own", () => {
           "run a pkgs/a/a.test.ts",
           "run a pkgs/a/new.test.ts",
           "run b pkgs/b/theirs.test.ts",
-          "install",
+          "install at the target",
           "run a pkgs/a/new.test.ts at the target",
           "run b pkgs/b/theirs.test.ts at the target",
         ]);
@@ -245,7 +202,11 @@ describe("verify, in a repo of its own", () => {
         commit("(fork) from the other machine", { "other.ts": "" });
         git("switch", "-q", "fork/main");
         git("merge", "-q", "--no-ff", "--no-edit", "elsewhere");
-        const { status, out } = verify([]);
+        // In a file the fork edits a lost test is lost too: the edit names what it replaced.
+        const lost = verify([]);
+        expect(lost.status, lost.out).toBe(1);
+        expect(lost.out).toContain("  - [ ] pkgs/b/edited.test.ts::upstream's\n");
+        const { status, out } = verify(["--dropped", "pkgs/b/edited.test.ts::upstream's"]);
         expect(status, out).toBe(0);
         expect(out).toContain(
           `git show --remerge-diff ${merged.slice(0, 11)}: how each conflict was resolved`,
@@ -260,13 +221,10 @@ describe("verify, in a repo of its own", () => {
         );
         const plain = sync(["verify", "--target", NEW, "--resume"]).out;
         expect(plain).toContain(
-          "mergiraf does not start here, so what it solved alone is not marked",
+          "git's own merge runs, and leaves more conflicts, so what it solved alone is not marked",
         );
-        expect(plain).toContain("- [ ] a.ts: resolved by hand");
-        // In a file the fork edits a lost test is read, not refused: the edit may have replaced it.
-        expect(out).toMatch(
-          /gone from files the fork edits; read each\.\n\s+- \[ \] pkgs\/b\/edited\.test\.ts: "upstream's"/,
-        );
+        // The stand-in takes the fork's side whole; what mergiraf makes of a file is seldom one side's.
+        expect(plain).toContain("- [ ] a.ts: kept as the fork's");
         expect(out).toContain("- [ ] a.ts: the fork's own lines: 1 new, 1 gone");
         expect(out).toContain("- [ ] logo.bin: a binary file whose content differs");
         expect(out.split("a binary file whose content differs")).toHaveLength(2);
@@ -299,17 +257,18 @@ describe("verify, in a repo of its own", () => {
         });
         const { status, out } = verify([]);
         expect(status).toBe(1);
-        expect(out).toContain("1 test files of upstream's or the fork's are gone");
+        expect(out).toContain("1 files of upstream's or the fork's are gone");
         expect(out).toContain("  - [ ] pkgs/a/gone.test.ts");
-        expect(out).toContain(
-          `upstream's tests are gone from a file the fork did not edit: pkgs/a/a.test.ts: "adds"`,
-        );
+        expect(out).toContain("  - [ ] pkgs/a/a.test.ts::adds");
         expect(out).toContain('pkgs/a/must.test.ts has no describe("guard")');
         expect(out).toContain(`CEILING in scripts/fork/surface.ts was measured on ${OLD}`);
         expect(out).toContain("verify stopped before check:changed and the suite");
         expect(logged(log)).toEqual([]);
         const dropped = verify(["--dropped", "pkgs/a/gone.test.ts"]);
-        expect(dropped.out).not.toMatch(/are gone; name each one|gone\.test\.ts: "new upstream"/);
+        expect(dropped.out).not.toMatch(/are gone; name each one|gone\.test\.ts::new upstream/);
+        expect(dropped.out).toMatch(
+          /Accepted with --dropped[^\n]*\n {2}- \[ \] pkgs\/a\/gone\.test\.ts: /,
+        );
       },
       { next: { "pkgs/a/gone.test.ts": 'it("new upstream", "pass");\n' } },
     );
@@ -424,9 +383,8 @@ describe("verify, in a repo of its own", () => {
         // Each fails in one package and passes in the other, whichever ran last. The target has
         // neither, so it is not asked.
         expect(logged(log).filter((run) => /shared.*at the target/.test(run))).toEqual([]);
-        expect(out).toMatch(
-          /[^\n]*\n[^\n]*b: shared\/a\.test\.ts > in a[^\n]*\n[^\n]*a: shared\/b\.test\.ts > in b/,
-        );
+        for (const failure of ["b: shared/a.test.ts > in a", "a: shared/b.test.ts > in b"])
+          expect(out.slice(out.indexOf("3 new failures"))).toContain(`- [ ] ${failure}`);
       },
       {
         upstream: {
@@ -497,21 +455,11 @@ describe("verify, in a repo of its own", () => {
     });
   });
   it("passes a failed i18n check only for the fork's own copy, in catalogs it never edits", () => {
-    const apps = ["apps/web", "apps/mobile", "apps/desktop"];
-    const catalog = (app: string) => `${app}/src/i18n/translations/en.json`;
-    // What `gt generate` does to an app: its catalog holds the source's strings.
-    const gt = `const fs = require("node:fs");
-const copy = fs.readFileSync("src/copy.ts", "utf8");
-if (copy.includes("no such tag")) { console.error("gt: cannot parse"); process.exit(1); }
-if (copy.includes("stray")) fs.writeFileSync("src/i18n/translations/de.json", "{}");
-const words = [...copy.matchAll(/"([^"]+)"/g)].map(([, text]) => [text, text]);
-fs.writeFileSync("src/i18n/translations/en.json", JSON.stringify(Object.fromEntries(words)));
-`;
     mergedRepo(
-      ({ dir, git, write, commit, verify }) => {
-        for (const app of apps) write(`${app}/node_modules/gt/bin/main.js`, gt);
-        const run = (copy: string, files: Readonly<Record<string, string>> = {}) => {
-          commit("(fork) copy", { "apps/web/src/copy.ts": copy, ...files });
+      ({ git, write, commit, verify }) => {
+        for (const app of APPS) write(`${app}/node_modules/gt/bin/main.js`, fakeGt());
+        const run = (copy: string) => {
+          commit("(fork) copy", { "apps/web/src/copy.ts": copy });
           const { status, out } = verify([]);
           // Reading the drift leaves the catalogs as they are committed.
           expect(git("diff", "--name-only")).toBe("");
@@ -526,6 +474,20 @@ fs.writeFileSync("src/i18n/translations/en.json", JSON.stringify(Object.fromEntr
         const broken = run('m("Settings");\n// no such tag\n');
         expect(broken.status).toBe(1);
         expect(broken.out).toContain("apps/web: gt generate failed: gt: cannot parse");
+      },
+      { upstream: catalogs() },
+    );
+  });
+  it("fails an i18n check that leaves catalog files behind, or whose committed catalogs the fork edits", () => {
+    mergedRepo(
+      ({ dir, git, write, commit, verify }) => {
+        for (const app of APPS) write(`${app}/node_modules/gt/bin/main.js`, fakeGt());
+        const run = (copy: string, files: Readonly<Record<string, string>> = {}) => {
+          commit("(fork) copy", { "apps/web/src/copy.ts": copy, ...files });
+          const { status, out } = verify([]);
+          expect(git("diff", "--name-only")).toBe("");
+          return { status, out };
+        };
         const stray = run('m("Settings");\n// stray\n');
         expect(stray.status).toBe(1);
         expect(stray.out).toContain("generating left catalog files behind");
@@ -538,15 +500,87 @@ fs.writeFileSync("src/i18n/translations/en.json", JSON.stringify(Object.fromEntr
           `the fork changes committed catalogs, which it never should:\n${catalog("apps/web")}`,
         );
       },
-      {
-        upstream: Object.fromEntries(
-          apps.flatMap((app) => [
-            [`${app}/src/copy.ts`, 'm("Settings");\n'],
-            [catalog(app), '{"Settings":"Settings"}'],
-          ]),
-        ),
-      },
+      { upstream: catalogs() },
     );
+  });
+  it("passes a failed step the target fails the same way, and not one with a line of the fork's own", () => {
+    mergedRepo(
+      ({ commit, log, verify }) => {
+        const own = verify([]);
+        expect(own.status, own.out).toBe(0);
+        expect(own.out).toContain("upstream's own, as the target fails it the same way: check");
+        expect(logged(log).slice(0, 3)).toEqual([
+          "check",
+          "install at the target",
+          "check at the target",
+        ]);
+        commit("(fork) one more", {
+          "bad-types.ts": "theirs.ts:3:1 no such name\nours.ts:1:1 any",
+        });
+        const { status, out } = verify([]);
+        expect(status, out).toBe(1);
+        expect(out).toContain("upstream-sync: check:changed failed: check\n");
+        expect(out.slice(out.indexOf("verify FAILED:"))).toContain("check:changed failed");
+      },
+      { upstream: { "bad-types.ts": "theirs.ts:3:1 no such name" } },
+    );
+  });
+  it("puts the route tree back on every way out before its check has ended, and tells all it found", () => {
+    const tree = "apps/web/src/routeTree.gen.ts";
+    mergedRepo(({ dir, git, commit, verify }) => {
+      const parent = NodePath.dirname(dir);
+      git("rm", "-q", "pkgs/a/a.test.ts");
+      commit("(fork) lose a test, beside a route its tree lacks", {
+        "apps/web/src/routes/late.tsx": "",
+      });
+      const clean = () => expect(git("status", "--porcelain")).toBe("");
+      NodeFS.writeFileSync(NodePath.join(parent, "no-list"), "");
+      const failed = verify([]);
+      expect(failed.status, failed.out).toBe(1);
+      expect(failed.out).toMatch(/vp test list failed[^\n]*\na config threw\n/);
+      expect(failed.out).toContain("  - [ ] pkgs/a/a.test.ts");
+      expect(failed.out).not.toContain("commit it");
+      clean();
+      NodeFS.rmSync(NodePath.join(parent, "no-list"));
+
+      NodeFS.writeFileSync(NodePath.join(parent, "hold-list"), "");
+      expect(stopWhen(dir, [[NodePath.join(parent, "held"), ""]])).toMatchObject({
+        signal: "SIGTERM",
+      });
+      clean();
+      NodeFS.rmSync(NodePath.join(parent, "hold-list"));
+
+      NodeFS.rmSync(NodePath.join(dir, "node_modules"), { recursive: true });
+      const absent = verify([]);
+      expect(absent.status, absent.out).toBe(2);
+      expect(absent.out).toContain("vp does not start");
+      clean();
+      expect(NodeFS.existsSync(NodePath.join(dir, tree))).toBe(true);
+    });
+  });
+  it("puts a catalog back when a signal ends it amid the generator", () => {
+    mergedRepo(
+      ({ dir, git, write, commit }) => {
+        const held = NodePath.join(dir, "..", "held");
+        for (const app of APPS) write(`${app}/node_modules/gt/bin/main.js`, fakeGt(held));
+        commit("(fork) copy", { "apps/web/src/copy.ts": 'm("Settings");\nm("Show parked");\n' });
+        expect(stopWhen(dir, [[held, ""]])).toMatchObject({ signal: "SIGTERM" });
+        expect(git("status", "--porcelain")).toBe("");
+      },
+      { upstream: catalogs() },
+    );
+  });
+  it("runs again on --resume what exited red with a green report", () => {
+    mergedRepo(({ dir, log, verify }) => {
+      NodeFS.writeFileSync(NodePath.join(dir, "..", "odd-once"), "");
+      const { status, out } = verify([]);
+      expect(status, out).toBe(1);
+      expect(out).toContain("- [ ] b exited 1 and named no failure: read its output above");
+      NodeFS.writeFileSync(log, "");
+      const resumed = verify(["--resume"]);
+      expect(resumed.status, resumed.out).toBe(0);
+      expect(logged(log)).toEqual(["run b"]);
+    });
   });
   it("runs a test file no package runs once from the root, but none of a vendored repo's", () => {
     mergedRepo(({ commit, log, verify }) => {
@@ -588,7 +622,10 @@ fs.writeFileSync("src/i18n/translations/en.json", JSON.stringify(Object.fromEntr
 
         NodeFS.writeFileSync(log, "");
         expect(verify(["--resume"]).out).toMatch(/1 new failures:[^\n]*\n[^\n]*new\.test\.ts/);
-        expect(logged(log)).toEqual(["install", "run a pkgs/a/new.test.ts at the target"]);
+        expect(logged(log)).toEqual([
+          "install at the target",
+          "run a pkgs/a/new.test.ts at the target",
+        ]);
         expect(git("worktree", "list")).not.toContain(at);
       },
       { upstream: { "pkgs/a/new.test.ts": 'it("breaks", "pass");\n' } },
@@ -601,24 +638,11 @@ fs.writeFileSync("src/i18n/translations/en.json", JSON.stringify(Object.fromEntr
       const held = NodePath.join(parent, "held");
       NodeFS.writeFileSync(hold, "");
       const saved = NodePath.join(dir, ".git/upstream-sync/verify-6952.json");
-      // A SIGTERM to verify alone, as `kill` sends it, once package a is saved and b hangs.
-      const stop = `
-        const fs = require("node:fs");
-        const child = require("node:child_process").spawn(process.execPath, ${JSON.stringify([NodePath.join(dir, "scripts/fork/upstream-sync.ts"), "verify", "--target", NEW])}, { stdio: "ignore" });
-        const has = (file, text) => fs.existsSync(file) && fs.readFileSync(file, "utf8").includes(text);
-        const wait = setInterval(() => {
-          if (!has(${JSON.stringify(saved)}, '"a":') || !has(${JSON.stringify(held)}, "")) return;
-          clearInterval(wait);
-          child.kill("SIGTERM");
-        }, 50);
-        child.on("close", (code, signal) => { clearInterval(wait); console.log(JSON.stringify({ code, signal })); });`;
-      const stopped = NodeChildProcess.spawnSync(process.execPath, ["-e", stop], {
-        cwd: dir,
-        encoding: "utf8",
-        env: { ...process.env, MERGIRAF: fakeMergiraf(dir) },
-        timeout: 60_000,
-      });
-      expect(JSON.parse(stopped.stdout), stopped.stderr).toEqual({ code: null, signal: "SIGTERM" });
+      const stopped = stopWhen(dir, [
+        [saved, '"a":'],
+        [held, ""],
+      ]);
+      expect(stopped).toEqual({ code: null, signal: "SIGTERM" });
       // The hung script's own child is what a signal to the script alone would leave running.
       const pid = Number(read(held));
       const gone = () => {
@@ -691,6 +715,8 @@ describe("verify, with GitHub's run of the commit", () => {
               "pkgs/a/a.test.ts": { adds: "failed" },
               "pkgs/a/new.test.ts": { breaks: "failed" },
             },
+            // Two reports of one job can name a file: the pass in one hides no failure in the other.
+            again: { "pkgs/a/a.test.ts": { adds: "passed" } },
           },
           {
             name: "Packages",
@@ -764,7 +790,7 @@ describe("verify, with GitHub's run of the commit", () => {
       expect(partial.out).toContain("its job Server 1 has no report");
       expect(logged(log).slice(1).toSorted()).toEqual(["run a", "run b"]);
 
-      NodeFS.rmSync(NodePath.join(dir, "../github/jobs"));
+      NodeFS.rmSync(NodePath.join(dir, "../github/7/jobs"));
       const unread = verify([]);
       expect(unread.status, unread.out).toBe(0);
       expect(unread.out).toMatch(/It runs here: gh api repos\/someone\/fork\/.* failed: cat: /);

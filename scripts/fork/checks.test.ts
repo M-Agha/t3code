@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { catalogDriftProblem, checkSteps } from "./checks.ts";
+import { catalogDriftProblem, checkSteps, failedThereToo } from "./checks.ts";
 
 describe("check:changed's steps", () => {
   it("reads which it kept, which it left to the suite, and which failed or timed out", () => {
@@ -11,10 +11,10 @@ describe("check:changed's steps", () => {
       "Translations drifted",
       "",
       "> vp test (105 files)  FAIL  0.1s",
-      "upstream-sync: deferred to the full suite",
+      "deferred, run 1",
       "",
       "> vp react compiler (2 files)  FAIL  0.1s",
-      "upstream-sync: deferred to the full suite",
+      "deferred, run 1",
       "",
       "check:changed summary",
       "  pass  format  0.2s",
@@ -25,20 +25,52 @@ describe("check:changed's steps", () => {
       "  TIMEOUT: ran past 900s and was killed; this is not a check failure. Raise --timeout.",
       "  CI also runs: build",
     ].join("\n");
-    expect(checkSteps(output)).toEqual({
+    expect(checkSteps(output, "deferred, run 1")).toEqual({
       kept: ["format", "i18n", "knip"],
       deferred: ["test (105 files)", "react compiler (2 files)"],
       failed: ["i18n", "knip"],
     });
     // A test step that ran, and failed, is a failure like any other.
     expect(
-      checkSteps("> vp test (1 files)  FAIL  9.0s\nboom\n  FAIL  test (1 files)  9.0s"),
+      checkSteps(
+        "> vp test (1 files)  FAIL  9.0s\nboom\n  FAIL  test (1 files)  9.0s",
+        "deferred, run 1",
+      ),
     ).toEqual({
       kept: ["test (1 files)"],
       deferred: [],
       failed: ["test (1 files)"],
     });
-    expect(checkSteps("it broke before any step")).toEqual({ kept: [], deferred: [], failed: [] });
+    expect(checkSteps("it broke before any step", "x")).toEqual({
+      kept: [],
+      deferred: [],
+      failed: [],
+    });
+    // Another run's marker, as a failing check that quotes this file would print, defers nothing.
+    expect(checkSteps(output, "deferred, run 2").failed).toContain("test (105 files)");
+  });
+  it("lays a failed step on the target only when it prints there all that it prints here", () => {
+    type Step = readonly [name: string, ...said: string[]];
+    const failing = (...steps: Step[]) =>
+      `${steps.map(([name, ...said]) => `\n> vp ${name}  FAIL  1.0s\n${said.join("\n")}\n`).join("")}\ncheck:changed summary\n  FAIL  x  1.0s\n`;
+    const there = failing(
+      ["unused patches", "a@1.2.0 is unused"],
+      ["check", "e1 at a.ts:3:1", "Found 1"],
+    );
+    const asked = (...steps: Step[]) =>
+      failedThereToo(
+        steps.map(([name]) => name),
+        failing(...steps),
+        there,
+      );
+    expect(
+      asked(["unused patches", "a@1.2.0 is unused"], ["check", "e1 at a.ts:9:2", "Found 1"]),
+    ).toEqual(["unused patches", "check"]);
+    expect(asked(["check", "e1 at a.ts:3:1", "e2 at b.ts:1:1", "Found 2"])).toEqual([]);
+    expect(asked(["check", "e1 at a.ts:3:1", "e1 at a.ts:9:1", "Found 2"])).toEqual([]);
+    // The step passes there, or timed out here and printed nothing.
+    expect(asked(["knip", "unused file"])).toEqual([]);
+    expect(failedThereToo(["check"], "  TIMEOUT  check  killed after 900s", there)).toEqual([]);
   });
   it("accepts only new entries whose words the fork's own lines add", () => {
     const committed = { a: "Settings", b: ["Sign in to ", ["product"], "."] };

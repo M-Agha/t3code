@@ -206,7 +206,7 @@ export const verifiableFork = (): Files => {
 /**
  * A vp that starts no Vitest: it reports each test file as its text says. Every run is a line of the
  * log it returns. In the repo's parent folder, `hold` makes package b hang, in a child of its own,
- * and `no-install` fails every install.
+ * `hold-list` the listing of the tests, and `no-install` fails every install.
  */
 export const fakeVp = (dir: string): string => {
   const parent = NodePath.dirname(dir);
@@ -221,18 +221,22 @@ const fs = require("node:fs");
 const path = require("node:path");
 const args = process.argv.slice(2);
 const root = process.cwd();
-const log = (line) => fs.appendFileSync(${JSON.stringify(log)}, line + "\\n");
+const at = root === ${JSON.stringify(dir)} ? "" : root.endsWith("-before") ? " before the merge" : root.endsWith("-base") ? " at the base" : " at the target";
+const log = (line) => fs.appendFileSync(${JSON.stringify(log)}, line + at + "\\n");
+const hold = (name) => fs.existsSync(path.join(${JSON.stringify(parent)}, name));
 const tests = (dir) =>
   fs.readdirSync(dir, { recursive: true }).filter((file) => /\\.(test|story)\\.tsx?$/.test(file) && !file.includes("node_modules")).map((file) => path.join(dir, file));
 if (args[0] === "--version") process.exit(0);
 if (args[0] === "i") {
-  if (fs.existsSync(${JSON.stringify(NodePath.join(parent, "no-install"))})) { console.log("no registry"); process.exit(1); }
+  if (hold("no-install")) { console.log("no registry"); process.exit(1); }
   fs.mkdirSync(path.join(root, "node_modules/.bin"), { recursive: true });
   fs.copyFileSync(__filename, path.join(root, "node_modules/.bin/vp"));
   log("install");
 } else if (args[0] === "check") {
   log("check");
-  process.exitCode = fs.existsSync(path.join(root, "bad-types.ts")) ? 1 : 0;
+  // Each line of this file is an error the check prints.
+  const bad = path.join(root, "bad-types.ts");
+  if (fs.existsSync(bad)) { console.log("checking " + root + "/pkgs\\n" + fs.readFileSync(bad, "utf8")); process.exitCode = 1; }
 } else if (args[0] === "i18n") {
   process.exitCode = fs.existsSync(path.join(root, "apps/web/src/i18n")) ? 1 : 0;
 } else if (args[1] === "list") {
@@ -241,6 +245,8 @@ if (args[0] === "i") {
   const routes = fs.readdirSync(path.join(web, "routes"));
   if (routes.includes("broken.tsx")) console.error("conflicting routes");
   else fs.writeFileSync(path.join(web, "routeTree.gen.ts"), routes.join("\\n") + "\\n");
+  if (hold("hold-list")) { fs.writeFileSync(path.join(${JSON.stringify(parent)}, "held"), ""); setTimeout(() => {}, 60_000); }
+  if (hold("no-list")) { console.error("a config threw"); process.exit(1); }
   for (const file of tests(root))
     // No Vitest project includes a file under this folder.
     if (!file.includes("unlisted")) console.log("[root] " + path.relative(root, file));
@@ -249,9 +255,8 @@ if (args[0] === "i") {
   const given = args.filter((arg) => path.isAbsolute(arg));
   // No run reports a file under this folder.
   const named = given.filter((file) => !file.includes("/unreported/"));
-  const at = root === ${JSON.stringify(dir)} ? "" : " at the target";
-  log("run " + (pkg ?? "root") + (named.length > 0 ? " " + named.map((file) => path.relative(root, file)).join(" ") : "") + at);
-  if (pkg === "b" && named.length === 0 && fs.existsSync(${JSON.stringify(NodePath.join(parent, "hold"))})) {
+  log("run " + (pkg ?? "root") + (named.length > 0 ? " " + named.map((file) => path.relative(root, file)).join(" ") : ""));
+  if (pkg === "b" && named.length === 0 && hold("hold")) {
     const held = require("node:child_process").spawn("sleep", ["60"], { stdio: "inherit" });
     fs.writeFileSync(${JSON.stringify(NodePath.join(parent, "held"))}, String(held.pid));
   } else {
@@ -263,18 +268,24 @@ if (args[0] === "i") {
     const testResults = (given.length > 0 ? named : [...tests(path.join(root, "pkgs", pkg)), ...shared]).map((name) => {
       const group = [];
       const assertionResults = [];
-      for (const [, open, title, how] of fs.readFileSync(name, "utf8").matchAll(/describe\\("([^"]+)"|it\\("([^"]+)", "(\\w+)"\\)/g)) {
+      const said = [...fs.readFileSync(name, "utf8").matchAll(/describe\\("([^"]+)"|it(?:\\.effect)?\\("([^"]+)", "(\\w+)"\\)/gi)].flatMap(([, open, title, how]) =>
+        // A table makes one test a row: of rows.txt beside the file, or of its own \`// row\` lines.
+        how !== "rows" && how !== "table" ? [[open, title, how]] : (how === "rows" ? fs.readFileSync(path.join(path.dirname(name), "rows.txt"), "utf8").trim().split("\\n") : [...fs.readFileSync(name, "utf8").matchAll(/^\\/\\/ (.+)$/gm)].map(([, row]) => row)).map((row) => [open, title.replace("%s", row), "pass"]),
+      );
+      for (const [open, title, how] of said) {
         if (open !== undefined) { group.push(open); continue; }
         // The run ends before it writes a report: always, or when the file runs alone.
         if (how === "dies" || (how === "vanishes" && named.length > 0)) { console.log("Killed: 9"); process.exit(137); }
         const alone = named.length > 0;
         // lonely fails when its file runs alone, crowded when not; a package's name passes there only.
-        const fails = ["fail", "vanishes"].includes(how) || how === (alone ? "lonely" : "crowded") || (/^[ab]$/.test(how) && how !== pkg);
-        const status = fails ? "failed" : how === "skip" ? "skipped" : "passed";
+        const fails = ["fail", "vanishes", "why"].includes(how) || how === (alone ? "lonely" : "crowded") || (/^[ab]$/.test(how) && how !== pkg);
+        // gated is skipped where the checkout holds a file \`gate\`.
+        const status = fails ? "failed" : how === "skip" || (how === "gated" && fs.existsSync(path.join(root, "gate"))) ? "skipped" : "passed";
+        const why = how === "why" ? fs.readFileSync(path.join(root, "why.txt"), "utf8").trim() : title;
         // It passes, with an error no test caught.
         if (how === "outside") outside.push(path.relative(pkg === null ? root : path.join(root, "pkgs", pkg), name));
         failed ||= status === "failed";
-        assertionResults.push({ ancestorTitles: group, title, status, failureMessages: status === "failed" ? ["Error: " + title + "\\n    at x"] : [] });
+        assertionResults.push({ ancestorTitles: group, title, status, failureMessages: status === "failed" ? ["Error: " + why + "\\n    at x"] : [] });
       }
       return { name, status: assertionResults.some((test) => test.status === "failed") ? "failed" : "passed", message: "", assertionResults };
     });
@@ -284,7 +295,10 @@ if (args[0] === "i") {
     }
     const report = args.find((arg) => arg.startsWith("--outputFile.json=")).slice("--outputFile.json=".length);
     fs.writeFileSync(report, JSON.stringify({ testResults }));
-    process.exitCode = failed || outside.length > 0 ? 1 : 0;
+    // It exits 1 this once, with nothing in its report that says why.
+    const odd = pkg === "b" && named.length === 0 && hold("odd-once");
+    if (odd) fs.rmSync(path.join(${JSON.stringify(parent)}, "odd-once"));
+    process.exitCode = failed || odd || outside.length > 0 ? 1 : 0;
   }
 }
 `,
@@ -297,23 +311,30 @@ export interface FakeJob {
   readonly name: string;
   /** Test files and how each test ended: `{ "pkgs/a/a.test.ts": { adds: "passed" } }`; null uploads no report. */
   readonly files: Readonly<Record<string, Readonly<Record<string, string>>>> | null;
+  /** The same, in a second report of the job. */
+  readonly again?: FakeJob["files"];
   /** Default: `failure` when a test failed, else `success`. */
   readonly conclusion?: string;
   readonly failedStep?: string;
   readonly log?: string;
 }
 /**
- * A `gh` that answers for one GitHub run of the fork's tests, `run`, and the PATH that finds it. The
- * repo's origin then names GitHub; each call is a line of `gh.log` in the repo's parent folder.
+ * A `gh` that answers for one GitHub run of the fork's tests on `ref`, `run`, and the PATH that finds
+ * it; a second call with another ref adds that one's run. The repo's origin then names GitHub; each
+ * call is a line of `gh.log` in the repo's parent folder.
  */
 export const fakeGitHub = (
   { dir, git }: ForkRepo,
   jobs: ReadonlyArray<FakeJob>,
   run: Readonly<Record<string, unknown>> = {},
+  ref = "HEAD",
 ): Readonly<Record<string, string>> => {
-  const at = NodePath.join(dir, "..", "github");
+  const github = NodePath.join(dir, "..", "github");
+  const sha = git("rev-parse", ref);
+  const runId = ref === "HEAD" ? 7 : 8;
+  const at = NodePath.join(github, String(runId));
   NodeFS.rmSync(at, { recursive: true, force: true });
-  NodeFS.mkdirSync(at);
+  NodeFS.mkdirSync(at, { recursive: true });
   git("config", "remote.origin.url", "https://github.com/someone/fork.git");
   const put = (name: string, value: unknown) =>
     NodeFS.writeFileSync(
@@ -325,10 +346,10 @@ export const fakeGitHub = (
   const conclusion = (job: FakeJob) => job.conclusion ?? (failed(job) ? "failure" : "success");
   put("runs", [
     {
-      databaseId: 7,
+      databaseId: runId,
       attempt: 1,
-      url: "https://github.com/someone/fork/actions/runs/7",
-      headSha: git("rev-parse", "HEAD"),
+      url: `https://github.com/someone/fork/actions/runs/${runId}`,
+      headSha: sha,
       status: "completed",
       conclusion: jobs.some((job) => conclusion(job) !== "success") ? "failure" : "success",
       ...run,
@@ -336,8 +357,8 @@ export const fakeGitHub = (
   ]);
   put("jobs", {
     total_count: jobs.length,
-    jobs: jobs.map((job, id) => ({
-      id,
+    jobs: jobs.map((job, index) => ({
+      id: runId * 100 + index,
       name: job.name,
       conclusion: conclusion(job),
       started_at: "2026-12-29T02:50:00Z",
@@ -348,7 +369,10 @@ export const fakeGitHub = (
       ],
     })),
   });
-  const uploaded = jobs.flatMap((job, id) => (job.files === null ? [] : [{ ...job, id }]));
+  const uploaded = jobs.flatMap((job, index) =>
+    job.files === null ? [] : [{ ...job, id: runId * 100 + index }],
+  );
+  put("sha", sha);
   put("artifacts", {
     total_count: uploaded.length,
     artifacts: uploaded.map(({ name, id }) => ({
@@ -358,21 +382,24 @@ export const fakeGitHub = (
       created_at: "2026-12-29T02:58:00Z",
     })),
   });
-  for (const { id, files, log = "" } of uploaded) {
-    const report = NodePath.join(at, `pkgs_${id}.json`);
-    const testResults = Object.entries(files ?? {}).map(([file, tests]) => ({
-      name: `/home/runner/work/fork/fork/${file}`,
-      status: Object.values(tests).includes("failed") ? "failed" : "passed",
-      message: "",
-      assertionResults: Object.entries(tests).map(([name, status]) => ({
-        ancestorTitles: name.split(" > ").slice(0, -1),
-        title: name.split(" > ").at(-1),
-        status,
-        failureMessages: status === "failed" ? [`Error: ${name} on Linux`] : [],
-      })),
-    }));
-    NodeFS.writeFileSync(report, JSON.stringify({ testResults }));
-    NodeChildProcess.execFileSync("zip", ["-qj", NodePath.join(at, `zip-${id}`), report]);
+  for (const { id, files, again, log = "" } of uploaded) {
+    const reports = [files, ...(again === undefined ? [] : [again])].map((of, nth) => {
+      const report = NodePath.join(at, `pkgs_${id}_${nth}.json`);
+      const testResults = Object.entries(of ?? {}).map(([file, tests]) => ({
+        name: `/home/runner/work/fork/fork/${file}`,
+        status: Object.values(tests).includes("failed") ? "failed" : "passed",
+        message: "",
+        assertionResults: Object.entries(tests).map(([name, status]) => ({
+          ancestorTitles: name.split(" > ").slice(0, -1),
+          title: name.split(" > ").at(-1),
+          status,
+          failureMessages: status === "failed" ? [`Error: ${name} on Linux`] : [],
+        })),
+      }));
+      NodeFS.writeFileSync(report, JSON.stringify({ testResults }));
+      return report;
+    });
+    NodeChildProcess.execFileSync("zip", ["-qj", NodePath.join(at, `zip-${id}`), ...reports]);
     // As `gh run view --log` prints it: the job, the step and the time before each line.
     put(
       `log-${id}`,
@@ -383,20 +410,71 @@ export const fakeGitHub = (
     );
   }
   NodeFS.writeFileSync(
-    NodePath.join(at, "gh"),
+    NodePath.join(github, "gh"),
     `#!/bin/sh
-at=${JSON.stringify(at)}
+at=${JSON.stringify(github)}
 echo "$*" >> "$at/../gh.log"
 case "$*" in
-  "run list "*) cat "$at/runs" ;;
-  "run view --job "*) cat "$at/log-$4" ;;
-  *"/zip") id=\${2%/zip}; cat "$at/zip-\${id##*/}.zip" ;;
-  *"/jobs?"*) cat "$at/jobs" ;;
-  *"/artifacts?"*) cat "$at/artifacts" ;;
+  "run list "*) for run in "$at"/[78]; do case "$*" in *"$(cat "$run/sha")"*) cat "$run/runs"; exit ;; esac; done; echo "[]" ;;
+  "run view --job "*) cat "$at"/[78]/log-$4 ;;
+  *"/zip") id=\${2%/zip}; cat "$at"/[78]/zip-\${id##*/}.zip ;;
+  *"/jobs?"*) run=\${2%/jobs*}; cat "$at/\${run##*/}/jobs" ;;
+  *"/artifacts?"*) run=\${2%/artifacts*}; cat "$at/\${run##*/}/artifacts" ;;
   *) echo "no such call: $*" >&2; exit 1 ;;
 esac
 `,
     { mode: 0o755 },
   );
-  return { PATH: `${at}${NodePath.delimiter}${process.env.PATH ?? ""}` };
+  return { PATH: `${github}${NodePath.delimiter}${process.env.PATH ?? ""}` };
 };
+
+/**
+ * The fork repo with verify's needs in place and the next Nightly merged in. With `leaves`, files a
+ * merge stops on, `body` finds the merge stopped there.
+ */
+export const mergedRepo = (
+  body: (
+    repo: ForkRepo & {
+      readonly log: string;
+      readonly verify: ForkRepo["sync"];
+      /** A finished GitHub run of `ref` (HEAD), which verify then finds. */
+      readonly onGitHub: (
+        jobs: ReadonlyArray<FakeJob>,
+        run?: Readonly<Record<string, unknown>>,
+        ref?: string,
+      ) => void;
+    },
+  ) => void,
+  {
+    leaves = [],
+    ...more
+  }: Parameters<typeof forkRepo>[1] & {
+    readonly leaves?: ReadonlyArray<string>;
+  } = {},
+) =>
+  forkRepo(
+    (repo) => {
+      const log = fakeVp(repo.dir);
+      let env: Readonly<Record<string, string>> = { MERGIRAF: fakeMergiraf(repo.dir, leaves) };
+      const merged = repo.sync(["merge", "--target", NEW], env);
+      if (merged.status !== (leaves.length > 0 ? 1 : 0)) throw new Error(merged.out);
+      body({
+        ...repo,
+        log,
+        verify: (args) => repo.sync(["verify", "--target", NEW, ...args], env),
+        onGitHub: (jobs, run, ref) => {
+          env = { ...env, ...fakeGitHub(repo, jobs, run, ref) };
+        },
+      });
+    },
+    {
+      ...more,
+      upstream: { ...verifiable, ...more.upstream },
+      fork: { ...verifiableFork(), ...more.fork },
+    },
+  );
+/** The lines of a fake's log. */
+export const logged = (log: string): string[] =>
+  NodeFS.readFileSync(log, "utf8")
+    .split("\n")
+    .filter((line) => line !== "");
