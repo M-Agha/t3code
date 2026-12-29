@@ -300,6 +300,7 @@ const makeLaptop = (
     readonly threads?: (
       real: ThreadManagement.ThreadManagementService["Service"],
     ) => ThreadManagement.ThreadManagementService["Service"];
+    readonly links?: (real: PeerLinks.PeerLinks["Service"]) => PeerLinks.PeerLinks["Service"];
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -337,7 +338,12 @@ const makeLaptop = (
           getDescriptor: Effect.succeed(laptop),
         }),
       ),
-      Layer.provide(Layer.succeedContext(linking)),
+      Layer.provide(
+        Layer.effect(
+          PeerLinks.PeerLinks,
+          Effect.map(PeerLinks.PeerLinks, seenByTheMove.links ?? ((real) => real)),
+        ).pipe(Layer.provideMerge(Layer.succeedContext(linking))),
+      ),
       Layer.provide(
         Layer.effect(
           ThreadManagement.ThreadManagementService,
@@ -633,6 +639,12 @@ it.live("a move sent twice carries one reading of the rows, and a later pin stay
         items: [{ kind: "me", text: "Check the CI logs." }],
         parkedBy: "user",
       });
+      yield* a.orchestrator.dispatch({
+        type: "thread.pin",
+        commandId: CommandId.make("command:pin:laptop-login"),
+        threadId,
+        orderKey: "gm",
+      });
       const moving = yield* a.handoff
         .start({ threadId, environmentId: box.environmentId })
         .pipe(Effect.forkScoped);
@@ -645,7 +657,8 @@ it.live("a move sent twice carries one reading of the rows, and a later pin stay
 
       expect(sent).toHaveLength(2);
       expect(sent[1]).toEqual(sent[0]);
-      expect(sent[0]).toMatchObject({ forkThreadRows: { pins: [] } });
+      // The rows join upstream's own arguments, here where the thread was pinned.
+      expect(sent[0]).toMatchObject({ pin: { orderKey: "gm" }, forkThreadRows: { pins: [] } });
       const there = yield* b.decisions.snapshot(moved.threadId);
       expect(there.parked.map((item) => item.text)).toEqual(["Check the CI logs."]);
       expect(there.pinned).toEqual([]);
@@ -663,43 +676,121 @@ it.live("a pin lands on its own message past ones that share its role, time or t
       const { root, laptopRepo, boxRepo } = yield* makeRepos;
       const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
       const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
-      const a = yield* makeLaptop(laptopRepo, turns);
+      const reads: Array<unknown> = [];
+      let arrive: Effect.Effect<unknown> = Effect.void;
+      const a = yield* makeLaptop(laptopRepo, turns, undefined, {
+        // More messages arrive after the conversation is read, before its rows' messages are.
+        threads: (real) => ({
+          ...real,
+          getThreadRecords: (id, fields, options) =>
+            real.getThreadRecords(id, fields, options).pipe(
+              Effect.tap(() => {
+                if (options?.recentMessageLimit === undefined) return Effect.void;
+                reads.push(options);
+                return reads.length === 1 ? arrive : Effect.void;
+              }),
+            ),
+        }),
+      });
       yield* linkTo(a.links, b, "full-access");
       yield* createThread(a, laptopRepo);
       // Past the 200,000 characters a message is sent with; six of these fill the 4 MiB budget.
       const long = "\u8a9e".repeat(200_001);
       const history = [
-        // Three the budget leaves out, each the pinned one but for one thing: its time, its role, its text.
-        { role: "user", text: long, createdAt: "2026-10-06T10:00:00.000Z" },
-        { role: "assistant", text: long, createdAt: "2026-10-06T10:01:00.000Z" },
-        { role: "user", text: `Not ${long}`, createdAt: "2026-10-06T10:01:00.000Z" },
-        // The pinned one, the first that is sent, and its double.
+        // An exact twin of the first pinned one, which the budget leaves out.
+        { role: "user", text: long, createdAt: "2026-10-06T10:01:00.000Z" },
+        // Pinned, the first that is sent, and a twin that is sent too.
         { role: "user", text: long, createdAt: "2026-10-06T10:01:00.000Z" },
         { role: "user", text: long, createdAt: "2026-10-06T10:01:00.000Z" },
         { role: "assistant", text: long, createdAt: "2026-10-06T10:02:00.000Z" },
         { role: "assistant", text: long, createdAt: "2026-10-06T10:03:00.000Z" },
         { role: "assistant", text: long, createdAt: "2026-10-06T10:04:00.000Z" },
         { role: "assistant", text: long, createdAt: "2026-10-06T10:05:00.000Z" },
+        // Pinned, the last that is sent.
+        { role: "assistant", text: "Done.", createdAt: "2026-10-06T10:06:00.000Z" },
+        // Those that arrive, each the last one but for its role, its text or its time.
+        { role: "user", text: "Done.", createdAt: "2026-10-06T10:06:00.000Z" },
+        { role: "assistant", text: "Not done.", createdAt: "2026-10-06T10:06:00.000Z" },
+        { role: "assistant", text: "Done.", createdAt: "2026-10-06T10:07:00.000Z" },
       ] as const;
-      yield* a.sink.write({
-        events: history.flatMap((message, index) =>
-          ImportedHistory.importedMessageEvents({ prefix: "seed", threadId, index, message }),
-        ),
-      });
-      yield* a.decisions.setPinned({
-        threadId,
-        messageId: MessageId.make(`${threadId}:000003`),
-        pinned: true,
-      });
+      const events = history.map((message, index) =>
+        ImportedHistory.importedMessageEvents({ prefix: "seed", threadId, index, message }),
+      );
+      yield* a.sink.write({ events: events.slice(0, 8).flat() });
+      arrive = a.sink.write({ events: events.slice(8).flat() }).pipe(Effect.orDie);
+      for (const id of ["000001", "000007"]) {
+        yield* a.decisions.setPinned({
+          threadId,
+          messageId: MessageId.make(`${threadId}:${id}`),
+          pinned: true,
+        });
+      }
 
       const moved = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
       if (moved.state !== "departed") return yield* Effect.die("not departed");
+      // Both read the same window, so a sent message is among the stored ones.
+      expect(reads).toHaveLength(2);
+      expect(reads[1]).toEqual(reads[0]);
+      expect((yield* a.orchestrator.getThreadProjection(threadId)).messages).toHaveLength(11);
       const there = yield* idle(b.orchestrator, moved.threadId);
       expect(
         there.messages.filter((message) => message.id.startsWith(`${moved.threadId}:0`)),
-      ).toHaveLength(6);
+      ).toHaveLength(7);
       const { pinned } = yield* b.decisions.snapshot(moved.threadId);
-      expect(pinned.map((pin) => pin.messageId)).toEqual([`${moved.threadId}:000000`]);
+      expect(pinned.map((pin) => pin.messageId).toSorted()).toEqual([
+        `${moved.threadId}:000000`,
+        `${moved.threadId}:000006`,
+      ]);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a move sent twice to an official build asks once whether it reads the rows", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns, officialBox);
+      let resolved = 0;
+      // How often the link had been resolved as each send left, and as the first one's reply was lost.
+      const atSend: Array<number> = [];
+      let atLoss = 0;
+      const a = yield* makeLaptop(laptopRepo, turns, undefined, {
+        links: (real) => ({
+          ...real,
+          resolve: (environmentId) =>
+            Effect.suspend(() => {
+              resolved += 1;
+              return real.resolve(environmentId);
+            }),
+        }),
+        forwarding: (real) => ({
+          ...real,
+          call: (scope, tool, environmentId, params) => {
+            if (tool.name !== "t3_thread_import")
+              return real.call(scope, tool, environmentId, params);
+            atSend.push(resolved);
+            return real.call(scope, tool, environmentId, params).pipe(
+              Effect.tap(() => {
+                if (atSend.length > 1) return Effect.void;
+                atLoss = resolved;
+                return new OrchestratorMcpFailure({
+                  code: "orchestration_error",
+                  message: "The linked environment stopped answering.",
+                });
+              }),
+            );
+          },
+        }),
+      });
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      const moved = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      expect(moved.state).toBe("departed");
+      expect(atSend).toHaveLength(2);
+      expect(atLoss).toBeGreaterThan(0);
+      expect(atSend[1]).toBe(atLoss);
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );

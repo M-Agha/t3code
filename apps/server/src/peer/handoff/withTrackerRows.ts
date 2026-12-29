@@ -23,8 +23,9 @@ const isImport = Schema.is(Schema.Struct({ source, messages }));
 
 /**
  * The id here of each message `sent`, in its order: the rows point at messages by their place in it.
- * Both lists run the same way, so each message is the next stored one of its role, time and text. A
- * report has none here, and an id no row names holds its place.
+ * A move sends the newest that fit, so both lists are matched from their newest end: an older twin
+ * that did not fit never takes a sent one's place. A report has no message here, and an id no row
+ * names holds its place.
  */
 const sentMessageIds = (
   sent: ReadonlyArray<OrchestratorMcpImportedMessage>,
@@ -35,20 +36,23 @@ const sentMessageIds = (
     readonly createdAt: DateTime.Utc;
   }>,
 ): ReadonlyArray<MessageId> => {
-  let next = 0;
-  return sent.map((message, index) => {
-    const at = stored.findIndex(
-      ({ role, text, createdAt }, place) =>
-        place >= next &&
-        role === message.role &&
-        DateTime.formatIso(createdAt) === message.createdAt &&
-        text.slice(0, 200_000) === message.text,
-    );
-    const found = stored[at];
-    if (found === undefined) return MessageId.make(`handoff-report:${index}`);
-    next = at + 1;
-    return found.id;
-  });
+  let end = stored.length;
+  return sent
+    .toReversed()
+    .map((message, index) => {
+      const at = stored.findLastIndex(
+        ({ role, text, createdAt }, place) =>
+          place < end &&
+          role === message.role &&
+          DateTime.formatIso(createdAt) === message.createdAt &&
+          text.slice(0, 200_000) === message.text,
+      );
+      const found = stored[at];
+      if (found === undefined) return MessageId.make(`handoff-report:${index}`);
+      end = at;
+      return found.id;
+    })
+    .toReversed();
 };
 
 /**
@@ -83,7 +87,10 @@ export const withTrackerRows = Effect.provideServiceEffect(
       const peer = yield* links
         .resolve(environmentId)
         .pipe(Effect.mapError((error) => notSent(error.message)));
-      if (peer.capabilities.forkThreadRows !== THREAD_HANDOFF_ROWS_VERSION) return undefined;
+      if (peer.capabilities.forkThreadRows !== THREAD_HANDOFF_ROWS_VERSION) {
+        sentWith.set(sent, { rows: undefined });
+        return undefined;
+      }
       const stored = yield* threads
         .getThreadRecords(threadId, ["messages"], {
           messageRoles: ["user", "assistant"],
