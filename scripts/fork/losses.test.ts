@@ -497,7 +497,10 @@ describe("verify fails on a test that stopped running", () => {
       },
     );
   });
-  it("asks a commit for a package's files in one run, and again alone for one that fails in it", () => {
+  it.each([
+    ["one that fails in it", "fail", ["two"]],
+    ["each when an error in it names no file", "litters", ["one", "two"]],
+  ])("asks a commit for a package's files in one run, and again alone for %s", (_, how, again) => {
     const [one, two] = ["pkgs/a/one.test.ts", "pkgs/a/two.test.ts"];
     const file = (red: string, runs: string) => `it("red", "${red}");\nit("runs", "${runs}");\n`;
     mergedRepo(
@@ -512,11 +515,13 @@ describe("verify fails on a test that stopped running", () => {
         expect(there).toEqual([
           "install at the target",
           `run a ${one} ${two} at the target`,
-          `run a ${two} at the target`,
+          ...again.map((name) => `run a pkgs/a/${name}.test.ts at the target`),
         ]);
-        expect(out).toContain("a, files to compare at the target: 1 answered after");
+        expect(out).toContain(
+          `a, files to compare at the target: ${2 - again.length} answered after`,
+        );
       },
-      { upstream: { [one]: file("pass", "pass"), [two]: file("fail", "pass") } },
+      { upstream: { [one]: file("pass", "pass"), [two]: file(how, "pass") } },
     );
   });
   it("names a row that ran on both sides, though upstream's text no longer names it", () => {
