@@ -132,6 +132,7 @@ reasons are the ones they accepted.
 | `(fork) phone: a sent message's buttons wrap, and a code block keeps its own`                         | Tundra on the phone           |
 | `(fork) phone: tests for a mouse's sizes and for the closed card's two lines`                         | Tundra on the phone           |
 | `(fork) phone: a palette submenu's Back keeps off the search text on an iPad`                         | Tundra on the phone           |
+| `(fork) phone: a quote is marked in the chat behind an open sheet too`                                | Tundra on the phone           |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
@@ -4893,6 +4894,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
      - Tundra on the phone (its section): `apps/web/src/components/chat/ChatRightPanel.tsx`
        (imports the fork's `ForkRightPanelSheet.tsx` as `RightPanelSheet`, and gives it the panel's
        thread; that file has `useBackClosesSheet` and `useCloseOnJumpIntoChat`),
+       `apps/web/src/lib/assistantTextSelection.ts` (`HIDDEN_SELECTOR`: an open sheet hides the page from
+       screen readers, and a quote behind it is still marked),
        `apps/web/src/lib/navigationBlockers.ts` (`blockLast`, and
        whether a navigation is still being asked), `apps/web/src/routes/_chat.tsx`
        (`noteFirstLoad`, `rememberShownThread`), `apps/web/src/routes/_chat.index.tsx` (the launch
