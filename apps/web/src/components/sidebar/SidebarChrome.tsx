@@ -2,8 +2,6 @@ import {
   ArrowLeftIcon,
   ArrowRightIcon,
   ChartNoAxesColumnIcon,
-  ListChecksIcon,
-  WorkflowIcon,
   SettingsIcon,
   GiftIcon,
 } from "lucide-react";
@@ -15,7 +13,6 @@ import { Link, useLocation, useNavigate, useRouter } from "@tanstack/react-route
 import { useAtomValue } from "@effect/atom-react";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
-import { useWorkflowEnvironmentIds } from "../workflows/useWorkflowEnvironmentIds";
 import { isHomeDraftOpen } from "../../homeDraft";
 import { shortcutLabelForCommand } from "../../keybindings";
 import {
@@ -50,6 +47,7 @@ import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPr
 import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { IssueGlyph } from "../issue/issuePresentation";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
+import { ForkUtilityItems } from "./ForkUtilityItems";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
@@ -206,7 +204,7 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
   );
 }
 
-// Fork-only: the Tundra wordmark in place of the T3 mark and "Code" (FORK.md, "Tundra branding").
+// Fork (Tundra branding): the Tundra wordmark in place of the T3 mark and "Code" (FORK.md).
 function SidebarBrandMark() {
   return (
     <span className="inline-flex min-w-0 items-baseline text-sm font-medium tracking-tight">
@@ -252,8 +250,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
   const [hiddenEntries] = useHiddenNavigationEntries();
-  // Fork (Tundra on the phone): elsewhere the command palette's shortcut opens Workflows.
-  const showWorkflows = useWorkflowEnvironmentIds().length > 0 && isMobile;
   const closeMobileSidebar = () => {
     if (isMobile) {
       setOpenMobile(false);
@@ -285,16 +281,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const handleWrappedClick = () => {
     closeMobileSidebar();
     void navigate({ to: "/wrapped" });
-  };
-
-  const handleCatchUpClick = () => {
-    closeMobileSidebar();
-    void navigate({ to: "/catch-up" });
-  };
-
-  const handleWorkflowsClick = () => {
-    closeMobileSidebar();
-    void navigate({ to: "/workflows" });
   };
 
   const handleBackClick = () => {
@@ -331,18 +317,8 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             label={gt`Settings`}
             onClick={handleSettingsClick}
           />
-          <SidebarUtilityItem
-            icon={<ListChecksIcon />}
-            label={gt`Catch up`}
-            onClick={handleCatchUpClick}
-          />
-          {showWorkflows ? (
-            <SidebarUtilityItem
-              icon={<WorkflowIcon />}
-              label={gt`Workflows`}
-              onClick={handleWorkflowsClick}
-            />
-          ) : null}
+          {/* Fork (Catch up, Tundra on the phone) */}
+          <ForkUtilityItems Item={SidebarUtilityItem} />
           {pullRequestsSupported && !hiddenEntries.includes("pullRequests") ? (
             <SidebarUtilityItem
               icon={<PullRequestGlyph.pullRequest />}
