@@ -4637,6 +4637,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
      section in `SettingsPanels.tsx` (`ThreadsSettingsPanel`). If upstream reshapes the cleanup setting, reshape this one the same way.
      Since 6800 `useScopedModelDisabledReason` takes the setting's key first, and `DecisionJudgeModelRow.tsx`
      passes `decisionJudgeModelSelection`.
+     `apps/server/src/serverSettings.ts`'s `NULLABLE_MODEL_SELECTION_KEYS` names it too, so removing a
+     custom provider clears it (`serverSettings.fork.test.ts`).
      Since 6559 (#57987) `ManagedPolicy.test.ts` wants every manageable setting in
      `apps/server/src/policy/fixtures/current.json`, so the setting has a line there, after
      `continueThreadsAfterServerUpdate`.

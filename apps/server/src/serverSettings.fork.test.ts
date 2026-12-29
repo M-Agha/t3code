@@ -11,12 +11,6 @@ import { assert, it } from "@effect/vitest";
 
 import { applyProviderInstanceMutation } from "./serverSettings.ts";
 
-/**
- * Still wrong: `decisionJudgeModelSelection` belongs in serverSettings.ts's
- * NULLABLE_MODEL_SELECTION_KEYS. Empty this list with that line.
- */
-const KNOWN_GAPS = ["decisionJudgeModelSelection"];
-
 const removed = ProviderInstanceId.make("removed-provider");
 const projectId = ProjectId.make("project");
 const naming = (keys: ReadonlyArray<string>) =>
@@ -50,8 +44,8 @@ it("a removed custom provider is named by no setting", () => {
   });
   assert.deepEqual(
     namedBy(next),
-    KNOWN_GAPS,
+    [],
     "A setting still names a removed provider. Add it to NULLABLE_MODEL_SELECTION_KEYS (or, set per " +
-      "project, PROJECT_MODEL_SELECTION_KEYS) in serverSettings.ts; one now cleared leaves KNOWN_GAPS.",
+      "project, PROJECT_MODEL_SELECTION_KEYS) in serverSettings.ts.",
   );
 });
