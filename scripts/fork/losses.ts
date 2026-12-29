@@ -82,19 +82,31 @@ export const takenAway = (
 export interface Dropped {
   /** Whether `--dropped <path>` was given; `what` is noted as accepted. */
   readonly path: (path: string, what: string) => boolean;
-  /** The same for `--dropped <path>::<test>`: one test, or every test of a `describe`. */
+  /** The same for `--dropped <path>::<title>`, a title as the file has it. */
+  readonly title: (path: string, title: string, what: string) => boolean;
+  /**
+   * The same for a test by the name a run gives it: `--dropped <path>::<test>` takes one test, every
+   * test of a `describe`, or every row of a title with a word of its own.
+   */
   readonly test: (path: string, name: string, what: string) => boolean;
   /** What was accepted, a line each. */
   readonly accepted: () => ReadonlyArray<string>;
 }
-/** A test's name as given, or its title as the file has it, where `%s`, `$name` and `${…}` stand for any text. */
-const namePattern = (given: string): RegExp => {
+/**
+ * A test's name as given, or its title as the file has it, where `%s`, `$name` and `${…}` stand for any
+ * text; null when nothing else is in it, as it would then take every test of the file.
+ */
+const namePattern = (given: string): RegExp | null => {
+  let words = "";
   const pattern = given.replace(
-    /\\(.)|%[sdifjo#$]|\$\{[^}]*\}|\$\w[\w.]*|[.*+?^${}()|[\]\\]/g,
-    (part, escaped?: string) =>
-      escaped !== undefined ? escapeRegExp(escaped) : part.length === 1 ? `\\${part}` : ".*",
+    /\\(.)|%[sdifjo#$]|\$\{[^}]*\}|\$\w[\w.]*|[^]/g,
+    (part, escaped?: string) => {
+      if (escaped === undefined && part.length > 1) return ".*";
+      words += escaped ?? part;
+      return escapeRegExp(escaped ?? part);
+    },
   );
-  return new RegExp(`(?:^| > )${pattern}(?: > |$)`, "s");
+  return /[\p{L}\p{N}]/u.test(words) ? new RegExp(`(?:^| > )${pattern}(?: > |$)`, "s") : null;
 };
 export const droppedBy = (flags: ReadonlyArray<string>): Dropped => {
   const accepted = new Set<string>();
@@ -102,17 +114,22 @@ export const droppedBy = (flags: ReadonlyArray<string>): Dropped => {
     const at = flag.indexOf("::");
     return at < 0 ? [] : [{ path: flag.slice(0, at), given: flag.slice(at + 2) }];
   });
+  const given = (path: string, takes: (given: string) => boolean): boolean =>
+    tests.some((one) => one.path === path && takes(one.given));
   const accept = (yes: boolean, line: string): boolean => {
     if (yes) accepted.add(line);
     return yes;
   };
   return {
     path: (path, what) => accept(flags.includes(path), `${path}: ${what}`),
+    title: (path, title, what) =>
+      accept(
+        given(path, (one) => one === title),
+        `${path}::${title}: ${what}`,
+      ),
     test: (path, name, what) =>
       accept(
-        tests.some(
-          (one) => one.path === path && (one.given === name || namePattern(one.given).test(name)),
-        ),
+        given(path, (one) => one === name || namePattern(one)?.test(name) === true),
         `${path}::${name}: ${what}`,
       ),
     accepted: () => [...accepted],
