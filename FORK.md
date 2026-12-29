@@ -124,6 +124,7 @@ reasons are the ones they accepted.
 | `(fork) phone: every main screen is measured at phone size, with short and long names`                | Tundra on the phone           |
 | `(fork) phone: a floor holds on Linux too, and a failure names its control`                           | Tundra on the phone           |
 | `(fork) phone: the closed question card shows its question beside long key words`                     | Tundra on the phone           |
+| `(fork) phone: menus, the palette, the sidebar's foot and Submit take a finger`                       | Tundra on the phone           |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
@@ -3570,12 +3571,20 @@ Safari: what only a device can show is in each item.
   a sent message's actions (`TimelineAssistantRows.tsx`), a table's copy row (`MarkdownTable.tsx`),
   the question card's row (`ThreadDecisions.tsx`), and the composer's footer and resting controls;
   the collapsed composer's prompt row and send button grow to 44 px themselves (`ChatComposer.tsx`).
+  Upstream's own controls grow in `apps/web/src/forkTouch.css` (seam: its `@import` in `index.css`): a
+  menu's rows, the command palette's rows and field, the sidebar's foot, a question's Submit on a phone,
+  and Copy, Copy prompt link, Edit from here and Pin under a sent message. Beside the chat on an iPad the
+  foot's items are 44 px tall and 35 wide, all that five of them have of 208 px. The foot's badges stay
+  on their icons, and the palette's disabled rows grow with the others.
   Left as upstream has them: the sidebar's rows.
   Test: `ThreadDecisions.question-panel.browser.test.tsx`,
   "on a touch screen, a reply's actions, the question card and the composer are 44 px targets"
   (phone and iPad: every button at least 44 px, none overlapping) and "with a mouse, a reply's
   actions and the card's controls keep their size" (the answers too);
-  `ThreadPinned.browser.test.tsx`, "on a phone a sent message's pin button is a 44 px target". Device
+  `ThreadPinned.browser.test.tsx`, "on a phone a sent message's pin button is a 44 px target";
+  `ChatView.fork.browser.test.tsx`, "the dot of the sidebar's foot stays on its icon" and "the palette's
+  disabled rows are as tall as the others"; and the
+  rule "a finger has 44 px of it" on every main screen, below. Device
   only: how a real finger lands.
 - **The header on a phone.** The four header toggles were 32 px, and the three on the right took
   104 px of the title's 96 px reserve (`ChatHeader.tsx`'s `pr-24`), so the details toggle lay over

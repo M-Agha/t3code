@@ -175,8 +175,8 @@ export interface Small {
   readonly at: string;
 }
 
-const USER_MESSAGE = '[data-message-role="user"]';
 const SIDEBAR = '[data-slot="sidebar"]';
+const SIDEBAR_BESIDE_CHAT = `${SIDEBAR}:not([data-mobile])`;
 const SETTINGS_SECTIONS = '[aria-label="Settings sections"]';
 
 /** Controls under TOUCH_SIZE, by accessible name: why, and the size each may not go below. */
@@ -209,51 +209,23 @@ export const SMALL: ReadonlyArray<{
     ],
   },
   {
-    because: "a sent message's actions stand 26 px apart, and each takes its neighbour's edge",
-    controls: [
-      {
-        names: /^Copy (message|prompt link)$/,
-        inside: USER_MESSAGE,
-        least: [26, 44],
-        at: "chat-composer-closed",
-      },
-      {
-        names: /^Pin this message$/,
-        inside: USER_MESSAGE,
-        least: [38, 44],
-        at: "chat-composer-closed",
-      },
-    ],
-  },
-  {
     because: "the sidebar is as upstream has it",
     controls: [
       { names: /^Search threads$/, least: [44, 22], at: "sidebar" },
       { names: /^Projects$/, inside: SIDEBAR, least: [32, 44], at: "sidebar" },
       { names: /^New thread$/, inside: SIDEBAR, least: [28, 44], at: "sidebar" },
       { names: /^T3 Code home$/, least: [44, 28], at: "sidebar" },
-      {
-        names: /^(Settings|Catch up|Pull requests|Usage|Wrapped \d+)$/,
-        least: [32, 32],
-        at: "sidebar",
-      },
       { names: /^Resize Sidebar$/, least: [16, 44], at: "sidebar" },
     ],
   },
   {
-    because: "upstream's menu rows, which a finger takes the whole width of",
-    controls: [
-      { names: /./, inside: '[data-context-menu="true"]', least: [44, 28], at: "title-menu" },
-    ],
-  },
-  {
-    because: "the palette's rows and field are upstream's",
+    because: "beside the chat an iPad's sidebar is 208 px wide, and its foot holds five or six",
     controls: [
       {
         names: /./,
-        inside: '[role="dialog"]:has([role="listbox"])',
-        least: [44, 32],
-        at: "command-palette",
+        inside: `${SIDEBAR_BESIDE_CHAT} [data-slot="sidebar-footer"]`,
+        least: [35, 44],
+        at: "sidebar",
       },
     ],
   },
@@ -283,11 +255,10 @@ export const SMALL: ReadonlyArray<{
     controls: [{ names: /^Maximize panel$/, least: [41, 44], at: "tracker" }],
   },
   {
-    because: "the question's own head and its Submit are upstream's",
+    because: "the question's own head is upstream's",
     controls: [
       { names: /^Choice$/, least: [44, 36], at: "chat-question" },
       { names: /^Dismiss question without answering$/, least: [44, 40], at: "chat-question" },
-      { names: /^Submit$/, least: [44, 32], at: "chat-question" },
       { names: /^Worked for /, least: [44, 23], at: "chat-question" },
     ],
   },

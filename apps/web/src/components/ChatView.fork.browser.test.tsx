@@ -53,6 +53,7 @@ import { composerTargetKey, DraftId, useComposerDraftStore } from "~/composerDra
 import { chatThreadOf } from "~/pushAlerts/phoneAlerts.logic";
 import { focusRaisesKeyboardQuery } from "~/lib/focusKeyboard";
 import { isRightPanelOpen, useRightPanelStore } from "~/rightPanelStore";
+import { openCommandPalette } from "~/commandPaletteBus";
 import { UNDO_MS, usePressedActions } from "~/components/catchUp/pressedActions";
 import { armFreshSession, disarmFreshSession } from "~/components/chat/freshSessionArms";
 import { useForkChatView } from "~/components/chat/useForkChatView";
@@ -2225,6 +2226,33 @@ it("on a phone's touch screen, with no project, the header's menu offers no term
   await expect
     .element(page.getByRole("menuitemcheckbox", { name: "Terminal" }))
     .toHaveAttribute("aria-disabled", "true");
+});
+
+// What forkTouch.css grows must not come apart: these are beyond the rules of phoneScreens.tsx.
+it.each([
+  ["on a phone's touch screen", PHONE, true],
+  ["on an upright iPad's touch screen", IPAD_PORTRAIT, true],
+  ["with a mouse", DESKTOP, false],
+] as const)("%s the dot of the sidebar's foot stays on its icon", async (_, size, touch) => {
+  await using _header = await openHeader(size, touch);
+  if (size === PHONE) await page.getByRole("button", { name: "Toggle main sidebar" }).click();
+  const button = page.getByRole("button", { name: /^Wrapped / });
+  await expect.element(button).toBeVisible();
+  const icon = button.element().querySelector("svg")!.getBoundingClientRect();
+  const dot = button.element().querySelector("span[aria-hidden]")!.getBoundingClientRect();
+  expect(dot.right - (icon.left + icon.right) / 2).toBeCloseTo(12, 0);
+  expect((icon.top + icon.bottom) / 2 - dot.top).toBeCloseTo(12, 0);
+});
+
+it("on a phone's touch screen the palette's disabled rows are as tall as the others", async () => {
+  await using _header = await openHeader(PHONE, true);
+  await act(() => openCommandPalette());
+  const row = page.getByRole("option", { name: /^New thread in\.\.\./ });
+  await expect.element(row).toBeVisible();
+  const disabled = page.getByText("Show subagents", { exact: true }).element();
+  expect(disabled.closest("[data-slot=command-list] .flex.select-none")!.clientHeight).toBe(
+    row.element().clientHeight,
+  );
 });
 
 // The rule for a phone's screens (phoneScreens.tsx) sees only touch; a mouse has one toggle more there.

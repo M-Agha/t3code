@@ -1,0 +1,41 @@
+/* Fork (FORK.md, "Tundra on the phone", "Touch targets of 44 px"): upstream's own controls, grown for a
+   finger. Not in a layer, so it wins over a utility class; a mouse sees none of it. In px, as
+   lib/touchTargets.ts, so the app's text size does not shrink a target. */
+@media (pointer: coarse) {
+  /* A menu's rows carry their height inline. */
+  [data-context-menu="true"] [role^="menuitem"] {
+    min-height: 44px !important;
+  }
+
+  [data-slot="command-dialog-popup"]
+    :is([data-slot="command-item"], [data-slot="autocomplete-input"]) {
+    min-height: 44px;
+  }
+
+  /* Its disabled rows, which are no command item. */
+  [data-slot="command-dialog-popup"] [data-slot="command-list"] .min-h-8 {
+    min-height: 44px;
+  }
+
+  /* As wide as tall while the row has the room; its items shrink where the sidebar is narrow. */
+  [data-slot="sidebar-footer"] [data-size="icon"] {
+    width: 44px;
+    height: 44px;
+  }
+  /* A badge hangs from the button's corner; this holds it where the 32 px button has it, on the icon. */
+  [data-slot="sidebar-footer"] [data-size="icon"] > span.absolute {
+    top: calc(50% - 12px);
+    right: calc(50% - 12px);
+  }
+
+  /* A question's Submit, which a phone draws outside the footer that has the class. */
+  [data-chat-composer-mobile-pending-actions="true"] button {
+    min-height: 44px;
+  }
+
+  /* Copy, Copy prompt link, Edit from here and Pin under a sent message. */
+  [data-message-role="user"] .gap-0\.5 > button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
