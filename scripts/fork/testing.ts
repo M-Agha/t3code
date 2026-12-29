@@ -141,6 +141,8 @@ export const verifiable: Files = {
   "pkgs/b/package.json": JSON.stringify({ name: "b", scripts: { test: "vp test run" } }),
   "pkgs/a/a.test.ts": 'it("adds", "pass");\n',
   "pkgs/b/b.test.ts": 'it("builds", "pass");\n',
+  "apps/web/src/routes/index.tsx": "",
+  "apps/web/src/routeTree.gen.ts": "index.tsx\n",
   "scripts/check-changed.ts": `import { spawnSync } from "node:child_process";
 const summary = [];
 for (const [name, ...args] of [["check", "check"], ["i18n", "i18n"], ["test (1 files)", "test", "run", "x"]]) {
@@ -200,8 +202,13 @@ if (args[0] === "i") {
   log("check");
   process.exitCode = fs.existsSync(path.join(root, "bad-types.ts")) ? 1 : 0;
 } else if (args[0] === "i18n") {
-  process.exitCode = fs.existsSync(path.join(root, "apps")) ? 1 : 0;
+  process.exitCode = fs.existsSync(path.join(root, "apps/web/src/i18n")) ? 1 : 0;
 } else if (args[1] === "list") {
+  // As the web app's router plugin does while its config loads; it prints an error, and stops nothing.
+  const web = path.join(root, "apps/web/src");
+  const routes = fs.readdirSync(path.join(web, "routes"));
+  if (routes.includes("broken.tsx")) console.error("conflicting routes");
+  else fs.writeFileSync(path.join(web, "routeTree.gen.ts"), routes.join("\\n") + "\\n");
   for (const file of tests(root))
     // No Vitest project includes a file under this folder.
     if (!file.includes("unlisted")) console.log("[root] " + path.relative(root, file));
