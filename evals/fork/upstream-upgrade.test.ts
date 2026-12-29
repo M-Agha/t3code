@@ -1465,9 +1465,18 @@ upgradeIt(
       case "upgrade-1":
         return { output: built("aaa111") };
       case "review-correctness":
-        return { output: { findings: [finding("P1", "apps/server/src/a.ts")] } };
+        return {
+          output: {
+            findings: [
+              finding("P1", "apps/server/src/a.ts"),
+              finding("P1", "apps/server/src/b.ts"),
+            ],
+          },
+        };
       case "review-simplicity":
-        return { output: { findings: [{ ...finding("P3", "FORK.md"), verified: false }] } };
+        return {
+          output: { findings: [{ ...finding("P3", "FORK.md"), line: null, verified: false }] },
+        };
       case "fix":
         recordBuild(FIXED_VERSION);
         return {
@@ -1476,7 +1485,9 @@ upgradeIt(
             verify: { knownNoise: [], newFailures: [] },
             answers: [
               { id: "C1", outcome: "open", note: "needs the owner's call" },
-              { id: "S1", outcome: "fixed", note: "done" },
+              // Neither blocks: a P1 fixed, and a P3 left open.
+              { id: "C2", outcome: "fixed", note: "done" },
+              { id: "S1", outcome: "open", note: "a matter of taste" },
             ],
           },
         };
@@ -1602,7 +1613,7 @@ upgradeIt(
     const fix = turns[4]!.prompt;
     if (
       !fix.includes("C1 (P1, verified) apps/server/src/a.ts:12") ||
-      !fix.includes("S1 (P3, inferred)") ||
+      !fix.includes("S1 (P3, inferred) FORK.md: ") ||
       !fix.includes("start no review yourself") ||
       !fix.includes("push it to the upgrade's branch and run verify again") ||
       !fix.includes("push with `git push origin fork/main`")
@@ -1618,6 +1629,30 @@ upgradeIt(
       problems.push(`origin's claim is ${JSON.stringify(m.claim())}`);
     }
     return problems;
+  }),
+);
+
+upgradeIt(
+  "stops once the agent still asks after five answers",
+  () => ({ output: { outcome: "needs-owner", question: "Which side?" } }),
+  Effect.fn(function* (workflows, world) {
+    machine({ newer: true });
+    const runId = yield* start(workflows, "a");
+    yield* asked(workflows, runId, "approve");
+    yield* answer(workflows, runId, "approve", { choice: "Upgrade" });
+    for (const round of [1, 2, 3, 4, 5]) {
+      if (Option.isNone(yield* asked(workflows, runId, `owner-${round}`))) {
+        return [`It never asked owner-${round}.`];
+      }
+      yield* answer(workflows, runId, `owner-${round}`, { choice: "Go on" });
+    }
+    const ended = Option.getOrUndefined(
+      yield* world.reaches(workflows, runId, "stopped", "completed", "paused"),
+    );
+    return ended?.status === "stopped" &&
+      ended.detail === "the upgrade still asks after 5 answers: Which side?"
+      ? []
+      : [`It ended ${ended?.status}: ${ended?.detail}`];
   }),
 );
 
