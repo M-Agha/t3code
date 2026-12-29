@@ -102,7 +102,7 @@ describe("target and Node", () => {
       target: "t",
       notes: true,
       nightly: "none",
-      head: "HEAD",
+      head: null,
     });
     expect(
       readArgs([
@@ -128,7 +128,7 @@ describe("target and Node", () => {
     expect(readArgs(["plan", "--tagret", "t"])).toBe("plan does not take --tagret");
     expect(readArgs(["rebase", "--target", "t", "--notes"])).toBe("rebase does not take --notes");
     expect(readArgs(["verify", "--target"])).toBe("--target needs a value");
-    expect(readArgs(["merge"])).toBe("unknown command merge");
+    expect(readArgs(["rebuild"])).toBe("unknown command rebuild");
   });
 });
 
