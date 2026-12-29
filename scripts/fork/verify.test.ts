@@ -175,6 +175,9 @@ describe("verify, in a repo of its own", () => {
           /1 unsteady:[^\n]*\n {2}- \[ \] a: pkgs\/a\/a\.test\.ts > adds: Error: adds\n/,
         );
         expect(sorted).toContain("verify FAILED:\n- [ ] 1 new failures");
+        expect(out).toContain("== pkgs/a/a.test.ts alone at HEAD: passes");
+        expect(out).toContain("== pkgs/a/new.test.ts alone at HEAD: fails");
+        expect(out).toContain("== pkgs/a/new.test.ts alone at the target: passes");
         expect(out).toContain(
           "Left to the full suite below, which runs every test: test (1 files)",
         );
@@ -293,6 +296,57 @@ describe("verify, in a repo of its own", () => {
       expect(logged(log)).toEqual([]);
     });
   });
+  it("asks the target about what fails only alone, and of two packages' runs of a file keeps the worse", () => {
+    mergedRepo(
+      ({ commit, log, verify }) => {
+        commit("(fork) two files that b's run takes in too", {
+          "shared/a.test.ts": 'it("in a", "a");\n',
+          "shared/b.test.ts": 'it("in b", "b");\n',
+          "pkgs/a/also": "shared/a.test.ts\nshared/b.test.ts\n",
+          "pkgs/b/also": "shared/a.test.ts\nshared/b.test.ts\n",
+        });
+        const { status, out } = verify([]);
+        expect(status).toBe(1);
+        expect(out).toMatch(/1 of upstream's own:[^\n]*\n[^\n]*lonely\.test\.ts > alone/);
+        expect(out).toMatch(/1 unsteady:[^\n]*\n[^\n]*lonely\.test\.ts > beside others/);
+        // One that writes no report alone is asked of the target, and cleared by neither.
+        expect(out).toContain("== pkgs/a/vanishes.test.ts alone at HEAD: no report (exit 137)");
+        expect(logged(log)).toContain("run a pkgs/a/vanishes.test.ts at the target");
+        expect(out).toMatch(/3 new failures:[^\n]*\n[^\n]*a: pkgs\/a\/vanishes\.test\.ts > goes/);
+        // Each fails in one package and passes in the other, whichever ran last. The target has
+        // neither, so it is not asked.
+        expect(logged(log).filter((run) => /shared.*at the target/.test(run))).toEqual([]);
+        expect(out).toMatch(
+          /[^\n]*\n[^\n]*b: shared\/a\.test\.ts > in a[^\n]*\n[^\n]*a: shared\/b\.test\.ts > in b/,
+        );
+      },
+      {
+        upstream: {
+          "pkgs/a/lonely.test.ts": 'it("beside others", "crowded");\nit("alone", "lonely");\n',
+          "pkgs/a/vanishes.test.ts": 'it("goes", "vanishes");\n',
+        },
+      },
+    );
+  });
+  it("does not pass a package that wrote no report, and runs that one again on --resume", () => {
+    mergedRepo(({ commit, log, verify }) => {
+      commit("(fork) a crash", {
+        "pkgs/b/dies.test.ts": 'it("dies", "dies");\n',
+        "stray/s.test.ts": 'it("strays", "pass");\n',
+      });
+      const { status, out } = verify([]);
+      expect(status).toBe(1);
+      expect(out).toContain("- [ ] b wrote no report: read its output above");
+      expect(out).toMatch(/== b exited 137 after \d+ s: no report\n.*Killed: 9/);
+      expect(out).toMatch(/== a exited 0 after \d+ s: 2 files, 2 tests, 0 files failed/);
+      // What b would have run is its own failure, never files no package runs.
+      expect(logged(log)).toEqual(expect.arrayContaining(["check", "run a", "run b"]));
+      expect(logged(log)).toHaveLength(3);
+      NodeFS.writeFileSync(log, "");
+      expect(verify(["--resume"]).status).toBe(1);
+      expect(logged(log)).toEqual(["run b"]);
+    });
+  });
   it("fails a must-run test that was skipped, an error outside every test, and a failed check", () => {
     mergedRepo(({ commit, verify }) => {
       commit("(fork) three more", {
@@ -306,6 +360,9 @@ describe("verify, in a repo of its own", () => {
       expect(failed).toContain("check:changed failed");
       expect(failed).toContain("must run, and did not: pkgs/a/must.test.ts > guard: 1 skipped");
       expect(out).toContain("b: pkgs/b/b.test.ts: outside every test: Error: loose");
+      // "Its output is above": check:changed's as it came, a failed run's once at its end.
+      expect(out).toContain("> vp check  FAIL");
+      expect(out.split("Vitest caught 1 unhandled error")).toHaveLength(3);
       expect(failed).toContain("1 new failures");
     });
   });
@@ -367,7 +424,42 @@ fs.writeFileSync("src/i18n/translations/en.json", JSON.stringify(Object.fromEntr
       const { status, out } = verify([]);
       expect(status, out).toBe(0);
       expect(logged(log).at(-1)).toBe("run root stray/s.test.ts");
+      commit("(fork) one no run reports", { "unreported/s.test.ts": 'it("hides", "pass");\n' });
+      const never = verify([]);
+      expect(never.status).toBe(1);
+      expect(never.out).toContain("1 test files never ran:\n  - [ ] unreported/s.test.ts");
     });
+  });
+  it("asks the target only in a worktree of its own, and goes on in one an ended run left", () => {
+    mergedRepo(
+      ({ dir, git, commit, log, verify }) => {
+        commit("(fork) a fix", { "pkgs/a/new.test.ts": 'it("breaks", "fail");\n' });
+        const at = `${dir}-verify-6952`;
+        const notes = NodePath.join(at, "notes.md");
+        NodeFS.mkdirSync(at);
+        NodeFS.writeFileSync(notes, "someone's");
+        const blocked = verify([]);
+        expect(blocked.status).toBe(2);
+        expect(blocked.out).toContain(`${at} is in the way of the target's worktree`);
+        expect(read(notes)).toBe("someone's");
+        NodeFS.rmSync(at, { recursive: true });
+
+        const noInstall = NodePath.join(dir, "..", "no-install");
+        NodeFS.writeFileSync(noInstall, "");
+        const uninstalled = verify(["--resume"]);
+        expect(uninstalled.status).toBe(2);
+        expect(uninstalled.out).toContain("no registry");
+        expect(uninstalled.out).toContain(`could not install the target in ${at}`);
+        expect(git("worktree", "list")).toContain(at);
+        NodeFS.rmSync(noInstall);
+
+        NodeFS.writeFileSync(log, "");
+        expect(verify(["--resume"]).out).toMatch(/1 new failures:[^\n]*\n[^\n]*new\.test\.ts/);
+        expect(logged(log)).toEqual(["install", "run a pkgs/a/new.test.ts at the target"]);
+        expect(git("worktree", "list")).not.toContain(at);
+      },
+      { upstream: { "pkgs/a/new.test.ts": 'it("breaks", "pass");\n' } },
+    );
   });
   it("stopped by a signal, ends its test scripts whole and keeps what had ended for --resume", () => {
     mergedRepo(({ dir, log, verify }) => {
@@ -421,24 +513,43 @@ describe("verify, with GitHub's run of the commit", () => {
   const must = { "pkgs/a/must.test.ts": { "guard > holds": "passed" } };
   const suiteOf = (out: string) => out.slice(out.indexOf("== The suite, sorted"));
   it("reads it in place of the suite, and runs here only what it skipped or left out", () => {
+    const mac = "pkgs/b/fixture/deep/mac.test.ts";
+    const stray = "stray/mac.test.ts";
     mergedRepo(
       ({ log, verify, onGitHub }) => {
         onGitHub([
           { name: "Server 1", files: { ...must, "pkgs/a/a.test.ts": { adds: "passed" } } },
-          { name: "Packages", files: { "pkgs/b/mac.test.ts": { any: "passed", mac: "skipped" } } },
+          {
+            name: "Packages",
+            files: { [mac]: { any: "passed", mac: "skipped" }, [stray]: { mac: "skipped" } },
+          },
         ]);
         const { status, out } = verify([]);
         expect(status, out).toBe(0);
         expect(out).toContain("https://github.com/someone/fork/actions/runs/7");
-        expect(logged(log)).toEqual(["check", "run b pkgs/b/b.test.ts pkgs/b/mac.test.ts"]);
+        expect(logged(log)).toEqual([
+          "check",
+          `run b pkgs/b/b.test.ts ${mac}`,
+          `run root ${stray}`,
+        ]);
       },
-      { fork: { "pkgs/b/mac.test.ts": 'it("any", "pass");\nit("mac", "pass");\n' } },
+      {
+        fork: {
+          [mac]: 'it("any", "pass");\nit("mac", "pass");\n',
+          [stray]: 'it("mac", "pass");\n',
+          // The nearest package that has a `test` script runs it, past one that has none.
+          "pkgs/b/fixture/package.json": JSON.stringify({ name: "fixture" }),
+        },
+      },
     );
   });
   it("asks this Mac whose each failure is, and lets none pass that it cannot repeat", () => {
     mergedRepo(
       ({ commit, log, verify, onGitHub }) => {
-        commit("(fork) a fix", { "pkgs/a/new.test.ts": 'it("breaks", "fail");\n' });
+        commit("(fork) a fix", {
+          "pkgs/a/new.test.ts": 'it("breaks", "fail");\n',
+          "pkgs/b/mac.test.ts": 'it("any", "pass");\nit("mac", "fail");\n',
+        });
         onGitHub([
           {
             name: "Server 1",
@@ -452,6 +563,7 @@ describe("verify, with GitHub's run of the commit", () => {
             name: "Packages",
             files: {
               "pkgs/b/b.test.ts": { builds: "passed" },
+              "pkgs/b/mac.test.ts": { any: "passed", mac: "skipped" },
               "pkgs/b/theirs.test.ts": { "never worked": "failed" },
             },
           },
@@ -459,7 +571,9 @@ describe("verify, with GitHub's run of the commit", () => {
         const { status, out } = verify([]);
         expect(status).toBe(1);
         const sorted = suiteOf(out);
-        expect(sorted).toMatch(/1 new failures:[^\n]*\n[^\n]*new\.test\.ts > breaks/);
+        expect(sorted).toMatch(
+          /2 new failures:[^\n]*\n[^\n]*b: pkgs\/b\/mac\.test\.ts > mac[^\n]*\n[^\n]*a: pkgs\/a\/new\.test\.ts > breaks/,
+        );
         expect(sorted).toMatch(/1 of upstream's own:[^\n]*\n[^\n]*theirs\.test\.ts > never worked/);
         expect(sorted).toMatch(
           /1 that failed on GitHub[^\n]*\n[^\n]*a\.test\.ts > adds: Error: adds on Linux/,
