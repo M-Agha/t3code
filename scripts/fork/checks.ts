@@ -216,41 +216,53 @@ export interface Checked {
   readonly passed: boolean;
   /** The steps that failed and passed for upstream's own: a person reads each. */
   readonly excused: ReadonlyArray<string>;
+  /** Those the target fails the same way, and the old head did not: upstream broke them, or a fix is lost. */
+  readonly doubted: ReadonlyArray<string>;
 }
 /**
  * Whether check:changed passes against `target`, its test steps aside. A step that fails is asked of
- * the target itself, checked against `base` in the folder `openTarget` gives: one that fails there
- * the same way is upstream's own, and is excused.
+ * the target and then of the old head, each checked against `base` in a folder of its own: one that
+ * fails at both the same way is upstream's own, and is excused. The base itself cannot be asked who
+ * broke it, as check:changed checks what a commit changed, and against itself it changed nothing.
  */
 export const checkChanged = async (
   target: string,
   base: string,
   openTarget: () => Promise<string>,
+  openOldHead: () => Promise<string>,
 ): Promise<Checked> => {
+  const settled = (passed: boolean): Checked => ({ passed, excused: [], doubted: [] });
   const { exit, output, kept, deferred, failed } = await runChecks(ROOT_DIR, target);
-  if (exit === 0) return { passed: true, excused: [] };
+  if (exit === 0) return settled(true);
   if (deferred.length > 0)
     console.log(
       `\nupstream-sync: check:changed ran ${kept.join(", ")}. Left to the full suite below, which runs every test: ${deferred.join(", ")}.`,
     );
   // It failed, yet neither a step nor a deferral says why: it broke off before its summary.
-  if (failed.length === 0) return { passed: deferred.length > 0, excused: [] };
+  if (failed.length === 0) return settled(deferred.length > 0);
   const ours = [...failed];
   if (ours.includes("i18n")) {
     console.log("upstream-sync: check:changed failed on i18n; reading which keys drift:");
     if (await forkOnlyCatalogDrift(target)) ours.splice(ours.indexOf("i18n"), 1);
   }
-  if (ours.length === 0) return { passed: true, excused: [] };
+  if (ours.length === 0) return settled(true);
   console.log(
     `upstream-sync: check:changed failed: ${ours.join(", ")}; asking the target the same`,
   );
   const there = await runChecks(await openTarget(), base);
   const theirs = failedThereToo(ours, output, there.output);
-  if (theirs.length > 0)
+  const old = theirs.length === 0 ? null : await runChecks(await openOldHead(), base);
+  const excused = old === null ? [] : failedThereToo(theirs, output, old.output);
+  const doubted = theirs.filter((name) => !excused.includes(name));
+  if (excused.length > 0)
     console.log(
-      `upstream-sync: upstream's own, as the target fails it the same way: ${theirs.join(", ")}`,
+      `upstream-sync: upstream's own, as the target and the old head fail it the same way: ${excused.join(", ")}`,
+    );
+  if (doubted.length > 0)
+    console.log(
+      `upstream-sync: the target fails it the same way, and the old head did not: ${doubted.join(", ")}`,
     );
   const left = ours.filter((name) => !theirs.includes(name));
   if (left.length > 0) console.log(`upstream-sync: check:changed failed: ${left.join(", ")}`);
-  return { passed: left.length === 0, excused: theirs };
+  return { passed: left.length === 0, excused, doubted };
 };

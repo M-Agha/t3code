@@ -536,19 +536,23 @@ describe("verify, in a repo of its own", () => {
       { upstream: { "apps/web/src/i18n/en.json": "{}" } },
     );
   });
-  it("passes a failed step the target fails the same way, and not one with a line of the fork's own", () => {
+  it("passes a failed step that the target and the old head fail the same way, and not one with a line of the fork's own", () => {
     mergedRepo(
       ({ commit, log, verify }) => {
         const own = verify([]);
         expect(own.status, own.out).toBe(0);
-        expect(own.out).toContain("upstream's own, as the target fails it the same way: check");
+        expect(own.out).toContain(
+          "upstream's own, as the target and the old head fail it the same way: check",
+        );
         const excused =
           /1 steps of check:changed that fail at \S+ the same way, upstream's own:\n\s+- \[ \] check\n/;
         expect(own.out.slice(own.out.indexOf("== The suite, sorted"))).toMatch(excused);
-        expect(logged(log).slice(0, 3)).toEqual([
+        expect(logged(log).slice(0, 5)).toEqual([
           "check",
           "install at the target",
           "check at the target",
+          "install before the merge",
+          "check before the merge",
         ]);
         const resumed = verify(["--resume"]);
         expect(resumed.status, resumed.out).toBe(0);
@@ -575,6 +579,37 @@ describe("verify, in a repo of its own", () => {
       },
       { upstream: { "bad-types.ts": "theirs.ts:3:1 no such name" } },
     );
+  });
+  it("does not lay a failed step on the target when the old head passed it, or failed it with a line less", () => {
+    const bad = "bad-types.ts";
+    const theirs = "theirs.ts:3:1 no such name";
+    const other = "other.ts:1:1 no such name";
+    for (const old of ["none", other])
+      mergedRepo(
+        ({ commit, log, verify }) => {
+          commit("(fork) lose the mending", { [bad]: `${theirs}\n${other}\n` });
+          const { status, out } = verify([]);
+          expect(status, out).toBe(1);
+          expect(logged(log).slice(0, 5)).toEqual([
+            "check",
+            "install at the target",
+            "check at the target",
+            "install before the merge",
+            "check before the merge",
+          ]);
+          const sorted = out.slice(out.indexOf("== The suite, sorted"));
+          expect(sorted).not.toContain("the same way, upstream's own");
+          expect(sorted).toMatch(
+            /- \[ \] 1 steps of check:changed fail as at the target, and did not before the merge[^\n]*\n\s+- \[ \] check\n/,
+          );
+          // Settled by name, it takes no second run.
+          NodeFS.writeFileSync(log, "");
+          const accepted = verify(["--resume", "--dropped", "check"]);
+          expect(accepted.status, accepted.out).toBe(0);
+          expect(logged(log)).toEqual([]);
+        },
+        { upstream: { [bad]: `${other}\n${theirs}` }, fork: { [bad]: old } },
+      );
   });
   it("defers no step for what it prints: this file's own text, nor the marker of an earlier run", () => {
     mergedRepo(({ dir, commit, verify }) => {
