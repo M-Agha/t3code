@@ -19,8 +19,8 @@
 # Usage: install.sh [--service-stopped] [--role upgrader|installer] [--version <v>] [--older]
 #   --version          install exactly release/Tundra-<v>-arm64.zip, the build asked about, and refuse
 #                      when it is gone; without it, release/'s newest zip
-#   --older            go back to a build of an older upstream Nightly, on purpose; else refused, as its
-#                      server may not read the database (install-common.sh, older_than_installed)
+#   --older            go back to an older build, on purpose; else refused, as its server may not read
+#                      the database (install-common.sh, older_than_installed)
 #   --service-stopped  the caller (auto-install.sh) stopped the service, and this run treats it as one
 #                      it stopped
 #   --role             this machine's part in the daily upgrade workflow (FORK.md, "Roles"), recorded
@@ -255,8 +255,14 @@ out="$(T3CODE_INSTALL_BIN_DIR="$fork_bin" "$runtime_t3" install 2>&1)" ||
 # `t3 install` only warns when it cannot record its launcher, and an unrecorded one keeps nothing.
 grep -Fqx "$(cd "$fork_bin" && pwd -P)/t3" "$t3_home/runtime/launchers" 2>/dev/null ||
   fail "$runtime_t3 install did not record $fork_bin/t3 in $t3_home/runtime/launchers, so prune could remove that runtime: $out"
-# Only now, with Tundra in place: a refusal or failure above leaves this Mac on the official app whole.
-[ -z "$leaving" ] || "$official" leave || fail "could not take this Mac off the official app (above)."
+# Only now, with Tundra in place: a refusal or failure above leaves this Mac on the official app. So does
+# one of this step, whose ~/.t3/bin/t3 runs fork-bin: that goes back to the server's own build.
+[ -z "$leaving" ] || "$official" leave || {
+  active="$(jq -r '.activeVersion // empty' "$t3_home/runtime/service-state.json" 2>/dev/null || true)"
+  T3CODE_INSTALL_BIN_DIR="$fork_bin" "$t3_home/runtime/versions/$active/t3" install >&2 ||
+    echo "install: $fork_bin/t3 still runs $built_version, and the server ${active:-an unread version}." >&2
+  fail "could not take this Mac off the official app (above)."
+}
 # Installed: nothing is put back from here on. A failure of the service step below starts the
 # service it stopped again.
 trap restart_service EXIT
@@ -338,10 +344,9 @@ has_holder=""
 if [ "$active" = "$built_version" ] && [ "$names_holder" = "$has_holder" ]; then
   service_cmd=restart
 # Semver puts "fork" below "nightly", so `service install` refuses to move a service from upstream's
-# Nightly to a fork build of it as a downgrade (the work Mac's first install, 2026-11-25), as it does one
-# to an earlier build of the same Nightly. older_than_installed above has settled which may go in.
-elif [ -n "$older" ] || [[ $active =~ -nightly\. ]] ||
-  { [[ $active =~ -fork\.[0-9]+\.[0-9]+\.([0-9]+)$ ]] && [ "${BASH_REMATCH[1]}" -gt "${built_version##*.}" ]; }; then
+# Nightly to a fork build of it as a downgrade (the work Mac's first install, 2026-11-25).
+# older_than_installed above has settled that this one may go in.
+elif [ -n "$older" ] || [[ $active =~ -nightly\. ]]; then
   allow=--allow-downgrade
 fi
 # A command printed for later carries no flag: the service may have moved by the time it runs.

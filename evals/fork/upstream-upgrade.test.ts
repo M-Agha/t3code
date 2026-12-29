@@ -612,13 +612,28 @@ upgradeIt(
 );
 
 upgradeIt(
+  "on the official app says that an install whose number went to another process was killed",
+  () => ({}),
+  Effect.fn(function* (workflows) {
+    const m = machine({ newer: false, role: "installer", forkMainAhead: true });
+    // As after a restart; here the number is this process's.
+    const began = "Thu Jan 1 00:00:00 1970";
+    onOfficialApp(m, BASE_OLDER, { outcome: "RUNNING", reason: "", pid: process.pid, began });
+    const runId = yield* start(workflows, "a");
+    const title = titleOf(yield* asked(workflows, runId, "build"))?.title;
+    return title?.includes(`The last install, of ${BASE_BUILD}, was killed.`) === true
+      ? []
+      : [`It asked ${title}`];
+  }),
+);
+
+upgradeIt(
   "on the official app an installer builds with --official, and says that the last install was killed",
   () => ({}),
   Effect.fn(function* (workflows, world) {
     const m = machine({ newer: false, role: "installer", forkMainAhead: true });
-    // After a restart the job's number is another process's, here this one's.
-    const began = "Thu Jan 1 00:00:00 1970";
-    onOfficialApp(m, BASE_OLDER, { outcome: "RUNNING", reason: "", pid: process.pid, began });
+    // No process has this number: macOS and Linux stop well below it.
+    onOfficialApp(m, BASE_OLDER, { outcome: "RUNNING", reason: "", pid: 2 ** 30, began: "" });
     const runId = yield* start(workflows, "a");
     const title = titleOf(yield* asked(workflows, runId, "build"))?.title;
     if (title?.includes(`The last install, of ${BASE_BUILD}, was killed.`) !== true) {

@@ -1656,7 +1656,7 @@ it.layer(NodeServices.layer)("scripts/fork/install.sh", (it) => {
   // The work Mac's first install from Nightly (2026-11-25): semver puts "fork" below "nightly", so
   // `service install` refused the fork build of a later nightly as a downgrade.
   it.effect.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
-    "goes back to no older upstream nightly unless told to, and to any build of the same one",
+    "goes back to no older build unless told to, of an older upstream nightly or of the same one",
     () =>
       Effect.gen(function* () {
         const m = yield* machine();
@@ -1691,19 +1691,14 @@ it.layer(NodeServices.layer)("scripts/fork/install.sh", (it) => {
         const moved = yield* moveFrom(nightly(tagNightly));
         assert.equal(moved.code, 0, moved.stderr);
         assert.equal((yield* m.serviceLog).at(-1), `${install} --allow-downgrade`);
-        // An earlier build of the same nightly: allowed too.
-        const rebuilt = yield* moveFrom(`${versions.tag}.20291231000000`);
-        assert.equal(rebuilt.code, 0, rebuilt.stderr);
-        assert.equal((yield* m.serviceLog).at(-1), `${install} --allow-downgrade`);
-        // A later nightly, a build of one, and a version that names none: refused with nothing
-        // stopped or replaced.
+        // A later nightly, a build of one, a later build of the same, and a version that names none:
+        // refused with nothing stopped or replaced.
+        const rebuilt = `${versions.tag}.20291231000000`;
         const newer = `0.1.11-fork.20261119.${tagNightly + 1}.20261119080000`;
         for (const [from, why] of [
-          [
-            nightly(tagNightly + 1),
-            "is of an older upstream Nightly than the background service's",
-          ],
-          [newer, "is of an older upstream Nightly than the background service's"],
+          [nightly(tagNightly + 1), "is older than the background service's"],
+          [newer, `is older than the background service's ${newer}`],
+          [rebuilt, `is older than the background service's ${rebuilt}`],
           ["0.1.12", "the background service's version (0.1.12) names no upstream Nightly"],
           ["", "the background service's version (none read in"],
         ] as const) {
@@ -1723,9 +1718,11 @@ it.layer(NodeServices.layer)("scripts/fork/install.sh", (it) => {
           );
           assert.isTrue(yield* m.isLoaded);
         }
-        const back = yield* moveFrom(newer, { older: true });
-        assert.equal(back.code, 0, back.stderr);
-        assert.equal((yield* m.serviceLog).at(-1), `${install} --allow-downgrade`);
+        for (const from of [newer, rebuilt]) {
+          const back = yield* moveFrom(from, { older: true });
+          assert.equal(back.code, 0, back.stderr);
+          assert.equal((yield* m.serviceLog).at(-1), `${install} --allow-downgrade`);
+        }
         // With no service, Tundra's own version counts.
         yield* fs.remove(`${m.t3Home}/runtime/service-state.json`);
         yield* fs.writeFileString(`${m.apps}/Tundra.app/Contents/Info.plist`, plist(newer));
@@ -2222,7 +2219,7 @@ it.layer(NodeServices.layer)("scripts/fork/auto-install.sh", (it) => {
         assert.match(
           m.lastLine(older.stdout) ?? "",
           new RegExp(
-            `^auto-install: FAILED: ${versions.current} is of an older upstream Nightly .*; nothing was installed$`,
+            `^auto-install: FAILED: ${versions.current} is older than the background service's .*; nothing was installed$`,
           ),
         );
       }

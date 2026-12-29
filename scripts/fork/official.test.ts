@@ -3,6 +3,7 @@
 // sandbox Mac (officialSandbox.ts). What a stop at each step leaves is official.crash.test.ts's.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeSqlite from "node:sqlite";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
@@ -17,6 +18,8 @@ const trashed = (box: Box) => {
   const trash = `${box.home}/.claude/trash`;
   return NodeFS.existsSync(trash) ? NodeFS.readdirSync(trash) : [];
 };
+const aside = (box: Box, kind: string) =>
+  NodeFS.readdirSync(box.work).filter((name) => name.startsWith(`${kind}-db_`));
 const stops = (box: Box) => box.calls().filter((call) => call.includes("bootout --wait"));
 
 it("finds every tool that reaches outside its folders by name, so a stand-in stands in", () => {
@@ -127,13 +130,15 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
       },
     );
 
-    it("goes back to no older upstream Nightly unless a person says so", async () => {
+    it("goes back to no older build, of an older Nightly or the same, unless a person says so", async () => {
       const serves = (box: Box, version: string) =>
         box.file(".t3/runtime/service-state.json", `{"activeVersion":"${version}"}`);
       const later = NEW.fork.replace(".6872.", ".6873.");
-      const older = `${NEW.fork} is of an older upstream Nightly than the background service's`;
+      const rebuilt = NEW.fork.replace(/\d+$/, "20261227010001");
+      const older = `${NEW.fork} is older than the background service's`;
       const refused: Array<[string, string]> = [
         [later, `${older} ${later}`],
+        [rebuilt, `${older} ${rebuilt}`],
         ["0.1.19", "version (0.1.19) names no upstream Nightly"],
         ["", "version (none read in"],
       ];
@@ -156,13 +161,21 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
       beside.file("../Applications/Tundra.app/Contents/Info.plist", plist.replace(OLD.app, later));
       const run = await beside.official(["prepare", NEW.fork, "--job"]);
       expect(run.code).toBe(1);
-      expect(run.out).toContain(`older upstream Nightly than the ${later} in `);
+      expect(run.out).toContain(`${NEW.fork} is older than the ${later} in `);
       expect(stops(beside)).toEqual([]);
 
-      // A later build of the same Nightly may go back to an earlier one.
-      const box = made.box();
-      serves(box, NEW.fork.replace(/\d+$/, "20291231000000"));
-      expect((await box.official(["prepare", NEW.fork, "--job"])).code).toBe(0);
+      // An earlier build of the same Nightly, the same build, upstream's own Nightly, and a build of an
+      // older one however late it was made let it in.
+      for (const version of [
+        NEW.fork.replace(/\d+$/, "20261227005959"),
+        NEW.fork,
+        NEW.app,
+        OLD.fork.replace(/\d+$/, "20291231000000"),
+      ]) {
+        const box = made.box();
+        serves(box, version);
+        expect((await box.official(["prepare", NEW.fork, "--job"])).code, version).toBe(0);
+      }
       // On purpose, by hand: all the way.
       const back = made.box();
       const runtime = `${back.t3}/runtime/versions`;
@@ -421,6 +434,77 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
       });
     });
 
+    it("comes out of 'T3 needs you' both ways, by the commands in FORK.md", async () => {
+      const text = read("../../FORK.md");
+      const steps = text.slice(text.indexOf('- **"T3 needs you":**')).split("```");
+      const follow = (box: Box, block: number) => {
+        const commands = (steps[block] ?? "").replace(/^sh\n/, "");
+        const script = `${box.ownRepo()}/scripts/fork/way-out.sh`;
+        const cd = 'cd "$(dirname "$0")/../.."';
+        NodeFS.writeFileSync(script, `#!/bin/bash\n${cd}\n${commands}`, { mode: 0o755 });
+        return box.run("way-out.sh", []);
+      };
+      const needsYou = async () => {
+        const box = made.box();
+        const before = box.state();
+        await cutLate(box);
+        box.file(`forgets-threads-${NEW.fork}`);
+        box.says("after the cut");
+        expect((await box.official(["repair"])).out).toContain('(FORK.md, "T3 needs you")');
+        return { box, before };
+      };
+      const keep = await needsYou();
+      expect(await follow(keep.box, 1)).toMatchObject({ code: 0 });
+      expect(keep.box.state()).toMatchObject({
+        app: `app ${NEW.app}`,
+        server: NEW.fork,
+        running: true,
+        unfinished: [],
+        database: { messages: ["after the cut", "m1", `said-${NEW.fork}`] },
+      });
+
+      const back = await needsYou();
+      expect(await follow(back.box, 3)).toMatchObject({ code: 0 });
+      expect(back.box.state()).toEqual(back.before);
+      const saved = NodeFS.readdirSync(back.box.work).find((name) => name.startsWith("saved_"));
+      expect(back.box.json(`home/.t3/fork-install/${saved}/messages.json`)).toEqual([
+        { message_id: "after the cut", thread_id: "t1", role: "user" },
+      ]);
+      expect(back.box.has(`home/.t3/fork-install/${saved}/statev2.sqlite`)).toBe(true);
+      expect(aside(back.box, "failed")).toEqual([]);
+
+      // With messages nobody can read it stops while everything is still there.
+      const stuck = await needsYou();
+      stuck.box.sql("drop table orchestration_v2_projection_messages");
+      expect((await follow(stuck.box, 3)).code).not.toBe(0);
+      expect(stuck.box.has("home/.t3/userdata/statev2.sqlite")).toBe(true);
+      expect((await stuck.box.official(["repair"])).out).toContain("T3 needs you");
+      expect(stuck.box.has("home/service-loaded")).toBe(true);
+    });
+
+    it("gives a server that runs a minute of its own to answer a late repair, and a stopped one none", async () => {
+      const box = made.box();
+      await cutLate(box);
+      const stopped = stops(box).length;
+      box.on("curl", `echo >>"$HOME/asks"; [ "$(wc -l <"$HOME/asks")" -ge 4 ] || exit 7`);
+      const wait = { T3_FORK_REPAIR_WAIT: "30" };
+      expect(await box.official(["repair", "--unless-serving"], wait)).toMatchObject({ code: 0 });
+      expect(box.state()).toMatchObject({ server: NEW.fork, unfinished: [] });
+      expect(stops(box)).toHaveLength(stopped);
+
+      const down = made.box();
+      await cutLate(down);
+      down.remove("home/service-loaded");
+      // Of the new version alone: the undo asks the old one.
+      down.on(
+        "curl",
+        `! grep -q '${NEW.fork}' "$HOME/.t3/runtime/service-state.json" || echo >>"$HOME/asks"`,
+      );
+      expect(await down.official(["repair"], wait)).toMatchObject({ code: 0 });
+      expect(down.read("home/asks")).toBe("\n");
+      expect(down.state()).toMatchObject({ server: OLD.fork, unfinished: [] });
+    });
+
     it("puts the database back when the new server left one nobody can read, and keeps that", async () => {
       const box = made.box();
       const before = box.state();
@@ -433,8 +517,94 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
       expect(run.code).toBe(1);
       expect(run.out).not.toContain("T3 needs you");
       expect(box.state()).toEqual(before);
-      const aside = NodeFS.readdirSync(box.work).find((name) => name.startsWith("failed-db_"));
-      expect(box.read(`home/.t3/fork-install/${aside}/statev2.sqlite`)).toBe("broken\n");
+      const [kept] = aside(box, "unread");
+      expect(box.read(`home/.t3/fork-install/${kept}/statev2.sqlite`)).toBe("broken\n");
+      expect(notes(box)).toContain(
+        `may hold messages of yours; it is kept in <box>/home/.t3/fork-install/${kept}`,
+      );
+      expect(aside(box, "failed")).toEqual([]);
+    });
+
+    it("keeps a database nobody can read, with what the owner wrote, through every later failed night", async () => {
+      const box = made.box();
+      const before = box.state();
+      await cutLate(box);
+      box.says("after the cut");
+      // Its first page is damaged.
+      const db = `${box.t3}/userdata/statev2.sqlite`;
+      const header = NodeFS.readFileSync(db).subarray(0, 16);
+      const damage = (file: string, bytes: Uint8Array) => {
+        const open = NodeFS.openSync(file, "r+");
+        NodeFS.writeSync(open, bytes, 0, 16, 0);
+        NodeFS.closeSync(open);
+      };
+      damage(db, new Uint8Array(16));
+      expect(await box.official(["repair"])).toMatchObject({ code: 0 });
+      expect(box.state()).toEqual(before);
+      const [kept, ...more] = aside(box, "unread");
+      expect(more).toEqual([]);
+
+      box.file(`mute-${NEW.fork}`);
+      for (const night of [1, 2]) {
+        expect((await box.official(["install", NEW.fork])).code, `night ${night}`).toBe(1);
+        expect(aside(box, "unread")).toEqual([kept]);
+        expect(aside(box, "failed")).toHaveLength(1);
+      }
+      damage(`${box.work}/${kept}/statev2.sqlite`, header);
+      const saved = new NodeSqlite.DatabaseSync(`${box.work}/${kept}/statev2.sqlite`);
+      const said = saved
+        .prepare("select message_id from orchestration_v2_projection_messages")
+        .all();
+      saved.close();
+      expect(said.map((row) => row["message_id"])).toContain("after the cut");
+
+      // One that is whole and never opens goes the same way, with the log beside it.
+      const shut = made.box();
+      await cutLate(shut);
+      shut.file(`mute-${NEW.fork}`);
+      shut.file(".t3/userdata/statev2.sqlite-wal", "the log");
+      shut.on("sqlite3", 'case "$*" in *userdata/statev2.sqlite*) exit 14 ;; esac');
+      expect(await shut.official(["repair"])).toMatchObject({ code: 0 });
+      expect(
+        shut.read(`home/.t3/fork-install/${aside(shut, "unread")[0]}/statev2.sqlite-wal`),
+      ).toBe("the log");
+      expect(shut.state()).toEqual(before);
+    });
+
+    // Every first try on the live database fails, once an install has moved the service.
+    const failsOnce = `case "$*" in *userdata/statev2.sqlite*) if [ -e "$HOME/.t3/fork-install/run/started" ]; then
+      if [ -e "$HOME/tried" ]; then rm "$HOME/tried"; else touch "$HOME/tried" "$HOME/failed-once"; exit 14; fi; fi ;; esac`;
+    it("asks a database again that did not open the first time, and replaces nothing for that", async () => {
+      const box = made.box();
+      box.file(`mute-${NEW.fork}`);
+      box.file("no-migration");
+      box.on("sqlite3", failsOnce);
+      const before = box.state();
+      expect((await box.official(["install", NEW.fork])).code).toBe(1);
+      expect(box.has("home/failed-once")).toBe(true);
+      const messages = ["m1", `said-${NEW.fork}`];
+      expect(box.state()).toEqual({
+        ...before,
+        database: { ...before.database, events: 3, messages },
+      });
+      expect([...aside(box, "failed"), ...aside(box, "unread")]).toEqual([]);
+
+      // Nor is the owner asked for when they wrote nothing, or passed over when they did.
+      const quiet = made.box();
+      const start = quiet.state();
+      await cutLate(quiet);
+      quiet.file(`mute-${NEW.fork}`);
+      quiet.on("sqlite3", failsOnce);
+      expect(await quiet.official(["repair"])).toMatchObject({ code: 0 });
+      expect(quiet.state()).toEqual(start);
+      const other = made.box();
+      await cutLate(other);
+      other.file(`mute-${NEW.fork}`);
+      other.says("after the cut");
+      other.on("sqlite3", failsOnce);
+      const cut_off = other.state();
+      expect((await other.official(["repair"])).out).toContain("T3 needs you");
+      expect(other.state()).toEqual(cut_off);
     });
 
     it("keeps three backups and one database moved aside after a failed night too", async () => {
@@ -449,10 +619,10 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
       const kept = NodeFS.readdirSync(`${box.work}/backups`);
       expect(kept).toHaveLength(3);
       expect(kept.slice(0, 2)).toEqual([`statev2.sqlite_${old[2]}`, `statev2.sqlite_${old[3]}`]);
-      const aside = NodeFS.readdirSync(box.work).filter((name) => name.startsWith("failed-db_"));
-      expect(aside).toHaveLength(1);
-      expect(old.map((at) => `failed-db_${at}`)).not.toContain(aside[0]);
-      expect(notes(box)).toMatch(new RegExp(`kept in <box>.*/${aside[0]} \\([\\d.]+[BKMG]\\)`));
+      const [moved, ...more] = aside(box, "failed");
+      expect(more).toEqual([]);
+      expect(old.map((at) => `failed-db_${at}`)).not.toContain(moved);
+      expect(notes(box)).toMatch(new RegExp(`kept in <box>.*/${moved} \\([\\d.]+[BKMG]\\)`));
     });
 
     it("gives a slow server its time by the clock, and one that hangs its limit", async () => {
@@ -556,6 +726,15 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
       other.onTundra();
       expect((await other.official(["again", NEW.fork])).out).toContain("not on the official app");
       expect(stops(box)).toEqual([]);
+      // Nor before a server of another version: the app would show its screens to the wrong one.
+      const mixed = made.box();
+      mixed.remove("home/.t3/fork-install/job-proved");
+      const old = mixed.state();
+      const again = await mixed.official(["again", NEW.fork]);
+      expect(again.code).toBe(1);
+      expect(again.out).toContain(`the server is ${OLD.fork}, not ${NEW.fork}`);
+      expect(mixed.state()).toEqual(old);
+      expect(mixed.has("home/.t3/fork-install/job-proved")).toBe(false);
     });
 
     it("removes only one name in a folder", () => {
@@ -589,8 +768,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
       const before = box.state();
       expect((await box.official(["install", NEW.fork])).out).toContain("did not answer as itself");
       expect(box.state()).toEqual(before);
-      const aside = NodeFS.readdirSync(box.work).find((name) => name.startsWith("failed-db_"));
-      const failed = `${box.work}/${aside}/statev2.sqlite`;
+      const failed = `${box.work}/${aside(box, "failed")[0]}/statev2.sqlite`;
+      expect(NodeFS.existsSync(failed)).toBe(true);
       NodeFS.renameSync(failed, `${box.t3}/userdata/statev2.sqlite`);
       // What the new server had made of it, whole.
       expect(box.state().database).toMatchObject({ migrations: 2, events: 3, ok: "ok" });
@@ -653,9 +832,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
         ...before,
         database: { ...before.database, events: 3, messages },
       });
-      expect(NodeFS.readdirSync(box.work).filter((name) => name.startsWith("failed-db_"))).toEqual(
-        [],
-      );
+      expect(aside(box, "failed")).toEqual([]);
     });
 
     it("removes a link and never what it points at, and nothing in a folder outside ~/.t3", async () => {
@@ -681,6 +858,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
       ["is told to stop", "kill -TERM $PPID; exit 1"],
     ])("puts the app back alone when the second swap %s halfway", async (_, how) => {
       const box = made.box();
+      expect(await box.official(["install", NEW.fork])).toMatchObject({ code: 0 });
       const before = box.state();
       box.on("mv", `case "$1" in */staged/*) ${how} ;; esac`);
       expect((await box.official(["again", NEW.fork])).code).not.toBe(0);
@@ -818,7 +996,11 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
       [
         "settings that cannot be read",
         (box) => {
-          withTundra(box);
+          const runtimes = `${box.t3}/runtime/versions`;
+          const [from, to] = [`${runtimes}/${OLD.fork}`, `${runtimes}/${NEW.fork}`];
+          NodeFS.cpSync(from, to, { recursive: true, verbatimSymlinks: true });
+          NodeFS.writeFileSync(`${to}/.install-complete`, `${NEW.fork}\n`);
+          withTundra(box, "pk_live_test", NEW.fork);
           box.file(".t3/userdata/desktop-settings.json", '{"localEnvironmentEnabled":false,}');
         },
         [],
@@ -839,6 +1021,10 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
         expect(box.has("Applications/Tundra.app")).toBe(false);
         expect(appVersion(box)).toBe(`app ${OLD.app}`);
         expect(box.has("home/service-loaded")).toBe(true);
+        // What ~/.t3/bin/t3 runs, where the refusal came that late: the server's own build.
+        if (why.includes("could not take")) {
+          expect(box.read("home/.t3/runtime/fork-bin/t3")).toContain(`${OLD.fork}/t3`);
+        }
       },
     );
 
@@ -952,10 +1138,10 @@ esac
     });
 
     describe("auto-install.sh --official", () => {
-      const job = (box: Box, args: Array<string> = []) => {
+      const job = (box: Box, args: Array<string> = [], version = NEW.fork) => {
         // The job reads the database read-only, which in WAL mode needs the live server's -shm file.
         box.sql("pragma journal_mode = delete");
-        const run = ["--run", "job", "--official", "--version", NEW.fork, ...args];
+        const run = ["--run", "job", "--official", "--version", version, ...args];
         return box.run("auto-install.sh", run, { T3_FORK_AUTO_INSTALL_POLL: "0" });
       };
 
@@ -1130,6 +1316,144 @@ esac
         expect(box.state()).toMatchObject({ app: `app ${NEW.app}`, unfinished: [] });
       });
 
+      // In a stand-in, whether `official.sh install` itself is what runs it.
+      const byInstall = `case "$(ps -o args= -p $PPID)" in *"official.sh install"*) true ;; *) false ;; esac`;
+      const opens = `! ${byInstall} || echo com.t3tools.t3code >"$HOME/app-running"`;
+      it.each([
+        ["last night's", OLD.fork, []],
+        ["one of the same build", NEW.fork, []],
+        ["last night's, at the switch", OLD.fork, ["--switch"]],
+        ["one of the same build, at the switch", NEW.fork, ["--switch"]],
+      ])(
+        "says FAILED, and does nothing, when an app opens just before the install: %s mark is there",
+        async (_, installed, args) => {
+          const box = made.box();
+          box.file(".t3/fork-install/installed", `${installed}\n`);
+          if (args.length > 0) box.remove("home/.t3/fork-install/job-proved");
+          box.on("pgrep", opens);
+          const before = box.state();
+          expect((await job(box, args)).code).toBe(1);
+          expect(result(box).outcome).toBe("FAILED");
+          expect(result(box).reason).toMatch(/^quit every T3 Code app first/);
+          expect(box.state()).toEqual(before);
+          expect(stops(box)).toEqual([]);
+          expect(box.has("home/.t3/fork-install/job-proved")).toBe(args.length === 0);
+        },
+      );
+
+      it("believes no mark of an install but its own: one that never began, one finished before, another build's", async () => {
+        const failed = async (box: Box, version?: string) => {
+          expect((await job(box, [], version)).code).toBe(1);
+          expect(result(box).outcome).toBe("FAILED");
+        };
+        // The install ends before its first line has done anything.
+        const none = made.box();
+        none.file(".t3/fork-install/installed", `${NEW.fork}\n`);
+        none.on("rm", `case "$*" in *fork-install/installed) ! ${byInstall} || exit 1 ;; esac`);
+        await failed(none);
+
+        // The job's own first step finished an earlier one of the same build; then an app opens.
+        const earlier = made.box();
+        await cutLate(earlier);
+        earlier.on("pgrep", opens);
+        await failed(earlier);
+        expect(result(earlier).reason).toMatch(/^quit every T3 Code app first/);
+
+        // Or the install's own did, where the job had put it off.
+        const late = made.box();
+        await cutLate(late);
+        late.file(`forgets-threads-${NEW.fork}`);
+        late.on("sleep", `rm -f "$HOME/forgets-threads-${NEW.fork}"`);
+        late.on("mv", 'case "$1" in */staged/*) exit 1 ;; esac');
+        await failed(late);
+
+        // Of another build: this one's install dies while it finishes that, and the job finishes it.
+        const other = made.box();
+        const third = NEW.fork.replace(/\d+$/, "20261227020000");
+        NodeFS.writeFileSync(`${other.ownRepo()}/release/t3-${third}-darwin-arm64.tar.gz`, "");
+        await cutLate(other);
+        const runtimes = `${other.t3}/runtime/versions`;
+        NodeFS.cpSync(`${runtimes}/${NEW.fork}`, `${runtimes}/${third}`, {
+          recursive: true,
+          verbatimSymlinks: true,
+        });
+        NodeFS.writeFileSync(`${runtimes}/${third}/.install-complete`, `${third}\n`);
+        other.file(`forgets-threads-${NEW.fork}`);
+        other.on("sleep", `rm -f "$HOME/forgets-threads-${NEW.fork}"`);
+        other.on(
+          "cp",
+          `case "$*" in */fork-install/installed) [ -e "$HOME/died" ] || { touch "$HOME/died"; exit 1; } ;; esac`,
+        );
+        await failed(other, third);
+        expect(other.has("home/died")).toBe(true);
+        expect(other.state()).toMatchObject({ server: NEW.fork, unfinished: [] });
+      });
+
+      it("keeps what the repair in its install noted", async () => {
+        const box = made.box();
+        await cutLate(box);
+        // It serves, so the job puts the undo off; the old one answers as it should again.
+        box.file(`forgets-threads-${NEW.fork}`);
+        box.on(
+          "t3",
+          `case "$0 $1" in *${OLD.fork}*service) rm "$HOME/forgets-threads-${NEW.fork}" ;; esac`,
+        );
+        expect(await job(box)).toMatchObject({ code: 0 });
+        expect(result(box).outcome).toBe("SUCCESS");
+        expect(result(box).notes).toEqual([
+          expect.stringContaining("The database from before the install is back"),
+        ]);
+        expect(aside(box, "failed")).toHaveLength(1);
+      });
+
+      it("names a database nobody could read in every result until it is gone", async () => {
+        const box = made.box();
+        box.on(
+          "curl",
+          `rm "$HOME/on/curl"; cd "$HOME/.t3/userdata"; rm -f statev2.sqlite-*; echo broken >statev2.sqlite; exit 7`,
+        );
+        box.file(`mute-${NEW.fork}`);
+        expect((await job(box)).code).toBe(1);
+        const [kept] = aside(box, "unread");
+        const said = `may hold messages of yours, is kept in <box>/home/.t3/fork-install/${kept}`;
+        expect(result(box).reason).toContain("did not answer as itself");
+        expect(result(box).reason).toContain(said);
+        box.remove(`home/mute-${NEW.fork}`);
+        box.remove("home/app-running");
+        expect(await job(box)).toMatchObject({ code: 0 });
+        expect(result(box).reason).toMatch(/^installed .*; our screens show; a database/);
+        expect(result(box).reason).toContain(said);
+        box.remove(`home/.t3/fork-install/${kept}`);
+        box.remove("home/app-running");
+        expect(await job(box)).toMatchObject({ code: 0 });
+        expect(result(box).reason).toBe(`installed ${NEW.fork}; our screens show`);
+      });
+
+      it("opens the new app when the switch needs the owner, and Tundra once an undo took it out", async () => {
+        const box = made.box();
+        box.onTundra();
+        box.file(`mute-${NEW.fork}`);
+        box.on(
+          "curl",
+          `/usr/bin/sqlite3 "$HOME/.t3/userdata/statev2.sqlite" "insert or ignore into orchestration_v2_projection_messages values ('theirs', 't1', 'user')"`,
+        );
+        expect((await job(box, ["--switch"])).code).toBe(1);
+        expect(result(box).reason).toMatch(/^T3 needs you/);
+        expect(box.state()).toMatchObject({ app: `app ${NEW.app}`, server: NEW.fork });
+        const opened = () => box.calls().filter((call) => call.startsWith("open"));
+        expect(opened()).toEqual([`open <box>/Applications/${APP}`]);
+
+        const half = made.box();
+        half.onTundra({ nightly: true });
+        half.file(`mute-${NEW.fork}`);
+        half.file(`service-fails-${OLD.fork}`);
+        expect((await job(half, ["--switch"])).code).toBe(1);
+        expect(half.has("home/.t3/fork-install/run/started")).toBe(true);
+        expect(half.calls().filter((call) => call.startsWith("open"))).toEqual([
+          "open <box>/Applications/Tundra.app",
+        ]);
+      });
+
       it("counts an install as good whose server answers only its repair", async () => {
         const box = made.box();
         box.on("curl", 'rm "$HOME/on/curl"; exit 7');
@@ -1210,9 +1534,21 @@ esac
         const before = box.state();
         expect((await job(box, ["--until", "1000000000"])).code).toBe(1);
         expect(result(box).outcome).toBe("FAILED");
-        expect(result(box).reason).toMatch(/still waiting at .*t1 "One"; nothing was installed/);
+        expect(result(box).reason).toMatch(/still waiting at .*t1 "One"; nothing was installed$/);
         expect(box.state()).toEqual(before);
         expect(box.has("home/app-running")).toBe(true);
+
+        // One it could not put right before the wait is still there, and named with the way to do it.
+        const other = made.box();
+        await cutLate(other);
+        other.file(`forgets-threads-${NEW.fork}`);
+        other.sql("insert into orchestration_v2_projection_runs values ('r1', 't1', 'running')");
+        expect((await job(other, ["--until", "1000000000"])).code).toBe(1);
+        expect(result(other).reason).toMatch(
+          new RegExp(
+            `nothing was installed, and an earlier install, of ${NEW.fork}, is still unfinished\\. When no run is active, run: .*official\\.sh repair$`,
+          ),
+        );
       });
 
       it("tells why an install failed, with the old app open again", async () => {

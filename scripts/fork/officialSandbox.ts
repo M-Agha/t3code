@@ -115,11 +115,26 @@ for (const tool of ["chmod", "cp", "ditto", "mkdir", "mv", "rm", "sqlite3"]) {
 }
 
 // A runtime's t3: `service install` writes what bootService.ts writes, starts the service and, as the
-// real server does first, migrates the database when this version has a migration.
+// real server does first, migrates the database when this version has a migration. `login` is no real
+// command: launchd starting that server from its unit. It fails without a database, where the real one
+// would start on an empty one.
 const runtime = (version: string, migrates: boolean) => `#!/bin/bash
 ${step}
 ${hook}
+db="$HOME/.t3/userdata/statev2.sqlite"
+serve() {
+  touch "$HOME/service-loaded"
+  ! ${migrates} || /usr/bin/sqlite3 "$db" "insert into events select 3 where not exists (select 1 from events where x = 3); insert or ignore into orchestration_v2_projection_messages values ('said-${version}', 't1', 'assistant')"
+  # A migration that changes rows and no table: its list alone says it ran.
+  if ${migrates} && [ -e "$HOME/data-migration" ]; then
+    /usr/bin/sqlite3 "$db" "insert into $(cat "$HOME/data-migration") values (2, 'data')"
+  fi
+  if ${migrates} && [ ! -e "$HOME/no-migration" ] && [ "$(/usr/bin/sqlite3 "$db" "select count(*) from effect_sql_migrations where migration_id = 2")" = 0 ]; then
+    /usr/bin/sqlite3 "$db" "begin; alter table events add column more text; insert into effect_sql_migrations values (2, 'more'); commit;"
+  fi
+}
 case "$1 \${2:-}" in
+  "login ") [ -s "$db" ] && serve ;;
   "service install")
     echo "t3 ${version} $*" >>"$HOME/calls"
     [ ! -e "$HOME/service-fails-${version}" ] || exit 1
@@ -127,16 +142,7 @@ case "$1 \${2:-}" in
     printf '{"protocol":4,"activeVersion":"${version}"}' >"$HOME/.t3/runtime/service-state.json"
     echo '{"origin":"http://127.0.0.1:1"}' >"$HOME/.t3/userdata/server-runtime.json"
     echo "<plist/>" >"$HOME/Library/LaunchAgents/${label}.plist"
-    touch "$HOME/service-loaded"
-    db="$HOME/.t3/userdata/statev2.sqlite"
-    ! ${migrates} || /usr/bin/sqlite3 "$db" "insert into events (x) values (3); insert into orchestration_v2_projection_messages values ('said-${version}', 't1', 'assistant')"
-    # A migration that changes rows and no table: its list alone says it ran.
-    if ${migrates} && [ -e "$HOME/data-migration" ]; then
-      /usr/bin/sqlite3 "$db" "insert into $(cat "$HOME/data-migration") values (2, 'data')"
-    fi
-    if ${migrates} && [ ! -e "$HOME/no-migration" ] && [ "$(/usr/bin/sqlite3 "$db" "select count(*) from effect_sql_migrations where migration_id = 2")" = 0 ]; then
-      /usr/bin/sqlite3 "$db" "begin; alter table events add column more text; insert into effect_sql_migrations values (2, 'more'); commit;"
-    fi ;;
+    serve ;;
   "thread list") [ ! -e "$HOME/forgets-threads-${version}" ] || exit 0; /usr/bin/sqlite3 "$HOME/.t3/userdata/statev2.sqlite" "select thread_id || '  idle  ' || title from orchestration_v2_projection_threads" ;;
   "install ")
     mkdir -p "$T3CODE_INSTALL_BIN_DIR"
@@ -213,6 +219,15 @@ export class Box {
   says(id: string, role = "user") {
     this.sql(`insert into orchestration_v2_projection_messages values ('${id}', 't1', '${role}')`);
   }
+  // The Mac starts again: launchd starts the server its unit names, whose version this returns.
+  login(): string {
+    const version = this.json("home/.t3/runtime/service-state.json").activeVersion;
+    NodeChildProcess.execFileSync(`${this.t3}/runtime/versions/${version}/t3`, ["login"], {
+      env: { HOME: this.home, PATH: process.env.PATH },
+      stdio: "pipe",
+    });
+    return version;
+  }
   // Scripts, builds and stand-ins of its own, for a case that changes one.
   ownRepo() {
     sh(`cp -Rc '${this.repo}' '${this.root}/repo'`, this.root);
@@ -251,6 +266,7 @@ export class Box {
             T3_FORK_LSREGISTER: `${this.repo}/bin/lsregister`,
             T3_FORK_ANSWER_WAIT: "0",
             T3_FORK_LOOK_WAIT: "0",
+            T3_FORK_REPAIR_WAIT: "0",
             T3_FORK_SPARE_KB: "0",
             ...env,
           },

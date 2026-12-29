@@ -1,9 +1,10 @@
 // Fork-only (FORK.md, "The official app"). The install, failed or killed at every step it takes, one
-// step a case: after the repair this Mac is what it was, or all new, never a mix.
+// step a case: after the repair this Mac is what it was, or all new, never a mix. And the undo, cut off
+// at every step it takes, when the new server is the one that starts, and answers, at the next login.
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
-import { type Box, NEW, OLD, template } from "./officialSandbox.ts";
+import { APP, type Box, NEW, OLD, template } from "./officialSandbox.ts";
 
 // More than the longest scenario has, which the first case of each checks.
 const STEPS = 88;
@@ -11,6 +12,8 @@ const CHUNK = 8;
 // Steps take turns at failing, a kill -9 and a polite kill; T3_FORK_CRASH_ALL=1 does all to each.
 const HOW = ["fail", "KILL", "TERM"] as const;
 const all = process.env.T3_FORK_CRASH_ALL === "1";
+
+const PREVIOUS = `home/.t3/fork-install/previous/${APP}/Contents/Resources/app.asar`;
 
 const scenarios: Record<string, { args: Array<string>; change: (box: Box) => void }> = {
   "a night's install": { args: ["--job"], change: () => {} },
@@ -99,6 +102,101 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
           expect(outcome.repaired).toBe(0);
         }
       });
+    });
+
+    const undone: Record<string, { args: Array<string>; change: (box: Box) => void }> = {
+      // And a Mac without two of the files the install writes.
+      "a night's install": {
+        args: ["--job"],
+        change: (box) => {
+          box.remove("home/.t3/userdata/client-settings.json");
+          box.remove("home/.t3/bin/t3");
+        },
+      },
+      "the switch from Tundra": { args: ["--job", "--switch"], change: (box) => box.onTundra() },
+    };
+    describe.each(Object.entries(undone))("the undo of %s", (name, { args, change }) => {
+      let ready: Box;
+      let before: ReturnType<Box["state"]>;
+      let after: ReturnType<Box["state"]>;
+      let steps: Array<string> = [];
+      const mute = `mute-${NEW.fork}`;
+      const box = (silent = true) => {
+        const of = made.clone(ready);
+        change(of);
+        if (silent) of.file(mute);
+        return of;
+      };
+      beforeAll(async () => {
+        ready = made.box();
+        change(ready);
+        expect(await ready.official(["prepare", NEW.fork, ...args])).toMatchObject({ code: 0 });
+        before = ready.state();
+        const good = box(false);
+        expect(await good.official(["install", NEW.fork, "--prepared"])).toMatchObject({ code: 0 });
+        after = good.state();
+        const failed = box();
+        const count = { STEP_HOW: "count" };
+        expect((await failed.official(["install", NEW.fork, "--prepared"], count)).code).toBe(1);
+        expect(failed.state()).toEqual(before);
+        steps = failed.steps();
+      });
+
+      const chunks = Array.from({ length: STEPS / CHUNK }, (_, chunk) => chunk * CHUNK + 1);
+      it.each(chunks)(
+        "ends all new after a cut at one of the eight steps from %i",
+        async (from) => {
+          // From the first at which the unit names the new server.
+          const moved = steps.findIndex((line) => line.includes(" t3 service install"));
+          expect(moved).toBeGreaterThan(20);
+          expect(steps.length).toBeGreaterThan(moved + 20);
+          expect(steps.length).toBeLessThanOrEqual(STEPS);
+          const cases = Array.from({ length: CHUNK }, (_, i) => from + i).filter(
+            (step) => step > moved + 1 && step <= steps.length,
+          );
+          const outcomes = await Promise.all(
+            cases.map(async (step) => {
+              const of = box();
+              const run = await of.official(["install", NEW.fork, "--prepared"], {
+                STEP_HOW: "KILL",
+                STEP_AT: String(step),
+              });
+              of.remove(`home/${mute}`);
+              // Without one the server would begin an empty one.
+              const there = of.has("home/.t3/userdata/statev2.sqlite");
+              expect(there, `step ${step} leaves a database`).toBe(true);
+              const started = of.login();
+              of.says("after the login");
+              const repair = await of.official(["repair"]);
+              const outcome = {
+                step,
+                planted: of.steps().at(step - 1),
+                started,
+                state: of.state(),
+              };
+              const previous = of.read(PREVIOUS);
+              made.drop(of);
+              return { ...outcome, previous, out: run.out + repair.out, repaired: repair.code };
+            }),
+          );
+          for (const outcome of outcomes) {
+            const said = JSON.stringify(outcome);
+            expect(outcome.planted, `step ${outcome.step} was reached`).toBeDefined();
+            // The old server is the unit's again only at the undo's last steps.
+            if (outcome.step < moved + 20) expect(outcome.started, said).toBe(NEW.fork);
+            const whole = outcome.started === NEW.fork ? after : before;
+            const messages = [...whole.database.messages, "after the login"].sort();
+            expect(outcome.state, said).toEqual({
+              ...whole,
+              database: { ...whole.database, messages },
+            });
+            expect(outcome.repaired, said).toBe(0);
+            if (whole === after && name.startsWith("a night")) {
+              expect(outcome.previous, said).toBe(`app ${OLD.app}`);
+            }
+          }
+        },
+      );
     });
   },
 );

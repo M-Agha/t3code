@@ -1607,15 +1607,16 @@ and keep working after every fork rebuild.
   install` refuses `0.1.12-fork.20261124.5209.<n>` over a service on `0.1.12-nightly.20261124.5204`
   as a downgrade (the work Mac's first install, 2026-11-25: the app installed and the service stayed
   on Nightly). So the scripts judge a downgrade themselves, by the Nightly's number in both versions
-  (`older_than_installed` in `scripts/fork/install-common.sh`), and then pass `--allow-downgrade` where
-  semver would refuse. **No install goes back to a build of an older Nightly**, whose server could not
-  read a database the newer one migrated: `install.sh` and `official.sh prepare` refuse it before
-  anything stops, and so does a service whose version names no Nightly. Another build of the same
-  Nightly goes in, older or newer. `install.sh --older`, by hand only, goes back on purpose. A start
-  command install.sh prints for later carries no flag, since the service may move before it runs: a line
-  beside it names the version judged against. Tests: "goes back to no older upstream nightly unless told
-  to …" (`apps/server/src/cloud/forkServiceRuntime.test.ts`) and "goes back to no older upstream Nightly
-  unless a person says so" (`scripts/fork/official.test.ts`).
+  and, where both are builds of the same one, by the build number (`older_than_installed` in
+  `scripts/fork/install-common.sh`), and then pass `--allow-downgrade` where semver would refuse. **No
+  install goes back to an older build**, whose server may not read a database the newer one migrated
+  (two builds of one Nightly can differ in the fork's own migrations): `install.sh` and `official.sh
+  prepare` refuse it before anything stops, and so does a service whose version names no Nightly.
+  `install.sh --older`, by hand only, goes back on purpose. A start command install.sh prints for later
+  carries no flag, since the service may move before it runs: a line beside it names the version judged
+  against. Tests: "goes back to no older build unless told to …"
+  (`apps/server/src/cloud/forkServiceRuntime.test.ts`) and "goes back to no older build, …"
+  (`scripts/fork/official.test.ts`).
 - **The T3 home is `~/.t3`:** an app opened from Finder does not see a shell's `T3CODE_HOME`, so
   install.sh refuses any other value, and the backup is always of the database the app migrates.
   _Rejected:_ resolving the home from the shell as the CLI does (it backs up and seeds a home the
@@ -3273,13 +3274,17 @@ The work Mac stays on Tundra, so both ways must keep working.
   finished (`forward`). Both read only what is on disk, in `~/.t3/fork-install/run`; `repair` picks.
 - **After a `kill -9` or a power cut** the next run, or `scripts/fork/official.sh repair`, puts it right.
   Until then the app may be missing, but launchd starts whichever server its unit names at the next
-  login, so the new one may be in use for a day before that. `repair` therefore asks it first: when it
-  answers, the install is finished, not undone. In the job, an undo that would stop a server that
-  answers waits until no run is active.
+  login, so the new one may be in use for a day before that. `repair` therefore asks it first, for up to
+  a minute while the service runs. **Once the new server answers, everything goes forward**, however far
+  an undo had come: `forward` puts the app, settings and `t3` command in place itself. In the job, an
+  undo that would stop a server that answers waits until no run is active.
 - **The owner's words outrank the old version.** The database goes back only when the new server changed
   its schema or its list of migrations, and never when it holds a user's message the backup lacks: then
-  nothing is undone, and the result starts "T3 needs you". The one it replaces moves to
-  `failed-db_<stamp>`; the last of those is kept, and three backups.
+  nothing is undone, and the result starts "T3 needs you" (below). The one it replaces is kept in
+  `failed-db_<stamp>`; the last of those stays, and three backups. One that nobody can read, asked three
+  times, may hold such a message too, but T3 has to come back at night: it goes to
+  `unread-db_<stamp>`, which no install removes and every result names until a person has looked at it
+  and moved it to the Trash.
 - **One install at a time:** `scripts/fork/install-common.sh`'s lock, taken by auto-install.sh and every
   writing command of official.sh. It names its holder's pid and when that process began, so one left by
   a crash does not hold after a restart gives the number away.
@@ -3291,6 +3296,44 @@ The work Mac stays on Tundra, so both ways must keep working.
   database. The install refuses unless `localEnvironmentEnabled` is `false`.
 - **Telemetry:** the app's own client settings come with upstream's default, "minimal", so the
   install writes `telemetryTier: "off"` when none is saved, and leaves a level the owner picked.
+- **"T3 needs you":** the new version is in place and its server runs, but does not answer as itself, and
+  the database holds messages the backup lacks. The log says why the install stopped, `~/.t3/userdata/logs`
+  what the server does. There are two ways out. The owner picks; quit every T3 Code app first, and run
+  the commands from this repo.
+  1. **Keep the new version.** Mend what keeps the server from answering, then run
+     `scripts/fork/official.sh repair`, which finishes the install once it does. When the server works and
+     only the check is wrong (it lists none of the threads in `~/.t3/fork-install/run/threads`, say
+     because all were archived), tell it so:
+
+     ```sh
+     : >~/.t3/fork-install/run/answered
+     scripts/fork/official.sh repair
+     ```
+
+  2. **Go back to the old version.** This stops the server, so wait until no run is active. It saves the
+     messages the backup lacks into `messages.json`, then moves the whole database beside that file, and
+     with no database there `repair` undoes the install. When it stops before the move, nothing is lost:
+     `official.sh repair` starts the server again. Show the owner the messages afterwards; no install
+     removes the `saved_<stamp>` folder.
+
+     ```sh
+     set -eu
+     service="gui/$(id -u)/com.t3tools.t3code.service"
+     work=~/.t3/fork-install
+     db=~/.t3/userdata/statev2.sqlite
+     saved="$work/saved_$(date +%Y%m%d_%H%M%S)"
+     if launchctl print "$service" >/dev/null 2>&1; then launchctl bootout --wait "$service"; fi
+     mkdir "$saved"
+     sqlite3 -json "$db" "ATTACH 'file:$work/backups/$(cat "$work/run/backup")?immutable=1' AS old;
+       SELECT * FROM main.orchestration_v2_projection_messages WHERE role = 'user' AND message_id
+         NOT IN (SELECT message_id FROM old.orchestration_v2_projection_messages)" >"$saved/messages.json"
+     jq -e 'length > 0' "$saved/messages.json"
+     for suffix in "" -wal -shm; do
+       if [ -e "$db$suffix" ]; then mv "$db$suffix" "$saved/"; fi
+     done
+     scripts/fork/official.sh repair
+     ```
+
 - **What the fork cannot change there:** every file `apps/desktop` compiles in is upstream's.
   `scripts/fork/desktop-closure.ts` walks those imports and refuses a fork change that has no entry
   in `ALLOWED`, by the hash of the change, or a client setting upstream's app would drop. It runs in
@@ -3309,8 +3352,9 @@ The work Mac stays on Tundra, so both ways must keep working.
   record would remove before it names the command. Never `--zap`: that takes `~/.t3/userdata` too.
 - **Tests:** `official.crash.test.ts` stops an install at every step it takes, by a failure, a
   `kill -9` or a polite kill in turn (`T3_FORK_CRASH_ALL=1`: all three at each), in a night's
-  install, one whose server never answers, and the switch from Tundra. `official.test.ts` has the
-  refusals, the way back, the build and the job. Both run in `officialSandbox.ts`, whose stand-ins
+  install, one whose server never answers, and the switch from Tundra. It also cuts the undo off at every
+  step, with the new server answering at the next login. `official.test.ts` has the refusals, the way
+  back, the build and the job, and runs the two blocks above as they stand here. Both run in `officialSandbox.ts`, whose stand-ins
   cannot be passed by: with `T3_FORK_TOOLS_DIR` set, the scripts stop at a tool found elsewhere. macOS
   only: on GitHub the job `mac` of `fork-tests.yml` runs them, with `forkServiceRuntime.test.ts`.
 - **Workflow notifications:** upstream's app drops the client setting `workflowNotifications` at its first

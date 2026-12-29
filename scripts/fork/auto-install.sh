@@ -191,16 +191,18 @@ result="FAILED: stopped before it finished; read the lines above"
 # way out. An install.sh that succeeds opens it itself.
 reopen=""
 locked=""
-# The app this Mac opens: a failed --switch left it on Tundra.
+# The app this Mac opens. A failed --switch left it on Tundra, but one that nothing undid ("T3 needs
+# you") has the new server, which only the new app goes with; an undo takes that to run/new.app.
 this_app() {
-  if [ -n "$official" ] && [ "$(cat "$mode_file" 2>/dev/null)" = official ]; then echo "$apps_dir/T3 Code (Nightly).app"
+  if [ -n "$official" ] && { [ "$(cat "$mode_file" 2>/dev/null)" = official ] ||
+    { [ -e "$work/run/started" ] && [ ! -e "$work/run/new.app" ]; }; }; then echo "$apps_dir/T3 Code (Nightly).app"
   elif [ -d "$fork_app" ] || [ ! -d "$old_fork_app" ]; then echo "$fork_app"
   else echo "$old_fork_app"; fi
 }
 # Every way out: the apps this run quit open again, the lock goes, the last line says how it went,
 # and the job removes itself (launchd then stops this process, which has nothing left to do).
 finish() {
-  local apps app
+  local apps app kept
   app="$(this_app)"
   if [ -n "$reopen" ]; then
     # A second app beside one that started meanwhile would be two writers of ~/.t3.
@@ -213,6 +215,11 @@ finish() {
       result="$result; could not open $app"
     fi
   fi
+  # In every result until a person has looked: what it holds is not known.
+  for kept in "$work"/unread-db_*; do
+    [ -z "$official" ] || [ ! -d "$kept" ] ||
+      result="$result; a database that could not be read, and may hold messages of yours, is kept in $kept: ask an agent to look, then move it to the Trash"
+  done
   # Only the holder of the lock: a job that was refused it must not write over the running one's.
   [ -z "$official" ] || [ -z "$locked" ] || write_result || true
   drop_lock
@@ -341,6 +348,9 @@ pause() {
   if [ -n "$official" ]; then
     if [ "$(date +%s)" -ge "$until" ]; then
       result="FAILED: still waiting at $(date -r "$until" '+%F %T'): ${blocked:-threads/background work active: ${last:-(unread)}}; nothing was installed"
+      # Put off by `repair --unless-serving`, for the same wait.
+      [ ! -d "$work/run" ] ||
+        result="$result, and an earlier install, of $(cat "$work/run/to"), is still unfinished. When no run is active, run: $official_sh repair"
       exit 1
     fi
     reopen_app
@@ -431,7 +441,7 @@ open_app() { # <what was done>
 official_job() {
   local idle tries
   mkdir -p "$work"
-  rm -f "$work/why" "$work/notes"
+  rm -f "$work/why" "$work/notes" "$work/installed"
   from="$(jq -r '.activeVersion // empty' "$HOME/.t3/runtime/service-state.json" 2>/dev/null || true)"
   result="RUNNING: preparing or waiting"
   write_result
@@ -481,8 +491,8 @@ official_job() {
   reopen=yes
   if ! "$official_sh" install "$version" --prepared ${role:+--role "$role"}; then
     put_right ""
-    # There only when the server answered after all, and the repair finished the install.
-    [ -e "$work/installed" ] || exit 1
+    # Says so only when the server answered after all, and the repair finished this install.
+    [ "$(cat "$work/installed" 2>/dev/null)" = "$version" ] || exit 1
   fi
   open_app "installed $version"
   if [ -n "$switch" ]; then

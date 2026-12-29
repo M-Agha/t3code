@@ -24,9 +24,12 @@
 #
 # How a kill is survived: `run/` holds the old app, settings and names, each step is a rename, and
 # `undo` and `forward` read only what is on disk, so either can be run again from the start.
-# `run/answered` is the point between them. One install at a time: install-common.sh.
+# `run/answered` is the point between them: once the new server answers everything goes forward, however
+# far an undo had come, as its database may hold the owner's words by then. One install at a time:
+# install-common.sh.
 # T3_FORK_APPLICATIONS_DIR (install.sh's), T3_FORK_TOOLS_DIR (below), T3_FORK_ANSWER_WAIT,
-# T3_FORK_LOOK_WAIT, T3_FORK_SERVICE_WAIT and T3_FORK_SPARE_KB are for official.test.ts. macOS only.
+# T3_FORK_REPAIR_WAIT, T3_FORK_LOOK_WAIT, T3_FORK_SERVICE_WAIT and T3_FORK_SPARE_KB are for
+# official.test.ts. macOS only.
 # Written for /bin/bash 3.2.
 set -euo pipefail
 
@@ -49,6 +52,7 @@ staged="$work/staged"
 app_name="T3 Code (Nightly).app"
 app="$apps_dir/$app_name"
 tundra="$apps_dir/Tundra.app"
+answer_wait="${T3_FORK_ANSWER_WAIT:-600}"
 service_label="com.t3tools.t3code.service"
 service_target="gui/$(id -u)/$service_label"
 plist="$HOME/Library/LaunchAgents/$service_label.plist"
@@ -247,13 +251,22 @@ start_service() {
   service_loaded || launchctl bootstrap "gui/$(id -u)" "$plist" ||
     fail "could not start the background service; start it with: launchctl bootstrap gui/$(id -u) \"$plist\""
 }
+# sqlite3, asked up to three times: an open that fails is often a moment's.
+ask() { # <sqlite3's arguments>
+  local try out
+  for try in 1 2 3; do
+    [ "$try" = 1 ] || sleep 1
+    if out="$(sqlite3 "$@" 2>/dev/null)"; then echo "$out"; return 0; fi
+  done
+  return 1
+}
 # What a migration changes: the schema and the lists of migrations that ran.
 schema_of() { # <database>
-  local table
-  sqlite3 "$1" "SELECT sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY type, name"
+  local table has
+  ask "$1" "SELECT sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY type, name" || return 1
   for table in effect_sql_migrations fork_sql_migrations; do
-    [ "$(sqlite3 "$1" "SELECT count(*) FROM sqlite_master WHERE name = '$table'")" = 0 ] ||
-      sqlite3 "$1" "SELECT '$table', migration_id FROM $table ORDER BY migration_id"
+    has="$(ask "$1" "SELECT count(*) FROM sqlite_master WHERE name = '$table'")" || return 1
+    [ "$has" = 0 ] || ask "$1" "SELECT '$table', migration_id FROM $table ORDER BY migration_id" || return 1
   done
 }
 # The ids `t3 thread list` prints for the project worked in last: it leaves out subagents.
@@ -282,9 +295,9 @@ answers() { # <version>
   listed="$(within 60 "$versions/$1/t3" thread list --project "$project" 2>/dev/null)" || return 1
   grep -Fq -f <(cut -d' ' -f2- <<<"$threads") <<<"$listed"
 }
-wait_for() { # <version>
+wait_for() { # <version> <seconds>
   # The clock, not the sleeps: one ask can take over a minute.
-  local end=$((SECONDS + ${T3_FORK_ANSWER_WAIT:-600}))
+  local end=$((SECONDS + $2))
   until answers "$1"; do
     [ "$SECONDS" -lt "$end" ] || return 1
     sleep 2
@@ -296,19 +309,23 @@ install_service() { # <version>
   within "${T3_FORK_SERVICE_WAIT:-300}" "$versions/$1/t3" service install --allow-downgrade
 }
 # Whether going back takes the database too: the server that never answered had migrated it, and an
-# older one cannot read it. `run/database` under its final name means the moves below have begun: a
-# second run goes on with them, as a half-moved one compares wrong.
+# older one cannot read it. `run/database` under its final name means restore_database had begun.
 must_restore() {
-  [ -e "$run/database" ] || [ ! -e "$db" ] || [ "$(schema_of "$db" 2>&1 || echo unread)" != "$(cat "$run/schema")" ]
+  [ -e "$run/database" ] || [ ! -e "$db" ] || [ "$(schema_of "$db" || echo unread)" != "$(cat "$run/schema")" ]
 }
-# Whether the database holds a user's message the backup lacks. One that cannot be read at all, or
-# holds no table, has none to save; one whose messages cannot be compared counts as having some.
+# Whether the database holds a user's message the backup lacks. One that is gone or holds no table has
+# none; one whose messages cannot be compared counts as having some. One nobody can read may hold some
+# too, but T3 must come back at night: `unread` has restore_database keep it for good, and say so.
+unread=""
 written_since() {
-  local new
-  [ -e "$db" ] && [ "$(sqlite3 "$db" "SELECT count(*) > 0 FROM sqlite_master" 2>/dev/null)" = 1 ] || return 1
-  new="$(sqlite3 -cmd ".timeout 5000" "$db" "ATTACH 'file:$work/backups/$(cat "$run/backup")?immutable=1' AS old;
+  local tables new
+  unread=""
+  [ -e "$db" ] || return 1
+  tables="$(ask "$db" "SELECT count(*) FROM sqlite_master")" || { unread=yes; return 1; }
+  [ "$tables" != 0 ] || return 1
+  new="$(ask -cmd ".timeout 5000" "$db" "ATTACH 'file:$work/backups/$(cat "$run/backup")?immutable=1' AS old;
     SELECT count(*) FROM main.orchestration_v2_projection_messages WHERE role = 'user'
-      AND message_id NOT IN (SELECT message_id FROM old.orchestration_v2_projection_messages)" 2>/dev/null)" || return 0
+      AND message_id NOT IN (SELECT message_id FROM old.orchestration_v2_projection_messages)")" || return 0
   [ "$new" != 0 ]
 }
 # The owner may have worked on the new server for hours, after a power cut above all, or written in the
@@ -316,29 +333,49 @@ written_since() {
 keep_what_was_written() {
   if must_restore && written_since; then
     start_service
-    fail "T3 needs you: its new version ($(cat "$run/to")) does not answer as it should, and going back would lose messages written since, so nothing was undone. Ask an agent to look, or try again with: $self repair"
+    fail "T3 needs you: its new version ($(cat "$run/to")) does not answer as it should, and going back would lose messages written since, so nothing was undone. Ask an agent to look (FORK.md, \"T3 needs you\"), or try again with: $self repair"
   fi
 }
-# The database from before, where must_restore says so. What it was moves aside whole, never deleted.
+# A clone where the disk can (APFS), which takes no time and no room.
+copy() { cp -c "$1" "$2" 2>/dev/null || cp "$1" "$2"; }
+# The database from before, where must_restore says so. What it was is kept aside whole, never deleted
+# here. The last `mv` swaps the two in one step: with no database there for a moment, a power cut in it
+# would have the server that starts at the next login begin an empty one.
 restore_database() {
-  local failed suffix
+  local aside suffix
   must_restore || return 0
-  failed="$work/failed-db_$(cat "$run/stamp")"
   if [ ! -e "$run/database" ]; then
-    cp -c "$work/backups/$(cat "$run/backup")" "$run/database.part" 2>/dev/null ||
-      cp "$work/backups/$(cat "$run/backup")" "$run/database.part"
+    # Its own time, not the install's: an undo may put the database back twice.
+    date +%Y%m%d_%H%M%S >"$run/restored"
+    copy "$work/backups/$(cat "$run/backup")" "$run/database.part"
     chmod 600 "$run/database.part"
     mv "$run/database.part" "$run/database"
   fi
-  mkdir -p "$failed"
-  for suffix in -wal -shm ""; do
-    [ ! -e "$db$suffix" ] || mv "$db$suffix" "$failed/statev2.sqlite$suffix"
+  aside="$work/failed-db_$(cat "$run/restored")"
+  [ -z "$unread" ] || aside="$work/unread-db_$(cat "$run/restored")"
+  mkdir -p "$aside"
+  if [ -e "$db" ]; then
+    copy "$db" "$aside/part"
+    mv -f "$aside/part" "$aside/statev2.sqlite"
+  fi
+  # Before the swap: sqlite would play them into the database from before.
+  for suffix in -wal -shm; do
+    [ ! -e "$db$suffix" ] || mv -f "$db$suffix" "$aside/statev2.sqlite$suffix"
   done
-  mv "$run/database" "$db"
-  note "The database from before the install is back; the one the new version changed is kept in $failed ($(du -sh "$failed" | cut -f1 | xargs))."
+  mv -f "$run/database" "$db"
+  if [ -n "$unread" ]; then
+    note "The database from before the install is back. The one the new version left could not be read, so it may hold messages of yours; it is kept in $aside, which no install removes."
+  elif [ ! -e "$aside/statev2.sqlite" ]; then
+    # There was none. An empty folder would be the one `trim` keeps.
+    rmdir "$aside" 2>/dev/null || true
+    note "The database from before the install is back."
+  else
+    note "The database from before the install is back; the one the new version changed is kept in $aside ($(du -sh "$aside" | cut -f1 | xargs))."
+  fi
 }
-# Names end in the time, so the oldest come first. Three backups; of the databases moved aside, which
-# hold no one's words (keep_what_was_written), the last.
+# Names end in the time, so the oldest come first. Three backups; of the databases moved aside, the
+# last. Those were read, and hold no message of the owner's (keep_what_was_written). One that nobody
+# could read has a name of its own (unread-db_), and stays until a person has looked.
 trim() {
   set -- "$work/backups"/statev2.sqlite_*
   while [ $# -gt 3 ]; do
@@ -390,7 +427,7 @@ undo() {
     restore_database
     install_service "$from" >&2 ||
       fail "the install was undone, but the background service of $from did not start; run: \"$versions/$from/t3\" service install --allow-downgrade"
-    wait_for "$from" || echo "official: the server of $from has not answered yet." >&2
+    wait_for "$from" "$answer_wait" || echo "official: the server of $from has not answered yet." >&2
   fi
   register
   echo "official: undone; T3 is on $from as before." >&2
@@ -430,6 +467,17 @@ copy_workflow() { # <role, or nothing>
   [ ! -e "$flows/upstream-upgrade.ts" ] || cp -p "$flows/upstream-upgrade.ts" "$old" || return 1
   cp "$flow" "$flows/upstream-upgrade.ts"
 }
+# The app, settings and `t3` command of the new version, which an undo that was cut off may have taken
+# out again. `run/new.app` is there only when it did.
+put_in_place() {
+  if [ -e "$run/new.app" ]; then
+    # The one from before, for `previous`.
+    [ ! -e "$app" ] || [ -e "$run/old.app" ] || mv "$app" "$run/old.app"
+    place_app "$run/new.app" "$app"
+  fi
+  write_settings
+  write_shim
+}
 # Everything after the server answered. Each part looks at what is there, so it can run twice.
 forward() {
   local to from client
@@ -441,6 +489,7 @@ forward() {
     remove_in "$work" run
     return 0
   fi
+  put_in_place
   if ! same_tree "$client" "$web"; then
     stage_screens "$to"
     if [ -e "$web" ]; then
@@ -477,7 +526,7 @@ forward() {
   remove_in "$work" run
 }
 repair() { # [--unless-serving]
-  local to
+  local to limit=0
   rm -f "$work/undo-why"
   # Not yet named: nothing had been touched.
   remove_in "$work" run.new
@@ -485,7 +534,9 @@ repair() { # [--unless-serving]
     # launchd starts the new server at the next login, so after a power cut it may long be the one in
     # use. If it answers now the install is good, and only its end is missing.
     to="$(cat "$run/to")"
-    if answers "$to"; then
+    # One that runs may still be starting; a stopped one is asked once.
+    ! service_loaded || limit="${T3_FORK_REPAIR_WAIT:-60}"
+    if wait_for "$to" "$limit"; then
       echo "official: the server of $to answers; finishing its install." >&2
       : >"$run/answered"
     elif [ "${1:-}" = --unless-serving ] && [ -n "$(serving)" ]; then
@@ -523,9 +574,7 @@ prepare() { # <version> [--job] [--switch] [--older]
     fail "this installs for ~/.t3 only; unset T3CODE_HOME (it is $T3CODE_HOME)."
   mkdir -p "$work/backups"
   chmod 700 "$work"
-  # The job keeps what its repair noted.
   rm -f "$work/why"
-  [ -n "$job" ] || rm -f "$work/notes"
   if [ -n "$job" ] && [ -z "$switch" ]; then
     official || fail "this Mac is not on the official app yet: the first install is auto-install.sh --official --switch, with the owner there."
     # macOS asks, or refuses, when a background job replaces another developer's app. Nobody answers
@@ -609,13 +658,17 @@ install() { # <version> [--prepared] [--older] [--role <r>]
     esac
     shift
   done
+  # An earlier one's: the job reads it as this one's.
+  rm -f "$work/installed"
+  # The job's own notes stay.
+  [ -n "$prepared" ] || rm -f "$work/notes"
   ! apps_running || fail "quit every T3 Code app first, then run this again."
   if [ -d "$run" ] || [ -z "$prepared" ]; then
     "$self" repair
+    # Written again by a repair that finished an earlier install.
+    rm -f "$work/installed"
     prepare "$version" ${older:+--older}
   fi
-  # An earlier one's, which a repair may just have finished.
-  rm -f "$work/installed"
   [ -e "$staged/$app_name" ] && [ -e "$web.new" ] || fail "nothing is prepared for $version."
   arm
   : >"$work/stopped"
@@ -654,7 +707,7 @@ install() { # <version> [--prepared] [--older] [--role <r>]
   : >"$run/started"
   install_service "$version" ||
     fail "the background service did not start on $version."
-  wait_for "$version" || fail "the server of $version did not answer as itself within ${T3_FORK_ANSWER_WAIT:-600}s."
+  wait_for "$version" "$answer_wait" || fail "the server of $version did not answer as itself within ${answer_wait}s."
   : >"$run/answered"
   forward
   rm -f "$work/stopped"
@@ -666,6 +719,8 @@ again() { # <version>
   ! apps_running || fail "a T3 Code app runs."
   official || fail "this Mac is not on the official app."
   "$self" repair
+  # Else the new app would stand before an old server and old screens.
+  [ "$(active_version)" = "$1" ] || fail "the server is $(active_version), not $1, so the app was not replaced."
   local base
   base="$(base_of "$1")"
   check_zip "$(app_zip "$1")"
@@ -755,7 +810,7 @@ by_hand() { # [--version <v>] [--role <r>]
   esac
 }
 
-# The setting first: when it cannot be written, this Mac stays on the official app whole.
+# The setting first: when it cannot be written, this Mac stays on the official app.
 leave() {
   ! apps_running || fail "quit every T3 Code app first, then run this again."
   [ ! -e "$desktop_settings" ] ||
