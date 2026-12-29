@@ -1317,7 +1317,8 @@ function QuestionRow(props: {
           {drafted ? (
             draftedLine
           ) : (
-            <div className="-ms-2 mt-1 flex flex-wrap items-center">
+            // On a phone the row wraps, and a 28 px button takes 44 px of a finger.
+            <div className="-ms-2 mt-1 flex flex-wrap items-center pointer-coarse:gap-y-4">
               {question.pick === "" ? null : (
                 <Button
                   size="xs"

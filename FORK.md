@@ -117,6 +117,7 @@ reasons are the ones they accepted.
 | `(fork) phone: the title keeps its room beside the origin chip`                                       | Tundra on the phone           |
 | `(fork) phone: a long press on Send does the opposite of the default`                                 | Tundra on the phone           |
 | `(fork) phone: the origin chip keeps clear of the header's toggles`                                   | Tundra on the phone           |
+| `(fork) phone: a Tracker question's second row of buttons keeps a finger's distance`                  | Tundra on the phone           |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
@@ -3662,7 +3663,8 @@ Safari: what only a device can show is in each item.
   do not fit. A closed card drops Yes to all on a touch screen and under 480 px, and the pager
   under 480 px (`closedOnTouch`, `closedOnPhone`). Under 480 px, an open card, or a closed one with more than its toggles ("In draft", a stale
   question's Drop and Keep), puts its controls on a row of their own under the label, and that row
-  wraps rather than run off the card (`controlsOnOwnRow`). On a touch screen the answers (`OPTION_ROW`:
+  wraps rather than run off the card (`controlsOnOwnRow`). A Tracker question's buttons wrap on a phone,
+  and on a touch screen the second line then starts 16 px on: Dismiss took half of Not a decision. On a touch screen the answers (`OPTION_ROW`:
   Accept, Answer…, Not a decision, an asked question's options) are 44 px tall. Tests:
   `ThreadDecisions.question-panel.browser.test.tsx`, "at $size.width px the card's label lies clear
   of its controls ($state)" (360 and 412 px; closed, closed with In draft, closed with Drop and Keep,
