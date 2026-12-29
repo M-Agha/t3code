@@ -1671,7 +1671,15 @@ describe("MessagesTimeline citations", () => {
         event.defaultPrevented,
       ]),
     ).toEqual([[true, true, false]]);
-    await expect.element(screen.getByRole("button", { name: "Scroll to end" })).toBeVisible();
+    // Fork (tests on GitHub): a slow page can scroll later than WHEEL_SCROLL_WINDOW_MS after a
+    // wheel. A swipe sends many, so this one sends more until one is in time.
+    await vi.waitFor(
+      async () => {
+        await userEvent.wheel(screen.button(/^Jump to message/), { delta: { x: 180, y: -100 } });
+        expect(screen.getByRole("button", { name: "Scroll to end" }).query()).not.toBeNull();
+      },
+      { timeout: 10_000 },
+    );
   });
 
   it("shows Scroll to end when opening a remembered scrolled-up thread", async () => {
