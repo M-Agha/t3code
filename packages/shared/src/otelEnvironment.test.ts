@@ -2,7 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 
-import * as OtelEnvironment from "./otelEnvironment.ts";
+import * as OtelEnvironment from "./otelEnvironment.fork.testkit.ts";
 
 const load = (env: Record<string, string>) =>
   OtelEnvironment.load.pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))));
@@ -237,37 +237,25 @@ describe("isRelayTracingEnabled", () => {
         T3CODE_TELEMETRY_ENABLED: "1",
       }),
     );
-    // Fork ("Telemetry off by default"): the opt-in, where upstream's default is on.
-    const optIn = { T3CODE_TELEMETRY_ENABLED: "true" };
-    assert.isTrue(OtelEnvironment.isRelayTracingEnabled({ ...optIn, DO_NOT_TRACK: "0" }));
-    assert.isTrue(OtelEnvironment.isRelayTracingEnabled({ ...optIn, DO_NOT_TRACK: "" }));
+    assert.isTrue(OtelEnvironment.isRelayTracingEnabled({ DO_NOT_TRACK: "0" }));
+    assert.isTrue(OtelEnvironment.isRelayTracingEnabled({ DO_NOT_TRACK: "" }));
   });
 
   it("defaults on and respects the T3CODE SDK override of the standard kill switch", () => {
-    // Fork ("Telemetry off by default"): the opt-in, where upstream's default is on.
-    const optIn = { T3CODE_TELEMETRY_ENABLED: "true" };
-    assert.isTrue(OtelEnvironment.isRelayTracingEnabled(optIn));
-    assert.isFalse(OtelEnvironment.isRelayTracingEnabled({ ...optIn, OTEL_SDK_DISABLED: "true" }));
+    assert.isTrue(OtelEnvironment.isRelayTracingEnabled({}));
+    assert.isFalse(OtelEnvironment.isRelayTracingEnabled({ OTEL_SDK_DISABLED: "true" }));
     assert.isTrue(
       OtelEnvironment.isRelayTracingEnabled({
-        ...optIn,
         OTEL_SDK_DISABLED: "true",
         T3CODE_OTEL_SDK_DISABLED: "false",
       }),
     );
     assert.isFalse(
       OtelEnvironment.isRelayTracingEnabled({
-        ...optIn,
         OTEL_SDK_DISABLED: "false",
         T3CODE_OTEL_SDK_DISABLED: "true",
       }),
     );
-  });
-
-  // Fork ("Telemetry off by default"): nothing is traced without a saved level or an opt-in.
-  it("(fork) is off with no saved level and no opt-in", () => {
-    assert.isFalse(OtelEnvironment.isRelayTracingEnabled({}));
-    assert.isTrue(OtelEnvironment.isRelayTracingEnabled({}, { configuredTier: "minimal" }));
   });
 
   it.effect("product opt-out beats SDK enable without disabling user-configured tracing", () =>

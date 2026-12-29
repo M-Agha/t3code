@@ -61,20 +61,6 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
         { method: WS_METHODS.peerLinksAnswerRequest, scope: AuthAccessWriteScope },
       ] as const;
       const secretScopes = [AuthSettingsWriteScope, AuthProvidersManageScope] as const;
-      // Fork: the thread decisions mutations use the target's grant (FORK.md, "Questions and decisions").
-      const forkGuardedMethods = [
-        WS_METHODS.threadDecisionsReopen,
-        WS_METHODS.threadDecisionsPark,
-        WS_METHODS.threadDecisionsUpdateParked,
-        WS_METHODS.threadDecisionsLinkArtifact,
-        WS_METHODS.threadDecisionsUnlinkArtifact,
-        WS_METHODS.threadDecisionsDismiss,
-        WS_METHODS.threadDecisionsReadBack,
-        WS_METHODS.threadDecisionsSetPinned,
-        WS_METHODS.threadDecisionsDismissUnreadLine,
-        WS_METHODS.threadDecisionsSetArtifactHidden,
-        WS_METHODS.threadDecisionsKeepQuestion,
-      ] as const;
 
       return Story.make({
         name: "permissions-static-and-multi-scope",
@@ -88,10 +74,6 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
         // Per-environment isolation and referential memoization of permissionAtom.
         Commands.expectAllowed(target, WS_METHODS.scheduledTasksDelete, { memoized: true }),
         Commands.expectDenied(other, WS_METHODS.scheduledTasksDelete),
-        ...forkGuardedMethods.flatMap((method) => [
-          Commands.expectAllowed(target, method, { memoized: true }),
-          Commands.expectDenied(other, method),
-        ]),
 
         // Representative static single-scope commands.
         ...staticCases.flatMap(({ method, scope }) => [

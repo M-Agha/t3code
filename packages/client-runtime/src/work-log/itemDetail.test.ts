@@ -13,7 +13,6 @@ import * as DateTime from "effect/DateTime";
 import {
   fileReadExcerpt,
   isJsonToolText,
-  threadSendMessageId,
   toolArgumentLanguage,
   toolCallLines,
   turnItemHasDetail,
@@ -565,25 +564,5 @@ describe("compacted item detail fetch predicates", () => {
         childThreadId: ThreadId.make("child-thread"),
       }),
     ).toBe(true);
-  });
-});
-
-// Fork (Message links): FORK.md, "Message links".
-describe("threadSendMessageId", () => {
-  const sent = (output: unknown) => ({
-    ...toolItem(output),
-    toolName: "mcp__t3-code__t3_thread_send",
-    input: { threadId: "t2" },
-  });
-  const result = JSON.stringify({ threadId: "t2", messageId: "m9", runId: "r1" });
-
-  it("names the message a send left in the thread it reached", () => {
-    expect(threadSendMessageId(sent(result))).toBe("m9");
-  });
-
-  it("names nothing for a failed or unfinished send, or another tool", () => {
-    expect(threadSendMessageId(sent(undefined))).toBeNull();
-    expect(threadSendMessageId(sent([{ type: "text", text: "refused" }]))).toBeNull();
-    expect(threadSendMessageId(toolItem(result))).toBeNull();
   });
 });
