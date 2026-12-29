@@ -115,6 +115,7 @@ reasons are the ones they accepted.
 | `(fork) phone: a Paste button puts the clipboard into the message`                                    | Tundra on the phone           |
 | `(fork) phone: on Android a picture button takes the Paste button's place`                            | Tundra on the phone           |
 | `(fork) phone: the title keeps its room beside the origin chip`                                       | Tundra on the phone           |
+| `(fork) phone: a long press on Send does the opposite of the default`                                 | Tundra on the phone           |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
@@ -3598,6 +3599,36 @@ Safari: what only a device can show is in each item.
   `ChatView.fork.browser.test.tsx`, "a tap on the title opens its menu in a thread from another machine".
   Conflict guidance: if upstream uses `Badge` for something else in that file, import its own beside the
   chip; if upstream lets the chip shrink itself, drop ours.
+- **A long press on Send.** The owner's default is Steer: "How can I queue a message instead of steer?
+  … I still want to be able to do both" (2026-12-29). A finger held on Send for 500 ms does the opposite
+  of the default, which on a desktop a modifier-click does. Upstream's phone app opens a menu of the two
+  at a long press; here the button itself changes to the other action's icon and name (with a short
+  buzz where the browser has one, so not on an iPhone or iPad) and the lift sends it. Sliding off, a
+  scroll or the system's own gesture drops it. The browser's own long press counts as the hold where it
+  comes first (Android's, after 400 ms, which leaves no click for the lift). Before the hold nothing is
+  kept from the browser: a tap that drifts a few pixels over Send's edge is still its click. The lift is
+  a click with the desktop's modifier on it (`chat/useSendHold.ts`), so it means what a modifier-click
+  means. Where Send has no other action it carries no modifier, and a held Send is a plain Send that
+  shows nothing else: with nothing running, a command that runs in the app, a turn that takes no
+  steering, and an edited queued message, which a modifier-click would also steer into the turn. That is
+  read at the lift, since a turn can end under the finger. Resume resumes. A disabled Send does nothing.
+  The button that answers a question is not Send and is as upstream has it. A mouse and a pen change
+  nothing. The browser's menu, text selection and iOS's callout are off on Send, and
+  the keyboard stays as it was.
+  The closed composer's Send (`chat/HoldSendButton.tsx`) takes a hold too, but upstream disables that
+  button while a turn runs (`collapsedComposerPrimaryActionDisabled`), so there it matters only while a
+  turn starts: over a running one, open the composer first.
+  Seams: `ComposerPrimaryActions.tsx` (the `useSendHold` call, `sendHold.held` in `alternateModifier`,
+  `sendHold.props` on the button, after its own `onPointerDown`, which the hook takes over and calls) and
+  `ChatComposer.tsx` (the closed composer's `button` is `HoldSendButton`, with its `action`; its
+  `onClick` sends a hold's click through `handleSubmitMessage`). Tests:
+  `ComposerPrimaryActions.fork.browser.test.tsx`, with a finger's own events, and
+  `ChatView.fork.browser.test.tsx`, "a long press on the %s composer's Send…" and the cases after it
+  (the closed Send with a mouse and while disabled, an edited queued message, `/fork` and `/clear`).
+  Device only: the buzz, when Android's long press comes and that it shows no menu, that iOS shows no
+  callout, that the on-screen keyboard stays, and how 500 ms feels.
+  Conflict guidance: if upstream adds a long press to its web Send, take it and drop ours. Keep
+  `sendHold.props` after any `onPointerDown` on the button, and pass that handler to `useSendHold`.
 - **Enter on an Android phone.** The owner (2026-12-27, Brave on a Samsung): "Enter on the phone
   actually sends the text, the prompt, and doesn't add a new line." Upstream knows an on-screen
   keyboard's Enter by its empty `code`, or by a keyboard it sees open, which it misses on Android; a
@@ -4607,7 +4638,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
        (`composerTouchButton`, in the closed composer's row and beside the paperclip, and the picture
        input) and `apps/web/src/components/chat/ComposerAttachmentStrip.tsx` (`onePicture`).
        For the origin chip, `apps/web/src/components/chat/ChatHeader.tsx` (the `Badge` import and
-       `min-w-28`).
+       `min-w-28`); for a long press on Send, `apps/web/src/components/chat/ComposerPrimaryActions.tsx`
+       and `ChatComposer.tsx`'s closed Send.
      - Prompt cache row (its section): `apps/web/src/components/chat/ThreadDetailsPanel.tsx`,
        `apps/web/src/components/chat/ThreadDetailsPanel.browser.test.tsx` (`ThreadDetailsContext`
        needs `cache`, so an upstream test that renders it gets `cache={null}`).

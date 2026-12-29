@@ -316,6 +316,8 @@ import {
   submitComposerDraft,
 } from "./composerSubmission";
 import { ComposerPasteButton, ComposerPictureButton } from "./ComposerPasteButton"; // Fork (Tundra on the phone)
+import { HoldSendButton } from "./HoldSendButton"; // Fork (Tundra on the phone)
+import { heldSendAction, isHoldClick } from "./useSendHold"; // Fork (Tundra on the phone)
 import { ComposerPromptLengthValidation } from "./ComposerPromptLengthValidation";
 import { notifyIfDraftWorkPending, pendingDraftWork } from "./pendingDraftWork";
 import { importComposerThreadAttachment } from "./composerThreadImport";
@@ -5345,7 +5347,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   onInterrupt={handleInterruptPrimaryActionStable}
                   stopRef={collapsedStopRef}
                 >
-                  <button
+                  {/* Fork (Tundra on the phone): a button that a finger can hold */}
+                  <HoldSendButton
+                    action={heldSendAction({
+                      running: turnActive && !draftRunsLocally,
+                      canSteer,
+                      isEditingQueuedMessage,
+                      followUpBehavior,
+                    })}
                     type="button"
                     data-chat-composer-transition-actions="true"
                     className="flex size-8 shrink-0 items-center justify-center rounded-full bg-message-action text-message-action-foreground hover:bg-message-action-hover disabled:opacity-64 pointer-coarse:size-[44px]" // Fork (Tundra on the phone)
@@ -5358,6 +5367,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       if (showResumeAction) onResume();
                       else if (props.resumeCompactionTokens !== null && !props.keepFullHistory)
                         expandMobileComposer();
+                      else if (isHoldClick(event)) handleSubmitMessage(event); // Fork (Tundra on the phone)
                       else submitComposer();
                     }}
                   >
@@ -5382,7 +5392,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         />
                       </svg>
                     )}
-                  </button>
+                  </HoldSendButton>
                 </CollapsedComposerStopAction>
               </div>
             ) : null}

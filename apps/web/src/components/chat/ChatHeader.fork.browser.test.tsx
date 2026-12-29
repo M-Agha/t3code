@@ -68,7 +68,8 @@ async function measure(input: {
     title: title.getBoundingClientRect(),
     chipShown: Math.max(0, right - left),
     chipFull: label.scrollWidth <= label.clientWidth,
-    chipOverflow: getComputedStyle(label).textOverflow,
+    // The "…" is drawn only where the label itself is clipped.
+    chipOverflow: [getComputedStyle(label).textOverflow, getComputedStyle(label).overflowX],
     row,
   };
 }
@@ -92,7 +93,7 @@ it("beside a right panel the chip is cut short before the title is", async () =>
   const { title, chipShown, chipFull, chipOverflow, row } = await measure({ room: 340 });
   expect(title.width).toBeGreaterThanOrEqual(120);
   expect(chipFull).toBe(false);
-  expect(chipOverflow).toBe("ellipsis");
+  expect(chipOverflow).toEqual(["ellipsis", "clip"]);
   expect(chipShown).toBeGreaterThanOrEqual(64);
   expect(title.right + chipShown).toBeLessThanOrEqual(row.right + 0.5);
 });

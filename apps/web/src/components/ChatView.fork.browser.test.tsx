@@ -45,7 +45,7 @@ import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
@@ -425,6 +425,205 @@ it("a send that waits for a picture survives a Paste with nothing in it", async 
       }),
     ),
   );
+});
+
+/** A finger held for as long as a long press; `end` is how it leaves. */
+async function holdOn(
+  button: Element,
+  end: "touchEnd" | "touchCancel",
+  whileHeld: () => void,
+): Promise<void> {
+  const { left, top, width, height } = button.getBoundingClientRect();
+  const middle = { x: left + width / 2, y: top + height / 2 };
+  using _timers = fakeTimers();
+  onTestFinished(() => void vi.useRealTimers());
+  const during = async () => {
+    await act(() => void vi.advanceTimersByTime(500));
+    whileHeld();
+  };
+  await swipe(middle, middle, { steps: 0, end, during });
+}
+
+async function holdSend(name: string, end: "touchEnd" | "touchCancel", whileHeld: () => void) {
+  const send = page.getByRole("button", { name, exact: true });
+  await expect.element(send).toBeEnabled();
+  await holdOn(send.element(), end, whileHeld);
+}
+
+/** A phone on a thread whose one turn has this status, with a draft that is not sent yet. */
+async function openPhoneDraft(
+  name: string,
+  status: "running" | "starting",
+  draft: string,
+  {
+    followUpBehavior = "steer",
+    queued = [],
+  }: {
+    readonly followUpBehavior?: "steer" | "queue";
+    readonly queued?: FakeThread["runs"];
+  } = {},
+) {
+  const stack = new AsyncDisposableStack();
+  // Also when a wait in here fails or the case ends by its limit: the next must not find this app.
+  onTestFinished(() => stack.disposeAsync());
+  const history = threadWithHistory(name, 1);
+  const run = { ...history.runs[0]!, status, completedAt: null };
+  const thread = { ...history, runs: [run, ...queued] };
+  stack.use(installFakeEnvironment([thread], { acceptCommands: true }));
+  stack.use(injectAppCss());
+  stack.use(await emulateDevice(PHONE));
+  stack.use(await openApp(`/${ENVIRONMENT_ID}/${history.id}`));
+  await act(() =>
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+      followUpBehavior,
+    }),
+  );
+  // The first app of a run can take seconds on a loaded machine.
+  await expect
+    .element(page.getByRole("button", { name: "Expand composer" }), { timeout: 10_000 })
+    .toBeVisible();
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, history.id);
+  await act(() => useComposerDraftStore.getState().setPrompt(threadRef, draft));
+  return stack;
+}
+
+// Fork (FORK.md, "Tundra on the phone", "A long press on Send"): both Send buttons a phone shows, over
+// a turn whose default is to steer. The closed composer's takes no press while a turn runs, only
+// while one starts.
+const dispatchedMessages = () =>
+  dispatchedCommands().filter(({ type }) => type === "message.dispatch");
+/** The closed composer's Send. Read with no wait: the clock is stopped while a finger is down. */
+const closedSend = () =>
+  document.querySelector<HTMLButtonElement>(
+    'button[data-chat-composer-transition-actions="true"]',
+  )!;
+
+// A steer finds no turn to steer until the one that starts runs, so it starts at once.
+it.each([
+  ["open", "running", "steer", "Steer message", "Queue message", "queue_after_active"],
+  ["closed", "starting", "steer", "Send message", "Queue message", "queue_after_active"],
+  ["closed", "starting", "queue", "Send message", "Steer message", "start_immediately"],
+] as const)(
+  "a long press on the %s composer's Send, a turn %s and %s the default, does the other",
+  async (composer, status, followUpBehavior, byDefault, held, mode) => {
+    const name = `thread-hold-${composer}-${followUpBehavior}`;
+    await using _phone = await openPhoneDraft(name, status, "Then the docs", { followUpBehavior });
+    if (composer === "open") {
+      await userEvent.click(page.getByRole("button", { name: "Expand composer" }));
+    }
+    let shown: Element | null = null;
+    await holdSend(byDefault, "touchEnd", () => {
+      shown = page.getByRole("button", { name: held, exact: true }).query();
+    });
+    expect(shown).not.toBeNull();
+    await vi.waitFor(() => expect(dispatchedMessages()).toHaveLength(1));
+    expect(dispatchedMessages()[0]).toMatchObject({
+      text: "Then the docs",
+      dispatchMode: { type: mode },
+    });
+  },
+);
+
+it("a mouse's click on the closed Send is the default send, whatever keys are down", async () => {
+  await using _phone = await openPhoneDraft("thread-hold-mouse", "starting", "Then the docs");
+  await expect.element(page.getByRole("button", { name: "Send message" })).toBeEnabled();
+  const init = { bubbles: true, cancelable: true, pointerType: "mouse" };
+  const down = new PointerEvent("pointerdown", init);
+  closedSend().dispatchEvent(down);
+  // Or the press takes the focus, and with it a phone's keyboard.
+  expect(down.defaultPrevented).toBe(true);
+  closedSend().dispatchEvent(new MouseEvent("click", { ...init, metaKey: true, ctrlKey: true }));
+  await vi.waitFor(() => expect(dispatchedMessages()).toHaveLength(1));
+  expect(dispatchedMessages()[0]).toMatchObject({ dispatchMode: { type: "start_immediately" } });
+});
+
+it("a finger held on the closed Send while a turn runs, which disables it, does nothing", async () => {
+  await using _phone = await openPhoneDraft("thread-hold-disabled", "running", "Then the docs");
+  const vibrate = vi.spyOn(navigator, "vibrate").mockReturnValue(true);
+  onTestFinished(() => vibrate.mockRestore());
+  await vi.waitFor(() => expect(closedSend().disabled).toBe(true));
+  const before = closedSend().outerHTML;
+  let during = "";
+  await holdOn(closedSend(), "touchEnd", () => (during = closedSend().outerHTML));
+  expect(during).toBe(before);
+  expect(vibrate).not.toHaveBeenCalled();
+  expect(dispatchedMessages()).toEqual([]);
+});
+
+it.each([
+  ["open", "steer"],
+  ["open", "queue"],
+  ["closed", "steer"],
+  ["closed", "queue"],
+] as const)(
+  "on the %s composer, with %s the default, a held Send only updates the queued message that is edited",
+  async (composer, followUpBehavior) => {
+    const name = `thread-hold-edit-${composer}-${followUpBehavior}`;
+    const queued = {
+      ...threadWithHistory(name, 1).runs[0]!,
+      id: RunId.make(`${name}-queued`),
+      ordinal: 2,
+      userMessageId: MessageId.make(`${name}-queued-user`),
+      status: "queued" as const,
+      startedAt: null,
+      completedAt: null,
+    };
+    // A turn that starts is one a queued message can be steered into.
+    await using _phone = await openPhoneDraft(name, "starting", "", {
+      followUpBehavior,
+      queued: [queued],
+    });
+    await userEvent.click(page.getByRole("button", { name: "Expand composer" }));
+    await userEvent.click(page.getByLabelText("Edit queued message"));
+    const update = page.getByRole("button", { name: "Update queued message" });
+    await expect.element(update).toBeEnabled();
+    if (composer === "closed") {
+      // The edit stays open when the composer closes.
+      await userEvent.click(page.getByText(`Answer 0 for ${name}.`));
+      await expect.element(page.getByRole("button", { name: "Expand composer" })).toBeVisible();
+      await vi.waitFor(() => expect(closedSend().disabled).toBe(false));
+    }
+    const send = composer === "closed" ? closedSend() : update.element();
+    const label = send.getAttribute("aria-label");
+    let held: string | null = null;
+    await holdOn(send, "touchEnd", () => (held = send.getAttribute("aria-label")));
+    expect(held).toBe(label);
+    const sent = () =>
+      dispatchedCommands().flatMap(({ type }) => (type.startsWith("queued-") ? [type] : []));
+    await vi.waitFor(() => expect(sent()).toContain("queued-run.edit"));
+    // The edit closes as it is saved, which is when a modifier would steer the message as well.
+    await expect.element(page.getByLabelText("Edit queued message")).toBeVisible();
+    await expect.element(update).not.toBeInTheDocument();
+    expect(sent()).toEqual(["queued-run.edit"]);
+  },
+);
+
+it.each([
+  // A running turn cannot be forked, which the app says, as it does to a tap.
+  ["/fork", "Cannot fork from the last response."],
+  ["/clear", "Your next message starts a fresh session"],
+])("a held Send gives %s to the app, as a tap does, while a turn runs", async (draft, answer) => {
+  const name = `thread-hold-local-${draft.slice(1)}`;
+  await using _phone = await openPhoneDraft(name, "running", draft);
+  await userEvent.click(page.getByRole("button", { name: "Expand composer" }));
+  let label: string | null = null;
+  await holdSend("Submit message", "touchEnd", () => {
+    label = document.querySelector('button[type="submit"]')!.getAttribute("aria-label");
+  });
+  expect(label).toBe("Submit message");
+  await expect.element(page.getByText(answer)).toBeVisible();
+  expect(dispatchedMessages()).toEqual([]);
+});
+
+it("the closed Send shows no other action for a draft that runs in the app", async () => {
+  await using _phone = await openPhoneDraft("thread-hold-local", "starting", "/fork");
+  let label: string | null = null;
+  await holdSend("Send message", "touchCancel", () => {
+    label = closedSend().getAttribute("aria-label");
+  });
+  expect(label).toBe("Send message");
 });
 
 it("Paste says so when the message box takes no text", async () => {
@@ -1843,6 +2042,7 @@ async function openHeader(
   origin: Pick<FakeThread, "linkOrigin"> = {},
 ): Promise<AsyncDisposable> {
   const stack = new AsyncDisposableStack();
+  onTestFinished(() => stack.disposeAsync());
   const style = document.createElement("style");
   style.textContent = appCss;
   document.head.append(style);

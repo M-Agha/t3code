@@ -29,6 +29,7 @@ import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { heldSendAction, useSendHold } from "./useSendHold"; // Fork (Tundra on the phone)
 import {
   alternateComposerDispatchAction,
   resolveComposerDispatchMode,
@@ -345,13 +346,18 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       clear();
     };
   });
+  // Fork (Tundra on the phone): a finger held on Send previews and sends as the modifier does.
+  const sendHold = useSendHold(
+    heldSendAction({ running: isRunning, canSteer, isEditingQueuedMessage, followUpBehavior }),
+    pointerFocusProps?.onPointerDown,
+  );
   const isQueuing =
     !isEditingQueuedMessage &&
     resolveComposerDispatchMode({
       running: isRunning,
       activeTurnDefault: followUpBehavior,
       canSteer,
-      alternateModifier: pointer ?? keyboard,
+      alternateModifier: sendHold.held || (pointer ?? keyboard), // Fork (Tundra on the phone)
     }) === "queue";
   const alternateAction = alternateComposerDispatchAction(followUpBehavior);
   const isSendDisabled = !canOperateThread || sendDisabledReason !== null;
@@ -515,6 +521,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
           : "bg-message-action text-message-action-foreground enabled:shadow-message-action/24 hover:bg-message-action-hover disabled:bg-foreground/12 disabled:text-muted-foreground",
       )}
       {...pointerFocusProps}
+      {...sendHold.props} // Fork (Tundra on the phone)
       ref={pointer === null ? undefined : watchModifier}
       onPointerEnter={syncPointer}
       onPointerMove={syncPointer}
