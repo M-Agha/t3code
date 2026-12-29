@@ -462,10 +462,12 @@ export const verifyMerge = async (options: {
   } satisfies Record<string, Elsewhere>;
   if (progress.checked !== true) {
     console.log("\n== check:changed");
-    progress.checked = await checkChanged(target, base, async () => {
+    const { passed, excused } = await checkChanged(target, base, async () => {
       await beside.open(elsewhere.target);
       return elsewhere.target.dir;
     });
+    progress.checked = passed;
+    progress.excused = excused;
     save();
   } else console.log("\n== check:changed passed in the saved run");
 
@@ -536,6 +538,10 @@ export const verifyMerge = async (options: {
   const list = (what: string, failures: ReadonlyArray<Sorted>) =>
     console.log(`- ${failures.length} ${what}${todo(failures.map(failureLine))}`);
   console.log(`\n== The suite, sorted`);
+  if (progress.excused.length > 0)
+    console.log(
+      `- ${progress.excused.length} steps of check:changed that fail at ${target} the same way, upstream's own:${todo(progress.excused)}`,
+    );
   list(
     `new failures: each failed at HEAD twice and passes at ${target}, or is not there.`,
     sorted.fresh,
