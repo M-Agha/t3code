@@ -6,7 +6,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import { checkChanged } from "./checks.ts";
-import { readCi } from "./ci.ts";
+import { readCi, type CiRead } from "./ci.ts";
 import { DIFF, diffBodies, git, gitTry, lines, ROOT_DIR } from "./git.ts";
 import {
   droppedBy,
@@ -19,7 +19,7 @@ import {
   type Side,
 } from "./losses.ts";
 import { conflictsOf, GENERATED, withDrivers } from "./merge.ts";
-import { stoppedTests } from "./stopped.ts";
+import { lostFixes, stoppedTests } from "./stopped.ts";
 import {
   asker,
   cleanUpOnExit,
@@ -38,6 +38,7 @@ import {
   worktrees,
   type Elsewhere,
   type FileRun,
+  type Report,
   type Sorted,
 } from "./suite.ts";
 
@@ -246,6 +247,10 @@ const lossProblems = (sides: {
     ),
   ];
 };
+
+/** GitHub's reports of a run as one, by file; null when there is no run to read. */
+const reportsOf = (run: CiRead): Report | null =>
+  run.kind === "run" ? joinReports(Object.values(run.jobs).map(({ files }) => files ?? {})) : null;
 
 const todo = (items: ReadonlyArray<string>): string =>
   items.map((item) => `\n  - [ ] ${item}`).join("");
@@ -484,8 +489,7 @@ export const verifyMerge = async (options: {
       ? `The old head's tests are read from ${old.what}; files with a sign of a stopped test are asked here too.`
       : `The old head is asked here, about files with a skipped test, a changed fork patch or a title without a test alone: ${old.why}.`,
   );
-  const was =
-    old.kind === "run" ? joinReports(Object.values(old.jobs).map((run) => run.files ?? {})) : null;
+  const was = reportsOf(old);
   const { stopped, mute } = await stoppedTests({
     now: files,
     packageOf,
@@ -498,7 +502,18 @@ export const verifyMerge = async (options: {
     at: elsewhere,
     askAll: togetherAsker(progress, save, beside, ask),
   });
+  const fixes = await lostFixes({
+    failures: sorted.upstream,
+    onGitHub: { before: was ?? {}, head: reportsOf(ci) ?? {} },
+    oldPath,
+    textAt,
+    at: elsewhere,
+    ask,
+  });
   beside.close();
+  /** Whether `--dropped` names a failure: one outside every test, by its file. */
+  const isDropped = ({ file, test }: Sorted, what: string): boolean =>
+    test === null ? dropped.path(file, what) : dropped.test(file, test, what);
   const unanswered = mute
     .filter(({ file, where }) => !dropped.path(file, `${where} gave no report of it`))
     .map(({ file, where }) => `${file}: ${where} gave no report of it to compare`);
@@ -506,11 +521,9 @@ export const verifyMerge = async (options: {
     .filter(({ file, test }) => !dropped.test(file, test, "it does not run"))
     .map(({ file, test, where }) => `${file}::${test}: ${where}`);
   const otherwise = sorted.otherwise.filter(
-    ({ file, test }) =>
-      !(test === null
-        ? dropped.path(file, "it fails at the target for another reason")
-        : dropped.test(file, test, "it fails at the target for another reason")),
+    (one) => !isDropped(one, "it fails at the target for another reason"),
   );
+  const doubted = fixes.doubted.filter((one) => !isDropped(one, one.why));
 
   // Red there before the merge, in the same words: the merge did not make it, and a rerun changes nothing.
   const thereBefore = ({ file, test }: Sorted) => saidOf(was?.[oldPath(file)], test);
@@ -518,6 +531,8 @@ export const verifyMerge = async (options: {
   const redBefore = sorted.onlyGitHub.filter(wasRed);
   const redNow = sorted.onlyGitHub.filter((one) => !wasRed(one));
 
+  /** As `--dropped` takes it. */
+  const nameOf = ({ file, test }: Sorted) => (test === null ? file : `${file}::${test}`);
   const list = (what: string, failures: ReadonlyArray<Sorted>) =>
     console.log(`- ${failures.length} ${what}${todo(failures.map(failureLine))}`);
   console.log(`\n== The suite, sorted`);
@@ -529,11 +544,18 @@ export const verifyMerge = async (options: {
     `new failures: each failed at HEAD twice and passes at ${target}, or is not there.`,
     sorted.fresh,
   );
-  list(`of upstream's own: each fails at HEAD and at ${target}.`, sorted.upstream);
+  list(
+    `of upstream's own: each fails at HEAD and at ${target}, and nothing of the fork's had mended it.`,
+    fixes.upstreams,
+  );
   list("unsteady: each failed once and passed alone.", sorted.unsteady);
   if (otherwise.length > 0)
     console.log(
-      `- ${otherwise.length} that fail at ${target} too, for another reason, which can hide what the fork broke. Fix it, or name it with --dropped '<path>::<test>'.${todo(otherwise.map(({ file, test, message, there }) => `${file}${test === null ? "" : `::${test}`}: ${message} (there: ${there})`))}`,
+      `- ${otherwise.length} that fail at ${target} too, for another reason, which can hide what the fork broke. Fix it, or name it with --dropped '<path>::<test>'.${todo(otherwise.map((one) => `${nameOf(one)}: ${one.message} (there: ${one.there})`))}`,
+    );
+  if (doubted.length > 0)
+    console.log(
+      `- ${doubted.length} that fail at ${target} too, where the fork's fix may be what the merge lost: put it back, or name each with --dropped '<path>::<test>'.${todo(doubted.map((one) => `${nameOf(one)}: ${one.message} (${one.why})`))}`,
     );
   if (redBefore.length > 0)
     list(
@@ -568,6 +590,9 @@ export const verifyMerge = async (options: {
     ...notRun.map((line) => `must run, and did not: ${line}`),
     ...(otherwise.length > 0
       ? [`${otherwise.length} failures the target has for another reason`]
+      : []),
+    ...(doubted.length > 0
+      ? [`${doubted.length} failures that may be the fork's fix gone, listed above`]
       : []),
     ...(notRunning.length > 0
       ? [

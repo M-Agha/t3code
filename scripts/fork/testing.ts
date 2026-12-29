@@ -268,14 +268,17 @@ if (args[0] === "i") {
   } else {
     let failed = false;
     const outside = [];
+    // unmended fails unless the checkout's file \`mend\` says yes, as a test does whose fix stands elsewhere.
+    const mend = path.join(root, "mend");
+    const mended = fs.existsSync(mend) && fs.readFileSync(mend, "utf8") === "yes";
     // Test files elsewhere that a package's own run takes in too.
     const also = path.join(root, "pkgs", pkg ?? "", "also");
     const shared = fs.existsSync(also) ? fs.readFileSync(also, "utf8").trim().split("\\n").map((file) => path.join(root, file)) : [];
     const testResults = (given.length > 0 ? named : [...tests(path.join(root, "pkgs", pkg)), ...shared]).map((name) => {
       // A file that starts with a throw ends before its first test; \`throw crowded\`, only among others,
-      // and \`throw why\` with the words of why.txt.
-      const thrown = /^throw( crowded| why)?/.exec(fs.readFileSync(name, "utf8"));
-      if (thrown !== null && !(thrown[1] === " crowded" && named.length > 0)) {
+      // \`throw unmended\` unless mended, and \`throw why\` with the words of why.txt.
+      const thrown = /^throw( crowded| unmended| why)?/.exec(fs.readFileSync(name, "utf8"));
+      if (thrown !== null && !(thrown[1] === " crowded" && named.length > 0) && !(thrown[1] === " unmended" && mended)) {
         failed = true;
         const message = thrown[1] === " why" ? fs.readFileSync(path.join(root, "why.txt"), "utf8").trim() : "it does not load";
         return { name, status: "failed", message: "Error: " + message, assertionResults: [] };
@@ -294,7 +297,7 @@ if (args[0] === "i") {
         if (how === "dies" || (how === "vanishes" && named.length > 0)) { console.log("Killed: 9"); process.exit(137); }
         const alone = named.length > 0;
         // lonely fails when its file runs alone, crowded when not; a package's name passes there only.
-        const fails = ["fail", "vanishes", "why"].includes(how) || how === (alone ? "lonely" : "crowded") || (/^[ab]$/.test(how) && how !== pkg);
+        const fails = ["fail", "vanishes", "why"].includes(how) || how === (alone ? "lonely" : "crowded") || (how === "unmended" && !mended) || (/^[ab]$/.test(how) && how !== pkg);
         // gated is skipped where the checkout holds a file \`gate\`.
         const status = fails ? "failed" : how === "skip" || (how === "gated" && fs.existsSync(path.join(root, "gate"))) ? "skipped" : "passed";
         const why = how === "why" ? fs.readFileSync(path.join(root, "why.txt"), "utf8").trim() : title;

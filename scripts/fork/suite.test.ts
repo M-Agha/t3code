@@ -275,6 +275,19 @@ describe("whose failure it is", () => {
       otherwise: [null],
     });
   });
+  it("lays nothing on upstream by a name two tests share, as it does not say which of them failed", () => {
+    const [one, two] = [run({ failed: failed("t") }), run({ failed: failed("t", "t") })];
+    const half = run({ passed: ["t"], failed: failed("t") });
+    expect(sort(one, one, one)).toEqual({ ...none, upstream: ["t"] });
+    for (const [here, there] of [
+      [two, half],
+      [half, half],
+      [half, one],
+      [one, half],
+      [one, run({ skipped: ["t"], failed: failed("t") })],
+    ] as const)
+      expect(sort(here, here, there)).toEqual({ ...none, otherwise: ["t"] });
+  });
   it("leaves to GitHub what only it said, of a test that passes here or that nothing here runs", () => {
     const linux = run({ failed: [{ test: "t", message: "on Linux" }] });
     const both = run({ failed: [...linux.failed, { test: "t", message: "crowded" }] });
