@@ -58,10 +58,10 @@ test("adds to the day, the device and the feature, and starts a new day at midni
       ],
     });
     yield* TestClock.adjust("1 hour");
-    yield* t.desktop("cache-row");
+    yield* t.desktop("cache-tooltip");
     assert.deepStrictEqual(yield* t.stored, {
       [DAY]: { desktop: { "tracker-open": 3 }, phone: { "tracker-open": 1, "phone-paste": 4 } },
-      "2026-12-30": { desktop: { "cache-row": 1 } },
+      "2026-12-30": { desktop: { "cache-tooltip": 1 } },
     });
   }));
 
@@ -95,11 +95,11 @@ test("moves a broken file aside, whole, and counts on in a new one", (t) =>
   Effect.gen(function* () {
     for (const broken of [
       '{"2026-12-28": {"desk',
-      '{"2026-12-28": {"desktop": {"cache-row": "x"}}}',
+      '{"2026-12-28": {"desktop": {"cache-tooltip": "x"}}}',
     ]) {
       yield* t.fs.writeFileString(t.file, broken);
-      yield* t.desktop("cache-row");
-      assert.deepStrictEqual(yield* t.stored, { [DAY]: { desktop: { "cache-row": 1 } } });
+      yield* t.desktop("cache-tooltip");
+      assert.deepStrictEqual(yield* t.stored, { [DAY]: { desktop: { "cache-tooltip": 1 } } });
       const aside = (yield* t.names).filter((name) => name.startsWith("fork-use.broken-"));
       assert.strictEqual(aside.length, 1, "one file aside");
       const path = `${t.logsDir}/${aside[0]}`;
@@ -112,7 +112,7 @@ test("fails no caller when the file can be neither read nor moved", (t) =>
   Effect.gen(function* () {
     // A folder in the file's place.
     yield* t.fs.makeDirectory(t.file);
-    const outcome = yield* Effect.exit(t.desktop("cache-row"));
+    const outcome = yield* Effect.exit(t.desktop("cache-tooltip"));
     assert.isTrue(Exit.isSuccess(outcome), "the caller goes on");
     assert.strictEqual((yield* t.fs.stat(t.file)).type, "Directory");
   }));

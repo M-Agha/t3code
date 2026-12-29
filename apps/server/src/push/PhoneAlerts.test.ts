@@ -1,3 +1,4 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { expect } from "vite-plus/test";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
@@ -19,10 +20,12 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
@@ -32,9 +35,13 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as RpcAuthorization from "../auth/RpcAuthorization.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
+import * as ThreadDecisions from "../decisions/ThreadDecisions.ts";
 import { phoneAlertsWsHandlers } from "../ws.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { FORK_USE_FILE } from "./forkUse.ts";
 import * as PhoneAlerts from "./PhoneAlerts.ts";
 import * as PhoneAlertsStore from "./PhoneAlertsStore.ts";
 import {
@@ -1824,6 +1831,50 @@ it.effect("answers every phoneAlerts RPC through ws.ts's handlers against the re
       yield* client[WS_METHODS.phoneAlertsUnsubscribe]({ endpoint: PHONE(world) });
       assert.strictEqual(yield* (yield* PhoneAlertsStore.PhoneAlertsStore).count, 0);
     }).pipe(Effect.scoped),
+  ),
+);
+
+// Fork (use counter): the service as the server builds it (`PhoneAlerts.layer`), down to the file.
+it.effect("writes the uses of an in-use to the counter's file", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(T0);
+    const alerts = yield* PhoneAlerts.PhoneAlerts;
+    const uses = { touch: true, counts: [{ feature: "phone-paste", count: 2 }] };
+    yield* alerts.inUse({ threadId: null, seenAt: null, active: true, uses });
+    const { logsDir } = yield* ServerConfig.ServerConfig;
+    const fs = yield* FileSystem.FileSystem;
+    const text = yield* fs.readFileString((yield* Path.Path).join(logsDir, FORK_USE_FILE));
+    assert.deepStrictEqual(JSON.parse(text), { "2026-12-24": { phone: { "phone-paste": 2 } } });
+  }).pipe(
+    Effect.provide(
+      PhoneAlerts.layer.pipe(
+        Layer.provide(PhoneAlertsStore.layer),
+        Layer.provide([
+          // Of both, the alerts call only what the world's stand-ins have.
+          Layer.sync(
+            ThreadManagement.ThreadManagementService,
+            () =>
+              makeWorld().source
+                .threads as unknown as ThreadManagement.ThreadManagementService["Service"],
+          ),
+          Layer.sync(
+            ThreadDecisions.ThreadDecisions,
+            () =>
+              makeWorld().source.decisions as unknown as ThreadDecisions.ThreadDecisions["Service"],
+          ),
+          Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+            getEnvironmentId: Effect.succeed(ENV),
+          }),
+          FetchHttpClient.layer,
+        ]),
+        Layer.provide(layerPlatform),
+        Layer.provideMerge(
+          ServerConfig.layerTest(process.cwd(), { prefix: "t3-phone-alerts-test-" }),
+        ),
+        Layer.provideMerge(NodeServices.layer),
+      ),
+    ),
+    Effect.scoped,
   ),
 );
 

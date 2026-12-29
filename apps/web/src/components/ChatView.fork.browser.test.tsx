@@ -6,14 +6,6 @@ import {
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
 import {
-  BearerConnectionCredential,
-  BearerConnectionProfile,
-  BearerConnectionRegistration,
-  BearerConnectionTarget,
-} from "@t3tools/client-runtime/connection";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import {
-  EnvironmentId,
   MessageId,
   NodeId,
   ProjectId,
@@ -53,7 +45,6 @@ import { cdp, page, userEvent } from "vite-plus/test/browser";
 import "~/components/ChatView";
 import "~/components/catchUp/CatchUpPage";
 import { startMainAppLocationTracking } from "~/components/sidebar/mainAppLocation";
-import { environmentCatalog } from "~/connection/catalog";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { serverEnvironment } from "~/state/server";
@@ -83,6 +74,7 @@ import { openApp } from "../../test/forkApp";
 import { answerStreamRpc, emitThreadEvent, threadWithQuestion } from "../../test/forkEnvironment";
 import { type ForkFakeThread, serverTakesNoFiles } from "../../test/forkFixtures";
 import { recordUses } from "../../test/forkUses";
+import { saveMachine } from "../../test/savedMachine";
 import {
   DESKTOP,
   emulateDevice,
@@ -224,6 +216,13 @@ async function openPhoneComposer(
   };
 }
 
+/** Tundra goes out of sight and comes back. */
+const hideApp = () => {
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  document.dispatchEvent(new Event("visibilitychange"));
+  visibility.mockRestore();
+};
+
 it.each([
   ["open", true],
   ["closed", false],
@@ -237,7 +236,10 @@ it.each([
   ]);
   await view.pasteButton.click();
   await expect.element(view.picture).toBeVisible();
-  await vi.waitFor(() => expect(uses.counted()).toEqual({ "phone-paste": 1 }));
+  // Fork (use counter): the whole app, whose server has the use once Tundra is hidden.
+  hideApp();
+  await vi.waitFor(() => expect(uses.sent()).toEqual({ "phone-paste": 1 }));
+  expect(uses.counted()).toEqual({ "phone-paste": 1 });
 });
 
 it("Paste puts the clipboard's text at the caret and keeps the keyboard", async () => {
@@ -1331,31 +1333,9 @@ async function openSecondThread(
   }
 }
 
-/** A second machine this app has saved; the fake environment answers for it too. */
-async function saveOtherMachine(httpBaseUrl: string): Promise<AsyncDisposable> {
-  const environmentId = EnvironmentId.make("environment-other-phone");
-  const connectionId = "bearer:other-phone";
-  await runAtomCommand(
-    appAtomRegistry,
-    environmentCatalog.register,
-    new BearerConnectionRegistration({
-      target: new BearerConnectionTarget({ environmentId, label: "Other", connectionId }),
-      profile: new BearerConnectionProfile({
-        connectionId,
-        environmentId,
-        label: "Other",
-        httpBaseUrl,
-        wsBaseUrl: httpBaseUrl.replace("https", "wss"),
-      }),
-      credential: new BearerConnectionCredential({ token: "token" }),
-    }),
-  );
-  return {
-    [Symbol.asyncDispose]: async () => {
-      await runAtomCommand(appAtomRegistry, environmentCatalog.remove, environmentId);
-    },
-  };
-}
+/** A second machine this app has saved. */
+const saveOtherMachine = (httpBaseUrl: string) =>
+  saveMachine(appAtomRegistry, "environment-other-phone", httpBaseUrl);
 
 /** Where the open sheet rests once it has slid in. */
 const restingSheet = async () => {

@@ -16,6 +16,7 @@ import { environmentPresentations } from "../../state/presentation";
 import { environmentThreadShells } from "../../state/threads";
 import { makeThreadFixture } from "../../test-fixtures";
 import { act, render } from "../../../test/render";
+import { takeUses } from "../../forkUse";
 import { linkedThreadTimelineKey } from "../../linkedThreadSurface";
 import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
 import { useThreadPopoutStore } from "../../threadPopoutStore";
@@ -204,9 +205,12 @@ it("opens a message link to a popped-out thread at its message, from its window"
       AsyncResult.success({ "older-thread": { title: "Older essay", projectId: null } }),
     ),
   );
+  takeUses();
   await screen.getByRole("link", { name: "Thread, Older essay" }).click();
   expect(usePinnedJumpStore.getState().jump).toMatchObject({
     threadKey: scopedThreadKey(target),
     messageId: "m1",
   });
+  // Fork (use counter).
+  expect(takeUses()).toEqual([{ feature: "message-link", count: 1 }]);
 });

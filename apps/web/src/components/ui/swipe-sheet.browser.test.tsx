@@ -6,6 +6,7 @@ import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
 import { DESKTOP, emulateDevice, PHONE, swipe } from "../../../test/touchDevice";
+import { takeUses } from "../../forkUse";
 import appCss from "../../index.css?inline";
 import { Sheet, SheetPopup, SheetTitle } from "./sheet";
 
@@ -309,10 +310,13 @@ it("cancels the press under a swipe, as a scroll does, and not the press of a ta
 
 it("springs back when the system takes the finger over", async () => {
   await using sheet = await openSheet();
+  takeUses();
   await swipe(sheet.on("plain", -120), sheet.on("plain", 100), { stepMs: 8, end: "touchCancel" });
   await vi.waitFor(() => expect(sheet.moved()).toBe(0));
   sheet.expectStays();
   expect(sheet.popup.hidden).toBe(false);
+  // Fork (use counter): the finger was the system's, so no sheet was swiped.
+  expect(takeUses()).toEqual([]);
 });
 
 /** The transition of a property now running on a part of the sheet. */

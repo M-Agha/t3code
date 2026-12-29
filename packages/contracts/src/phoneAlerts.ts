@@ -59,7 +59,7 @@ export const FORK_USES = [
   "pinned-jump",
   "message-link",
   "mark-unread-from",
-  "cache-row",
+  "cache-tooltip",
   "catch-up-open",
   "catch-up-answer",
   "catch-up-bring-back",
@@ -96,7 +96,7 @@ export const PhoneAlertsInUseInput = Schema.Struct({
   seenAt: Schema.NullOr(NonNegativeInt),
   /** False for the last message when Tundra is hidden: it carries a seen, and renews nothing. */
   active: Schema.Boolean,
-  /** Only to the server that serves the app, so no use is counted twice. */
+  /** To one server alone (the web app's `local`), so no use is counted twice. */
   uses: Schema.optional(ForkUses),
 });
 export type PhoneAlertsInUseInput = typeof PhoneAlertsInUseInput.Type;

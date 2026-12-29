@@ -120,6 +120,7 @@ reasons are the ones they accepted.
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
 | `(fork) use: a count of what the owner uses and nothing else records`                                 | The use counter               |
+| `(fork) use: a desktop app with Local environment off sends its counts too`                           | The use counter               |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -4237,17 +4238,21 @@ telemetry: the counts stay in one file beside the server's logs, and nothing sen
   `forkUseWatch.ts` tells the Tracker, Parked and Artifacts tabs from the right panel store's mark of
   an owner's action, and the catch-up page and the phone's settings list from the router. So a panel a
   reload restores, an agent shows or a closed neighbour uncovers is no use, nor is the catch-up page a
-  launch shows.
+  launch shows. `cache-tooltip` is the Cache row's tooltip, not the row: the row is read without a
+  press, so a low count is no evidence against it, and a pointer that rests there counts one.
 - **How it travels:** as the optional `uses` of `phoneAlerts.inUse`, which the app already sends every
-  30 s in use, to the primary environment alone, and once more as Tundra is hidden. An older server
-  drops the field, an older client sends none.
+  30 s in use, and once more as Tundra is hidden. It goes to one server (`localEnvironmentIdAtom`): the
+  primary environment, which serves the app; else, in a desktop app with Local environment off, the
+  service that shares its T3 home. That app asks which service it is as it starts (upstream's own
+  lookup), and holds its uses until it knows. An older server drops the field, an older client sends
+  none.
 - **Where it lands:** `apps/server/src/push/forkUse.ts` adds them to
   `~/.t3/userdata/logs/fork-use.json`, by day (UTC), `phone` (a finger is the main pointer, so an iPad
   too) or `desktop`, and feature. No text, thread, session or host is in it. A name outside the list,
   or a number that is not whole and from 1 to 1000, is dropped; a file it cannot read is moved aside as
   `fork-use.broken-<ms>.json`. _Rejected:_ a table, whose migration would outlive the counter.
-- **Read it** on either Mac, one line per feature and device; a feature of `FORK_USES` with no line was
-  not used:
+- **Read it** on either Mac, one line per feature and device. A feature of `FORK_USES` with no line has
+  no counted use, which is not yet "not used": read "Known limits" and "Not counted" before deciding.
 
   ```sh
   ssh <mac> cat .t3/userdata/logs/fork-use.json | jq -r '[.[] | to_entries[] | .key as $device
@@ -4259,26 +4264,33 @@ telemetry: the counts stay in one file beside the server's logs, and nothing sen
   with macOS.
 
 - **Known limits:** a use still held when the app is killed, or whose message is lost, is not counted. A
-  thread that opens with its Tracker already in front counts none. The hosted app has no primary
-  environment, so it counts nothing.
+  thread that opens with its Tracker already in front counts none. In a browser the hosted app has no
+  server on its own computer, so it counts nothing; nor does a desktop app that is not connected to the
+  service sharing its T3 home. Back to the catch-up page counts the page again. A Tracker opened on a
+  tab chosen earlier counts as `tracker-open` alone, so read the tabs' counts beside it. A guest's page
+  counts too, but it connects to no server, so nothing of it is sent.
 - **Not counted:** what happens without a press (the last thread reopened at launch, the New divider's
   jump, a workflow notification shown but not opened); what has no moment of its use (44 px targets,
   Enter on an Android phone, an iPad's mouse and keyboard); what would need more edits in upstream's
   files (the phone header's menu, an Update of a provider, a message link into a thread that opens
   through a linked machine, `lib/sideChatPane.ts`).
-- **Take it out:** revert its commit, then delete `fork-use*.json` in that folder. Without git: delete
+- **Take it out:** revert its commits, then delete `fork-use*.json` in that folder. Without git: delete
   `forkUse.ts`, `forkUseWatch.ts` and their tests on both sides and `apps/web/test/forkUses.ts`, take out
   every `countUse`, `CountShown`, `takeUses`, `watchUses`, `recordUses` and `addUses`, and `uses`,
-  `ForkUses` and `FORK_USES` in the contract. The type check finds what is left. No order between
-  devices matters.
+  `ForkUses` and `FORK_USES` in the contract, and `local` in `phoneAlerts.ts`. The type check finds
+  what is left. No order between devices matters.
 - **Tests:** `forkUse.test.ts` (the file: sums, days, devices, names and numbers, a broken or blocked
   file, calls at once, a caller that hangs up, an older side); `PhoneAlerts.test.ts` "answers every
-  phoneAlerts RPC …"; `phoneAlerts.browser.test.ts` (once, to the primary alone, as Tundra hides, held
-  while the primary is away); `forkUseWatch.test.ts`; `ChatView.fork.browser.test.tsx` "counts a panel
-  the owner opens or goes back to …" and "a page load at / …", where opening the app counts nothing;
-  every other name in its feature's own browser test, found by the name.
+  phoneAlerts RPC …" and "writes the uses of an in-use to the counter's file" (`PhoneAlerts.layer`,
+  whole); `phoneAlerts.browser.test.ts` (when they go, against made-up servers: once, as Tundra
+  hides, held while that server is away); `phoneAlertsUses.browser.test.ts` (to which server, through
+  the app's own catalog and RPC: the primary; with Local environment off, the service on the computer
+  once it is known; no other server; none from a guest); `forkUseWatch.test.ts`;
+  `ChatView.fork.browser.test.tsx` "Paste attaches …" (from the whole app to its server), "counts a
+  panel the owner opens or goes back to …" and "a page load at / …", where opening the app counts
+  nothing; every other name in its feature's own browser test, found by the name.
 - **Seams in upstream files:** `ThreadDetailsUsage.tsx` (one line in the Cache row's tooltip, and its
-  import).
+  import, each marked `Fork (use counter)`).
 
 ## Rules a rebase must keep
 

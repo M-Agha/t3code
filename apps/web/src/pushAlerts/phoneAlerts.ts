@@ -18,7 +18,7 @@ import { readLocalStorageValue, writeLocalStorageValue } from "../hooks/useLocal
 import type { MessageResolver } from "../i18n/messages";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentSummaries } from "../state/presentation";
-import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
+import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { serverEnvironment } from "../state/server";
 import { environmentShell } from "../state/shell";
 import {
@@ -390,8 +390,12 @@ const closeThreadAlerts = async (tag: string) => {
 /** The servers `startPhoneAlerts` tells this device is in use; a test passes its own. */
 export interface PhoneAlertsPresenceServer {
   readonly connected: () => ReadonlyArray<EnvironmentId>;
-  /** The server that serves the app, the one told of uses; null where there is none. */
-  readonly primary: () => EnvironmentId | null;
+  /**
+   * The one server told of uses (use counter): the one that serves the app, else (a desktop app
+   * with Local environment off) the service that shares its T3 home. Null where there is none, and
+   * until the desktop app has said which service that is.
+   */
+  readonly local: () => EnvironmentId | null;
   readonly onConnectedChange: (listener: () => void) => () => void;
   readonly inUse: (environmentId: EnvironmentId, input: PhoneAlertsInUseInput) => void;
   /** A time in the device's clock, as that server's clock reads it. */
@@ -402,7 +406,7 @@ const presenceServerOf = (registry: AtomRegistry.AtomRegistry): PhoneAlertsPrese
   const warned = new Set<EnvironmentId>();
   return {
     connected: () => registry.get(environmentSummaries.connectedEnvironmentIdsAtom),
-    primary: () => registry.get(primaryEnvironmentIdAtom),
+    local: () => registry.get(localEnvironmentIdAtom),
     onConnectedChange: (listener) =>
       registry.subscribe(environmentSummaries.connectedEnvironmentIdsAtom, listener),
     inUse: (environmentId, input) => {
@@ -527,27 +531,27 @@ export const startPhoneAlerts = (
     }
     pendingSeen.clear();
   };
-  /** The uses counted since the last message, taken only by a message that goes to `primary`. */
+  /** The uses counted since the last message, taken only by a message that goes to `local`. */
   const usesPart = () => {
     const counts = takeUses();
     if (counts.length === 0) return null;
     return { uses: { touch: window.matchMedia("(pointer: coarse)").matches, counts } };
   };
   const renew = () => {
-    const primary = server.primary();
+    const local = server.local();
     for (const environmentId of server.connected()) {
-      const uses = environmentId === primary ? usesPart() : null;
+      const uses = environmentId === local ? usesPart() : null;
       server.inUse(environmentId, { threadId: null, seenAt: null, active: true, ...uses });
     }
     lastSentAt = Date.now();
   };
   /** As Tundra is hidden: the uses the next renewal would have carried. */
   const sendLastUses = () => {
-    const primary = server.primary();
-    if (primary === null || !server.connected().includes(primary)) return;
+    const local = server.local();
+    if (local === null || !server.connected().includes(local)) return;
     const uses = usesPart();
     if (uses !== null) {
-      server.inUse(primary, { threadId: null, seenAt: null, active: false, ...uses });
+      server.inUse(local, { threadId: null, seenAt: null, active: false, ...uses });
     }
   };
   const tick = () => {

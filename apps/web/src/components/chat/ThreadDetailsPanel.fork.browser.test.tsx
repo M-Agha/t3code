@@ -114,7 +114,7 @@ it("shows a Cache row under Context that counts down, and none without a cache l
   await userEvent.hover(screen.getByLabelText(/^Cache: /));
   await act(() => vi.advanceTimersByTimeAsync(2_000));
   await expect.element(page.getByText("Cache: warm for 42m")).toBeVisible();
-  expect(takeUses()).toEqual([{ feature: "cache-row", count: 1 }]);
+  expect(takeUses()).toEqual([{ feature: "cache-tooltip", count: 1 }]);
   await screen.rerender(<ThreadDetailsContext usage={contextUsage} cache={null} />);
   expect(rowName("Context")).toMatch(/^Context:/);
   expect(rowName("Cache")).toBeNull();

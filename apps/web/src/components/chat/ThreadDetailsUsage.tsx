@@ -491,8 +491,7 @@ function ThreadDetailsCache({ cache }: { readonly cache: PromptCacheReading }) {
       description={details.map((line) => line.replace(/\.$/, ""))}
       tooltip={
         <>
-          <CountShown use="cache-row" />{" "}
-          {/* Fork (use counter): counts the tooltip, not the row. */}
+          <CountShown /* Fork (use counter) */ use="cache-tooltip" />
           <span className="text-foreground">{heading}</span>
           {details.map((line) => (
             <span key={line} className="text-muted-foreground">
