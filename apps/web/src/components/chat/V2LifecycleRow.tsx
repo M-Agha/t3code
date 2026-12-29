@@ -82,7 +82,7 @@ import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { subagentResumedSince } from "./V2LifecycleRow.logic";
 import { Button, InlineButton } from "../ui/button";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
-import { T3Wordmark } from "../T3Wordmark";
+import { TundraMark as T3Wordmark } from "../TundraMark"; // Fork (Tundra branding)
 
 export type { HandoffTimelineRun } from "@t3tools/client-runtime/handoff";
 

@@ -4,7 +4,7 @@ import type { ToolActivityIcon } from "@t3tools/contracts/providerRuntime";
 import { toolActivityFaviconUrl } from "@t3tools/shared/favicon";
 import { getProjectFaviconCacheKey } from "@t3tools/shared/projectFavicon";
 import { use, useState } from "react";
-import { T3Wordmark } from "../T3Wordmark";
+import { TundraMark as T3Wordmark } from "../TundraMark"; // Fork (Tundra branding)
 import {
   BotIcon,
   BrainIcon,
