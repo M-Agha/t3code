@@ -1,12 +1,12 @@
-// Every way a file's copies, and a test's state, can stand at the four points of a merge. Each table
+// Every way a file's copies, a test and a failure can stand at the four points of a merge. Each table
 // judges by an oracle of its own, written from FORK.md's promise and not from the code: what one side
 // had and the other did not take away is at HEAD, or is named. What passes in silence all the same
 // stands in a list with its reason, and the list is held to: a combination more or less fails.
 import { describe, expect, it } from "vite-plus/test";
 
 import { filesLost, titlesLost, type Files, type Side } from "./losses.ts";
-import { stoppedTests } from "./stopped.ts";
-import { joinRuns, type Elsewhere, type FileRun } from "./suite.ts";
+import { lostFixes, stoppedTests } from "./stopped.ts";
+import { joinRuns, sortFailures, type Elsewhere, type FileRun, type Report } from "./suite.ts";
 
 describe("a file's copies at the base, the fork, the target and HEAD", () => {
   /** `base fork target HEAD`: letters are copies that differ, "-" is no file. */
@@ -423,5 +423,263 @@ describe("a test's state on this Mac and on GitHub's Linux", () => {
     expect([...wrong].slice(0, 20)).toEqual([]);
     const reasons = Object.values(LOSSES).flat();
     expect(reasons.filter(({ why }) => !used.has(why))).toEqual([]);
+  });
+});
+
+/** What verify says of a file that fails at HEAD: what fails it, and what it lets pass as upstream's own. */
+const failures = async (options: {
+  /** The file's run at HEAD, among others and then alone. */
+  readonly now: FileRun;
+  readonly alone: FileRun | null;
+  /** This Mac's run of it at another commit; null when it gives no report, undefined without the file. */
+  readonly run: (point: Point) => FileRun | null | undefined;
+  /** GitHub's runs of HEAD and of the old head. */
+  readonly github?: { readonly head?: FileRun; readonly before?: FileRun };
+}) => {
+  const { run, github = {} } = options;
+  const report = (one: FileRun | undefined): Report => (one === undefined ? {} : { [FILE]: one });
+  const sorted = sortFailures(
+    [{ pkg: "a", file: FILE, run: options.now }],
+    { [`a: ${FILE}`]: options.alone },
+    { [`a: ${FILE}`]: run("target") ?? null },
+    report(github.head),
+  );
+  const at = (sha: string) => run(POINTS.find((point) => point === sha) ?? "head");
+  const { upstreams, doubted } = await lostFixes({
+    failures: sorted.upstream,
+    onGitHub: { before: report(github.before), head: report(github.head) },
+    oldPath: (file) => file,
+    textAt: (sha) => (at(sha) === undefined ? null : "its text"),
+    at: { base: elsewhere("base"), before: elsewhere("before") },
+    ask: async ({ sha }) => at(sha) ?? null,
+  });
+  return { ...sorted, upstreams, doubted, named: [sorted.fresh, sorted.otherwise, doubted].flat() };
+};
+const ranAs = (more: Partial<FileRun>): FileRun => ({
+  passed: [],
+  skipped: [],
+  failed: [],
+  error: null,
+  ...more,
+});
+
+describe("a failure's state at the base, the fork, the target and HEAD", () => {
+  const [WORKS, STAYS] = ["own > works", "other > stays"];
+  const fails = (message: string) => ranAs({ passed: [STAYS], failed: [{ test: WORKS, message }] });
+  /** How the file with a test and its neighbour ran: a letter that is not here has no such file. */
+  const RUNS: Readonly<Record<string, FileRun | null>> = {
+    P: ranAs({ passed: [STAYS, WORKS] }),
+    F: fails("it broke"),
+    O: fails("for another reason"),
+    S: ranAs({ passed: [STAYS], skipped: [WORKS] }),
+    // Its name is not among the file's.
+    U: ranAs({ passed: [STAYS] }),
+    // The file ends before its first test, in one way or another.
+    B: ranAs({ error: "it does not load" }),
+    C: ranAs({ error: "nor does it so" }),
+    // Both pass, and an error reached no test.
+    L: ranAs({ passed: [STAYS, WORKS], error: "outside every test: loose" }),
+    N: null,
+  };
+  const LETTERS = [...Object.keys(RUNS), "-"];
+  /** For each failure at HEAD, the states without it: a test that passed, or a file without an error. */
+  const FREE: Readonly<Record<string, string>> = { F: "PL", B: "PFOSU", L: "PFOSU" };
+  /** Where the one test ran, and the other. */
+  const RAN = ["PFOL", "PFOSUL"];
+  const SILENT: ReadonlyArray<{ why: string; at: Readonly<Record<string, string>> }> = [
+    {
+      why: "It did not pass before the merge either: it was skipped, or failed in other words. No pass is lost, and the list of upstream's own names it.",
+      at: { F: "OS", B: "CL", L: "BC" },
+    },
+    {
+      why: "The old head has no test, or no file, of the name, as when upstream added or renamed it. No run says what it was called before.",
+      at: { F: "U-", B: "-", L: "-" },
+    },
+  ];
+  it("lays on upstream only what the old head failed too, or both it and the base passed", async () => {
+    const wrong = new Set<string>();
+    const silent = new Set<string>();
+    for (const head of Object.keys(FREE))
+      for (const target of LETTERS)
+        for (const before of LETTERS)
+          for (const base of LETTERS) {
+            const at = { base, before, target, head };
+            const isFree = (state: string) => (FREE[head] ?? "").includes(state);
+            const now = RUNS[head] ?? ranAs({});
+            const run = (point: Point) => RUNS[at[point]];
+            const { named, upstreams } = await failures({ now, alone: now, run });
+            // Tests that ran before, in a file that ends before its first one now, are the other check's.
+            const { stopped, mute } =
+              head === "B"
+                ? await check({
+                    text: (point) => (at[point] === "-" ? "" : 'it("stays")'),
+                    run: (point) => run(point) ?? null,
+                    now,
+                    old: null,
+                    onGitHub: false,
+                  })
+                : { stopped: [], mute: [] };
+            const isNamed = named.length + stopped.length + mute.length > 0;
+            const isLost =
+              target !== head ||
+              (isFree(before) && !isFree(base)) ||
+              (head === "B" && RAN.some((ran) => ran.includes(before) && !ran.includes(base)));
+            // Nor does a file that broke tell of its tests.
+            const isUnknown = before === "N" || (head === "F" && "BC".includes(before));
+            if ((isLost || isUnknown) !== isNamed)
+              wrong.add(`${isNamed ? "named, but not lost" : "lost in silence"}: ${shown(at)}`);
+            const isBroken = target === head && isFree(before) && isFree(base);
+            if (upstreams.some(({ message }) => message.includes("upstream broke it")) !== isBroken)
+              wrong.add(`who broke it is not said, or said wrong: ${shown(at)}`);
+            // HEAD fails as neither the base passed nor the old head failed: the promise read broadly.
+            if (isNamed || before === head || isFree(base)) continue;
+            silent.add(`${head}${before}`);
+          }
+    expect([...wrong].slice(0, 20)).toEqual([]);
+    const listed = SILENT.flatMap(({ at }) =>
+      Object.entries(at).flatMap(([head, states]) => [...states].map((state) => head + state)),
+    );
+    expect([...silent].toSorted()).toEqual(listed.toSorted());
+  });
+  it("lays nothing on upstream by the name of two tests, but where two commits show only one each", async () => {
+    const letters = ["P", "F", "S", "U"];
+    const pairs = letters.flatMap((one) => letters.map((other) => one + other));
+    const run = (pair: string): FileRun => {
+      const are = (state: string) => [...pair].filter((one) => one === state).map(() => WORKS);
+      return ranAs({
+        passed: [STAYS, ...are("P")],
+        skipped: are("S"),
+        failed: are("F").map((test) => ({ test, message: "it broke" })),
+      });
+    };
+    const wrong = new Set<string>();
+    let alike = 0;
+    for (const at of every(pairs)) {
+      if (!at.head.includes("F")) continue;
+      const { named } = await failures({
+        now: run(at.head),
+        alone: run(at.head),
+        run: (point) => run(at[point]),
+      });
+      if (named.length > 0) continue;
+      // One test of the name at each of two commits reads as the same one: no run tells the two apart.
+      const isAlike = (...points: Point[]) => points.every((point) => at[point].includes("U"));
+      for (const one of [0, 1]) {
+        const [isNew, isFix] = [
+          at.target[one] !== "F",
+          at.before[one] === "P" && at.base[one] !== "P",
+        ];
+        if (at.head[one] !== "F" || !(isNew || isFix)) continue;
+        if (isNew ? isAlike("target", "head") : isAlike("base", "before")) alike += 1;
+        else wrong.add(`lost in silence: ${shown(at)}`);
+      }
+    }
+    expect([...wrong].slice(0, 20)).toEqual([]);
+    expect(alike).toBeGreaterThan(0);
+  });
+  it("names a failure on one of this Mac and GitHub's Linux, but where only the other is asked", async () => {
+    interface Combination {
+      readonly mac: States;
+      readonly linux: States;
+      readonly oldHead: boolean;
+      readonly head: boolean;
+    }
+    const LOSSES = {
+      mac: [
+        {
+          why: "GitHub's run of HEAD passed it on Linux, so nobody looks whether it fails here.",
+          is: ({ linux, head }: Combination) => head && linux.head === "P",
+        },
+      ],
+      linux: [
+        { why: "GitHub did not run HEAD.", is: ({ head }: Combination) => !head },
+        {
+          why: "Nothing runs the base on Linux: where it passes here, upstream is taken to have broken it there too.",
+          is: ({ mac }: Combination) => mac.base === "P",
+        },
+        {
+          why: "Nothing runs the target on Linux. What failed there before the merge, in the same words, is taken for upstream's still, as is what fails here at the target.",
+          is: ({ mac, linux, oldHead }: Combination) =>
+            linux.target !== "F" && ((oldHead && linux.before === "F") || mac.target === "F"),
+        },
+        {
+          why: "GitHub has no run of the old head, and this Mac's did not pass it.",
+          is: ({ mac, oldHead }: Combination) => !oldHead && mac.before !== "P",
+        },
+      ],
+    };
+    // Skipped on both, it is no failure anywhere.
+    const pairs = ["PP", "PF", "PS", "FP", "FF", "FS", "SP", "SF"];
+    const on = (at: States, one: 0 | 1): States => ({
+      base: at.base.charAt(one),
+      before: at.before.charAt(one),
+      target: at.target.charAt(one),
+      head: at.head.charAt(one),
+    });
+    const run = (state: string) => RUNS[state] ?? ranAs({});
+    const wrong = new Set<string>();
+    const used = new Set<string>();
+    for (const at of every(pairs))
+      for (const oldHead of [false, true])
+        for (const head of [false, true]) {
+          const [mac, linux] = [on(at, 0), on(at, 1)];
+          const [here, there] = [run(mac.head), run(linux.head)];
+          // What GitHub skipped at HEAD runs here too, and the two are read as one.
+          const now = !head ? here : there.skipped.length > 0 ? joinRuns(there, here) : there;
+          const said =
+            now.failed.length === 0
+              ? null
+              : await failures({
+                  now,
+                  alone: here,
+                  run: (point) => run(mac[point]),
+                  github: {
+                    ...(head ? { head: there } : {}),
+                    ...(oldHead ? { before: run(linux.before) } : {}),
+                  },
+                });
+          // What only GitHub said fails verify, but for what it said before the merge too.
+          const isNamed =
+            said !== null &&
+            (said.named.length > 0 ||
+              (said.onlyGitHub.length > 0 && !(oldHead && linux.before === "F")));
+          const note = (what: string) =>
+            wrong.add(`${what}: ${shown(at)}; GitHub ran the old head: ${oldHead}, HEAD: ${head}`);
+          for (const where of ["mac", "linux"] as const) {
+            const { base, before, target, head: state } = where === "mac" ? mac : linux;
+            const isLost = state === "F" && (target !== "F" || (before === "P" && base !== "P"));
+            if (isNamed || !isLost) continue;
+            const reasons = LOSSES[where].filter(({ is }) => is({ mac, linux, oldHead, head }));
+            for (const { why } of reasons) used.add(why);
+            if (reasons.length === 0) note(`lost in silence on ${where}`);
+          }
+          // What each upgrade meets again, as a test that never passed on one of the two.
+          if (isNamed && (oldHead || !head) && new Set(Object.values(at)).size === 1)
+            note("named, though nothing changed");
+        }
+    expect([...wrong].slice(0, 20)).toEqual([]);
+    const reasons = Object.values(LOSSES).flat();
+    expect(reasons.filter(({ why }) => !used.has(why))).toEqual([]);
+  });
+  it("asks each package that ran the file for its own answer, and a silent commit once", async () => {
+    const asked: string[] = [];
+    const failure = (pkg: string, test: string) => ({ pkg, file: FILE, test, message: "it broke" });
+    const { upstreams, doubted } = await lostFixes({
+      failures: [failure("a", WORKS), failure("b", WORKS), failure("b", STAYS)],
+      onGitHub: { before: {}, head: {} },
+      oldPath: () => "old.test.ts",
+      textAt: (_sha, file) => (file === "old.test.ts" ? "its text" : null),
+      at: { base: elsewhere("base"), before: elsewhere("before") },
+      ask: async ({ sha }, { pkg, file }) => {
+        asked.push(`${pkg} ${file} ${sha}`);
+        return pkg === "a" ? fails("it broke") : null;
+      },
+    });
+    expect(upstreams.map(({ pkg }) => pkg)).toEqual(["a"]);
+    expect(doubted.map(({ pkg, why }) => `${pkg}: ${why}`)).toEqual([
+      "b: before gave no report of it",
+      "b: before gave no report of it",
+    ]);
+    expect(asked).toEqual(["a old.test.ts before", "b old.test.ts before"]);
   });
 });

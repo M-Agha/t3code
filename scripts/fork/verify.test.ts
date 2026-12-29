@@ -156,6 +156,8 @@ describe("verify, in a repo of its own", () => {
           // The fork changed it since the merge: the old head may have run a test it has no more.
           "install before the merge",
           "run a pkgs/a/new.test.ts before the merge",
+          // What the target fails too may be a fix of the fork's that the merge lost.
+          "run b pkgs/b/theirs.test.ts before the merge",
         ]);
         // The other commits' worktrees are gone, from git's list and from the disk.
         expect(git("worktree", "list").split("\n")).toHaveLength(1);

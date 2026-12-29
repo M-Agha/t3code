@@ -666,7 +666,10 @@ describe("verify fails on a test that stopped running", () => {
         commit("(fork) lose the mending", { [mended]: `${breaks}// The fork's.\n` });
         const { status, out } = verify([]);
         expect(status, out).toBe(1);
-        expect(out).toContain("2 of upstream's own");
+        expect(out).toMatch(/1 of upstream's own:[^\n]*\n[^\n]*theirs\.test\.ts: /);
+        expect(out).toContain(
+          `- [ ] ${mended}: Error: it does not load (it passed before the merge, and not at the base)\n`,
+        );
         const failed = out.slice(out.indexOf("verify FAILED:"));
         expect(failed).toContain(`- [ ] ${mended}: the base gave no report of it to compare\n`);
         // The control: this one never ran a test, so nothing of it is lost.
@@ -825,6 +828,66 @@ describe("verify fails on a failure it cannot lay on upstream", () => {
       },
       {
         upstream: { [file]: 'throw why;\nit("never starts", "pass");\n', "why.txt": "no electron" },
+      },
+    );
+  });
+  it("names a fix of the fork's that is gone, though the target fails the same way, but nothing upstream broke itself", () => {
+    const [moved, loads] = ["pkgs/a/moved.test.ts", "pkgs/a/loads.test.ts"];
+    const [noBase, noOld] = ["pkgs/b/no-base.test.ts", "pkgs/b/no-old.test.ts"];
+    const [broke, never] = ["pkgs/a/broke.test.ts", "pkgs/a/never.test.ts"];
+    const test = (how: string) => `it("starts", "${how}");\n`;
+    mergedRepo(
+      ({ commit, log, verify }) => {
+        commit("(fork) lose what the fix relied on", {
+          mend: "no longer",
+          [noBase]: `${test("fail")}// The fork's.\n`,
+          [noOld]: `${test("fail")}// The fork's.\n`,
+        });
+        const { status, out } = verify([]);
+        expect(status, out).toBe(1);
+        const sorted = out.slice(out.indexOf("== The suite, sorted"));
+        expect(sorted).toContain("- 0 new failures");
+        expect(sorted).toMatch(
+          /2 of upstream's own:[^\n]*\n[^\n]*broke\.test\.ts > starts: Error: starts \(passed at the base and before the merge: upstream broke it\)\n[^\n]*never\.test\.ts > starts: Error: starts\n/,
+        );
+        for (const line of [
+          `${loads}: Error: it does not load (it passed before the merge, and not at the base)`,
+          `${moved}::starts: Error: starts (it passed before the merge, and not at the base)`,
+          `${noBase}::starts: Error: starts (the base gave no report of it)`,
+          `${noOld}::starts: Error: starts (the old head gave no report of it)`,
+        ])
+          expect(sorted).toContain(`- [ ] ${line}\n`);
+        expect(sorted).toContain("- [ ] 4 failures that may be the fork's fix gone");
+        // Only what failed at the target too is asked about, and the base only of what passed.
+        const asked = logged(log);
+        expect(asked).toContain(`run a ${never} before the merge`);
+        expect(asked).not.toContain(`run a ${never} at the base`);
+        expect(asked).not.toContain("run a pkgs/a/a.test.ts before the merge");
+
+        const names = [moved, noBase, noOld].map((file) => `${file}::starts`);
+        const accepted = verify([
+          "--resume",
+          ...[loads, ...names, noOld].flatMap((name) => ["--dropped", name]),
+        ]);
+        expect(accepted.status, accepted.out).toBe(0);
+        const end = accepted.out.slice(accepted.out.indexOf("Accepted with --dropped"));
+        expect(end).toContain(
+          `- [ ] ${moved}::starts: it passed before the merge, and not at the base\n`,
+        );
+      },
+      {
+        upstream: {
+          mend: "no",
+          "pkgs/a/old.test.ts": test("unmended"),
+          [loads]: `throw unmended;\n${test("pass")}`,
+          [noBase]: test("vanishes"),
+          [noOld]: test("pass"),
+          [broke]: test("pass"),
+          [never]: test("fail"),
+        },
+        fork: { mend: "yes", [noBase]: test("pass"), [noOld]: test("vanishes") },
+        next: { [noBase]: test("fail"), [noOld]: test("fail"), [broke]: test("fail") },
+        nextMoves: { "pkgs/a/old.test.ts": moved },
       },
     );
   });
