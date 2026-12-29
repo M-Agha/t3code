@@ -1590,20 +1590,22 @@ it("closing the phone's sidebar sheet twice by Escape pops its step each time", 
 
 it("a sheet opening over the right panel's sheet leaves the panel open", async () => {
   await using view = await openSecondThread(PHONE);
-  act(() => useRightPanelStore.getState().open(view.secondRef, "diff"));
+  await act(() => useRightPanelStore.getState().open(view.secondRef, "diff"));
   await vi.waitFor(() => expect(view.index()).toBe(2));
 
-  act(() => useRightPanelStore.getState().setThreadPanelOpen(view.secondRef, "popover", true));
+  await act(() =>
+    useRightPanelStore.getState().setThreadPanelOpen(view.secondRef, "popover", true),
+  );
   await vi.waitFor(() => expect(view.index()).toBe(3));
   expect(isRightPanelOpen(view.secondRef)).toBe(true);
 });
 
 it("a pinned jump into another thread leaves the right panel's sheet open; one into its own closes it", async () => {
   await using view = await openSecondThread(PHONE);
-  act(() => useRightPanelStore.getState().open(view.secondRef, "diff"));
+  await act(() => useRightPanelStore.getState().open(view.secondRef, "diff"));
   await vi.waitFor(() => expect(view.index()).toBe(2));
 
-  act(() =>
+  await act(() =>
     usePinnedJumpStore
       .getState()
       .start(
@@ -1612,13 +1614,13 @@ it("a pinned jump into another thread leaves the right panel's sheet open; one i
       ),
   );
   expect(isRightPanelOpen(view.secondRef)).toBe(true);
-  act(() => usePinnedJumpStore.getState().start(scopedThreadKey(view.secondRef), "m"));
+  await act(() => usePinnedJumpStore.getState().start(scopedThreadKey(view.secondRef), "m"));
   await vi.waitFor(() => expect(isRightPanelOpen(view.secondRef)).toBe(false));
 });
 
 it("with a mouse in a narrow desktop window, a navigation leaves the right panel's sheet open", async () => {
   await using view = await openSecondThread({ width: 900, height: 800 }, { touch: false });
-  act(() => useRightPanelStore.getState().open(view.secondRef, "diff"));
+  await act(() => useRightPanelStore.getState().open(view.secondRef, "diff"));
   await vi.waitFor(() =>
     expect(document.querySelector('[data-slot="sheet-popup"]')).not.toBeNull(),
   );
@@ -1673,7 +1675,7 @@ it("a sheet open at a reload takes over the step it left, asking no page, and Ba
   using _environment = installFakeEnvironment([thread]);
   await using _device = await emulateDevice(PHONE);
   const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
-  act(() => useRightPanelStore.getState().open(ref, "diff"));
+  await act(() => useRightPanelStore.getState().open(ref, "diff"));
   using _panel = { [Symbol.dispose]: () => useRightPanelStore.getState().close(ref) };
   let blocker: ReturnType<typeof countingBlocker> | undefined;
   await using app = await openApp(
@@ -1706,7 +1708,7 @@ it.each([
   ["upright iPad", IPAD_PORTRAIT],
 ] as const)("Back closes the right panel's sheet and stays on the thread (%s)", async (_, size) => {
   await using view = await openSecondThread(size);
-  act(() => useRightPanelStore.getState().open(view.secondRef, "diff"));
+  await act(() => useRightPanelStore.getState().open(view.secondRef, "diff"));
   await vi.waitFor(() =>
     expect(document.querySelector('[data-slot="sheet-popup"]')).not.toBeNull(),
   );
@@ -1959,7 +1961,7 @@ it.each([
     using _styles = injectAppCss();
     using uses = recordUses();
     await using view = await openSecondThread(size);
-    act(() => useRightPanelStore.getState().open(view.secondRef, "diff"));
+    await act(() => useRightPanelStore.getState().open(view.secondRef, "diff"));
     await vi.waitFor(() => expect(view.index()).toBe(2));
     const sheet = await restingSheet();
     const y = sheet.top + sheet.height * 0.6;
@@ -2333,7 +2335,7 @@ it.each([
   "with a mouse in %s, the right panel adds no step and Back leaves the thread",
   async (_, size) => {
     await using view = await openSecondThread(size, { touch: false });
-    act(() => useRightPanelStore.getState().open(view.secondRef, "diff"));
+    await act(() => useRightPanelStore.getState().open(view.secondRef, "diff"));
     await vi.waitFor(() =>
       expect(document.querySelector("[data-active-tab='true']")).toHaveTextContent("Diff"),
     );
@@ -2543,7 +2545,7 @@ it.each([
   expect(row.getBoundingClientRect().height).toBe(44);
   const undo = vi.fn(async () => undefined);
   onTestFinished(() => useThreadUndoNotice.setState({ notice: null }));
-  act(() => useThreadUndoNotice.setState({ notice: { action: "Settled", count: 12, undo } }));
+  await act(() => useThreadUndoNotice.setState({ notice: { action: "Settled", count: 12, undo } }));
 
   const button = page.getByRole("button", { name: /undo$/i });
   await expect.element(button).toBeVisible();
@@ -2580,7 +2582,7 @@ it("on a touch screen Undo is as wide as a finger where another command has its 
   await expect.element(page.getByRole("button", { name: "Settings", exact: true })).toBeVisible();
   onTestFinished(() => useThreadUndoNotice.setState({ notice: null }));
   const undo = async () => undefined;
-  act(() => useThreadUndoNotice.setState({ notice: { action: "Settled", count: 1, undo } }));
+  await act(() => useThreadUndoNotice.setState({ notice: { action: "Settled", count: 1, undo } }));
   const button = page.getByRole("button", { name: "Undo", exact: true });
   await expect.element(button).toBeVisible();
   expect(button.element().getBoundingClientRect().width).toBeGreaterThanOrEqual(44);
