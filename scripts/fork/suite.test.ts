@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- The tests read and write saved runs on disk, as the script under test does.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -141,6 +142,24 @@ describe("what every child runs with", () => {
   });
 });
 
+describe("what a step changed", () => {
+  it("is put back when the tool ends by itself before the step does, and not once the step has", () => {
+    const script = `
+      import { cleanUpOnExit, undoneOnExit } from ${JSON.stringify(NodePath.join(import.meta.dirname, "suite.ts"))};
+      cleanUpOnExit();
+      undoneOnExit(() => console.log("put back"));
+      undoneOnExit(() => console.log("had ended"))();
+      process.exit(2);
+    `;
+    const ended = NodeChildProcess.spawnSync(
+      process.execPath,
+      ["--input-type=module-typescript", "-e", script],
+      { encoding: "utf8" },
+    );
+    expect(ended).toMatchObject({ status: 2, stdout: "put back\n" });
+  });
+});
+
 describe("the checkout's vp", () => {
   it("is refused with its reason when it is missing or does not start", () => {
     const exit = vi.spyOn(process, "exit").mockImplementation((code) => {
@@ -218,8 +237,10 @@ describe("whose failure it is", () => {
   });
   it("takes a failure for upstream's own only when the target says the same of it", () => {
     const says = (message: string) => run({ failed: [{ test: "t", message }] });
-    const at = "Error: no /private/var/folders/x1/T/a-8f/db on 127.0.0.1:54321 after 5012ms";
-    const there = "Error: no /tmp/b-31/db on 127.0.0.1:61002 after 4980 ms";
+    const at =
+      "Error: no /private/var/folders/x1/T/a-8f/db on 127.0.0.1:54321 after 5012ms, run 0b1e6d2a-4c1f-4e8e-9a35-5f0c2f1d7e60";
+    const there =
+      "Error: no /tmp/b-31/db on 127.0.0.1:61002 after 4980 ms, run 7d9f3c10-88aa-4b0e-b1c2-0a6e5d4c3b2a";
     expect(sort(says(at), says(at), says(there)).upstream).toEqual(["t"]);
     for (const [here, other] of [
       ["the fork broke it", "electron is not installed"],

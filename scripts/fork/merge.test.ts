@@ -85,7 +85,7 @@ describe("merge, in a repo of its own", () => {
       expect(out).toContain("mergiraf does not start");
       // Nothing is remembered yet, and saying so would have a person add conflict markers.
       expect(out).not.toContain("filled in");
-      expect(out).not.toContain("Merged by mergiraf");
+      expect(out).not.toMatch(/Merged by mergiraf|mergiraf failed/);
       expect(git("diff", "--name-only", "--diff-filter=U")).toBe("a.ts");
       expect(NodeFS.existsSync(NodePath.join(dir, ".git/MERGE_HEAD"))).toBe(true);
       expect(sync(["merge", "--target", NEW]).out).toContain("a merge is in progress");
