@@ -54,7 +54,6 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { FilesystemBrowseResult } from "@t3tools/contracts/filesystem";
 import { type DesktopWslState, PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t3tools/contracts/ipc";
-import { threadParks } from "@t3tools/contracts/orchestrationV2";
 import type { Project } from "@t3tools/contracts/project";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
@@ -88,14 +87,9 @@ import {
   TextSearchIcon,
   UserPlusIcon,
   WorkflowIcon,
-  MessageCircleQuestionIcon,
-  ArchiveIcon,
-  ShapesIcon,
-  ListChecksIcon,
 } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
 import { preloadThreadPullRequestsPanel } from "./chat/rightPanelSurfacePreload";
-import { useDecisionsPanelTab } from "./chat/decisionsPanelTabStore";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { previewBridge } from "./preview/previewBridge";
 import {
@@ -275,6 +269,7 @@ import {
   sourceControlHostIcon,
 } from "./CommandPaletteAddProject";
 import { useCommandPaletteThreadActions } from "./CommandPaletteThreadActions";
+import { insertForkPaletteActions } from "./forkPaletteActions"; // Fork (Tracker, Catch up)
 import {
   CommandPaletteThreadQueryContext,
   useCommandPaletteThreadItems,
@@ -1810,53 +1805,6 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  if (activeThread) {
-    const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
-    actionItems.push({
-      kind: "action",
-      value: "action:open-thread-decisions",
-      searchTerms: [
-        "tracker",
-        "decisions",
-        "questions",
-        "open questions",
-        "picks",
-        "answer",
-        "veto",
-      ],
-      title: gt`Show Tracker`,
-      shortcutCommand: "decisions.toggle",
-      icon: <MessageCircleQuestionIcon className={ITEM_ICON_CLASS} />,
-      run: async () => {
-        useDecisionsPanelTab.getState().setTab("questions");
-        useRightPanelStore.getState().open(threadRef, "decisions");
-      },
-    });
-    // A thread that never parks (ThreadDecisions.park) has no Parked tab to open.
-    if (threadParks(activeThread)) {
-      actionItems.push({
-        kind: "action",
-        value: "action:open-thread-parked",
-        searchTerms: ["parked", "park", "later", "todo", "set aside", "follow-ups"],
-        title: gt`Show parked items`,
-        icon: <ArchiveIcon className={ITEM_ICON_CLASS} />,
-        run: async () => {
-          useRightPanelStore.getState().open(threadRef, "parked");
-        },
-      });
-    }
-    actionItems.push({
-      kind: "action",
-      value: "action:open-thread-artifacts",
-      searchTerms: ["artifacts", "artifact", "claude.ai", "published", "pages"],
-      title: gt`Show artifacts`,
-      icon: <ShapesIcon className={ITEM_ICON_CLASS} />,
-      run: async () => {
-        useRightPanelStore.getState().open(threadRef, "artifacts");
-      },
-    });
-  }
-
   if (activeThread !== null && canShareActiveThreadWithGuest) {
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
     actionItems.push({
@@ -2127,19 +2075,6 @@ function OpenCommandPaletteDialog(props: {
     },
   });
 
-  // Fork (Catch up): FORK.md, "The catch-up page".
-  actionItems.push({
-    kind: "action",
-    value: "action:catch-up",
-    searchTerms: ["catch up", "status", "what needs me", "home", "summary", "decided"],
-    title: gt`Open catch up`,
-    icon: <ListChecksIcon className={ITEM_ICON_CLASS} />,
-    shortcutCommand: "catchUp.open",
-    run: async () => {
-      await navigate({ to: "/catch-up" });
-    },
-  });
-
   for (const direction of [1, -1] as const) {
     const title =
       direction === 1 ? gt`Focus Next Workspace Area` : gt`Focus Previous Workspace Area`;
@@ -2223,6 +2158,7 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
+  insertForkPaletteActions(actionItems, { activeThread, gt, navigate }); // Fork (Tracker, Catch up)
   const rootGroups = buildRootGroups({ actionItems, recentThreadItems }, messages);
   const sourceSelectionViewValue =
     addProjectEnvironmentId === null ? null : `sources:${addProjectEnvironmentId}`;

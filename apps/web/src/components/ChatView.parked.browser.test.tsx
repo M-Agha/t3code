@@ -564,4 +564,45 @@ describe("CommandPalette open intents", () => {
     if (parks) await expect.element(parked).toBeVisible();
     else await expect.element(parked).not.toBeInTheDocument();
   });
+
+  it("lists the panel rows after Show subagents, and Open catch up after Open Wrapped", async () => {
+    // Its subagent enables Show subagents, which a search leaves out while it is disabled.
+    const child: ForkFakeThread = {
+      ...threadWithHistory("palette-order-child", 1),
+      delegateOf: parent.id,
+    };
+    using _environment = installFakeEnvironment([parent, child]);
+    await using _app = await openApp(`/${ENVIRONMENT_ID}/${parent.id}`);
+    await expect.element(page.getByText(`Answer 0 for ${parent.id}.`)).toBeVisible();
+
+    // The list is virtual, so a query narrows it; rows that match alike keep the palette's order.
+    const rowsFrom = (title: string, count: number) => {
+      const rows = page.getByRole("option").elements();
+      const at = rows.findIndex((row) => row.textContent?.startsWith(title));
+      return rows
+        .slice(Math.max(at, 0))
+        .slice(0, count)
+        .map((row) => row.textContent);
+    };
+    openCommandPalette({ query: "show" });
+    await vi.waitFor(() =>
+      expect(rowsFrom("Show subagents", 4)).toEqual([
+        "Show subagents",
+        expect.stringMatching(/^Show Tracker/),
+        "Show parked items",
+        "Show artifacts",
+      ]),
+    );
+    openCommandPalette({ query: "open" });
+    await vi.waitFor(() =>
+      expect(rowsFrom("Open Wrapped", 5)).toEqual([
+        "Open Wrapped 2026",
+        expect.stringMatching(/^Open catch up/),
+        "Open settings",
+        // Found by its "open questions": before the rows upstream lists after Show subagents.
+        expect.stringMatching(/^Show Tracker/),
+        expect.stringMatching(/^Go to file/),
+      ]),
+    );
+  });
 });
