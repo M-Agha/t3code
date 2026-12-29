@@ -245,6 +245,7 @@ export function promptLinkAppPath(
     }
     // Fork (Catch up): FORK.md, "The catch-up page".
     if (url.host === "catch-up" && /^\/?$/.test(url.pathname)) return "/catch-up";
+    if (url.host === "threads" && url.pathname === "/fork/catch-up") return "/catch-up";
     const thread = url.host === "threads" ? THREAD_PATH.exec(url.pathname) : null;
     return thread ? `/${thread[1]}/${thread[2]}${url.search}` : null;
   }
