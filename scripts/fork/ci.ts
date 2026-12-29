@@ -152,7 +152,7 @@ export type CiRead =
       readonly what: string;
       readonly jobs: Readonly<Record<string, UnitRun>>;
     };
-/** GitHub's newest run of the fork's tests for exactly this commit, or why there is none to read. */
+/** GitHub's newest run of the fork's tests for exactly this commit that ended, or why there is none to read. */
 export const readCi = (sha: string): CiRead => {
   const repo = /github\.com[:/](.+?)(?:\.git)?$/.exec(git("remote", "get-url", "origin"))?.[1];
   if (repo === undefined) return { kind: "none", why: "origin is not on GitHub" };
@@ -171,7 +171,8 @@ export const readCi = (sha: string): CiRead => {
         "databaseId,attempt,url,headSha,status,conclusion",
       ).toString(),
     );
-    const run = runs[0];
+    // A second push of the commit starts a second run: until that one ends, the first still answers.
+    const run = runs.find(({ conclusion }) => ENDED.includes(conclusion)) ?? runs[0];
     if (run === undefined)
       return {
         kind: "none",

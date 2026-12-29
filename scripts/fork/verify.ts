@@ -20,6 +20,8 @@ import {
   requireVp,
   runChild,
   runSuite,
+  saidOf,
+  sameWords,
   savedProgress,
   saveProgress,
   undoneOnExit,
@@ -491,13 +493,12 @@ export const verifyMerge = async (options: {
       ? `The old head's tests are read from ${old.what}.`
       : `The old head is asked here, about files with a skipped test, a changed fork patch, or fewer tests than titles alone: ${old.why}.`,
   );
+  const was =
+    old.kind === "run" ? joinReports(Object.values(old.jobs).map((run) => run.files ?? {})) : null;
   const { stopped, mute } = await stoppedTests({
     now: files,
     packageOf,
-    was:
-      old.kind === "run"
-        ? joinReports(Object.values(old.jobs).map((run) => run.files ?? {}))
-        : null,
+    was,
     onGitHub: ci.kind === "run",
     changed: new Set(changed.map((change) => change.path).filter(isTestFile)),
     oldPath,
@@ -519,6 +520,12 @@ export const verifyMerge = async (options: {
         : dropped.test(file, test, "it fails at the target for another reason")),
   );
 
+  // Red there before the merge, in the same words: the merge did not make it, and a rerun changes nothing.
+  const thereBefore = ({ file, test }: Sorted) => saidOf(was?.[oldPath(file)], test);
+  const wasRed = (one: Sorted) => thereBefore(one).some((said) => sameWords(said, one.message));
+  const redBefore = onlyGitHub.filter(wasRed);
+  const redNow = onlyGitHub.filter((one) => !wasRed(one));
+
   const list = (what: string, failures: ReadonlyArray<Sorted>) =>
     console.log(`- ${failures.length} ${what}${todo(failures.map(failureLine))}`);
   console.log(`\n== The suite, sorted`);
@@ -532,15 +539,25 @@ export const verifyMerge = async (options: {
     console.log(
       `- ${otherwise.length} that fail at ${target} too, for another reason, which can hide what the fork broke. Fix it, or name it with --dropped '<path>::<test>'.${todo(otherwise.map(({ file, test, message, there }) => `${file}${test === null ? "" : `::${test}`}: ${message} (there: ${there})`))}`,
     );
-  if (onlyGitHub.length > 0)
+  if (redBefore.length > 0)
     list(
-      "that failed on GitHub and passed alone here: its runner's or Linux's own, or ours. Rerun its failed jobs there, then verify --resume; one that fails again is fixed in a commit.",
-      onlyGitHub,
+      "red on GitHub before this merge too: each failed there at the old head with the same message, and passed alone here.",
+      redBefore,
+    );
+  if (redNow.length > 0)
+    list(
+      `that failed on GitHub and passed alone here: its runner's or Linux's own, or ours. Rerun its failed jobs there, then verify --resume; one that fails again is fixed in a commit.${old.kind === "run" ? "" : ` Whether one was red there before the merge cannot be told: ${old.why}.`}`,
+      redNow.map((one) => {
+        const [said] = thereBefore(one);
+        return said === undefined
+          ? one
+          : { ...one, message: `${one.message} (before the merge: ${said})` };
+      }),
     );
   const broken = [
     ...(progress.checked ? [] : ["check:changed failed (its output is above)"]),
     ...(sorted.fresh.length > 0 ? [`${sorted.fresh.length} new failures`] : []),
-    ...(onlyGitHub.length > 0 ? [`${onlyGitHub.length} failures only GitHub saw`] : []),
+    ...(redNow.length > 0 ? [`${redNow.length} failures only GitHub saw`] : []),
     ...unread.map((line) => `${line}: read its output above, then verify --resume`),
     ...(neverRan.length > 0 ? [`${neverRan.length} test files never ran:${todo(neverRan)}`] : []),
     ...notRun.map((line) => `must run, and did not: ${line}`),

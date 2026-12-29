@@ -317,7 +317,10 @@ if (args[0] === "i") {
 
 export interface FakeJob {
   readonly name: string;
-  /** Test files and how each test ended: `{ "pkgs/a/a.test.ts": { adds: "passed" } }`; null uploads no report. */
+  /**
+   * Test files and how each test ended: `{ "pkgs/a/a.test.ts": { adds: "passed" } }`, a failure's own
+   * message as `failed: <message>`; null uploads no report.
+   */
   readonly files: Readonly<Record<string, Readonly<Record<string, string>>>> | null;
   /** The same, in a second report of the job. */
   readonly again?: FakeJob["files"];
@@ -349,8 +352,9 @@ export const fakeGitHub = (
       NodePath.join(at, name),
       typeof value === "string" ? value : JSON.stringify(value),
     );
+  const isRed = (status: string) => status.startsWith("failed");
   const failed = ({ files }: FakeJob) =>
-    Object.values(files ?? {}).some((tests) => Object.values(tests).includes("failed"));
+    Object.values(files ?? {}).some((tests) => Object.values(tests).some(isRed));
   const conclusion = (job: FakeJob) => job.conclusion ?? (failed(job) ? "failure" : "success");
   put("runs", [
     {
@@ -395,13 +399,15 @@ export const fakeGitHub = (
       const report = NodePath.join(at, `pkgs_${id}_${nth}.json`);
       const testResults = Object.entries(of ?? {}).map(([file, tests]) => ({
         name: `/home/runner/work/fork/fork/${file}`,
-        status: Object.values(tests).includes("failed") ? "failed" : "passed",
+        status: Object.values(tests).some(isRed) ? "failed" : "passed",
         message: "",
         assertionResults: Object.entries(tests).map(([name, status]) => ({
           ancestorTitles: name.split(" > ").slice(0, -1),
           title: name.split(" > ").at(-1),
-          status,
-          failureMessages: status === "failed" ? [`Error: ${name} on Linux`] : [],
+          status: isRed(status) ? "failed" : status,
+          failureMessages: isRed(status)
+            ? [`Error: ${status.slice("failed: ".length) || `${name} on Linux`}`]
+            : [],
         })),
       }));
       NodeFS.writeFileSync(report, JSON.stringify({ testResults }));
