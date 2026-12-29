@@ -142,7 +142,7 @@ export const checkSteps = (
     .map(([name]) => name);
   const [, summary = ""] = output.split(/^check:changed summary$(?![^]*^check:changed summary$)/m);
   // Whatever word it gives one: upstream may add an outcome, and none but `pass` is a pass.
-  const steps = [...summary.matchAll(/^ {2}(\w+) {2}(\S.*?) {2}\S.*$/gm)].map(
+  const steps = [...summary.matchAll(/^ {2}(\S+) {2}(\S.*?) {2}\S.*$/gm)].map(
     ([, outcome = "", name = ""]) => ({ outcome, name }),
   );
   return {
