@@ -129,8 +129,8 @@ describe("a run that still goes on", () => {
       const ci = NodeURL.pathToFileURL(NodePath.join(repo.dir, "scripts/fork/ci.ts")).href;
       const script = `import { readCi } from ${JSON.stringify(ci)};
         console.log(JSON.stringify(readCi(process.argv[1])));`;
-      const reads = (second: FakeJob) => {
-        const jobs = [{ name: "Server 1", files: { "a.test.ts": { adds: "passed" } } }, second];
+      const reads = (...more: FakeJob[]) => {
+        const jobs = [{ name: "Server 1", files: { "a.test.ts": { adds: "passed" } } }, ...more];
         const env = fakeGitHub(repo, jobs, { status: "in_progress", conclusion: "" });
         return JSON.parse(
           NodeChildProcess.execFileSync(
@@ -146,9 +146,13 @@ describe("a run that still goes on", () => {
         kind: "running",
         why: "https://github.com/someone/fork/actions/runs/7 has not ended (in_progress)",
       });
+      // Nor is a red one's log worth ending the run for, while another still runs.
+      const waits = { ...going, name: "Mac service", runner: "macos-26" };
+      const red = { name: "Server 3", files: null, conclusion: "failure" };
+      expect(reads(going, red, waits).why).toMatch(/has not ended \(in_progress\)$/);
+      expect(reads(red, waits).why).toContain("gh run cancel 7");
       // The control: the same run can be read once a Mac's job is all it waits for, and has no runner.
-      const mac = { ...going, name: "Mac service", runner: "macos-26" };
-      expect(reads(mac)).toMatchObject({
+      expect(reads(waits)).toMatchObject({
         kind: "run",
         mac: [{ said: "Mac service still waits for a runner", todo: null }],
       });
