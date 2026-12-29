@@ -12,8 +12,8 @@ type Files = Readonly<Record<string, string>>;
 /**
  * A fork of an upstream whose next Nightly changes `a.ts` where the fork did, and `clean.ts` away
  * from the fork's line; the scripts, copied in, run there as they do in the real checkout. `more`
- * adds files to upstream's first commit, to the fork's, and to upstream's next, which can also move
- * and delete some.
+ * adds files to upstream's first commit, to the fork's, which can delete some, and to upstream's next,
+ * which can also move some.
  */
 export const forkRepo = (
   body: (repo: ForkRepo) => void,
@@ -23,6 +23,7 @@ export const forkRepo = (
     readonly next?: Files;
     readonly nextMoves?: Files;
     readonly nextDrops?: ReadonlyArray<string>;
+    readonly forkDrops?: ReadonlyArray<string>;
   } = {},
 ) => {
   const root = NodeFS.realpathSync(
@@ -78,6 +79,7 @@ export const forkRepo = (
     );
     write("a.ts", "export const a = 'fork';\n");
     write("clean.ts", "export const one = 'fork';\n\n\n\n\nexport const two = 2;\n");
+    for (const file of more.forkDrops ?? []) git("rm", "-q", file);
     commit("(fork) its edits", more.fork);
     git("push", "-q", "origin", "fork/main");
     git("switch", "-q", "main");
@@ -122,14 +124,16 @@ export interface ForkRepo {
   ) => { readonly status: number | null; readonly stdout: string; readonly out: string };
 }
 /**
- * A stand-in for mergiraf: a merge driver that takes the fork's side whole, leaves a file of `leaves`
- * in conflict, crashes on one of `fails`, and knows the answers to `KNOWN_CONFLICT`. It keeps each
+ * A stand-in for mergiraf: a merge driver that merges as git does and keeps both sides of a conflict,
+ * leaves a file of `leaves` in conflict, crashes on one of `fails`, takes the fork's side of one of
+ * `drops` whole, as a wrong merge does, and knows the answers to `KNOWN_CONFLICT`. It keeps each
  * attempt under XDG_DATA_HOME, and its folder's name holds what a shell would trip on.
  */
 export const fakeMergiraf = (
   dir: string,
   leaves: ReadonlyArray<string> = [],
   fails: ReadonlyArray<string> = [],
+  drops: ReadonlyArray<string> = [],
 ): string => {
   const path = NodePath.join(dir, "..", "it's a folder", "mergiraf");
   NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
@@ -154,7 +158,9 @@ case " ${fails.join(" ")} " in *" $file "*) echo "panicked on $file" >&2; exit 1
 case " known-left.ts ${leaves.join(" ")} " in
   *" $file "*) git merge-file -L "$our_name" -L "$base_name" -L "$their_name" "$ours" "$base" "$theirs"; exit 1 ;;
 esac
-[ "$file" != known-solved.ts ] || echo 'import { a, b, c } from "m";' > "$ours"
+[ "$file" != known-solved.ts ] || { echo 'import { a, b, c } from "m";' > "$ours"; exit 0; }
+case " ${drops.join(" ")} " in *" $file "*) exit 0 ;; esac
+git merge-file --union "$ours" "$base" "$theirs"
 `,
     { mode: 0o755 },
   );
@@ -444,7 +450,7 @@ esac
 
 /**
  * The fork repo with verify's needs in place and the next Nightly merged in. With `leaves`, files a
- * merge stops on, `body` finds the merge stopped there.
+ * merge stops on, `body` finds the merge stopped there; `drops` are the stand-in mergiraf's.
  */
 export const mergedRepo = (
   body: (
@@ -461,15 +467,19 @@ export const mergedRepo = (
   ) => void,
   {
     leaves = [],
+    drops = [],
     ...more
   }: Parameters<typeof forkRepo>[1] & {
     readonly leaves?: ReadonlyArray<string>;
+    readonly drops?: ReadonlyArray<string>;
   } = {},
 ) =>
   forkRepo(
     (repo) => {
       const log = fakeVp(repo.dir);
-      let env: Readonly<Record<string, string>> = { MERGIRAF: fakeMergiraf(repo.dir, leaves) };
+      let env: Readonly<Record<string, string>> = {
+        MERGIRAF: fakeMergiraf(repo.dir, leaves, [], drops),
+      };
       const merged = repo.sync(["merge", "--target", NEW], env);
       if (merged.status !== (leaves.length > 0 ? 1 : 0)) throw new Error(merged.out);
       body({
