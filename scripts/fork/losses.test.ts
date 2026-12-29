@@ -43,15 +43,20 @@ describe("a test's names", () => {
     // New on both sides, as when the fork took it over early: one is enough.
     expect(lostNames({ base: [], before: ["n"], target: ["n"], head: ["n"] })).toEqual([]);
     expect(lostNames({ base: [], before: ["n"], target: ["n"], head: [] })).toEqual(["n"]);
+    // Both sides kept one, whatever each took away of the base's three.
+    const three = ["n", "n", "n"];
+    expect(lostNames({ base: three, before: ["n"], target: ["n"], head: [] })).toEqual(["n"]);
   });
-  it("takes a name for dropped on purpose only by the base's text and one side's", () => {
-    const both = { base: ["works"], before: ["works"], target: ["works"] };
-    expect(takenAway("api > works", both)).toBe(false);
-    expect(takenAway("api > works", { ...both, target: [] })).toBe(true);
-    expect(takenAway("api > works", { ...both, before: [] })).toBe(true);
+  it("takes a name for dropped by a side only when that side alone names it less often than the base", () => {
+    const [name, one, two] = ["api > works", ["works"], ["works", "works"]];
+    expect(takenAway(name, { base: one, away: [], other: one })).toBe(true);
+    expect(takenAway(name, { base: two, away: one, other: two })).toBe(true);
+    expect(takenAway(name, { base: one, away: one, other: one })).toBe(false);
+    // The other side has one more of that title: it can be the one that stopped.
+    expect(takenAway(name, { base: one, away: [], other: two })).toBe(false);
     // Nothing at the base names it, so nobody took it away; nor is it another test's ending.
-    expect(takenAway("api > works", { ...both, base: ["%s"], target: [] })).toBe(false);
-    expect(takenAway("api > it works", { ...both, target: [] })).toBe(false);
+    expect(takenAway(name, { base: ["%s"], away: [], other: [] })).toBe(false);
+    expect(takenAway("api > it works", { base: one, away: [], other: one })).toBe(false);
   });
 });
 
@@ -374,7 +379,7 @@ describe("verify fails on a test that stopped running", () => {
   };
   const ROWS = "pkgs/a/rows.txt";
   it("names a row GitHub ran before the merge and no longer runs, but none upstream took away", () => {
-    // Upstream took a test out of it, by its text; its skip alone has the target asked.
+    // Upstream took a test out of it, which the base's run says; its skip alone has the target asked.
     const S = "pkgs/b/s.test.ts";
     mergedRepo(
       ({ git, write, commit, log, verify, onGitHub }) => {
@@ -412,7 +417,12 @@ describe("verify fails on a test that stopped running", () => {
           "install at the target",
           `run b ${S} at the target`,
           `run a ${T} at the target`,
+          // GitHub skipped `never`, and no test in its run answers for the title `row %s`.
+          "install before the merge",
+          `run b ${S} before the merge`,
+          `run a ${T} before the merge`,
           "install at the base",
+          `run b ${S} at the base`,
           `run a ${T} at the base`,
         ]);
       },
@@ -429,6 +439,172 @@ describe("verify fails on a test that stopped running", () => {
           [ROWS]: "one\n",
         },
         leaves: [ROWS],
+      },
+    );
+  });
+  it("asks a commit for a package's files in one run, and again alone for one that fails in it", () => {
+    const [one, two] = ["pkgs/a/one.test.ts", "pkgs/a/two.test.ts"];
+    const file = (red: string, runs: string) => `it("red", "${red}");\nit("runs", "${runs}");\n`;
+    mergedRepo(
+      ({ commit, log, verify }) => {
+        commit("(fork) skip both", { [one]: file("pass", "skip"), [two]: file("pass", "skip") });
+        const { status, out } = verify([]);
+        expect(status, out).toBe(1);
+        const failed = out.slice(out.indexOf("verify FAILED:"));
+        for (const name of [one, two])
+          expect(failed).toContain(`${name}::runs: ran before the merge and runs at the target\n`);
+        const there = logged(log).filter((line) => line.endsWith(" at the target"));
+        expect(there).toEqual([
+          "install at the target",
+          `run a ${one} ${two} at the target`,
+          `run a ${two} at the target`,
+        ]);
+        expect(out).toContain("a, files to compare at the target: 1 answered after");
+      },
+      { upstream: { [one]: file("pass", "pass"), [two]: file("fail", "pass") } },
+    );
+  });
+  it("names a row that ran on both sides, though upstream's text no longer names it", () => {
+    mergedRepo(
+      ({ commit, verify, onGitHub }) => {
+        commit("(fork) a shorter table", { [ROWS]: "kept\n" });
+        const old = { ...others, [T]: { old: "passed", dropped: "passed", stays: "passed" } };
+        onGitHub([{ name: "Packages", files: old }], {}, "HEAD~2");
+        const { status, out } = verify(["--dropped", ROWS]);
+        expect(status, out).toBe(1);
+        const failed = out.slice(out.indexOf("verify FAILED:"));
+        expect(failed).toContain(`${T}::old: ran before the merge and runs at the target\n`);
+        // The control: the base ran it, and upstream's own run no longer has it.
+        expect(failed).not.toContain(`${T}::dropped`);
+      },
+      {
+        upstream: { [T]: 'it("old", "pass");\nit("dropped", "pass");\nit("stays", "pass");\n' },
+        next: { [T]: 'it("%s", "rows");\nit("stays", "pass");\n', [ROWS]: "old\nkept\n" },
+      },
+    );
+  });
+  it("names the fork's test beside one of its title that upstream took away", () => {
+    const file = (theirs: string, how: string) =>
+      `${theirs}it("other", "pass");\nit("third", "pass");\n${how === "" ? "" : `describe("own", () => {\n  it("works", "${how}");\n});\n`}`;
+    mergedRepo(
+      ({ commit, verify }) => {
+        commit("(fork) skip its own", { [T]: file("", "skip") });
+        const { status, out } = verify([]);
+        expect(status, out).toBe(1);
+        const failed = out.slice(out.indexOf("verify FAILED:"));
+        expect(failed).toContain("1 tests stopped running");
+        expect(failed).toContain(`${T}::own > works: ran before the merge\n`);
+      },
+      {
+        upstream: { [T]: file('it("works", "pass");\n', "") },
+        fork: { [T]: file('it("works", "pass");\n', "pass") },
+        next: { [T]: file("", "") },
+      },
+    );
+  });
+  it("asks about a file that has fewer tests than titles, though GitHub has a run of the old head", () => {
+    mergedRepo(
+      ({ commit, verify, onGitHub }) => {
+        const jobs = [{ name: "Packages", files: { ...others, [T]: { stays: "passed" } } }];
+        onGitHub(jobs, {}, "HEAD^1");
+        const same = verify([]);
+        expect(same.status, same.out).toBe(0);
+        commit("(fork) stop upstream's new one", { gate: "" });
+        const { status, out } = verify([]);
+        expect(status, out).toBe(1);
+        const failed = out.slice(out.indexOf("verify FAILED:"));
+        expect(failed).toContain(`${T}::runs: runs at the target\n`);
+      },
+      {
+        upstream: { [T]: 'it("stays", "pass");\n' },
+        next: { [T]: 'it("stays", "pass");\nit("runs", "hidden");\n' },
+      },
+    );
+  });
+  it.each([
+    ["left out", { stays: "passed" }],
+    ["broke before", "it does not load"],
+  ])("asks the old head here about a test GitHub's run of it %s", (_, tests) => {
+    // The Mac runs `mac` at the base, the old head and the target; the other two files are the fork's.
+    // A caller such as `submit` gives no title, so that only the runs can tell.
+    const [own, odd] = ["pkgs/b/own.test.ts", "pkgs/b/odd.test.ts"];
+    mergedRepo(
+      ({ commit, log, verify, onGitHub }) => {
+        commit("(fork) stop the Mac's", { gate: "" });
+        const old = { ...others, [T]: tests, [own]: tests, [odd]: tests };
+        onGitHub([{ name: "Packages", files: old }], {}, "HEAD~2");
+        const [stays, mac] = [{ stays: "passed" }, { mac: "skipped" }];
+        const both = { ...stays, ...mac };
+        const now = { ...others, [T]: both, [own]: stays, [odd]: both };
+        onGitHub([{ name: "Packages", files: now }]);
+        const { status, out } = verify([]);
+        expect(status, out).toBe(1);
+        const failed = out.slice(out.indexOf("verify FAILED:"));
+        expect(failed).toContain("3 tests stopped running");
+        expect(failed).toContain(`${T}::mac: ran before the merge and runs at the target\n`);
+        for (const file of [own, odd])
+          expect(failed).toContain(`${file}::mac: ran before the merge\n`);
+        expect(logged(log)).toContain(`run a ${T} before the merge`);
+      },
+      {
+        upstream: { [T]: 'submit("mac", "gated");\nit("stays", "pass");\n' },
+        fork: {
+          [own]: 'it("mac", "hidden");\nit("stays", "pass");\n',
+          [odd]: 'submit("mac", "gated");\nit("stays", "pass");\n',
+        },
+      },
+    );
+  });
+  it("asks about a file whose old run names a test this one lacks, though that run skipped it", () => {
+    const own = "pkgs/b/own.test.ts";
+    const OWN_ROWS = "pkgs/b/rows.txt";
+    const run = (mac: Readonly<Record<string, string>>) => [
+      { name: "Packages", files: { ...others, [own]: { ...mac, stays: "passed" } } },
+    ];
+    mergedRepo(
+      ({ commit, verify, onGitHub }) => {
+        commit("(fork) a shorter table", { [OWN_ROWS]: "one\n" });
+        onGitHub(run({ one: "skipped", two: "skipped" }), {}, "HEAD~2");
+        onGitHub(run({ one: "passed" }));
+        const { status, out } = verify([]);
+        expect(status, out).toBe(1);
+        expect(out.slice(out.indexOf("verify FAILED:"))).toContain(`${own}::two: ran before`);
+      },
+      { fork: { [own]: 'it("%s", "rows");\nit("stays", "pass");\n', [OWN_ROWS]: "one\ntwo\n" } },
+    );
+  });
+  it("reads the text where the base gives no report: a side's title less, and none the other has more of", () => {
+    const own = 'describe("own", () => {\n  it("works", "pass");\n});\n';
+    const theirs = 'it("works", "pass");\nit("gone", "pass");\nit("old", "pass");\n';
+    const stays = 'it("stays", "pass");\nit("third", "pass");\n';
+    const table = (row: string) => `it("%s", "table");\n// ${row}\n`;
+    mergedRepo(
+      ({ commit, log, verify, onGitHub }) => {
+        const skipped = own.replace('"pass"', '"skip"');
+        commit("(fork) skip its own, and another table", {
+          [T]: `${stays}${table("new")}${skipped}`,
+        });
+        const ran = ["works", "gone", "old", "stays", "third", "own > works"];
+        const old = Object.fromEntries(ran.map((name) => [name, "passed"]));
+        onGitHub([{ name: "Packages", files: { ...others, [T]: old } }], {}, "HEAD~2");
+        const now = { stays: "passed", third: "passed", new: "passed", "own > works": "skipped" };
+        onGitHub([{ name: "Packages", files: { ...others, [T]: now } }]);
+        const { status, out } = verify([]);
+        expect(status, out).toBe(1);
+        expect(logged(log)).toContain(`run a ${T} at the base`);
+        const failed = out.slice(out.indexOf("verify FAILED:"));
+        // Which of the two `works` upstream took away, the text does not say: both are named.
+        expect(failed).toContain(`3 tests stopped running`);
+        expect(failed).toContain(`${T}::works: ran before the merge\n`);
+        // The runs settle this one: it ran on both sides, whatever upstream's text still names.
+        expect(failed).toContain(`${T}::old: ran before the merge and runs at the target\n`);
+        expect(failed).toContain(`${T}::own > works: ran before the merge\n`);
+      },
+      {
+        // The base's file ends its run before it reports.
+        upstream: { [T]: `${theirs}it("stays", "vanishes");\nit("third", "pass");\n` },
+        fork: { [T]: `${theirs}it("stays", "vanishes");\nit("third", "pass");\n${own}` },
+        next: { [T]: `${stays}${table("old")}` },
       },
     );
   });
@@ -459,19 +635,23 @@ describe("verify fails on a test that stopped running", () => {
   it("asks the old head here when GitHub has no run of it, and passes what it skipped too", () => {
     const own = "pkgs/b/own.test.ts";
     const hidden = "pkgs/b/hidden.test.ts";
+    // No title in it is known, before the merge or now.
+    const bare = "pkgs/b/bare.test.ts";
     mergedRepo(
       ({ commit, log, verify }) => {
         const same = verify([]);
         expect(same.status, same.out).toBe(0);
         expect(logged(log)).toContain(`run b ${own} before the merge`);
-        // A file the fork had not edited has upstream's tests alone: the target answers for it.
+        // A file the fork had not edited is asked about too: what lets its tests run can be the fork's.
         expect(logged(log)).toContain(`run a ${T} at the target`);
-        expect(logged(log)).not.toContain(`run a ${T} before the merge`);
-        commit("(fork) stop its own", { gate: "" });
+        expect(logged(log)).toContain(`run a ${T} before the merge`);
+        const edited = 'submit("now bare", "hidden");\n// edited\n';
+        commit("(fork) stop its own", { gate: "", [bare]: edited });
         const { status, out } = verify([]);
         expect(status, out).toBe(1);
         const failed = out.slice(out.indexOf("verify FAILED:"));
         expect(failed).toContain(`${own}::now gated`);
+        expect(failed).toContain(`${bare}::now bare`);
         expect(failed).toContain(`${hidden}::now hidden`);
         expect(out).not.toContain(`${own}::always skipped`);
       },
@@ -480,6 +660,7 @@ describe("verify fails on a test that stopped running", () => {
         fork: {
           [own]: 'it("now gated", "gated");\nit("always skipped", "skip");\n',
           [hidden]: 'it("now hidden", "hidden");\nit("stays", "pass");\n',
+          [bare]: 'submit("now bare", "hidden");\n',
         },
       },
     );
