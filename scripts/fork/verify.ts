@@ -251,7 +251,7 @@ export const verifyMerge = async (options: {
         ? `${name}: merged by mergiraf alone`
         : byGit.includes(name)
           ? `${name}: resolved by hand`
-          : `${name}: changed in the merge where nothing conflicted; that belongs in a commit after it`,
+          : `${name}: changed in the merge where nothing conflicted; that belongs in a commit after it${name === "FORK.md" ? ", but for the line on the Nightly the fork sits on" : ""}`,
   );
   console.log(
     inMerge.length === 0

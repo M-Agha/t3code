@@ -4773,11 +4773,12 @@ it fails instead. The steps below are what the script encodes and what stays a p
    - `--no-verify`, for this commit only: the pre-commit hook lints every file upstream changed and
      stops on what the next commits fix, and its reset of the tree clears rerere's list, so no
      answer is remembered (333a8db24ab: 2m45s and none recorded, against all eight without the hook).
-     A merge with no conflict never runs it, and `verify`'s check:changed lints the same files.
-   - Nothing but conflict resolutions goes in the merge commit: `verify` lists any other file in it.
-     What the merge breaks elsewhere is fixed after it, one commit per fix, so
-     `git show --remerge-diff <merge>` shows how each conflict was settled, and `git log -p <merge>..`
-     each fix.
+     `merge` commits one with no conflict the same way; `verify`'s check:changed lints the same files.
+   - Nothing but conflict resolutions goes in the merge commit, and the line at the top of this file
+     on the Nightly the fork sits on ("Today that is"), which `merge` moves and stages itself, as
+     `scripts/fork/ownDocument.test.ts` reads it. `verify` lists any other file in it. What the merge
+     breaks elsewhere is fixed after it, one commit per fix, so `git show --remerge-diff <merge>`
+     shows how each conflict was settled, and `git log -p <merge>..` each fix.
    - The old head is the merge's first parent. Undo an unpushed merge with the `git reset --hard`
      line `merge` prints.
    - The base tag is `git describe --tags --abbrev=0 --match 'v*-nightly.*' fork/main`, which after a

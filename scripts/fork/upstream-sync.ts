@@ -27,6 +27,7 @@ import {
   seamLines,
 } from "./git.ts";
 import {
+  COMMIT_MERGE,
   conflictsOf,
   GENERATED,
   gitStateExists,
@@ -36,6 +37,7 @@ import {
   NO_MERGIRAF,
   previewReport,
   replay,
+  withBase,
   withDrivers,
   withSeam,
 } from "./merge.ts";
@@ -250,6 +252,18 @@ export const headOf = (manifest: MigrationManifest): number | null =>
   manifest.unreadable.length > 0 || manifest.entries.size === 0
     ? null
     : Math.max(...manifest.entries.keys());
+/** Upstream's highest numbered migration file at `ref`: its manifest has been unreadable here since 6360. */
+const lastMigrationAt = (ref: string): number => {
+  const ids = [...repo.files(ref)].flatMap((path) => {
+    const id = path.startsWith(MIGRATIONS_DIR) && /\/(\d+)_[^/]*$/.exec(path)?.[1];
+    return id ? [Number(id)] : [];
+  });
+  return ids.length > 0
+    ? Math.max(...ids)
+    : fail(
+        `${ref} has no numbered migration under ${MIGRATIONS_DIR}: MIGRATIONS_DIR has to follow`,
+      );
+};
 const migrationPath = (entry: MigrationEntry): string =>
   NodePath.posix.join(NodePath.posix.dirname(MIGRATIONS_FILE), entry.file);
 const entryText = (id: number, entry: MigrationEntry) =>
@@ -1174,6 +1188,12 @@ const merge = async (args: Args): Promise<void> => {
   if (refusal !== null) fail(refusal);
   const before = git("rev-parse", "fork/main");
   const doc = forkDocAt(before);
+  const docFile = NodePath.join(ROOT_DIR, "FORK.md");
+  const moved =
+    withBase(NodeFS.readFileSync(docFile, "utf8"), target, lastMigrationAt(target)) ??
+    fail(
+      'FORK.md has no line "Today that is `<tag>`, whose last upstream migration is <n>" for the merge to move: put it back first',
+    );
   const stopped = await withDrivers(async (drivers) => {
     const { solved } = await conflictsOf(before, targetSha, drivers);
     const status = spawnGit([
@@ -1181,7 +1201,7 @@ const merge = async (args: Args): Promise<void> => {
       ...(drivers.mergiraf?.options ?? drivers.plain),
       "merge",
       "--no-ff",
-      "--no-edit",
+      "--no-commit",
       "-m",
       mergeSubject(target),
       targetSha,
@@ -1191,7 +1211,11 @@ const merge = async (args: Args): Promise<void> => {
       console.log(
         `\nMerged by mergiraf alone, where git would have stopped or merged otherwise; read each:\n${solved.map((path) => `  ${withSeam(doc, path)}`).join("\n")}`,
       );
-    return status !== 0;
+    if (!gitStateExists("MERGE_HEAD")) return true;
+    // In the merge commit, so that FORK.md is right at each commit (ownDocument.test.ts reads the line).
+    NodeFS.writeFileSync(docFile, moved);
+    git("add", "FORK.md");
+    return status !== 0 || spawnGit(COMMIT_MERGE) !== 0;
   });
   const next = `Then: vp i, \`vp test list --filesOnly\` (it writes ${GENERATED.join(", ")} again: commit that), the fixes the merge needs as commits of their own, and node scripts/fork/upstream-sync.ts verify --target ${target}`;
   if (stopped) {

@@ -243,6 +243,14 @@ export const previewReport = (
 /** The merge commit's subject: the fork's own commits and merges all start `(fork) `. */
 export const mergeSubject = (tag: string): string => `(fork) merge upstream ${tag}`;
 
+/** FORK.md saying that the fork sits on `tag`, whose last migration is `migration`; null without the line. */
+export const withBase = (doc: string, tag: string, migration: number): string | null => {
+  const line = /(Today that is\s+`)v[^`]+(`, whose last upstream migration is )\d+/;
+  return line.test(doc)
+    ? doc.replace(line, (_, start, middle) => `${start}${tag}${middle}${migration}`)
+    : null;
+};
+
 export interface MergeState {
   readonly rebasing: boolean;
   readonly merging: boolean;
@@ -265,9 +273,10 @@ export const mergeRefusal = (state: MergeState): string | null => {
 };
 
 // The commit hook lints every file upstream changed, stops on what the next commits fix, and resets
-// the tree on its way out, which makes rerere forget the answers. A merge without conflicts never
-// runs it; verify's check:changed lints the same files either way.
-const CONCLUDE = "git commit --no-verify --no-edit (the hook would lint all of upstream's changes)";
+// the tree on its way out, which makes rerere forget the answers. verify's check:changed lints the
+// same files.
+export const COMMIT_MERGE = ["commit", "--no-verify", "--no-edit"];
+const CONCLUDE = `git ${COMMIT_MERGE.join(" ")} (the hook would lint all of upstream's changes)`;
 
 /** What to say when `git merge` exits non-zero: a stop on conflicts, one without any, or no merge at all. */
 export const mergeStopped = (state: {
@@ -295,7 +304,7 @@ export const mergeStopped = (state: {
       (path) =>
         `  ${withSeam(state.doc, path)}${remembered.has(path) ? ": git rerere filled in an earlier answer; read it, then git add" : ""}`,
     ),
-    `Re-apply the fork's intent, not the old hunk (FORK.md step 4), git add each, then ${CONCLUDE}. Nothing else goes in the merge commit: what the merge breaks elsewhere is fixed in commits after it.`,
+    `Re-apply the fork's intent, not the old hunk (FORK.md step 4), git add each, then ${CONCLUDE}. Nothing else goes in the merge commit, but for FORK.md's line on the Nightly the fork sits on, which is staged: what the merge breaks elsewhere is fixed in commits after it.`,
     undo,
   ];
 };
