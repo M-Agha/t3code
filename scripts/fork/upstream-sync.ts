@@ -25,6 +25,17 @@ import {
   ROOT_DIR,
   seamLines,
 } from "./git.ts";
+import {
+  conflictsOf,
+  gitStateExists,
+  mergeRefusal,
+  mergeStopped,
+  mergeSubject,
+  NO_MERGIRAF,
+  previewReport,
+  withMergiraf,
+  withSeam,
+} from "./merge.ts";
 import { surfaceAt, surfaceProblems, surfaceReport } from "./surface.ts";
 
 const UPSTREAM_REPO = "pingdotgg/t3code";
@@ -92,7 +103,8 @@ interface Args {
   readonly command: string;
   readonly target: string | null;
   readonly base: string | null;
-  readonly head: string;
+  /** plan reads HEAD without it, preview fork/main. */
+  readonly head: string | null;
   readonly notes: boolean;
   /** surface's `--check`: exit 1 when a count is above its ceiling. */
   readonly check: boolean;
@@ -113,12 +125,14 @@ const FLAGS: Readonly<Record<string, ReadonlyArray<string>>> = {
   rebase: ["--target"],
   verify: ["--target", "--dropped", "--dropped-commit", "--baseline"],
   suite: [],
+  preview: ["--target", "--head"],
+  merge: ["--target"],
   surface: ["--check"],
 };
 /** Flags that stand alone; every other takes a value. */
 const SWITCHES = new Set(["--notes", "--check"]);
 const USAGE =
-  "usage: upstream-sync.ts plan [--target <tag>] [--base <tag>] [--head <ref>] [--nightly <tag|none>] [--notes] | rebase --target <tag> | verify --target <tag> [--dropped <path>]… [--dropped-commit <subject>]… [--baseline <file>] | suite | surface [--check]";
+  "usage: upstream-sync.ts plan [--target <tag>] [--base <tag>] [--head <ref>] [--nightly <tag|none>] [--notes] | rebase --target <tag> | verify --target <tag> [--dropped <path>]… [--dropped-commit <subject>]… [--baseline <file>] | suite | preview [--target <ref>] [--head <ref>] | merge --target <tag> | surface [--check]";
 /** The command line read, or what is wrong with it: every word must be understood. */
 export const readArgs = (argv: ReadonlyArray<string>): Args | string => {
   const [command = "plan", ...rest] = argv;
@@ -136,7 +150,7 @@ export const readArgs = (argv: ReadonlyArray<string>): Args | string => {
     command,
     target: values.get("--target")?.[0] ?? null,
     base: values.get("--base")?.[0] ?? null,
-    head: values.get("--head")?.[0] ?? "HEAD",
+    head: values.get("--head")?.[0] ?? null,
     notes: values.has("--notes"),
     check: values.has("--check"),
     nightly: values.get("--nightly")?.[0] ?? null,
@@ -1084,7 +1098,7 @@ export const otherMigrationChanges = (
 export const plan = (
   args: Pick<Args, "target" | "base" | "head" | "nightly" | "notes" | "db">,
 ): string => {
-  const head = args.head;
+  const head = args.head ?? "HEAD";
   const base = args.base ?? baseTagOf(head);
   if (!NIGHTLY_TAG.test(base) || gitTry("merge-base", "--is-ancestor", base, head) === null)
     fail(`--base ${base} is not an upstream Nightly tag below ${head}`);
@@ -2011,6 +2025,85 @@ const suite = async (): Promise<void> => {
   console.log(`\n${text}\nKept at ${kept}.`);
 };
 
+const forkDocAt = (ref: string): string => gitTry("show", `${ref}:FORK.md`) ?? "";
+/** Read-only: how a merge of `--target` (upstream/main) into `--head` (fork/main) would go right now. */
+const preview = async (args: Args): Promise<void> => {
+  const ours = args.head ?? "fork/main";
+  const theirs = args.target ?? "upstream/main";
+  for (const ref of [ours, theirs])
+    if (gitTry("rev-parse", "--verify", "--quiet", `${ref}^{commit}`) === null)
+      fail(`no commit ${ref} here: fetch it first`);
+  console.log(
+    await withMergiraf(async (mergiraf) =>
+      previewReport(
+        { ours, theirs, commits: Number(git("rev-list", "--count", `${ours}..${theirs}`)) },
+        await conflictsOf(ours, theirs, mergiraf),
+        forkDocAt(ours),
+        mergiraf !== null,
+      ),
+    ),
+  );
+};
+
+// rerere fills in a conflict it has seen resolved, but never stages it: a person reads each. With it
+// off, `git rerere remaining` names nothing, and every conflict would read as already answered.
+const RERERE = ["-c", "rerere.enabled=true", "-c", "rerere.autoupdate=false"];
+const merge = async (args: Args): Promise<void> => {
+  const target = args.target ?? fail("merge needs --target <tag>; read plan's report first");
+  const targetSha = requireTarget(target, baseTagOf("fork/main"));
+  requireNode(target);
+  if (spawnIn(ROOT_DIR, "git", FETCH_ORIGIN) !== 0)
+    fail("could not fetch origin's fork/main, so commits pushed from another machine are unknown");
+  const refusal = mergeRefusal({
+    rebasing: rebasing(),
+    merging: gitStateExists("MERGE_HEAD"),
+    dirty: isDirty(),
+    branch: gitTry("symbolic-ref", "--short", "HEAD") ?? "(detached)",
+    hasOrigin:
+      gitTry("merge-base", "--is-ancestor", "refs/remotes/origin/fork/main", "fork/main") !== null,
+  });
+  if (refusal !== null) fail(refusal);
+  const before = git("rev-parse", "fork/main");
+  const doc = forkDocAt(before);
+  const stopped = await withMergiraf(async (mergiraf) => {
+    const { solved } = await conflictsOf(before, targetSha, mergiraf);
+    const status = spawnIn(ROOT_DIR, "git", [
+      ...RERERE,
+      ...(mergiraf?.options ?? []),
+      "merge",
+      "--no-ff",
+      "--no-edit",
+      "-m",
+      mergeSubject(target),
+      targetSha,
+    ]);
+    if (mergiraf === null) console.log(`\n${NO_MERGIRAF}`);
+    if (solved.length > 0)
+      console.log(
+        `\nMerged by mergiraf alone, where git would have stopped or merged otherwise; read each:\n${solved.map((path) => `  ${withSeam(doc, path)}`).join("\n")}`,
+      );
+    return status !== 0;
+  });
+  const next = `Then: vp i, the fixes the merge needs as commits of their own, and node scripts/fork/upstream-sync.ts verify --target ${target}`;
+  if (stopped) {
+    const conflicted = lines(git("diff", "--name-only", "--diff-filter=U"));
+    const remaining = new Set(lines(git(...RERERE, "rerere", "remaining")));
+    console.error(
+      `\n${mergeStopped({
+        merging: gitStateExists("MERGE_HEAD"),
+        conflicted,
+        remembered: conflicted.filter((path) => !remaining.has(path)),
+        before,
+        doc,
+      }).join("\n")}\n${next}`,
+    );
+    process.exit(1);
+  }
+  console.log(
+    `\nMerged ${target}. ${next}\nTo undo it while it is not pushed: git reset --hard ${before} (it also drops every commit made since).`,
+  );
+};
+
 const surface = (args: Args): void => {
   const base = baseTagOf("HEAD");
   const files = surfaceAt(commitOf(base), "HEAD");
@@ -2026,6 +2119,8 @@ const main = async (): Promise<void> => {
   else if (args.command === "rebase") rebase(args);
   else if (args.command === "suite") await suite();
   else if (args.command === "surface") surface(args);
+  else if (args.command === "preview") await preview(args);
+  else if (args.command === "merge") await merge(args);
   else await verify(args);
 };
 
