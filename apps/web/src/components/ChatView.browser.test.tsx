@@ -1897,7 +1897,8 @@ it("the Cite shortcut quotes HTML preview text when the last input in the chat w
     ],
     {
       keybindings: [
-        ...DEFAULT_RESOLVED_KEYBINDINGS,
+        // Fork (Catch up): off a Mac its default is the chord this test gives to Cite.
+        ...DEFAULT_RESOLVED_KEYBINDINGS.filter(({ command }) => command !== "catchUp.open"),
         {
           command: "chat.citeSelection",
           shortcut: {
