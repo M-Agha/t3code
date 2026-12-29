@@ -9,6 +9,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
 import { act, fakeTimers, render, type Screen } from "../../../test/render";
+import { takeUses } from "~/forkUse";
 import { useUiStateStore } from "../../uiStateStore";
 import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { toastManager } from "../ui/toast";
@@ -726,7 +727,9 @@ describe("Mark unread from here: the action", () => {
     await userEvent.hover(second!);
     await expect.element(page.getByText("Mark unread from here", { exact: true })).toBeVisible();
     const addToast = vi.spyOn(toastManager, "add");
+    takeUses();
     await act(async () => second!.click());
+    expect(takeUses()).toEqual([{ feature: "mark-unread-from", count: 1 }]);
     // No environment is connected here, so it takes the thread menu's local path.
     expect(useUiStateStore.getState().threadLastVisitedAtById[props.routeThreadKey]).toBe(
       new Date(Date.parse(at(4)) - 1).toISOString(),

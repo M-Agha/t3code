@@ -24,6 +24,7 @@ import { msg, part, plural, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, TrendingUpIcon } from "lucide-react";
 import { useRef, useState, type ReactNode, type RefObject } from "react";
 
+import { CountShown } from "../../forkUse"; // Fork (use counter)
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { useDeadlinePassed } from "../../hooks/useDeadline";
@@ -490,6 +491,8 @@ function ThreadDetailsCache({ cache }: { readonly cache: PromptCacheReading }) {
       description={details.map((line) => line.replace(/\.$/, ""))}
       tooltip={
         <>
+          <CountShown use="cache-row" />{" "}
+          {/* Fork (use counter): counts the tooltip, not the row. */}
           <span className="text-foreground">{heading}</span>
           {details.map((line) => (
             <span key={line} className="text-muted-foreground">

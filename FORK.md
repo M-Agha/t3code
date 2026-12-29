@@ -119,6 +119,7 @@ reasons are the ones they accepted.
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
+| `(fork) use: a count of what the owner uses and nothing else records`                                 | The use counter               |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -4225,6 +4226,60 @@ speed up my flow"). One page answers it from stored data; it starts no agent tur
   for the next load on `pagehide`); `ChatView.fork.browser.test.tsx`, the tests from "a page load at / shows the
   catch-up page …" to "sends an answer still held as the page goes …"; `promptLinks.fork.test.ts`.
 
+### The use counter
+
+The owner decides which of the fork's features go, and most leave a trace to count (a row, an event, a
+tool call). This counts the rest, on each Mac, until that is decided; then it goes too. It is no
+telemetry: the counts stay in one file beside the server's logs, and nothing sends them on.
+
+- **What is counted:** `FORK_USES` (`packages/contracts/src/phoneAlerts.ts`), each at the owner's own
+  press or look. `countUse` (`apps/web/src/forkUse.ts`) sits in the feature's handler;
+  `forkUseWatch.ts` tells the Tracker, Parked and Artifacts tabs from the right panel store's mark of
+  an owner's action, and the catch-up page and the phone's settings list from the router. So a panel a
+  reload restores, an agent shows or a closed neighbour uncovers is no use, nor is the catch-up page a
+  launch shows.
+- **How it travels:** as the optional `uses` of `phoneAlerts.inUse`, which the app already sends every
+  30 s in use, to the primary environment alone, and once more as Tundra is hidden. An older server
+  drops the field, an older client sends none.
+- **Where it lands:** `apps/server/src/push/forkUse.ts` adds them to
+  `~/.t3/userdata/logs/fork-use.json`, by day (UTC), `phone` (a finger is the main pointer, so an iPad
+  too) or `desktop`, and feature. No text, thread, session or host is in it. A name outside the list,
+  or a number that is not whole and from 1 to 1000, is dropped; a file it cannot read is moved aside as
+  `fork-use.broken-<ms>.json`. _Rejected:_ a table, whose migration would outlive the counter.
+- **Read it** on either Mac, one line per feature and device; a feature of `FORK_USES` with no line was
+  not used:
+
+  ```sh
+  ssh <mac> cat .t3/userdata/logs/fork-use.json | jq -r '[.[] | to_entries[] | .key as $device
+    | .value | to_entries[] | {use: "\(.key) (\($device))", n: .value}]
+    | group_by(.use)[] | "\(map(.n) | add)\t\(.[0].use)"'
+  ```
+
+  Here, the same with `cat ~/.t3/userdata/logs/fork-use.json`. `jq` runs on the Mac that asks and comes
+  with macOS.
+
+- **Known limits:** a use still held when the app is killed, or whose message is lost, is not counted. A
+  thread that opens with its Tracker already in front counts none. The hosted app has no primary
+  environment, so it counts nothing.
+- **Not counted:** what happens without a press (the last thread reopened at launch, the New divider's
+  jump, a workflow notification shown but not opened); what has no moment of its use (44 px targets,
+  Enter on an Android phone, an iPad's mouse and keyboard); what would need more edits in upstream's
+  files (the phone header's menu, an Update of a provider, a message link into a thread that opens
+  through a linked machine, `lib/sideChatPane.ts`).
+- **Take it out:** revert its commit, then delete `fork-use*.json` in that folder. Without git: delete
+  `forkUse.ts`, `forkUseWatch.ts` and their tests on both sides and `apps/web/test/forkUses.ts`, take out
+  every `countUse`, `CountShown`, `takeUses`, `watchUses`, `recordUses` and `addUses`, and `uses`,
+  `ForkUses` and `FORK_USES` in the contract. The type check finds what is left. No order between
+  devices matters.
+- **Tests:** `forkUse.test.ts` (the file: sums, days, devices, names and numbers, a broken or blocked
+  file, calls at once, a caller that hangs up, an older side); `PhoneAlerts.test.ts` "answers every
+  phoneAlerts RPC …"; `phoneAlerts.browser.test.ts` (once, to the primary alone, as Tundra hides, held
+  while the primary is away); `forkUseWatch.test.ts`; `ChatView.fork.browser.test.tsx` "counts a panel
+  the owner opens or goes back to …" and "a page load at / …", where opening the app counts nothing;
+  every other name in its feature's own browser test, found by the name.
+- **Seams in upstream files:** `ThreadDetailsUsage.tsx` (one line in the Cache row's tooltip, and its
+  import).
+
 ## Rules a rebase must keep
 
 1. **Storage never touches upstream's migration ids.** Fork tables are created by a second
@@ -4644,6 +4699,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
      - Prompt cache row (its section): `apps/web/src/components/chat/ThreadDetailsPanel.tsx`,
        `apps/web/src/components/chat/ThreadDetailsPanel.browser.test.tsx` (`ThreadDetailsContext`
        needs `cache`, so an upstream test that renders it gets `cache={null}`).
+     - The use counter (its section): `apps/web/src/components/chat/ThreadDetailsUsage.tsx`
+       (`CountShown` in the Cache row's tooltip).
      - The catch-up page (its section, "Seams in upstream files"), where the RPC files above do not
        cover it: `apps/server/src/mcp/McpHttpServer.ts`,
        `apps/server/src/mcp/toolkits/pullRequests/tools.ts`,

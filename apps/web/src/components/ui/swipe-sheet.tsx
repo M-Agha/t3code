@@ -13,6 +13,7 @@ import {
   useState,
 } from "react";
 
+import { countUse } from "~/forkUse";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { cn } from "~/lib/utils";
 
@@ -53,6 +54,7 @@ function SwipeRoot<Payload>({
           // Android and iOS take a finger over for their own edge gesture with a touchcancel, which
           // Base UI ends like a release: the sheet would close and Back would then leave the page.
           if (eventDetails.event.type === "touchcancel") return eventDetails.cancel();
+          countUse("phone-sheet-swipe");
           setLeaving(eventDetails);
         }}
         onOpenChangeComplete={(next) => {

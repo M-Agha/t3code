@@ -5,6 +5,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import { MailOpenIcon } from "lucide-react";
 import { type RefObject, use, useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { countUse } from "../../forkUse";
 import { useMarkThreadUnread } from "../../hooks/useThreadActions";
 import { useQuietThreadShell } from "../../state/entities";
 import type { TimelineEntry } from "../../session-logic";
@@ -184,6 +185,7 @@ export const MarkUnreadFromHereButton = ({ message }: { readonly message: ChatMe
   }
   // A success is announced, since the click changes nothing on screen; the hook toasts a failure.
   const markUnread = async () => {
+    countUse("mark-unread-from");
     const result = await markThreadUnread(threadRef, message.createdAt);
     if (result === "skipped" || result?._tag === "Failure") return;
     toastManager.add({ type: "success", title: "Marked unread from here" });

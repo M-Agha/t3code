@@ -37,6 +37,7 @@ import {
 } from "../../../test/fakeEnvironment";
 import { act, fakeTimers, render } from "../../../test/render";
 import { testHistory } from "../../../test/forkApp";
+import { recordUses } from "../../../test/forkUses";
 import {
   answerStreamRpc,
   emitThreadEvent,
@@ -626,6 +627,7 @@ const decided = (text: string, ordinal: number, vetoed = false) => ({
 });
 
 it("Yes to all adds one Accept line per pick the draft leaves open, once", async () => {
+  using uses = recordUses();
   await using app = await openThread(threadWithHistory("thread-decision-yes", 1));
   await showCard("Q4");
   await expect.element(yesToAll()).toBeVisible();
@@ -633,6 +635,7 @@ it("Yes to all adds one Accept line per pick the draft leaves open, once", async
 
   await yesToAll().click();
   await vi.waitFor(() => expect(app.draft()).toBe("Q5: only on main\nQ4: yes\nQ6: later"));
+  expect(uses.counted()).toEqual({ "question-card-open": 1, "tracker-yes-to-all": 1 });
   // What the lines name is in the draft now, so there is nothing left to add.
   await expect.element(yesToAll()).toBeDisabled();
   await expect.element(accept("Q4", "yes")).toHaveAttribute("aria-pressed", "true");
@@ -780,6 +783,7 @@ it("a line that closes several questions is shown with Edit in composer, not Rem
 });
 
 it("Select mode: rows toggle, the reply's box goes mixed, drafted rows can't be picked, Add ends it", async () => {
+  using uses = recordUses();
   await using app = await openThread(threadWithHistory("thread-decision-select", 1), undefined, {
     questions: [
       open("Q4", "yes", "a"),
@@ -793,6 +797,7 @@ it("Select mode: rows toggle, the reply's box goes mixed, drafted rows can't be 
   const draftBar = page.getByRole("region", { name: "Your draft" });
   await expect.element(draftBar).toBeVisible();
   await option("Select").click();
+  expect(uses.counted()).toEqual({ "tracker-open": 1, "tracker-select": 1 });
   // Select mode shows its own preview of the draft, so the draft bar steps aside.
   await expect.element(draftBar).not.toBeInTheDocument();
 
@@ -2029,6 +2034,7 @@ it("Show in the chat finds a reply's question, choice, unread line and agent's p
       },
     ],
   };
+  using uses = recordUses();
   await using app = await openThread(thread, undefined, rows);
   const citation = () => assistantCitationFromLocation(`/#${app.router.state.location.hash}`);
   const revealed = async (text: string) => {
@@ -2059,6 +2065,7 @@ it("Show in the chat finds a reply's question, choice, unread line and agent's p
     .getByRole("button", { name: "Show the latest reply in the chat", exact: true })
     .click();
   await revealed("Q4, feature/-web");
+  expect(uses.counted()).toEqual({ "tracker-open": 1, "tracker-show": 1 });
 
   await page
     .getByRole("button", { name: "Show the reply with Q7's line in the chat", exact: true })
@@ -2077,6 +2084,15 @@ it("Show in the chat finds a reply's question, choice, unread line and agent's p
   await page.getByRole("button", { name: /^Pinned/ }).click();
   await page.getByRole("button", { name: /^Show in the chat: Branch: feature\/<key>-web/ }).click();
   await revealed("Branch: feature/-web, cut from dev.");
+  // Three replies shown, one pinned message, and each tab once; Questions is the Tracker's own.
+  await page.getByRole("button", { name: /^Questions/ }).click();
+  expect(uses.counted()).toEqual({
+    "tracker-open": 1,
+    "tracker-show": 3,
+    "tracker-decisions": 1,
+    "tracker-pinned": 1,
+    "pinned-jump": 1,
+  });
 });
 
 it("a question the agent replaced or withdrew says so where it says Settled by the agent, with Undo", async () => {
@@ -2183,6 +2199,7 @@ it("an open question past its staleAfter shows stale? on the card and its row; D
 it("a thread opens with the question card closed on one row naming its question; Enter opens it", async () => {
   // From desktop widths up the closed row has room for the question beside its label and key words.
   await page.viewport(1400, 900);
+  using uses = recordUses();
   await using _app = await openThread(threadWithHistory("thread-decision-starts-closed", 1));
   const toggle = option("Show Q4");
   await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
@@ -2191,8 +2208,12 @@ it("a thread opens with the question card closed on one row naming its question;
   await expect.element(page.getByText("1/3")).toBeVisible();
   await expect.element(accept("Q4", "yes")).not.toBeInTheDocument();
   (toggle.element() as HTMLElement).focus();
+  expect(uses.counted()).toEqual({});
   await userEvent.keyboard("{Enter}");
   await expect.element(accept("Q4", "yes")).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(accept("Q4", "yes")).not.toBeInTheDocument();
+  expect(uses.counted()).toEqual({ "question-card-open": 1 });
 });
 
 it("a newer question keeps an open card open while the one it showed is open, on the new asking", async () => {

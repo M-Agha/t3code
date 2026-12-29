@@ -43,6 +43,49 @@ export const PhoneAlertsTestResult = Schema.Struct({
 export type PhoneAlertsTestResult = typeof PhoneAlertsTestResult.Type;
 
 /**
+ * Fork (FORK.md, "The use counter"): what is counted, because nothing else records it. The server
+ * drops any other name, so a feature that goes takes its name out of here and nothing more.
+ */
+export const FORK_USES = [
+  "tracker-open",
+  "tracker-decisions",
+  "tracker-pinned",
+  "tracker-show",
+  "tracker-yes-to-all",
+  "tracker-select",
+  "question-card-open",
+  "parked-open",
+  "artifacts-open",
+  "pinned-jump",
+  "message-link",
+  "mark-unread-from",
+  "cache-row",
+  "catch-up-open",
+  "catch-up-answer",
+  "catch-up-bring-back",
+  "workflow-notice-open",
+  "phone-sheet-back",
+  "phone-sheet-swipe",
+  "phone-paste",
+  "phone-picture",
+  "phone-send-hold",
+  "phone-settings-list",
+  "phone-workflows",
+] as const;
+export type ForkUse = (typeof FORK_USES)[number];
+
+/**
+ * Uses since the last message that carried some. Names and numbers are loose here and checked by the
+ * server's counter: a name it does not know, or a bad number, must not fail the in-use itself.
+ */
+export const ForkUses = Schema.Struct({
+  /** A finger is the device's main pointer: a phone or a tablet. */
+  touch: Schema.Boolean,
+  counts: Schema.Array(Schema.Struct({ feature: Schema.String, count: Schema.Number })),
+});
+export type ForkUses = typeof ForkUses.Type;
+
+/**
  * A device in use (Tundra on screen, an input in the last 2 minutes) says so to every connected
  * server: at once, then every 30 s. Each renews a lease the server holds every alert under.
  */
@@ -53,6 +96,8 @@ export const PhoneAlertsInUseInput = Schema.Struct({
   seenAt: Schema.NullOr(NonNegativeInt),
   /** False for the last message when Tundra is hidden: it carries a seen, and renews nothing. */
   active: Schema.Boolean,
+  /** Only to the server that serves the app, so no use is counted twice. */
+  uses: Schema.optional(ForkUses),
 });
 export type PhoneAlertsInUseInput = typeof PhoneAlertsInUseInput.Type;
 

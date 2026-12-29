@@ -5,6 +5,7 @@ import {
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import { useState, type CSSProperties, type PointerEventHandler } from "react";
 
+import { countUse } from "~/forkUse";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { isMacPlatform } from "~/lib/utils";
 
@@ -89,7 +90,10 @@ export function useSendHold(
       const other = readAction() !== null;
       const modifier = isMacPlatform(navigator.platform) ? "metaKey" : "ctrlKey";
       const click = new MouseEvent("click", { bubbles: true, cancelable: true, [modifier]: other });
-      if (other) holdClicks.add(click);
+      if (other) {
+        countUse("phone-send-hold");
+        holdClicks.add(click);
+      }
       button.dispatchEvent(click);
     };
     const taken = () => {

@@ -15,6 +15,7 @@ import {
   type ThreadPinKind,
   type ThreadPinnedMessage,
 } from "@t3tools/contracts/threadDecisions";
+import type { ForkUse } from "@t3tools/contracts/phoneAlerts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -55,6 +56,7 @@ import { parkedContextRecord, parkedContextReference } from "~/lib/composerConte
 import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { readThreadShell } from "~/state/entities";
 import { useComposerDraftStore } from "~/composerDraftStore";
+import { countUse } from "~/forkUse";
 import { useDeadlinePassed } from "~/hooks/useDeadline";
 import { useRelativeTimeState } from "~/hooks/useRelativeTimeState";
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -480,7 +482,10 @@ function QuestionPanel(props: {
   const yesToAllInsert =
     yesToAll.length === 0 || !actions.canOperate
       ? undefined
-      : () => actions.insert(yesToAll.join("\n"));
+      : () => {
+          countUse("tracker-yes-to-all");
+          actions.insert(yesToAll.join("\n"));
+        };
   const goTo = (at: number) => {
     const target = questions[at];
     if (target !== undefined) setCurrentLabel(target.label);
@@ -501,7 +506,10 @@ function QuestionPanel(props: {
   return (
     <Collapsible
       open={!collapsed}
-      onOpenChange={(open) => setCollapsed(!open)}
+      onOpenChange={(open) => {
+        if (open) countUse("question-card-open");
+        setCollapsed(!open);
+      }}
       data-thread-decision={question.label}
       role="group"
       aria-label={`Question ${question.label}`}
@@ -1064,10 +1072,11 @@ const replyQuote = (markdown: string) => markdownPlainText(markdown);
  * asking's reply has none to quote, so the reply is shown by the message-level jump a Pinned row of
  * yours takes.
  */
-function useShowReply(threadRef: ScopedThreadRef) {
+function useShowReply(threadRef: ScopedThreadRef, counted: ForkUse = "tracker-show") {
   const navigate = useNavigate();
   const startJump = usePinnedJumpStore((state) => state.start);
   return (messageId: MessageId, quote: string) => {
+    countUse(counted);
     if (quote === "") {
       startJump(scopedThreadKey(threadRef), messageId);
       return;
@@ -1891,7 +1900,10 @@ function QuestionsTab(props: {
               className="ms-auto"
               disabled={!actions.canOperate}
               data-tracker-control="select"
-              onClick={() => props.onSelecting(true)}
+              onClick={() => {
+                countUse("tracker-select");
+                props.onSelecting(true);
+              }}
             >
               {gt`Select`}
             </Button>
@@ -2538,7 +2550,7 @@ function PinnedTab(props: {
   const { threadRef } = props;
   const pinned = props.snapshot?.pinned ?? [];
   const setPinned = useSetPinned();
-  const showReply = useShowReply(threadRef);
+  const showReply = useShowReply(threadRef, "pinned-jump");
   const focusAfter = useContext(FocusAfterContext);
   const startJump = usePinnedJumpStore((state) => state.start);
   const show = (pin: ThreadPinnedMessage) => {
@@ -2547,6 +2559,7 @@ function PinnedTab(props: {
       showReply(pin.messageId, replyQuote(pin.firstLine));
       return;
     }
+    countUse("pinned-jump");
     startJump(scopedThreadKey(threadRef), pin.messageId);
   };
   const unpin = (pin: ThreadPinnedMessage) => {
@@ -2687,6 +2700,7 @@ export function ThreadDecisionsPanel(props: {
             onValueChange={(value) => {
               const next = value[0];
               if (next === "questions" || next === "decisions" || next === "pinned") {
+                if (next !== "questions") countUse(`tracker-${next}`);
                 setTab(next);
                 setSelecting(false);
               }

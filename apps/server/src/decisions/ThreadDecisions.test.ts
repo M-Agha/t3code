@@ -7893,7 +7893,7 @@ it.effect(
       const threads = { getAgentAwarenessSnapshot: () => Effect.succeed({ threads: [thread] }) };
       const alertsLayer = Layer.effect(
         PhoneAlerts.PhoneAlerts,
-        PhoneAlerts.makeWithSource({ threads, decisions }),
+        PhoneAlerts.makeWithSource({ threads, decisions, addUses: () => Effect.void }),
       ).pipe(
         Layer.provideMerge(PhoneAlertsStore.layer),
         Layer.provide(

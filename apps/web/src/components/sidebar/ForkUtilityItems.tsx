@@ -4,6 +4,7 @@ import { useGT } from "gt-react";
 import { ListChecksIcon, WorkflowIcon } from "lucide-react";
 import type { ComponentType, ReactNode } from "react";
 
+import { countUse } from "../../forkUse";
 import { useSidebarMobile } from "../ui/sidebar";
 import { useWorkflowEnvironmentIds } from "../workflows/useWorkflowEnvironmentIds";
 
@@ -22,11 +23,15 @@ export const ForkUtilityItems = ({
     if (isMobile) setOpenMobile(false);
     void navigate({ to });
   };
+  const openWorkflows = () => {
+    countUse("phone-workflows");
+    open("/workflows");
+  };
   return (
     <>
       <Item icon={<ListChecksIcon />} label={gt`Catch up`} onClick={() => open("/catch-up")} />
       {showWorkflows ? (
-        <Item icon={<WorkflowIcon />} label={gt`Workflows`} onClick={() => open("/workflows")} />
+        <Item icon={<WorkflowIcon />} label={gt`Workflows`} onClick={openWorkflows} />
       ) : null}
     </>
   );

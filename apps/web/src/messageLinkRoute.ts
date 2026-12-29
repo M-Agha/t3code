@@ -4,6 +4,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { redirect } from "@tanstack/react-router";
 
 import { usePinnedJumpStore } from "./components/chat/pinnedJumpStore";
+import { countUse } from "./forkUse";
 import { isThreadPoppedOut } from "./threadPopoutStore";
 import { resolveThreadRouteRef } from "./threadRoutes";
 
@@ -32,6 +33,7 @@ export const startMessageJump = (input: {
 }): boolean => {
   const ref = resolveThreadRouteRef(input.params);
   if (input.preload || input.search.message === undefined || ref === null) return false;
+  countUse("message-link");
   usePinnedJumpStore.getState().start(scopedThreadKey(ref), input.search.message);
   return true;
 };
@@ -59,6 +61,7 @@ const startPoppedOutMessageJump = (
   messageId: string | undefined,
 ): boolean => {
   if (messageId === undefined || !isThreadPoppedOut(opened)) return false;
+  countUse("message-link");
   usePinnedJumpStore.getState().start(scopedThreadKey(opened), messageId);
   return true;
 };
@@ -77,6 +80,7 @@ export const messageLinkSearch = (
   if (opened.threadId === ref.threadId) {
     return startPoppedOutMessageJump(opened, messageId) ? {} : { search: { message: messageId } };
   }
+  countUse("message-link");
   usePinnedJumpStore.getState().start(scopedThreadKey(ref), messageId);
   return {};
 };

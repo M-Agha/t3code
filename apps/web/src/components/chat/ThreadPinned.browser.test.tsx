@@ -62,6 +62,7 @@ vi.mock(import("@tanstack/react-router"), async (importOriginal) => ({
 }));
 
 import { assistantCitationFromLocation } from "~/lib/assistantCitationNavigation";
+import { takeUses } from "~/forkUse";
 import { serverEnvironment } from "~/state/server";
 import { act, fakeTimers, render } from "../../../test/render";
 import type { TimelineEntry } from "../../session-logic";
@@ -279,8 +280,10 @@ it("shows an agent pin through the citation reveal and scrolls the timeline to y
   });
   expect(onScroll).not.toHaveBeenCalled();
 
+  takeUses();
   await screen.getByRole("button", { name: /^Show in the chat: Ship it now/ }).click();
   await expect.poll(() => onScroll.mock.calls).toEqual([[1]]);
+  expect(takeUses()).toEqual([{ feature: "pinned-jump", count: 1 }]);
   expect(state.navigate).toHaveBeenCalledTimes(1);
 });
 

@@ -10,6 +10,7 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";
 
 import { stubGlobal } from "../../../test/render";
+import { takeUses } from "~/forkUse";
 
 const state = vi.hoisted(() => ({
   settings: null as unknown as ClientSettings,
@@ -245,7 +246,10 @@ it("opens the run in All runs on a click", () => {
   app.start();
   app.list(q1);
   const notification = TestNotification.sent[0]!;
+  // Shown, and not a use yet.
+  expect(takeUses()).toEqual([]);
   notification.dispatchEvent(new Event("click"));
+  expect(takeUses()).toEqual([{ feature: "workflow-notice-open", count: 1 }]);
   expect(notification.close).toHaveBeenCalled();
   expect(state.navigate).toHaveBeenCalledWith(opened);
 });

@@ -6,6 +6,7 @@ import { threadSendMessageId } from "@t3tools/client-runtime/work-log/item-detai
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 
+import { countUse } from "../../forkUse";
 import { linkedThreadTimelineKey } from "../../linkedThreadSurface";
 import { readLinkedThreadOpen } from "../../state/linkedThreadView";
 import { usePinnedJumpStore } from "./pinnedJumpStore";
@@ -29,6 +30,7 @@ const startJumpWhereOpened = async (
     direct: scopedThreadKey(target),
     linked: linkedThreadTimelineKey({ viaEnvironmentId, ...target }),
   }[open];
+  countUse("message-link");
   usePinnedJumpStore.getState().start(timelineKey, messageId);
 };
 

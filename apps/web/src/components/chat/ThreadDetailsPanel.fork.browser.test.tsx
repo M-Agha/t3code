@@ -6,9 +6,11 @@ import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchem
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ComponentProps } from "react";
 import { expect, it, onTestFinished, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { act, fakeTimers, render } from "../../../test/render";
+import { takeUses } from "~/forkUse";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { PopoverCreateHandle } from "../ui/popover";
@@ -107,6 +109,12 @@ it("shows a Cache row under Context that counts down, and none without a cache l
   const cache = { expiresAtMs: cacheNow + 42.5 * 60_000, ttlMs: 3_600_000, coldBecause: null };
   await using screen = await render(<ThreadDetailsContext usage={contextUsage} cache={cache} />);
   expect(rowName("Cache")).toBe("Cache: 42m. Your next message reuses the cached thread");
+  // Fork (use counter): the row on screen is no use; the owner's look at its tooltip is one.
+  expect(takeUses()).toEqual([]);
+  await userEvent.hover(screen.getByLabelText(/^Cache: /));
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  await expect.element(page.getByText("Cache: warm for 42m")).toBeVisible();
+  expect(takeUses()).toEqual([{ feature: "cache-row", count: 1 }]);
   await screen.rerender(<ThreadDetailsContext usage={contextUsage} cache={null} />);
   expect(rowName("Context")).toMatch(/^Context:/);
   expect(rowName("Cache")).toBeNull();

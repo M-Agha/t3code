@@ -30,6 +30,7 @@ import * as EventSink from "../orchestration-v2/EventSink.ts";
 import type { AgentAwarenessThread } from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
+import * as ForkUse from "./forkUse.ts";
 import * as PhoneAlertsStore from "./PhoneAlertsStore.ts";
 import {
   generateVapidKeys,
@@ -227,11 +228,14 @@ export interface PhoneAlertsSource {
     "getAgentAwarenessSnapshot"
   >;
   readonly decisions: Pick<ThreadDecisions.ThreadDecisions["Service"], "snapshot">;
+  /** Where an in-use's `uses` go (FORK.md, "The use counter"). */
+  readonly addUses: ForkUse.AddUses;
 }
 
 export const makeWithSource = Effect.fn("PhoneAlerts.makeWithSource")(function* ({
   threads,
   decisions,
+  addUses,
 }: PhoneAlertsSource) {
   const store = yield* PhoneAlertsStore.PhoneAlertsStore;
   const secrets = yield* ServerSecretStore.ServerSecretStore;
@@ -785,6 +789,7 @@ export const makeWithSource = Effect.fn("PhoneAlerts.makeWithSource")(function* 
             ),
           );
       }
+      if (input.uses !== undefined) yield* addUses(input.uses);
     }),
     consider,
     considerQuestions,
@@ -796,7 +801,7 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const threads = yield* ThreadManagement.ThreadManagementService;
     const decisions = yield* ThreadDecisions.ThreadDecisions;
-    return yield* makeWithSource({ threads, decisions });
+    return yield* makeWithSource({ threads, decisions, addUses: yield* ForkUse.make() });
   }),
 );
 

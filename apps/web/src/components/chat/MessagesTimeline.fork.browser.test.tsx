@@ -10,6 +10,7 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
+import { takeUses } from "~/forkUse";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { peerLinkEnvironment } from "../../state/peerLinks";
 import { environmentPresentations } from "../../state/presentation";
@@ -175,6 +176,7 @@ describe("MessagesTimeline work rows", () => {
           />
         </RegistryContext>,
       );
+      takeUses();
       await click(screen.button(name));
       const target = scopeThreadRef(
         environmentId === undefined ? ENVIRONMENT_ID : EnvironmentId.make(environmentId),
@@ -194,6 +196,7 @@ describe("MessagesTimeline work rows", () => {
           messageId: "sent-message-1",
         }),
       );
+      expect(takeUses()).toEqual([{ feature: "message-link", count: 1 }]);
     },
   );
 

@@ -11,6 +11,7 @@ import {
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { usePinnedJumpStore } from "./components/chat/pinnedJumpStore";
+import { takeUses } from "./forkUse";
 import {
   beforeLoadThreadRoute,
   messageLinkSearch,
@@ -38,9 +39,12 @@ describe("the thread route's ?message=", () => {
   });
 
   it("starts no jump on a preload (hovering the link), and one on the navigation", () => {
+    takeUses();
     expect(startMessageJump({ params, search: { message: "m1" }, preload: true })).toBe(false);
     expect(usePinnedJumpStore.getState().jump).toBeNull();
+    expect(takeUses()).toEqual([]);
     expect(startMessageJump({ params, search: { message: "m1" }, preload: false })).toBe(true);
+    expect(takeUses()).toEqual([{ feature: "message-link", count: 1 }]);
     expect(usePinnedJumpStore.getState().jump).toMatchObject({ threadKey: key, messageId: "m1" });
   });
 
@@ -88,10 +92,14 @@ describe("the thread route's ?message=", () => {
   it("opens a thread at a message through its route, and a side chat through its own jump", () => {
     const ref = { environmentId: EnvironmentId.make("env-1"), threadId: ThreadId.make("thread-1") };
     expect(messageLinkSearch(ref, ref, undefined)).toEqual({});
+    takeUses();
     expect(messageLinkSearch(ref, ref, "m1")).toEqual({ search: { message: "m1" } });
     expect(usePinnedJumpStore.getState().jump).toBeNull();
+    // Its route counts that one.
+    expect(takeUses()).toEqual([]);
     const parent = { ...ref, threadId: ThreadId.make("parent") };
     expect(messageLinkSearch(ref, parent, "m1")).toEqual({});
+    expect(takeUses()).toEqual([{ feature: "message-link", count: 1 }]);
     expect(usePinnedJumpStore.getState().jump).toMatchObject({ threadKey: key, messageId: "m1" });
   });
 });

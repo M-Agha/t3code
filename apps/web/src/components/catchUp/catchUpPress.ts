@@ -4,6 +4,7 @@ import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtim
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { mSource, useGT } from "gt-react";
 
+import { countUse } from "../../forkUse";
 import { newMessageId } from "../../lib/utils";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { environmentSummaries } from "../../state/presentation";
@@ -72,6 +73,10 @@ export function useCatchUpPress(environmentId: EnvironmentId | null) {
   const gt = useGT();
   return (press: CatchUpPress) => {
     if (environmentId === null) return;
+    const { kind } = press.send;
+    // Not Wrong: its message to the thread is its trace.
+    if (kind === "reopen") countUse("catch-up-bring-back");
+    else if (kind !== "wrong") countUse("catch-up-answer");
     holdPress({ environmentId, messageId: newMessageId(), at: Date.now(), press }, gt`Undo`, send);
   };
 }

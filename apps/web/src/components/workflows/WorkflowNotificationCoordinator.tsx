@@ -10,6 +10,7 @@ import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
 import { MessageCircleQuestionIcon } from "lucide-react";
 
+import { countUse } from "../../forkUse";
 import {
   getClientSettings,
   isClientSettingsHydrated,
@@ -111,6 +112,7 @@ export const startWorkflowNotifications = (
     shown.set(environmentId, questions);
     const entry: Shown = {};
     const open = () => {
+      countUse("workflow-notice-open");
       close(entry);
       questions.delete(key);
       window.focus();

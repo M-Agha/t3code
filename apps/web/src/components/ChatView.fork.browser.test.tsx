@@ -82,6 +82,7 @@ import { __resetLaunchThreadForTests } from "~/lastShownThread";
 import { openApp } from "../../test/forkApp";
 import { answerStreamRpc, emitThreadEvent, threadWithQuestion } from "../../test/forkEnvironment";
 import { type ForkFakeThread, serverTakesNoFiles } from "../../test/forkFixtures";
+import { recordUses } from "../../test/forkUses";
 import {
   DESKTOP,
   emulateDevice,
@@ -227,6 +228,7 @@ it.each([
   ["open", true],
   ["closed", false],
 ] as const)("Paste attaches the clipboard's picture (composer %s)", async (state, open) => {
+  using uses = recordUses();
   await using view = await openPhoneComposer(`thread-paste-${state}`, { open });
   await using _access = await clipboardAccess("granted");
   window.focus();
@@ -235,6 +237,7 @@ it.each([
   ]);
   await view.pasteButton.click();
   await expect.element(view.picture).toBeVisible();
+  await vi.waitFor(() => expect(uses.counted()).toEqual({ "phone-paste": 1 }));
 });
 
 it("Paste puts the clipboard's text at the caret and keeps the keyboard", async () => {
@@ -509,6 +512,7 @@ it.each([
   "a long press on the %s composer's Send, a turn %s and %s the default, does the other",
   async (composer, status, followUpBehavior, byDefault, held, mode) => {
     const name = `thread-hold-${composer}-${followUpBehavior}`;
+    using uses = recordUses();
     await using _phone = await openPhoneDraft(name, status, "Then the docs", { followUpBehavior });
     if (composer === "open") {
       await userEvent.click(page.getByRole("button", { name: "Expand composer" }));
@@ -523,6 +527,7 @@ it.each([
       text: "Then the docs",
       dispatchMode: { type: mode },
     });
+    await vi.waitFor(() => expect(uses.counted()).toEqual({ "phone-send-hold": 1 }));
   },
 );
 
@@ -605,6 +610,7 @@ it.each([
   ["/fork", "Cannot fork from the last response."],
   ["/clear", "Your next message starts a fresh session"],
 ])("a held Send gives %s to the app, as a tap does, while a turn runs", async (draft, answer) => {
+  using uses = recordUses();
   const name = `thread-hold-local-${draft.slice(1)}`;
   await using _phone = await openPhoneDraft(name, "running", draft);
   await userEvent.click(page.getByRole("button", { name: "Expand composer" }));
@@ -615,6 +621,8 @@ it.each([
   expect(label).toBe("Submit message");
   await expect.element(page.getByText(answer)).toBeVisible();
   expect(dispatchedMessages()).toEqual([]);
+  // Fork (use counter): the hold did what a tap does.
+  expect(uses.counted()).toEqual({});
 });
 
 it("the closed Send shows no other action for a draft that runs in the app", async () => {
@@ -702,6 +710,7 @@ it.each([
 ] as const)(
   "on Android a picture button takes Paste's place and attaches the picture picked (composer %s)",
   async (state, open) => {
+    using uses = recordUses();
     using _android = reportAndroid();
     await using view = await openPhoneComposer(`thread-picture-${state}`, { open });
     using picker = holdFilePicker();
@@ -724,6 +733,7 @@ it.each([
     input.files = files.files;
     input.dispatchEvent(new Event("change", { bubbles: true }));
     await expect.element(view.picture).toBeVisible();
+    await vi.waitFor(() => expect(uses.counted()).toEqual({ "phone-picture": 1 }));
   },
 );
 
@@ -916,18 +926,23 @@ it("after the launch, a visit to / in the installed app opens a draft", async ()
 // Fork (Catch up): FORK.md, "The catch-up page".
 it("a page load at / shows the catch-up page, and every later / opens a draft", async () => {
   const thread = threadWithHistory("thread-desktop-index", 1);
+  using uses = recordUses();
   await using _device = await emulateDevice(DESKTOP, { touch: false });
   await using launched = await launchAfterShowing(thread, { installed: false });
   const { router } = launched.app;
 
   await expect.element(page.getByRole("heading", { name: "Catch up", level: 1 })).toHaveFocus();
   expect(router.state.location.pathname).toBe("/catch-up");
+  // Fork (use counter): an input, so the app's in-use has gone out; the launch opened the page.
+  await userEvent.keyboard("{Shift}");
+  expect(uses.counted()).toEqual({});
 
   await act(() => router.navigate({ to: "/" }));
   await atDraft(launched.app);
   // The page's key, from the draft's composer.
   await userEvent.keyboard("{ControlOrMeta>}{Shift>}u{/Shift}{/ControlOrMeta}");
   await vi.waitFor(() => expect(router.state.location.pathname).toBe("/catch-up"));
+  await vi.waitFor(() => expect(uses.counted()).toEqual({ "catch-up-open": 1 }));
 });
 
 const decodeReading = Schema.decodeUnknownSync(CatchUpReading);
@@ -1050,6 +1065,22 @@ const catchUpPressing = (name: string, sent: boolean | "lost" = true) => {
             canBringBack: true,
           },
         ],
+        decided: [
+          {
+            threadId: thread.id,
+            threadTitle: "The asking thread",
+            headline: null,
+            choice: {
+              messageId: "reply-choice",
+              ordinal: 0,
+              text: "Kept the old index.",
+              createdAt: READ_AT,
+              vetoed: false,
+              origin: "reply",
+            },
+          },
+        ],
+        decidedTotal: 1,
       }),
     ),
   );
@@ -1085,12 +1116,14 @@ const catchUpPressing = (name: string, sent: boolean | "lost" = true) => {
 it("keeps a held answer and its Undo while the user reads another page, then sends it once", async () => {
   await using _device = await emulateDevice(DESKTOP, { touch: false });
   using pressing = catchUpPressing("thread-catch-up-held");
+  using uses = recordUses();
   const { thread, sends, notYet } = pressing;
   await using app = await openApp("/catch-up");
   await expect.element(page.getByRole("button", { name: "not yet" })).toBeVisible();
 
   using _timers = fakeTimers({ shouldAdvanceTime: true });
   await page.getByRole("button", { name: "not yet" }).click();
+  await vi.waitFor(() => expect(uses.counted()).toEqual({ "catch-up-answer": 1 }));
   await page.getByRole("button", { name: "keep" }).click();
   await act(() =>
     app.router.navigate({
@@ -1116,6 +1149,7 @@ it("keeps a held answer and its Undo while the user reads another page, then sen
 it("brings a question back from its agent, and says so when it had changed", async () => {
   await using _device = await emulateDevice(DESKTOP, { touch: false });
   using pressing = catchUpPressing("thread-catch-up-changed", false);
+  using uses = recordUses();
   await using _app = await openApp("/catch-up");
   const back = page.getByRole("button", { name: /^Bring back/ });
   await expect.element(back).toBeVisible();
@@ -1128,6 +1162,21 @@ it("brings a question back from its agent, and says so when it had changed", asy
   );
   await expect.element(page.getByText("Not sent: this question has changed")).toBeInTheDocument();
   await expect.element(back).toBeVisible();
+  expect(uses.counted()).toEqual({ "catch-up-bring-back": 1 });
+});
+
+// Fork (FORK.md, "The use counter").
+it("does not count Wrong, whose message to the thread is its trace", async () => {
+  await using _device = await emulateDevice(DESKTOP, { touch: false });
+  using pressing = catchUpPressing("thread-catch-up-wrong");
+  using uses = recordUses();
+  await using _app = await openApp("/catch-up");
+  await page.getByRole("button", { name: /^Wrong/ }).click();
+  using _timers = fakeTimers({ shouldAdvanceTime: true });
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await act(() => vi.advanceTimersByTimeAsync(UNDO_MS));
+  await vi.waitFor(() => expect(pressing.sends).toMatchObject([{ kind: "wrong" }]));
+  expect(uses.counted()).toEqual({});
 });
 
 it("does not say Sent of a press whose reply never came", async () => {
@@ -1323,6 +1372,7 @@ const openSidebarSheet = async () => {
 };
 
 it("Back closes the phone's sidebar sheet and stays on the thread", async () => {
+  using uses = recordUses();
   await using view = await openSecondThread(PHONE);
   await openSidebarSheet();
   await vi.waitFor(() => expect(view.index()).toBe(2));
@@ -1333,6 +1383,8 @@ it("Back closes the phone's sidebar sheet and stays on the thread", async () => 
   // The sheet's step is gone: the next Back leaves the thread.
   await view.back();
   await vi.waitFor(() => expect(view.at()).toBe(view.first));
+  // Fork (use counter): the Back that left the thread closed no sheet.
+  await vi.waitFor(() => expect(uses.counted()).toEqual({ "phone-sheet-back": 1 }));
 });
 
 it("closing the phone's sidebar sheet without Back, or by opening a thread in it, leaves no extra step", async () => {
@@ -1672,6 +1724,7 @@ it.each([
   "a swipe closes the right panel's sheet and leaves no extra step (%s)",
   async (_, size) => {
     using _styles = injectAppCss();
+    using uses = recordUses();
     await using view = await openSecondThread(size);
     act(() => useRightPanelStore.getState().open(view.secondRef, "diff"));
     await vi.waitFor(() => expect(view.index()).toBe(2));
@@ -1679,6 +1732,7 @@ it.each([
     const y = sheet.top + sheet.height * 0.6;
     await swipe({ x: sheet.left + 40, y }, { x: sheet.right - 10, y }, { stepMs: 8 });
     await vi.waitFor(() => expect(isRightPanelOpen(view.secondRef)).toBe(false));
+    await vi.waitFor(() => expect(uses.counted()).toEqual({ "phone-sheet-swipe": 1 }));
     await vi.waitFor(() => expect(view.index()).toBe(1));
     expect(view.at()).toBe(view.second);
     await view.back();
@@ -1716,6 +1770,7 @@ it("a swipe on a thread's row closes the phone's sidebar, opens nothing and drag
 // Fork (Tundra on the phone): a phone has no shortcut for the command palette, the other way in.
 it("on a phone the sidebar opens Workflows, where a machine runs them", async () => {
   using _styles = injectAppCss();
+  using uses = recordUses();
   await using view = await openSecondThread(PHONE, { settings: { workflowsEnabled: true } });
   await openSidebarSheet();
   const link = page.getByRole("button", { name: "Workflows", exact: true });
@@ -1727,6 +1782,7 @@ it("on a phone the sidebar opens Workflows, where a machine runs them", async ()
   await link.click();
   await vi.waitFor(() => expect(view.at()).toBe("/workflows"));
   await vi.waitFor(() => expect(mobileSidebarOpen()).toBe(false));
+  await vi.waitFor(() => expect(uses.counted()).toEqual({ "phone-workflows": 1 }));
   // With a second machine the page's bar has the picker too, and all of it still fits.
   await page.viewport(360, 780);
   await using _other = await saveOtherMachine("https://other.example");
@@ -1740,6 +1796,22 @@ it("on a phone the sidebar opens Workflows, where a machine runs them", async ()
   }
   await view.back();
   await vi.waitFor(() => expect(view.at()).toBe(view.second));
+});
+
+// Fork (FORK.md, "The use counter"): from the sheet the page takes the sheet's own history step.
+it("counts the catch-up page opened from the phone's sidebar once", async () => {
+  using _styles = injectAppCss();
+  using uses = recordUses();
+  await using view = await openSecondThread(PHONE);
+  await openSidebarSheet();
+  await page.getByRole("button", { name: "Catch up", exact: true }).click();
+  await vi.waitFor(() => expect(view.at()).toBe("/catch-up"));
+  await vi.waitFor(() => expect(uses.counted()).toEqual({ "catch-up-open": 1 }));
+  // The sheet's step over the page lands on the same page.
+  await vi.waitFor(() => expect(mobileSidebarOpen()).toBe(false));
+  await openSidebarSheet();
+  await vi.waitFor(() => expect(view.index()).toBe(3));
+  expect(uses.counted()).toEqual({ "catch-up-open": 1 });
 });
 
 it.each([
@@ -1794,6 +1866,7 @@ async function openSecondThreadForSettings(
 
 it("on a phone settings opens on its list, and a section opens over it on the whole width", async () => {
   using _styles = injectAppCss();
+  using uses = recordUses();
   await using view = await openSecondThreadForSettings(PHONE);
   await act(() => view.app.router.navigate({ to: "/settings" }));
   const labs = settingsSection("Labs");
@@ -1836,6 +1909,8 @@ it("on a phone settings opens on its list, and a section opens over it on the wh
   await vi.waitFor(() => expect(view.index()).toBe(2));
   await view.back();
   await vi.waitFor(() => expect(view.at()).toBe(view.second));
+  // Fork (use counter): one visit, however often it comes back from a section.
+  await vi.waitFor(() => expect(uses.counted()).toEqual({ "phone-settings-list": 1 }));
 });
 
 it("on a phone the arrow finds the list the app started on, and forgets one that was widened away", async () => {
@@ -1999,10 +2074,12 @@ it("on a small phone a saved machine's row shows its state, routes and permissio
 
 it("settings opens on General with its sections beside it on the desktop, and when the list is widened", async () => {
   using _styles = injectAppCss();
+  using uses = recordUses();
   await using view = await openSecondThreadForSettings(DESKTOP, { touch: false });
   await act(() => view.app.router.navigate({ to: "/settings" }));
   const heading = page.getByRole("heading", { name: "Thread notifications", exact: true });
   await expect.element(heading).toBeVisible();
+  expect(uses.counted()).toEqual({});
   await expect.element(settingsSection("Labs")).toBeVisible();
   await expect.element(backToSettings).not.toBeInTheDocument();
   expect(getComputedStyle(heading.element()).fontSize).toBe("14px");
@@ -2850,4 +2927,60 @@ it("the right panel shows the Tracker, the parked items and the artifacts in the
     await act(() => useRightPanelStore.getState().open(threadRef, kind));
     await expect.element(content, { timeout: 3_000 }).toBeVisible();
   }
+});
+
+// Fork (FORK.md, "The use counter"): each panel by the owner's own press, through the whole app.
+it("counts a panel the owner opens or goes back to, and none that a reload or a tab's close shows", async () => {
+  const thread = threadWithHistory("thread-fork-uses", 1);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  using _environment = installFakeEnvironment([thread]);
+  using _decisions = answerDecisions(thread.id);
+  using uses = recordUses();
+  await using _device = await emulateDevice(DESKTOP, { touch: false });
+  using _panel = {
+    [Symbol.dispose]: () => useRightPanelStore.getState().closeAllSurfaces(threadRef),
+  };
+  const tab = (name: string | RegExp) => page.getByRole("button", { name, exact: true });
+  {
+    await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+    await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+    await userEvent.keyboard("{Shift}");
+    expect(uses.counted()).toEqual({});
+
+    await page.getByRole("button", { name: "Toggle right panel" }).click();
+    const empty = page.getByLabelText("Open a surface");
+    await empty.getByRole("button", { name: /^Tracker/ }).click();
+    await expect.element(page.getByLabelText("Tracker view")).toBeVisible();
+    await vi.waitFor(() => expect(uses.counted()).toEqual({ "tracker-open": 1 }));
+    await page.getByRole("button", { name: "Add panel surface" }).click();
+    await page.getByRole("menuitem", { name: /^Parked/ }).click();
+    await vi.waitFor(() => expect(uses.counted()).toEqual({ "tracker-open": 1, "parked-open": 1 }));
+    await page.getByRole("button", { name: "Add panel surface" }).click();
+    await page.getByRole("menuitem", { name: /^Artifacts/ }).click();
+    const each = { "tracker-open": 1, "parked-open": 1, "artifacts-open": 1 };
+    await vi.waitFor(() => expect(uses.counted()).toEqual(each));
+
+    // Closing the tab in front shows its neighbour.
+    await act(() => useRightPanelStore.getState().closeSurface(threadRef, "artifacts"));
+    await expect.element(page.getByRole("region", { name: "Parked items" })).toBeVisible();
+    expect(uses.counted()).toEqual(each);
+    // What an agent shows is not the owner's look.
+    await act(() => useRightPanelStore.getState().revealSurface(threadRef, "decisions"));
+    await expect.element(page.getByLabelText("Tracker view")).toBeVisible();
+    expect(uses.counted()).toEqual(each);
+    await tab(/^Parked/).click();
+    await vi.waitFor(() => expect(uses.counted()).toEqual({ ...each, "parked-open": 2 }));
+    await tab("Tracker").click();
+    const last = { ...each, "parked-open": 2, "tracker-open": 2 };
+    await vi.waitFor(() => expect(uses.counted()).toEqual(last));
+    // The tab already in front: nothing new to see.
+    await tab("Tracker").click();
+    expect(uses.counted()).toEqual(last);
+  }
+  // The panel is stored open on the Tracker: the next start shows it by itself.
+  const before = uses.counted();
+  await using _again = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByLabelText("Tracker view")).toBeVisible();
+  await userEvent.keyboard("{Shift}");
+  expect(uses.counted()).toEqual(before);
 });

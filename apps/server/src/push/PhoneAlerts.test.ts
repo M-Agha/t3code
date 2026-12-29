@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ForkUses } from "@t3tools/contracts/phoneAlerts";
 import { WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
 import { ThreadDecisionsSnapshot } from "@t3tools/contracts/threadDecisions";
 import * as Clock from "effect/Clock";
@@ -169,6 +170,8 @@ const brokenRemove = Effect.fail(
 
 /** One test's world: threads the awareness snapshot returns, the decision read, a push service. */
 const makeWorld = () => {
+  // Fork (use counter): what reached the counter.
+  const counted: Array<ForkUses> = [];
   const threads = new Map<ThreadId, OrchestrationV2ThreadShell>();
   // `snapshot` answers for every thread, unless `byThread` names the thread.
   const decisions: {
@@ -212,6 +215,7 @@ const makeWorld = () => {
       snapshot: (threadId: ThreadId) =>
         Effect.sync(() => decisions.byThread.get(threadId) ?? decisions.snapshot),
     },
+    addUses: (uses: ForkUses) => Effect.sync(() => void counted.push(uses)),
   };
   const storeLayer = Layer.effect(
     PhoneAlertsStore.PhoneAlertsStore,
@@ -241,7 +245,7 @@ const makeWorld = () => {
     ),
     Layer.provide(FetchHttpClient.layer),
   );
-  return { threads, put, decisions, failing, phone, ipad, service, source, layer };
+  return { threads, put, decisions, failing, phone, ipad, service, source, layer, counted };
 };
 type World = ReturnType<typeof makeWorld>;
 
@@ -1797,6 +1801,16 @@ it.effect("answers every phoneAlerts RPC through ws.ts's handlers against the re
         seenAt: yield* Clock.currentTimeMillis,
         active: true,
       });
+      // Fork (use counter): only a message that carries uses reaches the counter.
+      assert.deepStrictEqual(world.counted, []);
+      const uses = { touch: true, counts: [{ feature: "phone-paste", count: 2 }] };
+      yield* client[WS_METHODS.phoneAlertsInUse]({
+        threadId: null,
+        seenAt: null,
+        active: false,
+        uses,
+      });
+      assert.deepStrictEqual(world.counted, [uses]);
       yield* leaseRunsOut;
       assert.strictEqual(world.service.deliveries.length, 1);
       assert.deepStrictEqual(

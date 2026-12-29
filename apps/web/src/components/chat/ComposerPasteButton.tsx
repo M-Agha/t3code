@@ -4,6 +4,7 @@ import { useGT } from "gt-react";
 import { ClipboardPasteIcon, ImageIcon } from "lucide-react";
 import type { ReactNode, RefObject } from "react";
 
+import { countUse } from "~/forkUse";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 
 import { Button } from "../ui/button";
@@ -76,8 +77,12 @@ function ComposerTouchButton({
  */
 export function ComposerPictureButton({ onOpenPicker }: { readonly onOpenPicker: () => void }) {
   const gt = useGT();
+  const openPicker = () => {
+    countUse("phone-picture");
+    onOpenPicker();
+  };
   return (
-    <ComposerTouchButton label={gt`Add a picture`} onClick={onOpenPicker}>
+    <ComposerTouchButton label={gt`Add a picture`} onClick={openPicker}>
       <ImageIcon />
     </ComposerTouchButton>
   );
@@ -99,6 +104,7 @@ export function ComposerPasteButton({
   if (!navigator.clipboard?.read) return null;
 
   const paste = () => {
+    countUse("phone-paste");
     const draftKey = draftKeyRef.current;
     const reading = readClipboard();
     const bring = async () => {

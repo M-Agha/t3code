@@ -1,3 +1,4 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { AnyRouter } from "@tanstack/react-router";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { mSource } from "gt-react";
@@ -5,6 +6,8 @@ import { expect, it, vi } from "vite-plus/test";
 import { cdp, userEvent } from "vite-plus/test/browser";
 
 import { fakeTimers } from "../../test/render";
+import { emulateDevice, PHONE } from "../../test/touchDevice";
+import { countUse, takeUses } from "../forkUse";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentSummaries } from "../state/presentation";
 import {
@@ -212,6 +215,7 @@ const fakeServers = () => {
   let onChange: (() => void) | undefined;
   const server: PhoneAlertsPresenceServer = {
     connected: () => connected as never,
+    primary: () => EnvironmentId.make("env-a"),
     onConnectedChange: (listener) => {
       onChange = listener;
       return () => {};
@@ -270,6 +274,82 @@ it("says in use at once, renews every 30 s, carries a chat input as seen, and st
     vi.advanceTimersByTime(5 * 60_000);
     expect(take()).toEqual([]);
   } finally {
+    stop();
+  }
+});
+
+// Fork (FORK.md, "The use counter").
+it("carries the uses since the last message, once, and to the server of the app alone", async () => {
+  using _clock = fakeTimers({ now: T });
+  using page = threadPage();
+  const { take, server } = fakeServers();
+  takeUses();
+  const stop = startPhoneAlerts(AtomRegistry.make(), page.router, mSource, server);
+  const [toA, toB] = RENEWAL;
+  const uses = { touch: false, counts: [{ feature: "cache-row", count: 2 }] };
+  try {
+    await userEvent.click(page.sidebar);
+    expect(take()).toEqual(RENEWAL);
+    countUse("cache-row");
+    countUse("cache-row");
+    expect(take()).toEqual([]);
+    advanceTo(page.inputAt() + 30_000);
+    expect(take()).toEqual([{ ...toA, uses }, toB]);
+    advanceTo(page.inputAt() + 60_000);
+    expect(take()).toEqual(RENEWAL);
+  } finally {
+    stop();
+  }
+});
+
+it("sends the last uses as Tundra is hidden, from a phone as a phone's", async () => {
+  using _clock = fakeTimers({ now: T });
+  using page = threadPage();
+  const { take, server } = fakeServers();
+  await using _phone = await emulateDevice(PHONE);
+  takeUses();
+  const stop = startPhoneAlerts(AtomRegistry.make(), page.router, mSource, server);
+  const hide = () => {
+    visibility = "hidden";
+    document.dispatchEvent(new Event("visibilitychange"));
+    visibility = "visible";
+  };
+  try {
+    hide();
+    expect(take()).toEqual([]);
+    countUse("phone-paste");
+    hide();
+    const counts = [{ feature: "phone-paste", count: 1 }];
+    expect(take()).toEqual([{ ...RENEWAL[0], active: false, uses: { touch: true, counts } }]);
+    hide();
+    expect(take()).toEqual([]);
+  } finally {
+    visibility = "visible";
+    stop();
+  }
+});
+
+it("holds uses back until the server of the app is connected", async () => {
+  using _clock = fakeTimers({ now: T });
+  using page = threadPage();
+  const { take, server, connect } = fakeServers();
+  const primary = { ...server, primary: () => EnvironmentId.make("env-c") };
+  takeUses();
+  const stop = startPhoneAlerts(AtomRegistry.make(), page.router, mSource, primary);
+  try {
+    countUse("parked-open");
+    await userEvent.click(page.sidebar);
+    expect(take()).toEqual(RENEWAL);
+    visibility = "hidden";
+    document.dispatchEvent(new Event("visibilitychange"));
+    visibility = "visible";
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(take()).toEqual(RENEWAL);
+    connect("env-c");
+    const uses = { touch: false, counts: [{ feature: "parked-open", count: 1 }] };
+    expect(take()).toEqual([...RENEWAL, { ...RENEWAL[0], environmentId: "env-c", uses }]);
+  } finally {
+    visibility = "visible";
     stop();
   }
 });

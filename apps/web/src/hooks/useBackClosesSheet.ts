@@ -3,6 +3,7 @@
 import { type RouterHistory, useRouter } from "@tanstack/react-router";
 import { useEffect, useEffectEvent } from "react";
 
+import { countUse } from "../forkUse";
 import {
   blockLast,
   isNavigationBeingAsked,
@@ -109,6 +110,7 @@ export function useBackClosesSheet(open: boolean, close: () => void): void {
         (action.type === "BACK" || action.type === "GO") &&
         location.state.__TSR_index < entryIndex
       ) {
+        countUse("phone-sheet-back");
         onClose();
       }
     });

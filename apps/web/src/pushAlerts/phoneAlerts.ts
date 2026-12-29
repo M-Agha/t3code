@@ -12,10 +12,13 @@ import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { msg } from "gt-react";
 
+import { takeUses } from "../forkUse";
+import { watchUses } from "../forkUseWatch";
 import { readLocalStorageValue, writeLocalStorageValue } from "../hooks/useLocalStorage";
 import type { MessageResolver } from "../i18n/messages";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentSummaries } from "../state/presentation";
+import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { serverEnvironment } from "../state/server";
 import { environmentShell } from "../state/shell";
 import {
@@ -387,6 +390,8 @@ const closeThreadAlerts = async (tag: string) => {
 /** The servers `startPhoneAlerts` tells this device is in use; a test passes its own. */
 export interface PhoneAlertsPresenceServer {
   readonly connected: () => ReadonlyArray<EnvironmentId>;
+  /** The server that serves the app, the one told of uses; null where there is none. */
+  readonly primary: () => EnvironmentId | null;
   readonly onConnectedChange: (listener: () => void) => () => void;
   readonly inUse: (environmentId: EnvironmentId, input: PhoneAlertsInUseInput) => void;
   /** A time in the device's clock, as that server's clock reads it. */
@@ -397,6 +402,7 @@ const presenceServerOf = (registry: AtomRegistry.AtomRegistry): PhoneAlertsPrese
   const warned = new Set<EnvironmentId>();
   return {
     connected: () => registry.get(environmentSummaries.connectedEnvironmentIdsAtom),
+    primary: () => registry.get(primaryEnvironmentIdAtom),
     onConnectedChange: (listener) =>
       registry.subscribe(environmentSummaries.connectedEnvironmentIdsAtom, listener),
     inUse: (environmentId, input) => {
@@ -429,7 +435,7 @@ export const startPhoneAlerts = (
   m: MessageResolver,
   server: PhoneAlertsPresenceServer = presenceServerOf(registry),
 ): (() => void) => {
-  const stops: Array<() => void> = [];
+  const stops: Array<() => void> = [watchUses(router)];
   setStatus(registry, {});
   const pushing = supportOf() === "supported";
 
@@ -521,11 +527,28 @@ export const startPhoneAlerts = (
     }
     pendingSeen.clear();
   };
+  /** The uses counted since the last message, taken only by a message that goes to `primary`. */
+  const usesPart = () => {
+    const counts = takeUses();
+    if (counts.length === 0) return null;
+    return { uses: { touch: window.matchMedia("(pointer: coarse)").matches, counts } };
+  };
   const renew = () => {
+    const primary = server.primary();
     for (const environmentId of server.connected()) {
-      server.inUse(environmentId, { threadId: null, seenAt: null, active: true });
+      const uses = environmentId === primary ? usesPart() : null;
+      server.inUse(environmentId, { threadId: null, seenAt: null, active: true, ...uses });
     }
     lastSentAt = Date.now();
+  };
+  /** As Tundra is hidden: the uses the next renewal would have carried. */
+  const sendLastUses = () => {
+    const primary = server.primary();
+    if (primary === null || !server.connected().includes(primary)) return;
+    const uses = usesPart();
+    if (uses !== null) {
+      server.inUse(primary, { threadId: null, seenAt: null, active: false, ...uses });
+    }
   };
   const tick = () => {
     clearTimeout(timer);
@@ -580,6 +603,7 @@ export const startPhoneAlerts = (
     }
     // Best effort: an input just before hiding is not lost. It renews nothing.
     flush(false);
+    sendLastUses();
     clearTimeout(timer);
     lastSentAt = null;
     lastShownKey = null;
