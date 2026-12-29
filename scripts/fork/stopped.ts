@@ -1,9 +1,20 @@
-// Tests that stopped running: each ran before the merge or runs at the target, and HEAD, whose suite
-// has just run, runs it no more. A skip, a gate or a shorter table does that, and the suite stays green.
-// Only a file with a sign of it has other commits asked, one after the other. Their runs decide, not the
-// text; what they cannot tell apart is named. tables.test.ts lists what still passes in silence.
+// What only other commits' runs can tell: a test HEAD's suite no longer runs, by a skip, a gate or a
+// shorter table, though it ran before the merge or runs at the target; and a failure the target has too,
+// which the fork may have mended. Their runs decide, not the text; what they cannot tell apart is named.
+// tables.test.ts lists what still passes in silence.
 import { allThere, inBoth, lost, lostNames, ran, testTitles, union, type Sides } from "./losses.ts";
-import type { AskAll, Elsewhere, FileRun, Report } from "./suite.ts";
+import {
+  countOf,
+  keyOf,
+  saidOf,
+  type Ask,
+  type AskAll,
+  type Elsewhere,
+  type FileRun,
+  type Report,
+  type Sorted,
+  type TestFile,
+} from "./suite.ts";
 
 export interface Stopped {
   readonly file: string;
@@ -18,6 +29,7 @@ const answers = (run: FileRun | null): run is FileRun =>
 /** It broke before its first test. */
 const broke = (run: FileRun): boolean => run.error !== null && ran(run).length === 0;
 
+/** The tests that stopped running. Only a file with a sign of it has other commits asked. */
 export const stoppedTests = async (options: {
   readonly now: ReadonlyMap<string, FileRun>;
   readonly packageOf: (file: string) => string | null;
@@ -109,4 +121,78 @@ export const stoppedTests = async (options: {
     }));
   });
   return { stopped, mute };
+};
+
+/** A failure the target has too, and why it may be the fork's fix gone. */
+export interface Doubted extends Sorted {
+  readonly why: string;
+}
+/** Whether a test passed or, where the failure was outside every test, the file had none such. */
+const passed = (run: FileRun | null | undefined, test: string | null): boolean =>
+  test === null ? run?.error === null : run?.passed.includes(test) === true;
+/** The same, by a name that no other test of the file has. */
+const passedAlone = (run: FileRun | null | undefined, test: string | null): boolean =>
+  passed(run, test) && (test === null || countOf(run ?? null, test) === 1);
+/**
+ * What of the failures that the target has in the same words is upstream's own. The target never had
+ * the fork's fixes, so a merge that lost one fails as the target does. One that passed at the old head
+ * is upstream's only when it passed at the base too; the rest, and what a commit does not answer, is
+ * in doubt. One that did not pass at the old head has lost nothing.
+ */
+export const lostFixes = async (options: {
+  readonly failures: ReadonlyArray<Sorted>;
+  /** GitHub's runs of HEAD and of the old head, for what fails on Linux; empty where there is none. */
+  readonly onGitHub: Pick<Sides<Report>, "before" | "head">;
+  readonly oldPath: (file: string) => string;
+  /** Null when the commit has no such file. */
+  readonly textAt: (sha: string, file: string) => string | null;
+  readonly at: Pick<Sides<Elsewhere>, "base" | "before">;
+  readonly ask: Ask;
+}): Promise<{ readonly upstreams: Sorted[]; readonly doubted: Doubted[] }> => {
+  const { onGitHub, at } = options;
+  // A commit is asked once about a file, also when it gives no report. Undefined: it has no such file.
+  const asked = new Map<string, FileRun | null | undefined>();
+  const runAt = async (where: Elsewhere, its: TestFile) => {
+    const key = `${where.sha} ${keyOf(its)}`;
+    if (!asked.has(key))
+      asked.set(
+        key,
+        options.textAt(where.sha, its.file) === null ? undefined : await options.ask(where, its),
+      );
+    return asked.get(key);
+  };
+  const upstreams: Sorted[] = [];
+  const doubted: Doubted[] = [];
+  for (const failure of options.failures) {
+    const { pkg, file, test } = failure;
+    const old = { pkg, file: options.oldPath(file) };
+    const here = await runAt(at.before, old);
+    // What this Mac never passed may have passed on Linux, where it now fails too.
+    const there = saidOf(onGitHub.head[file], test).length > 0 ? onGitHub.before[old.file] : null;
+    const before = [here, there].find((run) => passed(run, test));
+    if (before === undefined) {
+      // A file that broke does not say what its tests would have done.
+      const isMute =
+        here === null ||
+        (here !== undefined && test !== null && broke(here) && countOf(here, test) === 0);
+      if (isMute) doubted.push({ ...failure, why: `${at.before.name} gave no report of it` });
+      else upstreams.push(failure);
+      continue;
+    }
+    const base = await runAt(at.base, old);
+    if (base === null) doubted.push({ ...failure, why: `${at.base.name} gave no report of it` });
+    else if (passedAlone(before, test) && passedAlone(base, test))
+      upstreams.push({
+        ...failure,
+        message: `${failure.message} (passed at the base and before the merge: upstream broke it)`,
+      });
+    else
+      doubted.push({
+        ...failure,
+        why: passed(base, test)
+          ? "two tests had its name before the merge, and one may have been mended"
+          : "it passed before the merge, and not at the base",
+      });
+  }
+  return { upstreams, doubted };
 };
