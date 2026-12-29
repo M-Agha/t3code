@@ -1,7 +1,12 @@
+// oxlint-disable effecttsgo/node-builtin-import -- One test reads a run in a throwaway repo, with a stand-in for gh.
+import * as NodeChildProcess from "node:child_process";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 import { describe, expect, it } from "vite-plus/test";
 
 import { ciProblem, macJobs, type CiFacts } from "./ci.ts";
 import { joinRuns, macUnits } from "./suite.ts";
+import { fakeGitHub, forkRepo, type FakeJob } from "./testing.ts";
 
 const run = (more: object = {}) => ({
   databaseId: 7,
@@ -114,6 +119,38 @@ describe("whether GitHub's run can stand in for the suite", () => {
     ],
   ])("refuses %s", (_, more, why) => {
     expect(ciProblem("abc", { ...whole, ...more })).toContain(why);
+  });
+});
+
+describe("a run that still goes on", () => {
+  it("is waited for while one job has no result and the rest are green", () => {
+    forkRepo((repo) => {
+      const ci = NodeURL.pathToFileURL(NodePath.join(repo.dir, "scripts/fork/ci.ts")).href;
+      const script = `import { readCi } from ${JSON.stringify(ci)};
+        console.log(JSON.stringify(readCi(process.argv[1])));`;
+      const reads = (second: FakeJob) => {
+        const jobs = [{ name: "Server 1", files: { "a.test.ts": { adds: "passed" } } }, second];
+        const env = fakeGitHub(repo, jobs, { status: "in_progress", conclusion: "" });
+        return JSON.parse(
+          NodeChildProcess.execFileSync(
+            process.execPath,
+            ["--input-type=module", "-e", script, repo.git("rev-parse", "HEAD")],
+            { cwd: repo.dir, encoding: "utf8", env: { ...process.env, ...env } },
+          ),
+        );
+      };
+      const going = { name: "Server 2", files: null, conclusion: null, waits: true } as const;
+      // Read as no run at all, it would have the whole suite run here.
+      expect(reads(going)).toEqual({
+        kind: "running",
+        why: "https://github.com/someone/fork/actions/runs/7 has not ended (in_progress)",
+      });
+      // The control: the same run can be read once a Mac's job is all it waits for.
+      expect(reads({ ...going, name: "Mac service", runner: "macos-26" })).toMatchObject({
+        kind: "run",
+        mac: ["Mac service has not ended"],
+      });
+    });
   });
 });
 
