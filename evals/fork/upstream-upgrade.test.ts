@@ -544,7 +544,8 @@ upgradeIt(
     const runId = yield* start(workflows, "a");
     const problems: Array<string> = [];
     const question = titleOf(yield* asked(workflows, runId, "install"));
-    if (question?.title.startsWith(`Install the fork build ${BASE_BUILD} now?`) !== true) {
+    const expected = `Install the fork build ${BASE_BUILD} now? It is fork/main's build; Tundra is still ${BASE_OLDER}. Every`;
+    if (question?.title.startsWith(expected) !== true) {
       return [`It asked ${question?.title}`];
     }
     yield* answer(workflows, runId, "install", { choice: "Install" });
@@ -1197,6 +1198,43 @@ upgradeIt(
   }),
 );
 
+// A read that fails is named, and never taken for "nothing there".
+upgradeIt(
+  "names the local read that failed: the checkout's, fork/main's, or the one an upgrade offer needs",
+  () => ({}),
+  Effect.fn(function* (workflows, world) {
+    const problems: Array<string> = [];
+    const endsWith = function* (key: string, status: string, says: string) {
+      const runId = yield* start(workflows, key);
+      const run = Option.getOrUndefined(
+        yield* world.reaches(workflows, runId, "stopped", "skipped", "waiting", "paused"),
+      );
+      if (run?.status !== status || run.detail?.includes(says) !== true) {
+        problems.push(`${key}: it ended ${run?.status}: ${run?.detail}`);
+      }
+    };
+    NodeFS.rmSync(machine({ newer: true }).checkout, { recursive: true });
+    yield* endsWith("checkout", "stopped", "no fork checkout: ");
+    const unread = machine({ newer: true, role: "installer" });
+    NodeFS.mkdirSync(NodePath.join(unread.checkout, ".git", "fork-builds"));
+    yield* endsWith("fork-main", "stopped", "could not read fork/main: could not read ");
+    // Only an offer reads release/: fork/main's own build is still looked at without it.
+    const built = machine({
+      newer: false,
+      role: "installer",
+      installedFromCheckout: true,
+      installed: BASE_BUILD,
+    });
+    write(NodePath.join(built.checkout, "release"), "");
+    yield* endsWith(
+      "offer",
+      "skipped",
+      " (no upgrade offer: could not read upstream: could not read ",
+    );
+    return problems;
+  }),
+);
+
 // Opus r7 F3: an empty T3_FORK_UPSTREAM_RETRY_AFTER_MS ("" reads as 0) keeps the hour's wait.
 upgradeIt(
   "sleeps the hour after a failed fetch when T3_FORK_UPSTREAM_RETRY_AFTER_MS is empty",
@@ -1260,6 +1298,83 @@ upgradeIt(
       problems.push(`Past the hour it ended ${stopped?.status}: ${stopped?.detail}`);
     }
     return problems;
+  }),
+);
+
+/** The runs' ends, once the engine's sweep, every 15 seconds, has delivered each one's timeout. */
+const unanswered = Effect.fn(function* (
+  workflows: Workflows.Workflows["Service"],
+  open: ReadonlyArray<readonly [runId: string, question: string, detail: string]>,
+) {
+  const problems: Array<string> = [];
+  for (const [runId, question, detail] of open) {
+    const ended = Option.getOrUndefined(
+      yield* workflows
+        .waitFor(runId, (run) => run.endedAt !== null)
+        .pipe(Effect.timeoutOption("30 seconds")),
+    );
+    const asking = (yield* workflows.get(runId)).steps.find((one) => one.name === question);
+    if (
+      ended?.status !== "stopped" ||
+      ended.detail?.startsWith(detail) !== true ||
+      asking?.detail !== "timed out"
+    ) {
+      problems.push(
+        `${question} (${asking?.detail}) ended the run ${ended?.status}: ${ended?.detail}`,
+      );
+    }
+  }
+  return problems;
+});
+// Due so long ago that a question before the claim has 6 seconds to be answered.
+const NEARLY_NEXT_RUN = Duration.millis(23 * 60 * 60 * 1000 - 6_000);
+const becomes = (role: "upgrader" | "installer") => {
+  const roleFile = process.env.T3_FORK_ROLE_FILE;
+  if (roleFile === undefined) throw new Error("no machine() to give a role");
+  write(roleFile, `${role}\n`);
+};
+upgradeIt(
+  "declines no build whose install or build question went unanswered: the next morning asks again",
+  () => ({}),
+  Effect.fn(function* (workflows) {
+    const m = machine({ newer: false, installed: BASE_OLDER, release: BASE_BUILD });
+    recordOnly(BASE_BUILD);
+    const install = yield* start(workflows, "install", NEARLY_NEXT_RUN);
+    if (Option.isNone(yield* asked(workflows, install, "install"))) return ["No install question."];
+    becomes("installer");
+    const build = yield* start(workflows, "build", NEARLY_NEXT_RUN);
+    if (Option.isNone(yield* asked(workflows, build, "build"))) return ["No build question."];
+    return [
+      ...(yield* unanswered(workflows, [
+        [install, "install", `built ${BASE_BUILD}, not installed: `],
+        [build, "build", `fork/main ${originHead().slice(0, 10)} not built`],
+      ])),
+      ...(yield* nothingDeclined(workflows)),
+      ...(m.launches().length === 0 && m.builds().length === 0 ? [] : ["It built or launched."]),
+    ];
+  }),
+);
+upgradeIt(
+  "stops at an unanswered question of the agent's, and leaves an unanswered offer to the next morning",
+  () => ({ output: { outcome: "needs-owner", question: "Keep upstream's side?" } }),
+  Effect.fn(function* (workflows, world) {
+    machine({ newer: true, role: "installer", forkMainAhead: true, answerWithinMs: 1_000 });
+    yield* workflows.storeSet("upstream-upgrade/behind-since", { base: BASE, day: "2026-11-25" });
+    const offer = yield* start(workflows, "offer", NEARLY_NEXT_RUN);
+    if (Option.isNone(yield* asked(workflows, offer, "upgrade-here"))) return ["It never offered."];
+    becomes("upgrader");
+    const agent = yield* start(workflows, "agent");
+    yield* asked(workflows, agent, "approve");
+    yield* answer(workflows, agent, "approve", { choice: "Upgrade" });
+    if (Option.isNone(yield* asked(workflows, agent, "owner-1"))) return ["No agent's question."];
+    return [
+      ...(yield* unanswered(workflows, [
+        // It goes on to the build question, which is due at the same time.
+        [offer, "upgrade-here", "too late to ask: "],
+        [agent, "owner-1", `the upgrade to ${NEWER} stopped at: Keep upstream's side? (`],
+      ])),
+      ...(world.turns.length === 1 ? [] : [`${world.turns.length} agents ran.`]),
+    ];
   }),
 );
 
@@ -1351,7 +1466,7 @@ upgradeIt(
       case "review-correctness":
         return { output: { findings: [finding("P1", "apps/server/src/a.ts")] } };
       case "review-simplicity":
-        return { output: { findings: [finding("P3", "FORK.md")] } };
+        return { output: { findings: [{ ...finding("P3", "FORK.md"), verified: false }] } };
       case "fix":
         recordBuild(FIXED_VERSION);
         return {
@@ -1466,10 +1581,27 @@ upgradeIt(
         );
       }
     }
+    for (const [name, opening, focus] of [
+      [
+        "review-correctness",
+        "Read-only CORRECTNESS review of an upstream merge (a second reviewer covers simplicity and the owner's rules).",
+        "\nLook hardest at: ",
+      ],
+      [
+        "review-simplicity",
+        "Read-only SIMPLICITY AND THE OWNER'S RULES review of an upstream merge (a second reviewer covers correctness).",
+        "\nThe owner's rules: ",
+      ],
+    ] as const) {
+      const brief = turns.find((turn) => step(turn) === name)?.prompt ?? "";
+      if (!brief.startsWith(opening) || !brief.includes(focus)) {
+        problems.push(`${name} was briefed for the other review: ${brief}`);
+      }
+    }
     const fix = turns[4]!.prompt;
     if (
       !fix.includes("C1 (P1, verified) apps/server/src/a.ts:12") ||
-      !fix.includes("S1 (P3") ||
+      !fix.includes("S1 (P3, inferred)") ||
       !fix.includes("start no review yourself") ||
       !fix.includes("push it to the upgrade's branch and run verify again") ||
       !fix.includes("push with `git push origin fork/main`")
@@ -2385,25 +2517,67 @@ upgradeIt(
 );
 
 upgradeIt(
-  "as an installer, stops when build.sh leaves no build, and launches nothing",
+  "as an installer, stops when build.sh leaves no build or another app's, and launches nothing",
   () => ({}),
   Effect.fn(function* (workflows, world) {
-    const m = machine({ newer: false, role: "installer" });
-    write(NodePath.join(m.origin, "scripts/fork/build.sh"), "#!/bin/sh\n");
-    git(m.origin, "commit", "-q", "-am", "(fork) a build that makes nothing");
-    const runId = yield* start(workflows, "a");
-    yield* asked(workflows, runId, "build");
-    yield* answer(workflows, runId, "build", { choice: "Build" });
-    const run = Option.getOrUndefined(
-      yield* world.reaches(workflows, runId, "stopped", "completed", "paused"),
-    );
-    return [
-      ...(run?.status === "stopped" &&
-      run.detail === "not built: build.sh left no build in release/"
-        ? []
-        : [`It ended ${run?.status}: ${run?.detail}`]),
-      ...(m.launches().length === 0 ? [] : ["It launched."]),
-    ];
+    const problems: Array<string> = [];
+    for (const [left, makes] of [
+      ["no build", ""],
+      ["9.9", "mkdir -p release\n: >release/Tundra-9.9-arm64.zip\n"],
+    ] as const) {
+      const m = machine({ newer: false, role: "installer" });
+      write(NodePath.join(m.origin, "scripts/fork/build.sh"), `#!/bin/sh\n${makes}`);
+      git(m.origin, "commit", "-q", "-am", "(fork) another build.sh");
+      // As in a clone whose first fetch of the branch is this run's: its reflog starts from zeros.
+      git(m.checkout, "update-ref", "-d", "refs/remotes/origin/fork/main");
+      const runId = yield* start(workflows, left);
+      const title = titleOf(yield* asked(workflows, runId, "build"))?.title;
+      if (title?.includes("? Tundra is not installed. Every") !== true) {
+        problems.push(`It asked ${title}`);
+      }
+      yield* answer(workflows, runId, "build", { choice: "Build" });
+      const run = Option.getOrUndefined(
+        yield* world.reaches(workflows, runId, "stopped", "completed", "paused"),
+      );
+      if (
+        run?.status !== "stopped" ||
+        run.detail !== `not built: build.sh left ${left} in release/`
+      ) {
+        problems.push(`With ${left} it ended ${run?.status}: ${run?.detail}`);
+      }
+      if (m.launches().length > 0) problems.push(`With ${left} it launched.`);
+    }
+    return problems;
+  }),
+);
+
+// The store's claim can land without its step's record, when the server ends between them: the
+// replay finds its own run as the owner, and goes on.
+upgradeIt(
+  "as an installer, builds in one run of two answered Build: the one that holds the checkout",
+  () => ({}),
+  Effect.fn(function* (workflows, world) {
+    const m = machine({ newer: false, role: "installer", forkMainAhead: true });
+    const first = yield* start(workflows, "first");
+    if (Option.isNone(yield* asked(workflows, first, "build"))) return ["The first never asked."];
+    const second = yield* start(workflows, "second");
+    if (Option.isNone(yield* asked(workflows, second, "build"))) return ["The second never asked."];
+    yield* workflows.storeSet("upstream-upgrade/checkout", first);
+    const problems: Array<string> = [];
+    for (const [runId, status, detail] of [
+      [second, "stopped", `run ${first} took the checkout first`],
+      [first, "completed", null],
+    ] as const) {
+      yield* answer(workflows, runId, "build", { choice: "Build" });
+      const ended = Option.getOrUndefined(
+        yield* world.reaches(workflows, runId, "completed", "stopped", "paused"),
+      );
+      if (ended?.status !== status || (detail !== null && ended.detail !== detail)) {
+        problems.push(`It ended ${ended?.status}: ${ended?.detail}`);
+      }
+    }
+    if (m.builds().length !== 1) problems.push(`It built ${m.builds().length} times.`);
+    return problems;
   }),
 );
 
@@ -2834,19 +3008,27 @@ upgradeIt(
   "stops before any agent when its claim cannot be pushed",
   clean,
   Effect.fn(function* (workflows, world) {
-    machine({ newer: true, pushDenied: true });
-    const runId = yield* start(workflows, "a");
-    yield* upgradeThenInstall(workflows, runId);
-    const ended = Option.getOrUndefined(
-      yield* world.reaches(workflows, runId, "stopped", "completed", "paused"),
-    );
-    return [
-      ...(ended?.status === "stopped" &&
-      ended.detail?.startsWith("could not claim the upgrade on origin: ") === true
-        ? []
-        : [`It ended ${ended?.status}: ${ended?.detail}`]),
-      ...(world.turns.length === 0 ? [] : ["It started an agent."]),
-    ];
+    const problems: Array<string> = [];
+    // The push's own reason, whether origin holds no claim or still the stale one it would take over.
+    for (const key of ["none", "stale"]) {
+      const m = machine({ newer: true, pushDenied: true });
+      if (key === "stale") {
+        yield* claimed(m.origin, { role: "installer", run: "work-run", hoursAgo: 25 });
+      }
+      const runId = yield* start(workflows, key);
+      yield* asked(workflows, runId, "approve");
+      yield* answer(workflows, runId, "approve", { choice: "Upgrade" });
+      const ended = Option.getOrUndefined(
+        yield* world.reaches(workflows, runId, "stopped", "completed", "paused"),
+      );
+      if (
+        ended?.status !== "stopped" ||
+        ended.detail?.startsWith("could not claim the upgrade on origin: git push") !== true
+      ) {
+        problems.push(`With claim ${key} it ended ${ended?.status}: ${ended?.detail}`);
+      }
+    }
+    return [...problems, ...(world.turns.length === 0 ? [] : ["It started an agent."])];
   }),
 );
 
@@ -3152,7 +3334,7 @@ upgradeIt(
 );
 
 upgradeIt(
-  "as an installer, offers nothing while the personal Mac's claim is live",
+  "as an installer, offers nothing while the personal Mac's claim is live, and a takeover once it is stale",
   () => ({}),
   Effect.fn(function* (workflows, world) {
     const m = machine({
@@ -3169,9 +3351,17 @@ upgradeIt(
       yield* world.reaches(workflows, runId, "skipped", "stopped", "waiting", "paused"),
     );
     const expected = ` (no upgrade offer: the personal Mac is upgrading from ${BASE} to ${NEWER} (claimed 1h ago, run home-run))`;
-    return run?.status === "skipped" && run.detail?.endsWith(expected) === true
-      ? []
-      : [`It ended ${run?.status}: ${run?.detail}`];
+    const problems: Array<string> = [];
+    if (run?.status !== "skipped" || run.detail?.endsWith(expected) !== true) {
+      problems.push(`It ended ${run?.status}: ${run?.detail}`);
+    }
+    yield* claimed(m.origin, { role: "upgrader", run: "home-run", hoursAgo: 25 });
+    const stale = yield* start(workflows, "stale", Duration.days(-1));
+    const title = titleOf(yield* asked(workflows, stale, "upgrade-here"))?.title;
+    const takeover =
+      " The personal Mac claimed this upgrade 1d 1h ago (run home-run) and fork/main has not moved; Upgrade here takes the claim over.";
+    if (title?.endsWith(takeover) !== true) problems.push(`At 25h it asked ${title}`);
+    return problems;
   }),
 );
 
