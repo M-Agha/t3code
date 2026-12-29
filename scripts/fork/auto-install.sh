@@ -14,6 +14,13 @@
 #        auto-install.sh --run <label> [--role <r>] [--version <v>]  the work, as launchd runs it
 # --role (upgrader or installer) goes on to install.sh, which records it (its header says how).
 # --version goes on to install.sh too, which then installs exactly that build or nothing.
+# --official (FORK.md, "The official app") does the same work through official.sh, for a Mac on
+# upstream's own app. Everything that can be refused is, before the wait. An app that does not take
+# the quit, or an open password window, is waited out like a run is. It opens the app at the end and
+# writes how it went to ~/.t3/fork-install/result.json, for the upgrade workflow and the doctor.
+#   --switch         the first time, with the owner there: replaces the app a second time, which
+#                    shows macOS lets this job do it with nobody there
+#   --until <epoch>  how long it may wait, as seconds since 1970; without it, `wait_max` from now
 #
 # Why launchd: the agent that starts this runs inside T3, under the app or under the background
 # service's launchd job. Quitting the app ends what it started, and install.sh's `launchctl bootout`
@@ -25,7 +32,7 @@
 #
 # Apps quit through osascript's `quit` by bundle ID, as the Dock's Quit does; nothing is killed.
 # T3_FORK_APPLICATIONS_DIR (install.sh's), T3_FORK_AUTO_INSTALL_POLL and T3_FORK_AUTO_INSTALL_WAIT
-# are for forkServiceRuntime.test.ts. macOS only. Written for /bin/bash 3.2.
+# are for forkServiceRuntime.test.ts, T3_FORK_TOOLS_DIR (official.sh's) for official.test.ts. macOS only. Written for /bin/bash 3.2.
 set -euo pipefail
 
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -52,15 +59,31 @@ bundles="com.t3tools.t3code com.t3tools.t3code.fork"
 running='\.app/Contents/MacOS/(T3 Code|Tundra)'
 uid="$(id -u)"
 service_target="gui/$uid/com.t3tools.t3code.service"
+# Both official.sh's: which app this Mac is on, and the folder its installs work in.
+mode_file="$HOME/.t3/workflows/desktop-app.mode"
+work="$HOME/.t3/fork-install"
+
+# official.sh's guard: a test's stand-ins cannot be passed by, or its quit would reach the real app.
+if [ -n "${T3_FORK_TOOLS_DIR:-}" ]; then
+  for tool in caffeinate launchctl open osascript pgrep; do
+    [ "$(command -v "$tool")" = "$T3_FORK_TOOLS_DIR/$tool" ] || {
+      echo "auto-install: $tool is not the stand-in in $T3_FORK_TOOLS_DIR; nothing was done." >&2
+      exit 1
+    }
+  done
+fi
 
 holder() { readlink "$lock" 2>/dev/null || true; }
 alive() { [ -n "$1" ] && kill -0 "$1" 2>/dev/null; }
 
 # Checked here, so a bad role fails before launchd is involved.
-usage="usage: auto-install.sh [--run <label>] [--role upgrader|installer] [--version <v>]"
+usage="usage: auto-install.sh [--run <label>] [--role upgrader|installer] [--version <v>] [--official [--switch] [--until <epoch>]]"
 label=""
 role=""
 version=""
+official=""
+switch=""
+until=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --run)
@@ -78,10 +101,36 @@ while [ $# -gt 0 ]; do
       version="$2"
       shift
       ;;
+    --official) official=yes ;;
+    --switch) switch=yes ;;
+    --until)
+      [[ ${2:-} =~ ^[0-9]{10}$ ]] || { echo "$usage" >&2; exit 2; }
+      until="$2"
+      shift
+      ;;
     *) echo "$usage" >&2; exit 2 ;;
   esac
   shift
 done
+if [ -z "$official" ]; then
+  [ -z "$switch$until" ] || { echo "$usage" >&2; exit 2; }
+  # Tundra put in here would be a second app on ~/.t3, and this Mac's app would keep the old screens.
+  [ "$(cat "$mode_file" 2>/dev/null)" != official ] || {
+    echo "auto-install: this Mac is on the official app ($mode_file); pass --official, or go back with scripts/fork/install.sh --back." >&2
+    exit 1
+  }
+else
+  # The newest build is settled here, before the wait: a rebuild meanwhile is another install's.
+  if [ -z "$version" ]; then
+    version="$(ls -t "$repo"/release/t3-*-darwin-arm64.tar.gz 2>/dev/null | head -1 || true)"
+    version="$(basename "${version#*/release/t3-}" -darwin-arm64.tar.gz)"
+  fi
+  [ -f "$repo/release/t3-$version-darwin-arm64.tar.gz" ] || {
+    echo "auto-install: no build ${version:-at all} in $repo/release; run: scripts/fork/build.sh --official" >&2
+    exit 1
+  }
+  [ -n "$until" ] || until=$(($(date +%s) + wait_max))
+fi
 
 if [ -z "$label" ]; then
   [ "$(uname -s)" = Darwin ] || { echo "auto-install: macOS only." >&2; exit 1; }
@@ -91,7 +140,7 @@ if [ -z "$label" ]; then
     exit 1
   }
   # The build asked about, before anything waits on it (the job checks again before it quits).
-  [ -z "$version" ] || [ -f "$repo/release/Tundra-$version-arm64.zip" ] || {
+  [ -z "$version" ] || [ -n "$official" ] || [ -f "$repo/release/Tundra-$version-arm64.zip" ] || {
     echo "auto-install: no build $version in $repo/release; nothing was installed." >&2
     exit 1
   }
@@ -114,7 +163,7 @@ if [ -z "$label" ]; then
 <dict>
   <key>Label</key><string>$label</string>
   <key>ProgramArguments</key>
-  <array><string>/bin/bash</string><string>$repo/scripts/fork/auto-install.sh</string><string>--run</string><string>$label</string>${role:+<string>--role</string><string>$role</string>}${version:+<string>--version</string><string>$version</string>}</array>
+  <array><string>/bin/bash</string><string>$repo/scripts/fork/auto-install.sh</string><string>--run</string><string>$label</string>${role:+<string>--role</string><string>$role</string>}${version:+<string>--version</string><string>$version</string>}${official:+<string>--official</string><string>--until</string><string>$until</string>}${switch:+<string>--switch</string>}</array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><false/>
   <key>StandardOutPath</key><string>$log</string>
@@ -131,6 +180,11 @@ EOF
   # The values above go in unescaped: a PATH, HOME or repo path with & or < makes it invalid XML.
   plutil -lint -s "$plist" || { echo "auto-install: wrote an invalid $plist" >&2; exit 1; }
   launchctl bootstrap "gui/$uid" "$plist" || { echo "auto-install: launchctl could not start $plist" >&2; exit 1; }
+  if [ -n "$official" ]; then
+    echo "Started $label. Once no run is active (it waits until $(date -r "$until" '+%F %T')), the app"
+    echo "quits, $version installs, and the app opens again. Log: $log"
+    exit 0
+  fi
   echo "Started $label. Once no run is active (it waits up to ${wait_max}s), every T3 Code app quits,"
   echo "the fork installs, and Tundra opens again. Log: $log"
   exit 0
@@ -148,6 +202,8 @@ locked=""
 finish() {
   local apps app="$fork_app"
   [ -d "$app" ] || [ ! -d "$old_fork_app" ] || app="$old_fork_app"
+  # A failed --switch left this Mac on Tundra.
+  [ -z "$official" ] || [ "$(cat "$mode_file" 2>/dev/null)" != official ] || app="$apps_dir/T3 Code (Nightly).app"
   if [ -n "$reopen" ]; then
     # A second app beside one that started meanwhile would be two writers of ~/.t3.
     apps="$(apps_running)"
@@ -159,6 +215,8 @@ finish() {
       result="$result; could not open $app"
     fi
   fi
+  # Only the holder of the lock: a job that was refused it must not write over the running one's.
+  [ -z "$official" ] || [ -z "$locked" ] || write_result || true
   [ -z "$locked" ] || rm -f "$lock"
   echo "auto-install: $result"
   rm -f "$logs/$label.plist"
@@ -174,6 +232,17 @@ apps_running() {
   [ -z "$pids" ] || list="$list pids ${pids% }"
   echo "$list"
 }
+# `result` for the ones who were not there: its first word is the outcome, and RUNNING with a pid that
+# is gone means the job was killed.
+write_result() {
+  mkdir -p "$work"
+  jq -n --arg result "$result" --arg from "$from" --arg to "$version" --arg log "$logs" \
+    --arg notes "$(cat "$work/notes" 2>/dev/null || true)" --argjson pid $$ --argjson at "$(date +%s)" '
+    ($result | capture("^(?<outcome>[A-Z]+): (?<reason>.*)$"; "s"))
+    + {from: $from, to: $to, at: $at, pid: $pid, logs: $log, notes: ($notes | split("\n") | map(select(. != "")))}' \
+    >"$work/result.json.new" && mv -f "$work/result.json.new" "$work/result.json"
+}
+from=""
 trap finish EXIT
 
 mkdir -p "$logs"
@@ -275,7 +344,16 @@ busy() {
   fi
 }
 waited=0
+blocked=""
 pause() {
+  if [ -n "$official" ]; then
+    if [ "$(date +%s)" -ge "$until" ]; then
+      result="FAILED: still waiting at $(date -r "$until" '+%F %T'): ${blocked:-threads/background work active: ${last:-(unread)}}; nothing was installed"
+      exit 1
+    fi
+    sleep "$poll"
+    return 0
+  fi
   if [ "$waited" -ge "$wait_max" ]; then
     result="FAILED: threads/background work still active after ${wait_max}s: ${last:-(unread)}; nothing was installed"
     exit 1
@@ -283,6 +361,134 @@ pause() {
   sleep "$poll"
   waited=$((waited + poll))
 }
+
+# --- --official -----------------------------------------------------------------------------------
+
+# The Mac may sleep while this waits, not while the app is closed or half replaced. -w ends it with
+# this job, however that ends.
+awake=""
+hold_awake() { [ -n "$awake" ] || { caffeinate -i -w $$ & awake=$!; }; }
+let_sleep() {
+  [ -z "$awake" ] || { kill "$awake" 2>/dev/null || true; wait "$awake" 2>/dev/null || true; }
+  awake=""
+}
+official_step() {
+  "$repo/scripts/fork/official.sh" "$@" && return 0
+  result="FAILED: $(cat "$work/why" 2>/dev/null || echo "official.sh $1 stopped; read the lines above")"
+  exit 1
+}
+# Asks every app to quit and waits a minute for each to be gone; says in `blocked` why not.
+quit_apps() {
+  local id still=""
+  for id in $bundles; do
+    app_running "$id" || continue
+    say "Quitting $id."
+    reopen=yes
+    osascript -e "tell application id \"$id\" to quit" || { blocked="$id did not take the quit"; return 1; }
+  done
+  for _ in $(seq 60); do
+    still="$(apps_running)"
+    [ -n "$still" ] || return 0
+    sleep 1
+  done
+  blocked="still running a minute after the quit:$still"
+  return 1
+}
+# Opens the app and puts what it shows into `result`. No trace of a start is said, never taken as fine.
+open_app() { # <what was done>
+  local seen
+  if ! seen="$("$repo/scripts/fork/official.sh" start)"; then
+    result="FAILED: $1, but the app did not open"
+    exit 1
+  fi
+  reopen=""
+  case "$seen" in
+    ours) result="SUCCESS: $1; our screens show" ;;
+    theirs)
+      result="FAILED: $1, but the app shows upstream's screens and not ours ($HOME/.t3/fork-web)"
+      exit 1
+      ;;
+    *) result="SUCCESS: $1; not checked whether our screens show: the app's trace has no start" ;;
+  esac
+}
+official_job() {
+  local idle tries
+  mkdir -p "$work"
+  rm -f "$work/why" "$work/notes"
+  from="$(jq -r '.activeVersion // empty' "$HOME/.t3/runtime/service-state.json" 2>/dev/null || true)"
+  result="RUNNING: preparing or waiting"
+  write_result
+  result="FAILED: stopped before it finished; read the log"
+  hold_awake
+  official_step repair
+  official_step prepare "$version" --job ${switch:+--switch}
+  let_sleep
+  say "Waiting until no run is active (polling every ${poll}s, until $(date -r "$until" '+%F %T'))."
+  while :; do
+    # As below: two reads in a row.
+    idle=0
+    while :; do
+      if busy; then idle=0; elif [ "$last" = none ]; then break; else idle=$((idle + 1)); fi
+      [ "$idle" -lt 2 ] || break
+      blocked=""
+      pause
+    done
+    # A password window holds the app's quit, and may be the owner at work.
+    if pgrep -x SecurityAgent >/dev/null; then
+      blocked="a password window is open"
+      say "Waiting: $blocked."
+      pause
+      continue
+    fi
+    hold_awake
+    # Hours may have passed since: the same checks, with everything still running.
+    official_step prepare "$version" --job ${switch:+--switch}
+    if ! quit_apps; then
+      say "Waiting: $blocked."
+      let_sleep
+      pause
+      continue
+    fi
+    if busy; then
+      say "A run started while the apps quit; waiting again."
+      let_sleep
+      blocked=""
+      pause
+      continue
+    fi
+    break
+  done
+
+  # Whatever happens from here, an app opens again: this Mac's, as `finish` finds it.
+  reopen=yes
+  if ! "$repo/scripts/fork/official.sh" install "$version" --prepared ${role:+--role "$role"}; then
+    # It repairs its own failures; this is for one that was killed.
+    "$repo/scripts/fork/official.sh" repair || true
+    result="FAILED: $(cat "$work/why" 2>/dev/null || echo "official.sh install stopped; read the log")"
+    exit 1
+  fi
+  open_app "installed $version"
+  if [ -n "$switch" ]; then
+    say "Replacing the app once more, as a night's install does."
+    for tries in 1 2 3; do
+      if quit_apps; then break; fi
+      [ "$tries" -lt 3 ] || { result="FAILED: installed $version, but the second replacement did not start: $blocked"; exit 1; }
+    done
+    reopen=yes
+    if ! "$repo/scripts/fork/official.sh" again "$version"; then
+      "$repo/scripts/fork/official.sh" repair || true
+      result="FAILED: installed $version, but the second replacement failed, so nights stay refused: $(cat "$work/why" 2>/dev/null || echo "read the log")"
+      exit 1
+    fi
+    open_app "installed $version and replaced the app twice"
+  fi
+}
+if [ -n "$official" ]; then
+  official_job
+  exit 0
+fi
+
+# --- Tundra ---------------------------------------------------------------------------------------
 
 say "Waiting until no run is active (polling every ${poll}s, for at most ${wait_max}s)."
 while :; do

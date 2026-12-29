@@ -2,8 +2,16 @@
 # Fork-only. Builds the fork's macOS arm64 app into release/, and beside it the t3 runtime archive that
 # `t3 service install` pins, both at one version: the upstream nightly tag's with "nightly" swapped for
 # "fork", plus a build number. FORK.md, "Rebasing onto upstream" step 7 and "Background service", says why.
+# With --official (FORK.md, "The official app") it packages no app: it checks that upstream's of the same
+# Nightly will do, downloads it into release/upstream, and builds the runtime, whose client/ has the screens.
 # macOS only. Written for /bin/bash 3.2.
 set -euo pipefail
+official=""
+case "$*" in
+  "") ;;
+  --official) official=yes ;;
+  *) echo "usage: build.sh [--official]" >&2; exit 2 ;;
+esac
 
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
 trash="$HOME/.claude/trash"
@@ -86,6 +94,12 @@ fi
 # install: --frozen-lockfile refuses rather than rewrite pnpm-lock.yaml, and CI=true is how pnpm
 # purges an outdated node_modules without asking, which with no terminal it would refuse.
 CI=true mise exec "$node" -- node_modules/.bin/vp i --frozen-lockfile
+if [ -n "$official" ]; then
+  # Before a build number is taken: a fork change that upstream's app would lack, or a Nightly
+  # released without a Mac app, ends the build here.
+  mise exec "$node" -- node scripts/fork/desktop-closure.ts
+  scripts/fork/official.sh fetch "$tag"
+fi
 
 # The build number is kept in the git common dir, so every worktree of this clone draws from one count,
 # and taken under a lock, so two builds at once cannot share one. It is the last number plus one, or
@@ -117,12 +131,21 @@ if [ -n "$old" ]; then
   echo "Moved the previous build to $trash/t3-fork-release_$stamp."
 fi
 
+if [ -n "$official" ]; then
+# What the packager below does for the runtime (build-desktop-artifact.ts): the server with the web app
+# in it, the web app's icons, and the resource monitor.
+echo "Building $version for upstream's app, from $tag with $node."
+APP_VERSION="$version" checked node_modules/.bin/vp run --filter t3 build
+mise exec "$node" -- node scripts/apply-web-brand-assets.ts production apps/server/dist/client
+mise exec "$node" -- cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target aarch64-apple-darwin
+else
 echo "Building Tundra $version from $tag with $node."
 # No update feed: an inherited repository variable would give the fork an updater pointed at upstream.
 # Nor a reused bundle (T3CODE_DESKTOP_SKIP_BUILD): it may predate the token check. Unset inside mise
 # exec, as mise applies its [env] after anything outside it.
 checked env -u GITHUB_REPOSITORY -u T3CODE_DESKTOP_UPDATE_REPOSITORY -u T3CODE_DESKTOP_SKIP_BUILD \
   T3CODE_DESKTOP_VERSION="$version" node_modules/.bin/vp run dist:desktop:dmg:arm64
+fi
 
 # The background service's runtime (FORK.md, "Background service"). APP_VERSION stamps the executable
 # (apps/server/vite.config.ts), so `t3 --version` reports the app's version; that config also reads
@@ -147,3 +170,5 @@ echo "Built release/$runtime."
 # that finished. Ceiling: a build of a dirty tree is recorded as HEAD; the installer role builds only a
 # clean checkout.
 printf '%s %s\n' "$version" "$head" >>"$(dirname "$counter")/fork-builds"
+# How long a Tundra build takes, for the one who goes back to it (official.sh, back).
+[ -n "$official" ] || echo "$SECONDS" >"$(dirname "$counter")/fork-build-seconds"

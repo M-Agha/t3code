@@ -24,10 +24,25 @@
 #   --role             this machine's part in the daily upgrade workflow (FORK.md, "Roles"), recorded
 #                      beside its copy and kept by every later install that does not name one; with
 #                      none ever named the workflow is not copied
+#        install.sh --official [--version <v>] [--role <r>] | --switch-check | --back | --tundra [...]
+#   upstream's own app with the fork's screens (FORK.md, "The official app"), all of it official.sh's:
+#   install it, look at what Homebrew holds before the first time, go back to a Tundra that is this
+#   build, or leave it and install Tundra as below
 # T3_FORK_APPLICATIONS_DIR replaces /Applications and T3_FORK_LSREGISTER the system's lsregister,
 # for forkServiceRuntime.test.ts.
 # macOS only. Written for /bin/bash 3.2.
 set -euo pipefail
+official="$(dirname "$0")/official.sh"
+case "${1:-}" in
+  --official) shift; exec "$official" by-hand "$@" ;;
+  --switch-check | --back) exec "$official" "${1#--}" ;;
+  --tundra) shift; "$official" leave || exit ;;
+esac
+# Tundra put in on such a Mac would be a second app on ~/.t3, and its app would keep the old screens.
+if [ "$(cat "$HOME/.t3/workflows/desktop-app.mode" 2>/dev/null)" = official ]; then
+  echo "install: this Mac is on the official app: pass --official, or --tundra to leave it." >&2
+  exit 1
+fi
 usage="usage: install.sh [--service-stopped] [--role upgrader|installer] [--version <v>]"
 # A failure starts again only a service this run (or its caller) stopped: one the owner stopped
 # stays stopped.
