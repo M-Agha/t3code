@@ -3,13 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  mergeRefusal,
-  mergeStopped,
-  NO_MERGIRAF,
-  previewReport,
-  type MergeState,
-} from "./merge.ts";
+import { mergeRefusal, mergeStopped, previewReport, type MergeState } from "./merge.ts";
 import { CEILING } from "./surface.ts";
 import { fakeMergiraf, forkRepo, NEW, OLD, verifiableFork } from "./testing.ts";
 
@@ -40,36 +34,40 @@ describe("what a person reads", () => {
     const doc = "one\n`a.ts` is the seam\n";
     const report = previewReport(
       merge,
-      { byGit: ["a.ts", "b.ts"], left: ["a.ts"], solved: ["b.ts"] },
+      { byGit: ["a.ts", "b.ts"], left: ["a.ts"], solved: ["b.ts"], tree: "" },
       doc,
-      true,
+      null,
     );
     expect(report.split("\n")[0]).toBe(
       "Merging upstream/main into fork/main (442 upstream commits): 1 file to resolve, mergiraf merges 1 alone.",
     );
     expect(report).toContain("- a.ts (FORK.md:2)");
     expect(report).toContain("- b.ts (FORK.md does not name it)");
-    expect(report).not.toContain(NO_MERGIRAF);
-    const none = { byGit: [], left: [], solved: [] };
-    expect(previewReport(merge, none, doc, true)).toMatch(/: no conflict\.$/);
-    const plain = previewReport(merge, { byGit: ["a.ts"], left: ["a.ts"], solved: [] }, doc, false);
+    expect(report).not.toContain("git's own merge");
+    const none = { byGit: [], left: [], solved: [], tree: "" };
+    expect(previewReport(merge, none, doc, null)).toMatch(/: no conflict\.$/);
+    const plain = previewReport(
+      merge,
+      { ...none, byGit: ["a.ts"], left: ["a.ts"] },
+      doc,
+      "git's own merge runs",
+    );
     expect(plain).toContain("1 file to resolve (without mergiraf).");
-    expect(plain).toContain(NO_MERGIRAF);
+    expect(plain).toContain("\ngit's own merge runs.\n");
     // Mergiraf can stop on a file git alone merges.
-    expect(previewReport(merge, { byGit: [], left: ["a.ts"], solved: [] }, doc, true)).toContain(
+    expect(previewReport(merge, { ...none, left: ["a.ts"] }, doc, null)).toContain(
       ": 1 file to resolve",
     );
   });
   it("says a merge that never began moved nothing", () => {
-    expect(
-      mergeStopped({ merging: false, conflicted: [], remembered: [], before: "abc", doc: "" }),
-    ).toEqual([expect.stringContaining("fork/main is still abc")]);
+    expect(mergeStopped({ merging: false, unmerged: new Map(), before: "abc", doc: "" })).toEqual([
+      expect.stringContaining("fork/main is still abc"),
+    ]);
   });
   it("sends a merge that stopped without a conflict to git's message, not to files to resolve", () => {
     const stopped = mergeStopped({
       merging: true,
-      conflicted: [],
-      remembered: [],
+      unmerged: new Map(),
       before: "abc",
       doc: "",
     });
@@ -126,7 +124,7 @@ describe("merge, in a repo of its own", () => {
       const { status, out } = sync(["merge", "--target", LATER]);
       expect(status, out).toBe(1);
       expect(git("diff", "--name-only", "--diff-filter=U")).toBe("a.ts\nclean.ts");
-      expect(out).toContain("clean.ts (FORK.md does not name it)");
+      expect(out).toContain("clean.ts (FORK.md does not name it): upstream deleted it");
       expect(out).not.toContain("filled in");
     });
   });
@@ -267,6 +265,63 @@ describe("merge, in a repo of its own", () => {
         expect(git("rev-parse", "HEAD")).toBe(before);
       },
       { next: { "package.json": JSON.stringify({ engines: { node } }) } },
+    );
+  });
+  it("makes git's own merge of a file mergiraf fails on, and never calls it remembered", () => {
+    forkRepo(({ dir, git, sync }) => {
+      const env = { MERGIRAF: fakeMergiraf(dir, [], ["a.ts", "clean.ts"]) };
+      const { status, out } = sync(["merge", "--target", NEW], env);
+      expect(status, out).toBe(1);
+      expect(git("diff", "--name-only", "--diff-filter=U")).toBe("a.ts\nclean.ts");
+      const [conflict, clean] = ["a.ts", "clean.ts"].map((file) =>
+        NodeFS.readFileSync(NodePath.join(dir, file), "utf8"),
+      );
+      expect(conflict).toMatch(/^<{7} fork\/main\n.*'fork'[^]*={7}\n.* 2;\n>{7} v0/);
+      expect(clean).toBe("export const one = 'fork';\n\n\n\n\nexport const two = 3;\n");
+      expect(out).toMatch(
+        / a\.ts \(FORK\.md:2\): mergiraf failed on it, so this is git's own merge$/m,
+      );
+      expect(out).toMatch(
+        / clean\.ts [^:]*: mergiraf failed on it, [^\n]*no conflict: read it, then git add$/m,
+      );
+      expect(out).not.toContain("filled in");
+
+      // The answer to it is remembered as any other's, and filled in though mergiraf fails again.
+      NodeFS.writeFileSync(NodePath.join(dir, "a.ts"), "export const a = 'fork 2';\n");
+      git("add", "a.ts", "clean.ts");
+      git("-c", "rerere.enabled=true", "commit", "-q", "--no-verify", "--no-edit");
+      git("reset", "-q", "--hard", "HEAD^1");
+      const again = sync(["merge", "--target", NEW], env);
+      expect(again.out).toContain("a.ts (FORK.md:2): git rerere filled in an earlier answer");
+      expect(NodeFS.readFileSync(NodePath.join(dir, "a.ts"), "utf8")).toContain("'fork 2'");
+    });
+  });
+  it("lets git merge when mergiraf cannot settle a conflict it should know, and says why", () => {
+    forkRepo(({ dir, git, sync }) => {
+      for (const known of ["known-solved.ts", "known-left.ts"]) {
+        const env = { MERGIRAF: fakeMergiraf(dir, [], [known]) };
+        expect(sync(["preview"], env).out).toMatch(
+          /1 file to resolve \(without mergiraf\)[^]*gives a wrong answer to a conflict it should know \(panicked on known/,
+        );
+        const { status, out } = sync(["merge", "--target", NEW], env);
+        expect(status, out).toBe(1);
+        expect(out).toContain("gives a wrong answer to a conflict it should know");
+        expect(git("diff", "--name-only", "--diff-filter=U")).toBe("a.ts");
+        git("merge", "--abort");
+      }
+    });
+  });
+  it("says of a binary, whatever its name, that it holds the fork's side whole", () => {
+    const file = "döc 'one'.bin";
+    forkRepo(
+      ({ git, sync }) => {
+        const { status, out } = sync(["merge", "--target", NEW]);
+        expect(status, out).toBe(1);
+        expect(out).toContain(`${file} (FORK.md does not name it): git cannot merge its content`);
+        expect(out).not.toContain("filled in");
+        expect(git("show", `:2:${file}`)).toBe("\0fork");
+      },
+      { upstream: { [file]: "\0one" }, fork: { [file]: "\0fork" }, next: { [file]: "\0two" } },
     );
   });
   it("names a file mergiraf leaves in conflict as one to resolve, never as one it merged", () => {

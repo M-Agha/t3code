@@ -34,7 +34,7 @@ import {
   mergeRefusal,
   mergeStopped,
   mergeSubject,
-  NO_MERGIRAF,
+  unmergedFiles,
   previewReport,
   replay,
   withBase,
@@ -1137,6 +1137,20 @@ const requireNode = (target: string): void => {
 const spawnGit = (args: string[]): number | null =>
   NodeChildProcess.spawnSync("git", args, { cwd: ROOT_DIR, stdio: "inherit", env: nodeEnv() })
     .status;
+/** The same, its output read too: in English, whatever the user's language, and shown once it ends. */
+const spawnGitRead = (
+  args: string[],
+): { readonly status: number | null; readonly said: string } => {
+  const { status, stdout, stderr } = NodeChildProcess.spawnSync("git", args, {
+    cwd: ROOT_DIR,
+    encoding: "utf8",
+    env: { ...nodeEnv(), LC_ALL: "C" },
+    maxBuffer: 256 * 1024 * 1024,
+  });
+  process.stdout.write(stdout);
+  process.stderr.write(stderr);
+  return { status, said: `${stdout}\n${stderr}` };
+};
 const rebasing = (): boolean =>
   ["rebase-merge", "rebase-apply"].some((name) =>
     NodeFS.existsSync(git("rev-parse", "--path-format=absolute", "--git-path", name)),
@@ -1162,14 +1176,13 @@ const preview = async (args: Args): Promise<void> => {
         { ours, theirs, commits: Number(git("rev-list", "--count", `${ours}..${theirs}`)) },
         await conflictsOf(ours, theirs, drivers),
         forkDocAt(ours),
-        drivers.mergiraf !== null,
+        drivers.without,
       ),
     ),
   );
 };
 
-// rerere fills in a conflict it has seen resolved, but never stages it: a person reads each. With it
-// off, `git rerere remaining` names nothing, and every conflict would read as already answered.
+// rerere fills in a conflict it has seen resolved, but never stages it: a person reads each.
 const RERERE = ["-c", "rerere.enabled=true", "-c", "rerere.autoupdate=false"];
 const merge = async (args: Args): Promise<void> => {
   const target = args.target ?? fail("merge needs --target <tag>; read plan's report first");
@@ -1194,9 +1207,10 @@ const merge = async (args: Args): Promise<void> => {
     fail(
       'FORK.md has no line "Today that is `<tag>`, whose last upstream migration is <n>" for the merge to move: put it back first',
     );
+  let said = "";
   const stopped = await withDrivers(async (drivers) => {
     const { solved } = await conflictsOf(before, targetSha, drivers);
-    const status = spawnGit([
+    const merging = spawnGitRead([
       ...RERERE,
       ...(drivers.mergiraf?.options ?? drivers.plain),
       "merge",
@@ -1206,7 +1220,8 @@ const merge = async (args: Args): Promise<void> => {
       mergeSubject(target),
       targetSha,
     ]);
-    if (drivers.mergiraf === null) console.log(`\n${NO_MERGIRAF}`);
+    said = merging.said;
+    if (drivers.without !== null) console.log(`\n${drivers.without}.`);
     if (solved.length > 0)
       console.log(
         `\nMerged by mergiraf alone, where git would have stopped or merged otherwise; read each:\n${solved.map((path) => `  ${withSeam(doc, path)}`).join("\n")}`,
@@ -1215,17 +1230,19 @@ const merge = async (args: Args): Promise<void> => {
     // In the merge commit, so that FORK.md is right at each commit (ownDocument.test.ts reads the line).
     NodeFS.writeFileSync(docFile, moved);
     git("add", "FORK.md");
-    return status !== 0 || spawnGit(COMMIT_MERGE) !== 0;
+    return merging.status !== 0 || spawnGit(COMMIT_MERGE) !== 0;
   });
   const next = `Then: vp i, \`vp test list --filesOnly\` (it writes ${GENERATED.join(", ")} again: commit that), the fixes the merge needs as commits of their own, and node scripts/fork/upstream-sync.ts verify --target ${target}`;
   if (stopped) {
-    const conflicted = lines(git("diff", "--name-only", "--diff-filter=U"));
-    const remaining = new Set(lines(git(...RERERE, "rerere", "remaining")));
+    const unmerged = unmergedFiles(
+      said,
+      ["fork/main", "their common base", target],
+      () => spawnGitRead([...RERERE, "rerere"]).said,
+    );
     console.error(
       `\n${mergeStopped({
         merging: gitStateExists("MERGE_HEAD"),
-        conflicted,
-        remembered: conflicted.filter((path) => !remaining.has(path)),
+        unmerged,
         before,
         doc,
       }).join("\n")}\n${next}`,
@@ -1237,18 +1254,19 @@ const merge = async (args: Args): Promise<void> => {
   );
 };
 
-/** The fork's replayed conflicts at HEAD, and why they do not pass (null: they do). */
-const replayHead = async (): Promise<{
-  readonly report: string;
-  readonly problem: string | null;
-}> => {
+/** The fork's replayed conflicts at HEAD (null: they could not be), and why they do not pass (null: they do). */
+const replayHead = async (): Promise<
+  | { readonly report: string; readonly problem: string | null }
+  | { readonly report: null; readonly problem: string }
+> => {
   const base = baseTagOf("HEAD");
   const missing = CEILING.against.filter((tag) => !isFetchedTag(tag));
   // A tag that is not here cannot be merged, and a shorter list would read as fewer conflicts.
   if (missing.length > 0)
-    fail(
-      `the replay needs tags this clone lacks: git fetch upstream --no-tags ${missing.map((tag) => `tag ${tag}`).join(" ")}`,
-    );
+    return {
+      report: null,
+      problem: `the replay needs tags this clone lacks: git fetch upstream --no-tags ${missing.map((tag) => `tag ${tag}`).join(" ")}`,
+    };
   const runs = await withDrivers((drivers) =>
     replay(git("rev-parse", "HEAD"), commitOf(base), CEILING.against, drivers),
   );
@@ -1258,6 +1276,7 @@ const surface = async (args: Args): Promise<void> => {
   const base = baseTagOf("HEAD");
   console.log(`${editsReport(surfaceAt(commitOf(base), "HEAD"), base)}\n`);
   const { report, problem } = await replayHead();
+  if (report === null) return fail(problem);
   console.log(report);
   if (problem !== null) console.log(`\n${problem}`);
   if (args.check && problem !== null) process.exit(1);
