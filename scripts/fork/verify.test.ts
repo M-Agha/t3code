@@ -221,11 +221,19 @@ describe("verify, in a repo of its own", () => {
   });
   it("lists what the merge left to read: who resolved each conflict, and each changed fork patch", () => {
     mergedRepo(
-      ({ commit, verify }) => {
+      ({ git, commit, verify }) => {
+        const merged = git("rev-parse", "HEAD");
         commit("(fork) another picture", { "logo.bin": "\0again" });
+        // Another machine's work, pulled in after the upgrade: a newer merge, and not the target's.
+        git("switch", "-qc", "elsewhere", "HEAD^");
+        commit("(fork) from the other machine", { "other.ts": "" });
+        git("switch", "-q", "fork/main");
+        git("merge", "-q", "--no-ff", "--no-edit", "elsewhere");
         const { status, out } = verify([]);
         expect(status, out).toBe(0);
-        expect(out).toMatch(/git show --remerge-diff [0-9a-f]{11}: how each conflict was resolved/);
+        expect(out).toContain(
+          `git show --remerge-diff ${merged.slice(0, 11)}: how each conflict was resolved`,
+        );
         expect(out).toContain("- [ ] a.ts: merged by mergiraf alone");
         expect(out).toContain("- [ ] a.ts: the fork's own lines: 1 new, 1 gone");
         expect(out).toContain("- [ ] logo.bin: a binary file whose content differs");
@@ -301,6 +309,58 @@ describe("verify, in a repo of its own", () => {
       expect(failed).toContain("1 new failures");
     });
   });
+  it("passes a failed i18n check only for the fork's own copy, in catalogs it never edits", () => {
+    const apps = ["apps/web", "apps/mobile", "apps/desktop"];
+    const catalog = (app: string) => `${app}/src/i18n/translations/en.json`;
+    // What `gt generate` does to an app: its catalog holds the source's strings.
+    const gt = `const fs = require("node:fs");
+const copy = fs.readFileSync("src/copy.ts", "utf8");
+if (copy.includes("no such tag")) { console.error("gt: cannot parse"); process.exit(1); }
+if (copy.includes("stray")) fs.writeFileSync("src/i18n/translations/de.json", "{}");
+const words = [...copy.matchAll(/"([^"]+)"/g)].map(([, text]) => [text, text]);
+fs.writeFileSync("src/i18n/translations/en.json", JSON.stringify(Object.fromEntries(words)));
+`;
+    mergedRepo(
+      ({ dir, git, write, commit, verify }) => {
+        for (const app of apps) write(`${app}/node_modules/gt/bin/main.js`, gt);
+        const run = (copy: string, files: Readonly<Record<string, string>> = {}) => {
+          commit("(fork) copy", { "apps/web/src/copy.ts": copy, ...files });
+          const { status, out } = verify([]);
+          // Reading the drift leaves the catalogs as they are committed.
+          expect(git("diff", "--name-only")).toBe("");
+          return { status, out };
+        };
+        const own = run('m("Settings");\nm("Show parked");\n');
+        expect(own.status, own.out).toBe(0);
+        expect(own.out).toContain("apps/web: 1 new catalog key(s), each the fork's own copy");
+        const lost = run('m("Show parked");\n');
+        expect(lost.status).toBe(1);
+        expect(lost.out).toContain("apps/web: the source no longer has 1 catalog key(s): Settings");
+        const broken = run('m("Settings");\n// no such tag\n');
+        expect(broken.status).toBe(1);
+        expect(broken.out).toContain("apps/web: gt generate failed: gt: cannot parse");
+        const stray = run('m("Settings");\n// stray\n');
+        expect(stray.status).toBe(1);
+        expect(stray.out).toContain("generating left catalog files behind");
+        NodeFS.rmSync(NodePath.join(dir, "apps/web/src/i18n/translations/de.json"));
+        const edited = run('m("Settings");\nm("Show parked");\n', {
+          [catalog("apps/web")]: '{"Settings":"Settings","Show parked":"Show parked"}',
+        });
+        expect(edited.status).toBe(1);
+        expect(edited.out).toContain(
+          `the fork changes committed catalogs, which it never should:\n${catalog("apps/web")}`,
+        );
+      },
+      {
+        upstream: Object.fromEntries(
+          apps.flatMap((app) => [
+            [`${app}/src/copy.ts`, 'm("Settings");\n'],
+            [catalog(app), '{"Settings":"Settings"}'],
+          ]),
+        ),
+      },
+    );
+  });
   it("runs a test file no package runs once from the root", () => {
     mergedRepo(({ commit, log, verify }) => {
       commit("(fork) a stray", { "stray/s.test.ts": 'it("strays", "pass");\n' });
@@ -330,7 +390,7 @@ describe("verify, in a repo of its own", () => {
       const stopped = NodeChildProcess.spawnSync(process.execPath, ["-e", stop], {
         cwd: dir,
         encoding: "utf8",
-        env: { ...process.env, MERGIRAF: NodePath.join(parent, "mergiraf") },
+        env: { ...process.env, MERGIRAF: fakeMergiraf(dir) },
         timeout: 60_000,
       });
       expect(JSON.parse(stopped.stdout), stopped.stderr).toEqual({ code: null, signal: "SIGTERM" });
