@@ -3,11 +3,13 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { CommandId, EventId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { THREAD_HANDOFF_ROWS_VERSION } from "@t3tools/contracts/threadDecisions";
 import { expect, it } from "@effect/vitest";
 import * as Fiber from "effect/Fiber";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Queue from "effect/Queue";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -289,6 +291,15 @@ const makeLaptop = (
   laptopRepo: string,
   captured: Ref.Ref<ReadonlyArray<CapturedTurn>>,
   holdTurn?: Effect.Effect<void>,
+  /** This laptop's own services as the move sees them, over the real ones. */
+  seenByTheMove: {
+    readonly forwarding?: (
+      real: PeerForwarding.PeerForwarding["Service"],
+    ) => PeerForwarding.PeerForwarding["Service"];
+    readonly threads?: (
+      real: ThreadManagement.ThreadManagementService["Service"],
+    ) => ThreadManagement.ThreadManagementService["Service"];
+  } = {},
 ) =>
   Effect.gen(function* () {
     const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
@@ -308,7 +319,12 @@ const makeLaptop = (
       Layer.build,
     );
     const layerHere = ThreadHandoff.layer.pipe(
-      Layer.provideMerge(PeerForwarding.layer),
+      Layer.provideMerge(
+        Layer.effect(
+          PeerForwarding.PeerForwarding,
+          Effect.map(PeerForwarding.PeerForwarding, seenByTheMove.forwarding ?? ((real) => real)),
+        ).pipe(Layer.provide(PeerForwarding.layer)),
+      ),
       Layer.provide(HandoffGit.layer),
       // On the orchestrator's database, not the link store's, which is provided first.
       Layer.provideMerge(layerDecisions().pipe(Layer.provide(Layer.succeedContext(core)))),
@@ -321,6 +337,15 @@ const makeLaptop = (
         }),
       ),
       Layer.provide(Layer.succeedContext(linking)),
+      Layer.provide(
+        Layer.effect(
+          ThreadManagement.ThreadManagementService,
+          Effect.map(
+            ThreadManagement.ThreadManagementService,
+            seenByTheMove.threads ?? ((real) => real),
+          ),
+        ).pipe(Layer.provide(Layer.succeedContext(core))),
+      ),
       Layer.provide(Layer.succeedContext(core)),
       Layer.provide(VcsProcess.layer),
       Layer.provide(NodeCrypto.layer),
@@ -560,4 +585,113 @@ it.live(
         );
       }),
     ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a move sent twice carries one reading of the rows, and a later pin stays here", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const sent: Array<unknown> = [];
+      const landed = yield* Deferred.make<void>();
+      const pinned = yield* Deferred.make<void>();
+      // The first import lands on the box and its reply is lost; the owner pins before the next send.
+      const a = yield* makeLaptop(laptopRepo, turns, undefined, {
+        forwarding: (real) => ({
+          ...real,
+          call: (scope, tool, environmentId, params) =>
+            tool.name === "t3_thread_import"
+              ? Effect.suspend(() => {
+                  sent.push(params);
+                  return real.call(scope, tool, environmentId, params);
+                }).pipe(
+                  Effect.tap(() =>
+                    sent.length > 1
+                      ? Effect.void
+                      : Deferred.succeed(landed, undefined).pipe(
+                          Effect.andThen(Deferred.await(pinned)),
+                          Effect.andThen(
+                            new OrchestratorMcpFailure({
+                              code: "orchestration_error",
+                              message: "The linked environment stopped answering.",
+                            }),
+                          ),
+                        ),
+                  ),
+                )
+              : real.call(scope, tool, environmentId, params),
+        }),
+      });
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      yield* a.decisions.park({
+        threadId,
+        items: [{ kind: "me", text: "Check the CI logs." }],
+        parkedBy: "user",
+      });
+      const moving = yield* a.handoff
+        .start({ threadId, environmentId: box.environmentId })
+        .pipe(Effect.forkScoped);
+      yield* Deferred.await(landed);
+      const [asked] = (yield* a.orchestrator.getThreadProjection(threadId)).messages;
+      yield* a.decisions.setPinned({ threadId, messageId: asked!.id, pinned: true });
+      yield* Deferred.succeed(pinned, undefined);
+      const moved = yield* Fiber.join(moving);
+      if (moved.state !== "departed") return yield* Effect.die("not departed");
+
+      expect(sent).toHaveLength(2);
+      expect(sent[1]).toEqual(sent[0]);
+      expect(sent[0]).toMatchObject({ forkThreadRows: { pins: [] } });
+      const there = yield* b.decisions.snapshot(moved.threadId);
+      expect(there.parked.map((item) => item.text)).toEqual(["Check the CI logs."]);
+      expect(there.pinned).toEqual([]);
+      expect((yield* idle(b.orchestrator, moved.threadId)).runs).toHaveLength(1);
+      expect((yield* a.decisions.snapshot(threadId)).pinned).toHaveLength(1);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a move whose rows cannot be read fails and leaves the thread here", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      let reads = 0;
+      let imports = 0;
+      const a = yield* makeLaptop(laptopRepo, turns, undefined, {
+        // The move reads the conversation first, then the messages its rows point at.
+        threads: (real) => ({
+          ...real,
+          getThreadRecords: (id, fields, options) =>
+            options?.recentMessageLimit === 2_000 && ++reads === 2
+              ? real.getThreadRecords(ThreadId.make("thread:missing"), fields, options)
+              : real.getThreadRecords(id, fields, options),
+        }),
+        forwarding: (real) => ({
+          ...real,
+          call: (scope, tool, environmentId, params) => {
+            if (tool.name === "t3_thread_import") imports += 1;
+            return real.call(scope, tool, environmentId, params);
+          },
+        }),
+      });
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      const failure = yield* Effect.flip(
+        a.handoff.start({ threadId, environmentId: box.environmentId }),
+      );
+      expect(failure.message).toBe("The conversation could not be read.");
+      expect(reads).toBe(2);
+      expect(imports).toBe(0);
+      const { thread } = yield* a.orchestrator.getThreadProjection(threadId);
+      expect(thread.handoff).toMatchObject({
+        state: "failed",
+        lastError: "The conversation could not be read.",
+      });
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
 );

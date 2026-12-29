@@ -1,12 +1,15 @@
 import { type EnvironmentId, MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
+  OrchestratorMcpFailure,
   type OrchestratorMcpImportedMessage,
   OrchestratorMcpThreadImportInput,
 } from "@t3tools/contracts/orchestratorMcp";
-import { THREAD_HANDOFF_ROWS_VERSION } from "@t3tools/contracts/threadDecisions";
+import {
+  THREAD_HANDOFF_ROWS_VERSION,
+  type ThreadHandoffRows,
+} from "@t3tools/contracts/threadDecisions";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as ThreadDecisions from "../../decisions/ThreadDecisions.ts";
@@ -61,34 +64,44 @@ export const withTrackerRows = Effect.provideServiceEffect(
     const decisions = yield* ThreadDecisions.ThreadDecisions;
     const threads = yield* ThreadManagement.ThreadManagementService;
 
-    const rowsFor = Effect.fn("ThreadHandoff.trackerRows")(
-      function* (
-        environmentId: EnvironmentId,
-        threadId: ThreadId,
-        sent: ReadonlyArray<OrchestratorMcpImportedMessage>,
-      ) {
-        const peer = yield* links.resolve(environmentId);
-        if (peer.capabilities.forkThreadRows !== THREAD_HANDOFF_ROWS_VERSION) return undefined;
-        const stored = yield* threads.getThreadRecords(threadId, ["messages"], {
+    // A code ThreadHandoff takes for a move that was not sent: a first one ends as failed and the thread
+    // stays, and one that may have landed is tried again. The rows are never dropped without a word.
+    const notSent = (message: string) =>
+      new OrchestratorMcpFailure({ code: "thread_not_sendable", message });
+    // What each attempt sent, by its list of messages: a second send of it carries the same rows.
+    const sentWith = new WeakMap<
+      ReadonlyArray<OrchestratorMcpImportedMessage>,
+      { readonly rows: ThreadHandoffRows | undefined }
+    >();
+    const rowsFor = Effect.fn("ThreadHandoff.trackerRows")(function* (
+      environmentId: EnvironmentId,
+      threadId: ThreadId,
+      sent: ReadonlyArray<OrchestratorMcpImportedMessage>,
+    ) {
+      const earlier = sentWith.get(sent);
+      if (earlier !== undefined) return earlier.rows;
+      const peer = yield* links
+        .resolve(environmentId)
+        .pipe(Effect.mapError((error) => notSent(error.message)));
+      if (peer.capabilities.forkThreadRows !== THREAD_HANDOFF_ROWS_VERSION) return undefined;
+      const stored = yield* threads
+        .getThreadRecords(threadId, ["messages"], {
           messageRoles: ["user", "assistant"],
           recentMessageLimit: 2_000,
-        });
-        return yield* decisions.handoffRows(threadId, sentMessageIds(sent, stored.messages));
-      },
-      // The import that follows fails on a broken link or database itself, with its own words.
-      (rows, environmentId, threadId) =>
-        rows.pipe(
+        })
+        .pipe(
           Effect.tapError((cause) =>
-            Effect.logWarning("A moving thread's Tracker rows were not read", {
-              environmentId,
+            Effect.logWarning("A moving thread's messages were not read for its Tracker rows", {
               threadId,
               cause,
             }),
           ),
-          Effect.option,
-          Effect.map(Option.getOrUndefined),
-        ),
-    );
+          Effect.mapError(() => notSent("The conversation could not be read.")),
+        );
+      const rows = yield* decisions.handoffRows(threadId, sentMessageIds(sent, stored.messages));
+      sentWith.set(sent, { rows });
+      return rows;
+    });
 
     const call: PeerForwarding.PeerForwarding["Service"]["call"] = (
       scope,
