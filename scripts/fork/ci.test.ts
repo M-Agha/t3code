@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { ciProblem, type CiFacts } from "./ci.ts";
+import { ciProblem, macJobs, type CiFacts } from "./ci.ts";
 import { joinRuns, macUnits } from "./suite.ts";
 
 const run = (more: object = {}) => ({
@@ -18,7 +18,8 @@ const job = (name: string, more: object = {}) => ({
   conclusion: "success",
   started_at: "2026-12-29T02:50:00Z",
   completed_at: "2026-12-29T02:59:00Z",
-  steps: [],
+  labels: ["ubuntu-24.04"],
+  steps: [{ name: "Test", conclusion: "success" }],
   ...more,
 });
 const artifact = (name: string, more: object = {}) => ({
@@ -49,9 +50,17 @@ describe("whether GitHub's run can stand in for the suite", () => {
   });
   it.each([
     ["another commit's", { run: run({ headSha: "abd" }) }, "is of abd"],
-    ["a cancelled run", { run: run({ conclusion: "cancelled" }) }, "ended cancelled"],
-    ["a timed-out run", { run: run({ conclusion: "timed_out" }) }, "ended timed_out"],
+    [
+      "a cancelled run, whose jobs say so",
+      { jobs: { total_count: 1, jobs: [job("Server 1", { conclusion: "cancelled" })] } },
+      "its job Server 1 ended cancelled",
+    ],
     ["a run with no job", { jobs: { total_count: 0, jobs: [] } }, "has no jobs"],
+    [
+      "a run of a Mac's job alone",
+      { jobs: { total_count: 1, jobs: [job("Mac service", { labels: ["macos-26"] })] } },
+      "has no jobs",
+    ],
     [
       "a list cut short",
       { jobs: { total_count: 101, jobs: whole.jobs.jobs } },
@@ -105,6 +114,28 @@ describe("whether GitHub's run can stand in for the suite", () => {
     ],
   ])("refuses %s", (_, more, why) => {
     expect(ciProblem("abc", { ...whole, ...more })).toContain(why);
+  });
+});
+
+describe("GitHub's jobs on a Mac", () => {
+  const steps = [{ name: "Test", conclusion: "failure" }];
+  it.each([
+    ["passed", {}, "passed"],
+    ["failed", { conclusion: "failure", steps }, "failed"],
+    ["was stopped", { conclusion: "cancelled", steps }, "ended cancelled"],
+    // As run 52575102192 had it, after three attempts.
+    [
+      "never ran",
+      { conclusion: "cancelled", steps: [] },
+      "never ran (cancelled, no runner took it)",
+    ],
+    ["still waits", { conclusion: null, completed_at: null, steps: [] }, "has not ended"],
+  ])("say what became of them, and refuse no run: one that %s", (_, more, says) => {
+    const mac = job("Mac service", { labels: ["macos-26"], ...more });
+    const facts = { ...whole, jobs: { total_count: 3, jobs: [...whole.jobs.jobs, mac] } };
+    // None has a report here: one that is read would be refused for it.
+    expect(ciProblem("abc", facts)).toBeNull();
+    expect(macJobs(facts)).toEqual([`Mac service ${says}`]);
   });
 });
 

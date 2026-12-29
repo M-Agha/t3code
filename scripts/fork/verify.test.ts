@@ -704,6 +704,7 @@ describe("verify, in a repo of its own", () => {
         onGitHub([], { status: "in_progress", conclusion: "" });
         const running = verify([]);
         expect(running.status, running.out).toBe(1);
+        expect(running.out).toContain("actions/runs/7 has not ended (in_progress)");
         expect(running.out).toContain("== installing the target in");
         expect(git("worktree", "list").split("\n")).toHaveLength(1);
 
@@ -808,6 +809,54 @@ describe("verify, with GitHub's run of the commit", () => {
           "pkgs/b/fixture/package.json": JSON.stringify({ name: "fixture" }),
         },
       },
+    );
+  });
+  it("reads no job of GitHub's own Macs, waits for none, and runs their files here", () => {
+    const mac = "pkgs/b/mac.test.ts";
+    const runner = "macos-26";
+    mergedRepo(
+      ({ log, verify, onGitHub }) => {
+        const linux = {
+          name: "Packages",
+          files: {
+            ...must,
+            "pkgs/a/a.test.ts": { adds: "passed" },
+            "pkgs/b/b.test.ts": { builds: "passed" },
+            [mac]: { mac: "skipped" },
+          },
+        };
+        const waits = {
+          name: "Mac 3",
+          files: null,
+          conclusion: null,
+          runner,
+          waits: true,
+        } as const;
+        const going = { status: "in_progress", conclusion: "" };
+        // The log of a job that failed can be read only once the whole run has ended.
+        onGitHub([{ ...linux, conclusion: "failure" }, waits], going);
+        const red = verify([]);
+        expect(red.status, red.out).toBe(1);
+        expect(red.out).toContain("actions/runs/7 has not ended (in_progress)");
+
+        onGitHub(
+          [
+            linux,
+            { name: "Mac 1", files: { [mac]: { mac: "passed" } }, runner },
+            { name: "Mac 2", files: { [mac]: { mac: "failed" } }, runner },
+            waits,
+          ],
+          going,
+        );
+        const { status, out } = verify(["--resume"]);
+        expect(status, out).toBe(0);
+        expect(out).toContain(`GitHub's Mac 1 passed: not read, its files run here.
+GitHub's Mac 2 failed: not read, its files run here.
+GitHub's Mac 3 has not ended: not read, its files run here.
+`);
+        expect(logged(log)).toEqual(["check", `run b ${mac}`]);
+      },
+      { fork: { [mac]: 'it("mac", "pass");\n' } },
     );
   });
   it("asks this Mac whose each failure is, and lets none pass that it cannot repeat", () => {

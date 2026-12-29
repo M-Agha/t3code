@@ -487,6 +487,8 @@ export const verifyMerge = async (options: {
       ? `Read from ${ci.what}; what it skipped or left out runs here.`
       : `It runs here: ${ci.why}.`,
   );
+  if (ci.kind === "run")
+    for (const job of ci.mac) console.log(`GitHub's ${job}: not read, its files run here.`);
   const { sorted, files, packageOf, unread, unreadThere, neverRan } = await runSuite({
     packages: options.packages,
     github: ci.kind === "run" ? ci.jobs : null,
