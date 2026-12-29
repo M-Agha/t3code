@@ -164,6 +164,7 @@ describe("verify, in a repo of its own", () => {
         commit("(fork) a fix", { "pkgs/a/new.test.ts": 'it("breaks", "fail");\n' });
         const { status, stdout, out } = verify([]);
         expect(status, out).toBe(1);
+        expect(out).not.toContain("Nothing to resume");
         const sorted = stdout.slice(stdout.indexOf("== The suite, sorted"));
         expect(sorted).toMatch(
           /1 new failures:[^\n]*\n {2}- \[ \] a: pkgs\/a\/new\.test\.ts > breaks: Error: breaks\n/,
@@ -240,7 +241,7 @@ describe("verify, in a repo of its own", () => {
         expect(out).toContain("- [ ] a.ts: merged by mergiraf alone");
         expect(out).toContain("- [ ] a.ts: the fork's own lines: 1 new, 1 gone");
         expect(out).toContain("- [ ] logo.bin: a binary file whose content differs");
-        expect(out).not.toContain("same.bin");
+        expect(out.split("a binary file whose content differs")).toHaveLength(2);
       },
       {
         upstream: { "logo.bin": "\0one", "same.bin": "\0one" },
@@ -343,8 +344,12 @@ describe("verify, in a repo of its own", () => {
       expect(logged(log)).toEqual(expect.arrayContaining(["check", "run a", "run b"]));
       expect(logged(log)).toHaveLength(3);
       NodeFS.writeFileSync(log, "");
-      expect(verify(["--resume"]).status).toBe(1);
+      const resumed = verify(["--resume"]);
+      expect(resumed.status).toBe(1);
+      expect(resumed.out).not.toContain("starts over");
       expect(logged(log)).toEqual(["run b"]);
+      expect(verify([]).out).toContain("A run of this commit is saved; this one starts over");
+      expect(logged(log)).toHaveLength(4);
     });
   });
   it("fails a must-run test that was skipped, an error outside every test, and a failed check", () => {
@@ -418,9 +423,12 @@ fs.writeFileSync("src/i18n/translations/en.json", JSON.stringify(Object.fromEntr
       },
     );
   });
-  it("runs a test file no package runs once from the root", () => {
+  it("runs a test file no package runs once from the root, but none of a vendored repo's", () => {
     mergedRepo(({ commit, log, verify }) => {
-      commit("(fork) a stray", { "stray/s.test.ts": 'it("strays", "pass");\n' });
+      commit("(fork) a stray", {
+        "stray/s.test.ts": 'it("strays", "pass");\n',
+        ".repos/lib/theirs.test.ts": 'it("is not ours", "pass");\n',
+      });
       const { status, out } = verify([]);
       expect(status, out).toBe(0);
       expect(logged(log).at(-1)).toBe("run root stray/s.test.ts");

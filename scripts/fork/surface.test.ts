@@ -72,6 +72,15 @@ describe("the fork's surface", () => {
     expect(report).toContain("The 1 costliest");
     expect(report).toMatch(/^code +2 +2 {2}\+3 −1$/m);
     expect(report).toMatch(/^all +5 +5 {2}\+6 −2$/m);
+
+    const busy = new Map([
+      ["apps/web/src/App.tsx", 5],
+      ["knip.jsonc", 20],
+      ["AGENTS.md", 20],
+    ]);
+    expect(editsReport(editedFiles(diff, busy), "v1")).toMatch(
+      /The 3 costliest[^]*AGENTS\.md\n.*knip\.jsonc\n.*App\.tsx$/,
+    );
   });
 });
 
@@ -107,9 +116,27 @@ describe("the replayed conflicts", () => {
     expect(report).toMatch(/^total +5 +3$/m);
     expect(report).toContain("   2  a\n   1  b");
     expect(report).not.toContain("Below the ceiling");
-    expect(replayReport(runs(true), "v2", { ...ceiling, mergiraf: 9 })).toContain(
+    expect(report).not.toContain("git's count is checked");
+    const looser = { ...ceiling, mergiraf: 9, git: 9 };
+    expect(replayReport(runs(true), "v2", looser)).toContain(
       "Below the ceiling (9): record mergiraf 3, git 5",
     );
-    expect(replayReport(runs(false), "v2", ceiling)).toContain("git's count is checked");
+    expect(replayReport(runs(true), "v3", looser)).not.toContain("Below the ceiling");
+  });
+  it("prints git's count alone when mergiraf does not start", () => {
+    const report = replayReport(runs(false), "v2", ceiling);
+    expect(report).toContain("git's count is checked");
+    expect(report).toMatch(/^total +5$/m);
+    expect(report).not.toContain("Below the ceiling");
+    expect(replayReport(runs(false), "v2", { ...ceiling, git: 9 })).toContain(
+      "Below the ceiling (9): record mergiraf <run with mergiraf>, git 5",
+    );
+  });
+  it("lists the files that conflict most first, whatever order git named them in", () => {
+    const named = [
+      { against: "v0", byGit: ["c", "b", "a"], byMergiraf: null },
+      { against: "v1", byGit: ["a"], byMergiraf: null },
+    ];
+    expect(replayReport(named, "v2", ceiling)).toContain("   2  a\n   1  b\n   1  c");
   });
 });
