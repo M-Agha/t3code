@@ -5330,7 +5330,7 @@ it fails instead. The steps below are what the script encodes and what stays a p
      test there when nothing else would show the break.
    - Each result is saved as it ends, in the git common dir. When a run is cut short, `--resume` goes
      on from there for the same commit, and runs again what ended red with no failure to name; a new
-     commit starts over.
+     commit starts over. It also removes the worktrees that run left.
    - `vp run i18n:check` is expected to fail on fork keys only; see "Translation". What none of these
      reach (a live run, the build) is steps 6 and 7.
 6. **Live check:** on a dev server on an isolated home, never `~/.t3`. Reseed it first, since the
