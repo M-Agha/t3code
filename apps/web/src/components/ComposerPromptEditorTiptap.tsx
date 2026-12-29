@@ -1643,22 +1643,22 @@ function ComposerPromptEditorTiptapInner(
     paste: PastedComposerClipboard,
     newLineAt?: number,
   ): boolean => {
-    const { text: plainText } = paste;
-    if (!plainText) return false;
+    const { text: pastedText } = paste;
+    if (!pastedText) return false;
     const onNewLine = newLineAt !== undefined;
     // Paste verbatim inside code; markdown parsing would split code spans or blocks and create chips.
     if (!onNewLine && isInCodeBlock(view)) {
       const { from, to } = view.state.selection;
       view.dispatch(
         markAsClipboardEdit(
-          view.state.tr.insertText(plainText, from, to),
+          view.state.tr.insertText(pastedText, from, to),
           "paste",
         ).scrollIntoView(),
       );
       return true;
     }
-    if (!onNewLine && !plainText.includes("`") && isSelectionInInlineCode(view)) {
-      const text = plainText.replace(/\r\n?|\n/g, " ");
+    if (!onNewLine && !pastedText.includes("`") && isSelectionInInlineCode(view)) {
+      const text = pastedText.replace(/\r\n?|\n/g, " ");
       const { from, to } = view.state.selection;
       view.dispatch(
         markAsClipboardEdit(view.state.tr.insertText(text, from, to), "paste").scrollIntoView(),
@@ -1668,8 +1668,8 @@ function ComposerPromptEditorTiptapInner(
     // Fork (Parked): a pasted or dropped parked chip never brings its record, so it goes
     // (`importPastedComposerText`); a paste of only chips adds nothing. In code it stays literal
     // text, which upstream never reads as context since 5332.
-    if (pastesOnlyParkedReferences(plainText)) return true;
-    const pastedText = withoutParkedReferences(plainText);
+    if (pastesOnlyParkedReferences(pastedText)) return true;
+    const unparkedText = withoutParkedReferences(pastedText);
     // Shown Markdown source is parsed when the caret leaves, so paste one line into it as text.
     const sourceType = view.state.schema.marks[MARKDOWN_SOURCE_MARK];
     const { from: pasteFrom, to: pasteTo, $from: $pasteFrom } = view.state.selection;
@@ -1678,11 +1678,11 @@ function ComposerPromptEditorTiptapInner(
       sourceType?.isInSet($pasteFrom.marks()) &&
       !paste.context?.records.length &&
       !pastedText.includes("\n") &&
-      collectComposerPromptInlineTokens(`${pastedText}\n`).length === 0
+      collectComposerPromptInlineTokens(`${unparkedText}\n`).length === 0
     ) {
       view.dispatch(
         markAsClipboardEdit(
-          view.state.tr.insertText(pastedText, pasteFrom, pasteTo),
+          view.state.tr.insertText(unparkedText, pasteFrom, pasteTo),
           "paste",
         ).scrollIntoView(),
       );

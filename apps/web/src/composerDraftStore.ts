@@ -30,7 +30,6 @@ import {
   ElementContextDetails,
   ThreadContextRecord,
   EnvironmentContextRecord,
-  ParkedContextRecord,
 } from "@t3tools/contracts/composerContext";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
@@ -121,6 +120,7 @@ import {
   environmentContextReference,
   parkedContextReference,
 } from "./lib/composerContextRecords";
+import { ParkedContextRecord } from "@t3tools/contracts/composerContext"; // Fork (Parked)
 import { create } from "zustand";
 import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
 import { useShallow } from "zustand/react/shallow";
@@ -2504,9 +2504,9 @@ function normalizePersistedDraftsByThreadId(
       ...(terminalContexts.length > 0 ? { terminalContexts } : {}),
       ...(previewAnnotations.length > 0 ? { previewAnnotations } : {}),
       ...(reviewComments.length > 0 ? { reviewComments } : {}),
+      ...(parkedContexts.length > 0 ? { parkedContexts } : {}),
       ...(threadContexts.length > 0 ? { threadContexts } : {}),
       ...(environmentContexts.length > 0 ? { environmentContexts } : {}),
-      ...(parkedContexts.length > 0 ? { parkedContexts } : {}),
       ...(replyTo ? { replyTo: replyTo as Types.DeepMutable<ResponseContextRecord> } : {}),
       ...(hasModelData
         ? {

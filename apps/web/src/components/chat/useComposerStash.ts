@@ -174,6 +174,7 @@ export function useComposerStash(input: {
   const getComposerDraft = useComposerDraftStore((store) => store.getComposerDraft);
   const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
   const setComposerDraftReplyTo = useComposerDraftStore((store) => store.setReplyTo);
+  const setComposerDraftParkedContexts = useComposerDraftStore((store) => store.setParkedContexts); // Fork (Parked)
   const addComposerDraftImages = useComposerDraftStore((store) => store.addImages);
   const addComposerDraftFiles = useComposerDraftStore((store) => store.addFiles);
   const removeComposerDraftPreviewAnnotation = useComposerDraftStore(
@@ -192,7 +193,6 @@ export function useComposerStash(input: {
   const setComposerDraftEnvironmentContexts = useComposerDraftStore(
     (store) => store.setEnvironmentContexts,
   );
-  const setComposerDraftParkedContexts = useComposerDraftStore((store) => store.setParkedContexts);
   const [openMenuAnchor, setOpenMenuAnchor] = useState<{
     readonly prompt: string;
     readonly composerMenuOpen: boolean;
@@ -356,18 +356,17 @@ export function useComposerStash(input: {
       setComposerDraftReplyTo(composerDraftTarget, stashedReply);
     }
     // Fork (Parked): a stash keeps no parked record, so its chip goes on restore.
-    const restoredPrompt = withoutParkedReferences(
-      replaceComposerContextReferences(entry.prompt, (reference) => {
-        const contextId = rewrittenContextIds.get(reference.contextId);
-        return contextId
-          ? formatInlineContextReference({
-              ...reference,
-              contextId,
-              kind: reference.kind === "element" ? "preview-annotation" : reference.kind,
-            })
-          : reference.source;
-      }),
-    );
+    const stashedPrompt = withoutParkedReferences(entry.prompt);
+    const restoredPrompt = replaceComposerContextReferences(stashedPrompt, (reference) => {
+      const contextId = rewrittenContextIds.get(reference.contextId);
+      return contextId
+        ? formatInlineContextReference({
+            ...reference,
+            contextId,
+            kind: reference.kind === "element" ? "preview-annotation" : reference.kind,
+          })
+        : reference.source;
+    });
     const currentPrompt = promptRef.current;
     const nextPrompt =
       restoredPrompt.length === 0

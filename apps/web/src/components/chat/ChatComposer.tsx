@@ -56,7 +56,6 @@ import type {
   ResponseContextRecord,
   ThreadContextRecord,
   EnvironmentContextRecord,
-  ParkedContextRecord,
   ComposerContextRecord,
 } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -423,6 +422,7 @@ import { composerCommandKeyHandler } from "./composerCommandKey";
 import { promptSuggestionToAccept, usePromptSuggestion } from "./usePromptSuggestion";
 import { useFreshSessionArmed } from "./freshSessionArms";
 import { COARSE_POINTER_BUTTON_TARGETS } from "../../lib/touchTargets";
+import type { ParkedContextRecord } from "@t3tools/contracts/composerContext"; // Fork (Parked)
 
 function consumePasteAsTextShortcut(deadline: { current: number }): boolean {
   const armed = Date.now() <= deadline.current;
@@ -579,6 +579,8 @@ export interface ChatComposerProps {
   sideChatAvailable?: boolean;
   sideChatDisabledReason?: string | null;
   onForkLatest?: ForkLatest | undefined;
+  /** Arms a fresh session for the next message; absent where `/clear` is unavailable. */
+  onFreshSession?: (() => void) | undefined;
   /** Offers `/park` in the slash menu; the send path handles the command either way. */
   parkAvailable?: boolean;
   /**
@@ -587,8 +589,6 @@ export interface ChatComposerProps {
    * Absent: none comes back.
    */
   parkedChipRestorable?: ((record: ParkedContextRecord) => boolean) | undefined;
-  /** Arms a fresh session for the next message; absent where `/clear` is unavailable. */
-  onFreshSession?: (() => void) | undefined;
   environmentUnavailable: {
     readonly label: string;
     readonly connection: EnvironmentConnectionPresentation;
@@ -5041,6 +5041,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       composerThreadContexts,
       composerEnvironmentContexts,
       composerParkedContexts,
+      submissionBlocked,
+      submitComposerStable,
       focusComposer,
       environmentId,
       primaryEnvironmentId,
@@ -5070,8 +5072,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       compactThreadContextStable,
       isComposerCollapsedMobile,
       routeComposerPasteStable,
-      submissionBlocked,
-      submitComposerStable,
     ],
   );
 

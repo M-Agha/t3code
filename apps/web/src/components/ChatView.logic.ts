@@ -23,7 +23,6 @@ import type {
   OrchestrationMessageContext,
   ThreadContextRecord,
   EnvironmentContextRecord,
-  ParkedContextRecord,
   ResponseContextRecord,
 } from "@t3tools/contracts/composerContext";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -113,6 +112,7 @@ import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/compose
 import type { DraftThreadEnvMode } from "../composerDraftStore";
 import { type ComposerSubmissionIntent } from "../composer-logic";
 import type { ReviewCommentContext } from "../reviewCommentContext";
+import type { ParkedContextRecord } from "@t3tools/contracts/composerContext"; // Fork (Parked)
 import { derivePhase, type TimelineEntry } from "../session-logic";
 import type { PreviewMiniPlayerSource } from "../previewMiniPlayerStore";
 import type { DesktopPreviewOverlay } from "../previewStateStore";
