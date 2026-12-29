@@ -74,7 +74,11 @@ describe("readCatchUp", () => {
       // A request stops an agent wherever its thread sits: settled, or a task from the other Mac.
       thread("settled-approval", { hasPendingApprovals: true, settledOverride: "settled" }),
       thread("failed", ran("failed", 30)),
-      thread("failed-long-ago", ran("failed", 5 * 24 * 60)),
+      thread("failed-opened", { ...ran("failed", 30), lastVisitedAt: minutesAgo(10) }),
+      thread("failed-long-ago", {
+        ...ran("failed", 5 * 24 * 60),
+        lastVisitedAt: minutesAgo(6 * 24 * 60),
+      }),
       thread("limited", {
         ...ran("failed", 30),
         runtime: { ...ran("failed", 30).runtime!, lastErrorClass: "usage_limit" },
@@ -102,7 +106,7 @@ describe("readCatchUp", () => {
     ]);
     expect(who(model.running)).toEqual(["running"]);
     expect(model.runningLeftOut).toEqual([
-      { count: 1, words: "quiet with nothing new" },
+      { count: 2, words: "quiet with nothing new" },
       { count: 1, words: "snoozed" },
     ]);
   });
