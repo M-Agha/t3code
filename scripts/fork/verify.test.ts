@@ -720,6 +720,9 @@ describe("verify, in a repo of its own", () => {
         expect(uninstalled.out).toContain("no registry");
         expect(uninstalled.out).toContain(`could not install the target in ${at}`);
         expect(git("worktree", "list")).toContain(at);
+        // Git still lists one whose folder someone deleted; its place is taken again.
+        NodeFS.rmSync(at, { recursive: true });
+        expect(verify(["--resume"]).out).toContain(`could not install the target in ${at}`);
         NodeFS.rmSync(noInstall);
 
         NodeFS.writeFileSync(log, "");
@@ -763,6 +766,13 @@ describe("verify, in a repo of its own", () => {
         expect(left).toContain("someone's");
         expect(NodeFS.lstatSync(at("-base")).isSymbolicLink()).toBe(true);
         expect(NodeFS.existsSync(at(""))).toBe(true);
+        // One whose folder someone deleted, which git still lists, stops nothing.
+        git("worktree", "add", "-q", "--detach", at("-before"), "HEAD~2");
+        NodeFS.rmSync(at("-before"), { recursive: true });
+        expect(git("worktree", "list")).toContain(at("-before"));
+        const gone = verify(["--resume", "--dropped", "bad-types.ts"]);
+        expect(gone.status, gone.out).toBe(0);
+        expect(git("worktree", "list")).not.toContain(at("-before"));
         // Nor where the quick checks stop it.
         git("worktree", "add", "-q", "--detach", at("-before"), "HEAD~2");
         git("rm", "-q", "clean.ts");
