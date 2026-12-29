@@ -340,6 +340,13 @@ describe("verify, in a repo of its own", () => {
         const { status, out } = verify([]);
         expect(status, out).toBe(0);
 
+        // With the fork's route gone its line in the tree is too, which needs no word of its own.
+        const route = "apps/web/src/routes/catch-up.tsx";
+        git("rm", "-q", route);
+        commit("(fork) a route less", { [tree]: "index.tsx\nnew.tsx\n" });
+        const less = verify(["--dropped", route]);
+        expect(less.status, less.out).toBe(0);
+
         NodeFS.writeFileSync(log, "");
         commit("(fork) two routes at one path", { "apps/web/src/routes/broken.tsx": "" });
         expect(stopped()).toContain(`did not write ${tree}`);
@@ -415,6 +422,17 @@ describe("verify, in a repo of its own", () => {
       expect(logged(log)).toEqual(["run b"]);
       expect(verify([]).out).toContain("A run of this commit is saved; this one starts over");
       expect(logged(log)).toHaveLength(4);
+    });
+  });
+  it("counts a file's tests as run when it loads by itself alone", () => {
+    mergedRepo(({ commit, verify }) => {
+      commit("(fork) one that is unsteady", {
+        "pkgs/a/must.test.ts":
+          'throw crowded;\ndescribe("guard", () => {\n  it("holds", "pass");\n});\n',
+      });
+      const { status, out } = verify([]);
+      expect(status, out).toBe(0);
+      expect(out).toMatch(/1 unsteady:[^\n]*\n[^\n]*must\.test\.ts: Error: it does not load/);
     });
   });
   it("fails a must-run test that was skipped, an error outside every test, and a failed check", () => {
@@ -501,6 +519,17 @@ describe("verify, in a repo of its own", () => {
         );
       },
       { upstream: catalogs() },
+    );
+  });
+  it("says which catalog is not where it was, and fails", () => {
+    mergedRepo(
+      ({ verify }) => {
+        const { status, out } = verify([]);
+        expect(status, out).toBe(1);
+        expect(out).toContain(`no catalog at ${catalog("apps/web")}: did upstream move it?`);
+        expect(out.slice(out.indexOf("verify FAILED:"))).toContain("check:changed failed");
+      },
+      { upstream: { "apps/web/src/i18n/en.json": "{}" } },
     );
   });
   it("passes a failed step the target fails the same way, and not one with a line of the fork's own", () => {
@@ -744,6 +773,8 @@ describe("verify, with GitHub's run of the commit", () => {
         expect(sorted).not.toContain('the step "Test"');
         expect(sorted).toContain("0 unsteady");
         expect(logged(log)).not.toContain("run a");
+        // Upstream has no such file, so its worktree is not asked about one.
+        expect(logged(log)).not.toContain("run b pkgs/b/mac.test.ts at the target");
       },
       {
         upstream: {

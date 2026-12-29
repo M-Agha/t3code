@@ -150,7 +150,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 case " ${fails.join(" ")} " in *" $file "*) echo "panicked on $file" >&2; exit 101 ;; esac
-[ -z "$XDG_DATA_HOME" ] || { mkdir -p "$XDG_DATA_HOME/mergiraf" && echo "$file" >> "$XDG_DATA_HOME/mergiraf/attempts"; }
+[ -z "$XDG_DATA_HOME" ] || { mkdir -p "$XDG_DATA_HOME/mergiraf" && echo "$file" >> "$XDG_DATA_HOME/mergiraf/attempts"; } || exit 101
 case " known-left.ts ${leaves.join(" ")} " in
   *" $file "*) git merge-file -L "$our_name" -L "$base_name" -L "$their_name" "$ours" "$base" "$theirs"; exit 1 ;;
 esac
@@ -266,8 +266,9 @@ if (args[0] === "i") {
     const also = path.join(root, "pkgs", pkg ?? "", "also");
     const shared = fs.existsSync(also) ? fs.readFileSync(also, "utf8").trim().split("\\n").map((file) => path.join(root, file)) : [];
     const testResults = (given.length > 0 ? named : [...tests(path.join(root, "pkgs", pkg)), ...shared]).map((name) => {
-      // A file that starts with a throw ends before its first test.
-      if (fs.readFileSync(name, "utf8").startsWith("throw")) {
+      // A file that starts with a throw ends before its first test; \`throw crowded\`, only among others.
+      const thrown = /^throw( crowded)?/.exec(fs.readFileSync(name, "utf8"));
+      if (thrown !== null && !(thrown[1] !== undefined && named.length > 0)) {
         failed = true;
         return { name, status: "failed", message: "Error: it does not load", assertionResults: [] };
       }
