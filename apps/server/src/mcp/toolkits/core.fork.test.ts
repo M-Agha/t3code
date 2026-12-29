@@ -18,7 +18,7 @@ import * as ThreadManagement from "../../orchestration-v2/ThreadManagementServic
 import * as McpHttpServer from "../McpHttpServer.ts";
 import * as McpInvocationContext from "../McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "../McpToolAccess.testkit.ts";
-import { CHILD_PARK_REFUSAL } from "./thread/handlers.ts";
+import { CHILD_PARK_REFUSAL } from "./thread/forkHandlers.ts";
 
 // Fork-only: the fork's thread tools through the production registration. The helpers are the parts
 // of core.test.ts's these cases need.
