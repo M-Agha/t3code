@@ -3294,6 +3294,11 @@ icon is "Peak" (Q711); the repository keeps its name until the owner says yes (Q
   development (blueprint) icons, and the desktop build copies the production brand's over them
   (`applyWebBrandAssets`), so they stay as upstream has them. Linux and Windows icons stay
   upstream's: the fork builds macOS only.
+  Since 6992 (#68749) upstream's Mac app also ships an asset catalog (`assets/prod/Assets.car`,
+  `CFBundleIconName`), which macOS 26 draws in place of the .icns, so a Tundra build ships neither:
+  with them it would show T3 Code's icon. Without a catalog macOS 26 draws some sizes of the icon on
+  a grey tile, as before 6992; one compiled from a Tundra `.icon` project (`assets/README.md`) would
+  end that.
 - **Mark and wordmark:** `TundraMark` draws Peak in one colour. The T3 mark's square uses (the T3
   tools' work-log icon, a created thread's row) import it under `T3Wordmark`'s name, so they show the
   new mark at their size and their markup stays upstream's, as `T3Wordmark.tsx` does; the sidebar and the
@@ -3322,6 +3327,7 @@ icon is "Peak" (Q711); the repository keeps its name until the owner says yes (Q
   `displayName`, `resolveDesktopAppInternalName`), `apps/desktop/src/app/DesktopAppIdentity.ts`
   (`setName`'s argument, `credits`), `scripts/build-desktop-artifact.ts`
   (`resolveDesktopProductName`, `artifactName`, `resolveDesktopBuildIconAssets`'s `macIconPng`,
+  `createBuildConfig`'s `extraResources` and `CFBundleIconName` for the Mac,
   `stageDesktopDmgBackground`'s source, `KEYCHAIN_PACKAGE_NAME` in the staged package.json, and
   `validateMacPackagedPayload`'s call to `verifyPackagedKeychainName`), `scripts/lib/brand-assets.ts`
   (the `fork*` keys and the `production` web sources),
@@ -3345,7 +3351,8 @@ icon is "Peak" (Q711); the repository keeps its name until the owner says yes (Q
   stage"; `DesktopAppIdentity.test.ts` "uses a valid native User-Agent product name for $stage"
   (`setName` is "T3 Code Fork", the About panel "Tundra" with its credits);
   `build-desktop-artifact.fork.test.ts` "refuses a macOS app whose package.json would rename its Keychain
-  item", "names the fork build Tundra" and "gives the fork build the Tundra icon and DMG background"
+  item", "names the fork build Tundra", "ships no icon catalog of T3 Code's, which macOS 26
+  would draw over the Tundra icon" and "gives the fork build the Tundra icon and DMG background"
   (a nightly DMG keeps `dmg-background-nightly.svg`); `forkServiceRuntime.test.ts` "moves the fork
   app from before the Tundra rename to the trash, and puts it back on failure" (refused while the
   old app runs; killed after the move; a new app stuck in place), "replaces Tundra and leaves the
