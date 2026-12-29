@@ -4867,10 +4867,12 @@ script can; run it with node under the target's Node. Its `USAGE` line names the
   `CEILING` (`scripts/fork/surface.ts`). The count belongs to one base tag, so each upgrade records
   it anew: `verify` stops with the new base's numbers; write them in `CEILING` in a commit of their
   own. Any other raise needs its reason in this file.
-- `merge`, `preview`, `verify` and `surface` resolve text with [mergiraf](https://mergiraf.org) where
-  it starts (`MERGIRAF` names it, else PATH), for these commands only, and say so where it does not.
-  It merges by syntax tree, so it settles two lists that grew at one place, and can also settle what
-  a person would not: `merge` and `verify` name each file it merged alone, to be read. It knows no
+- `merge`, `preview`, `verify` and `surface` resolve text with [mergiraf](https://mergiraf.org)
+  where it starts (`MERGIRAF` names it, else PATH) and answers a small known conflict rightly, for
+  these commands only; else they say why, and git's own merge runs. A file it fails on gets git's
+  own merge, and `merge` says so: a failed driver leaves the fork's side whole, without a mark. It
+  merges by syntax tree, so it settles two lists that grew at one place, and can also settle what a
+  person would not: `merge` and `verify` name each file it merged alone, to be read. It knows no
   CSS. rerere is on for the merge: an answer given to the same conflict before is filled in, never
   staged.
 - A file a generator writes whole (`GENERATED` in `scripts/fork/merge.ts`: the web app's route tree)
@@ -4878,8 +4880,9 @@ script can; run it with node under the target's Node. Its `USAGE` line names the
   web app's Vite config with the router's plugin; commit that. `verify` does the same, and stops when
   the commit's copy differs or the plugin wrote none.
 - `verify`'s modules are beside it: `verify.ts` (what to read, the quick checks, the tests that must
-  run), `checks.ts` (check:changed and the catalogs), `suite.ts` (the suite, its width, whose failure
-  it is) and `ci.ts` (GitHub's run of the commit in the suite's place).
+  run), `losses.ts` and `stopped.ts` (what an upgrade lost, and what `--dropped` accepts), `checks.ts`
+  (check:changed and the catalogs), `suite.ts` (the suite, its width, whose failure it is) and `ci.ts`
+  (GitHub's run of the commit in the suite's place).
 
 Read the plan before every upgrade. Its test, `scripts/fork/upstream-sync.test.ts`, runs from the
 repo root (`vp test run scripts/fork/upstream-sync.test.ts`) or from `scripts/` through the
@@ -5410,18 +5413,25 @@ it fails instead. The steps below are what the script encodes and what stays a p
    `node scripts/fork/upstream-sync.ts verify --target <tag>`. It must exit 0. Push and run it again
    after each fix, and delete the branch once `fork/main` is pushed
    (`git push origin --delete upgrade/<n>`). In order:
-   - **What to read.** Each file in the merge commit, and whether a person or mergiraf resolved it;
-     then each file whose fork patch differs before and after the merge, in the merge or in a commit
-     after it. Read each with the commands it prints: a hunk lost from a file no test reads
-     (`index.css`, `AGENTS.md`) passes every check.
+   - **What is lost fails it,** and so does what cannot be compared: nobody reads a list at night. Put
+     it back, or name it as meant to go, one flag each: `--dropped <path>` for a file, or one side's
+     whole edit to it; `--dropped '<path>::<test>'` for a test, by the name `verify` prints, or for a
+     whole `describe`. What was accepted is listed at the end: give each a reason in the upgrade's
+     report.
+   - **What to read.** Each conflicted file and any other in the merge commit, and how it was
+     settled (by hand, by mergiraf alone, one side's whole); then each file whose fork patch differs
+     before and after the merge, in the merge or in a commit after it. Read each with the commands
+     it prints: a hunk lost from a file no test reads (`index.css`, `AGENTS.md`) passes every check.
    - **Quick checks,** which stop it before the slow ones: the replayed conflicts (`surface --check`);
-     a test file of upstream's or the fork's that is gone (`--dropped <path>` for each one meant to
-     go); a test gone from a file the fork does not edit; a must-run test that is gone; a route tree
-     its generator writes otherwise (`verify` leaves the new one in the working tree to commit); a
-     test file no Vite project includes. Tests gone from a file the fork edits are listed to read.
+     a file of upstream's or the fork's that is gone, but not one a side had dropped or upstream
+     moved; the fork's whole edit to a file gone, or upstream's whole change to one resolved to the
+     fork's side; a test gone from a file, by its title there; a must-run test that is gone; a route
+     tree its generator writes otherwise (`verify` leaves the new one in the working tree to commit);
+     a test file no Vite project includes. A fork edit that is gone in part is only listed to read.
    - **check:changed** (the typecheck, lint and the rest) without its test steps, which it names and
-     leaves to the suite. A failure on i18n alone passes when only the fork's own copy drifts
-     ("Translation").
+     leaves to the suite. A failure on i18n passes when only the fork's own copy drifts
+     ("Translation"). Any other failed step is asked of the target, in the worktree below: one that
+     prints there all it prints here is upstream's own, and passes.
    - **GitHub's run in the suite's place:** a green run does not replace `verify` (the workflow's
      header says what it leaves out); it shortens it. With a finished `fork-tests.yml` run of exactly
      this commit, `verify` reads its reports by test name and runs here only the files it skipped a
@@ -5436,14 +5446,23 @@ it fails instead. The steps below are what the script encodes and what stays a p
      and once from the root the test files no package runs.
    - **Whose failure it is.** Each file that failed runs again alone; what fails twice runs once more
      at the target, in a worktree beside the checkout that it makes and removes. _New_ failures (fail
-     twice here, pass there or are not there) fail `verify`: fix each in a commit and run it again.
-     _Upstream's own_ (fail there too) and _unsteady_ (passed alone) do not; compare them with "Known
-     noise" and add what is missing there. A failure whose test passes only in company is new.
+     twice here, pass there or are not there) fail `verify`: fix each in a commit and run it again. So
+     do those that _fail there for another reason_, which can hide what the fork broke. _Upstream's
+     own_ (fail there with the same message) and _unsteady_ (passed alone) do not; compare them with
+     "Known noise" and add what is missing there. A failure whose test passes only in company is new.
+   - **Tests that stopped running.** A skip, a gate, a config or a shorter table keeps the suite
+     green. A test that ran before the merge, by GitHub's run of the old head, or that runs at the
+     target, and does not run here fails `verify`, unless a side took it away on purpose. Only a file
+     with a sign of it (a name that ran before, a skip, a changed fork patch) is asked about, alone, at
+     the target and, where that does not settle it, at the old head and the base, each in a worktree
+     of its own. GitHub keeps a run's reports for a week; without them the old head is asked here, and
+     only about files with such a sign or with fewer tests than titles.
    - **Tests that must run:** `MUST_RUN` in `scripts/fork/verify.ts` names the fork tests that guard
      what breaks in silence, and `verify` fails when one of them did not run or was skipped. Add a
      test there when nothing else would show the break.
    - Each result is saved as it ends, in the git common dir. When a run is cut short, `--resume` goes
-     on from there for the same commit; a new commit starts over.
+     on from there for the same commit, and runs again what ended red with no failure to name; a new
+     commit starts over.
    - `vp run i18n:check` is expected to fail on fork keys only; see "Translation". What none of these
      reach (a live run, the build) is steps 6 and 7.
 6. **Live check:** on a dev server on an isolated home, never `~/.t3`. Reseed it first, since the
