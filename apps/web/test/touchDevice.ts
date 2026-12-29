@@ -79,6 +79,13 @@ export const isShown = (locator: Locator) => {
 
 type Point = { readonly x: number; readonly y: number };
 
+/** CDP counts from the browser page; the tests run in a frame of it. */
+const onBrowserPage = ({ x, y }: Point): Point => {
+  const frame = window.frameElement?.getBoundingClientRect();
+  const scale = frame ? frame.width / window.innerWidth : 1;
+  return { x: (frame?.left ?? 0) + x * scale, y: (frame?.top ?? 0) + y * scale };
+};
+
 /**
  * A finger from one point to another, as the browser hears one: hit-testing, native scrolling and
  * pointer cancels included. `during` runs before the finger lifts; `end: "touchCancel"` is the
@@ -99,25 +106,18 @@ export async function swipe(
     readonly end?: "touchEnd" | "touchCancel";
   } = {},
 ): Promise<void> {
-  // CDP counts from the browser page; the tests run in a frame of it.
-  const frame = window.frameElement?.getBoundingClientRect();
-  const scale = frame ? frame.width / window.innerWidth : 1;
-  const at = ({ x, y }: Point) => ({
-    x: (frame?.left ?? 0) + x * scale,
-    y: (frame?.top ?? 0) + y * scale,
-  });
   // Each event says when it happened, so a flick is as fast as asked however slowly CDP answers.
   let timestamp = Date.now() / 1000;
   const send = (
     type: "touchStart" | "touchMove" | "touchEnd" | "touchCancel",
     touchPoints: Point[],
   ) => cdp().send("Input.dispatchTouchEvent", { type, touchPoints, timestamp });
-  await send("touchStart", [at(from)]);
+  await send("touchStart", [onBrowserPage(from)]);
   for (let step = 1; step <= steps; step++) {
     timestamp += stepMs / 1000;
     const along = step / steps;
     await send("touchMove", [
-      at({ x: from.x + (to.x - from.x) * along, y: from.y + (to.y - from.y) * along }),
+      onBrowserPage({ x: from.x + (to.x - from.x) * along, y: from.y + (to.y - from.y) * along }),
     ]);
   }
   await during?.();
@@ -129,15 +129,35 @@ export async function swipe(
   await lifted;
 }
 
-/** A finger held on a point and lifted, through the browser's own gesture: it selects, or opens a menu. */
-export async function press(point: Point, holdMs: number): Promise<void> {
-  const frame = window.frameElement?.getBoundingClientRect();
-  const scale = frame ? frame.width / window.innerWidth : 1;
-  await cdp().send("Input.synthesizeTapGesture", {
-    x: Math.round((frame?.left ?? 0) + point.x * scale),
-    y: Math.round((frame?.top ?? 0) + point.y * scale),
-    duration: holdMs,
-    tapCount: 1,
-    gestureSourceType: "touch",
+/** A finger's tap, which the browser makes a click of. */
+export const tap = (point: Point): Promise<void> => swipe(point, point, { steps: 0 });
+
+/**
+ * A finger held on a point until the browser's long press, then lifted: it selects a word, or opens a
+ * menu. The mouse stands in for the finger, as only its hold is a long press on macOS and on Linux: one
+ * by touch events ends as a tap, and `Input.synthesizeTapGesture` makes no gesture at all on Linux.
+ */
+export async function longPress(point: Point): Promise<void> {
+  const heard = (type: string) =>
+    new Promise((resolve) => window.addEventListener(type, resolve, { once: true, capture: true }));
+  // Not awaited: the browser leaves a mouse command that became a touch without an answer.
+  const mouse = (type: "mousePressed" | "mouseReleased") =>
+    void cdp().send("Input.dispatchMouseEvent", {
+      type,
+      ...onBrowserPage(point),
+      button: "left",
+      buttons: type === "mousePressed" ? 1 : 0,
+      clickCount: 1,
+    });
+  await cdp().send("Emulation.setEmitTouchEventsForMouse", {
+    enabled: true,
+    configuration: "mobile",
   });
+  const menu = heard("contextmenu");
+  mouse("mousePressed");
+  await menu;
+  const lift = heard("touchend");
+  mouse("mouseReleased");
+  await lift;
+  await cdp().send("Emulation.setEmitTouchEventsForMouse", { enabled: false });
 }

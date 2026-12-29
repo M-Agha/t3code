@@ -4,7 +4,7 @@ import { page } from "vite-plus/test/browser";
 import "~/index.css";
 
 import { render } from "../../../test/render";
-import { emulateDevice, PHONE, press } from "../../../test/touchDevice";
+import { emulateDevice, longPress, PHONE, tap } from "../../../test/touchDevice";
 import { getSyntaxHighlighterPromise } from "~/lib/syntaxHighlighting";
 import ReadOnlySourcePreview from "./ReadOnlySourcePreview";
 
@@ -30,14 +30,14 @@ it("a long press on a line shows Quote below it, and a tap quotes the line", asy
     // The highlighter's workers start first.
   }, 10_000);
   const box = row.getBoundingClientRect();
-  await press({ x: box.left + 10, y: box.top + box.height / 2 }, 900);
+  await longPress({ x: box.left + 10, y: box.top + box.height / 2 });
   const bar = page.getByRole("toolbar", { name: "Selection actions" });
   await expect.element(bar).toBeVisible();
   expect(bar.element().getBoundingClientRect().top).toBeGreaterThanOrEqual(box.bottom + 30);
   const quote = bar.getByRole("button", { name: "Quote selection in composer" });
   const target = quote.element().getBoundingClientRect();
   expect(target.height).toBeGreaterThanOrEqual(44);
-  await press({ x: target.left + 20, y: target.top + 20 }, 50);
+  await tap({ x: target.left + 20, y: target.top + 20 });
   await vi.waitFor(() =>
     expect(onQuoteSelection).toHaveBeenCalledWith(
       expect.objectContaining({ startLine: 4, endLine: 4 }),

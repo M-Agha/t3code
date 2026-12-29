@@ -3,10 +3,8 @@ import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { fakeTimers } from "../../test/render";
-import { emulateDevice, PHONE, press } from "../../test/touchDevice";
+import { emulateDevice, longPress, PHONE } from "../../test/touchDevice";
 import { observeSelectionActions } from "./selectionActions";
-
-const HOLD_MS = 900;
 
 /** A line, a link and a picture, and one action that is shown while the observer says so. */
 const observed = () => {
@@ -302,7 +300,7 @@ it("shows none for a hold on a link or a picture, nor for a finger outside", asy
   const { element, line, send, select, shown } = observed();
   const hold = async (target: Element) => {
     const box = target.getBoundingClientRect();
-    await press({ x: box.left + 20, y: box.top + box.height / 2 }, HOLD_MS);
+    await longPress({ x: box.left + 20, y: box.top + box.height / 2 });
     wait();
   };
   // The same hold selects a word of the text.
@@ -326,7 +324,14 @@ it("shows none for a hold on a link or a picture, nor for a finger outside", asy
 
 it("leaves a mouse as it was: a right click ends them, and so does a resize", async () => {
   using _timers = fakeTimers();
-  const { line, action, send, select, shown, isShown } = observed();
+  const { line, action, actions, send, select, shown, isShown } = observed();
+  // A drag that leaves the window ends there, wherever the button comes up.
+  send("pointerdown", line, "mouse");
+  await select(8);
+  window.dispatchEvent(new Event("blur"));
+  window.dispatchEvent(new MouseEvent("mouseup", { detail: 1 }));
+  wait();
+  expect(shown).not.toHaveBeenCalled();
   const doubleClick = async () => {
     await userEvent.dblClick(line, { position: { x: 20, y: 12 } });
     wait();
@@ -338,10 +343,12 @@ it("leaves a mouse as it was: a right click ends them, and so does a resize", as
   send("pointerdown", action, "mouse");
   await select(0);
   expect(isShown()).toBe(true);
+  actions.selectionChanged();
+  expect(isShown()).toBe(true);
   send("pointerup", action, "mouse");
   await doubleClick();
   await userEvent.click(line, { button: "right", position: { x: 20, y: 12 } });
-  await select(8);
+  await select(14);
   wait();
   expect(isShown()).toBe(false);
   // The keyboard's menu key.
@@ -350,7 +357,7 @@ it("leaves a mouse as it was: a right click ends them, and so does a resize", as
   expect(isShown()).toBe(false);
   await doubleClick();
   window.dispatchEvent(new Event("resize"));
-  await select(8);
+  await select(14);
   wait();
   expect(isShown()).toBe(false);
 });

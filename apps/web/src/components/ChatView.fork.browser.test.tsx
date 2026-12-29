@@ -93,9 +93,10 @@ import {
   emulateMouseBesideTouch,
   IPAD_PORTRAIT,
   isShown,
+  longPress,
   PHONE,
-  press,
   swipe,
+  tap,
 } from "../../test/touchDevice";
 import appCss from "../index.css?inline";
 import { act, fakeTimers, render, stubGlobal } from "../../test/render";
@@ -2030,7 +2031,6 @@ const centreOf = (element: Element) => {
   const box = element.getBoundingClientRect();
   return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
 };
-const HOLD_MS = 900;
 
 const citeButton = selectionBar.getByRole("button", { name: "Cite selection in composer" });
 const quoted = page.getByTestId("composer-editor");
@@ -2052,7 +2052,7 @@ const expectBarOutOfTheWay = () => {
 
 it("a long press on a reply shows Cite below the word, and a tap on it quotes the word", async () => {
   const { word } = await openReplyToHold("thread-cite-a");
-  await press(word, HOLD_MS);
+  await longPress(word);
   expect(selectedText()).toBe("Answer");
   await expect.element(selectionBar).toBeVisible();
   expectBarOutOfTheWay();
@@ -2063,7 +2063,7 @@ it("a long press on a reply shows Cite below the word, and a tap on it quotes th
   });
   expect(sizes.length).toBeGreaterThan(1);
   expect(Math.min(...sizes)).toBeGreaterThanOrEqual(44);
-  await press(centreOf(citeButton.element()), 50);
+  await tap(centreOf(citeButton.element()));
   await expect.element(quoted).toHaveTextContent("Answer");
   await expect.element(selectionBar).not.toBeInTheDocument();
 });
@@ -2075,7 +2075,7 @@ it("a tap on Cite quotes the word though the turn ends under the finger", async 
   const working = page.getByText(/^Working/);
   await expect.element(working).toBeVisible();
   const reply = page.getByText(`Answer 0 for ${name}.`).element().getBoundingClientRect();
-  await press({ x: reply.left + 20, y: reply.top + reply.height / 2 }, HOLD_MS);
+  await longPress({ x: reply.left + 20, y: reply.top + reply.height / 2 });
   await expect.element(selectionBar).toBeVisible();
   const cite = centreOf(citeButton.element());
   const { id, runs } = threadWithHistory(name, 1);
@@ -2114,7 +2114,7 @@ it("a word right above the composer has the bar over the browser's own", async (
   chatList().scrollTop -= room() - 20;
   await vi.waitFor(() => expect(room()).toBeCloseTo(20, 0));
   const box = line.getBoundingClientRect();
-  await press({ x: box.left + 20, y: box.top + 11 }, HOLD_MS);
+  await longPress({ x: box.left + 20, y: box.top + 11 });
   await expect.element(selectionBar).toBeVisible();
   expect(selectedText()).not.toBe("");
   expectBarOutOfTheWay();
@@ -2135,9 +2135,9 @@ const expectCommentBoxInReach = () =>
 
 it("the comment box of a quote takes words with the keyboard up", async () => {
   const { view, word } = await openReplyToHold("thread-cite-c");
-  await press(word, HOLD_MS);
+  await longPress(word);
   await expect.element(selectionBar).toBeVisible();
-  await press(centreOf(citeButton.element()), 50);
+  await tap(centreOf(citeButton.element()));
   await expect.element(commentBox).toBeVisible();
   await page.viewport(PHONE.width, 520);
   await expectCommentBoxInReach();
@@ -2162,9 +2162,9 @@ it("the comment box stands on the composer that closes under it", async () => {
   await chatAtRest();
   line.scrollIntoView({ block: "center" });
   await chatAtRest();
-  await press(word(), HOLD_MS);
+  await longPress(word());
   await expect.element(selectionBar).toBeVisible();
-  await press(centreOf(citeButton.element()), 50);
+  await tap(centreOf(citeButton.element()));
   await expect.element(commentBox).toBeVisible();
   const closed = () => document.querySelector('[data-chat-composer-mobile-collapsed="true"]');
   expect(closed()).toBeNull();
