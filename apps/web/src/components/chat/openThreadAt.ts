@@ -16,7 +16,7 @@ import type { TimelineRowSharedState } from "./timelineRowContext";
  * that opener, not before it: the opener drops a click the user has moved on from. "unavailable"
  * shows no timeline, and a jump left waiting would land long after, once that machine is paired.
  */
-export const startJumpWhereOpened = async (
+const startJumpWhereOpened = async (
   viaEnvironmentId: EnvironmentId,
   target: ScopedThreadRef,
   messageId: string,
