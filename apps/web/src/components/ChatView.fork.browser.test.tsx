@@ -1840,6 +1840,7 @@ it.each([
 async function openHeader(
   size: { readonly width: number; readonly height: number },
   touch: boolean,
+  origin: Pick<FakeThread, "linkOrigin"> = {},
 ): Promise<AsyncDisposable> {
   const stack = new AsyncDisposableStack();
   const style = document.createElement("style");
@@ -1849,6 +1850,7 @@ async function openHeader(
   const thread = {
     ...threadWithHistory("thread-header", 1),
     title: "Retry queue backoff with jitter",
+    ...origin,
   };
   stack.use(installFakeEnvironment([thread]));
   stack.use(await emulateDevice(size, { touch }));
@@ -1890,6 +1892,26 @@ it.each([
         expect(apart, `${a.name} overlaps ${b.name}`).toBe(true);
       }
     }
+  },
+);
+
+it.each([
+  ["360", { width: 360, height: 780 }],
+  ["412", PHONE],
+] as const)(
+  "on a %s px phone a tap on the title opens its menu in a thread from another machine",
+  async (_, size) => {
+    await using _header = await openHeader(size, true, {
+      linkOrigin: { sessionId: "s", label: "T3 Code · Studio-Mac-mini", access: "full-access" },
+    });
+    const title = page.getByRole("button", { name: /^Thread actions for / });
+    const { left, top, width, height } = title.element().getBoundingClientRect();
+    expect(width).toBeGreaterThanOrEqual(100);
+    const middle = { x: left + width / 2, y: top + height / 2 };
+    await swipe(middle, middle, { steps: 0 });
+    await vi.waitFor(() =>
+      expect(document.querySelector('[data-context-menu="true"]')?.textContent).toContain("Rename"),
+    );
   },
 );
 

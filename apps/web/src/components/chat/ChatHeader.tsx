@@ -26,7 +26,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { isTrailingDoubleClick } from "../Sidebar.logic";
-import { Badge } from "../ui/badge";
+import { ThreadLinkOriginChip as Badge } from "./ThreadLinkOriginChip"; // Fork (Tundra on the phone)
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { toastManager } from "../ui/toast";
 import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
@@ -405,7 +405,8 @@ export const ChatHeader = memo(function ChatHeader({
             </WorkspaceBreadcrumbSeparator>
           </>
         ) : null}
-        <WorkspaceBreadcrumbItem current className="min-w-10 flex-1">
+        {/* Fork (Tundra on the phone): `min-w-28`, so a long project name leaves the title its room. */}
+        <WorkspaceBreadcrumbItem current className="min-w-28 flex-1">
           {renamingTitle !== null ? (
             <input
               autoFocus

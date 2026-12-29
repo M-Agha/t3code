@@ -114,6 +114,7 @@ reasons are the ones they accepted.
 | `(fork) phone: a swipe closes the sidebar and the right panel's sheet`                                | Tundra on the phone           |
 | `(fork) phone: a Paste button puts the clipboard into the message`                                    | Tundra on the phone           |
 | `(fork) phone: on Android a picture button takes the Paste button's place`                            | Tundra on the phone           |
+| `(fork) phone: the title keeps its room beside the origin chip`                                       | Tundra on the phone           |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
@@ -3582,6 +3583,21 @@ Safari: what only a device can show is in each item.
   closes", "on a phone's touch screen the header's menu opens the terminal, closes, …" (the Terminal item is `closeOnClick`, which Base UI's checkbox items are not by default),
   "with no project, the header's menu offers no terminal", and "… the header keeps its toggles as they are" (a mouse in the desktop and in a phone-width window,
   an upright iPad's touch screen, a 640 px touch screen).
+- **The title beside the origin chip.** The owner (2026-12-29), of the thread title's menu: "That menu
+  is missing when the chip 'From T3 Code · <machine>' is there". The chip never shrank, so in a
+  phone's row it took all the room and the title was 0 px wide (19 px beside the right panel of a
+  1000 px desktop window). Now the chip gives way (`chat/ThreadLinkOriginChip.tsx`): it leaves the title
+  8rem of the row the two share, is cut short with "…" to fit, and is gone where under 4rem would be
+  left of it, as on a phone held upright. And the title's part of the row is at least 7rem, not
+  upstream's 2.5rem, so a long project name is what gets cut. Both go by the row's own width, not the
+  pointer or the window, since a right panel narrows a desktop's row the same way; a row with room is
+  as upstream has it. Seams in `ChatHeader.tsx`: the import of `Badge`, which is the fork's chip under
+  upstream's name, and `min-w-28` on the title's breadcrumb item. _Rejected:_ hiding the chip under
+  640 px, which leaves the desktop's narrow row broken. Tests: `ChatHeader.fork.browser.test.tsx` (a
+  phone's rows, a long project name, beside a right panel, a desktop's) and
+  `ChatView.fork.browser.test.tsx`, "a tap on the title opens its menu in a thread from another machine".
+  Conflict guidance: if upstream uses `Badge` for something else in that file, import its own beside the
+  chip; if upstream lets the chip shrink itself, drop ours.
 - **Enter on an Android phone.** The owner (2026-12-27, Brave on a Samsung): "Enter on the phone
   actually sends the text, the prompt, and doesn't add a new line." Upstream knows an on-screen
   keyboard's Enter by its empty `code`, or by a keyboard it sees open, which it misses on Android; a
@@ -4590,6 +4606,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
        For the Paste button and Android's picture button, `apps/web/src/components/chat/ChatComposer.tsx`
        (`composerTouchButton`, in the closed composer's row and beside the paperclip, and the picture
        input) and `apps/web/src/components/chat/ComposerAttachmentStrip.tsx` (`onePicture`).
+       For the origin chip, `apps/web/src/components/chat/ChatHeader.tsx` (the `Badge` import and
+       `min-w-28`).
      - Prompt cache row (its section): `apps/web/src/components/chat/ThreadDetailsPanel.tsx`,
        `apps/web/src/components/chat/ThreadDetailsPanel.browser.test.tsx` (`ThreadDetailsContext`
        needs `cache`, so an upstream test that renders it gets `cache={null}`).
