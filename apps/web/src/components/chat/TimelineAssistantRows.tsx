@@ -298,6 +298,8 @@ function AssistantMessageMeta({
       className={cn(
         "flex items-center gap-2 text-xs tabular-nums transition-opacity duration-200",
         COARSE_POINTER_BUTTON_TARGETS,
+        // Fork (Tundra on the phone): five 44 px buttons leave the time little room; it wraps whole.
+        "pointer-coarse:flex-wrap pointer-coarse:gap-x-0 pointer-coarse:[&>p]:whitespace-nowrap",
         alwaysVisible
           ? "opacity-100"
           : "opacity-0 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/assistant:opacity-100 has-[[aria-describedby]]:opacity-100",

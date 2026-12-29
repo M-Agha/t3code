@@ -2255,6 +2255,20 @@ it("on a phone's touch screen the palette's disabled rows are as tall as the oth
   );
 });
 
+it("on a 360 px phone's touch screen a reply's time of yesterday is whole, on one line", async () => {
+  // The fixture's reply, a day later.
+  onTestFinished(() => void vi.useRealTimers());
+  vi.setSystemTime(new Date("2026-03-18T19:12:28.000Z"));
+  await using _header = await openHeader({ width: 360, height: 780 }, true);
+  const time = page.getByText(/^yesterday at \d+:\d\d/).last();
+  await expect.element(time).toBeVisible();
+  const lane = time.element().closest(".chat-content-lane")!.getBoundingClientRect();
+  const range = document.createRange();
+  range.selectNodeContents(time.element());
+  expect(range.getClientRects()).toHaveLength(1);
+  expect(range.getBoundingClientRect().right).toBeLessThanOrEqual(lane.right);
+});
+
 // The rule for a phone's screens (phoneScreens.tsx) sees only touch; a mouse has one toggle more there.
 it.each([
   ["on a touch screen", true, "More actions"],

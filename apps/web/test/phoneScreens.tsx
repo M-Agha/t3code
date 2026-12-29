@@ -455,6 +455,7 @@ export const PHONE_SCREENS: ReadonlyArray<PhoneScreen> = [
       button("Toggle thread details panel"),
       ...composer(at),
       button("Submit message"),
+      { control: "the reply's time", find: page.getByText(/^\d{1,2}:\d{2}/).last() },
     ],
   },
   {

@@ -125,6 +125,7 @@ reasons are the ones they accepted.
 | `(fork) phone: a floor holds on Linux too, and a failure names its control`                           | Tundra on the phone           |
 | `(fork) phone: the closed question card shows its question beside long key words`                     | Tundra on the phone           |
 | `(fork) phone: menus, the palette, the sidebar's foot and Submit take a finger`                       | Tundra on the phone           |
+| `(fork) phone: a reply's time is not cut beside its buttons`                                          | Tundra on the phone           |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
@@ -3576,6 +3577,8 @@ Safari: what only a device can show is in each item.
   and Copy, Copy prompt link, Edit from here and Pin under a sent message. Beside the chat on an iPad the
   foot's items are 44 px tall and 35 wide, all that five of them have of 208 px. The foot's badges stay
   on their icons, and the palette's disabled rows grow with the others.
+  With the fork's two a reply has five or six such buttons, so on touch they stand without a gap and its time
+  wraps whole below them where the lane is narrow (`AssistantMessageMeta`).
   Left as upstream has them: the sidebar's rows.
   Test: `ThreadDecisions.question-panel.browser.test.tsx`,
   "on a touch screen, a reply's actions, the question card and the composer are 44 px targets"
@@ -3583,7 +3586,7 @@ Safari: what only a device can show is in each item.
   actions and the card's controls keep their size" (the answers too);
   `ThreadPinned.browser.test.tsx`, "on a phone a sent message's pin button is a 44 px target";
   `ChatView.fork.browser.test.tsx`, "the dot of the sidebar's foot stays on its icon" and "the palette's
-  disabled rows are as tall as the others"; and the
+  disabled rows are as tall as the others", and "a reply's time of yesterday is whole, on one line"; and the
   rule "a finger has 44 px of it" on every main screen, below. Device
   only: how a real finger lands.
 - **The header on a phone.** The four header toggles were 32 px, and the three on the right took
