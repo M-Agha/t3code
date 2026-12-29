@@ -482,7 +482,7 @@ export const verifyMerge = async (options: {
       ? `Read from ${ci.what}; what it skipped or left out runs here.`
       : `It runs here: ${ci.why}.`,
   );
-  const { sorted, onlyGitHub, files, packageOf, unread, neverRan } = await runSuite({
+  const { sorted, files, packageOf, unread, neverRan } = await runSuite({
     packages: options.packages,
     github: ci.kind === "run" ? ci.jobs : null,
     expected: now,
@@ -530,8 +530,8 @@ export const verifyMerge = async (options: {
   // Red there before the merge, in the same words: the merge did not make it, and a rerun changes nothing.
   const thereBefore = ({ file, test }: Sorted) => saidOf(was?.[oldPath(file)], test);
   const wasRed = (one: Sorted) => thereBefore(one).some((said) => sameWords(said, one.message));
-  const redBefore = onlyGitHub.filter(wasRed);
-  const redNow = onlyGitHub.filter((one) => !wasRed(one));
+  const redBefore = sorted.onlyGitHub.filter(wasRed);
+  const redNow = sorted.onlyGitHub.filter((one) => !wasRed(one));
 
   const list = (what: string, failures: ReadonlyArray<Sorted>) =>
     console.log(`- ${failures.length} ${what}${todo(failures.map(failureLine))}`);
@@ -548,12 +548,12 @@ export const verifyMerge = async (options: {
     );
   if (redBefore.length > 0)
     list(
-      "red on GitHub before this merge too: each failed there at the old head with the same message, and passed alone here.",
+      "red on GitHub before this merge too: each failed there at the old head with the same message, and passed alone here or is skipped here.",
       redBefore,
     );
   if (redNow.length > 0)
     list(
-      `that failed on GitHub and passed alone here: its runner's or Linux's own, or ours. Rerun its failed jobs there, then verify --resume; one that fails again is fixed in a commit.${old.kind === "run" ? "" : ` Whether one was red there before the merge cannot be told: ${old.why}.`}`,
+      `that failed on GitHub and passed alone here or are skipped here: its runner's or Linux's own, or ours. Rerun its failed jobs there, then verify --resume; one that fails again is fixed in a commit.${old.kind === "run" ? "" : ` Whether one was red there before the merge cannot be told: ${old.why}.`}`,
       redNow.map((one) => {
         const [said] = thereBefore(one);
         return said === undefined
