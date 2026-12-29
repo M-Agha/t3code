@@ -109,11 +109,13 @@ describe("the tests that must run", () => {
       mustRunProblems(ran({ passed: ["guard > holds"], skipped: ["guard > late"] }), wanted),
     ).toEqual([expect.stringContaining("1 skipped (guard > late)")]);
   });
-  it("names only tests this tree has", () => {
-    for (const { file, within } of MUST_RUN)
-      expect(read(NodePath.join(import.meta.dirname, "../..", file))).toContain(
-        `describe("${within}"`,
-      );
+  // At the start of a line: a run's test names begin with the outermost describe.
+  it("names only describes this tree has, each at the top of its file", () => {
+    const gone = MUST_RUN.filter(
+      ({ file, within }) =>
+        !read(NodePath.join(import.meta.dirname, "../..", file)).includes(`\ndescribe("${within}"`),
+    );
+    expect(gone).toEqual([]);
   });
 });
 
