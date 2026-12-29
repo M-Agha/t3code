@@ -9,7 +9,7 @@ import * as NodePath from "node:path";
 import { checkChanged } from "./checks.ts";
 import { readCi } from "./ci.ts";
 import { DIFF, diffBodies, fail, git, gitTry, lines, ROOT_DIR } from "./git.ts";
-import { conflictsOf, withMergiraf } from "./merge.ts";
+import { conflictsOf, GENERATED, withDrivers } from "./merge.ts";
 import {
   freshProgress,
   nodeEnv,
@@ -226,9 +226,9 @@ export const verifyMerge = async (options: {
     );
 
   console.log(`\n== What the merge of ${target} left to read`);
-  const { solved, byGit } = await withMergiraf(async (mergiraf) => {
-    const conflicts = await conflictsOf(before, targetSha, mergiraf);
-    if (mergiraf === null)
+  const { solved, byGit } = await withDrivers(async (drivers) => {
+    const conflicts = await conflictsOf(before, targetSha, drivers);
+    if (drivers.mergiraf === null)
       console.log("mergiraf does not start here, so what it solved alone is not marked.");
     return conflicts;
   });
@@ -245,11 +245,13 @@ export const verifyMerge = async (options: {
       merged,
     ),
   ).map((name) =>
-    solved.includes(name)
-      ? `${name}: merged by mergiraf alone`
-      : byGit.includes(name)
-        ? `${name}: resolved by hand`
-        : `${name}: changed in the merge where nothing conflicted; that belongs in a commit after it`,
+    GENERATED.includes(name)
+      ? `${name}: kept as the fork's; the quick checks hold it to its generator`
+      : solved.includes(name)
+        ? `${name}: merged by mergiraf alone`
+        : byGit.includes(name)
+          ? `${name}: resolved by hand`
+          : `${name}: changed in the merge where nothing conflicted; that belongs in a commit after it`,
   );
   console.log(
     inMerge.length === 0
@@ -315,6 +317,10 @@ export const verifyMerge = async (options: {
   for (const { file, within, guards } of MUST_RUN)
     if (!(at("HEAD", file) ?? "").includes(`describe("${within}"`))
       problems.push(`${file} has no describe("${within}"); it guards against ${guards}`);
+  // Listing the tests loads the web app's Vite config, whose router plugin writes its route tree. One
+  // that fails only prints it, so each file goes first: one that is still gone was not written.
+  const inTree = (file: string) => NodePath.join(ROOT_DIR, file);
+  for (const file of GENERATED) NodeFS.rmSync(inTree(file), { force: true });
   // It also builds the Vitest cache the runs below share: several starting at once race to (check-changed.ts).
   const listing = NodeChildProcess.spawnSync(requireVp(ROOT_DIR), ["test", "list", "--filesOnly"], {
     cwd: ROOT_DIR,
@@ -322,6 +328,17 @@ export const verifyMerge = async (options: {
     env: nodeEnv(),
     maxBuffer: 64 * 1024 * 1024,
   });
+  const unwritten = GENERATED.filter((file) => !NodeFS.existsSync(inTree(file)));
+  for (const file of unwritten) {
+    gitTry("checkout", "HEAD", "--", file);
+    problems.push(
+      `\`vp test list --filesOnly\` did not write ${file}: its output says why, or upstream moved the file and GENERATED in scripts/fork/merge.ts has to follow`,
+    );
+  }
+  for (const file of lines(git("diff", "--name-only", "--", ...GENERATED)))
+    problems.push(
+      `${file} was not what its generator writes; it is now, in the working tree: commit it`,
+    );
   if (listing.status !== 0)
     fail(
       `vp test list failed (${listing.error?.message ?? listing.stderr.trim()}); run vp i first`,

@@ -28,6 +28,7 @@ import {
 } from "./git.ts";
 import {
   conflictsOf,
+  GENERATED,
   gitStateExists,
   mergeRefusal,
   mergeStopped,
@@ -35,7 +36,7 @@ import {
   NO_MERGIRAF,
   previewReport,
   replay,
-  withMergiraf,
+  withDrivers,
   withSeam,
 } from "./merge.ts";
 import { nodeEnv } from "./suite.ts";
@@ -1142,12 +1143,12 @@ const preview = async (args: Args): Promise<void> => {
     if (gitTry("rev-parse", "--verify", "--quiet", `${ref}^{commit}`) === null)
       fail(`no commit ${ref} here: fetch it first`);
   console.log(
-    await withMergiraf(async (mergiraf) =>
+    await withDrivers(async (drivers) =>
       previewReport(
         { ours, theirs, commits: Number(git("rev-list", "--count", `${ours}..${theirs}`)) },
-        await conflictsOf(ours, theirs, mergiraf),
+        await conflictsOf(ours, theirs, drivers),
         forkDocAt(ours),
-        mergiraf !== null,
+        drivers.mergiraf !== null,
       ),
     ),
   );
@@ -1173,11 +1174,11 @@ const merge = async (args: Args): Promise<void> => {
   if (refusal !== null) fail(refusal);
   const before = git("rev-parse", "fork/main");
   const doc = forkDocAt(before);
-  const stopped = await withMergiraf(async (mergiraf) => {
-    const { solved } = await conflictsOf(before, targetSha, mergiraf);
+  const stopped = await withDrivers(async (drivers) => {
+    const { solved } = await conflictsOf(before, targetSha, drivers);
     const status = spawnGit([
       ...RERERE,
-      ...(mergiraf?.options ?? []),
+      ...(drivers.mergiraf?.options ?? drivers.plain),
       "merge",
       "--no-ff",
       "--no-edit",
@@ -1185,14 +1186,14 @@ const merge = async (args: Args): Promise<void> => {
       mergeSubject(target),
       targetSha,
     ]);
-    if (mergiraf === null) console.log(`\n${NO_MERGIRAF}`);
+    if (drivers.mergiraf === null) console.log(`\n${NO_MERGIRAF}`);
     if (solved.length > 0)
       console.log(
         `\nMerged by mergiraf alone, where git would have stopped or merged otherwise; read each:\n${solved.map((path) => `  ${withSeam(doc, path)}`).join("\n")}`,
       );
     return status !== 0;
   });
-  const next = `Then: vp i, the fixes the merge needs as commits of their own, and node scripts/fork/upstream-sync.ts verify --target ${target}`;
+  const next = `Then: vp i, \`vp test list --filesOnly\` (it writes ${GENERATED.join(", ")} again: commit that), the fixes the merge needs as commits of their own, and node scripts/fork/upstream-sync.ts verify --target ${target}`;
   if (stopped) {
     const conflicted = lines(git("diff", "--name-only", "--diff-filter=U"));
     const remaining = new Set(lines(git(...RERERE, "rerere", "remaining")));
@@ -1224,8 +1225,8 @@ const replayHead = async (): Promise<{
     fail(
       `the replay needs tags this clone lacks: git fetch upstream --no-tags ${missing.map((tag) => `tag ${tag}`).join(" ")}`,
     );
-  const runs = await withMergiraf((mergiraf) =>
-    replay(git("rev-parse", "HEAD"), commitOf(base), CEILING.against, mergiraf),
+  const runs = await withDrivers((drivers) =>
+    replay(git("rev-parse", "HEAD"), commitOf(base), CEILING.against, drivers),
   );
   return { report: replayReport(runs, base), problem: replayProblem(runs, base) };
 };
