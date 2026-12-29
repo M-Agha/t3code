@@ -3,8 +3,14 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
-import { mergeRefusal, mergeStopped, previewReport, type MergeState } from "./merge.ts";
-import { fakeMergiraf, forkRepo, NEW } from "./testing.ts";
+import {
+  mergeRefusal,
+  mergeStopped,
+  NO_MERGIRAF,
+  previewReport,
+  type MergeState,
+} from "./merge.ts";
+import { fakeMergiraf, forkRepo, NEW, OLD, verifiableFork } from "./testing.ts";
 
 const LATER = "v0.1.19-nightly.20261229.6999";
 
@@ -41,16 +47,31 @@ describe("what a person reads", () => {
     );
     expect(report).toContain("- a.ts (FORK.md:2)");
     expect(report).toContain("- b.ts (FORK.md does not name it)");
+    expect(report).not.toContain(NO_MERGIRAF);
     const none = { byGit: [], left: [], solved: [] };
     expect(previewReport(merge, none, doc, true)).toMatch(/: no conflict\.$/);
-    expect(
-      previewReport(merge, { byGit: ["a.ts"], left: ["a.ts"], solved: [] }, doc, false),
-    ).toContain("1 file to resolve (without mergiraf).");
+    const plain = previewReport(merge, { byGit: ["a.ts"], left: ["a.ts"], solved: [] }, doc, false);
+    expect(plain).toContain("1 file to resolve (without mergiraf).");
+    expect(plain).toContain(NO_MERGIRAF);
+    // Mergiraf can stop on a file git alone merges.
+    expect(previewReport(merge, { byGit: [], left: ["a.ts"], solved: [] }, doc, true)).toContain(
+      ": 1 file to resolve",
+    );
   });
   it("says a merge that never began moved nothing", () => {
     expect(
       mergeStopped({ merging: false, conflicted: [], remembered: [], before: "abc", doc: "" }),
     ).toEqual([expect.stringContaining("fork/main is still abc")]);
+  });
+  it("sends a merge that stopped without a conflict to git's message, not to files to resolve", () => {
+    const stopped = mergeStopped({
+      merging: true,
+      conflicted: [],
+      remembered: [],
+      before: "abc",
+      doc: "",
+    });
+    expect(stopped[0]).toContain("The merge stopped without a conflict: read git's message above");
   });
 });
 
@@ -162,6 +183,21 @@ describe("merge, in a repo of its own", () => {
       expect(out).toContain("refusing to merge unrelated histories");
       expect(out).not.toContain("no conflict");
     });
+  });
+  it("replays the merge onto an older Nightly, which the fork already holds, from the fork's own base", () => {
+    forkRepo(
+      ({ dir, sync }) => {
+        const env = { MERGIRAF: fakeMergiraf(dir) };
+        expect(sync(["merge", "--target", NEW], env).status).toBe(0);
+        const plain = sync(["surface"]).out;
+        expect(plain).toMatch(new RegExp(`^${OLD} +1$`, "m"));
+        expect(plain).toMatch(/files that conflict most:\n +1 {2}a\.ts$/m);
+        expect(sync(["surface"], env).out).toMatch(new RegExp(`^${OLD} +1 +0$`, "m"));
+        const leaves = { MERGIRAF: fakeMergiraf(dir, ["a.ts"]) };
+        expect(sync(["surface"], leaves).out).toMatch(new RegExp(`^${OLD} +1 +1$`, "m"));
+      },
+      { fork: verifiableFork() },
+    );
   });
   it("previews without touching a ref, the index or the checkout", () => {
     forkRepo(({ dir, git, sync }) => {
