@@ -559,7 +559,7 @@ export const verifyMerge = async (options: {
     sorted.fresh,
   );
   list(
-    `of upstream's own: each fails at HEAD and at ${target}, and nothing of the fork's had mended it.`,
+    `of upstream's own: each fails at HEAD and at ${target}, and no run shows that the fork had mended it.`,
     fixes.upstreams,
   );
   list("unsteady: each failed once and passed alone.", sorted.unsteady);

@@ -99,6 +99,8 @@ export const filesLost = (merge: {
       const file = nowAt(path, head, other);
       const here = head.get(file);
       if (here === undefined || GENERATED.includes(file)) return [];
+      // No removal: it moved the file to where HEAD has it, and that path is a change of its own.
+      if (one.moved.get(path) === file) return [];
       if (here === merge.merged.get(file) && !merge.conflicts.includes(file)) return [];
       const own = one.files.get(path);
       const from = one.movedFrom.get(path) ?? path;
@@ -178,6 +180,14 @@ export const allThere = (titles: ReadonlyArray<string>, names: ReadonlyArray<str
     fits(true).every(isFound) &&
     left.length >= patterns.filter((pattern) => pattern === null).length
   );
+};
+/** Whether a name fits two titles that take values: the rows of one table then answer for the other's. */
+export const hasTwins = (titles: ReadonlyArray<string>, names: ReadonlyArray<string>): boolean => {
+  const tables = titles
+    .map((title) => patternOf(title, VALUE))
+    .filter((pattern) => pattern === null || pattern.includes(VALUE))
+    .map((pattern) => new RegExp(pattern === null ? "" : `(?:^| > )${pattern}$`, "s"));
+  return names.some((name) => tables.filter((table) => table.test(name)).length > 1);
 };
 export const droppedBy = (flags: ReadonlyArray<string>): Dropped => {
   const accepted = new Set<string>();
