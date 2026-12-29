@@ -456,7 +456,7 @@ export const verifyMerge = async (options: {
   );
   const ci = readCi(head);
   if (ci.kind === "running") {
-    console.log(`${ci.why}: verify --resume reads it once it has.`);
+    console.log(`${ci.why}. verify --resume reads it once it has ended.`);
     beside.close();
     return false;
   }
@@ -465,8 +465,7 @@ export const verifyMerge = async (options: {
       ? `Read from ${ci.what}; what it skipped or left out runs here.`
       : `It runs here: ${ci.why}.`,
   );
-  if (ci.kind === "run")
-    for (const job of ci.mac) console.log(`GitHub's ${job}: not read, its files run here.`);
+  for (const { said } of ci.mac) console.log(`GitHub's ${said}: not read, its files run here.`);
   const { sorted, files, packageOf, unread, unreadThere, neverRan } = await runSuite({
     packages: options.packages,
     github: ci.kind === "run" ? ci.jobs : null,
@@ -562,6 +561,9 @@ export const verifyMerge = async (options: {
             `${line}: read ${ci.url}, then ${ci.rerun}, and verify --resume once it has ended`,
         )
       : []),
+    ...ci.mac.flatMap(({ said, todo }) =>
+      todo === null ? [] : [`GitHub's ${said}: ${todo}, and verify --resume once it has ended`],
+    ),
     ...(neverRan.length > 0 ? [`${neverRan.length} test files never ran:${todo(neverRan)}`] : []),
     ...notRun.map((line) => `must run, and did not: ${line}`),
     ...(otherwise.length > 0
