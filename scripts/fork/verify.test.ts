@@ -244,6 +244,19 @@ describe("verify, in a repo of its own", () => {
       { next: { "pkgs/a/gone.test.ts": 'it("new upstream", "pass");\n' } },
     );
   });
+  it("counts upstream's stories, which the packages run as tests", () => {
+    mergedRepo(
+      ({ git, commit, log, verify }) => {
+        git("rm", "-q", "pkgs/a/stories/Sync.story.ts");
+        commit("(fork) lose a story");
+        const { status, out } = verify([]);
+        expect(status).toBe(1);
+        expect(out).toContain("  - [ ] pkgs/a/stories/Sync.story.ts");
+        expect(logged(log)).toEqual([]);
+      },
+      { upstream: { "pkgs/a/stories/Sync.story.ts": 'it("syncs", "pass");\n' } },
+    );
+  });
   it("stops before the suite on a test file no Vite test project includes", () => {
     mergedRepo(({ commit, log, verify }) => {
       commit("(fork) a test nothing runs", { "unlisted/u.test.ts": 'it("waits", "pass");\n' });

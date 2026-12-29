@@ -176,7 +176,7 @@ const args = process.argv.slice(2);
 const root = process.cwd();
 const log = (line) => fs.appendFileSync(${JSON.stringify(log)}, line + "\\n");
 const tests = (dir) =>
-  fs.readdirSync(dir, { recursive: true }).filter((file) => /\\.test\\.tsx?$/.test(file) && !file.includes("node_modules")).map((file) => path.join(dir, file));
+  fs.readdirSync(dir, { recursive: true }).filter((file) => /\\.(test|story)\\.tsx?$/.test(file) && !file.includes("node_modules")).map((file) => path.join(dir, file));
 if (args[0] === "--version") process.exit(0);
 if (args[0] === "i") {
   fs.mkdirSync(path.join(root, "node_modules/.bin"), { recursive: true });
