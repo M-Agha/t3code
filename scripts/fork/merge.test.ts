@@ -34,7 +34,7 @@ describe("what a person reads", () => {
     const doc = "one\n`a.ts` is the seam\n";
     const report = previewReport(
       merge,
-      { byGit: ["a.ts", "b.ts"], left: ["a.ts"], solved: ["b.ts"], tree: "" },
+      { byGit: ["a.ts", "b.ts"], left: ["a.ts"], solved: ["b.ts"], tree: "", plain: "" },
       doc,
       null,
     );
@@ -44,7 +44,7 @@ describe("what a person reads", () => {
     expect(report).toContain("- a.ts (FORK.md:2)");
     expect(report).toContain("- b.ts (FORK.md does not name it)");
     expect(report).not.toContain("git's own merge");
-    const none = { byGit: [], left: [], solved: [], tree: "" };
+    const none = { byGit: [], left: [], solved: [], tree: "", plain: "" };
     expect(previewReport(merge, none, doc, null)).toMatch(/: no conflict\.$/);
     const plain = previewReport(
       merge,
@@ -329,7 +329,9 @@ describe("merge, in a repo of its own", () => {
   });
   it("names a file mergiraf leaves in conflict as one to resolve, never as one it merged", () => {
     forkRepo(({ dir, sync }) => {
-      const { status, out } = sync(["preview"], { MERGIRAF: fakeMergiraf(dir, ["a.ts"]) });
+      const { status, out } = sync(["preview"], {
+        MERGIRAF: fakeMergiraf(dir, ["a.ts"], [], ["clean.ts"]),
+      });
       expect(status, out).toBe(0);
       expect(out.split("\n")[0]).toContain("1 file to resolve, mergiraf merges 1 alone.");
       expect(out).toContain("To resolve:\n- a.ts (FORK.md:2)");
@@ -340,7 +342,7 @@ describe("merge, in a repo of its own", () => {
     forkRepo(({ dir, sync }) => {
       const data = NodePath.join(dir, "..", "data");
       const env = { MERGIRAF: fakeMergiraf(dir), XDG_DATA_HOME: data };
-      expect(sync(["preview"], env).out).toContain("mergiraf merges 2 alone");
+      expect(sync(["preview"], env).out).toContain("mergiraf merges 1 alone");
       expect(NodeFS.existsSync(data)).toBe(false);
       expect(sync(["merge", "--target", NEW], env).status).toBe(0);
       expect(NodeFS.readdirSync(data)).toEqual(["mergiraf"]);
@@ -409,7 +411,9 @@ describe("merge, in a repo of its own", () => {
         git("ls-files", "-s"),
       ];
       const was = state();
-      const { status, out } = sync(["preview"], { MERGIRAF: fakeMergiraf(dir) });
+      // One git stops on, and one the two merge otherwise.
+      const env = { MERGIRAF: fakeMergiraf(dir, [], [], ["clean.ts"]) };
+      const { status, out } = sync(["preview"], env);
       expect(status, out).toBe(0);
       expect(out.split("\n")[0]).toBe(
         "Merging upstream/main into fork/main (1 upstream commit): 0 files to resolve, mergiraf merges 2 alone.",

@@ -57,19 +57,6 @@ export const takenAway = (name: string, titles: Omit<Sides<ReadonlyArray<string>
   return named(titles.base) && !(named(titles.before) && named(titles.target));
 };
 
-/** Whether `text` lacks what a patch (its lines, marked `+` and `-`) made of the file. */
-export const patchGone = (patch: ReadonlyArray<string>, text: string): boolean => {
-  const marked = (mark: string) =>
-    patch
-      .filter((line) => line.startsWith(mark) && line.slice(1).trim() !== "")
-      .map((line) => line.slice(1));
-  const has = text.split("\n");
-  const added = marked("+");
-  return added.length > 0
-    ? lost(added, has).length > 0
-    : marked("-").some((line) => has.includes(line));
-};
-
 export interface Dropped {
   /** Whether `--dropped <path>` was given; `what` is noted as accepted. */
   readonly path: (path: string, what: string) => boolean;
