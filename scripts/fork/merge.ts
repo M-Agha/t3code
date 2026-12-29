@@ -206,6 +206,8 @@ export interface Conflicts {
   readonly solved: ReadonlyArray<string>;
   /** The tree of the merge a person would get: mergiraf's when it runs, else git's own. */
   readonly tree: string;
+  /** The tree of git's own merge. */
+  readonly plain: string;
 }
 export const conflictsOf = async (
   ours: string,
@@ -217,7 +219,13 @@ export const conflictsOf = async (
     drivers.mergiraf === null ? null : trial(ours, theirs, drivers.mergiraf.trialOptions),
   ]);
   if (structured === null)
-    return { byGit: plain.conflicted, left: plain.conflicted, solved: [], tree: plain.tree };
+    return {
+      byGit: plain.conflicted,
+      left: plain.conflicted,
+      solved: [],
+      tree: plain.tree,
+      plain: plain.tree,
+    };
   const differs = git("diff", "--name-only", "--no-renames", "-z", plain.tree, structured.tree)
     .split("\0")
     .filter((path) => path !== "");
@@ -229,6 +237,7 @@ export const conflictsOf = async (
       .filter((path) => !left.has(path))
       .toSorted(),
     tree: structured.tree,
+    plain: plain.tree,
   };
 };
 

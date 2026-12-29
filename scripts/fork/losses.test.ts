@@ -3,7 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
-import { droppedBy, lost, lostNames, patchGone, takenAway, testTitles } from "./losses.ts";
+import { droppedBy, lost, lostNames, takenAway, testTitles } from "./losses.ts";
 import { logged, mergedRepo, NEW } from "./testing.ts";
 
 describe("a test's names", () => {
@@ -52,15 +52,6 @@ describe("a test's names", () => {
     // Nothing at the base names it, so nobody took it away; nor is it another test's ending.
     expect(takenAway("api > works", { ...both, base: ["%s"], target: [] })).toBe(false);
     expect(takenAway("api > it works", { ...both, target: [] })).toBe(false);
-  });
-});
-
-describe("a side's edit", () => {
-  it("is gone when a line it added is missing, or one it removed is back", () => {
-    expect(patchGone([" x", "+fork", "+"], "x\nfork")).toBe(false);
-    expect(patchGone(["+fork", "+fork"], "fork")).toBe(true);
-    expect(patchGone([" x", "-gone"], "x")).toBe(false);
-    expect(patchGone([" x", "-gone"], "x\ngone")).toBe(true);
   });
 });
 
@@ -246,6 +237,8 @@ describe("verify fails on what a merge lost, before the suite", () => {
           /- \[ \] a\.ts: mergiraf merged it, and the merge commit has it otherwise/,
         );
         // Without mergiraf nothing says that it had a part in it.
+        // The fork kept what upstream deleted: that is upstream's change gone.
+        expect(out).toMatch(/upstream's change to these is gone[^\n]*\n\s+- \[ \] kept\.txt\n/);
         const plain = sync(["verify", "--target", NEW]).out;
         expect(plain).toContain("- [ ] a.ts: resolved by hand");
         expect(NodeFS.existsSync(NodePath.join(dir, "kept.txt"))).toBe(true);
@@ -255,6 +248,96 @@ describe("verify fails on what a merge lost, before the suite", () => {
         fork: { "kept.txt": "fork\n" },
         nextDrops: ["kept.txt"],
         leaves: ["kept.txt"],
+      },
+    );
+  });
+});
+
+describe("verify asks of every file whether a side's change is gone whole, whoever settled it", () => {
+  const own = "export const own = 1;\n";
+  const numbers = (first: string, last: string) => `${first}\n2\n3\n4\n${last}\n`;
+  /** The problem that starts with `what`, with the files it lists. */
+  const named = (out: string, what: string): string[] =>
+    [
+      ...(new RegExp(`${what}[^\\n]*((?:\\n\\s+- \\[ \\] .+)+)`).exec(out)?.[1] ?? "").matchAll(
+        /\] (.+)/g,
+      ),
+    ].map(([, file = ""]) => file);
+  it("names upstream's: put back after a clean merge or mergiraf's, or left out by mergiraf itself", () => {
+    mergedRepo(
+      ({ git, commit, verify }) => {
+        const fine = verify([]);
+        expect(fine.status, fine.out).toBe(1);
+        expect(named(fine.out, "upstream's change to these is gone")).toEqual(["wrong.ts"]);
+        git("checkout", "HEAD^1", "--", "a.ts", "clean.ts", "ours-to.ts");
+        commit("(fork) the old head's copies", { "theirs-to.ts": numbers("fork", "5") });
+        const { status, out } = verify([]);
+        expect(status, out).toBe(1);
+        // early.ts is as the fork had it too, which already held upstream's change.
+        const gone = ["a.ts", "clean.ts", "ours-to.ts", "theirs-to.ts", "wrong.ts"];
+        expect(named(out, "upstream's change to these is gone")).toEqual(gone);
+        expect(out).not.toContain("the fork's edit to these is gone");
+        const accepted = verify(gone.flatMap((file) => ["--dropped", file]));
+        expect(accepted.status, accepted.out).toBe(0);
+      },
+      {
+        upstream: {
+          "wrong.ts": numbers("1", "5"),
+          "early.ts": numbers("1", "5"),
+          "ours.ts": numbers("ours", "5"),
+          "theirs.ts": numbers("1", "5"),
+        },
+        fork: {
+          "wrong.ts": numbers("fork", "5"),
+          "early.ts": numbers("fork", "5 more"),
+          "ours-to.ts": numbers("ours", "5"),
+          "theirs.ts": numbers("fork", "5"),
+        },
+        forkDrops: ["ours.ts"],
+        next: {
+          "wrong.ts": numbers("1", "5 more"),
+          "early.ts": numbers("1", "5 more"),
+          "ours.ts": numbers("ours", "5 more"),
+          "theirs-to.ts": numbers("1", "5 more"),
+        },
+        nextMoves: { "theirs.ts": "theirs-to.ts" },
+        drops: ["wrong.ts"],
+      },
+    );
+  });
+  it("names the fork's: a line that also stands elsewhere, and a file it had removed that is back", () => {
+    const options = (one: string, other: string) =>
+      `const one = {\n${one}};\n\n\n\nconst other = {\n${other}};\n`;
+    const on = "  on: true,\n";
+    mergedRepo(
+      ({ git, commit, verify }) => {
+        git("checkout", "--theirs", "--", "removed.ts");
+        git("add", "-A");
+        git("commit", "-q", "--no-verify", "--no-edit");
+        git("checkout", NEW, "--", "options.ts", "quiet.ts", "theirs-to.ts");
+        // As neither side has it: that the fork had removed it is lost all the same.
+        commit("(fork) lose five", { "again.ts": "export const own = 3;\n" });
+        const { status, out } = verify([]);
+        expect(status, out).toBe(1);
+        const gone = ["again.ts", "options.ts", "quiet.ts", "removed.ts", "theirs-to.ts"];
+        expect(named(out, "the fork's edit to these is gone")).toEqual(gone);
+        expect(out).not.toContain("upstream's change to these is gone");
+        const accepted = verify(gone.flatMap((file) => ["--dropped", file]));
+        expect(accepted.status, accepted.out).toBe(0);
+      },
+      {
+        upstream: {
+          "options.ts": options("", on),
+          "removed.ts": own,
+          "quiet.ts": own,
+          "again.ts": own,
+          "theirs.ts": numbers("1", "5"),
+        },
+        fork: { "options.ts": options(on, on), "theirs.ts": numbers("fork", "5") },
+        nextMoves: { "theirs.ts": "theirs-to.ts" },
+        forkDrops: ["removed.ts", "quiet.ts", "again.ts"],
+        next: { "removed.ts": "export const own = 2;\n" },
+        leaves: ["removed.ts"],
       },
     );
   });

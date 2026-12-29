@@ -5425,8 +5425,9 @@ it fails instead. The steps below are what the script encodes and what stays a p
      it prints: a hunk lost from a file no test reads (`index.css`, `AGENTS.md`) passes every check.
    - **Quick checks,** which stop it before the slow ones: the replayed conflicts (`surface --check`);
      a file of upstream's or the fork's that is gone, but not one a side had dropped or upstream
-     moved; the fork's whole edit to a file gone, or upstream's whole change to one resolved to the
-     fork's side; a test gone from a file, by its title there; a must-run test that is gone; a route
+     moved; the fork's whole edit to a file gone, or upstream's, in any file either side changed,
+     whoever settled it, unless git's own merge left the file so (a file one side had deleted and HEAD
+     has is such an edit gone); a test gone from a file, by its title there; a must-run test that is gone; a route
      tree its generator writes otherwise (`verify` leaves the new one in the working tree to commit);
      a test file no Vite project includes. A fork edit that is gone in part is only listed to read.
    - **check:changed** (the typecheck, lint and the rest) without its test steps, which it names and

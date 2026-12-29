@@ -223,9 +223,8 @@ describe("verify, in a repo of its own", () => {
         expect(plain).toContain(
           "git's own merge runs, and leaves more conflicts, so what it solved alone is not marked",
         );
-        // The stand-in takes the fork's side whole; what mergiraf makes of a file is seldom one side's.
-        expect(plain).toContain("- [ ] a.ts: kept as the fork's");
-        expect(out).toContain("- [ ] a.ts: the fork's own lines: 1 new, 1 gone");
+        expect(plain).toContain("- [ ] a.ts: resolved by hand");
+        expect(out).toContain("- [ ] a.ts: the fork's own lines: 0 new, 1 gone");
         expect(out).toContain("- [ ] logo.bin: a binary file whose content differs");
         expect(out.split("a binary file whose content differs")).toHaveLength(2);
       },
