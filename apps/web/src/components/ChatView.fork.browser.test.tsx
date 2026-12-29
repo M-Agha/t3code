@@ -2099,6 +2099,7 @@ async function openHeader(
   size: { readonly width: number; readonly height: number },
   touch: boolean,
   origin: Partial<Pick<FakeThread, "linkOrigin" | "items">> = {},
+  server: Parameters<typeof installFakeEnvironment>[1] = {},
 ): Promise<AsyncDisposable> {
   const stack = new AsyncDisposableStack();
   onTestFinished(() => stack.disposeAsync());
@@ -2111,7 +2112,7 @@ async function openHeader(
     title: "Retry queue backoff with jitter",
     ...origin,
   };
-  stack.use(installFakeEnvironment([thread]));
+  stack.use(installFakeEnvironment([thread], server));
   stack.use(await emulateDevice(size, { touch }));
   stack.use(await openApp(`/${ENVIRONMENT_ID}/${thread.id}`));
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
@@ -2256,18 +2257,25 @@ it("on a phone's touch screen the palette's disabled rows are 44 px high too", a
   expect(disabledPaletteRow().getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
 });
 
-it("on a phone's touch screen a palette submenu's Back ends where the field's text starts", async () => {
-  await using _header = await openHeader(PHONE, true);
-  await act(() => openCommandPalette());
-  await page.getByRole("option", { name: /^New thread in\.\.\./ }).click();
-  const back = page.getByRole("button", { name: "Back", exact: true, includeHidden: true });
-  await expect.element(back).toBeVisible();
-  const box = back.element().getBoundingClientRect();
-  expect([box.width, box.height]).toEqual([44, 44]);
-  const field = page.getByPlaceholder("Search...").element();
-  const { left } = field.getBoundingClientRect();
-  expect(box.right).toBeLessThanOrEqual(left + parseFloat(getComputedStyle(field).paddingLeft) + 1);
-});
+it.each([
+  ["a 360 px phone", { width: 360, height: 780 }],
+  ["an upright iPad", IPAD_PORTRAIT],
+  ["an iPad on its side", { width: 1180, height: 820 }],
+] as const)(
+  "on %s's touch screen a palette submenu's Back ends before the field's text",
+  async (_, size) => {
+    await using _header = await openHeader(size, true);
+    await act(() => openCommandPalette());
+    await page.getByRole("option", { name: /^New thread in\.\.\./ }).click();
+    const back = page.getByRole("button", { name: "Back", exact: true, includeHidden: true });
+    await expect.element(back).toBeVisible();
+    const box = back.element().getBoundingClientRect();
+    expect([box.width, box.height]).toEqual([44, 44]);
+    const field = page.getByPlaceholder("Search...").element();
+    const { left } = field.getBoundingClientRect();
+    expect(box.right).toBeLessThanOrEqual(left + parseFloat(getComputedStyle(field).paddingLeft));
+  },
+);
 
 it.each([
   ["a 360 px phone", { width: 360, height: 780 }],
@@ -2305,6 +2313,26 @@ it.each([
   expect(below.width).toBe(wide);
   await userEvent.click(button);
   expect(undo).toHaveBeenCalledOnce();
+});
+
+it("on a touch screen Undo is as wide as a finger where another command has its shortcut", async () => {
+  await using _header = await openHeader(
+    IPAD_PORTRAIT,
+    true,
+    {},
+    {
+      keybindings: compileResolvedKeybindingsConfig([
+        { key: "mod+z", command: "rightPanel.toggle" },
+      ]),
+    },
+  );
+  await expect.element(page.getByRole("button", { name: "Settings", exact: true })).toBeVisible();
+  onTestFinished(() => useThreadUndoNotice.setState({ notice: null }));
+  const undo = async () => undefined;
+  act(() => useThreadUndoNotice.setState({ notice: { action: "Settled", count: 1, undo } }));
+  const button = page.getByRole("button", { name: "Undo", exact: true });
+  await expect.element(button).toBeVisible();
+  expect(button.element().getBoundingClientRect().width).toBeGreaterThanOrEqual(44);
 });
 
 it("with a mouse the menus, the palette, the sidebar's foot and Copy are upstream's size", async () => {
@@ -2358,6 +2386,9 @@ it("on a 320 px phone a sent message's four buttons leave yesterday's time whole
     expect(box.right).toBeLessThanOrEqual(320);
   }
   for (const box of buttons) expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+  const said = document.createRange();
+  said.selectNodeContents(time.element());
+  expect(said.getClientRects()).toHaveLength(1);
 });
 
 it("on a phone's touch screen a code block in a sent message keeps its own buttons", async () => {

@@ -12,8 +12,12 @@
     :is([data-slot="autocomplete-input"], [data-slot="command-list"] .min-h-8) {
     min-height: 44px;
   }
-  /* A submenu's Back stands in the field, 36 px before its text. It grows over the shell's inset to the
-     palette's edge instead: a tap on the text is no Back. */
+  /* A submenu's Back stands in the field, before its text. It grows over the shell's inset to the palette's
+     edge instead, so a tap on the text is no Back. From 640 px up that is 4 px short of 44: the field's
+     padding, which is this inset and 24 px there, is made the phone's 36. */
+  [data-slot="command-dialog-popup"] [data-slot="autocomplete-input"] {
+    --command-shell-inset: 0.75rem;
+  }
   [data-slot="command-dialog-popup"] [data-slot="autocomplete-start-addon"] > button {
     --back-inset: calc(var(--command-shell-inset) * 2 + 1px);
     width: 44px;

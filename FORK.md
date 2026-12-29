@@ -131,6 +131,7 @@ reasons are the ones they accepted.
 | `(fork) phone: Undo and Back in the sidebar and the palette take a finger`                            | Tundra on the phone           |
 | `(fork) phone: a sent message's buttons wrap, and a code block keeps its own`                         | Tundra on the phone           |
 | `(fork) phone: tests for a mouse's sizes and for the closed card's two lines`                         | Tundra on the phone           |
+| `(fork) phone: a palette submenu's Back keeps off the search text on an iPad`                         | Tundra on the phone           |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
@@ -3583,7 +3584,8 @@ Safari: what only a device can show is in each item.
   foot's items are 44 px tall and 35 wide, all that five of them have of 208 px; a sixth (Issues) leaves
   each 28.5 px, as upstream's 32 px buttons are squeezed there too. The foot's badges stay on their icons.
   The icons leave Undo ("Settled, ⌘Z to undo") no room, so on touch it has a line above them while it
-  stands. A palette submenu's Back grows away from the field's text, so a tap on the text is no Back.
+  stands. A palette submenu's Back grows away from the field's text, so a tap on the text is no Back; for
+  that the text starts 36 px into the field at every width on touch (upstream: 32 px from 640 px up).
   With the fork's two a reply has five or six such buttons, so on touch they stand without a gap, and
   where the lane is narrow its time wraps whole below them (`AssistantMessageMeta`); a sent message's
   time stands above its buttons there.
