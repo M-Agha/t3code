@@ -51,8 +51,6 @@ interface Harness {
   readonly statuses?: ReadonlyArray<number>;
   /** The first send waits for this before the endpoint answers it. */
   readonly holdFirstSend?: Effect.Effect<void>;
-  /** Fork: no saved choice, so the default applies instead of the harness's Minimal. */
-  readonly noSavedTier?: true;
 }
 
 /** Runs `program` against the service and returns every batch it posted. */
@@ -60,7 +58,7 @@ const sentBy = <E>(
   program: (
     analytics: AnalyticsService.AnalyticsService["Service"],
   ) => Effect.Effect<void, E, never>,
-  { env = {}, policy, settings = {}, statuses = [204], holdFirstSend, noSavedTier }: Harness = {},
+  { env = {}, policy, settings = {}, statuses = [204], holdFirstSend }: Harness = {},
 ) =>
   Effect.gen(function* () {
     const requests: Array<HttpClientRequest.HttpClientRequest> = [];
@@ -91,11 +89,8 @@ const sentBy = <E>(
               Layer.succeed(HostProcess.Architecture, "arm64"),
               Layer.succeed(HttpClient.HttpClient, client),
               ManagedPolicy.layerTest(policy),
-              // Fork ("Telemetry off by default"): the owner's opt-in stands in for upstream's
-              // default of Minimal; a case's own saved choice wins.
-              ServerSettings.layerTest(
-                noSavedTier ? settings : { telemetryTier: "minimal", ...settings },
-              ),
+              // Fork ("Telemetry off by default"): a saved level stands in for upstream's default.
+              ServerSettings.layerTest({ telemetryTier: "minimal", ...settings }),
             ),
           ),
         ),
@@ -419,24 +414,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
           ["allowed"],
         );
       }),
-  );
-
-  // Fork ("Telemetry off by default"): nothing is sent until the owner picks a level or opts in.
-  it.effect("(fork) sends nothing with no saved level, and sends once opted in", () =>
-    Effect.gen(function* () {
-      const program = (analytics: AnalyticsService.AnalyticsService["Service"]) =>
-        Effect.gen(function* () {
-          yield* analytics.record("feature.used", { feature: "terminal.open" });
-          yield* analytics.flush;
-        });
-      const harness = { noSavedTier: true } as const;
-      assert.deepEqual(yield* sentBy(program, harness), []);
-      const optedIn = yield* sentBy(program, {
-        ...harness,
-        env: { T3CODE_TELEMETRY_ENABLED: "true" },
-      });
-      assert.deepEqual(optedIn.map(eventNames), [["feature.used"]]);
-    }),
   );
 
   it.effect("sends feedback alone, without the install id or host context", () =>

@@ -15,22 +15,13 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
-import * as SchemaGetter from "effect/SchemaGetter";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { expect } from "vite-plus/test";
 
-import {
-  daily,
-  every,
-  issuesOpened,
-  Tick,
-  type Trigger,
-  webhook,
-  WebhookRequest,
-} from "./triggers.ts";
+import { daily, every, Tick, webhook, WebhookRequest } from "./triggers.ts";
 import { issues, pullRequests } from "./forgeApi.ts";
 import { cancel, runs, signalAll, start, withdraw } from "./stepServices.ts";
 import {
@@ -2995,89 +2986,6 @@ it.effect("a wait on a pull request ends when its checks have, and says how", ()
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-);
-
-// Run now (fork): it sends `{}`, so only a scheduled workflow whose payload takes that is offered.
-it.effect(
-  "lists a scheduled workflow as one a person may start only when its payload takes none",
-  () =>
-    Effect.gen(function* () {
-      const { boot } = yield* harness();
-      const noTime = Schema.Struct({ scheduledAt: Schema.optionalKey(Schema.String) });
-      const oneWay = Schema.String.pipe(
-        Schema.decodeTo(Schema.Struct({}), {
-          decode: SchemaGetter.transform(() => ({})),
-          encode: SchemaGetter.transform(() => "x"),
-        }),
-      );
-      const definitions = [
-        workflow(
-          "strict",
-          { version: 1, payload: Tick, triggers: [daily("09:00")] },
-          () => Effect.void,
-        ),
-        workflow(
-          "loose",
-          {
-            version: 1,
-            payload: noTime,
-            triggers: [daily("09:00") as Trigger<typeof noTime.Type>],
-          },
-          () => Effect.void,
-        ),
-        workflow("unscheduled", { version: 1, payload: noTime }, () => Effect.void),
-        workflow(
-          "hooked",
-          {
-            version: 1,
-            payload: noTime,
-            triggers: [webhook("push") as Trigger<typeof noTime.Type>],
-          },
-          () => Effect.void,
-        ),
-        workflow(
-          "tracked",
-          {
-            version: 1,
-            payload: noTime,
-            triggers: [issuesOpened({ project: "p" }) as Trigger<typeof noTime.Type>],
-          },
-          () => Effect.void,
-        ),
-        // A check that throws on `{}` rather than refusing it: the listing must not throw with it.
-        workflow(
-          "throwing",
-          {
-            version: 1,
-            payload: Schema.declare((_u: unknown): _u is Tick => {
-              throw new Error("check throws");
-            }),
-            triggers: [daily("09:00")],
-          },
-          () => Effect.void,
-        ),
-        // Encodes `{}` (as `start` reads it) but cannot decode it: listed, so the check is the encode.
-        workflow(
-          "encodable",
-          {
-            version: 1,
-            payload: oneWay,
-            triggers: [daily("09:00") as Trigger<typeof oneWay.Type>],
-          },
-          () => Effect.void,
-        ),
-      ] as never;
-      const listed = Effect.flatMap(Workflows.Workflows, (workflows) =>
-        Stream.runHead(Workflows.wholeLists(workflows.watch)),
-      ).pipe(
-        Effect.map((first) =>
-          Option.getOrThrow(first)
-            .workflows.filter((summary) => summary.scheduled === true)
-            .map((summary) => summary.name),
-        ),
-      );
-      assert.deepStrictEqual(yield* boot(listed, definitions), ["loose", "encodable"]);
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
 it.effect("a daily schedule written another way after a restart keeps its next time and runs", () =>

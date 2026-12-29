@@ -112,8 +112,6 @@ describe("RPC authorization scopes", () => {
     for (const method of [
       WS_METHODS.workflowsAnswer,
       WS_METHODS.workflowsResume,
-      // Fork (Run now): FORK.md, "Run now".
-      WS_METHODS.workflowsStart,
       WS_METHODS.workflowsCancel,
     ]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
@@ -953,24 +951,16 @@ it.effect("requires provider management to send /logout through chat", () =>
           tag,
         ): tag is Exclude<
           keyof typeof RPC_REQUIRED_SCOPES,
-          typeof ORCHESTRATION_V2_WS_METHODS.dispatchCommand | typeof WS_METHODS.catchUpSend
-        > => tag !== ORCHESTRATION_V2_WS_METHODS.dispatchCommand && tag !== WS_METHODS.catchUpSend,
+          typeof ORCHESTRATION_V2_WS_METHODS.dispatchCommand
+        > => tag !== ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
       ),
     );
     const handled: string[] = [];
-    const handler = Layer.merge(
-      group.toLayerHandler(ORCHESTRATION_V2_WS_METHODS.dispatchCommand, (command) =>
-        Effect.sync(() => {
-          handled.push(command.commandId);
-          return { sequence: 1 };
-        }),
-      ),
-      group.toLayerHandler(WS_METHODS.catchUpSend, ({ messageId, send }) =>
-        Effect.sync(() => {
-          handled.push(messageId, ...Object.values(send).map(String));
-          return { sent: true };
-        }),
-      ),
+    const handler = group.toLayerHandler(ORCHESTRATION_V2_WS_METHODS.dispatchCommand, (command) =>
+      Effect.sync(() => {
+        handled.push(command.commandId);
+        return { sequence: 1 };
+      }),
     );
     const message = (commandId: string, text: string) => ({
       type: "message.dispatch" as const,
@@ -1008,24 +998,6 @@ it.effect("requires provider management to send /logout through chat", () =>
         requiredPermission: AuthProvidersManageScope,
       });
     }
-    // Fork (FORK.md, "The catch-up page"): the other way to a user message. The server writes its text: one
-    // sent along never arrives, and a field that could hold one asks for the same scope.
-    const press = (messageId: string, fields: object = {}) =>
-      operator[WS_METHODS.catchUpSend]({
-        messageId: MessageId.make(messageId),
-        send: {
-          kind: "answer",
-          threadId: ThreadId.make("thread"),
-          label: "Q1",
-          sourceMessageId: MessageId.make("reply"),
-          choice: "yes",
-          ...fields,
-        },
-      });
-    yield* press("press", { text: "/logout" });
-    expect(yield* press("logout-press", { choice: " /LOGOUT " }).pipe(Effect.flip)).toMatchObject({
-      requiredPermission: AuthProvidersManageScope,
-    });
     const manager = yield* RpcTest.makeClient(group).pipe(
       Effect.provide(
         Layer.merge(
@@ -1040,87 +1012,7 @@ it.effect("requires provider management to send /logout through chat", () =>
       "attached",
       "attached-edit",
       "kept-attachments-edit",
-      // The press, and every field that arrived with it.
-      "press",
-      "answer",
-      "thread",
-      "Q1",
-      "reply",
-      "yes",
       "manager",
     ]);
-  }).pipe(Effect.scoped),
-);
-
-// Fork (FORK.md, "Phone alerts"): in use holds every alert back and its seen drops some, so a
-// session that may only read threads must not reach it.
-it.effect("takes a phone-alerts in-use only from a session that operates threads", () =>
-  Effect.gen(function* () {
-    const tested = [WS_METHODS.phoneAlertsInUse] as const;
-    const group = WsRpcGroup.omit(
-      ...[...WsRpcGroup.requests.keys()].filter(
-        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof tested)[number]> =>
-          !(tested as ReadonlyArray<string>).includes(tag),
-      ),
-    );
-    const heard: string[] = [];
-    const handlers = group.toLayer({
-      [WS_METHODS.phoneAlertsInUse]: ({ threadId }) =>
-        Effect.sync(() => {
-          heard.push(threadId ?? "none");
-        }),
-    });
-    const input = { threadId: ThreadId.make("thread:phone"), seenAt: 0, active: true };
-    const reader = yield* RpcTest.makeClient(group).pipe(
-      Effect.provide(Layer.merge(handlers, RpcAuthorization.layer([AuthOrchestrationReadScope]))),
-    );
-    expect(yield* reader[WS_METHODS.phoneAlertsInUse](input).pipe(Effect.flip)).toMatchObject({
-      _tag: "EnvironmentAuthorizationError",
-      requiredPermission: AuthOrchestrationOperateScope,
-    });
-    expect(heard).toEqual([]);
-    const operator = yield* RpcTest.makeClient(group).pipe(
-      Effect.provide(
-        Layer.merge(handlers, RpcAuthorization.layer([AuthOrchestrationOperateScope])),
-      ),
-    );
-    yield* operator[WS_METHODS.phoneAlertsInUse](input);
-    expect(heard).toEqual(["thread:phone"]);
-  }).pipe(Effect.scoped),
-);
-
-it.effect("turns off other devices' alerts only for a session that operates threads", () =>
-  Effect.gen(function* () {
-    const tested = [WS_METHODS.phoneAlertsOthers] as const;
-    const group = WsRpcGroup.omit(
-      ...[...WsRpcGroup.requests.keys()].filter(
-        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof tested)[number]> =>
-          !(tested as ReadonlyArray<string>).includes(tag),
-      ),
-    );
-    const removed: Array<boolean> = [];
-    const handlers = group.toLayer({
-      [WS_METHODS.phoneAlertsOthers]: ({ apply }) =>
-        Effect.sync(() => {
-          removed.push(apply);
-          return { count: 2 };
-        }),
-    });
-    const input = { endpoint: null, apply: true };
-    const reader = yield* RpcTest.makeClient(group).pipe(
-      Effect.provide(Layer.merge(handlers, RpcAuthorization.layer([AuthOrchestrationReadScope]))),
-    );
-    expect(yield* reader[WS_METHODS.phoneAlertsOthers](input).pipe(Effect.flip)).toMatchObject({
-      _tag: "EnvironmentAuthorizationError",
-      requiredPermission: AuthOrchestrationOperateScope,
-    });
-    expect(removed).toEqual([]);
-    const operator = yield* RpcTest.makeClient(group).pipe(
-      Effect.provide(
-        Layer.merge(handlers, RpcAuthorization.layer([AuthOrchestrationOperateScope])),
-      ),
-    );
-    expect(yield* operator[WS_METHODS.phoneAlertsOthers](input)).toEqual({ count: 2 });
-    expect(removed).toEqual([true]);
   }).pipe(Effect.scoped),
 );

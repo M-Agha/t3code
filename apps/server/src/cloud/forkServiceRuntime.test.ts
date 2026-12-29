@@ -2670,7 +2670,7 @@ it.layer(NodeServices.layer)("leaving the fork", (it) => {
 it.layer(NodeServices.layer)("t3 service install on a fork build", (it) => {
   // BootService on a temporary home: a runtime's --version and preflight run for real, launchctl
   // only answers.
-  const harness = Effect.fn(function* () {
+  const harness = Effect.fn(function* (platform: NodeJS.Platform = "darwin") {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const realRunner = yield* ProcessRunner.ProcessRunner;
@@ -2688,7 +2688,7 @@ it.layer(NodeServices.layer)("t3 service install on a fork build", (it) => {
               if (!(input.command === "launchctl" && input.args[0]?.startsWith("print"))) {
                 commands.push(`${input.command} ${input.args.join(" ")}`);
               }
-              return fakeResult();
+              return fakeResult(input.command === "loginctl" ? "yes\n" : "");
             }),
     });
     const service = (cliVersion: string) =>
@@ -2701,7 +2701,7 @@ it.layer(NodeServices.layer)("t3 service install on a fork build", (it) => {
         Effect.provideService(ProcessRunner.ProcessRunner, runner),
         Effect.provide(
           Layer.mergeAll(
-            Layer.succeed(HostProcess.Platform, "darwin"),
+            Layer.succeed(HostProcess.Platform, platform),
             Layer.succeed(HostProcess.Architecture, "arm64"),
             Layer.succeed(HostProcess.UserId, 501),
             Layer.succeed(HostProcess.ExecutablePath, "/usr/bin/t3"),
@@ -2876,6 +2876,27 @@ it.layer(NodeServices.layer)("t3 service install on a fork build", (it) => {
         // A file there that is not executable counts as none.
         yield* fs.writeFileString(holder, "");
         assert.isTrue((yield* (yield* service(versions.current)).status).current);
+      }).pipe(Effect.provide(ProcessRunner.layer)),
+  );
+
+  it.effect.skipIf(skipOnWindows)(
+    "leaves a systemd unit's ExecStart alone when the fork's grant holder is present",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { home, baseDir, service } = yield* harness("linux");
+        assert.equal((yield* seed(home, standInRuntime(versions.current))).code, 0);
+        const holder = path.join(baseDir, "runtime", FORK_GRANT_HOLDER_FILE);
+        yield* fs.writeFileString(holder, "#!/bin/sh\n");
+        yield* fs.chmod(holder, 0o755);
+        const plan = yield* (yield* service(versions.current)).install();
+        const { entryPath } = pinnedRuntimePaths(path, baseDir, versions.current, "linux");
+        assert.deepEqual(plan.program, [entryPath, "__service-launcher"]);
+        assert.include(
+          yield* fs.readFileString(plan.unitPath),
+          `ExecStart=${entryPath} __service-launcher`,
+        );
       }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 });
