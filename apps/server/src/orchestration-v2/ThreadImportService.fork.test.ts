@@ -124,11 +124,15 @@ const importWith = (afterHistory: (threadId: ThreadId) => Effect.Effect<void>) =
   );
 
 /** The same with real rows, one parked item, once `before` has run between the history and them. */
-const importAfter = (before: (threadId: ThreadId) => Effect.Effect<void>) =>
+const importAfter = (
+  before: (threadId: ThreadId) => Effect.Effect<void>,
+  changes: { readonly continuationPrompt?: undefined } = {},
+) =>
   importsWithTrackerRows.pipe(
     Effect.flatMap((imports) =>
       imports.importThread({
         ...request,
+        ...changes,
         forkThreadRows: {
           questions: [],
           revisions: [],
@@ -241,6 +245,18 @@ it.effect("two imports of one move at once write its rows once and start one fir
       const { runs, messages } = yield* projections.getThreadProjection(made.threadId);
       assert.lengthOf(runs, 1);
       assert.lengthOf(messages, history.length + 1);
+    }).pipe(Effect.provide(layerFor(dispatched)));
+  }),
+);
+
+it.effect("an import without a prompt writes its rows and sends nothing", () =>
+  Effect.gen(function* () {
+    const dispatched = yield* Ref.make<ReadonlyArray<CommandId>>([]);
+    yield* Effect.gen(function* () {
+      const moved = yield* importAfter(() => Effect.void, { continuationPrompt: undefined });
+      assert.isNull(moved.runId);
+      assert.deepEqual(yield* parkedIn(moved.threadId), ["Check the CI logs."]);
+      assert.isEmpty(yield* Ref.get(dispatched));
     }).pipe(Effect.provide(layerFor(dispatched)));
   }),
 );

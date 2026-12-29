@@ -1,5 +1,4 @@
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
-import { threadMoveMessageId } from "@t3tools/contracts/orchestratorMcp";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -32,9 +31,9 @@ export const withBeforeFirstRun = Effect.fn("ThreadImportService.withBeforeFirst
 >(make: Effect.Effect<ThreadImportService["Service"], E, R>) {
   const threads = yield* ThreadManagementService;
   const moves = yield* KeyedLock.make<string>();
+  // The one message an import sends is its continuation.
   const dispatch: typeof threads.dispatch = (command) =>
-    command.type === "message.dispatch" &&
-    command.messageId === threadMoveMessageId(command.threadId)
+    command.type === "message.dispatch"
       ? runBefore(command.threadId).pipe(Effect.andThen(threads.dispatch(command)))
       : threads.dispatch(command);
   const imports = yield* make.pipe(
