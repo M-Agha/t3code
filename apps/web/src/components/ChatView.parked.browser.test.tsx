@@ -13,6 +13,7 @@ import {
   collectComposerContextReferences,
   projectComposerContextForProvider,
 } from "@t3tools/shared/composerContextReferences";
+import type { TiptapEditorHTMLElement } from "@tiptap/core";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -128,6 +129,19 @@ async function openThread(name: string, ...parked: ReadonlyArray<ThreadParkedIte
 
 const editor = () => page.getByTestId("composer-editor");
 
+/**
+ * Presses Home or End and waits until the editor has the caret there. Off a Mac the browser moves it and
+ * the editor reads that a task later, so a key pressed in between acts at the old place.
+ */
+const moveCaret = async (key: "{Home}" | "{End}") => {
+  await userEvent.keyboard(key);
+  const { editor: tiptap } = document.querySelector<TiptapEditorHTMLElement>(".tiptap")!;
+  await vi.waitFor(() => {
+    const { focusNode, focusOffset } = document.getSelection()!;
+    expect(tiptap!.state.selection.head).toBe(tiptap!.view.posAtDOM(focusNode!, focusOffset));
+  });
+};
+
 async function addToDraft(text = "Add a doctor check") {
   await userEvent.click(page.getByRole("button", { name: `Add to draft: ${text}` }));
 }
@@ -144,13 +158,15 @@ it("carries an added item's record in the send, and an undo after a delete bring
 
   // Deleting the chip in the composer takes the item out of the draft; undo puts it back.
   await userEvent.click(editor());
-  await userEvent.keyboard("{End}{Backspace}{Backspace}");
+  await moveCaret("{End}");
+  await userEvent.keyboard("{Backspace}{Backspace}");
   await vi.waitFor(() => expect(view.draft()?.parkedContexts ?? []).toEqual([]));
   await expect.element(page.getByText(/In draft/)).not.toBeInTheDocument();
   await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
   await vi.waitFor(() => expect(view.draft()?.parkedContexts).toHaveLength(1));
 
-  await userEvent.keyboard("{End} please");
+  await moveCaret("{End}");
+  await userEvent.keyboard(" please");
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() =>
     expect(dispatchedCommands().map((command) => command.type)).toContain("message.dispatch"),
@@ -232,7 +248,8 @@ it("brings back a long item's chip on undo when its 200th character is a space",
   await addToDraft(ariaItemText(text));
   await vi.waitFor(() => expect(view.chips()).toHaveLength(1));
   await userEvent.click(editor());
-  await userEvent.keyboard("{End}{Backspace}{Backspace}");
+  await moveCaret("{End}");
+  await userEvent.keyboard("{Backspace}{Backspace}");
   await vi.waitFor(() => expect(view.draft()?.parkedContexts ?? []).toEqual([]));
   await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
   await vi.waitFor(() =>
@@ -269,10 +286,12 @@ it("leaves a deleted chip out of an undo once its item was edited", async () => 
   await addToDraft();
   await vi.waitFor(() => expect(view.chips()).toHaveLength(1));
   await userEvent.click(editor());
-  await userEvent.keyboard("{End}tail");
+  await moveCaret("{End}");
+  await userEvent.keyboard("tail");
   await vi.waitFor(() => expect(view.draft()?.prompt).toMatch(/\) tail$/));
   // Forward-delete the chip from the start of the line.
-  await userEvent.keyboard("{Home}{Delete}");
+  await moveCaret("{Home}");
+  await userEvent.keyboard("{Delete}");
   await vi.waitFor(() => expect(view.chips()).toEqual([]));
   await view.push(item({ text: "Notch check", updatedAt: "2026-01-01T00:01:00.000Z" }));
   await vi.waitFor(() => expect(page.getByText(/In draft/).query()).toBeNull());
@@ -297,7 +316,8 @@ it("leaves an older chip out of an undo once a newer chip of its item replaced i
   await addToDraft();
   await vi.waitFor(() => expect(view.chips()).toHaveLength(1));
   await userEvent.click(editor());
-  await userEvent.keyboard("{End}{Backspace}{Backspace}");
+  await moveCaret("{End}");
+  await userEvent.keyboard("{Backspace}{Backspace}");
   await vi.waitFor(() => expect(view.chips()).toEqual([]));
   await view.push(item({ text: "Notch check", updatedAt: "2026-01-01T00:01:00.000Z" }));
   await addToDraft("Notch check");
@@ -326,7 +346,8 @@ it("keeps the text beside two chips an undo leaves out together", async () => {
   await addToDraft("Bump the runner");
   await vi.waitFor(() => expect(view.chips()).toHaveLength(2));
   await userEvent.click(editor());
-  await userEvent.keyboard("{End}{Backspace}x");
+  await moveCaret("{End}");
+  await userEvent.keyboard("{Backspace}x");
   await vi.waitFor(() => expect(view.draft()?.prompt).toMatch(/\)x$/));
   await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}{Backspace}");
   await vi.waitFor(() => expect(view.draft()?.prompt ?? "").toBe(""));
@@ -361,7 +382,8 @@ it("leaves no parked chip without its record after a stash restore or a paste", 
   await addToDraft();
   await vi.waitFor(() => expect(view.chips()).toHaveLength(1));
   await userEvent.click(editor());
-  await userEvent.keyboard("{End}soon");
+  await moveCaret("{End}");
+  await userEvent.keyboard("soon");
 
   // Stash and restore: the stash keeps no parked record, so the chip goes with it.
   await userEvent.keyboard("{ControlOrMeta>}s{/ControlOrMeta}");
@@ -425,7 +447,8 @@ it("leaves no parked chip without its record after a stash restore or a paste", 
   // Into a fenced code block it stays verbatim, link and all: since 5332 a reference inside a closed fence
   // is literal text, never context, and marks nothing sent (the owner's Q1, 2026-11-27).
   await userEvent.click(editor());
-  await userEvent.keyboard("{End}{Shift>}{Enter}{/Shift}```{Enter}");
+  await moveCaret("{End}");
+  await userEvent.keyboard("{Shift>}{Enter}{/Shift}```{Enter}");
   await vi.waitFor(() => expect(editable.querySelector("pre")).not.toBeNull());
   const fenced = new DataTransfer();
   fenced.setData("text/plain", "[Add a doctor check](t3-context://v1/parked/parked_7) fenced");
