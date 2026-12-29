@@ -1,5 +1,8 @@
 // Fork (Pinned messages). FORK.md, "Pinned messages".
+import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { create } from "zustand";
+
+import { makeRoomForChat } from "../../lib/makeRoomForChat";
 
 /**
  * A jump to a message the citation reveal does not take, from a Pinned row or a message link
@@ -40,8 +43,12 @@ export const usePinnedJumpStore = create<{
   jump: null,
   landed: null,
   // A new jump clears the last landing, so a jump that finds nothing marks no row.
-  start: (threadKey, messageId) =>
-    set({ jump: { threadKey, messageId, key: ++jumps }, landed: null }),
+  start: (threadKey, messageId) => {
+    set({ jump: { threadKey, messageId, key: ++jumps }, landed: null });
+    // None for a linked machine's thread, whose timeline is itself in a panel's tab.
+    const threadRef = parseScopedThreadKey(threadKey);
+    if (threadRef !== null) makeRoomForChat(threadRef);
+  },
   end: (key) => set((state) => (state.jump?.key === key ? { jump: null } : state)),
   land: (threadKey, rowId, arrived) => {
     // Never reused, even after `start` clears the landing, so an older timer ends no newer pulse.

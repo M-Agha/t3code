@@ -51,7 +51,7 @@ import {
 
 import { collapseExpandedComposerCursor } from "~/composer-logic";
 import { isEditableFocused } from "~/lib/editableFocus";
-import { assistantCitationNavigation, sideChatParentId } from "~/lib/assistantCitationNavigation";
+import { openAssistantCitation, sideChatParentId } from "~/lib/assistantCitationNavigation";
 import { parkedContextRecord, parkedContextReference } from "~/lib/composerContextRecords";
 import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { readThreadShell } from "~/state/entities";
@@ -1093,22 +1093,21 @@ function useShowReply(threadRef: ScopedThreadRef, counted: ForkUse = "tracker-sh
       return;
     }
     const text = citedQuote(quote);
-    void navigate(
-      assistantCitationNavigation(
-        {
-          version: 1,
-          environmentId: threadRef.environmentId,
-          threadId: threadRef.threadId,
-          messageId,
-          text,
-          // No real offsets or context: the reveal then finds a quote that occurs once in the reply.
-          start: 0,
-          end: text.length,
-          prefix: "",
-          suffix: "",
-        },
-        sideChatParentId(readThreadShell(threadRef)),
-      ),
+    openAssistantCitation(
+      navigate,
+      {
+        version: 1,
+        environmentId: threadRef.environmentId,
+        threadId: threadRef.threadId,
+        messageId,
+        text,
+        // No real offsets or context: the reveal then finds a quote that occurs once in the reply.
+        start: 0,
+        end: text.length,
+        prefix: "",
+        suffix: "",
+      },
+      sideChatParentId(readThreadShell(threadRef)),
     );
   };
 }

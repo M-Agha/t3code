@@ -8,7 +8,7 @@ import {
   createRouter,
   isRedirect,
 } from "@tanstack/react-router";
-import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { usePinnedJumpStore } from "./components/chat/pinnedJumpStore";
 import { takeUses } from "./forkUse";
@@ -18,6 +18,7 @@ import {
   startMessageJump,
   validateMessageSearch,
 } from "./messageLinkRoute";
+import { selectThreadRightPanelState, useRightPanelStore } from "./rightPanelStore";
 import { Route as ThreadRoute } from "./routes/_chat.$environmentId.$threadId";
 
 const params = { environmentId: "env-1", threadId: "thread-1" };
@@ -27,7 +28,12 @@ const key = scopedThreadKey({
 });
 
 describe("the thread route's ?message=", () => {
-  beforeEach(() => usePinnedJumpStore.setState({ jump: null, landed: null }));
+  beforeEach(() => {
+    usePinnedJumpStore.setState({ jump: null, landed: null });
+    // A jump reads the width and the pointer of the page, here a wide one with a mouse.
+    vi.stubGlobal("window", { document: {}, matchMedia: () => ({ matches: false }) });
+  });
+  afterEach(() => vi.unstubAllGlobals());
 
   it("reads an id TanStack parsed as JSON, and drops an empty or structured one", () => {
     expect(validateMessageSearch({ message: " m1 " })).toEqual({ message: "m1" });
@@ -39,11 +45,21 @@ describe("the thread route's ?message=", () => {
   });
 
   it("starts no jump on a preload (hovering the link), and one on the navigation", () => {
+    const ref = { environmentId: EnvironmentId.make("env-1"), threadId: ThreadId.make("thread-1") };
+    const panels = useRightPanelStore.getState();
+    const maximized = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref).maximized ===
+      true;
+    panels.open(ref, "decisions");
+    panels.setMaximized(ref, true);
     takeUses();
     expect(startMessageJump({ params, search: { message: "m1" }, preload: true })).toBe(false);
     expect(usePinnedJumpStore.getState().jump).toBeNull();
     expect(takeUses()).toEqual([]);
+    expect(maximized()).toBe(true);
     expect(startMessageJump({ params, search: { message: "m1" }, preload: false })).toBe(true);
+    // Before the thread's page is drawn: a maximized panel would hide the message.
+    expect(maximized()).toBe(false);
     expect(takeUses()).toEqual([{ feature: "message-link", count: 1 }]);
     expect(usePinnedJumpStore.getState().jump).toMatchObject({ threadKey: key, messageId: "m1" });
   });

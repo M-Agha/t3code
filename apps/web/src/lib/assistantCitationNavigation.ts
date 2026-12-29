@@ -29,6 +29,7 @@ import {
   showThreadPopoutCitation,
 } from "../threadPopoutStore";
 import { environmentThreadShells } from "~/state/threads";
+import { makeRoomForChat } from "./makeRoomForChat"; // Fork (Tundra on the phone)
 import { randomUUID } from "./utils";
 
 declare module "@tanstack/react-router" {
@@ -155,6 +156,7 @@ export function openAssistantCitation(
   parentThreadId: ThreadId | null,
 ) {
   const threadRef = scopeThreadRef(citation.environmentId, citation.threadId);
+  makeRoomForChat(threadRef); // Fork (Tundra on the phone)
   if (revealThreadPopout(threadRef)) {
     showThreadPopoutCitation(threadRef, { citation, activation: randomUUID() });
     return;

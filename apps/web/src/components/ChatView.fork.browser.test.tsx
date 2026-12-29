@@ -46,13 +46,16 @@ import { cdp, page, userEvent } from "vite-plus/test/browser";
 import "~/components/ChatView";
 import "~/components/catchUp/CatchUpPage";
 import { startMainAppLocationTracking } from "~/components/sidebar/mainAppLocation";
-import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { __setClientSettingsForTests, getClientSettings } from "~/hooks/useSettings";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { serverEnvironment } from "~/state/server";
 import { environmentSession, readEnvironmentScope } from "~/state/session";
 import { composerTargetKey, DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { chatThreadOf } from "~/pushAlerts/phoneAlerts.logic";
-import { assistantCitationNavigation } from "~/lib/assistantCitationNavigation";
+import {
+  assistantCitationNavigation,
+  openAssistantCitation,
+} from "~/lib/assistantCitationNavigation";
 import { focusRaisesKeyboardQuery } from "~/lib/focusKeyboard";
 import { isRightPanelOpen, useRightPanelStore } from "~/rightPanelStore";
 import { openCommandPalette } from "~/commandPaletteBus";
@@ -1618,6 +1621,27 @@ it("a pinned jump into another thread leaves the right panel's sheet open; one i
   await vi.waitFor(() => expect(isRightPanelOpen(view.secondRef)).toBe(false));
 });
 
+it("on a phone a plain navigation from the right panel's sheet closes it", async () => {
+  await using view = await openSecondThread(PHONE);
+  await act(() => useRightPanelStore.getState().open(view.secondRef, "diff"));
+  await vi.waitFor(() => expect(view.index()).toBe(2));
+  await act(() => view.app.router.navigate({ to: view.first }));
+  await vi.waitFor(() => expect(view.at()).toBe(view.first));
+  expect(isRightPanelOpen(view.secondRef)).toBe(false);
+});
+
+it("a right panel's sheet that is still sliding out has no step left for Back", async () => {
+  await using view = await openSecondThread(PHONE);
+  await act(() =>
+    __setClientSettingsForTests({ ...getClientSettings(), panelAnimationDurationMs: 2_000 }),
+  );
+  await act(() => useRightPanelStore.getState().open(view.secondRef, "diff"));
+  await vi.waitFor(() => expect(view.index()).toBe(2));
+  await act(() => useRightPanelStore.getState().close(view.secondRef));
+  await vi.waitFor(() => expect(view.index()).toBe(1));
+  expect(document.querySelector('[data-slot="sheet-popup"]')).not.toBeNull();
+});
+
 it("with a mouse in a narrow desktop window, a navigation leaves the right panel's sheet open", async () => {
   await using view = await openSecondThread({ width: 900, height: 800 }, { touch: false });
   await act(() => useRightPanelStore.getState().open(view.secondRef, "diff"));
@@ -1882,6 +1906,64 @@ it("a message link to the open thread shows the message from a maximized panel",
   expect(isRightPanelOpen(view.secondRef)).toBe(true);
 });
 
+const quoteOf = (threadId: ThreadId, item: string, text: string) => ({
+  version: 1 as const,
+  environmentId: ENVIRONMENT_ID,
+  threadId,
+  messageId: MessageId.make(item),
+  text,
+  start: 0,
+  end: text.length,
+  prefix: "",
+  suffix: "",
+});
+// Read as this thread's page opens, before its panel is drawn.
+it.each(
+  (
+    [
+      ["on a phone", PHONE, true],
+      ["on the desktop", DESKTOP, false],
+    ] as const
+  ).flatMap((device) =>
+    PINS.map(
+      (pin) => [device[0], pin.role === "user" ? "message link" : "quote", device, pin] as const,
+    ),
+  ),
+)(
+  "%s a %s from another thread shows its message where that thread's panel was left maximized",
+  async (_, _kind, [, size, touch], pin) => {
+    const { view, threadId, shown } = await openMaximizedPins(size, { touch });
+    const goTo = (id: ThreadId, search = {}) =>
+      act(() =>
+        view.app.router.navigate({
+          to: "/$environmentId/$threadId",
+          params: { environmentId: ENVIRONMENT_ID, threadId: id },
+          search,
+        }),
+      );
+    await goTo(ThreadId.make("thread-back-first"));
+    await vi.waitFor(() => expect(view.at()).toBe(view.first));
+    // As the sidebar on a Mac, or a reload on a phone, leaves it.
+    await act(() => {
+      useRightPanelStore.getState().open(view.secondRef, "decisions");
+      useRightPanelStore.getState().setMaximized(view.secondRef, true);
+    });
+    const { messageId, firstLine } = pinOf(threadId, pin);
+    if (pin.role === "user") await goTo(threadId, { message: messageId });
+    else {
+      await act(() =>
+        openAssistantCitation(
+          view.app.router.navigate,
+          quoteOf(threadId, messageId, firstLine),
+          null,
+        ),
+      );
+    }
+    await shown(pin);
+    expect(isRightPanelOpen(view.secondRef)).toBe(!touch);
+  },
+);
+
 it("a jump into another thread's chat, or a plain step to this one, leaves a maximized panel as it is", async () => {
   const { view, threadId } = await openMaximizedPins(DESKTOP, { touch: false });
   const first = ThreadId.make("thread-back-first");
@@ -1895,20 +1977,7 @@ it("a jump into another thread's chat, or a plain step to this one, leaves a max
     view.app.router.navigate({
       to: "/$environmentId/$threadId",
       params: { environmentId: ENVIRONMENT_ID, threadId },
-      hash: assistantCitationNavigation(
-        {
-          version: 1,
-          environmentId: ENVIRONMENT_ID,
-          threadId: first,
-          messageId: MessageId.make("m"),
-          text: "a",
-          start: 0,
-          end: 1,
-          prefix: "",
-          suffix: "",
-        },
-        null,
-      ).hash,
+      hash: assistantCitationNavigation(quoteOf(first, "m", "a"), null).hash,
     }),
   );
   await vi.waitFor(() => expect(view.index()).toBe(2));

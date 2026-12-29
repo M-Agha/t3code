@@ -75,6 +75,7 @@ import { type ThreadDecisionActions, ThreadDecisionsPanel } from "./ThreadDecisi
 import { LANDED_HIGHLIGHT_MS, usePinnedJumpStore } from "./pinnedJumpStore";
 import { usePinnedJump } from "./ThreadPinned";
 import { linkedThreadTimelineKey } from "../../linkedThreadSurface";
+import { useThreadPopoutStore } from "../../threadPopoutStore";
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-local");
 const threadRef = { environmentId: ENVIRONMENT_ID, threadId: ThreadId.make("thread-pins") };
@@ -285,6 +286,32 @@ it("shows an agent pin through the citation reveal and scrolls the timeline to y
   await expect.poll(() => onScroll.mock.calls).toEqual([[1]]);
   expect(takeUses()).toEqual([{ feature: "pinned-jump", count: 1 }]);
   expect(state.navigate).toHaveBeenCalledTimes(1);
+});
+
+// The window's own router only raises the window, and the main one shows a placeholder for the thread.
+it("shows an agent pin of a thread in its own window in that window", async () => {
+  reset([A1]);
+  useDecisionsPanelTab.setState({ tab: "pinned" });
+  const key = scopedThreadKey(threadRef);
+  // Only the key is read: the window is the desktop app's.
+  useThreadPopoutStore.setState({ popouts: [{ key, threadRef } as never], citations: {} });
+  using _popout = {
+    [Symbol.dispose]: () => useThreadPopoutStore.setState({ popouts: [], citations: {} }),
+  };
+  await using screen = await render(
+    <Tracker
+      entries={[entry("a1", "assistant")]}
+      rows={[row("a1", "assistant")]}
+      history={history(false)}
+      onScroll={vi.fn()}
+    />,
+  );
+  await screen.getByRole("button", { name: /^Show in the chat: The plan/ }).click();
+  expect(useThreadPopoutStore.getState().citations[key]?.citation).toMatchObject({
+    messageId: "a1",
+    text: "The plan",
+  });
+  expect(state.navigate).not.toHaveBeenCalled();
 });
 
 // A quote that renders to nothing is no citation: Show in the chat jumps to the message instead, from
