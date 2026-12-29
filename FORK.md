@@ -1754,11 +1754,12 @@ menu item" and answered Q64 "yes, with the divider" (2026-11-21; _rejected:_ the
   The restore releases upstream's follow, which is how the opening tells stick-to-bottom it opened
   at the divider: from then on the thread stays there through re-measures (rows rendering, a card
   docking, the chat resizing) until the user navigates, and then upstream's follow resumes. Without
-  a divider the thread opens at the end, as upstream's. Until the list is loaded and positioned,
-  a command that releases follow is read as the opening restore's, and a scroll to end while
-  following as upstream's own (the composer grows as a question card docks): the jump wins over
-  both. A scroll to end while not following is the reader's, and stops the jump: a thread left
-  scrolled up shows that button from its first frame, during the restore.
+  a divider the thread opens at the end, as upstream's. Until the list is loaded and
+  positioned, a scroll to end while following is upstream's own (the composer grows as a question
+  card docks), and the jump wins over it. A command while not following is the reader's, and stops
+  the jump: a thread left scrolled up shows "Scroll to end" from its first frame, during the
+  restore. Before any row has loaded a command moves nothing and upstream's restore undoes it, so
+  the thread still opens at the divider.
   _Rejected:_ feeding the divider into upstream's opening restore itself, which needs the rows when
   the thread changes (they often load later) and touches every reader of the remembered position.
 - _Known limit_ (since 6872): a quiet scheduled run after an unread result leaves the thread unread

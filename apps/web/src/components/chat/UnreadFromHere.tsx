@@ -96,6 +96,7 @@ export const useUnreadDivider = ({
   if (next !== divider) setDivider(next);
   const { jump, openId, entryId } = next;
   const rowId = entryId == null ? null : rowHoldingEntry(entries, rows, entryId);
+  const hasRows = rows.length > 0;
   // The opening whose jump is done or given up.
   const settledOpenRef = useRef(0);
 
@@ -104,16 +105,15 @@ export const useUnreadDivider = ({
     // Keyed on the element: a cold open attaches the list after the empty state, a remount anew.
     const viewport = viewportElement === null ? null : viewportRef.current;
     if (viewport === null || settledOpenRef.current === openId) return;
-    // Until the list is positioned, upstream sends commands too: its opening restore releases
-    // follow, and a growing composer scrolls to the end while following. A scroll to end while
-    // not following is the user's from the start (the button shows during the restore); after,
-    // every navigation is (the minimap, find, page keys, a citation).
+    // A command is the user's (scroll to end, the minimap, find, page keys, a citation), but for
+    // two while the list is not positioned yet. While following, a growing composer scrolls to the
+    // end. With no rows, a command moves nothing, and upstream's restore, still to come, starts
+    // with one of its own.
     return viewport.subscribe((navigation) => {
-      const mayBeUpstreams =
-        !listReady && navigation.source === "command" && (navigation.releasesFollow || following);
-      if (!mayBeUpstreams) settledOpenRef.current = openId;
+      const ignored = !listReady && navigation.source === "command" && (following || !hasRows);
+      if (!ignored) settledOpenRef.current = openId;
     });
-  }, [following, listReady, openId, viewportElement, viewportRef]);
+  }, [following, hasRows, listReady, openId, viewportElement, viewportRef]);
 
   // The jump in flight, stopped when its opening ends (another thread, or unmount).
   const jumpRef = useRef<{ readonly openId: number; readonly stop: () => void } | null>(null);

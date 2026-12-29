@@ -130,8 +130,8 @@ async function openThread(name: string, ...parked: ReadonlyArray<ThreadParkedIte
 const editor = () => page.getByTestId("composer-editor");
 
 /**
- * Presses Home or End and waits until the editor has the caret there. Off a Mac the browser moves it and
- * the editor reads that a task later, so a key pressed in between acts at the old place.
+ * Presses Home or End and waits until the editor has the caret there. Off a Mac the browser moves it, and
+ * until the page has handled its selectionchange, a key acts at the editor's old place.
  */
 const moveCaret = async (key: "{Home}" | "{End}") => {
   await userEvent.keyboard(key);
