@@ -11,7 +11,7 @@ import type { Replayed } from "./merge.ts";
  * lies further from every tag), so an upgrade measures and records it anew.
  */
 export const CEILING: Ceiling = {
-  base: "v0.1.19-nightly.20261227.6872",
+  base: "v0.1.19-nightly.20261229.6992",
   against: [
     "v0.1.15-nightly.20261207.5864",
     "v0.1.16-nightly.20261211.6068",
@@ -24,8 +24,8 @@ export const CEILING: Ceiling = {
     "v0.1.18-nightly.20261225.6800",
     "v0.1.19-nightly.20261228.6952",
   ],
-  mergiraf: 273,
-  git: 515,
+  mergiraf: 362,
+  git: 610,
 };
 export interface Ceiling {
   readonly base: string;
