@@ -239,8 +239,7 @@ const originForkMain = (checkout: string) =>
 const projectAt = Effect.fn("projectAt")(function* (checkout: string) {
   const found = yield* Effect.try({
     try: () => {
-      const home = process.env.T3CODE_HOME ?? NodePath.join(NodeOS.homedir(), ".t3");
-      const db = new NodeSqlite.DatabaseSync(NodePath.join(home, "userdata", "statev2.sqlite"), {
+      const db = new NodeSqlite.DatabaseSync(t3File("userdata", "statev2.sqlite"), {
         readOnly: true,
         timeout: 5_000,
       });
@@ -288,8 +287,72 @@ const olderThan = (a: string, b: string) => {
   return false;
 };
 
-// The installed Tundra app's version, or null without one.
-const installedVersion = Effect.suspend(() =>
+const t3File = (...path: ReadonlyArray<string>) =>
+  NodePath.join(process.env.T3CODE_HOME ?? NodePath.join(NodeOS.homedir(), ".t3"), ...path);
+const t3Text = (...path: ReadonlyArray<string>) =>
+  Effect.tryPromise({
+    try: () => NodeFSP.readFile(t3File(...path), "utf8"),
+    catch: (error) => new Error(`could not read ${t3File(...path)}: ${String(error)}`),
+  });
+// Whether this Mac runs upstream's own app with the fork's screens (FORK.md, "The official app"):
+// scripts/fork/official.sh writes the file. Then the version installed is the background service's,
+// a build is its runtime archive, and both scripts take --official.
+const official = t3Text("workflows", "desktop-app.mode").pipe(
+  Effect.map((mode) => mode.trim() === "official"),
+  Effect.orElseSucceed(() => false),
+);
+const officialFlag = Effect.map(official, (on) => (on ? ["--official"] : []));
+
+// How the owner reads the app in a question, and why its last install failed (auto-install.sh's
+// result.json, official app only), or null. RUNNING under a pid that is gone was killed.
+const DesktopApp = Schema.Struct({
+  official: Schema.Boolean,
+  failed: Schema.NullOr(Schema.String),
+});
+type DesktopApp = typeof DesktopApp.Type;
+const nameOf = (app: DesktopApp) => (app.official ? "T3" : "Tundra");
+const InstallResult = Schema.fromJsonString(
+  Schema.Struct({
+    outcome: Schema.String,
+    reason: Schema.String,
+    to: Schema.String,
+    pid: Schema.Number,
+  }),
+);
+const desktopApp = Effect.gen(function* () {
+  if (!(yield* official)) return { official: false, failed: null };
+  const last = yield* t3Text("fork-install", "result.json").pipe(
+    Effect.flatMap(Schema.decodeUnknownEffect(InstallResult)),
+    Effect.orElseSucceed(() => null),
+  );
+  const gone = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return false;
+    } catch {
+      return true;
+    }
+  };
+  const failed =
+    last === null || last.outcome === "SUCCESS" || (last.outcome === "RUNNING" && !gone(last.pid))
+      ? null
+      : `The last install, of ${last.to}, ${last.outcome === "RUNNING" ? "was killed" : `failed: ${last.reason}`}.`;
+  return { official: true, failed };
+});
+
+// The installed Tundra app's version (official: the service's), or null without one.
+const installedVersion = Effect.flatMap(official, (on) =>
+  on ? serviceVersion : tundraVersion,
+).pipe(Effect.orElseSucceed(() => null));
+const serviceVersion = t3Text("runtime", "service-state.json").pipe(
+  Effect.flatMap(
+    Schema.decodeUnknownEffect(
+      Schema.fromJsonString(Schema.Struct({ activeVersion: Schema.String })),
+    ),
+  ),
+  Effect.map((state) => state.activeVersion),
+);
+const tundraVersion = Effect.suspend(() =>
   exec(
     "/usr/libexec/PlistBuddy",
     [
@@ -304,34 +367,35 @@ const installedVersion = Effect.suspend(() =>
     ],
     { cwd: NodeOS.homedir() },
   ),
-).pipe(Effect.orElseSucceed(() => null));
+);
 
 // The newest zip in release/, by mtime as install.sh's `ls -t` picks one, or null without one; a
 // release/ it cannot read fails. The install is handed this version (launchInstall), so a tie that
 // `ls -t` breaks otherwise never installs another build than the one asked about. A zip gone before
 // its stat is skipped: build.sh moves the old ones to the trash as it starts.
-const releaseVersion = (checkout: string) =>
-  Effect.tryPromise({
+const releaseVersion = Effect.fn("releaseVersion")(function* (checkout: string) {
+  const build = (yield* official) ? /^t3-(.+)-darwin-arm64\.tar\.gz$/ : /^Tundra-(.+)-arm64\.zip$/;
+  return yield* Effect.tryPromise({
     try: async () => {
       const release = NodePath.join(checkout, "release");
       const names = await NodeFSP.readdir(release).catch((error) =>
         isMissing(error) ? [] : Promise.reject(error),
       );
       const builds: Array<{ readonly version: string; readonly at: number }> = [];
-      for (const name of names.filter((name) => /^Tundra-.+-arm64\.zip$/.test(name))) {
+      for (const name of names) {
+        const version = build.exec(name)?.[1];
+        if (version === undefined) continue;
         const stats = await NodeFSP.stat(NodePath.join(release, name)).catch((error) =>
           isMissing(error) ? null : Promise.reject(error),
         );
         if (stats === null) continue;
-        builds.push({
-          version: name.slice("Tundra-".length, -"-arm64.zip".length),
-          at: stats.mtimeMs,
-        });
+        builds.push({ version, at: stats.mtimeMs });
       }
       return builds.toSorted((a, b) => b.at - a.at)[0]?.version ?? null;
     },
     catch: (error) => new Error(`could not read ${checkout}/release: ${String(error)}`),
   });
+});
 
 // release/'s newest build when build.sh recorded it as a build of `sha`, else null (and the pick, for
 // a message). A git or read error fails, so it is never taken for "no build".
@@ -357,9 +421,10 @@ const builtFrom = Effect.fn("builtFrom")(function* (
 ) {
   const { pick, build } = yield* recordedBuild(checkout, sha);
   if (build !== null) return build;
+  const flag = (yield* official) ? " --official" : "";
   return yield* Effect.fail(
     new Error(
-      `release/'s newest build (${pick ?? "none"}) is no fork build of ${sha} that build.sh recorded: build.sh builds ${checkout}'s HEAD, which must be ${sha} (on a clean tree, once any local commits are pushed or moved, git -C ${checkout} switch -C fork/main ${sha}), then run scripts/fork/build.sh${install ? ", then scripts/fork/auto-install.sh" : ""}`,
+      `release/'s newest build (${pick ?? "none"}) is no fork build of ${sha} that build.sh recorded: build.sh builds ${checkout}'s HEAD, which must be ${sha} (on a clean tree, once any local commits are pushed or moved, git -C ${checkout} switch -C fork/main ${sha}), then run scripts/fork/build.sh${flag}${install ? `, then scripts/fork/auto-install.sh${flag}` : ""}`,
     ),
   );
 });
@@ -623,7 +688,7 @@ const moveCheckout = Effect.fn("moveCheckout")(function* (checkout: string, sha:
 // build.sh in the checkout (its `vp i` included); the version it left in release/.
 const buildCheckout = Effect.fn("buildCheckout")(function* (checkout: string) {
   // Two minutes as a rule; once (2026-11-23) it hung after signing, so a cut-off ends the run.
-  yield* exec(NodePath.join(checkout, "scripts", "fork", "build.sh"), [], {
+  yield* exec(NodePath.join(checkout, "scripts", "fork", "build.sh"), yield* officialFlag, {
     cwd: checkout,
     timeoutMs: 45 * 60_000,
   });
@@ -694,6 +759,8 @@ const upgradeQuestion = (upstream: Upstream, target: string) =>
 
 const noReview = (role: Role) =>
   `The workflow runs MAIN-85's ${REVIEWERS[role].names} reviews after your push; start no review yourself.`;
+const BUILD =
+  'Where ~/.t3/workflows/desktop-app.mode says official, every scripts/fork/build.sh takes --official (FORK.md, "The official app").';
 const WHEN_DONE =
   "You may end a turn while a background task runs; submit your result only when you are done.";
 
@@ -706,6 +773,7 @@ const upgradeBrief = (role: Role, upstream: Upstream, target: string) =>
     "- STOP BEFORE step 6, Install: the workflow asks the owner and installs. Hand over no install steps.",
     "- Judge verify against FORK.md's Known noise, not by its exit code (it exits 1 when only Known noise fails).",
     `- ${noReview(role)}`,
+    `- ${BUILD}`,
     `- ${WHEN_DONE}`,
     "",
     "Your result (t3_submit_output):",
@@ -750,12 +818,16 @@ const fixBrief = (role: Role, findings: ReadonlyArray<{ readonly id: string } & 
     "",
     "Fold each fix into the fork commit it belongs to (`git commit --fixup=<commit>`, then FORK.md step 4's autosquash), run verify again, rebuild with scripts/fork/build.sh, and push fork/main with the leased command verify prints. Stop before Install, as before.",
     noReview(role),
+    BUILD,
     WHEN_DONE,
     "",
     'Your result (t3_submit_output): the pushed fork/main\'s full SHA (the same one when nothing changed), verify\'s failures as before, and one answer per finding id: "fixed", "wrong" (the note says why), or "open" (the note says what the owner must decide).',
   ].join("\n");
 
 // The skill's step 6, for the owner once the install is launched.
+const AFTER_OFFICIAL_INSTALL = [
+  "Use nothing under Check for Updates in the app's menu and no `t3 update`: every fork install brings the app of its own Nightly.",
+];
 const AFTER_INSTALL = [
   "Update the fallback T3 Code (Nightly) with its in-app updater only after this install, and only to a version no newer than the fork's base (FORK.md rule 3).",
   "Then quit Nightly, and quit and relaunch Tundra: opening Nightly rewrites ~/.t3/bin/t3, and only Tundra's start writes it back.",
@@ -936,23 +1008,25 @@ const install = Effect.fn("install")(function* (
   build: string,
   commit: string,
   within: Parameters<typeof Duration.toMillis>[0],
+  app: DesktopApp,
   why?: string,
 ) {
   const answer = yield* ask("install", {
     title: [
       `Install the fork build ${build} now?`,
       ...(why === undefined ? [] : [why]),
-      "Every T3 Code app closes and Tundra reopens once no run is active.",
+      ...(app.failed === null ? [] : [app.failed]),
+      `Every T3 Code app closes and ${nameOf(app)} reopens once no run is active.`,
     ].join(" "),
     choices: ["Install", "Not now"],
-    data: { afterInstall: AFTER_INSTALL },
+    data: { afterInstall: app.official ? AFTER_OFFICIAL_INSTALL : AFTER_INSTALL },
     timeout: within,
   });
   if (Option.isNone(answer) || answer.value.choice !== "Install") {
     // An unanswered question is asked again the next morning; a Not now is not.
     if (Option.isSome(answer)) yield* decline(build, commit);
     return yield* stop(
-      `built ${build}, not installed: run scripts/fork/auto-install.sh --version ${build} to install it`,
+      `built ${build}, not installed: run scripts/fork/auto-install.sh ${app.official ? "--official " : ""}--version ${build} to install it`,
     );
   }
   return yield* launchInstall(checkout, build);
@@ -964,6 +1038,7 @@ const buildForkMain = Effect.fn("buildForkMain")(function* (
   self: string,
   forkMain: ForkMain,
   within: Parameters<typeof Duration.toMillis>[0],
+  app: DesktopApp,
 ) {
   const short = forkMain.sha.slice(0, 10);
   const question = `Build and install fork/main ${short} (upstream ${forkMain.base})?`;
@@ -976,12 +1051,16 @@ const buildForkMain = Effect.fn("buildForkMain")(function* (
     title: [
       question,
       forkMain.installed === null
-        ? "Tundra is not installed."
-        : `Tundra is ${forkMain.installed}, built from ${built}.`,
-      "Every T3 Code app closes and Tundra reopens once the build is done and no run is active.",
+        ? `${nameOf(app)} is not installed.`
+        : `${nameOf(app)} is ${forkMain.installed}, built from ${built}.`,
+      ...(app.failed === null ? [] : [app.failed]),
+      `Every T3 Code app closes and ${nameOf(app)} reopens once the build is done and no run is active.`,
     ].join(" "),
     choices: ["Build", "Not now"],
-    data: { ...forkMain, afterInstall: AFTER_INSTALL },
+    data: {
+      ...forkMain,
+      afterInstall: app.official ? AFTER_OFFICIAL_INSTALL : AFTER_INSTALL,
+    },
     timeout: within,
   });
   if (Option.isNone(build) || build.value.choice !== "Build") {
@@ -1042,7 +1121,7 @@ const launchInstall = Effect.fn("launchInstall")(function* (checkout: string, bu
       // The version asked about: install.sh installs exactly its zip, or nothing.
       const out = yield* exec(
         NodePath.join(checkout, "scripts", "fork", "auto-install.sh"),
-        ["--version", build],
+        ["--version", build, ...(yield* officialFlag)],
         { cwd: checkout },
       );
       return `launched, not confirmed: ${/Log: (.+)$/m.exec(out)?.[1] ?? out}`;
@@ -1077,6 +1156,7 @@ const upgradeAndInstall = Effect.fn("upgradeAndInstall")(function* (
   role: Role,
   upstream: Upstream,
   target: string,
+  app: DesktopApp,
 ) {
   yield* title(`Upgrading the fork ${upstream.base} → ${target}`);
   // The answer can come hours after the question, so the project is checked again before any claim.
@@ -1262,7 +1342,7 @@ const upgradeAndInstall = Effect.fn("upgradeAndInstall")(function* (
     pushedSha,
     buildVersion,
     verify,
-    install: yield* install(upstream.checkout, buildVersion, pushedSha, answerWithin()),
+    install: yield* install(upstream.checkout, buildVersion, pushedSha, answerWithin(), app),
   };
 });
 
@@ -1288,13 +1368,13 @@ type TriggerOf<F> =
     : never;
 const EIGHT_O_CLOCK = daily("08:00") as TriggerOf<typeof HandOrTick.Type>;
 
-// Version 8 (a run started by hand, with no `scheduledAt`, reads its due time in `started-at` and
+// Version 10 reads which app this Mac is on (`desktop-app`). Version 8 (a run started by hand, with no `scheduledAt`, reads its due time in `started-at` and
 // offers an installer's upgrade at once, FORK.md "Run now"). Version 7 is not kept: the server holds
 // a file back while it drops a version with unfinished runs, and loads it once they end
 // (WorkflowRuntime.ts, HELD_RETRY).
 export default workflow(
   NAME,
-  { version: 8, payload: HandOrTick, triggers: [EIGHT_O_CLOCK] },
+  { version: 10, payload: HandOrTick, triggers: [EIGHT_O_CLOCK] },
   Effect.fn(function* (tick, self) {
     // Only the schedule says when a run was due; one started by hand (Run now, `t3 workflow start`)
     // is due when it starts, read in a step so a replay gets the same time.
@@ -1320,6 +1400,7 @@ export default workflow(
       otherOwner(self.id),
     );
     if (earlier !== null) return yield* skip(`run ${earlier} of ${NAME} holds the checkout`);
+    const app = yield* step("desktop-app", { returns: DesktopApp }, desktopApp);
 
     const found = yield* step.try("checkout", { returns: Schema.String }, findCheckout);
     if (found.outcome === "failed") return yield* stop(`no fork checkout: ${found.reason}`);
@@ -1367,7 +1448,7 @@ export default workflow(
       const short = forkMain.sha.slice(0, 10);
       const why = note === undefined ? "" : ` (${note})`;
       if (forkMain.installedCommit === forkMain.sha) {
-        return yield* skip(`Tundra ${forkMain.installed} is fork/main's ${short}${why}`);
+        return yield* skip(`${nameOf(app)} ${forkMain.installed} is fork/main's ${short}${why}`);
       }
       if (forkMain.declined) return yield* skip(`fork/main ${short} was declined${why}`);
       if (forkMain.ahead) {
@@ -1375,7 +1456,7 @@ export default workflow(
           `fork/main ${short} not built: ${forkMain.checkout}'s fork/main has local commits on top of it${why}`,
         );
       }
-      return yield* buildForkMain(self.id, forkMain, yield* beforeNextRun("build"));
+      return yield* buildForkMain(self.id, forkMain, yield* beforeNextRun("build"), app);
     });
 
     const read = yield* step.try("read", { returns: Upstream }, readUpstream(found.value));
@@ -1441,7 +1522,7 @@ export default workflow(
       if (Option.isNone(here) || here.value.choice !== "Upgrade here") {
         return yield* installForkMain();
       }
-      return yield* upgradeAndInstall(self.id, "installer", upstream, target);
+      return yield* upgradeAndInstall(self.id, "installer", upstream, target, app);
     }
 
     if (read.outcome === "failed") return yield* stop(`could not read upstream: ${read.reason}`);
@@ -1463,7 +1544,8 @@ export default workflow(
           build,
           upstream.forkMain,
           yield* beforeNextRun("install"),
-          `It is fork/main's build; Tundra is still ${installed}.`,
+          app,
+          `It is fork/main's build; ${nameOf(app)} is still ${installed}.`,
         ),
       };
     }
@@ -1483,6 +1565,7 @@ export default workflow(
       title: [
         upgradeQuestion(upstream, target),
         ...(held === null ? [] : [takesOver(held, "Upgrade")]),
+        ...(app.failed === null ? [] : [app.failed]),
       ].join(" "),
       choices: ["Upgrade", "Not now"],
       data: upstream,
@@ -1491,6 +1574,6 @@ export default workflow(
     if (Option.isNone(approved) || approved.value.choice !== "Upgrade") {
       return yield* stop(`not upgraded to ${target}`);
     }
-    return yield* upgradeAndInstall(self.id, "upgrader", upstream, target);
+    return yield* upgradeAndInstall(self.id, "upgrader", upstream, target, app);
   }),
 );

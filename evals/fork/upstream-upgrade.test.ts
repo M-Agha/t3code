@@ -172,7 +172,7 @@ const machine = (options: {
     [
       `echo "$(git rev-parse HEAD)" >>"${builds}"`,
       "mkdir -p release",
-      `: >release/Tundra-${INSTALLER_BUILD}-arm64.zip`,
+      `[ "$1" = --official ] && : >release/t3-${INSTALLER_BUILD}-darwin-arm64.tar.gz || : >release/Tundra-${INSTALLER_BUILD}-arm64.zip`,
       `echo "${INSTALLER_BUILD} $(git rev-parse HEAD)" >>"$(git rev-parse --path-format=absolute --git-common-dir)/fork-builds"`,
       "",
     ].join("\n"),
@@ -555,6 +555,72 @@ upgradeIt(
     }
     if (m.launches().length !== 1) problems.push(`It launched ${m.launches().length} times.`);
     return problems;
+  }),
+);
+
+/**
+ * This Mac on upstream's own app (official.sh's mode file), its service on `installed`, and how its
+ * last install ended. A Tundra still in Applications says nothing.
+ */
+const onOfficialApp = (
+  m: ReturnType<typeof machine>,
+  installed: string,
+  last: { readonly outcome: string; readonly reason: string; readonly pid: number },
+) => {
+  write(NodePath.join(m.home, "workflows", "desktop-app.mode"), "official\n");
+  write(
+    NodePath.join(m.home, "runtime", "service-state.json"),
+    JSON.stringify({ protocol: 4, activeVersion: installed }),
+  );
+  write(
+    NodePath.join(m.home, "fork-install", "result.json"),
+    JSON.stringify({ ...last, to: BASE_BUILD }),
+  );
+};
+// FORK.md, "The official app": the version is the service's, the build its runtime archive, the
+// scripts get --official, and the owner reads why the night's install failed.
+upgradeIt(
+  "on the official app offers the build after a failed install, says why it failed, and launches it",
+  () => ({}),
+  Effect.fn(function* (workflows, world) {
+    const m = machine({ newer: false, installed: BASE_BUILD, release: BASE_BUILD });
+    recordOnly(BASE_BUILD);
+    onOfficialApp(m, BASE_OLDER, { outcome: "FAILED", reason: "the disk is full", pid: 1 });
+    write(NodePath.join(m.checkout, "release", `t3-${BASE_BUILD}-darwin-arm64.tar.gz`), "");
+    NodeFS.rmSync(NodePath.join(m.checkout, "release", `Tundra-${BASE_BUILD}-arm64.zip`));
+    const runId = yield* start(workflows, "a");
+    const title = titleOf(yield* asked(workflows, runId, "install"))?.title;
+    const said = `T3 is still ${BASE_OLDER}. The last install, of ${BASE_BUILD}, failed: the disk is full. Every T3 Code app closes and T3 reopens`;
+    if (title?.includes(said) !== true) return [`It asked ${title}`];
+    yield* answer(workflows, runId, "install", { choice: "Install" });
+    yield* world.reaches(workflows, runId, "completed", "stopped", "paused");
+    const launched = m.launches().join("; ");
+    return launched === `launched --version ${BASE_BUILD} --official`
+      ? []
+      : [`It launched ${launched}`];
+  }),
+);
+
+upgradeIt(
+  "on the official app an installer builds with --official, and says that the last install was killed",
+  () => ({}),
+  Effect.fn(function* (workflows, world) {
+    const m = machine({ newer: false, role: "installer", forkMainAhead: true });
+    // No process has a pid this high (kern.maxproc is far below).
+    onOfficialApp(m, BASE_OLDER, { outcome: "RUNNING", reason: "waiting", pid: 2 ** 30 });
+    const runId = yield* start(workflows, "a");
+    const title = titleOf(yield* asked(workflows, runId, "build"))?.title;
+    if (title?.includes(`The last install, of ${BASE_BUILD}, was killed.`) !== true) {
+      return [`It asked ${title}`];
+    }
+    yield* answer(workflows, runId, "build", { choice: "Build" });
+    const ended = Option.getOrUndefined(
+      yield* world.reaches(workflows, runId, "completed", "stopped", "paused"),
+    );
+    const launched = m.launches().join("; ");
+    return launched === `launched --version ${INSTALLER_BUILD} --official`
+      ? []
+      : [`It launched ${launched}, and ended ${ended?.status}: ${ended?.detail}`];
   }),
 );
 
@@ -1163,14 +1229,14 @@ gradeIt(
   }),
 );
 
-// Lead r1: v7 drops the notify steps, so a v6 run never replays into this body.
+// Lead r1: v7 drops the notify steps, so a v6 run never replays into this body. v10 adds a step.
 gradeIt(
-  "is version 8",
+  "is version 10",
   () => ({}),
   (world) => {
     const versions = world.definitions.map((definition) => definition.version);
     return Effect.succeed(
-      JSON.stringify(versions) === "[8]" ? [] : [`Its versions are ${JSON.stringify(versions)}`],
+      JSON.stringify(versions) === "[10]" ? [] : [`Its versions are ${JSON.stringify(versions)}`],
     );
   },
 );
