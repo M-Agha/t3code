@@ -407,6 +407,7 @@ const idle = (orchestrator: Orchestrator.OrchestratorV2["Service"], id: ThreadId
 
 it.live.each([
   { peer: "a fork, which reads them", descriptor: box, carried: true },
+  { peer: "a fork over a limited link", descriptor: box, link: "auto" as const, carried: true },
   { peer: "an official build, which would refuse them", descriptor: officialBox, carried: false },
   {
     peer: "a fork reading another version of them",
@@ -415,7 +416,7 @@ it.live.each([
     }),
     carried: false,
   },
-])("(fork) the Tracker's rows move with a thread only to $peer", ({ descriptor, carried }) =>
+])("(fork) the Tracker's rows move with a thread only to $peer", ({ descriptor, link, carried }) =>
   Effect.scoped(
     Effect.gen(function* () {
       const path = yield* Path.Path;
@@ -423,7 +424,7 @@ it.live.each([
       const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
       const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns, descriptor);
       const a = yield* makeLaptop(laptopRepo, turns);
-      yield* linkTo(a.links, b, "full-access");
+      yield* linkTo(a.links, b, link ?? "full-access");
       yield* seedThread(a, laptopRepo);
 
       yield* a.orchestrator.dispatch({

@@ -126,7 +126,8 @@ it("navigates from a section label in the compact search overlay and closes on b
   await page.viewport(640, 800);
   await using screen = await render(
     <SidebarProvider defaultOpen>
-      {/* Fork: a nav this narrow has no search button; the "/" shortcut opens its search. */}
+      {/* Fork: a nav this narrow has no search button; the "/" shortcut opens its search. This one
+          never leaves, so finding it visible below says nothing: the fork file's case sees the search close. */}
       <button
         onClick={(event) =>
           event.currentTarget.dispatchEvent(
