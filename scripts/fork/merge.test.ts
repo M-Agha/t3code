@@ -14,6 +14,7 @@ import { CEILING } from "./surface.ts";
 import { fakeMergiraf, forkRepo, NEW, OLD, verifiableFork } from "./testing.ts";
 
 const LATER = "v0.1.19-nightly.20261229.6999";
+const TREE = "apps/web/src/routeTree.gen.ts";
 
 describe("whether a merge may start", () => {
   const ok: MergeState = {
@@ -146,6 +147,30 @@ describe("merge, in a repo of its own", () => {
       expect(sync(["merge", "--target", NEW]).out).toContain("tags the same commit");
     });
   });
+  it("keeps the fork's copy of a generated file whole, with mergiraf or without", () => {
+    forkRepo(
+      ({ dir, git, sync }) => {
+        const before = git("rev-parse", "HEAD");
+        for (const env of [{}, { MERGIRAF: fakeMergiraf(dir, ["a.ts", TREE]) }]) {
+          expect(sync(["preview"], env).out.split("\n")[0]).toContain("1 file to resolve");
+          const { status, out } = sync(["merge", "--target", NEW], env);
+          expect(status, out).toBe(1);
+          expect(git("diff", "--name-only", "--diff-filter=U")).toBe("a.ts");
+          expect(NodeFS.readFileSync(NodePath.join(dir, TREE), "utf8")).toBe(
+            "one\nfork\n\n\n\nend\n",
+          );
+          expect(out).toContain(`it writes ${TREE} again: commit that`);
+          git("merge", "--abort");
+          expect(git("rev-parse", "HEAD")).toBe(before);
+        }
+      },
+      {
+        upstream: { [TREE]: "one\ntwo\n\n\n\nend\n" },
+        fork: { [TREE]: "one\nfork\n\n\n\nend\n" },
+        next: { [TREE]: "one\ntheirs\n\n\n\nend, and more of theirs\n" },
+      },
+    );
+  });
   it("refuses before touching anything when origin's fork/main has a commit this one lacks", () => {
     forkRepo(({ git, write, commit, sync }) => {
       const before = git("rev-parse", "HEAD");
@@ -252,7 +277,12 @@ describe("merge, in a repo of its own", () => {
           expect(over.out).toContain("1 replayed conflicts with git alone, 0 allowed");
         }
       },
-      { fork: verifiableFork() },
+      // A generated file both sides change counts nowhere: the merge itself does not stop on it.
+      {
+        upstream: { [TREE]: "one\n" },
+        fork: { ...verifiableFork(), [TREE]: "fork\n" },
+        next: { [TREE]: "theirs\n" },
+      },
     );
   });
   it("replays nothing while a tag of the ceiling is not here: fewer would read as fewer conflicts", () => {

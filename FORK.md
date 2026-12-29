@@ -4874,6 +4874,10 @@ script can; run it with node under the target's Node. Its `USAGE` line names the
   a person would not: `merge` and `verify` name each file it merged alone, to be read. It knows no
   CSS. rerere is on for the merge: an answer given to the same conflict before is filled in, never
   staged.
+- A file a generator writes whole (`GENERATED` in `scripts/fork/merge.ts`: the web app's route tree)
+  never conflicts: the merge keeps the fork's copy. `vp test list` writes it again, as it loads the
+  web app's Vite config with the router's plugin; commit that. `verify` does the same, and stops when
+  the commit's copy differs or the plugin wrote none.
 - `verify`'s modules are beside it: `verify.ts` (what to read, the quick checks, the tests that must
   run), `checks.ts` (check:changed and the catalogs), `suite.ts` (the suite, its width, whose failure
   it is) and `ci.ts` (GitHub's run of the commit in the suite's place).
@@ -5412,8 +5416,9 @@ it fails instead. The steps below are what the script encodes and what stays a p
      (`index.css`, `AGENTS.md`) passes every check.
    - **Quick checks,** which stop it before the slow ones: the replayed conflicts (`surface --check`);
      a test file of upstream's or the fork's that is gone (`--dropped <path>` for each one meant to
-     go); a test gone from a file the fork does not edit; a must-run test that is gone; a test file no
-     Vite project includes. Tests gone from a file the fork edits are listed to read.
+     go); a test gone from a file the fork does not edit; a must-run test that is gone; a route tree
+     its generator writes otherwise (`verify` leaves the new one in the working tree to commit); a
+     test file no Vite project includes. Tests gone from a file the fork edits are listed to read.
    - **check:changed** (the typecheck, lint and the rest) without its test steps, which it names and
      leaves to the suite. A failure on i18n alone passes when only the fork's own copy drifts
      ("Translation").

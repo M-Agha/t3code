@@ -353,6 +353,41 @@ describe("verify, in a repo of its own", () => {
       { upstream: { "pkgs/a/stories/Sync.story.ts": 'it("syncs", "pass");\n' } },
     );
   });
+  it("stops before the suite on a route tree its generator writes otherwise, or does not write", () => {
+    const tree = "apps/web/src/routeTree.gen.ts";
+    mergedRepo(
+      ({ dir, git, commit, log, verify }) => {
+        const stopped = () => {
+          const { status, out } = verify([]);
+          expect(status, out).toBe(1);
+          expect(out).toContain("verify stopped before check:changed and the suite");
+          expect(logged(log)).toEqual([]);
+          return out;
+        };
+        // The merge kept the fork's tree, which lacks the route upstream added.
+        expect(git("show", `HEAD:${tree}`)).toBe("catch-up.tsx\nindex.tsx");
+        const stale = stopped();
+        expect(stale).toContain(`- [ ] ${tree}: kept as the fork's`);
+        expect(stale).toContain(`- [ ] ${tree} was not what its generator writes; it is now`);
+        expect(stale).not.toContain("did not write");
+        expect(git("status", "--porcelain")).toBe(`M ${tree}`);
+        commit("(fork) the route tree");
+        expect(git("show", `HEAD:${tree}`)).toBe("catch-up.tsx\nindex.tsx\nnew.tsx");
+        const { status, out } = verify([]);
+        expect(status, out).toBe(0);
+
+        NodeFS.writeFileSync(log, "");
+        commit("(fork) two routes at one path", { "apps/web/src/routes/broken.tsx": "" });
+        expect(stopped()).toContain(`did not write ${tree}`);
+        expect(git("status", "--porcelain")).toBe("");
+        expect(read(NodePath.join(dir, tree))).toContain("new.tsx");
+      },
+      {
+        fork: { "apps/web/src/routes/catch-up.tsx": "", [tree]: "catch-up.tsx\nindex.tsx\n" },
+        next: { "apps/web/src/routes/new.tsx": "", [tree]: "index.tsx\nnew.tsx\n" },
+      },
+    );
+  });
   it("stops before the suite on a test file no Vite test project includes", () => {
     mergedRepo(({ commit, log, verify }) => {
       commit("(fork) a test nothing runs", { "unlisted/u.test.ts": 'it("waits", "pass");\n' });

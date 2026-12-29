@@ -8,53 +8,70 @@ import * as NodePath from "node:path";
 
 import { git, ROOT_DIR, seamLines } from "./git.ts";
 
+/**
+ * Files a generator writes whole. A merge keeps the fork's copy, conflict or not, since neither side's
+ * lines are right for both sides' sources; `verify` has each written again and compares.
+ */
+export const GENERATED = ["apps/web/src/routeTree.gen.ts"];
 // mergiraf merges by syntax, for the languages it knows: 0.20 has no CSS, and reads JSONC when told
 // it is JSON (it keeps the comments). Everything else goes to git's own merge.
-const ATTRIBUTES = [
+const MERGIRAF_ATTRIBUTES = [
   "*.ts merge=mergiraf",
   "*.tsx merge=mergiraf",
   "*.json merge=mergiraf",
   "*.jsonc merge=mergiraf mergiraf.language=json",
   "*.md merge=mergiraf",
-  "",
-].join("\n");
+];
 
-export interface Mergiraf {
-  /** `git -c …` options that make it the merge driver of one git call. */
+export interface Drivers {
+  /** `git -c …` options for git's own merge, but for `GENERATED`. */
+  readonly plain: ReadonlyArray<string>;
+  /** Null when mergiraf does not start: a driver git cannot run leaves the fork's side as a conflict. */
+  readonly mergiraf: Mergiraf | null;
+}
+interface Mergiraf {
+  /** `git -c …` options that make it the merge driver of one git call, but for `GENERATED`. */
   readonly options: ReadonlyArray<string>;
   /** The same for a trial, which leaves none of the attempts `mergiraf review` reads behind. */
   readonly trialOptions: ReadonlyArray<string>;
 }
 /**
- * Runs `body` with mergiraf as the merge driver of the git calls that take its options, or with null
- * when it does not start: a driver git cannot run leaves the fork's side in the file as a conflict.
- * No git config changes. `core.attributesFile` names one file, so a user's own is not read in those
- * calls; the repo's .gitattributes is.
+ * Runs `body` with the merge drivers of the git calls that take their options. No git config changes.
+ * `core.attributesFile` names one file, so a user's own is not read in those calls; the repo's
+ * .gitattributes is.
  */
-export const withMergiraf = async <A>(
-  body: (mergiraf: Mergiraf | null) => Promise<A>,
-): Promise<A> => {
+export const withDrivers = async <A>(body: (drivers: Drivers) => Promise<A>): Promise<A> => {
   const bin = process.env.MERGIRAF ?? "mergiraf";
   const probe = NodeChildProcess.spawnSync(bin, ["--version"], { encoding: "utf8" });
-  if (probe.status !== 0) return await body(null);
   const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "upstream-sync-merge-"));
   try {
-    const attributes = NodePath.join(dir, "attributes");
-    NodeFS.writeFileSync(attributes, ATTRIBUTES);
+    const attributed = (name: string, rules: ReadonlyArray<string>) => {
+      const path = NodePath.join(dir, name);
+      // A later line wins, so a generated .ts file is not mergiraf's.
+      const generated = GENERATED.map((file) => `${file} merge=generated`);
+      NodeFS.writeFileSync(path, [...rules, ...generated, ""].join("\n"));
+      // `true` succeeds and changes nothing: the file stays as the fork has it.
+      return ["-c", `core.attributesFile=${path}`, "-c", "merge.generated.driver=true"];
+    };
+    const plain = attributed("plain", []);
+    if (probe.status !== 0) return await body({ plain, mergiraf: null });
     const quote = (path: string) => `'${path.replaceAll("'", String.raw`'\''`)}'`;
     // Past its timeout (10 s by default, which one file passed on a busy Mac) mergiraf leaves a file
     // to git, and the conflicts then depend on the load; a minute is far above the slowest file's 7 s.
     const driver = `${quote(bin)} merge -t 60000 --git %O %A %B -s %S -x %X -y %Y -p %P -l %L`;
+    const attributes = attributed("mergiraf", MERGIRAF_ATTRIBUTES);
     // git hands the driver to a shell, so a variable set before it holds for that run alone.
     const optionsFor = (command: string) => [
-      "-c",
-      `core.attributesFile=${attributes}`,
+      ...attributes,
       "-c",
       `merge.mergiraf.driver=${command}`,
     ];
     return await body({
-      options: optionsFor(driver),
-      trialOptions: optionsFor(`XDG_DATA_HOME=${quote(dir)} ${driver}`),
+      plain,
+      mergiraf: {
+        options: optionsFor(driver),
+        trialOptions: optionsFor(`XDG_DATA_HOME=${quote(dir)} ${driver}`),
+      },
     });
   } finally {
     NodeFS.rmSync(dir, { recursive: true, force: true });
@@ -128,11 +145,11 @@ export interface Conflicts {
 export const conflictsOf = async (
   ours: string,
   theirs: string,
-  mergiraf: Mergiraf | null,
+  drivers: Drivers,
 ): Promise<Conflicts> => {
   const [plain, structured] = await Promise.all([
-    trial(ours, theirs, []),
-    mergiraf === null ? null : trial(ours, theirs, mergiraf.trialOptions),
+    trial(ours, theirs, drivers.plain),
+    drivers.mergiraf === null ? null : trial(ours, theirs, drivers.mergiraf.trialOptions),
   ]);
   if (structured === null) return { byGit: plain.conflicted, left: plain.conflicted, solved: [] };
   const differs = git("diff", "--name-only", "--no-renames", "-z", plain.tree, structured.tree)
@@ -163,13 +180,13 @@ export const replay = async (
   ours: string,
   base: string,
   against: ReadonlyArray<string>,
-  mergiraf: Mergiraf | null,
+  { plain, mergiraf }: Drivers,
 ): Promise<Replayed[]> => {
   const byGit: Array<ReadonlyArray<string>> = [];
   const byMergiraf: Array<ReadonlyArray<string>> = [];
   const queue = against.entries().flatMap(([at, tag]) => [
     async () => {
-      byGit[at] = (await trial(ours, tag, [], base)).conflicted;
+      byGit[at] = (await trial(ours, tag, plain, base)).conflicted;
     },
     async () => {
       if (mergiraf !== null)
