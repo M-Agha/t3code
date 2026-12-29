@@ -278,6 +278,7 @@ const machine = (options: {
     origin,
     checkout,
     home,
+    roleFile,
     skill,
     log,
     /** origin's claim's message; "" without one. */
@@ -1328,11 +1329,6 @@ const unanswered = Effect.fn(function* (
 });
 // Due so long ago that a question before the claim has 6 seconds to be answered.
 const NEARLY_NEXT_RUN = Duration.millis(23 * 60 * 60 * 1000 - 6_000);
-const becomes = (role: "upgrader" | "installer") => {
-  const roleFile = process.env.T3_FORK_ROLE_FILE;
-  if (roleFile === undefined) throw new Error("no machine() to give a role");
-  write(roleFile, `${role}\n`);
-};
 upgradeIt(
   "declines no build whose install or build question went unanswered: the next morning asks again",
   () => ({}),
@@ -1341,7 +1337,7 @@ upgradeIt(
     recordOnly(BASE_BUILD);
     const install = yield* start(workflows, "install", NEARLY_NEXT_RUN);
     if (Option.isNone(yield* asked(workflows, install, "install"))) return ["No install question."];
-    becomes("installer");
+    write(m.roleFile, "installer\n");
     const build = yield* start(workflows, "build", NEARLY_NEXT_RUN);
     if (Option.isNone(yield* asked(workflows, build, "build"))) return ["No build question."];
     return [
@@ -1358,11 +1354,16 @@ upgradeIt(
   "stops at an unanswered question of the agent's, and leaves an unanswered offer to the next morning",
   () => ({ output: { outcome: "needs-owner", question: "Keep upstream's side?" } }),
   Effect.fn(function* (workflows, world) {
-    machine({ newer: true, role: "installer", forkMainAhead: true, answerWithinMs: 1_000 });
+    const m = machine({
+      newer: true,
+      role: "installer",
+      forkMainAhead: true,
+      answerWithinMs: 1_000,
+    });
     yield* workflows.storeSet("upstream-upgrade/behind-since", { base: BASE, day: "2026-11-25" });
     const offer = yield* start(workflows, "offer", NEARLY_NEXT_RUN);
     if (Option.isNone(yield* asked(workflows, offer, "upgrade-here"))) return ["It never offered."];
-    becomes("upgrader");
+    write(m.roleFile, "upgrader\n");
     const agent = yield* start(workflows, "agent");
     yield* asked(workflows, agent, "approve");
     yield* answer(workflows, agent, "approve", { choice: "Upgrade" });
@@ -2723,15 +2724,18 @@ upgradeIt(
 
 // C1: with no role, or a wrong one, it neither upgrades nor installs.
 upgradeIt(
-  "stops when no role is recorded, or one that names neither role",
+  "stops when no role is recorded, or one that names neither role, or none can be read",
   () => ({}),
   Effect.fn(function* (workflows, world) {
     const problems: Array<string> = [];
     for (const [role, says] of [
       [null, "none is recorded in "],
       ["builder", 'holds "builder", not upgrader or installer'],
+      // A role that is there and unreadable: naming one at the next install would not mend it.
+      ["a folder", "no role: Error: EISDIR"],
     ] as const) {
-      machine({ newer: true, role });
+      const { roleFile } = machine({ newer: true, role: role === "a folder" ? null : role });
+      if (role === "a folder") NodeFS.mkdirSync(roleFile);
       const runId = yield* start(workflows, String(role));
       const ended = Option.getOrUndefined(
         yield* world.reaches(workflows, runId, "stopped", "waiting", "paused", "skipped"),
