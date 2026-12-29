@@ -129,6 +129,7 @@ reasons are the ones they accepted.
 | `(fork) phone: a reply's time is not cut beside its buttons`                                          | Tundra on the phone           |
 | `(fork) phone: Undo and Back in the sidebar and the palette take a finger`                            | Tundra on the phone           |
 | `(fork) phone: a sent message's buttons wrap, and a code block keeps its own`                         | Tundra on the phone           |
+| `(fork) phone: tests for a mouse's sizes and for the closed card's two lines`                         | Tundra on the phone           |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
@@ -3592,7 +3593,8 @@ Safari: what only a device can show is in each item.
   actions and the card's controls keep their size" (the answers too);
   `ThreadPinned.browser.test.tsx`, "on a phone a sent message's pin button is a 44 px target";
   `ChatView.fork.browser.test.tsx`, from "the dot of the sidebar's foot stays on its icon" to "a reply's
-  time of today stands beside its five buttons"; and the
+  time of today stands beside its five buttons", with "with a mouse the menus, the palette, the sidebar's
+  foot and Copy are upstream's size" among them; and the
   rule "a finger has 44 px of it" on every main screen, below. Device
   only: how a real finger lands.
 - **The header on a phone.** The four header toggles were 32 px, and the three on the right took
@@ -3700,7 +3702,7 @@ Safari: what only a device can show is in each item.
   inside", "on a phone a tap on the open card's key words closes it and adds nothing", "on a phone
   the open card's answers are 44 px tall", "on a phone the open card brings back Yes to all and the
   pager", "on a phone the closed card shows its key words whole", "%s long key words leave the
-  closed card its question" and "on an upright iPad a tap on the
+  closed card its question", "on a phone the closed card's One-way badge stands beside its short key words" and "on an upright iPad a tap on the
   middle of the closed card opens it". On a closed stale card the middle is Keep, a visible button
   (the lead's ruling, round 2); the tests open a card on its label.
 - **Settings on a phone.** The owner (2026-12-27), of settings on their phone: "It is very hard to

@@ -2420,9 +2420,31 @@ it.each([
 
   const shown = question.element();
   expect(shown.scrollWidth).toBeLessThanOrEqual(shown.clientWidth);
-  const row = page.getByRole("group", { name: "Question Q4" }).element().getBoundingClientRect();
-  expect(shown.getBoundingClientRect().bottom).toBeLessThanOrEqual(row.bottom);
-  expectLabelClear(page.getByRole("group", { name: "Question Q4" }).element());
+  const card = page.getByRole("group", { name: "Question Q4" }).element();
+  expectLabelClear(card);
+  if (!touch) return;
+  const boxOf = (text: string | RegExp) => page.getByText(text).element().getBoundingClientRect();
+  const [label, keyWords, asked] = [boxOf(/^Q4$/), boxOf(/^whether failed/), boxOf(/^Settle Q4/)];
+  expect(keyWords.top).toBe(label.top);
+  expect(asked.left).toBe(label.left);
+  expect(asked.top).toBe(keyWords.bottom);
+  // 44 px of a finger, and the row's own 6 px above and below.
+  expect(card.getBoundingClientRect().height).toBe(56);
+  const separators = card.querySelectorAll('[data-slot="composer-banner-separator"]');
+  expect([...separators].map((one) => one.getClientRects().length > 0)).toEqual([true, false]);
+});
+
+it("on a phone the closed card's One-way badge stands beside its short key words", async () => {
+  await using _device = await emulateDevice(PHONE);
+  await using _app = await openThread(threadWithHistory("thread-card-one-way", 1), undefined, {
+    questions: [{ ...open("Q4", "yes", "it stopped cleanly"), keyWords: "cap", oneWay: true }],
+  });
+  const keyWords = page.getByText("cap", { exact: true });
+  await expect.element(keyWords).toBeVisible();
+  const text = document.createRange();
+  text.selectNodeContents(keyWords.element());
+  const badge = keyWords.element().nextElementSibling!.getBoundingClientRect();
+  expect(badge.left - text.getBoundingClientRect().right).toBeLessThanOrEqual(8);
 });
 
 // Fork (FORK.md, "A swipe closes a sheet"). The owner: not from an edge, anywhere on the panel.

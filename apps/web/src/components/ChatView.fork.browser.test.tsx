@@ -2304,6 +2304,32 @@ it.each([
   expect(undo).toHaveBeenCalledOnce();
 });
 
+it("with a mouse the menus, the palette, the sidebar's foot and Copy are upstream's size", async () => {
+  await using _header = await openHeader(DESKTOP, false);
+  // Of the layout: the menu and the palette open with a scale.
+  const sizeOf = (element: Element) => {
+    const { width, height } = getComputedStyle(element);
+    return [parseFloat(width), parseFloat(height)];
+  };
+  const settings = page.getByRole("button", { name: "Settings", exact: true });
+  await expect.element(settings).toBeVisible();
+  expect(sizeOf(settings.element())).toEqual([32, 32]);
+  const copy = document.querySelector('[data-message-role="user"] [aria-label="Copy message"]')!;
+  expect(sizeOf(copy)).toEqual([24, 24]);
+
+  await userEvent.click(page.getByRole("button", { name: /^Thread actions for / }));
+  const rename = page.getByRole("menuitem", { name: /^Rename thread/ });
+  await expect.element(rename).toBeVisible();
+  expect(sizeOf(rename.element())[1]).toBe(28);
+  await userEvent.keyboard("{Escape}");
+
+  await act(() => openCommandPalette());
+  const row = page.getByRole("option", { name: /^New thread in\.\.\./ });
+  await expect.element(row).toBeVisible();
+  expect(sizeOf(row.element())[1]).toBe(32);
+  expect(sizeOf(disabledPaletteRow())[1]).toBe(32);
+});
+
 /**
  * The row's buttons, with copies of its first up to `count`: this fixture draws no Pin, and "Edit from
  * here" wants a checkpoint of the provider's.
