@@ -1,14 +1,11 @@
 // oxlint-disable effecttsgo/node-builtin-import -- The test runs real git merges in throwaway repos, as the script under test does.
-import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
 import { mergeRefusal, mergeStopped, previewReport, type MergeState } from "./merge.ts";
+import { fakeMergiraf, forkRepo, NEW } from "./testing.ts";
 
-const OLD = "v0.1.19-nightly.20261227.6872";
-const NEW = "v0.1.19-nightly.20261228.6952";
 const LATER = "v0.1.19-nightly.20261229.6999";
 
 describe("whether a merge may start", () => {
@@ -56,107 +53,6 @@ describe("what a person reads", () => {
     ).toEqual([expect.stringContaining("fork/main is still abc")]);
   });
 });
-
-/**
- * A fork of an upstream whose next Nightly changes `a.ts` where the fork did, and `list.ts` beside
- * the fork's own entry; the scripts, copied in, run there as they do in the real checkout.
- */
-const forkRepo = (body: (repo: ForkRepo) => void) => {
-  const root = NodeFS.realpathSync(
-    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "upstream-sync-fork-")),
-  );
-  const dir = NodePath.join(root, "work");
-  const git = (...args: string[]) =>
-    NodeChildProcess.execFileSync("git", args, {
-      cwd: dir,
-      encoding: "utf8",
-      stdio: "pipe",
-    }).trim();
-  const write = (path: string, text: string) => {
-    NodeFS.mkdirSync(NodePath.dirname(NodePath.join(dir, path)), { recursive: true });
-    NodeFS.writeFileSync(NodePath.join(dir, path), text);
-  };
-  const commit = (message: string) => {
-    git("add", "-A");
-    git("commit", "-qm", message);
-  };
-  try {
-    NodeFS.mkdirSync(dir);
-    git("init", "-q", "--bare", "../origin.git");
-    git("init", "-q", "-b", "main");
-    // The user's own config must not decide what these merges do.
-    for (const [key, value] of [
-      ["user.name", "t"],
-      ["user.email", "t@t"],
-      ["core.hooksPath", "/dev/null"],
-      ["rerere.enabled", "false"],
-      ["rerere.autoupdate", "true"],
-      ["commit.gpgsign", "false"],
-    ] as const)
-      git("config", key, value);
-    git("remote", "add", "origin", "../origin.git");
-    write("package.json", JSON.stringify({ engines: { node: process.version.slice(1) } }));
-    write("a.ts", "export const a = 1;\n");
-    write("clean.ts", "export const one = 1;\n\n\n\n\nexport const two = 2;\n");
-    commit("upstream one");
-    git("tag", OLD);
-    git("switch", "-qc", "fork/main");
-    for (const file of NodeFS.readdirSync(import.meta.dirname))
-      if (file.endsWith(".ts") && !file.endsWith(".test.ts"))
-        write(
-          `scripts/fork/${file}`,
-          NodeFS.readFileSync(NodePath.join(import.meta.dirname, file), "utf8"),
-        );
-    write("FORK.md", "the fork\nits seam: `a.ts`\n");
-    write("a.ts", "export const a = 'fork';\n");
-    write("clean.ts", "export const one = 'fork';\n\n\n\n\nexport const two = 2;\n");
-    commit("(fork) its edits");
-    git("push", "-q", "origin", "fork/main");
-    git("switch", "-q", "main");
-    write("a.ts", "export const a = 2;\n");
-    write("clean.ts", "export const one = 1;\n\n\n\n\nexport const two = 3;\n");
-    commit("upstream two");
-    git("tag", NEW);
-    git("update-ref", "refs/remotes/upstream/main", "main");
-    git("switch", "-q", "fork/main");
-    body({
-      dir,
-      git,
-      write,
-      commit,
-      sync: (args, env = {}) => {
-        const run = NodeChildProcess.spawnSync(
-          process.execPath,
-          [NodePath.join(dir, "scripts/fork/upstream-sync.ts"), ...args],
-          {
-            cwd: dir,
-            encoding: "utf8",
-            env: { ...process.env, MERGIRAF: NodePath.join(root, "absent"), ...env },
-          },
-        );
-        return { status: run.status, out: `${run.stdout}${run.stderr}` };
-      },
-    });
-  } finally {
-    NodeFS.rmSync(root, { recursive: true, force: true });
-  }
-};
-interface ForkRepo {
-  readonly dir: string;
-  readonly git: (...args: string[]) => string;
-  readonly write: (path: string, text: string) => void;
-  readonly commit: (message: string) => void;
-  readonly sync: (
-    args: ReadonlyArray<string>,
-    env?: Readonly<Record<string, string>>,
-  ) => { readonly status: number | null; readonly out: string };
-}
-/** A stand-in for mergiraf: a merge driver that takes the fork's side whole and calls it solved. */
-const fakeMergiraf = (dir: string): string => {
-  const path = NodePath.join(dir, "..", "mergiraf");
-  NodeFS.writeFileSync(path, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-  return path;
-};
 
 describe("merge, in a repo of its own", () => {
   it("stops on a conflict with git's own state, names FORK.md's line, and aborts back to the old head", () => {

@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/node-builtin-import -- A one-shot fork tool; synchronous Node APIs keep it small.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- A one-shot fork tool; synchronous Node APIs keep it small.
 // How the fork's upgrade tools (upstream-sync.ts and the modules beside it) run git and read its patches.
 import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";
@@ -22,6 +22,11 @@ export const git = (...args: string[]): string =>
 export const gitTry = (...args: string[]): string | null => {
   const result = gitRun(...args);
   return result.status === 0 ? result.stdout.trimEnd() : null;
+};
+/** Ends the tool before it acted (exit 2): a precondition does not hold. */
+export const fail = (message: string): never => {
+  console.error(`upstream-sync: ${message}`);
+  process.exit(2);
 };
 export const lines = (text: string): string[] => (text === "" ? [] : text.split("\n"));
 

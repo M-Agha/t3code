@@ -1,0 +1,253 @@
+// oxlint-disable effecttsgo/node-builtin-import -- The tests read and write saved runs on disk, as the script under test does.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  freshProgress,
+  inSlots,
+  readReport,
+  savedProgress,
+  saveProgress,
+  sortFailures,
+  suiteUnits,
+  suiteWidth,
+  unreadRuns,
+  type FileRun,
+} from "./suite.ts";
+
+describe("Vitest's report", () => {
+  // `vp run --filter @t3tools/tailscale test --reporter=json` with zz-probe (failing, passing,
+  // skipped, todo) and zz-broken (throws on import) added, kept to the fields read.
+  const root = "/home/dev/t3code";
+  const at = (name: string) => `${root}/packages/tailscale/src/${name}.test.ts`;
+  const report = JSON.stringify({
+    testResults: [
+      {
+        name: at("zz-probe"),
+        status: "failed",
+        message: "",
+        assertionResults: [
+          {
+            ancestorTitles: ["probe group"],
+            status: "failed",
+            title: "fails on purpose",
+            failureMessages: [`Error: no ${root}/a.txt\n    at x`],
+          },
+          { ancestorTitles: ["probe group"], status: "passed", title: "passes" },
+          { ancestorTitles: ["probe group"], status: "skipped", title: "is skipped" },
+          { ancestorTitles: ["probe group"], status: "todo", title: "is todo" },
+        ],
+      },
+      { name: at("zz-broken"), status: "failed", message: "boom\nline 2", assertionResults: [] },
+      {
+        name: at("zz-unhandled"),
+        status: "passed",
+        message: "",
+        assertionResults: [{ ancestorTitles: [], status: "passed", title: "passes" }],
+      },
+    ],
+  });
+  const file = (name: string) => `packages/tailscale/src/${name}.test.ts`;
+  it("names each test by its end, a file that failed with none, and drops the checkout's path", () => {
+    expect(readReport(report, "", root)).toEqual({
+      homeless: [],
+      files: {
+        [file("zz-probe")]: {
+          passed: ["probe group > passes"],
+          skipped: ["probe group > is skipped", "probe group > is todo"],
+          failed: [{ test: "probe group > fails on purpose", message: "Error: no a.txt" }],
+          error: null,
+        },
+        [file("zz-broken")]: { passed: [], skipped: [], failed: [], error: "boom" },
+        [file("zz-unhandled")]: { passed: ["passes"], skipped: [], failed: [], error: null },
+      },
+    });
+    for (const text of ["JSON report written to x", "", "{}"])
+      expect(readReport(text, "", "/")).toBeNull();
+  });
+  it("finds the errors no test caught in the text output, the only place that has them", () => {
+    // Vitest 5.1.2's own output for a thrown timer callback and a rejected string, stacks cut. The
+    // second names no file, and each heading says what kind it was.
+    const output = [
+      "⎯⎯⎯⎯⎯⎯ Unhandled Errors ⎯⎯⎯⎯⎯⎯",
+      "",
+      "Vitest caught 2 unhandled errors during the test run.",
+      "This might cause false positive tests. Resolve unhandled errors to make sure your tests are not affected.",
+      "",
+      "⎯⎯⎯⎯⎯ \u001b[31mUncaught Exception\u001b[39m ⎯⎯⎯⎯⎯",
+      "Error: boom one",
+      " ❯ Timeout._onTimeout src/zz-unhandled.test.ts:2:77",
+      "",
+      `This error originated in "src/zz-unhandled.test.ts" test file. It doesn't mean the error was thrown inside the file itself, but while it was running.`,
+      "",
+      "⎯⎯⎯⎯ Unhandled Rejection ⎯⎯⎯⎯⎯",
+      "Unknown Error: just text",
+      "⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯",
+      "",
+    ].join("\n");
+    const read = readReport(report, output, root);
+    expect(read?.files[file("zz-unhandled")]?.error).toBe("outside every test: Error: boom one");
+    expect(read?.homeless).toEqual(["Unknown Error: just text"]);
+  });
+  it("keeps both runs of a file two Vitest projects include", () => {
+    const one = (status: string) => ({
+      name: `${root}/a.test.ts`,
+      status,
+      message: "",
+      assertionResults: [{ ancestorTitles: [status], status, title: "t" }],
+    });
+    const read = readReport(
+      JSON.stringify({ testResults: [one("failed"), one("passed")] }),
+      "",
+      root,
+    );
+    expect(read?.files["a.test.ts"]).toMatchObject({
+      passed: ["passed > t"],
+      failed: [{ test: "failed > t" }],
+    });
+  });
+});
+
+describe("whose failure it is", () => {
+  const run = (more: Partial<FileRun>): FileRun => ({
+    passed: [],
+    skipped: [],
+    failed: [],
+    error: null,
+    ...more,
+  });
+  const failed = (...tests: string[]) => tests.map((test) => ({ test, message: "m" }));
+  const sort = (first: FileRun, again: FileRun | null, there: FileRun | null) => {
+    const sorted = sortFailures(
+      [{ pkg: "a", file: "f", run: first }],
+      { f: again },
+      there === null ? {} : { f: there },
+    );
+    return {
+      fresh: sorted.fresh.map(({ test }) => test),
+      upstream: sorted.upstream.map(({ test }) => test),
+      unsteady: sorted.unsteady.map(({ test }) => test),
+    };
+  };
+  it("sorts each test of a file by itself", () => {
+    expect(
+      sort(
+        run({ failed: failed("new", "theirs", "crowded") }),
+        run({ passed: ["crowded"], failed: failed("new", "theirs") }),
+        run({ passed: ["new"], failed: failed("theirs") }),
+      ),
+    ).toEqual({ fresh: ["new"], upstream: ["theirs"], unsteady: ["crowded"] });
+  });
+  it("calls a failure new without the evidence for anything kinder", () => {
+    const first = run({ failed: failed("t") });
+    // No report alone; skipped alone; no such test or file at the target.
+    expect(sort(first, null, null).fresh).toEqual(["t"]);
+    expect(sort(first, run({ skipped: ["t"] }), null).fresh).toEqual(["t"]);
+    expect(sort(first, run({ failed: failed("t") }), run({ failed: failed("u") })).fresh).toEqual([
+      "t",
+    ]);
+    // Two tests of one name, one of which still fails.
+    expect(sort(first, run({ passed: ["t"], failed: failed("t") }), null).fresh).toEqual(["t"]);
+    // It passed among the others and fails alone.
+    expect(sort(first, run({ passed: ["t"], failed: failed("u") }), null)).toEqual({
+      fresh: ["u"],
+      upstream: [],
+      unsteady: ["t"],
+    });
+  });
+  it("compares a file that failed outside every test by its message", () => {
+    const broken = run({ error: "boom" });
+    expect(sort(broken, broken, broken).upstream).toEqual([null]);
+    expect(sort(broken, broken, run({ error: "another" })).fresh).toEqual([null]);
+    expect(sort(broken, run({ passed: ["t"] }), null).unsteady).toEqual([null]);
+    // It reported nothing at all alone: that is no pass.
+    expect(sort(broken, run({}), null).fresh).toEqual([null]);
+  });
+});
+
+describe("a run nothing can sort", () => {
+  it("is one with no report, a loose error beside other failures, or an exit nothing explains", () => {
+    const fails: FileRun = { passed: [], skipped: [], failed: [], error: "boom" };
+    const passes: FileRun = { ...fails, error: null, passed: ["t"] };
+    const run = { exit: 1, seconds: 1, files: { f: fails }, homeless: [] };
+    const runs = {
+      sorted: run,
+      silent: { ...run, files: null },
+      loose: { ...run, homeless: ["just text"] },
+      odd: { ...run, files: { f: passes } },
+      fine: { ...run, exit: 0, files: { f: passes } },
+    };
+    expect(
+      unreadRuns(
+        [...Object.keys(runs), "never"].map((id) => ({ id })),
+        runs,
+      ),
+    ).toEqual([
+      "silent wrote no report",
+      "loose: errors outside every test that name no file: just text",
+      "odd exited 1 and named no failure",
+      "never wrote no report",
+    ]);
+  });
+});
+
+describe("running side by side", () => {
+  it("splits the server's package into upstream's shards and keeps web to four pages, longest first", () => {
+    const units = suiteUnits(["a", "@t3tools/web", "t3"]);
+    expect(units.map(({ id, args, slots }) => [id, args, slots])).toEqual([
+      ["t3 1/4", ["--shard=1/4"], 1],
+      ["t3 2/4", ["--shard=2/4"], 1],
+      ["t3 3/4", ["--shard=3/4"], 1],
+      ["t3 4/4", ["--shard=4/4"], 1],
+      ["@t3tools/web", ["--maxWorkers=4"], 4],
+      ["a", [], 4],
+    ]);
+    expect([3, 4, 11, 16].map(suiteWidth)).toEqual([1, 1, 2, 4]);
+  });
+  it("never has more at once than its slots, and runs one that wants more than there are alone", async () => {
+    const running = new Set<string>();
+    const seen: string[] = [];
+    await inSlots(
+      [
+        { id: "a", slots: 1 },
+        { id: "b", slots: 1 },
+        { id: "c", slots: 2 },
+        { id: "d", slots: 9 },
+        { id: "e", slots: 1 },
+      ],
+      2,
+      async ({ id }) => {
+        running.add(id);
+        seen.push([...running].join(""));
+        await Promise.resolve();
+        running.delete(id);
+      },
+    );
+    expect(seen).toEqual(["a", "ab", "c", "d", "e"]);
+  });
+});
+
+describe("the saved run", () => {
+  it("goes on only with this version's run of the same commit onto the same target", () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "upstream-sync-saved-"));
+    try {
+      const path = NodePath.join(dir, "deep", "verify-1.json");
+      expect(savedProgress(path, "c", "t")).toBe("no run is saved");
+      const progress = freshProgress("c", "t");
+      progress.checked = true;
+      saveProgress(path, progress);
+      expect(savedProgress(path, "c", "t")).toEqual(progress);
+      expect(savedProgress(path, "d", "t")).toContain("the saved run is of c, not of d");
+      expect(savedProgress(path, "c", "u")).toContain("the saved run is of");
+      expect(NodeFS.readdirSync(NodePath.dirname(path))).toEqual(["verify-1.json"]);
+      NodeFS.writeFileSync(path, JSON.stringify({ ...progress, format: 0 }));
+      expect(savedProgress(path, "c", "t")).toContain("another version's");
+      NodeFS.writeFileSync(path, "{");
+      expect(savedProgress(path, "c", "t")).toContain("cannot be read");
+    } finally {
+      NodeFS.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
