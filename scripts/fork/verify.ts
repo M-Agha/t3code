@@ -35,6 +35,7 @@ import {
   savedProgress,
   saveProgress,
   undoneOnExit,
+  withoutLines,
   worktrees,
   type Elsewhere,
   type FileRun,
@@ -146,9 +147,6 @@ export const patchChanges = (
     ];
   });
 };
-const blob = (ref: string, path: string): string | null =>
-  gitTry("rev-parse", "--verify", "-q", `${ref}:${path}`);
-const textAt = (ref: string, path: string): string | null => gitTry("show", `${ref}:${path}`);
 /** One side's patch: the hunk lines of each text file, and the binary files, which have none. */
 interface Patch {
   readonly text: ReadonlyMap<string, ReadonlyArray<string>>;
@@ -170,6 +168,17 @@ const treeOf = (ref: string): Files =>
         return [entry.slice(at + 1), entry.slice(0, at)] as const;
       }),
   );
+const trees = new Map<string, Files>();
+/** `treeOf`, read once: no commit changes, and verify makes none. */
+const treeAt = (ref: string): Files => {
+  const tree = trees.get(ref) ?? treeOf(ref);
+  trees.set(ref, tree);
+  return tree;
+};
+// The tree says whether a file is there, so that a git that fails stops the tool, and reads as no answer.
+const blob = (ref: string, path: string): string | null => treeAt(ref).get(path) ?? null;
+const textAt = (ref: string, path: string): string | null =>
+  treeAt(ref).has(path) ? git("show", `${ref}:${path}`) : null;
 const sideOf = (base: string, ref: string): Side => {
   const moved = lines(
     git("-c", "core.quotePath=false", "diff", "-M", "--diff-filter=R", "--name-status", base, ref),
@@ -178,7 +187,7 @@ const sideOf = (base: string, ref: string): Side => {
     return [from, to] as const;
   });
   return {
-    files: treeOf(ref),
+    files: treeAt(ref),
     changed: lines(git("-c", "core.quotePath=false", ...DIFF, "--name-only", base, ref)),
     moved: new Map(moved),
     movedFrom: new Map(moved.map(([from, to]) => [to, from])),
@@ -196,13 +205,13 @@ const lossProblems = (sides: {
   readonly dropped: Dropped;
 }): string[] => {
   const { base, before, target, fork, upstream, dropped } = sides;
-  const now = treeOf("HEAD");
+  const now = treeAt("HEAD");
   const { gone, forks, upstreams } = filesLost({
-    base: treeOf(base),
+    base: treeAt(base),
     fork,
     upstream,
     head: now,
-    merged: treeOf(sides.merge.tree),
+    merged: treeAt(sides.merge.tree),
     conflicts: sides.merge.conflicts,
   });
   const paths = (files: ReadonlyArray<string>, what: string) =>
@@ -541,7 +550,12 @@ export const verifyMerge = async (options: {
 
   // Red there before the merge, in the same words: the merge did not make it, and a rerun changes nothing.
   const thereBefore = ({ file, test }: Sorted) => saidOf(was?.[oldPath(file)], test);
-  const wasRed = (one: Sorted) => thereBefore(one).some((said) => sameWords(said, one.message));
+  // Where upstream or the merge edited the file, its lines have other numbers: only the words compare.
+  const wasRed = (one: Sorted) => {
+    const isEdited = textAt(before, oldPath(one.file)) !== textAt("HEAD", one.file);
+    const words = (message: string) => (isEdited ? withoutLines(message) : message);
+    return thereBefore(one).some((said) => sameWords(words(said), words(one.message)));
+  };
   const redBefore = sorted.onlyGitHub.filter(wasRed);
   const redNow = sorted.onlyGitHub.filter((one) => !wasRed(one));
 

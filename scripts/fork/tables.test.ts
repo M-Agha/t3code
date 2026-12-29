@@ -120,6 +120,30 @@ describe("a file's copies at the base, the fork, the target and HEAD", () => {
   });
 });
 
+describe("a file one side moved, and HEAD has at both places", () => {
+  it("is a removal that is back, by its old path alone", () => {
+    const [was, moved] = [new Map([["old.ts", "A"]]), new Map([["new.ts", "A"]])];
+    const still: Side = { files: was, changed: [], moved: new Map(), movedFrom: new Map() };
+    const mover: Side = {
+      files: moved,
+      changed: ["new.ts", "old.ts"],
+      moved: new Map([["old.ts", "new.ts"]]),
+      movedFrom: new Map([["new.ts", "old.ts"]]),
+    };
+    const head = new Map([...was, ...moved]);
+    const merge = { base: was, head, merged: moved, conflicts: [] };
+    const none = { gone: [], forks: [], upstreams: [] };
+    expect(filesLost({ ...merge, fork: mover, upstream: still })).toEqual({
+      ...none,
+      forks: ["old.ts"],
+    });
+    expect(filesLost({ ...merge, fork: still, upstream: mover })).toEqual({
+      ...none,
+      upstreams: ["old.ts"],
+    });
+  });
+});
+
 const POINTS = ["base", "before", "target", "head"] as const;
 type Point = (typeof POINTS)[number];
 /** A test's state at each point: ran, skipped, in the text but not registered, or not in the text. */
@@ -256,7 +280,7 @@ describe("a test's state at the base, the fork, the target and HEAD", () => {
     readonly at: States;
     /** GitHub's run of the old head names the test, or the file's fork patch changed: verify then asks. */
     readonly asked: boolean;
-    /** GitHub's run of the old head: none, one without the file, or whole. */
+    /** GitHub's run of the old head, as in EVIDENCE. */
     readonly github: string;
   }
   const SILENT: ReadonlyArray<{ why: string; is: (one: Combination) => boolean }> = [
@@ -281,11 +305,14 @@ describe("a test's state at the base, the fork, the target and HEAD", () => {
         at.head === "U",
     },
   ];
-  /** The reports that can be missing, and GitHub's run of the old head: none, one without the file, or whole. */
+  /**
+   * The reports that can be missing, and GitHub's run of the old head: none, one without the file, one
+   * where it broke before its first test, or whole.
+   */
   const EVIDENCE = POINTS.slice(0, 3)
     .reduce<Point[][]>((sets, point) => sets.flatMap((set) => [set, [...set, point]]), [[]])
     .flatMap((missing) =>
-      ["none", "without the file", "whole"].flatMap((github) =>
+      ["none", "without the file", "broken", "whole"].flatMap((github) =>
         [false, true].map((onGitHub) => ({ missing, github, onGitHub })),
       ),
     );
@@ -317,13 +344,18 @@ describe("a test's state at the base, the fork, the target and HEAD", () => {
               ? EVIDENCE.filter(
                   ({ missing, github, onGitHub }) =>
                     !missing.some((point) => point !== "base") &&
-                    (github === "whole") === onGitHub &&
-                    github !== "without the file",
+                    ["none", "whole"].includes(github) &&
+                    (github === "whole") === onGitHub,
                 )
               : EVIDENCE;
           for (const { missing, github, onGitHub } of evidence) {
             const answer = (point: Point) => (missing.includes(point) ? null : run(point));
-            const old = github === "none" ? null : github === "whole" ? run("before") : undefined;
+            const OLD: Readonly<Record<string, FileRun | null>> = {
+              none: null,
+              broken: { passed: [], skipped: [], failed: [], error: "it does not load" },
+              whole: run("before"),
+            };
+            const old = OLD[github];
             const said = await check({ text, run: answer, now: run("head"), old, onGitHub });
             const isStopped = said.stopped.some((name) => one.names.includes(name));
             // A file that breaks here fails by itself, unless it breaks at the target in the same words.
@@ -685,6 +717,24 @@ describe("a failure's state at the base, the fork, the target and HEAD", () => {
     expect([...wrong].slice(0, 20)).toEqual([]);
     const reasons = Object.values(LOSSES).flat();
     expect(reasons.filter(({ why }) => !used.has(why))).toEqual([]);
+  });
+  it("says that the old head has no test of the name only where GitHub's run of it has none either", async () => {
+    const now = fails("it broke");
+    const without = RUNS.U ?? null;
+    for (const [before, isSaid] of [
+      [without ?? ranAs({}), true],
+      [fails("in other words"), false],
+    ] as const) {
+      const { upstreams } = await failures({
+        now,
+        alone: now,
+        run: (point) => (point === "target" ? now : without),
+        github: { head: now, before },
+      });
+      expect(upstreams.map(({ message }) => message.includes("has no test of this name"))).toEqual([
+        isSaid,
+      ]);
+    }
   });
   it("asks each package that ran the file for its own answer, and a silent commit once", async () => {
     const asked: string[] = [];

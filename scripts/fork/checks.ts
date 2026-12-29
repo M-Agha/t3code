@@ -140,9 +140,11 @@ export const checkSteps = (
   const deferred = [...stepBlocks(output)]
     .filter(([, said]) => said.includes(deferral))
     .map(([name]) => name);
-  const steps = [
-    ...output.matchAll(/^ {2}(pass|FAIL|TIMEOUT) {2}(.+?) {2}(?:[\d.]+s|killed after \d+s)$/gm),
-  ].map(([, outcome = "", name = ""]) => ({ outcome, name }));
+  const [, summary = ""] = output.split(/^check:changed summary$(?![^]*^check:changed summary$)/m);
+  // Whatever word it gives one: upstream may add an outcome, and none but `pass` is a pass.
+  const steps = [...summary.matchAll(/^ {2}(\w+) {2}(\S.*?) {2}\S.*$/gm)].map(
+    ([, outcome = "", name = ""]) => ({ outcome, name }),
+  );
   return {
     kept: steps.filter(({ name }) => !deferred.includes(name)).map(({ name }) => name),
     deferred: steps.filter(({ name }) => deferred.includes(name)).map(({ name }) => name),
