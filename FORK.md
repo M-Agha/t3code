@@ -3030,7 +3030,7 @@ usage limits, MCP OAuth, speech and devices.
   saved level, and sends once opted in"; upstream's `AnalyticsService.test.ts` saves Minimal for its
   own cases, which assume it as the default (a case's own saved level wins);
   `packages/shared/src/otelEnvironment.fork.test.ts` "(fork) is off with no saved level and no opt-in";
-  `otelEnvironment.test.ts` "uses the saved choice, with Off as the default", whose other cases run
+  `packages/shared/src/otelEnvironment.test.ts` "uses the saved choice, with Off as the default", whose other cases run
   opted in through `otelEnvironment.fork.testkit.ts`; `apps/server/src/serverSettings.test.ts`
   "reads telemetry as off from a settings file that exists but cannot be read" (a first run reads
   off); `apps/server/src/cloud/relayTracing.test.ts` "reports the server's relay tracing policy to
@@ -4487,7 +4487,9 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/server/src/orchestration-v2/ThreadImportService.ts`,
        `apps/server/src/mcp/toolkits/project/handlers.ts`,
        `apps/server/src/mcp/toolkits/project/tools.ts`, `apps/server/src/server.ts` (where
-       `ThreadDecisions.layer` is provided).
+       `ThreadDecisions.layer` is provided), and one line of
+       `apps/server/src/peer/handoff/ThreadHandoff.test.ts`: its `box` reads the rows, so upstream's
+       moves carry them.
      - Workflow notifications (its section, "Seams in upstream files"): `apps/web/src/AppRoot.tsx`,
        `apps/web/src/components/workflows/useWorkflowEnvironmentIds.ts`,
        `packages/contracts/src/settings.ts`,
@@ -4679,8 +4681,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
      (a subscription the test pushes snapshots into), `runningRun`, `userItem`, `threadWithQuestion`
      and `emitThreadEvent` are in the fork's `apps/web/test/forkEnvironment.ts`, and a thread's
      `delegateOf` (a subagent `delegate_task` started, which has a composer, unlike
-     `providerSubagentOf`) in `apps/web/test/forkFixtures.ts`, which `fakeEnvironment.ts` calls in
-     three lines;
+     `providerSubagentOf`) in `apps/web/test/forkFixtures.ts`, which upstream's
+     `apps/web/test/fakeEnvironment.ts` calls in three lines;
      `core.fork.test.ts`'s `t3_park` case holds its own refusal (a delegated child) and the server's it passes on (a side chat, a
      placeholder), and reads the stored kind through `parkKind`, and `composerSend.logic.test.ts`,
      `useQueuedRunEdit.browser.test.tsx` and `apps/web/src/components/ChatView.logic.test.ts`'s

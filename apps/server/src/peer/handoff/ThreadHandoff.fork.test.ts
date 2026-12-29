@@ -484,6 +484,13 @@ it.live.each([
   ).pipe(Effect.provide(layerTestHost)),
 );
 
+it("upstream's own cases move to a machine that reads this version of the rows", () => {
+  expect(
+    THREAD_HANDOFF_ROWS_VERSION,
+    "ThreadHandoff.test.ts's `box` reads version 1: give it the new one, or its moves carry no rows.",
+  ).toBe(1);
+});
+
 it.live(
   "a carried pin names its message, though the subagents' reports are imported before it",
   () =>
