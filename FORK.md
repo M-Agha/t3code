@@ -4092,8 +4092,8 @@ speed up my flow"). One page answers it from stored data; it starts no agent tur
   the page instead; the fork runs none of them.
 - **From what the client holds** (`catchUp.logic.ts`, no request): requests, failed runs and runs
   that ended on blocked tool calls, both until the owner opens the thread (the sidebar row's own rule,
-  `resolveThreadListRowStatus`), unread replies and running threads from the thread list, workflow
-  questions from `workflowsLive`, which
+  `resolveThreadListRowStatus`; a failure with no failed run to date it stays), unread replies and
+  running threads from the thread list, workflow questions from `workflowsLive`, which
   "Workflow notifications" already subscribes. A request counts wherever its thread sits, settled or
   delegated from another machine too, since it stops an agent. A reply left unread by a quiet
   scheduled check is dated and compared with the mark by `lastResultAt`, not by the check's end.

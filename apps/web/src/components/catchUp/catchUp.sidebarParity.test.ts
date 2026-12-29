@@ -1,7 +1,7 @@
-// The page and the sidebar must say the same of a thread, and the page places it by rules of its own:
-// 6872 made the sidebar ask for the owner after a blocked tool call, and the page called that thread
-// quiet. So each fact the sidebar's row reads is tried here on both, alone and with each other, in
-// every run status. They differ in one thing on purpose, named below: `rewound`.
+// The page and the sidebar must say the same of a thread, though the page places it by rules of its own.
+// So each fact the sidebar's row reads is tried here on both, alone and with each other, in every run
+// status. They differ on purpose in one, named below: `rewound`. Helpers are not tried: with one at work
+// the page says running, whatever the thread's own run ended on.
 import {
   hasUnseenCompletion,
   resolveThreadListRowStatus,
