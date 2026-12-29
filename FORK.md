@@ -328,7 +328,7 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   open question was asked, and answers from the newest without a source", "Undo of an agent's
   settlement is Reopen, …", "a question closed by the user's message or Dismiss is not the agent's, …"
   and "refuses t3_question's list, settle, ask and decided in every thread park refuses";
-  `core.test.ts` "t3_question lists, answers, drops, asks and records …" (a blank reason refused there;
+  `core.fork.test.ts` "t3_question lists, answers, drops, asks and records …" (a blank reason refused there;
   `typedSince`, an answer without `source` naming the message read, and a closed one reported);
   `ForkMigrations.test.ts` "008 marks no existing question …"; the browser test "an agent's settling
   reads as the agent's, …".
@@ -495,11 +495,11 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   reply's text, …", "takes out what a rewound run asked or decided through t3_question", "records
   choices made without asking from decided, …", "lists a reply's question beside an asked one, …" and
   "refuses t3_question's list, settle, ask and decided in every thread park refuses";
-  `core.test.ts` "t3_question lists, answers, drops, asks and records …"; `decisions.test.ts`
+  `core.fork.test.ts` "t3_question lists, answers, drops, asks and records …"; `decisions.test.ts`
   "matchedOption"; `threadDecisions.logic.test.ts` "an asked question's options", "takes one run's
   t3_question calls as one asking, …" and "replaces exactly one line in place, …";
   `ForkMigrations.test.ts` "011 marks every question and choice from before as a reply's, …";
-  `t3McpToolPresentation.test.ts` and `t3ToolSummary.test.ts` (fork cases); the browser tests "shows
+  `t3McpToolPresentation.fork.test.ts` and `t3ToolSummary.fork.test.ts`; the browser tests "shows
   an asked question's options, …", "keys 1-5 in the card move to an asked question's option, …",
   "another answer on the card rewrites its question's line in place, …", "a first answer on the card
   moves it on; changing a drafted one keeps it on that question", "an asked question's Tracker row
@@ -953,8 +953,8 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
     and steering; "Not sent" only when it refused without a word). `useDraftActions` in
     `ThreadDecisions.tsx` holds the send and the line edits; it is a hook outside ChatView's body on
     purpose: written inline there, an earlier send hook's callback kept earlier renders' thread
-    structures alive, and `ChatView.browser.test.tsx` "a mounted thread view lets go of the thread
-    structures it has replaced" failed. While the composer answers T3's own pending question its
+    structures alive, and upstream's browser test of that failed (upstream has since removed it as
+    flaky, #51589, so nothing holds this now). While the composer answers T3's own pending question its
     prompt is that answer, so the line edits read the draft from the draft store, and Edit, Remove
     and Send draft are disabled meanwhile (`answeringPendingInput`).
   - **Decisions:** "Decided without asking" first, a group per reply. Veto adds `Veto: <text>`; the
@@ -1159,8 +1159,8 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
     `unavailable`. A pasted chip the draft already holds stays single. Add to draft attaches
     it again (Sol S5, Opus O1). Since 5399 upstream moves a queued message being edited to the stash
     only when the stash can hold all of it (`canMoveEditToStash`, `useQueuedRunEdit.ts`); a parked
-    record counts as one it cannot hold, so that edit stays where it is (its case beside upstream's in
-    `useQueuedRunEdit.browser.test.tsx`). A cut and paste of a chip within one draft drops it too; undo or Add to
+    record counts as one it cannot hold, so that edit stays where it is (its case is in
+    `useQueuedRunEdit.fork.browser.test.tsx`). A cut and paste of a chip within one draft drops it too; undo or Add to
     draft brings it back. A paste into a fenced code block keeps them verbatim: since 5332 upstream's
     `collectComposerContextReferences` skips a reference inside a closed fence, so it is literal text,
     never context, and marks nothing sent. The owner chose upstream's way here (Q1, 2026-11-27); the
@@ -1431,8 +1431,8 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   - Wired as `unlinkArtifact` is: `packages/contracts/src/rpc.ts`,
     `packages/contracts/src/clientRpcPermissions.ts`,
     `apps/server/src/observability/RpcInstrumentation.ts`, `apps/server/src/ws.ts`,
-    `packages/client-runtime/src/state/server.ts` (`setThreadArtifactHidden`) and
-    `packages/client-runtime/stories/CommandPermissions.story.ts`.
+    and `packages/client-runtime/src/state/server.ts` (`setThreadArtifactHidden`); held by
+    `packages/client-runtime/src/state/commandPermissions.fork.test.ts`.
 - **Surface** (`ThreadArtifacts.tsx`, its own right-panel tab), the owner's approved boards
   (`NativeArtifacts.dc.html`, `NativeArtifactsEmpty.dc.html`, `NativeArtifactsLink.dc.html` in the
   dotfiles repo's `.local/.execution/t3-native-board/notes/tracker-design/project/`), built from T3's
@@ -1710,11 +1710,10 @@ the fork's program is the grant holder, `t3-grant-holder`: the name the owner se
 - **Tests:** in `forkServiceRuntime.test.ts`, "runs the runtime through an executable grant holder,
   and drops a holder that is gone", "builds the grant holder only when it is missing, and never
   replaces it", "restarts a same-build service only when its unit agrees with the grant holder,
-  else installs it" and "execs its arguments with the environment, and says why when it cannot";
-  in `serviceLauncher.test.ts`, "moves a launch agent through the fork's grant holder onto the fixed
-  launcher";
-  in `bootService.test.ts`, "leaves a systemd unit's ExecStart alone when the fork's grant holder is
-  present".
+  else installs it", "execs its arguments with the environment, and says why when it cannot";
+  and "leaves a systemd unit's ExecStart alone when the fork's grant holder is present"; in
+  `serviceLauncher.fork.test.ts`, "moves a launch agent through the fork's grant holder onto the fixed
+  launcher".
 - **Owner, once per Mac:** after the first install that prints "Placed the grant holder", add
   `~/.t3/runtime/t3-grant-holder` in System Settings → Privacy & Security → Accessibility (Device
   Control and Data Access on macOS 27). The service may need `t3 service restart` before it sees the
@@ -2229,9 +2228,8 @@ The owner's parked note asked for a "pin messages panel"; they approved this des
   `apps/server/src/mcp/toolkits/thread/handlers.ts` (`t3_message_pin`),
   `apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts` (the read-only allow-list entry),
   `packages/shared/src/t3McpToolPresentation.ts`, `packages/shared/src/t3McpToolPresentationCopy.ts`
-  and `packages/client-runtime/src/t3ToolSummary.ts` (its work row), with their tests
-  `apps/server/src/mcp/toolkits/core.test.ts` and
-  `apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.test.ts`.
+  and `packages/client-runtime/src/t3ToolSummary.ts` (its work row); tested in
+  `apps/server/src/mcp/toolkits/core.fork.test.ts` (the allow-list entry has no test).
   _Rejected:_ an unpin tool or a cap (Q685); `writesThreads`, whose mode limit would refuse a
   plan-mode agent (LEAD-183); a new access level (the `writes` declaration already says it).
 - _Rejected:_ no pinning; a separate side panel (a right-panel surface of its own, as Parked and
@@ -2252,8 +2250,8 @@ The owner's parked note asked for a "pin messages panel"; they approved this des
 - **Seams in upstream files:** the RPC method beside the fork's others in
   `packages/contracts/src/rpc.ts`, `packages/contracts/src/clientRpcPermissions.ts`,
   `apps/server/src/observability/RpcInstrumentation.ts`, `apps/server/src/ws.ts`,
-  `packages/client-runtime/src/state/server.ts` (`setThreadMessagePinned`) and
-  `packages/client-runtime/stories/CommandPermissions.story.ts`;
+  `packages/client-runtime/src/state/server.ts` (`setThreadMessagePinned`; its permission is held by
+  `packages/client-runtime/src/state/commandPermissions.fork.test.ts`);
   `apps/web/src/components/chat/TimelineAssistantRows.tsx` (the button after Mark unread's),
   `apps/web/src/components/chat/TimelineUserMessageRow.tsx` (two places, after Copy prompt link)
   and `apps/web/src/components/chat/MessagesTimeline.tsx` (`scrollToRowIndex`, taken out of the
@@ -2270,7 +2268,7 @@ The owner's parked note asked for a "pin messages panel"; they approved this des
   a reply and a send_to_user message, and refuses the rest", "refuses a side chat's inherited item,
   naming the parent thread that holds it", "pins no send_to_user message whose run was rewound before
   the first walk", "(fork) an agent's pin moves as the agent's; …", "(fork) a sent pin whose item id
-  is also a moving message's id stays behind"; `apps/server/src/mcp/toolkits/core.test.ts`
+  is also a moving message's id stays behind"; `apps/server/src/mcp/toolkits/core.fork.test.ts`
   "t3_message_pin pins in any thread, …"; `ForkMigrations.test.ts` "015 reads every pin at 014 as
   the person's …"; `packages/contracts/src/threadDecisions.test.ts`; `ThreadPinned.browser.test.tsx`
   "pins a sent message as a sent pin, …" and "marks an agent's pin, and jumps to a sent pin …".
@@ -2379,14 +2377,14 @@ scrolled to one message, here or on a linked Mac.
   `openRelatedThread`, `ThreadNameLink`'s `onOpenThread`, which starts a send's jump beside
   upstream's opener),
   `packages/client-runtime/src/work-log/itemDetail.ts` (`threadSendMessageId`); their tests
-  `packages/shared/src/threadLinks.test.ts`,
-  `packages/client-runtime/src/work-log/itemDetail.test.ts`,
-  `apps/web/src/components/chat/MarkdownThreadLink.browser.test.tsx`,
-  `apps/web/src/components/chat/McpAppFrame.browser.test.tsx` and
-  `apps/web/src/components/chat/MessagesTimeline.browser.test.tsx`.
-- **Tests:** `packages/shared/src/threadLinks.test.ts` "carries a message id in a v2 and a hosted
+  `packages/shared/src/threadLinks.fork.test.ts`,
+  `packages/client-runtime/src/work-log/itemDetail.fork.test.ts`,
+  `apps/web/src/components/chat/MarkdownThreadLink.fork.browser.test.tsx`,
+  `apps/web/src/components/chat/McpAppFrame.fork.browser.test.tsx` and
+  `apps/web/src/components/chat/MessagesTimeline.fork.browser.test.tsx`.
+- **Tests:** `packages/shared/src/threadLinks.fork.test.ts` "carries a message id in a v2 and a hosted
   link, …", "refuses a v2 message tail holding another query, …" and "escapes a v2 message id as a
-  hosted segment, …"; `apps/web/src/messageLinkRoute.test.ts`; `packages/client-runtime/src/work-log/itemDetail.test.ts` "threadSendMessageId";
+  hosted segment, …"; `apps/web/src/messageLinkRoute.test.ts`; `packages/client-runtime/src/work-log/itemDetail.fork.test.ts` "threadSendMessageId";
   the scenario `scripts/scenarios/message-link-opens-thread-at-message.e2e.ts` (the real app and
   server, a local ACP agent: a link in one thread opens another at a user message, a reply, a reply
   folded inside a "Worked" group (its fold opens) and a sent message, lands, highlights and focuses
@@ -2399,14 +2397,14 @@ scrolled to one message, here or on a linked Mac.
   jump on …", "opens the fold holding a jump's message and lands on its row, …" and "lands a jump
   in a linked machine's read-only timeline, …" and "ends a pending jump when its thread's timeline
   closes, …";
-  `MarkdownThreadLink.browser.test.tsx` "opens a message link at its message, …" and "opens a
-  message link to a side chat in its parent's tab, …"; `McpAppFrame.browser.test.tsx` "opens a
-  same-environment message link in T3 at that message" (a fork `it` beside upstream's);
-  `MessagesTimeline.browser.test.tsx` "opens the thread a send reached at the message it left, …"
+  `MarkdownThreadLink.fork.browser.test.tsx` "opens a message link at its message, …" and "opens a
+  message link to a side chat in its parent's tab, …"; `McpAppFrame.fork.browser.test.tsx` "opens a
+  same-environment message link in T3 at that message" (in a fork file beside upstream's);
+  `MessagesTimeline.fork.browser.test.tsx` "opens the thread a send reached at the message it left, …"
   (here, and on a linked machine this client does not know, whose link names have not loaded; the
   second fails when the jump starts under the thread's own key) and "starts no jump for a sent
-  thread whose machine nothing links to any more". The sender link is upstream's, held by its "folds
-  a message from another agent into a one-line preview".
+  thread whose machine nothing links to any more". The sender link is upstream's, held by
+  `MessagesTimeline.browser.test.tsx` "folds a message from another agent into a one-line preview".
 - **Conflict guidance:** if upstream gives the thread route a `validateSearch` of its own, merge
   `message` into it and keep the `beforeLoad` redirect. If upstream changes `threadLinks.ts`'s v2
   or hosted grammar, keep `?message=` parsing after the thread id and the old form parsing. If
@@ -2436,11 +2434,12 @@ instructions, rather than from each tool's description alone.
   for it (evals call paid models); `evals/mcp-tool-use` has no pin case yet.
 - _Not chosen_ (implementation choices): lines inside upstream's sections (a rebase would
   conflict on each).
-- **Tests:** `packages/provider-core/src/server/orchestrationInstructions.test.ts` "names each fork
+- **Tests:** `packages/provider-core/src/server/orchestrationInstructions.fork.test.ts` "names each fork
   tool in one section under 1,000 bytes, …",
-  `apps/server/src/provider/CodexDeveloperInstructions.test.ts` "carries the fork tools section as
-  one whole entry", and the Claude prompt case in
-  `apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.test.ts` (it includes the section).
+  `apps/server/src/provider/CodexDeveloperInstructions.fork.test.ts` "carries the fork tools section as
+  one whole entry", and
+  `apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.fork.test.ts` "carries the fork tools
+  section in a T3 session's system prompt".
 - **Conflict guidance:** keep the section the last entry. A new fork tool agents should know adds
   one line here; if it would pass 1,000 bytes, ask the owner what to cut.
 
@@ -2657,12 +2656,12 @@ finder lines and Decided without asking), Parked items, Artifacts and pins.
   - `apps/server/src/server.ts`: the `ThreadDecisions.layer` provide sits below the `ThreadHandoff`
     provide, so both ThreadHandoff and `/mcp` get it (a `Layer.provide` reaches only what is above
     it); one reference, so one instance, one lock map and one change feed.
-  - Tests: `apps/server/src/peer/handoff/ThreadHandoff.test.ts` (each side has a real Tracker,
-    `layerDecisions`; the box advertises the flag, `officialBox` does not), `apps/server/src/orchestration-v2/ThreadImportService.test.ts` (the last case) and
-    `apps/server/src/mcp/toolkits/project/handlers.test.ts` (a `ThreadDecisions` mock beside the
-    import's other mocks, and "an import writes no message later than now, and takes rows it cannot
+  - Tests: `apps/server/src/peer/handoff/ThreadHandoff.fork.test.ts` (each side has a real Tracker,
+    `layerDecisions`; the box advertises the flag, `officialBox` does not), `apps/server/src/orchestration-v2/ThreadImportService.fork.test.ts` and
+    `apps/server/src/mcp/toolkits/project/handlers.fork.test.ts` (on the real tool services
+    of `McpToolkitSupport.ts`, "an import writes no message later than now, and takes rows it cannot
     read").
-- **Tests:** `ThreadHandoff.test.ts` "(fork) the Tracker's rows move with a thread only to …", once
+- **Tests:** `ThreadHandoff.fork.test.ts` "(fork) the Tracker's rows move with a thread only to …", once
   for a fork (pins at the box's own message ids, the parked item, the artifact, and the laptop's
   snapshot unchanged) and once for an official build (nothing arrives, the move succeeds);
   `ThreadDecisions.test.ts` "(fork) gives a moved thread its source's rows at its own messages, past
@@ -2677,8 +2676,8 @@ finder lines and Decided without asking), Parked items, Artifacts and pins.
   link, type names, a future `learnedAt`, and five payloads refused whole), "a reply's questions move
   without their message when it did not travel; its pins stay", "finder lines, type names and the
   read-back move with a thread", and "rows that cannot be read move without; rows that cannot be
-  written leave a sync's, and a retry writes them"; `ThreadImportService.test.ts` "afterHistory runs
-  on the history before the first run, a retry's too after a crash"; `handlers.test.ts` "an import
+  written leave a sync's, and a retry writes them"; `ThreadImportService.fork.test.ts` "afterHistory runs
+  on the history before the first run, a retry's too after a crash"; `handlers.fork.test.ts` "an import
   writes no message later than now, and takes rows it cannot read"; and the handoff test once more
   for a fork advertising another version (nothing arrives). From review round 2, in
   `ThreadDecisions.test.ts`: "a moved thread's rows from a clock ahead are timed before now there,
@@ -2698,9 +2697,9 @@ finder lines and Decided without asking), Parked items, Artifacts and pins.
   machine's input" also refuses times without three fraction digits and labels past six digits (on
   a question, a revision, a finder line, and a finder label that is no label), accepts six, and
   keeps the first of two Artifact rows of one link. Each was broken and seen to fail (MAIN-152's
-  reports). Since 5941: upstream's `ThreadHandoff.test.ts` "a thread whose subagents were stopped
-  moves …" also pins the thread's first message and expects the pin at `<moved>:000000`, before
-  the reports (seen to fail with the reports moved ahead of the conversation), and
+  reports). `ThreadHandoff.fork.test.ts` "a carried pin names its message, though the subagents'
+  reports are imported before it" pins the thread's first message and expects the pin on that
+  message there, after the reports (since 6253 upstream puts them ahead of the last exchange), and
   `ThreadDecisions.test.ts` "a retry whose history starts earlier than the import's writes no rows"
   (seen to fail with the `mismatched` return taken out).
 - **Conflict guidance:** if upstream changes how `importedMessageEvents` names an imported message,
@@ -2751,7 +2750,7 @@ the sidebar until the next full snapshot.
   key) and `apps/web/src/connection/storage.ts` (`saveShell` writes it, `loadShell` compares it).
   Mobile's store (`apps/mobile/src/connection/environment-cache-store.ts`) neither writes nor reads
   it: its cache is not shared with another build.
-- **Test:** `storage.browser.test.ts` "resumes only from rows this app version saved": a saved
+- **Test:** `storage.fork.browser.test.ts` "resumes only from rows this app version saved": a saved
   shell resumes; rewritten in IndexedDB with another `writer`, or with none, it loads without an
   origin. Taking out the `loadShell` check fails the second case; taking out the `saveShell` write
   fails the first.
@@ -2845,9 +2844,9 @@ Thread notifications.
   for notification permission only while it is undecided", "uses a
   notification, not a toast, while T3 is hidden or on Workflows unfocused", "keeps a question's
   notification when the list fails after it loaded", "holds a question back only while the
-  Workflows page lists its environment". `settings.test.ts`: "are on for settings saved before the
+  Workflows page lists its environment". `settings.fork.test.ts`: "are on for settings saved before the
   switch, …". `upstream-sync.test.ts`: "flags workflow notifications, in either order, but not a
-  thread's". `upstream-upgrade.test.ts`: "is version 7", "answers a question asked before a
+  thread's". `upstream-upgrade.test.ts`: "is version 8", "answers a question asked before a
   restart, after it".
 - **Live check** (on each Mac, after install; not yet run): with T3 in the background, the next
   workflow question gives a banner credited to Tundra (macOS must allow it in System
@@ -2857,8 +2856,8 @@ Thread notifications.
 - **Seams in upstream files:** `AppRoot.tsx` (the import, and the call after
   `startGuideRunNotifications` in `AppNotifications`; `appInit.tsx` before 6253); `useWorkflowEnvironmentIds.ts` (`export` on
   `workflowEnvironmentIdsAtom`); the setting in `packages/contracts/src/settings.ts` (the schema,
-  right after `notificationsOnlyWhenNeeded` (since 6559; beside `inAppNotificationsEnabled` before); since 6145 upstream derives `ClientSettingsPatch` from it) and its test lines in `settings.test.ts` and
-  `DesktopClientSettings.test.ts`; `settingsSearch.ts` (the `workflow-notifications` entry) and
+  right after `notificationsOnlyWhenNeeded` (since 6559; beside `inAppNotificationsEnabled` before); since 6145 upstream derives `ClientSettingsPatch` from it) and its tests in `settings.fork.test.ts` and
+  `DesktopClientSettings.fork.test.ts`; `settingsSearch.ts` (the `workflow-notifications` entry) and
   `SettingsPanels.tsx` (the row after upstream's `notifications-only-when-needed` row, which since 6559
   follows `<NotificationSettings />` and belongs with it; the fork's row calls
   `askWorkflowNotificationPermission`, and the setting in
@@ -2927,8 +2926,8 @@ by hand only from the CLI (`t3 workflow start`); the Workflows page has no start
 - **Tests:** `WorkflowRunNow.browser.test.tsx` ("starts a scheduled workflow with a fresh key per
   press and opens each run on its environment", "shows nothing when no workflow runs on a schedule,
   or the session cannot operate", "says why a start failed and opens nothing");
-  `apps/server/src/auth/RpcAuthorization.test.ts` ("lets readers inspect workflow runs while keeping
-  steering behind operate scope", whose list holds `workflowsStart`); `Workflows.test.ts` ("lists a scheduled workflow as one a person may start only when its
+  `apps/server/src/auth/RpcAuthorization.fork.test.ts` ("lets only a session that operates threads
+  start a workflow"); `Workflows.fork.test.ts` ("lists a scheduled workflow as one a person may start only when its
   payload takes none"); `upstream-upgrade.test.ts` ("as an installer, a run started by hand offers
   the upgrade at once, and the 08:00 run still waits", "as an installer, a run started by hand
   records no sighting, so the next morning's run still waits", "as an upgrader, a run started by
@@ -2942,12 +2941,12 @@ by hand only from the CLI (`t3 workflow start`); the Workflows page has no start
   `WorkflowStartResult`); the RPC wired as `workflowsResume` is: `packages/contracts/src/rpc.ts`,
   `packages/contracts/src/clientRpcPermissions.ts`,
   `apps/server/src/observability/RpcInstrumentation.ts`, `apps/server/src/ws.ts`,
-  `apps/server/src/auth/RpcAuthorization.test.ts` (its scope; since 6253 upstream tests no workflow
+  `apps/server/src/auth/RpcAuthorization.fork.test.ts` (its scope; since 6253 upstream tests no workflow
   handler in `ws.test.ts`, so the fork's handler cases went with upstream's: a lowered bar),
   `packages/client-runtime/src/state/server.ts` (`startWorkflowRun`);
   `apps/web/src/components/workflows/WorkflowsPage.tsx` (the menu beside Definitions);
   `apps/web/src/components/workflows/WorkflowInbox.tsx` (`export` on `failureText`, which the
-  menu's error toast reads); `apps/server/src/workflows/Workflows.test.ts` (the listing test).
+  menu's error toast reads); `apps/server/src/workflows/Workflows.fork.test.ts` (the listing test).
 - **When it goes:** when upstream can start a workflow from its own page. If upstream's start
   passes a payload of its own, give the upgrade workflow another way to tell a hand run, and drop
   the rest.
@@ -3027,18 +3026,20 @@ usage limits, MCP OAuth, speech and devices.
   naming this section); `apps/web/src/components/onboarding/WelcomePage.tsx` (the notice's Off
   case); the default lines of `docs/user/telemetry.md` and
   `docs/internals/08_product-analytics.md`; `scripts/fork/build.sh` (the relay-token refusal).
-- **Tests:** `apps/server/src/telemetry/AnalyticsService.test.ts` "(fork) sends nothing with no
-  saved level, and sends once opted in", and its harness saves Minimal for upstream's cases, which assumed it as the default
-  (a case's own saved level wins; `noSavedTier` leaves it unsaved);
-  `packages/shared/src/otelEnvironment.test.ts` "(fork) is off with no saved level and no opt-in"
-  and "uses the saved choice, with Off as the default"; `apps/server/src/serverSettings.test.ts`
+- **Tests:** `apps/server/src/telemetry/AnalyticsService.fork.test.ts` "(fork) sends nothing with no
+  saved level, and sends once opted in"; upstream's `AnalyticsService.test.ts` saves Minimal for its
+  own cases, which assume it as the default (a case's own saved level wins);
+  `packages/shared/src/otelEnvironment.fork.test.ts` "(fork) is off with no saved level and no opt-in";
+  `otelEnvironment.test.ts` "uses the saved choice, with Off as the default", whose other cases run
+  opted in through `otelEnvironment.fork.testkit.ts`; `apps/server/src/serverSettings.test.ts`
   "reads telemetry as off from a settings file that exists but cannot be read" (a first run reads
   off); `apps/server/src/cloud/relayTracing.test.ts` "reports the server's relay tracing policy to
-  clients"; `apps/desktop/src/ipc/methods/window.test.ts` (the opt-in in upstream's two cases, and
-  off without it). With the default put back to `minimal` (2026-12-23) the two fork cases and the
+  clients" (with a saved level) and `relayTracing.fork.test.ts` "reports relay tracing off to clients
+  until a level is saved"; `apps/desktop/src/ipc/methods/window.test.ts` (its helper opts in) and
+  `window.fork.test.ts` "tells the renderer relay telemetry is off without the opt-in". With the default put back to `minimal` (2026-12-23) the two fork cases and the
   three changed assertions fail. `apps/server/src/cloud/forkServiceRuntime.test.ts` "refuses to
   build with a relay traces token in the environment, .env.local or .env" and its two sibling cases hold `build.sh`.
-  `apps/web/src/components/onboarding/WelcomePage.agents.browser.test.tsx` "(fork) says what the
+  `apps/web/src/components/onboarding/WelcomePage.agents.fork.browser.test.tsx` "(fork) says what the
   computer's own telemetry level is, …" holds the notice.
 - **Tripwire:** `scripts/fork/telemetry-senders.test.ts` greps the apps' and packages' sources for
   sender markers (OTLP exporter constructors and deep imports, `RelayTracing.layer`, Axiom's header
@@ -3133,16 +3134,17 @@ icon is "Peak" (Q711); the repository keeps its name until the owner says yes (Q
   `resolveWebAppStageLabel`'s "Latest"), `apps/web/vite.config.ts` (`bootstrapTitlePlugin`),
   `apps/web/index.html` (the title, the boot logo's `alt`, and since 6253 the boot progress hint's
   "Tundra opens when it's done"), `apps/web/public/manifest.webmanifest`; their tests
-  `apps/desktop/src/app/DesktopAppIdentity.test.ts`, `apps/desktop/src/app/DesktopEnvironment.test.ts`,
+  `apps/desktop/src/app/DesktopAppIdentity.test.ts`,
   `apps/desktop/src/app/DesktopPreReadyPlatform.test.ts` (the entry's `Name=Tundra`) and
   `scripts/build-desktop-artifact.test.ts` (`makePackagedAppFixture` writes a package.json). Fork
-  files: `assets/fork/*`, `apps/web/src/components/TundraWordmark.tsx`,
+  files: `assets/fork/*`, `apps/desktop/src/app/DesktopEnvironment.fork.test.ts`,
+  `scripts/build-desktop-artifact.fork.test.ts`, `apps/web/src/components/TundraWordmark.tsx`,
   `apps/web/src/branding.tundra.test.ts`, `apps/desktop/resources/dmg/dmg-background-tundra.svg`,
   `scripts/lib/fork-keychain-name.ts`.
-- **Tests:** `DesktopEnvironment.test.ts` "shows Tundra and keeps the internal name for every
-  stage"; `DesktopAppIdentity.test.ts` "uses a valid native User-Agent product name for Fork"
+- **Tests:** `DesktopEnvironment.fork.test.ts` "shows Tundra and keeps the internal name for every
+  stage"; `DesktopAppIdentity.test.ts` "uses a valid native User-Agent product name for $stage"
   (`setName` is "T3 Code Fork", the About panel "Tundra" with its credits);
-  `build-desktop-artifact.test.ts` "refuses a macOS app whose package.json would rename its Keychain
+  `build-desktop-artifact.fork.test.ts` "refuses a macOS app whose package.json would rename its Keychain
   item", "names the fork build Tundra" and "gives the fork build the Tundra icon and DMG background"
   (a nightly DMG keeps `dmg-background-nightly.svg`); `forkServiceRuntime.test.ts` "moves the fork
   app from before the Tundra rename to the trash, and puts it back on failure" (refused while the
@@ -3203,15 +3205,15 @@ their own install layout stays manual-only, and the wrapper is one.
 - Limits: the PATH narrowed past the wrapper is used only for the lookup, since an update runs in the
   resolved environment, so a dispatcher behind the wrapper is not followed; a wrapper over 16 KB is
   not read and stays manual-only.
-- **Tests:** `packages/provider-core/src/server/maintenanceResolver.test.ts` (one wrapper, two
+- **Tests:** `packages/provider-core/src/server/maintenanceResolver.fork.test.ts` (one wrapper, two
   copies, a Binary path naming the wrapper, nothing behind it, a script without the marker or with
-  it off its second line) and `apps/server/src/provider/Drivers/CodexDriver.test.ts` (Codex's
+  it off its second line) and `apps/server/src/provider/Drivers/CodexDriver.fork.test.ts` (Codex's
   wrapper).
 - **Seams in upstream files:** `packages/provider-core/src/server/maintenanceResolver.ts`
   (`followDotfilesWrapper`, called inside `followOmarchyAccountDispatcher` in both
   `resolvePackageManagedProviderMaintenance` and `installationName`; and upstream's
   `resolveNextOnPath` split into `withoutPathFolder`, `commandName` and `withCommand`, which the
-  wrapper step shares) and those two test files.
+  wrapper step shares).
 - **Conflict guidance:** if upstream changes how a dispatcher is followed, keep the wrapper step
   first, beside `followOmarchyAccountDispatcher`, in each place that follows one; a new such place
   gets it too. If upstream rewrites `resolveNextOnPath`, take its version and keep the three helpers
@@ -3256,7 +3258,7 @@ the next message re-reads the whole thread, so it is slower and uses more of the
   from the cache reports no lifetime, so it shows no row.
 - It ticks on its own (`useNowMinute` for the count, `useDeadlinePassed` for Cold on the second), so
   the thread does not re-render. Tone: never error or warning; cold is ordinary.
-- **Tests:** `contextWindow.test.ts`, the "promptCacheReading" block; `ThreadDetailsPanel.browser.test.tsx`
+- **Tests:** `contextWindow.fork.test.ts`, the "promptCacheReading" block; `ThreadDetailsPanel.fork.browser.test.tsx`
   "shows a Cache row under Context that counts down, and none without a cache lifetime", "a cold
   cache ($coldBecause) says what the next message costs" (one per reason), "turns the Cache row
   Cold at expiry without its parent rendering again" (counts the parent's renders) and "the details
@@ -3314,7 +3316,7 @@ Safari: what only a device can show is in each item.
   (the owner leaves `/` while it waits and the Mac answers while that navigation still loads: not
   moved; a later `/` is a draft) and `lastShownThread.launch-sheet.browser.test.tsx` (the owner opens
   the sidebar while it waits: the launch waits for Back, then the thread with nothing under it).
-  Warm, in `ChatView.browser.test.tsx`: phone and iPad, `navigator.standalone` alone, a settled
+  Warm, in `ChatView.fork.browser.test.tsx`: phone and iPad, `navigator.standalone` alone, a settled
   thread, a deleted thread, a Mac no longer paired, a first entry a closed sheet left, a page load that starts on a thread, a later `/`,
   and a desktop tab; `lastShownThread.browser.test.ts`: the desktop app. Untested: an archived
   thread (the fake environment holds none), and the draft within 5 s while the Mac never answers
@@ -3345,7 +3347,7 @@ Safari: what only a device can show is in each item.
     hides the model picker's own key hints (the iPad's too), since a phone has no such keys.
 
   Tests: `ipadPointer.browser.test.tsx` (the buttons on touch and hidden on the desktop; the composer
-  menu), `useFocusComposerOnThreadOpen.browser.test.tsx` (the side chat) and `ChatView.browser.test.tsx`
+  menu), `useFocusComposerOnThreadOpen.fork.browser.test.tsx` (the side chat) and `ChatView.fork.browser.test.tsx`
   ("an iPad", "a Samsung phone", "Cmd and a digit", "a saved isDesktop shortcut"). Untested: `isDesktop` on
   the pull requests, issues and workflow pages (the same function), and two looks: the hidden key hints
   and the room the pull request row leaves for its menu. Device only: that focus with a keyboard attached leaves the on-screen
@@ -3387,7 +3389,7 @@ Safari: what only a device can show is in each item.
   a narrow desktop window's panel, and a pop-out's sharing the main window's history, stay open, as
   does a panel beside the chat. The hook's own steps back go one at a time (`stepBack`): the step-off
   and a closed sheet's pop can both see one leftover.
-  Tests: `ChatView.browser.test.tsx`, on the page's real history (`test/openApp.tsx`'s
+  Tests: `ChatView.fork.browser.test.tsx`, on the page's real history (`test/forkApp.tsx`'s
   `testHistory`; a memory history has no popstate and runs no blocker on Back): Back closes the
   phone's sidebar sheet; closing it without Back or by opening a thread in it leaves no extra step,
   and closing it by Escape twice pops its step each time; a link to the thread already shown only
@@ -3463,7 +3465,7 @@ Safari: what only a device can show is in each item.
   only stops the list. On an iPad a tap that drifts more than 6 px sideways counts as a swipe begun and
   may lose its click (not seen, no device). Settings on a phone is a page, not a sheet, so a swipe there does nothing yet.
   Tests, with real touches (`swipe` in `test/touchDevice.ts`, CDP): `ui/swipe-sheet.browser.test.tsx`;
-  `ui/swipe-sheet.android.browser.test.tsx` (Back, one watcher); `ChatView.browser.test.tsx`, "a swipe
+  `ui/swipe-sheet.android.browser.test.tsx` (Back, one watcher); `ChatView.fork.browser.test.tsx`, "a swipe
   closes…" and "a swipe on a thread's row…" (no extra history step, nothing dragged);
   `ThreadDecisions.question-panel.browser.test.tsx`, from the middle of the Tracker's list. A pen is
   sent as synthetic events. Device only: the system's edge gestures beside it, a real pen, Safari, and
@@ -3485,7 +3487,7 @@ Safari: what only a device can show is in each item.
   way; one that already waits for another picture goes on. An empty clipboard, a refused read and a
   paste nobody took each say so in a line: the last is an editor closed to text, another chat by
   then, a page without one, or Firefox, which leaves out what a page puts in the event. Tests:
-  `ChatView.browser.test.tsx`, "Paste…" and "a picture that arrives after the browser asked…", most
+  `ChatView.fork.browser.test.tsx`, "Paste…" and "a picture that arrives after the browser asked…", most
   with Chromium's real clipboard; the offer to store a key was checked once by hand (2026-12-27: the
   fake environment does not offer it). Device only: whether a copied screenshot reaches the clipboard
   on an iPhone or iPad; the permission question; whether the leave and return makes a real keyboard
@@ -3504,7 +3506,7 @@ Safari: what only a device can show is in each item.
   picture paste works too (that phone, Chrome beta 161, 2026-12-28): the file arrives named `image`
   and takes the ordinary paste path. The flag is hidden in Chromium 159 (it expired at 155) and back
   from 160. Keep the button: the flag is off by default and can go away again. Tests:
-  `ChatView.browser.test.tsx`, "on Android…". The owner's phone: the button works (2026-12-28).
+  `ChatView.fork.browser.test.tsx`, "on Android…". The owner's phone: the button works (2026-12-28).
 
 - **Touch targets of 44 px.** Upstream's Button already gives a touch screen a 44 px hit area (its
   `::after`), but the drawn box stayed 24 to 32 px, so neighbours' hit areas overlapped (a reply's
@@ -3533,12 +3535,11 @@ Safari: what only a device can show is in each item.
   only the sidebar toggle's 6 px. _Rejected:_ four 44 px toggles, which leave a 360 px phone's title
   about 70 px. The Tracker's toggle stays out, being the one a question sends the owner to. A mouse,
   and any window 640 px or wider, keep the row; the menu's labels reuse catalog strings. Tests:
-  `ChatView.browser.test.tsx`, "on a 360/412/639 px phone's touch screen the header's toggles are
-  44 px targets, clear of the title", "the header's menu opens the thread details / the terminal and
-  closes" (the Terminal item is `closeOnClick`, which Base UI's checkbox items are not by default),
-  "with no project, the header's menu offers no terminal", and "with a mouse in the desktop / a phone-width window, on an
-  upright iPad's touch screen, and on a 640 px touch screen, the header keeps its toggles as they
-  are".
+  `ChatView.fork.browser.test.tsx`, "… phone's touch screen the header's toggles are 44 px targets, clear of the title"
+  (360, 412 and 639 px), "on a phone's touch screen the header's menu opens the thread details and
+  closes", "on a phone's touch screen the header's menu opens the terminal, closes, …" (the Terminal item is `closeOnClick`, which Base UI's checkbox items are not by default),
+  "with no project, the header's menu offers no terminal", and "… the header keeps its toggles as they are" (a mouse in the desktop and in a phone-width window,
+  an upright iPad's touch screen, a 640 px touch screen).
 - **Enter on an Android phone.** The owner (2026-12-27, Brave on a Samsung): "Enter on the phone
   actually sends the text, the prompt, and doesn't add a new line." Upstream knows an on-screen
   keyboard's Enter by its empty `code`, or by a keyboard it sees open, which it misses on Android; a
@@ -3554,8 +3555,8 @@ Safari: what only a device can show is in each item.
   iPad and a computer are as upstream has them: a real keyboard's Enter sends. Limits: "Desktop
   site" hides Android from the page, so upstream's rule alone holds there; a citation's comment
   field still takes Enter as done, and the guest page's message box (`GuestPage.tsx`) still sends on
-  it. Tests: `composer-logic.test.ts`, "on an Android phone / an iPad's own keyboard, Enter with a
-  key code…"; `ComposerPromptEditorTiptap.android.browser.test.tsx`, real key presses on
+  it. Tests: `composer-logic.fork.test.ts`, "on %s, Enter with a key code…" (an Android
+  phone, an iPad's own keyboard); `ComposerPromptEditorTiptap.android.browser.test.tsx`, real key presses on
   ProseMirror's Android path. Device only: the phone's own keyboard, and a Bluetooth one.
 - **The question card on a phone.** The card's toggle covers its whole row under its controls
   ("Questions and decisions", Display), so wherever a control lay under the label, a tap meant to
@@ -3613,15 +3614,15 @@ Safari: what only a device can show is in each item.
     Permissions are never cut. "Linked environments" says at every width that they are what agents
     can work on, not this app's own connections.
 
-  Tests: `ChatView.browser.test.tsx` ("on a phone settings opens on its list…", "on a phone the
+  Tests: `ChatView.fork.browser.test.tsx` ("on a phone settings opens on its list…", "on a phone the
   arrow finds the list the app started on…", "on a phone the machine chosen in one section…", "on a
   phone 'All' chosen in a section…", "a setting found from the phone's list…", "Escape on the
   phone's settings list…", "on a phone a section opened by a link…", "on a small phone a saved
   machine's row…", "settings opens on General with its sections beside it on the desktop…"),
-  `SettingsSidebarNav.composition.browser.test.tsx` ("the settings nav shows each section's name
+  `SettingsSidebarNav.composition.fork.browser.test.tsx` ("the settings nav shows each section's name
   whole", "a search on the phone's list…", "a second tap on the phone's list…", "on the phone's list
-  an MCP warning…", "beside a section, a click keeps…", and upstream's two compact-search tests,
-  which now open the search by its shortcut), `EnvironmentRow.browser.test.tsx` and
+  an MCP warning…", "beside a section, a click keeps…"), upstream's `SettingsSidebarNav.composition.browser.test.tsx` (its two compact-search tests
+  open the search by its shortcut), `EnvironmentRow.browser.test.tsx` and
   `settingsList.test.ts` (the record over a reload).
 
 - **Workflows in the phone's sidebar.** The page's one way in was "Open workflows" in the command
@@ -3630,7 +3631,7 @@ Safari: what only a device can show is in each item.
   footer is as before, since its row is full at the narrowest sidebar. Below sm the page's top bar
   (`WorkflowsPage.tsx`) has a second row, for the server and "Needs you" / "All runs": in one row
   "All runs" was cut and Definitions was off the screen. Tests:
-  `ChatView.browser.test.tsx`, "on a phone the sidebar opens Workflows…" and "the sidebar has no
+  `ChatView.fork.browser.test.tsx`, "on a phone the sidebar opens Workflows…" and "the sidebar has no
   Workflows link on…".
 - **Maskable icon and Apple tags.** The manifest offered only `purpose: any` icons, so Android put
   the icon on a white plate. `assets/fork/tundra-maskable.svg` is the Peak for a launcher's mask:
@@ -3869,8 +3870,8 @@ needless one the second.
   `record`s never split their keys, a read beside `seen` never finds a key neither held nor
   recorded, a release ends only the rows it read, held threads in the order first held);
   `ThreadDecisions.test.ts` "phone alerts announce a question an agent asks mid-run,
-  from the Tracker's own rows" (the real Tracker and its hub); `RpcAuthorization.test.ts`
-  (`inUse` and `others` need operate scope); `http.test.ts` (the server serves `sw.js` as
+  from the Tracker's own rows" (the real Tracker and its hub); `RpcAuthorization.fork.test.ts`
+  (`inUse` and `others` need operate scope); `http.fork.test.ts` (the server serves `sw.js` as
   JavaScript, revalidated); `phoneAlerts.logic.test.ts` (in use, the clock set back, the pointer
   guard, scopes, keys, the row's visibility, `syncSubscription`, `isStaleAlert`);
   `phoneAlerts.browser.test.ts` (the real `startPhoneAlerts` with a thread route, fake servers and
@@ -3880,7 +3881,7 @@ needless one the second.
   and after use, hidden sends a last seen; the listener's pointer guard on trusted moves;
   `closeStaleAlerts`; the endpoint "my other devices" sends; a redundant worker; on and off);
   `PhoneAlertsSettings.browser.test.tsx` (no number, counted again, the three toast titles);
-  `ChatView.browser.test.tsx` "tells the server a press in the chat is a seen of the thread it
+  `ChatView.fork.browser.test.tsx` "tells the server a press in the chat is a seen of the thread it
   shows" (the real chat and the app's own presence); `serviceWorker.test.ts` (the real
   `sw.js` in full Chromium with `--disable-features=NativeNotifications,SystemNotifications`,
   without which Chrome on macOS posts each alert to the system's Notification Center).
@@ -3953,11 +3954,11 @@ owner's accounts are switched outside T3 within minutes of a limit; the reset is
 - Known limit: the banner still says "Resumes {time}" with the reset time
   (`UsageLimitRecoveryBanner.tsx`); the thread can resume before it.
 - **Tests:** `apps/server/src/orchestration-v2/DelegateLaunches.test.ts` (what is and is not room,
-  and the login's key); `UsageLimitRecoveryWorker.test.ts`, "earlyResumeSince" and "early resume
+  and the login's key); `UsageLimitRecoveryWorker.fork.test.ts`, "earlyResumeSince" and "early resume
   when the account has room": pacing, the 30-minute hold after a refusal and what is no refusal,
   another login, the kept reset, a dispatch that dies, both snoozes, provider changes, the 5-minute
   read, and one test on the runtime's own wiring (`layerUsageLimitRecoveryWorker`), all through the
-  real candidates query and decider. `ProjectionStore.test.ts`, "a refused continuation's retry
+  real candidates query and decider. `ProjectionStore.fork.test.ts`, "a refused continuation's retry
   time" (read once per run, a given-up thread, a history that does not read, a thread row or
   failure item that does not decode, a row that is not JSON, and a thread that reads, then breaks
   again);
@@ -4112,23 +4113,23 @@ speed up my flow"). One page answers it from stored data; it starts no agent tur
   `KeybindingsSettings.logic.ts`, `ThreadPopoutHost.tsx`, `SidebarChrome.tsx`, `AppRoot.tsx`; `ws.ts`,
   `server.ts`, `RpcAuthorization.ts`, `RpcInstrumentation.ts`, `rpc.ts`, `clientRpcPermissions.ts`,
   `packages/contracts/package.json`, `packages/client-runtime/src/state/server.ts` and `src/rpc/client.ts`;
-  `McpHttpServer.ts` and the pull request toolkit's `tools.ts`, `handlers.ts` and `handlers.test.ts`;
-  `SidebarUpdatePill.browser.test.tsx` (the footer's button counts); in
-  `ChatView.browser.test.tsx` upstream's "a draft opened with a pull request chip …" ends the launch first, so
-  it passes run alone.
+  `McpHttpServer.ts` and the pull request toolkit's `tools.ts` and `handlers.ts`;
+  `SidebarUpdatePill.browser.test.tsx` (the footer's button counts);
+  `apps/web/test/openApp.tsx` imports the fork's `forkAfterLaunch.ts`, which ends the launch first, so
+  upstream's `ChatView.browser.test.tsx` "a draft opened with a pull request chip …" passes run alone.
 - **Tests:** `CatchUp.test.ts` (every open question in one place and the places adding up, settle and
   unsettle with the row unchanged, the mark, the gap, what is learned after the mark shown once, a merge
   counted once, vetoes, each event that is read for, a failed reading told and caught up, nothing read while
   nobody looks, each kind of press sent once and only while it stands, its message written by the server, a
-  question answered while its agent still works); `RpcAuthorization.test.ts` "requires provider management to
-  send /logout through chat"; `ForkMigrations.test.ts` "017 …";
+  question answered while its agent still works); `RpcAuthorization.fork.test.ts` "requires provider management to
+  send /logout through a catch-up press"; `ForkMigrations.test.ts` "017 …";
   `ThreadDecisions.test.ts` "(fork) records when it learned of a choice …" and "(fork) keeps an agent's
-  plain words …"; `core.test.ts` and the pull request toolkit's (a call without a headline still works);
+  plain words …"; `core.fork.test.ts` and `pullRequests/handlers.fork.test.ts` (a call without a headline still works);
   `catchUp.logic.test.ts`; `CatchUpView.browser.test.tsx` (four full panels fit 1366 x 860 beside the
   sidebar; one column and 44 px targets at 390 px; no answer button on a one-way question; Wrong's message
   before Send); `pressedActions.browser.test.tsx` (nothing before 10 s, once after, none after Undo, left
-  for the next load on `pagehide`); `ChatView.browser.test.tsx`, the tests from "a page load at / shows the
-  catch-up page …" to "sends an answer still held as the page goes …"; `promptLinks.test.ts`.
+  for the next load on `pagehide`); `ChatView.fork.browser.test.tsx`, the tests from "a page load at / shows the
+  catch-up page …" to "sends an answer still held as the page goes …"; `promptLinks.fork.test.ts`.
 
 ## Rules a rebase must keep
 
@@ -4312,12 +4313,11 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `./phoneAlerts`), `packages/contracts/src/clientRpcPermissions.ts`, `apps/server/src/auth/RpcAuthorization.ts`,
        `apps/server/src/observability/RpcInstrumentation.ts`, `apps/server/src/ws.ts`,
        `apps/server/src/server.ts`, `packages/client-runtime/src/rpc/client.ts`,
-       `packages/client-runtime/src/state/server.ts`; and in tests, each that provides
-       `ThreadDecisions` or lists the methods: `apps/server/testkit/McpToolkitSupport.ts`,
-       `apps/server/src/mcp/toolkits/core.test.ts`,
-       `packages/client-runtime/stories/CommandPermissions.story.ts` (since 6303, b5c28fa507,
-       upstream's permission checks are a story; each fork method is in its `forkGuardedMethods`,
-       checked as `scheduledTasksDelete` is: allowed on the target, denied on the other host).
+       `packages/client-runtime/src/state/server.ts`; and in tests
+       `apps/server/testkit/McpToolkitSupport.ts` (an import and one layer). Each fork method is in the
+       `forkGuardedMethods` of the fork's `packages/client-runtime/src/state/commandPermissions.fork.test.ts`,
+       checked as upstream's `CommandPermissions.story.ts` checks `scheduledTasksDelete`: allowed on
+       the target, denied on the other host.
        Since 6253 (5a1f427aae) `ws.ts` builds its handlers in split groups, and the fork's `threadDecisions*` handlers sit in
        `layerWsRpc`'s remaining group (`RemainingWsRpcGroup.of`) after `scheduledTasksUpsert`, with
        `threadDecisions` taken beside `toWorkflowRequestError`; upstream's tests and wire benchmark
@@ -4328,9 +4328,10 @@ it fails instead. The steps below are what the script encodes and what stays a p
        service goes in that `mergeAll`; when upstream adds one more, fold the fork's entry into one of
        upstream's `Layer.provide` calls. The MCP
        tests run on upstream's real service graph, `McpToolkitSupport.ts`'s
-       `layerMcpToolkitSupport`, which holds the real `ThreadDecisions` with its `DecisionJudge` in
-       `layerWorkspaceServices` (below `ThreadHandoff`, which reads it; the judge's `TextGeneration`
-       is that level's own, memoized by reference), so `linkOrigin.test.ts`,
+       `layerMcpToolkitSupport`, which takes `layerForkToolServices` from the fork's
+       `McpToolkitSupport.fork.ts` in `layerWorkspaceServices` (below `ThreadHandoff`, which reads it):
+       the real `ThreadDecisions` with its `DecisionJudge` (whose `TextGeneration` is that level's own,
+       memoized by reference) and `CatchUpStore`. So `linkOrigin.test.ts`,
        `PeerForwarding.test.ts` and `ThreadHandoff.test.ts`'s box tools need nothing of their own.
      - `t3_park` and `t3_question`, the MCP thread toolkit:
        `apps/server/src/mcp/toolkits/thread/tools.ts`,
@@ -4343,10 +4344,11 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `packages/shared/src/t3McpToolPresentation.ts`'s `T3_MCP_TOOL_DEFINITIONS` (`T3_MCP_TOOLS` before
        6253), `ACTION_TOOLS` and summary action union, their cases in
        `packages/client-runtime/src/t3ToolSummary.ts`, and the fork cases
-       in `packages/shared/src/t3McpToolPresentation.test.ts` and
-       `packages/client-runtime/src/t3ToolSummary.test.ts`.
+       in `packages/shared/src/t3McpToolPresentation.fork.test.ts` and
+       `packages/client-runtime/src/t3ToolSummary.fork.test.ts`.
      - Storage: `apps/server/src/persistence/Sqlite.ts` (fork migrations after upstream's, and the
-       ahead-of-fork guard; rule 1) and `apps/server/src/persistence/Sqlite.test.ts`. Rule 2's refusal
+       ahead-of-fork guard; rule 1) and `apps/server/src/persistence/Sqlite.test.ts` (one case runs the fork's migrations too;
+       the fork's own case, on a home a running server owns, is in `Sqlite.fork.test.ts`). Rule 2's refusal
        is held by `ForkMigrations.test.ts` "refuses to start on a database a newer official build
        migrated". Since 6145 upstream's setup reads the ledger with `checkMigrations` and migrates
        only while it is behind `BUILD_MIGRATION_HEAD`, and `runMigrationsAsOwner` always takes the
@@ -4355,9 +4357,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `temp_store = FILE` around the migration and `MEMORY` after it; the fork's condition opens it.
      - The deleted-thread sweep on each compaction pass (Parked items):
        `apps/server/src/persistence/DatabaseStorage.ts` calls `sweepDeletedThreads` right after
-       upstream's `pruneEventStore` in `compact`, with its case at the end of
-       `apps/server/src/persistence/DatabaseStorage.test.ts`, which declares its own `minute` and
-       `startupTime`. If upstream moves the pass, follow it.
+       upstream's `pruneEventStore` in `compact`, with its case in the fork's
+       `apps/server/src/persistence/DatabaseStorage.fork.test.ts`. If upstream moves the pass, follow it.
      - `apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts`: the `T3CODE_OWNS_BOARD` line,
        in the query `env` beside `PortScanner.AGENT_THREAD_ENV`.
      - `/park` in the composer send path: `apps/web/src/composer-logic.ts` (`park` in its
@@ -4372,22 +4373,18 @@ it fails instead. The steps below are what the script encodes and what stays a p
        the provider), and mobile's refusals, `apps/mobile/src/state/use-thread-composer-state.ts`
        (a send's right before upstream's `/side` handling, which 5024 moved below the attachment and
        context checks; a queued message's save right before its `/side` check in
-       `saveQueuedRunEdit`), with their case in `apps/mobile/src/state/thread-task-permissions.test.ts`
-       (upstream's `queued-run-edit` mock reads its `state.queuedEdit`; the fork's case sets a whole
-       `QueuedRunEdit` there and points `startQueuedRunEditSave` at its `state.startSave`); and
+       `saveQueuedRunEdit`), with their case in the fork's
+       `apps/mobile/src/state/thread-task-permissions.fork.test.ts` (its `queued-run-edit` mock is a copy
+       of upstream's); and
        `apps/mobile-nitro/src/features/thread/Composer.tsx`, whose `performSend` (called from `send`) asks the fork's
        `composerParkRefusal.ts` first (rule 5).
      - The right panel's surfaces: `apps/web/src/rightPanelStore.ts`,
-       `apps/web/src/rightPanelStore.test.ts`, `apps/web/src/closedViewStore.ts`,
-       `apps/web/src/closedViewStore.test.ts`, `apps/web/src/components/RightPanelTabs.tsx`,
-       `apps/web/src/components/RightPanelTabs.browser.test.tsx`,
+       `apps/web/src/closedViewStore.ts`, `apps/web/src/components/RightPanelTabs.tsx`,
        `apps/web/src/components/chat/RightPanelSurfaceContent.tsx`,
        `apps/web/src/components/chat/useRightPanelActions.ts`, and the palette's Show Tracker,
        parked and Artifacts actions in `apps/web/src/components/CommandPalette.tsx`, no parked one
-       in a side chat, a subagent or a workflow step (MAIN-114; its cases and the `activeThread`
-       mock in `apps/web/src/components/CommandPalette.browser.test.tsx`, which falls back to the
-       hook's own thread: the palette's thread actions test `activeThread !== null`, and upstream's
-       mock passes `undefined`). Since 5024 upstream's thread surfaces are `thread` and
+       in a side chat, a subagent or a workflow step (MAIN-114; its cases are in `ChatView.parked.browser.test.tsx`; the fork's block tests
+       `if (activeThread)`, as upstream's palette test passes `undefined` for no thread). Since 5024 upstream's thread surfaces are `thread` and
        `linked-thread` (7c6e889ddb renamed `side-chat`, and `decodeThreadSurface` still reads a
        saved `side-chat`). The fork's kinds `decisions`, `parked` and `artifacts` sit right after
        `issue` (before `thread`) in `RIGHT_PANEL_KINDS`, the surface union and the tab switches, and
@@ -4398,7 +4395,7 @@ it fails instead. The steps below are what the script encodes and what stays a p
        tab's accessible name only when that state is null. A surface letter picks the first
        available action that has it, so the fork's add-panel letters, Q (Tracker), K (Parked) and
        R (Artifacts), must stay unique against upstream's in both lists, `RightPanelEmptyState`'s
-       `actions` and `addSurfaceActions`; `RightPanelTabs.browser.test.tsx` "surface letters" fails
+       `actions` and `addSurfaceActions`; `RightPanelTabs.fork.browser.test.tsx` "surface letters" fails
        on a repeat. An action whose `onAdd*` prop is absent is left out of both lists, so at each
        upgrade pass every new upstream `onAdd*` (and its `…Available`) prop in that test's render,
        or a letter colliding with it passes. Since 5954 upstream can draw a thread in a pop-out
@@ -4425,9 +4422,9 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/web/src/components/ui/toggle.tsx`, `apps/web/src/components/ui/radio-group.tsx`, and the
        Tracker's colours in `apps/web/src/index.css`.
      - Parked's chip (its note below): `packages/shared/src/composerContextReferences.ts`,
-       `packages/shared/src/composerContextReferences.test.ts`,
-       `packages/contracts/src/composerContext.test.ts`, `apps/web/src/composerDraftStore.ts`,
-       `apps/web/src/composerDraftStore.test.ts`, `apps/web/src/lib/composerContextRecords.ts`,
+       `packages/contracts/src/composerContext.test.ts` (one line; the cases are in the fork's
+       `composerContextReferences.fork.test.ts` and `composerContext.fork.test.ts`),
+       `apps/web/src/composerDraftStore.ts`, `apps/web/src/lib/composerContextRecords.ts`,
        `apps/web/src/lib/contextChipAccents.ts`,
        `apps/web/src/components/composerContextPresentation.tsx`,
        `apps/web/src/components/contextPresentationRegistry.ts`,
@@ -4440,20 +4437,17 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/web/src/components/chat/composerContextUndo.ts`,
        `apps/web/src/components/chat/useComposerStash.ts`,
        `apps/web/src/components/chat/useQueuedRunEdit.ts`,
-       `apps/web/src/components/chat/useQueuedRunEdit.browser.test.tsx`, and on mobile
-       `apps/mobile/src/lib/composerContextClipboard.ts`,
-       `apps/mobile/src/lib/composerContextClipboard.test.ts`,
-       `apps/mobile/src/components/ComposerEditor.tsx`,
-       `apps/mobile/src/components/ComposerEditor.ios.test.tsx`,
-       `apps/mobile/src/components/ComposerContextSheet.tsx`.
+       `apps/web/src/components/chat/useQueuedRunEdit.browser.test.tsx` (the `parkedContexts` slot), and
+       on mobile `apps/mobile/src/lib/composerContextClipboard.ts`,
+       `apps/mobile/src/components/ComposerEditor.tsx` and
+       `apps/mobile/src/components/ComposerContextSheet.tsx`, with the first two's cases in the fork's
+       `composerContextClipboard.fork.test.ts` and `ComposerEditor.ios.fork.test.tsx`.
      - The background service ("Background service" above): `apps/server/src/cloud/pinnedRuntime.ts`;
-       and the grant holder (its section, Seams): `apps/server/src/cloud/serviceProtocol.ts`,
-       `apps/server/src/cloud/bootService.ts`,
-       `apps/server/src/cloud/bootService.test.ts`, `apps/server/src/serviceLauncher.test.ts`.
-     - A shared shell cache (its section): `apps/web/src/connection/storage.ts` and
-       `apps/web/src/connection/storage.browser.test.ts`.
+       and the grant holder (its section, Seams): `apps/server/src/cloud/serviceProtocol.ts` and
+       `apps/server/src/cloud/bootService.ts`.
+     - A shared shell cache (its section): `apps/web/src/connection/storage.ts`.
      - The decision judge's setting (below): `packages/contracts/src/settings.ts`,
-       `packages/shared/src/serverSettings.ts`, `packages/shared/src/serverSettings.test.ts`,
+       `packages/shared/src/serverSettings.ts` (its cases in the fork's `serverSettings.fork.test.ts`),
        `apps/web/src/components/settings/settingsSearch.ts`,
        `apps/web/src/components/settings/TextGeneratorsSettings.tsx`,
        `apps/web/src/components/settings/SettingsPanels.tsx`, and since 6559 the policy baseline
@@ -4467,13 +4461,11 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/web/src/branding.logic.ts`, `apps/web/vite.config.ts`, `apps/web/index.html`,
        `apps/web/public/manifest.webmanifest`, and in tests
        `apps/web/src/components/chat/McpAppFrame.browser.test.tsx` (its unsupported-server sentence
-       names `APP_BASE_NAME`), `apps/desktop/src/app/DesktopAppIdentity.test.ts`,
-       `apps/desktop/src/app/DesktopEnvironment.test.ts`,
+       says Tundra), `apps/desktop/src/app/DesktopAppIdentity.test.ts`,
        `apps/desktop/src/app/DesktopPreReadyPlatform.test.ts`, `scripts/build-desktop-artifact.test.ts`.
      - App identity ("App identity" above): `packages/contracts/src/ipc.ts` (the `Fork` stage label),
        `apps/desktop/src/app/DesktopEnvironment.ts`, `scripts/build-desktop-artifact.ts`, and their
        tests `apps/desktop/src/app/DesktopClerk.test.ts` (since 6145),
-       `apps/desktop/src/app/DesktopEnvironment.test.ts`,
        `apps/desktop/src/app/DesktopAppIdentity.test.ts`,
        `apps/desktop/src/app/DesktopPreReadyPlatform.test.ts`, `scripts/build-desktop-artifact.test.ts`.
      - Mark unread from here (its section above): `packages/contracts/src/orchestrationV2.ts`,
@@ -4495,22 +4487,16 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/server/src/orchestration-v2/ThreadImportService.ts`,
        `apps/server/src/mcp/toolkits/project/handlers.ts`,
        `apps/server/src/mcp/toolkits/project/tools.ts`, `apps/server/src/server.ts` (where
-       `ThreadDecisions.layer` is provided), and in tests
-       `apps/server/src/peer/handoff/ThreadHandoff.test.ts`,
-       `apps/server/src/orchestration-v2/ThreadImportService.test.ts`,
-       `apps/server/src/mcp/toolkits/project/handlers.test.ts`.
+       `ThreadDecisions.layer` is provided).
      - Workflow notifications (its section, "Seams in upstream files"): `apps/web/src/AppRoot.tsx`,
        `apps/web/src/components/workflows/useWorkflowEnvironmentIds.ts`,
-       `packages/contracts/src/settings.ts`, `packages/contracts/src/settings.test.ts`,
-       `apps/desktop/src/settings/DesktopClientSettings.test.ts`,
+       `packages/contracts/src/settings.ts`,
        `apps/web/src/components/settings/settingsSearch.ts`,
        `apps/web/src/components/settings/SettingsPanels.tsx`.
      - Run now (its section, "Seams in upstream files"):
        `apps/server/src/workflows/WorkflowEngine.ts`, `packages/contracts/src/workflow.ts`,
-       `apps/server/src/auth/RpcAuthorization.test.ts`,
        `apps/web/src/components/workflows/WorkflowsPage.tsx`,
-       `apps/web/src/components/workflows/WorkflowInbox.tsx`,
-       `apps/server/src/workflows/Workflows.test.ts`, and the RPC files the thread decisions list
+       `apps/web/src/components/workflows/WorkflowInbox.tsx`, and the RPC files the thread decisions list
        names.
      - Tundra on the phone (its section): `apps/web/src/components/chat/ChatRightPanel.tsx` (the
        sheet's `threadKey`, which every `RightPanelSheet` a test renders needs too:
@@ -4520,8 +4506,9 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `useCloseOnJumpIntoChat`), `apps/web/src/lib/navigationBlockers.ts` (`blockLast`, and
        whether a navigation is still being asked), `apps/web/src/routes/_chat.tsx`
        (`noteFirstLoad`, `rememberShownThread`), `apps/web/src/routes/_chat.index.tsx` (the launch
-       to the last shown thread and its one deadline), `apps/web/test/openApp.tsx` (a test's
-       browser history and leftover sheet entries),
+       to the last shown thread and its one deadline), `apps/web/test/openApp.tsx` (one
+       import, `forkAfterLaunch.ts`; a test's browser history and leftover sheet entries are in
+       `forkApp.tsx`),
        `apps/web/src/components/chat/ThreadDetailsCard.tsx` and
        `apps/web/src/components/ui/sidebar.tsx` (`useBackClosesSheet`; the sidebar also has the
        `touch-below-md` row), `apps/web/src/components/chat/MarkdownTable.tsx` (finger-sized
@@ -4540,19 +4527,16 @@ it fails instead. The steps below are what the script encodes and what stays a p
        For the Paste button and Android's picture button, `apps/web/src/components/chat/ChatComposer.tsx`
        (`composerTouchButton`, in the closed composer's row and beside the paperclip, and the picture
        input) and `apps/web/src/components/chat/ComposerAttachmentStrip.tsx` (`onePicture`).
-     - Phone alerts (its section), in tests: `apps/server/src/http.test.ts` (`sw.js`).
      - Prompt cache row (its section): `apps/web/src/components/chat/ThreadDetailsPanel.tsx`,
        `apps/web/src/components/chat/ThreadDetailsPanel.browser.test.tsx` (`ThreadDetailsContext`
-       needs `cache`, so an upstream test that renders it gets `cache={null}`),
-       `packages/client-runtime/src/state/contextWindow.test.ts`.
+       needs `cache`, so an upstream test that renders it gets `cache={null}`).
      - The catch-up page (its section, "Seams in upstream files"), where the RPC files above do not
        cover it: `apps/server/src/mcp/McpHttpServer.ts`,
        `apps/server/src/mcp/toolkits/pullRequests/tools.ts`,
-       `apps/server/src/mcp/toolkits/pullRequests/handlers.ts`,
-       `apps/server/src/mcp/toolkits/pullRequests/handlers.test.ts`, `apps/web/src/routeTree.gen.ts`
+       `apps/server/src/mcp/toolkits/pullRequests/handlers.ts`, `apps/web/src/routeTree.gen.ts`
        (generated: keep both routes, then let a web run write it), `apps/web/src/components/CommandPalette.tsx`,
        `apps/web/src/shortcuts/commandPaletteCommands.ts`, `apps/web/src/components/ThreadPopoutHost.tsx`,
-       `packages/shared/src/promptLinks.ts`, `packages/shared/src/promptLinks.test.ts`, and
+       `packages/shared/src/promptLinks.ts`, and
        `apps/web/src/components/sidebar/SidebarUpdatePill.browser.test.tsx`, whose counts are upstream's
        footer buttons plus the fork's one. In 6872 upstream's Wrapped button raised them by one too, so
        git dropped the fork's commit as already upstream: after such a drop, count again.
@@ -4565,8 +4549,7 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `focusRaisesKeyboardQuery` in `apps/web/src/components/chat/composerEventScope.ts`,
        `apps/web/src/components/chat/ModelPickerContent.tsx`,
        `apps/web/src/components/chat/ProviderModelPicker.tsx`,
-       `apps/web/src/components/chat/useFocusComposerOnThreadOpen.ts` and its
-       `apps/web/src/components/chat/useFocusComposerOnThreadOpen.browser.test.tsx`; `pointer-coarse`
+       `apps/web/src/components/chat/useFocusComposerOnThreadOpen.ts`; `pointer-coarse`
        classes in `apps/web/src/components/ProjectScriptsControl.tsx`,
        `apps/web/src/components/chat/ModelListRow.tsx`,
        `apps/web/src/components/preview/PreviewChromeRow.tsx` and
@@ -4580,8 +4563,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/web/src/components/settings/SavedEnvironmentRows.tsx` and
        `apps/web/src/components/settings/LinkedEnvironmentsSettings.tsx`.
      - Early resume on room (its section): `apps/server/src/orchestration-v2/usageLimitRecovery.ts`,
-       `apps/server/src/orchestration-v2/UsageLimitRecoveryWorker.test.ts`,
-       `apps/server/src/orchestration-v2/ProjectionStore.test.ts`.
+       `apps/server/src/orchestration-v2/UsageLimitRecoveryWorker.test.ts` (`ProviderRegistry.layerEmpty`)
+       and `apps/server/src/orchestration-v2/ProjectionStore.test.ts` (two fields a candidate row has).
      - Tooling: `vite.config.ts` and `knip.jsonc` (rule 4's exemptions; `knip.jsonc` also lists the
        upgrade workflow as an entry of `evals`; since 6559 the lint exemptions sit at the end of
        `vite.config.ts`'s exported `lintIgnorePatterns`, which `vite.i18n-audit.config.ts` shares),
@@ -4683,24 +4666,22 @@ it fails instead. The steps below are what the script encodes and what stays a p
      `useComposerSend.ts` passes the thread to `composerParkDecision` (`composerSend.logic.ts`),
      which refuses `/park` on any `parkRefusal` (contracts: why a park is refused, `threadParks`'
      reasons and a move) in `parkRefusalWords`' words, which the Parked panel shows too.
-     `apps/web/test/fakeEnvironment.ts` gives a thread `workflowStep` for the step's cases.
+     `apps/web/test/forkFixtures.ts` gives a thread `workflowStep` for the step's cases.
      `packages/shared/package.json` exports the fork's `./parkedReferences` beside its `sessionKit`
      entries; web (`useComposerStash.ts`, `composerInlineTokenPaste.ts`, the editor's paste) and mobile
      strip pasted chips through it. On mobile: `composerContextClipboard.ts`'s import and
      `ComposerEditor.tsx`'s plain-text fallback strip parked chips, `ComposerEditor.tsx`'s
      `pasteContext` ignores a paste of parked chips alone, `ComposerContextSheet.tsx` shows one's words
      before its unknown-kind branch, and `apps/mobile/vite.config.ts` lists its case,
-     `ComposerContextSheet.parked.test.tsx`, among its React tests (since 5399 upstream has its own
-     `ComposerContextSheet.test.tsx`, with other mocks, so the fork's case sits beside it). `t3_park`'s `kind` in
-     `thread/tools.ts` takes `ThreadParkedKindWord`. In tests: `apps/web/test/fakeEnvironment.ts` has
-     `answerStreamRpc` (a subscription the test pushes snapshots into), `runningRun` and the
-     `userItem` export (upstream dropped both as unused in 5305; the Tracker's hold case uses them),
-     `threadWithQuestion` (upstream dropped it as unused; the question panel's cases use it),
-     `emitThreadEvent` with its `EventId` import and `ThreadEvent` type (upstream dropped them as
-     unused in 5954, #51589; the question panel's cases use it),
-     and a thread's `delegateOf`
-     (a subagent `delegate_task` started, which has a composer, unlike `providerSubagentOf`),
-     `core.test.ts`'s `t3_park` case holds its own refusal (a delegated child) and the server's it passes on (a side chat, a
+     `ComposerContextSheet.parked.test.tsx`, among its React tests, beside
+     `ComposerEditor.ios.fork.test.tsx` (that paste). `t3_park`'s `kind` in
+     `thread/tools.ts` takes `ThreadParkedKindWord`. In tests: `answerStreamRpc`
+     (a subscription the test pushes snapshots into), `runningRun`, `userItem`, `threadWithQuestion`
+     and `emitThreadEvent` are in the fork's `apps/web/test/forkEnvironment.ts`, and a thread's
+     `delegateOf` (a subagent `delegate_task` started, which has a composer, unlike
+     `providerSubagentOf`) in `apps/web/test/forkFixtures.ts`, which `fakeEnvironment.ts` calls in
+     three lines;
+     `core.fork.test.ts`'s `t3_park` case holds its own refusal (a delegated child) and the server's it passes on (a side chat, a
      placeholder), and reads the stored kind through `parkKind`, and `composerSend.logic.test.ts`,
      `useQueuedRunEdit.browser.test.tsx` and `apps/web/src/components/ChatView.logic.test.ts`'s
      `snapshotComposerSend` case
@@ -4918,6 +4899,8 @@ uninstall`, then reopen it.
 
 ## Known noise
 
+A test marked "(gone at 6872)" has since been removed or renamed by upstream; its entry is history.
+
 - On macOS two Linux icon tests in `apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts` fail
   upstream too: APFS is case-insensitive, so the two icon spellings are one file.
 - `check:changed`'s "unused patches" step has failed intermittently on a pnpm peer-dependency warning
@@ -4927,7 +4910,7 @@ uninstall`, then reopen it.
   lockfile-less install of the plain `v0.1.16-nightly.20261211.6068` tag's manifests fails the same
   way. A retry does not help; it lasts until upstream moves either package.
 - `apps/web/src/components/ChatView.browser.test.tsx` "a shortcut conditioned on rightPanelOpen sees
-  the thread's open right panel" times out when the whole file runs on this Mac, and passes alone.
+  the thread's open right panel" (gone at 6872) times out when the whole file runs on this Mac, and passes alone.
   It fails the same on the plain `v0.1.11-nightly.20261117.4825` and `v0.1.11-nightly.20261118.4864`
   tags, on `fork/main` at 7c371b246e (5024), and on the plain `v0.1.12-nightly.20261121.5038`,
   `v0.1.12-nightly.20261123.5124`, `…5191`, `v0.1.12-nightly.20261124.5209` and
@@ -4936,20 +4919,20 @@ uninstall`, then reopen it.
   mise's `vp` shim now has no version set at all ("No version is set for shim: vp"); use the repo's
   `node_modules/.bin/vp`, which upstream-sync puts on its children's PATH.
 - `apps/server/src/cloud/pinnedRuntime.test.ts` "removes a runtime only its own entry names when its
-  real directory in a symlinked home …" fails on this Mac on the plain
+  real directory in a symlinked home …" (gone at 6872) fails on this Mac on the plain
   `v0.1.12-nightly.20261121.5024`, `…5038`, `…5124`, `…5191`, `v0.1.12-nightly.20261124.5209`,
   `v0.1.13-nightly.20261125.5258`, `v0.1.14-nightly.20261127.5332`, `…5345`, `…5399`, `…5479`, `…5580`, `…5624`, `…5651` and `…5706` tags too (it returns
   no removed runtime), so `check:changed` fails on it whenever the fork changes `pinnedRuntime.ts`.
 - `apps/server/src/environmentTheme.test.ts` "publishes themes when a linked theme directory's
-  original grandparent is restored between probes" fails on this Mac on the plain
+  original grandparent is restored between probes" (gone at 6872) fails on this Mac on the plain
   `v0.1.12-nightly.20261124.5191`, `v0.1.12-nightly.20261124.5209`,
   `v0.1.13-nightly.20261125.5258`, `v0.1.14-nightly.20261127.5332`, `…5345`, `…5399`, `…5479`, `…5580`, `…5624`, `…5651` and `…5706` tags; "publishes later edits after a linked theme directory's
-  grandparent is restored" fails beside it on `…5191` and `…5209`. "publishes themes when a linked
-  theme tree vanishes after listing and returns between probes" timed out (120 s) in the second 5706
+  grandparent is restored" (gone at 6872) fails beside it on `…5191` and `…5209`. "publishes themes when a linked
+  theme tree vanishes after listing and returns between probes" (gone at 6872) timed out (120 s) in the second 5706
   verify's full suite and not in its baseline or the first; run alone on that head it passed three
   times out of three.
 - `apps/server/src/provider/AntigravityInstallation.test.ts` "explains that the linux-arm64 runtime
-  needs 4 KiB pages when it aborts on a 16 KiB kernel" failed once in the 5332 full suite (its
+  needs 4 KiB pages when it aborts on a 16 KiB kernel" (gone at 6872) failed once in the 5332 full suite (its
   phase was `cancelled`, not `failed`) and passed three runs alone; the fork does not touch it. On
   2026-11-29 it passed in the 5399 baseline and the first two 5399 verify runs, then failed the same
   way in the third and in every run alone, on the plain `v0.1.14-nightly.20261128.5399` tag too.
@@ -4965,16 +4948,16 @@ uninstall`, then reopen it.
   fork leaving the tests and their sources unchanged: `apps/web/src/browser/recordingCompositor.browser.test.ts`
   "keeps the starting size and letterboxes a resized source",
   `apps/server/src/orchestration-v2/ThreadLaunchService.test.ts` "launches from stable with the
-  fetched commit and remote PR base" and `apps/server/src/pullRequest/PullRequestService.test.ts`
+  fetched commit and remote PR base" (gone at 6872) and `apps/server/src/pullRequest/PullRequestService.test.ts`
   "fills in the line counts for the rows it is given". Run again alone on the rebased head, all
   three passed (3 files, 233 tests).
 - `apps/server/src/watchDirectoryReplacements.test.ts` "rebuilds when a probe sees a tree other than
-  the one the watches were acquired on" timed out (120 s) in the 5651 verify's full suite and not in
+  the one the watches were acquired on" (gone at 6872) timed out (120 s) in the 5651 verify's full suite and not in
   its baseline; the fork changes neither the test nor its source. Run twice alone on the rebased
-  head, it timed out once and passed once. Its two "backs off stopped watches …" siblings fail on
+  head, it timed out once and passed once. Its two "backs off stopped watches …" (gone at 6872) siblings fail on
   the plain `v0.1.14-nightly.20261203.5651` and `v0.1.14-nightly.20261204.5706` tags too.
 - `apps/web/src/components/settings/IntegrationsSettings.browser.test.tsx` "saves a typed default
-  viewport size on Enter" timed out (15 s, its "Advanced" click took 33 s) in the 5706 verify's full
+  viewport size on Enter" (gone at 6872) timed out (15 s, its "Advanced" click took 33 s) in the 5706 verify's full
   suite and not in its baseline; the fork changes neither the test nor its source. Run alone on the
   rebased head, it passed three times out of three.
 - `apps/server/src/vcs/VcsStatusBroadcaster.test.ts` "a terminal commit or soft reset refreshes
@@ -4989,9 +4972,9 @@ uninstall`, then reopen it.
   baseline. On the plain `v0.1.18-nightly.20261222.6614` tag (its baseline, a runner without
   `DO_NOT_TRACK`) seventeen fail: the two `ClaudeAdapter`/`ClaudeAgentSdkQueryRunner` MCP cases at
   the end are new there, and `AnalyticsService.test.ts` and "fetches the selected worktree base"
-  passed; that upgrade's verify failed the same seventeen and no other. `ClaudeAdapter.test.ts` is
-  a file the fork changes too (an assert on the fork's tools section), so its case also fails
-  `check:changed` and the fork test files. On the plain `v0.1.18-nightly.20261223.6683` tag (its
+  passed; that upgrade's verify failed the same seventeen and no other. `ClaudeAdapter.test.ts` was
+  then a file the fork changed too (its assert is in `ClaudeAdapter.fork.test.ts` now), so its case also
+  failed `check:changed` and the fork test files. On the plain `v0.1.18-nightly.20261223.6683` tag (its
   baseline) fifteen fail, each again when its file runs alone there: every one listed below but
   `AnalyticsService.test.ts`'s (fixed upstream), "fetches the selected worktree base", "restores a staged ignored …"
   and `ClaudeAdapter.test.ts`'s "retries a timed-out MCP command …", which passed. On the plain `v0.1.18-nightly.20261225.6800` tag
@@ -5016,8 +4999,8 @@ uninstall`, then reopen it.
     apart from its trimmed sibling": it expects the temp repo under `/var/…` and the scan reports
     `/private/var/…`.
   - Until 6614, `apps/server/src/telemetry/AnalyticsService.test.ts` "sends an anonymous event under
-    its own id and without the install id", "sends nothing when a managed policy turns telemetry
-    off, despite the environment" and "flush drains all buffered events across multiple batches",
+    its own id and without the install id" (gone at 6872), "sends nothing when a managed policy turns telemetry
+    off, despite the environment" (gone at 6872) and "flush drains all buffered events across multiple batches" (gone at 6872),
     on a plain tag under a runner with `DO_NOT_TRACK=1` (this Mac's `~/.shellenv`), which reached
     them through `process.env`. Since 6683 upstream's harness gives each case its own environment,
     so the file passes whatever the runner has; a failure there is new.
@@ -5113,7 +5096,7 @@ uninstall`, then reopen it.
   timed out (15 s) in the first `v0.1.17-nightly.20261213.6145` verify's full suite and not in its
   baseline; the fork changes neither the test nor its source. Run alone on that head it passed three
   times out of three. `packages/client-runtime/src/connection/supervisor.test.ts` "refreshes HTTP
-  authorization without replacing the active relay session" timed out (5 s) the same way in the
+  authorization without replacing the active relay session" (gone at 6872) timed out (5 s) the same way in the
   second verify and passed alone three times out of three, and its whole file once.
 - `apps/web/src/components/pullRequest/PullRequestDetailPanel.permissions.browser.test.tsx` "keeps a
   merge and a review on the head the reader was shown until they load new commits" failed in the
@@ -5151,7 +5134,7 @@ uninstall`, then reopen it.
   `useReviewFilePatches`, `BranchToolbarEnvironmentSelector`, `ChatView`, `MessagesTimeline`,
   `clientPersistenceStorage` and `ThreadDecisions.question-panel` tests. One of the question
   panel's was no load: "gives way to the agent's own pending question" also failed alone (2 runs in
-  7), as `emitThreadEvent` (`apps/web/test/fakeEnvironment.ts`) threw when the Tracker's snapshot
+  7), as `emitThreadEvent` (now in `apps/web/test/forkEnvironment.ts`) threw when the Tracker's snapshot
   showed before the thread's own subscription was live. It waits for the subscription now.
 - `apps/server/src/serverSettings.test.ts` "publishes edits made before the restored settings watch is
   registered" is an upstream race, new at 6800: run alone in turns, it failed 7 runs in 16 on the
