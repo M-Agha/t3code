@@ -4783,7 +4783,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
    `ci.yml` never runs on a push to `fork/main`. A commit pushed to the fork, on `fork/main` or a
    topic branch, is tested on GitHub after the push (`.github/workflows/fork-tests.yml`, through
    `scripts/fork/ci-tests.sh`): its header says what a green run leaves out, so it does not replace
-   `verify`. A failed `check:changed` or fork test file fails `verify`; a failure "Known noise"
+   `verify`. Only where the base's tag is fetched, on each Mac and in `verify`, does
+   `scripts/fork/ownDocument.test.ts` find a fork web file without its opening comment. A failed `check:changed` or fork test file fails `verify`; a failure "Known noise"
    lists also fails upstream. The full suite never fails
    `verify`, because many of its tests fail on this Mac without the fork (a root `vp test run`, a
    different set of projects from the package scripts `verify` runs, failed 60 tests in 35 files
