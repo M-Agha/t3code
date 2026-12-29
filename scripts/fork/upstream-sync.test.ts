@@ -7,6 +7,7 @@ import * as NodeSqlite from "node:sqlite";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { DIFF, diffBodies, seamLines } from "./git.ts";
+import { forkRepo, NEW, OLD } from "./testing.ts";
 import {
   WIDE,
   createdTables,
@@ -604,6 +605,250 @@ describe("release notes", () => {
       releaseNote("v1", { status: 1, stdout: "", stderr: "HTTP 401: Bad credentials\n" }),
     ).toEqual({
       flag: "`gh release view v1` failed: HTTP 401: Bad credentials",
+    });
+  });
+});
+
+describe("plan, in a repo of its own", () => {
+  const LATER = "v0.1.19-nightly.20261229.6999";
+  const SERVER = "apps/server/src";
+  const migrations = (...rows: string[]) =>
+    `import One from "./Migrations/001_A.ts";\nimport Two from "./Migrations/002_B.ts";\nimport Three from "./Migrations/003_C.ts";\n// Each id reads from threads.\nconst migrationEntries = [\n${rows.map((row) => `  ${row},`).join("\n")}\n] as const;\n`;
+  const config = (dir: string, file: string) =>
+    `const stateDir = join(baseDir, "${dir}");\nconst dbPath = join(stateDir, "${file}");\n`;
+  const manifest = (node: string) => JSON.stringify({ engines: { node } });
+  const workspace = (lint: string) => `catalog:\n  vite-plus: 1.0.0\n  "@shadcn/lint": ${lint}\n`;
+  const upstream = {
+    "package.json": manifest("1.2.3"),
+    "pnpm-workspace.yaml": workspace("1.0.0"),
+    [`${SERVER}/config.ts`]: config("userdata", "statev2.sqlite"),
+    [`${SERVER}/persistence/Migrations.ts`]: migrations('[1, "A", One]', '[2, "B", Two]'),
+    [`${SERVER}/persistence/Migrations/001_A.ts`]: "sql`CREATE TABLE threads (id TEXT)`;\n",
+    [`${SERVER}/store.ts`]: "export const all = sql`SELECT id FROM threads`;\n",
+    [`${SERVER}/store.test.ts`]: "export const all = sql`SELECT id FROM threads`;\n",
+    [`${SERVER}/helper.ts`]: "export const helper = 1;\n",
+    [`${SERVER}/steady.ts`]: "export const steady = 1;\n",
+    [`${SERVER}/edited.ts`]: 'import { helper } from "./helper.ts";\nexport const x = 1;\n',
+    [`${SERVER}/beside.ts`]: 'import { helper } from "./helper.ts";\nexport const y = 1;\n',
+    [`${SERVER}/old.ts`]: 'export { helper } from "./helper.ts";\nexport const kept = 1;\n',
+    [`${SERVER}/gone.ts`]: "export const gone = 1;\n",
+  };
+  const items = (report: string) =>
+    report
+      .split("\n")
+      .filter((line) => line.startsWith("- [ ] "))
+      .map((line) => line.slice("- [ ] ".length));
+  /** A home whose `.t3` holds a ledger both build's manifests know, under each file name asked for. */
+  const homeOf = (dir: string, ...files: string[]) => {
+    const home = NodePath.join(dir, "..", "home");
+    const data = NodePath.join(home, ".t3/userdata");
+    NodeFS.mkdirSync(data, { recursive: true });
+    for (const file of files) {
+      const db = new NodeSqlite.DatabaseSync(NodePath.join(data, file));
+      db.exec("CREATE TABLE effect_sql_migrations (migration_id INTEGER, name TEXT)");
+      db.exec("INSERT INTO effect_sql_migrations VALUES (1, 'A'), (2, 'B')");
+      db.close();
+    }
+    return { HOME: home };
+  };
+
+  it("says of each thing it looks at that nothing changed, and lists only what both sides edited", () => {
+    forkRepo(
+      ({ dir, sync }) => {
+        const env = homeOf(dir, "statev2.sqlite");
+        const quiet = sync(["plan", "--target", NEW, "--nightly", "none"], env);
+        expect(quiet.status, quiet.out).toBe(0);
+        const report = quiet.stdout;
+        expect(quiet.out).not.toContain("targeting the installed Nightly");
+        expect(items(report)).toEqual([
+          "`a.ts` (+1 −1 upstream): re-apply its seam, FORK.md:2.",
+          "`clean.ts` (+1 −1 upstream): FORK.md does not name this path: keep both sides, then add its seam to FORK.md.",
+        ]);
+        for (const line of [
+          "- unchanged: 1.2.3",
+          "- upstream migration head: 2 → 2",
+          "- the fork's tables: none (",
+          "- no upstream change outside migrations names one of them",
+          "- the installed Nightly: none",
+          `statev2.sqlite\` has run upstream migrations to 2 (read read-only)`,
+          `- the target ${NEW}: every recorded id is in its manifest under the same name (head 2)`,
+          "- the fork changes 2 upstream files; upstream also changed 2 of them in this range",
+          "- 0 upstream-changed file(s) imported",
+          "- no file under oxlint-plugin-t3code/ and no version of @shadcn/lint or vite-plus changed",
+          "- none whose subject and paths both name a fork feature",
+          "(under node 1.2.3)",
+          "\n2 item(s) to read or do.",
+        ])
+          expect(report).toContain(line);
+        expect(report).not.toContain("## Release notes");
+
+        const installed = sync(["plan", "--nightly", NEW], env);
+        expect(installed.out).toContain(`targeting the installed Nightly, ${NEW}`);
+        expect(items(installed.stdout)).toEqual(items(report));
+        expect(installed.stdout).toContain(
+          `the installed Nightly ${NEW} knows every recorded id under the same name`,
+        );
+      },
+      { upstream },
+    );
+  });
+  it("lists each thing that changed once, in the order a person reads them", () => {
+    forkRepo(
+      ({ dir, git, write, commit, sync }) => {
+        git("mv", `${SERVER}/old.ts`, `${SERVER}/renamed.ts`);
+        commit("(fork) rename one");
+        git("switch", "-q", "main");
+        git("tag", "v0.1.0-nightly.20260101.100");
+        git("rm", "-q", `${SERVER}/gone.ts`);
+        const query = "export const all = sql`SELECT id, name FROM threads`;\n";
+        commit("feat: parked threads", {
+          "package.json": manifest("1.3.0"),
+          "pnpm-workspace.yaml": workspace("2.0.0"),
+          "oxlint-plugin-t3code/rules/copy.ts": "",
+          "apps/web/src/ThreadParked.tsx": "",
+          [`${SERVER}/config.ts`]: config("state", "other.sqlite"),
+          [`${SERVER}/persistence/Migrations.ts`]: migrations(
+            '[1, "A2", One]',
+            '[3, "C", Three]',
+            '[4, "D", () => import("./d.ts")]',
+          ),
+          [`${SERVER}/persistence/Migrations/001_A.ts`]:
+            "sql`CREATE TABLE threads (id TEXT, name TEXT)`;\n",
+          [`${SERVER}/persistence/Migrations/shared.ts`]: query,
+          [`${SERVER}/store.ts`]: query,
+          [`${SERVER}/store.test.ts`]: query,
+          [`${SERVER}/helper.ts`]: "export const helper = 2;\n",
+        });
+        git("tag", LATER);
+        git("update-ref", "refs/remotes/upstream/main", "main");
+        git("switch", "-q", "fork/main");
+
+        const bin = NodePath.join(dir, "..", "bin");
+        NodeFS.mkdirSync(bin);
+        NodeFS.writeFileSync(
+          NodePath.join(bin, "gh"),
+          `#!/bin/sh\n[ "$3" = "${NEW}" ] && echo "what is new" && exit 0\necho "release not found" >&2; exit 1\n`,
+          { mode: 0o755 },
+        );
+        const env = {
+          ...homeOf(dir, "other.sqlite"),
+          PATH: `${bin}${NodePath.delimiter}${process.env.PATH}`,
+        };
+        const { status, stdout, out } = sync(
+          ["plan", "--target", LATER, "--nightly", OLD, "--notes"],
+          env,
+        );
+        expect(status, out).toBe(0);
+        const at = (path: string) => `\`${SERVER}/${path}\``;
+        const starts = (text: string) => expect.stringContaining(text);
+        expect(items(stdout)).toEqual([
+          starts("engines.node 1.2.3 → 1.3.0: `mise install node@1.3.0`"),
+          starts(`${LATER}'s ${at("persistence/Migrations.ts")} has manifest lines`),
+          `new migration 3 C (${at("persistence/Migrations/003_C.ts")}): read it.`,
+          `upstream's manifest no longer has migration 2 B (${at("persistence/Migrations/002_B.ts")}): read why.`,
+          starts("upstream's manifest changed migration 1 A ("),
+          `${at("persistence/Migrations/shared.ts")} added upstream: read it.`,
+          starts(`${at("store.ts")}: upstream's change sits in statements that name threads;`),
+          starts('joins its state folder from "state", not "userdata"'),
+          starts("opens `other.sqlite`, not `statev2.sqlite`"),
+          `the target ${LATER} is not the installed Nightly ${OLD} (FORK.md step 1).`,
+          starts(
+            `the target ${LATER}: 2 B is recorded and not in its manifest; 1 is recorded as A`,
+          ),
+          starts(
+            `once the fork runs ${LATER}'s migrations, the installed Nightly ${OLD}: 3 C is recorded and not in its manifest.`,
+          ),
+          starts(`${at("gone.ts")}, which the fork has changed, was deleted upstream`),
+          starts("`a.ts` (+1 −1 upstream): re-apply its seam, FORK.md:2."),
+          starts("`clean.ts` (+1 −1 upstream): FORK.md does not name this path"),
+          `${at("helper.ts")} changed upstream; fork code imports it in ${at("fork/list.ts")}, ${at("renamed.ts")}, ${at("edited.ts")}: read upstream's change against what those files use from it.`,
+          `${at("fork/list.ts")} imports \`../nowhere.ts\`, which names no file at HEAD: read what it loads.`,
+          `${at("fork/list.ts")} has a computed \`import()\`: read what it loads.`,
+          starts("lint rule source `oxlint-plugin-t3code/rules/copy.ts` is new upstream"),
+          starts("pnpm-workspace.yaml catalog @shadcn/lint 1.0.0 → 2.0.0 upstream"),
+          expect.stringMatching(/^`[0-9a-f]+ feat: parked threads`: read it; if upstream shipped/),
+          `\`gh release view ${LATER}\` failed: release not found`,
+        ]);
+        for (const line of [
+          "- upstream migration head: 2 → unknown",
+          "- the fork's tables: threads (",
+          `- the base ${OLD}: every recorded id is in its manifest under the same name (head 2)`,
+          "- 1 upstream-changed file(s) imported",
+          `### ${NEW}\n\nwhat is new`,
+          "\n22 item(s) to read or do.",
+        ])
+          expect(stdout).toContain(line);
+        expect(stdout).not.toMatch(
+          /- unchanged:|- no upstream change|- none whose|- no file under/,
+        );
+        expect(stdout.match(/^### |`gh release view/gm)).toHaveLength(2);
+
+        // What it cannot find it says, rather than read it as nothing to do.
+        git("switch", "-q", "main");
+        commit("upstream four", {
+          "package.json": manifest(">=1.3"),
+          [`${SERVER}/config.ts`]: "export {};\n",
+        });
+        git("tag", "v0.1.19-nightly.20261230.7001");
+        git("tag", "no-nightly");
+        git("update-ref", "refs/remotes/upstream/main", "main");
+        git("switch", "-q", "fork/main");
+        write(`${SERVER}/fork/list.ts`, "export const list = sql`SELECT id FROM somewhere`;\n");
+        commit("(fork) a query on no table of upstream's");
+        const unsure = (nightly: string) =>
+          items(
+            sync(["plan", "--target", "v0.1.19-nightly.20261230.7001", "--nightly", nightly], {
+              ...env,
+              HOME: bin,
+            }).stdout,
+          );
+        const lost = unsure("no-nightly");
+        expect(lost).toEqual(
+          expect.arrayContaining([
+            starts("is `>=1.3`, not one version: merge and verify compare exact versions only"),
+            starts("the fork's production code holds SQL, yet names no upstream table"),
+            starts("no longer names its state folder as `stateDir = join(…)`"),
+            starts('no longer names its database as `dbPath = join(stateDir, "…")`'),
+            starts("the installed Nightly no-nightly is not a fetched Nightly tag"),
+            starts(".t3/userdata/statev2.sqlite` is unreadable ("),
+          ]),
+        );
+        expect(unsure("v0.1.19-nightly.20261231.7100")).toContainEqual(
+          starts(
+            "the installed Nightly v0.1.19-nightly.20261231.7100 is not a fetched Nightly tag",
+          ),
+        );
+      },
+      {
+        upstream,
+        fork: {
+          [`${SERVER}/fork/list.ts`]:
+            'import { helper } from "../helper.ts";\nimport { steady } from "../steady.ts";\nimport "../nowhere.ts";\nimport "./other.ts";\nimport "effect";\nexport const list = sql`SELECT id FROM threads`;\nexport const load = (name: string) => import(name);\n',
+          [`${SERVER}/fork/other.ts`]: "",
+          [`${SERVER}/edited.ts`]:
+            'import { helper } from "./helper.ts";\nexport const x = helper;\n',
+          [`${SERVER}/beside.ts`]: 'import { helper } from "./helper.ts";\nexport const y = 2;\n',
+          [`${SERVER}/gone.ts`]: "export const gone = 2;\n",
+          // Neither is fork code that runs on upstream's: a doc, and this folder's own scripts.
+          "docs/fork.md": 'import { helper } from "./missing.ts"\n',
+          "scripts/fork/extra.ts": 'import "../../apps/server/src/helper.ts";\n',
+        },
+      },
+    );
+  });
+  it("refuses a base that is no Nightly below the fork, and a target nobody named", () => {
+    forkRepo(({ sync }) => {
+      const refused = (...args: string[]) => {
+        const { status, out } = sync(["plan", ...args]);
+        expect(status, out).toBe(2);
+        return out;
+      };
+      const below = "is not an upstream Nightly tag below HEAD";
+      expect(refused("--target", NEW, "--base", "main~1")).toContain(`--base main~1 ${below}`);
+      expect(refused("--target", NEW, "--base", NEW)).toContain(`--base ${NEW} ${below}`);
+      expect(refused("--nightly", "none")).toContain("no installed Nightly to target");
+      expect(refused("--target", "main")).toContain("main is not an upstream Nightly tag");
+      expect(refused("--tagret", NEW)).toMatch(/plan does not take --tagret\nusage: /);
     });
   });
 });
