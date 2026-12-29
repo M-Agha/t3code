@@ -134,6 +134,7 @@ it.effect("reads 404 and 410 as a gone subscription, and follows no redirect", (
 it("accepts only the listed push services, over HTTPS on 443, without user info", () => {
   for (const endpoint of [
     "https://fcm.googleapis.com/fcm/send/x",
+    "https://jmt17.google.com/fcm/send/x",
     "https://web.push.apple.com/x",
     "https://api.push.apple.com:443/x",
     "https://updates.push.services.mozilla.com/wpush/v2/x",
@@ -148,6 +149,10 @@ it("accepts only the listed push services, over HTTPS on 443, without user info"
     ["https://push.apple.com/x", "not a known push service"],
     ["https://evilpush.apple.com/x", "not a known push service"],
     ["https://fcm.googleapis.com.example.com/x", "not a known push service"],
+    ["https://jmt17.google.com:8443/fcm/send/x", "not port 443"],
+    ["https://x.jmt17.google.com/fcm/send/x", "not a known push service"],
+    ["https://google.com/fcm/send/x", "not a known push service"],
+    ["https://jmt17.google.com.evil.example/fcm/send/x", "not a known push service"],
     ["https://127.0.0.1/x", "not a known push service"],
     ["https://localhost/x", "not a known push service"],
     ["not a url", "not a URL"],
@@ -155,6 +160,20 @@ it("accepts only the listed push services, over HTTPS on 443, without user info"
     assert.strictEqual(refusePushEndpoint(endpoint), reason, endpoint);
   }
 });
+
+it.effect("names the subscription's own push service in the token, not Chrome's usual one", () =>
+  Effect.gen(function* () {
+    const subscriber = makeSubscriber("https://jmt17.google.com/fcm/send/device-a");
+    const service = makeStandInPushService([subscriber]);
+    const outcome = yield* sendPush(
+      { endpoint: subscriber.endpoint, keys: subscriber.keys, payload: "{}", topic: "t" },
+      generateVapidKeys(),
+      NOW,
+    ).pipe(Effect.provideService(FetchHttpClient.Fetch, service.fetch));
+    assert.deepStrictEqual(outcome, { _tag: "sent" });
+    assert.strictEqual(service.deliveries[0]?.claims.aud, "https://jmt17.google.com");
+  }).pipe(Effect.provide(FetchHttpClient.layer)),
+);
 
 it.effect("posts nothing to a refused address", () =>
   Effect.gen(function* () {

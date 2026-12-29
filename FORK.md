@@ -114,6 +114,7 @@ reasons are the ones they accepted.
 | `(fork) phone: a swipe closes the sidebar and the right panel's sheet`                                | Tundra on the phone           |
 | `(fork) phone: a Paste button puts the clipboard into the message`                                    | Tundra on the phone           |
 | `(fork) phone: on Android a picture button takes the Paste button's place`                            | Tundra on the phone           |
+| `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -3498,10 +3499,11 @@ Safari: what only a device can show is in each item.
   the file chooser the paperclip gets, and without `multiple` asks it for one picture. What is picked
   takes the paperclip's path. _Rejected:_ Paste beside it (it misleads after a screenshot); `multiple`
   (the picker then wants a Done; the paperclip takes several). Chrome's "Desktop site" hides Android
-  from the page, which then shows Paste. Brave's own refusal of a keyboard's picture may end with
-  Chromium 160, where `enable-android-media-insertion` can be switched on again (it expired at 155);
-  if the keyboard's paste then works, reconsider this button. Tests: `ChatView.browser.test.tsx`, "on
-  Android…". Device only: that the picker opens on the newest picture and closes on one tap.
+  from the page, which then shows Paste. With `enable-android-media-insertion` on, the keyboard's own
+  picture paste works too (that phone, Chrome beta 161, 2026-12-28): the file arrives named `image`
+  and takes the ordinary paste path. The flag is hidden in Chromium 159 (it expired at 155) and back
+  from 160. Keep the button: the flag is off by default and can go away again. Tests:
+  `ChatView.browser.test.tsx`, "on Android…". The owner's phone: the button works (2026-12-28).
 
 - **Touch targets of 44 px.** Upstream's Button already gives a touch screen a 44 px hit area (its
   `::after`), but the drawn box stayed 24 to 32 px, so neighbours' hit areas overlapped (a reply's
@@ -3660,14 +3662,18 @@ needless one the second.
   `https.request` and five transitive packages, and the address rules below need our own request).
   RFC 8291 Appendix A's vector pins the encryption byte for byte.
 - **Where it posts:** a subscription's address comes from a client, so `refusePushEndpoint` allows
-  only HTTPS, port 443, no user info, and a host on `PUSH_SERVICE_HOSTS` (FCM, Apple, Mozilla,
+  only HTTPS, port 443, no user info, and a host on `PUSH_SERVICE_HOSTS` (Google, Apple, Mozilla,
   Windows; `*.` matches a subdomain, never the bare name). The request goes through
   `FetchHttpClient` with `redirect: "manual"` (a 3xx is a failure), no trace headers
   (`TracerPropagationEnabled` false) and no span (`TracerDisabledWhen`), so the address is in no
   span; a failure's reason names no address either, since it is logged and sent back. _Rejected:_
   a private-address DNS check (the ruling: with a fixed host list and a checked certificate it
-  guards a state the list rules out). Open-source Chromium's push host (`jmt17.google.com`) is not
-  listed: Chrome uses FCM.
+  guards a state the list rules out). Google has two hosts: stable Chrome subscribes at
+  `fcm.googleapis.com`, every other channel at `jmt17.google.com` until Chromium turns
+  `kPushMessagingGcmEndpointWebpushPath` on (`push_messaging_utils.cc`); drop this host then. It was
+  missing at first, and the owner's phone, on Chrome beta 161, was refused (2026-12-28). _Rejected:_ `*.google.com` (a browser could then name any Google
+  host). Known limit: the settings row says "Not reachable" for a server that answered and refused
+  too; the reason is only in the server's trace.
 - **`sub`:** `VAPID_SUBJECT`, `mailto:alerts@tundra.invalid`, names no one. RFC 8292 §2.1 makes it
   optional (a `mailto:` or `https:` URI); Apple answers `BadJwtToken` to one that is neither
   (Apple's "Sending web push notifications in web apps and browsers"); Google states no rule.
@@ -3877,9 +3883,9 @@ needless one the second.
   shows" (the real chat and the app's own presence); `serviceWorker.test.ts` (the real
   `sw.js` in full Chromium with `--disable-features=NativeNotifications,SystemNotifications`,
   without which Chrome on macOS posts each alert to the system's Notification Center).
-- **Only a real device shows:** FCM and APNs accepting the token and `sub`, the iPad's permission
-  prompt from the Home Screen app, a tap opening Tundra with no window open, and delivery while the
-  phone dozes.
+- **Only a real device shows:** FCM, `jmt17.google.com` and APNs accepting the token and `sub`, the
+  iPad's permission prompt from the Home Screen app, a tap opening Tundra with no window open, and
+  delivery while the phone dozes.
 - **Seams in upstream files:** `ws.ts` (the service, and `phoneAlertsWsHandlers`, which `layerWsRpc` spreads), `server.ts` (the layer,
   merged with ThreadDecisions', and the listener), `RpcInstrumentation.ts`, `rpc.ts`,
   `clientRpcPermissions.ts`, `packages/contracts/package.json`; `AppRoot.tsx`, `SettingsPanels.tsx`,

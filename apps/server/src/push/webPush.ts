@@ -18,10 +18,12 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 // "https://tundra.invalid".
 export const VAPID_SUBJECT = "mailto:alerts@tundra.invalid";
 
-// The push services the browsers this fork targets name: Chrome (FCM), Safari (Apple), Firefox,
-// Edge. A leading "*." matches any subdomain, never the bare name.
+// The push services the browsers this fork targets name: stable Chrome (FCM), every other Chrome
+// channel (jmt17), Safari (Apple), Firefox, Edge. A leading "*." matches any subdomain, never the
+// bare name.
 const PUSH_SERVICE_HOSTS = [
   "fcm.googleapis.com",
+  "jmt17.google.com",
   "*.push.apple.com",
   "updates.push.services.mozilla.com",
   "*.notify.windows.com",
