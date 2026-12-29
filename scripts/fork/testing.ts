@@ -131,9 +131,8 @@ case " ${leaves.join(" ")} " in *" $2 "*) exit 1 ;; esac
 
 /**
  * Upstream files for a repo verify can run in: packages `a` and `b`, a check:changed with an i18n
- * and a test step, and a must-run test. A test file here says how each test ends, for `fakeVp` to report:
- * `it("name", "pass")`, `fail`, `crowded` (fails unless its file runs alone), `skip`, or `outside`
- * (passes, with an error no test caught).
+ * and a test step, and a must-run test. A test file here says how each test ends, `it("name", "pass")`:
+ * `fakeVp` has the words.
  */
 export const verifiable: Files = {
   "pnpm-workspace.yaml": "packages:\n  - pkgs/*\n",
@@ -172,8 +171,8 @@ export const verifiableFork = (): Files => {
 };
 /**
  * A vp that starts no Vitest: it reports each test file as its text says. Every run is a line of the
- * log it returns. `hold` in the repo's parent folder makes package b hang, in a child of its own; no
- * Vitest project includes a file under `unlisted/`; and the i18n step fails once the repo has apps.
+ * log it returns. In the repo's parent folder, `hold` makes package b hang, in a child of its own,
+ * and `no-install` fails every install.
  */
 export const fakeVp = (dir: string): string => {
   const parent = NodePath.dirname(dir);
@@ -193,6 +192,7 @@ const tests = (dir) =>
   fs.readdirSync(dir, { recursive: true }).filter((file) => /\\.(test|story)\\.tsx?$/.test(file) && !file.includes("node_modules")).map((file) => path.join(dir, file));
 if (args[0] === "--version") process.exit(0);
 if (args[0] === "i") {
+  if (fs.existsSync(${JSON.stringify(NodePath.join(parent, "no-install"))})) { console.log("no registry"); process.exit(1); }
   fs.mkdirSync(path.join(root, "node_modules/.bin"), { recursive: true });
   fs.copyFileSync(__filename, path.join(root, "node_modules/.bin/vp"));
   log("install");
@@ -203,10 +203,13 @@ if (args[0] === "i") {
   process.exitCode = fs.existsSync(path.join(root, "apps")) ? 1 : 0;
 } else if (args[1] === "list") {
   for (const file of tests(root))
+    // No Vitest project includes a file under this folder.
     if (!file.includes("unlisted")) console.log("[root] " + path.relative(root, file));
 } else {
   const pkg = args.includes("--filter") ? args[args.indexOf("--filter") + 1] : null;
-  const named = args.filter((arg) => path.isAbsolute(arg));
+  const given = args.filter((arg) => path.isAbsolute(arg));
+  // No run reports a file under this folder.
+  const named = given.filter((file) => !file.includes("/unreported/"));
   const at = root === ${JSON.stringify(dir)} ? "" : " at the target";
   log("run " + (pkg ?? "root") + (named.length > 0 ? " " + named.map((file) => path.relative(root, file)).join(" ") : "") + at);
   if (pkg === "b" && named.length === 0 && fs.existsSync(${JSON.stringify(NodePath.join(parent, "hold"))})) {
@@ -215,12 +218,21 @@ if (args[0] === "i") {
   } else {
     let failed = false;
     const outside = [];
-    const testResults = (named.length > 0 ? named : tests(path.join(root, "pkgs", pkg))).map((name) => {
+    // Test files elsewhere that a package's own run takes in too.
+    const also = path.join(root, "pkgs", pkg ?? "", "also");
+    const shared = fs.existsSync(also) ? fs.readFileSync(also, "utf8").trim().split("\\n").map((file) => path.join(root, file)) : [];
+    const testResults = (given.length > 0 ? named : [...tests(path.join(root, "pkgs", pkg)), ...shared]).map((name) => {
       const group = [];
       const assertionResults = [];
       for (const [, open, title, how] of fs.readFileSync(name, "utf8").matchAll(/describe\\("([^"]+)"|it\\("([^"]+)", "(\\w+)"\\)/g)) {
         if (open !== undefined) { group.push(open); continue; }
-        const status = how === "fail" || (how === "crowded" && named.length === 0) ? "failed" : how === "skip" ? "skipped" : "passed";
+        // The run ends before it writes a report: always, or when the file runs alone.
+        if (how === "dies" || (how === "vanishes" && named.length > 0)) { console.log("Killed: 9"); process.exit(137); }
+        const alone = named.length > 0;
+        // lonely fails when its file runs alone, crowded when not; a package's name passes there only.
+        const fails = ["fail", "vanishes"].includes(how) || how === (alone ? "lonely" : "crowded") || (/^[ab]$/.test(how) && how !== pkg);
+        const status = fails ? "failed" : how === "skip" ? "skipped" : "passed";
+        // It passes, with an error no test caught.
         if (how === "outside") outside.push(path.relative(pkg === null ? root : path.join(root, "pkgs", pkg), name));
         failed ||= status === "failed";
         assertionResults.push({ ancestorTitles: group, title, status, failureMessages: status === "failed" ? ["Error: " + title + "\\n    at x"] : [] });
