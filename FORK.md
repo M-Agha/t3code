@@ -2541,8 +2541,8 @@ finder lines and Decided without asking), Parked items, Artifacts and pins.
   of a move at a time: a second one without rows would start the run first, and the first's rows would
   then be refused. The owner's message or a delete can still land between the history and the rows, as
   always: the thread then keeps what it holds, or stays deleted. `receiveHandoffRows` takes the
-  Tracker's per-thread lock and, in one transaction, does nothing when `fork_thread_handoff_rows` says the rows were written (a retry after a finished import) or when
-  the thread was used since a write that failed: it has a run (its continuation started), or a pin,
+  Tracker's per-thread lock and, in one transaction, does nothing when `fork_thread_handoff_rows` says
+  the rows were written (a retry after a finished import) or when the thread was used since a write that failed: it has a run (its continuation started), or a pin,
   a parked item or a linked Artifact, which only its user makes there and no sync writes (fable on
   #33, round 2: the replace would delete them). Either is logged. Otherwise it replaces the thread's
   rows, so a sync of the imported history that ran first is
@@ -2684,11 +2684,14 @@ finder lines and Decided without asking), Parked items, Artifacts and pins.
   written leave a sync's, and a retry writes them"; `ThreadImportService.fork.test.ts` "afterHistory runs
   on the history before the first run, a retry's too after a crash", "two imports of one move at once
   write its rows once and start one first run", "a thread deleted before its rows are written is not
-  made again" and "the owner's message before the rows stays, and the move's prompt is still sent
-  once"; `ThreadHandoff.fork.test.ts` "a move sent twice carries one reading of the rows, and a later
-  pin stays here" and "a move whose rows cannot be read fails and leaves the thread here";
-  `handlers.fork.test.ts` "an import
-  writes no message later than now, and takes rows it cannot read"; and the handoff test once more
+  made again", "the owner's message before the rows stays, and the move's prompt is still sent once"
+  and "an import without a prompt writes its rows and sends nothing"; `ThreadHandoff.fork.test.ts` "a
+  move sent twice carries one reading of the rows, and a later pin stays here", "a pin lands on its own
+  message past ones that share its role, time or text" (each condition of `sentMessageIds`), "a move
+  whose messages cannot be read for its rows fails and leaves the thread here", the same for one whose
+  link is gone, and "a move that may have landed stays open when its rows cannot be read on a retry"
+  (another failure code would end it, with the thread live on both machines); `handlers.fork.test.ts`
+  "an import writes no message later than now, and takes rows it cannot read"; and the handoff test once more
   for a fork advertising another version (nothing arrives). From review round 2, in
   `ThreadDecisions.test.ts`: "a moved thread's rows from a clock ahead are timed before now there,
   in their order" (an answer there closes a carried question, a Veto there reaches a carried
@@ -2719,7 +2722,7 @@ finder lines and Decided without asking), Parked items, Artifacts and pins.
   handoff test's pins fail until then). If upstream adds an extension field or a post-import hook to
   `t3_thread_import`, move the rows onto it, keeping the capability gate unless upstream's peers
   then accept unknown arguments. If upstream starts the continuation another way than
-  a dispatch of `threadMoveMessageId`, move `withBeforeFirstRun` onto it: the rows go after the history
+  the import's one `message.dispatch`, or sends a second message, move `withBeforeFirstRun` onto it: the rows go after the history
   write and the retry's checks, before the run, on every import that continues the thread.
   **Git will not flag this at the next upgrade:** after 6872 (#67230) upstream's import goes on in
   the background when its request is cut (`FiberMap` in `ThreadImportService.ts`). The rows must outlive
