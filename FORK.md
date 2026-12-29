@@ -141,6 +141,7 @@ reasons are the ones they accepted.
 | `(fork) phone: a linked pull request's menu button takes taps in its own row, all of it`              | Tundra on the phone           |
 | `(fork) phone: a long press on a reply or a file's line shows Cite and its neighbours`                | Tundra on the phone           |
 | `(fork) phone: a quote's comment box stays when the keyboard scrolls the quote away`                  | Tundra on the phone           |
+| `(fork) phone: the Cite bar stays under a finger, whatever the turn, the chat or the page does`       | Tundra on the phone           |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
@@ -3843,21 +3844,28 @@ Safari: what only a device can show is in each item.
   selection has stood still for 250 ms, whichever of `contextmenu`, `pointercancel` and
   `selectionchange` comes first or not at all, and each change of the selection hides it until the new
   one stands still, since a dragged handle sends the page nothing else. A tap elsewhere ends it; a scroll and
-  a resize (the keyboard's leaving) bring it back; a tap on one of its buttons keeps it though the tap
-  drops the selection. A hold on a link or a picture selects nothing, so it shows none.
+  a resize (the keyboard's leaving) bring it back. A tap that stops a glide counts as a tap elsewhere: the
+  page hears the same press and lift for both. Under a finger on one of its buttons the bar stays, though
+  the tap drops the selection, the turn ends or the chat scrolls, or the button would be gone before its
+  click; 250 ms after the lift it looks at the selection again. A hardware key (an iPad's) puts
+  the keyboard's road back: Shift+Arrow shows the bar at once, and the menu key ends it. A hold on a link or
+  a picture selects nothing, so it shows none.
   It stands 36 px below the selection, under the browser's handles; where the composer leaves no room
-  there, 64 px above it, over the browser's own bar; else at the foot of the open chat. Its buttons are
+  there, 64 px above it, over the browser's own bar; else, or when the selection has scrolled under the
+  composer, at the foot of the open chat. Its buttons are
   44 px (`forkTouch.css`). The box for a comment that opens after Cite stands by the quote; when the
   keyboard scrolls the quote away it stands on the composer, closed or open (`AssistantCitationChip.tsx`:
-  a closed composer hides the pencil it stood on, and the box went with it). A mouse, its right click included, and a pen are as upstream has them.
+  a closed composer hides the pencil it stood on, and the box went with it). A mouse, its right click included, and a pen
+  are as upstream has them.
   The file viewer's Quote and Comment go by the same observer and get the same. An HTML preview's
   selection is watched inside its frame by its own script, so there only the buttons' size changes.
-  Seams: `lib/selectionActions.ts` (`touch`), `AssistantSelectionToolbar.tsx` (`composerInset`,
+  Seams: `lib/selectionActions.ts` (`touch`; `selectionChanged` without an event, as the turn's end calls
+  it, places the bar again and hides nothing), `AssistantSelectionToolbar.tsx` (`composerInset`,
   `touch`), `MessagesTimeline.tsx` (passes the inset), `FileSelectionToolbar.tsx` (`touch`). Upstream has
   the same fault; nothing here leans on the fork, so the first and its tests could be offered there.
   Tests: `selectionActions.fork.browser.test.ts` (each order of events, a handle, a tap that drops the
-  selection, a scroll, a resize, a link, a mouse), `selectionActions.fork.test.ts` (a selection that fills
-  the chat), `ChatView.fork.browser.test.tsx`, "a long press on a reply…" and the cases after it, with
+  selection or does nothing, a scroll, a resize, a blur, a hardware key, a link, a mouse, a pen),
+  `selectionActions.fork.test.ts` (a selection that fills the chat, or lies under the composer), `ChatView.fork.browser.test.tsx`, "a long press on a reply…" and the cases after it, with
   Chromium's own long press, and `ReadOnlySourcePreview.fork.browser.test.tsx`.
   Device only: Android's bar and handles over ours, their real size, and all of it on an iPad.
   Conflict guidance: if upstream shows its bar for a finger, take it and drop ours.

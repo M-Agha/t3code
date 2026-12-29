@@ -3,16 +3,19 @@ import { expect, it } from "vite-plus/test";
 
 import { resolveSelectionToolbarPosition } from "./selectionActions";
 
-it("stands inside the chat when a finger's selection fills it", () => {
+// The chat ends at 700, less an 8 px margin and the bar's own 54.
+it.each([
+  ["fills the chat", { top: 40, bottom: 900 }],
+  ["lies past its end, under the composer", { top: 900, bottom: 920 }],
+])("stands at the foot of the chat when a finger's selection %s", (_, selection) => {
   const bounds = { left: 0, top: 50, right: 400, bottom: 700 };
   const { y } = resolveSelectionToolbarPosition({
     bounds,
-    selection: { top: 40, bottom: 900 },
+    selection,
     anchorLeft: 16,
     touch: true,
     size: { width: 300, height: 54 },
-    viewport: { width: 400, height: 800 },
+    viewport: { width: 400, height: 1000 },
   });
-  expect(y).toBeGreaterThan(bounds.top);
-  expect(y + 54).toBeLessThan(bounds.bottom);
+  expect(y).toBe(638);
 });

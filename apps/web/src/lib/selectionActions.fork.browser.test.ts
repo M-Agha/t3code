@@ -3,7 +3,7 @@ import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { fakeTimers } from "../../test/render";
-import { press } from "../../test/touchDevice";
+import { emulateDevice, PHONE, press } from "../../test/touchDevice";
 import { observeSelectionActions } from "./selectionActions";
 
 const HOLD_MS = 900;
@@ -20,7 +20,11 @@ const observed = () => {
   const action = stack.adopt(document.body.appendChild(document.createElement("button")), (e) =>
     e.remove(),
   );
-  const shown = vi.fn((_release: unknown, _touch: boolean) => void (action.dataset.shown = "yes"));
+  // As both toolbars do: a selection that is gone by now shows nothing.
+  const shown = vi.fn((_release: unknown, _touch: boolean) => {
+    if (window.getSelection()!.isCollapsed) delete action.dataset.shown;
+    else action.dataset.shown = "yes";
+  });
   const actions = observeSelectionActions({
     element,
     getActionElement: () => (action.dataset.shown ? action : null),
@@ -40,6 +44,7 @@ const observed = () => {
     element,
     line,
     action,
+    actions,
     shown,
     isShown: () => action.dataset.shown === "yes",
     send: (type: string, on: EventTarget = line, pointerType = "touch") =>
@@ -85,18 +90,21 @@ it("shows them for a finger's selection whatever the browser sends around it", a
   wait();
   expect(isShown()).toBe(true);
 
-  // The selection first.
+  // The menu last.
+  send("pointerdown");
+  await select(8);
+  send("pointerup");
+  send("contextmenu");
+  wait();
+  expect(isShown()).toBe(true);
+});
+
+it("shows them for a first selection that the browser takes the finger over for", async () => {
+  using _timers = fakeTimers();
+  const { send, select, isShown } = observed();
   send("pointerdown");
   await select(8);
   send("pointercancel");
-  wait();
-  expect(isShown()).toBe(true);
-
-  // The menu last.
-  send("pointerdown");
-  await select(14);
-  send("pointerup");
-  send("contextmenu");
   wait();
   expect(isShown()).toBe(true);
 });
@@ -131,17 +139,59 @@ it("keeps them for a tap on an action that drops the selection, and follows a ha
   send("pointerup");
   wait();
   // "Shorten selection" is such an action: the tap does nothing, and the handles are next.
-  send("pointerdown", action);
-  send("pointerup", action);
+  const tap = () => {
+    send("pointerdown", action);
+    send("pointerup", action);
+  };
+  tap();
+  wait();
   await select(8);
   expect(isShown()).toBe(false);
   wait();
   expect(isShown()).toBe(true);
-  send("pointerdown", action);
+  tap();
   await select(0);
   expect(isShown(), "as the tap's click comes").toBe(true);
   wait();
+  expect(isShown(), "over nothing").toBe(false);
+});
+
+it("ends them when Copy in the browser's bar follows a tap that did nothing", async () => {
+  using _timers = fakeTimers();
+  const { action, send, select, isShown } = observed();
+  send("pointerdown");
+  await select(14);
+  send("pointerup");
+  wait();
+  send("pointerdown", action);
+  send("pointerup", action);
+  wait();
   expect(isShown()).toBe(true);
+  await select(0);
+  expect(isShown()).toBe(false);
+});
+
+it("places them again without hiding them when the page moved, and not under a finger", async () => {
+  using _timers = fakeTimers();
+  const { line, action, actions, send, select, shown, isShown } = observed();
+  send("pointerdown");
+  await select(8);
+  send("pointerup");
+  wait();
+  shown.mockClear();
+  // What the chat calls when a turn ends: no event, and the same selection.
+  actions.selectionChanged();
+  expect(isShown()).toBe(true);
+  vi.advanceTimersByTime(0);
+  vi.advanceTimersToNextFrame();
+  expect(shown).toHaveBeenCalledExactlyOnceWith(null, true);
+  // Under a finger they stay, though a reply still streams and the chat follows it.
+  send("pointerdown", action);
+  actions.selectionChanged();
+  line.dispatchEvent(new Event("scroll"));
+  expect(isShown()).toBe(true);
+  wait();
+  expect(shown).toHaveBeenCalledOnce();
 });
 
 it("brings them back after a scroll, and ends them at a tap that leaves the selection standing", async () => {
@@ -164,11 +214,29 @@ it("brings them back after a scroll, and ends them at a tap that leaves the sele
   line.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, detail: 1 }));
   wait();
   expect(isShown()).toBe(false);
-  // Ended, they stay so through a scroll over the selection that still stands.
+  // Ended, they stay so through a scroll over the selection that still stands, and a resize.
   send("pointerdown");
   send("pointercancel");
   wait();
   expect(isShown()).toBe(false);
+  window.dispatchEvent(new Event("resize"));
+  wait();
+  expect(isShown()).toBe(false);
+});
+
+it("brings them back after a scroll that starts on one of them", async () => {
+  using _timers = fakeTimers();
+  const { action, line, send, select, isShown } = observed();
+  send("pointerdown");
+  await select(8);
+  send("pointerup");
+  wait();
+  send("pointerdown", action);
+  send("pointercancel", action);
+  line.dispatchEvent(new Event("scroll"));
+  expect(isShown()).toBe(false);
+  wait();
+  expect(isShown()).toBe(true);
 });
 
 it("brings a finger's back after a resize, as the keyboard's leaving is", async () => {
@@ -186,13 +254,66 @@ it("brings a finger's back after a resize, as the keyboard's leaving is", async 
   expect(isShown()).toBe(true);
 });
 
-it("shows none for a hold on a link or a picture, nor for a finger outside", async () => {
+it.each(["resize", "blur"])("a %s under the finger shows none before the lift", async (event) => {
   using _timers = fakeTimers();
-  const { element, send, select, shown } = observed();
-  for (const target of element.querySelectorAll("a, img")) {
+  const { send, select, shown, isShown } = observed();
+  send("pointerdown");
+  window.dispatchEvent(new Event(event));
+  await select(8);
+  wait();
+  expect(shown, "under the finger").not.toHaveBeenCalled();
+  send("pointerup");
+  wait();
+  expect(shown).toHaveBeenCalledOnce();
+  expect(isShown()).toBe(true);
+});
+
+it("goes back to a keyboard's ways at a hardware key, not at an on-screen one", async () => {
+  using _timers = fakeTimers();
+  const { line, send, select, shown, isShown } = observed();
+  const key = (name: string, keyCode: number) =>
+    line.dispatchEvent(new KeyboardEvent("keydown", { key: name, keyCode, bubbles: true }));
+  const atOnce = () => {
+    vi.advanceTimersByTime(0);
+    vi.advanceTimersToNextFrame();
+  };
+  send("pointerdown");
+  await select(8);
+  send("pointerup");
+  wait();
+  key("Unidentified", 229);
+  await select(9);
+  expect(isShown()).toBe(false);
+  wait();
+  expect(shown).toHaveBeenLastCalledWith(null, true);
+  key("ArrowRight", 39);
+  await select(10);
+  expect(isShown()).toBe(true);
+  atOnce();
+  expect(shown).toHaveBeenLastCalledWith(null, false);
+  // The menu key.
+  line.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
+  expect(isShown()).toBe(false);
+});
+
+it("shows none for a hold on a link or a picture, nor for a finger outside", async () => {
+  await using _phone = await emulateDevice(PHONE);
+  using _timers = fakeTimers();
+  const { element, line, send, select, shown } = observed();
+  const hold = async (target: Element) => {
     const box = target.getBoundingClientRect();
-    await press({ x: box.left + box.width / 2, y: box.top + box.height / 2 }, HOLD_MS);
+    await press({ x: box.left + 20, y: box.top + box.height / 2 }, HOLD_MS);
     wait();
+  };
+  // The same hold selects a word of the text.
+  await hold(line);
+  expect(String(window.getSelection()).trim()).toBe("Selected");
+  expect(shown).toHaveBeenCalledOnce();
+  await select(0);
+  wait();
+  shown.mockClear();
+  for (const target of element.querySelectorAll("a, img")) {
+    await hold(target);
     expect(String(window.getSelection())).toBe("");
   }
   expect(shown).not.toHaveBeenCalled();
@@ -226,4 +347,36 @@ it("leaves a mouse as it was: a right click ends them, and so does a resize", as
   await select(8);
   wait();
   expect(isShown()).toBe(false);
+});
+
+it("leaves a pen as it was: its drag, its menu and its cancel", async () => {
+  using _timers = fakeTimers();
+  const { line, send, select, shown, isShown } = observed();
+  const drag = async (length: number) => {
+    send("pointerdown", line, "pen");
+    await select(length);
+    send("pointerup", line, "pen");
+    const lift = { bubbles: true, detail: 1, clientX: 70, clientY: 50 };
+    line.dispatchEvent(new MouseEvent("mouseup", lift));
+    wait();
+    expect(shown).toHaveBeenLastCalledWith({ x: 70, y: 50 }, false);
+    expect(isShown()).toBe(true);
+  };
+  await drag(8);
+  send("contextmenu", line, "pen");
+  expect(isShown()).toBe(false);
+  await drag(10);
+  // A finger's scroll does not bring back what a pen or a mouse opened.
+  send("pointerdown");
+  send("pointercancel");
+  wait();
+  expect(isShown()).toBe(false);
+  shown.mockClear();
+  for (const pointer of ["pen", "mouse"]) {
+    send("pointerdown", line, pointer);
+    await select(pointer === "pen" ? 6 : 4);
+    send("pointercancel", line, pointer);
+    wait();
+  }
+  expect(shown).not.toHaveBeenCalled();
 });

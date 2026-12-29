@@ -2068,6 +2068,29 @@ it("a long press on a reply shows Cite below the word, and a tap on it quotes th
   await expect.element(selectionBar).not.toBeInTheDocument();
 });
 
+it("a tap on Cite quotes the word though the turn ends under the finger", async () => {
+  const name = "thread-cite-d";
+  const phone = await openPhoneDraft(name, "running", "");
+  phone.defer(() => void window.getSelection()?.removeAllRanges());
+  const working = page.getByText(/^Working/);
+  await expect.element(working).toBeVisible();
+  const reply = page.getByText(`Answer 0 for ${name}.`).element().getBoundingClientRect();
+  await press({ x: reply.left + 20, y: reply.top + reply.height / 2 }, HOLD_MS);
+  await expect.element(selectionBar).toBeVisible();
+  const cite = centreOf(citeButton.element());
+  const { id, runs } = threadWithHistory(name, 1);
+  await swipe(cite, cite, {
+    steps: 1,
+    during: async () => {
+      await act(() => emitThreadEvent(id, { type: "run.updated", payload: runs[0]! }));
+      await vi.waitFor(() => expect(working.query()).toBeNull(), { interval: 10 });
+      // Here and not after: a lift from a button that is gone reaches no one.
+      expect(citeButton.query(), "Cite, still under the finger").not.toBeNull();
+    },
+  });
+  await expect.element(quoted).toHaveTextContent("Answer");
+});
+
 it("a word right above the composer has the bar over the browser's own", async () => {
   await openReplyToHold("thread-cite-b");
   const line = page.getByText("Answer 2 for thread-cite-b.").element();

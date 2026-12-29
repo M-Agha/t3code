@@ -61,7 +61,9 @@ export function resolveSelectionToolbarPosition(
   if (options.touch) {
     const under = Math.min(selection.bottom, bounds.bottom) + TOUCH_HANDLE;
     const over = Math.max(selection.top, bounds.top) - TOUCH_BROWSER_BAR - size.height;
-    return { x, y: under <= maxTop ? under : over >= minTop ? over : Math.max(minTop, maxTop) };
+    if (under <= maxTop) return { x, y: under };
+    // The foot of the chat, also for a selection that lies past it, under the composer.
+    return { x, y: Math.max(minTop, over < minTop ? maxTop : Math.min(over, maxTop)) };
   }
   const above = Math.max(selection.top, bounds.top) - SELECTION_TOOLBAR_GAP - size.height;
   const below = Math.min(selection.bottom, bounds.bottom) + SELECTION_TOOLBAR_GAP;
@@ -152,9 +154,10 @@ export function observeSelectionActions({
   // before, after or without the selection, and a dragged handle sends only `selectionchange`: the
   // selection alone decides, from its first change after the press (`dismissed`) until the next press.
   let touch = false;
-  let actionPressed = false;
   let shownAtPress = false;
 
+  /** Fork: nothing is shown yet, or an action is under it; its lift looks at the selection again. */
+  const isFingerDown = () => touch && pointerDown;
   const isActionTarget = (target: EventTarget | null) =>
     target !== null && (getActionElement?.()?.contains(target as Node) ?? false);
 
@@ -190,18 +193,21 @@ export function observeSelectionActions({
       });
     }, delay);
   };
-  /** Fork: hides the actions until the finger is up and the selection has stood still. */
-  const settleTouch = () => {
+  /**
+   * Fork: hides the actions until the finger is up and the selection has stood still. A tap on one
+   * leaves them up for its click, and looks at the selection again after it.
+   */
+  const settleTouch = (tapped = false) => {
     cancelPending();
-    onDismiss("cancel");
+    if (!tapped) onDismiss("cancel");
     dismissed = false;
     if (!pointerDown) schedule(TOUCH_SELECTION_SETTLE_MS);
   };
   const onPointerDown = (event: PointerEvent) => {
     if (!event.isPrimary) return;
-    actionPressed = isActionTarget(event.target);
-    if (actionPressed) {
+    if (isActionTarget(event.target)) {
       cancel();
+      pointerDown = touch && event.button === 0;
       return;
     }
     cancelPending();
@@ -225,13 +231,15 @@ export function observeSelectionActions({
   const onPointerUp = (event: PointerEvent) => {
     // Preventing pointerdown (for example on a toolbar) can suppress mouseup.
     if (event.isPrimary && event.button === 0) pointerDown = false;
-    if (event.isPrimary && touch && !dismissed) settleTouch();
+    const tapped = isActionTarget(event.target);
+    if (event.isPrimary && touch && (tapped || !dismissed)) settleTouch(tapped);
   };
-  const onPointerCancel = () => {
+  const onPointerCancel = (event: PointerEvent) => {
     if (!touch) return dismiss();
     pointerDown = false;
+    const tapped = isActionTarget(event.target);
     // The browser took the finger over: for its selection, or for a scroll, which leaves one standing.
-    if (!dismissed || shownAtPress) settleTouch();
+    if (tapped || !dismissed || shownAtPress) settleTouch(tapped);
   };
   const onMouseUp = (event: MouseEvent) => {
     if (event.button !== 0) return;
@@ -255,6 +263,8 @@ export function observeSelectionActions({
       }
       dismiss();
     } else if (!pointerDown) {
+      // Fork: a hardware key takes over from the finger; an on-screen keyboard's reports 229.
+      if (event.keyCode !== 229) touch = false;
       cancelPending();
       gestureActive = false;
       dismissed = false;
@@ -265,6 +275,7 @@ export function observeSelectionActions({
     else if (!pointerDown && getActionElement?.()) dismiss();
   };
   const onBlur = () => {
+    if (isFingerDown()) return;
     // Focus inside the action element cancels the observer while its actions stay shown.
     const restore = (!dismissed && restorable) || Boolean(getActionElement?.());
     dismiss();
@@ -276,6 +287,7 @@ export function observeSelectionActions({
     schedule(0, release);
   };
   const onScroll = () => {
+    if (isFingerDown()) return;
     cancelPending();
     release = null;
     // Autoscroll during a drag must not cancel that gesture's eventual release.
@@ -287,7 +299,11 @@ export function observeSelectionActions({
   };
 
   // Fork: a finger's selection takes the focus from a field, and the keyboard's leaving resizes the page.
-  const onResize = () => (touch && !dismissed ? settleTouch() : dismiss());
+  const onResize = () => {
+    if (isFingerDown()) return;
+    if (touch && !dismissed) settleTouch();
+    else dismiss();
+  };
 
   document.addEventListener("pointerdown", onPointerDown, true);
   element.addEventListener("pointerdown", onSelectionStart);
@@ -308,12 +324,14 @@ export function observeSelectionActions({
       return timer !== null || frame !== null;
     },
     cancel,
-    selectionChanged() {
+    /** Fork: without an event the selection stands, and its actions only need their place again. */
+    selectionChanged(event?: Event) {
       if (isActionTarget(document.activeElement)) return;
       if (touch) {
         // A tap on an action can drop the selection that the action is about to use.
-        if (!actionPressed || view.getSelection()?.isCollapsed === false) settleTouch();
-        return;
+        const tapped = pointerDown || timer !== null || frame !== null;
+        if (tapped && getActionElement?.()) return;
+        if (event) return settleTouch();
       }
       if (pointerDown || gestureActive) {
         onDismiss("cancel");
