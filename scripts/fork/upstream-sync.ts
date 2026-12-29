@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- A one-shot fork tool; synchronous Node APIs keep it small.
-// The fork's upstream sync, as FORK.md "Rebasing onto upstream" describes it, made rerunnable:
+// The fork's upstream sync, as FORK.md "Merging upstream" describes it, made rerunnable:
 //   plan    read-only: what a person must read before moving the fork from its base tag to a target tag
-//   rebase  pushes the old head as a branch, then rebases the fork's commits onto the target tag
-//   verify  after the rebase, before the push: what it runs and reaches is FORK.md step 5
-//   suite   the full suite wherever it runs (failures, exits, tests run per file): verify's baseline, from a worktree at the target, kept per commit
+//   preview read-only: the files a merge of upstream would stop on right now
+//   merge   merges the target tag into fork/main, one merge commit
+//   verify  after the merge and its fixes, before the push: the checks, and every test once
 //   surface the fork's conflicts replayed against past Nightlies, and the upstream files it edits; `--check` fails when the conflicts grew
 // `plan` judges nothing safe: it lists files and facts to read.
-// Exit codes: 0 done, 1 a step failed or the rebase stopped on a conflict, 2 refused before acting.
+// Exit codes: 0 done, 1 a step failed or the merge stopped on a conflict, 2 refused before acting.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -18,6 +18,7 @@ import {
   DIFF,
   diffBodies,
   escapeRegExp,
+  fail,
   git,
   gitRun,
   gitTry,
@@ -37,7 +38,9 @@ import {
   withMergiraf,
   withSeam,
 } from "./merge.ts";
+import { nodeEnv } from "./suite.ts";
 import { CEILING, editsReport, replayProblem, replayReport, surfaceAt } from "./surface.ts";
+import { mergeOf, verifyMerge, verifyRefusal } from "./verify.ts";
 
 const UPSTREAM_REPO = "pingdotgg/t3code";
 const MIGRATIONS_FILE = "apps/server/src/persistence/Migrations.ts";
@@ -66,11 +69,6 @@ const ISSUE_TRACKER = /issue[-_ ]?trackers?/gi;
 // "No signature" or a key's check above each commit's output.
 const NO_SIGNATURE = "--no-show-signature";
 const gitLog = (...args: string[]): string => git("log", NO_SIGNATURE, ...args);
-
-const fail = (message: string): never => {
-  console.error(`upstream-sync: ${message}`);
-  process.exit(2);
-};
 
 /** What the checks read from a ref: git when the tool runs, a plain map in the unit tests. */
 export interface Repo {
@@ -111,29 +109,25 @@ interface Args {
   readonly check: boolean;
   /** `--nightly <tag|none>`: the Nightly this machine falls back to; null reads the installed app. */
   readonly nightly: string | null;
-  /** `--dropped <path>`, repeatable: a fork test file verify no longer expects after the rebase. */
+  /** `--dropped <path>`, repeatable: a test file verify no longer expects after the merge. */
   readonly dropped: ReadonlyArray<string>;
-  /** `--dropped-commit <subject>`, repeatable: a fork commit verify no longer expects after the rebase. */
-  readonly droppedCommits: ReadonlyArray<string>;
-  /** verify's `--baseline <file>`: what `suite` wrote at the target; null reads the one it kept. */
-  readonly baseline: string | null;
+  /** verify's `--resume`: go on with the saved run of this commit. */
+  readonly resume: boolean;
   /** The live database plan reads read-only; null takes it from upstream's config.ts at the target. */
   readonly db: string | null;
 }
 // Each command's flags: a value flag is followed by its value; a misspelt one is refused, never ignored.
 const FLAGS: Readonly<Record<string, ReadonlyArray<string>>> = {
   plan: ["--target", "--base", "--head", "--nightly", "--notes"],
-  rebase: ["--target"],
-  verify: ["--target", "--dropped", "--dropped-commit", "--baseline"],
-  suite: [],
   preview: ["--target", "--head"],
   merge: ["--target"],
+  verify: ["--target", "--dropped", "--resume"],
   surface: ["--check"],
 };
 /** Flags that stand alone; every other takes a value. */
-const SWITCHES = new Set(["--notes", "--check"]);
+const SWITCHES = new Set(["--notes", "--check", "--resume"]);
 const USAGE =
-  "usage: upstream-sync.ts plan [--target <tag>] [--base <tag>] [--head <ref>] [--nightly <tag|none>] [--notes] | rebase --target <tag> | verify --target <tag> [--dropped <path>]… [--dropped-commit <subject>]… [--baseline <file>] | suite | preview [--target <ref>] [--head <ref>] | merge --target <tag> | surface [--check]";
+  "usage: upstream-sync.ts plan [--target <tag>] [--base <tag>] [--head <ref>] [--nightly <tag|none>] [--notes] | preview [--target <ref>] [--head <ref>] | merge --target <tag> | verify --target <tag> [--dropped <path>]… [--resume] | surface [--check]";
 /** The command line read, or what is wrong with it: every word must be understood. */
 export const readArgs = (argv: ReadonlyArray<string>): Args | string => {
   const [command = "plan", ...rest] = argv;
@@ -156,8 +150,7 @@ export const readArgs = (argv: ReadonlyArray<string>): Args | string => {
     check: values.has("--check"),
     nightly: values.get("--nightly")?.[0] ?? null,
     dropped: values.get("--dropped") ?? [],
-    droppedCommits: values.get("--dropped-commit") ?? [],
-    baseline: values.get("--baseline")?.[0] ?? null,
+    resume: values.has("--resume"),
     db: null,
   };
 };
@@ -548,177 +541,6 @@ export const testPackages = (from: Repo, ref: string): string[] => {
     })
     .toSorted();
 };
-interface VitestReport {
-  readonly testResults?: ReadonlyArray<{
-    readonly name: string;
-    readonly status: string;
-    readonly message: string;
-    readonly assertionResults: ReadonlyArray<{
-      readonly ancestorTitles: ReadonlyArray<string>;
-      readonly title: string;
-      readonly status: string;
-    }>;
-  }>;
-}
-// Vitest's JSON reporter maps a test that ran to these; skipped, todo and never-run ones to others.
-const RAN = new Set(["passed", "failed"]);
-/** One package's test script: its exit status (null: a signal), and each test file its report names with the tests that ran there (null: no report). */
-export interface PackageRun {
-  readonly exit: number | null;
-  readonly files: Map<string, number> | null;
-}
-/**
- * A Vitest JSON report (`--reporter=json`): each failed test as `file > describe > test`, the file
- * relative to `root`, and a file that failed with no failed test (it threw on import) as `file: its
- * message`; and each file with how many of its tests ran. No failures and null files when the text
- * is no such report: the exit status speaks then.
- */
-export const readReport = (
-  report: string,
-  root: string,
-): { readonly failures: string[]; readonly files: Map<string, number> | null } => {
-  let json: VitestReport | null;
-  try {
-    json = JSON.parse(report);
-  } catch {
-    return { failures: [], files: null };
-  }
-  const results = json?.testResults;
-  if (results === undefined) return { failures: [], files: null };
-  const files = new Map<string, number>();
-  const failures = results.flatMap((file) => {
-    const path = NodePath.relative(root, file.name);
-    files.set(path, file.assertionResults.filter((test) => RAN.has(test.status)).length);
-    const tests = file.assertionResults
-      .filter((test) => test.status === "failed")
-      .map((test) => [path, ...test.ancestorTitles, test.title].join(" > "));
-    return tests.length > 0 || file.status !== "failed"
-      ? tests
-      : [`${path}: ${file.message.split("\n")[0] || "failed with no failed test"}`];
-  });
-  return { failures, files };
-};
-/** The full suite: each failure as `<package>: <failure>`, and each package's run. */
-export interface Suite {
-  readonly failures: ReadonlyArray<string>;
-  readonly packages: ReadonlyMap<string, PackageRun>;
-}
-const BASELINE_HEADER = "# upstream-sync suite at ";
-const BASELINE_EXIT = /^# (\S+) exited (\d+|on a signal)( with no report)?$/;
-const BASELINE_FILE = /^# (\S+): (.+) ran (\d+) tests$/;
-const exitText = (exit: number | null): string => (exit === null ? "on a signal" : String(exit));
-/** What `suite` keeps: the commit, each package's exit and its files' ran counts, then every failure line. */
-export const baselineText = (commit: string, run: Suite): string =>
-  [
-    `${BASELINE_HEADER}${commit}`,
-    ...[...run.packages].flatMap(([name, { exit, files }]) => [
-      `# ${name} exited ${exitText(exit)}${files === null ? " with no report" : ""}`,
-      ...[...(files ?? [])].map(([file, ran]) => `# ${name}: ${file} ran ${ran} tests`),
-    ]),
-    ...run.failures,
-  ].join("\n");
-/** A file `suite` kept, read back, or why it is not one recorded at `commit`. */
-export const baselineAt = (text: string, commit: string): Suite | string => {
-  const [header = "", ...rest] = lines(text.trimEnd());
-  if (!header.startsWith(BASELINE_HEADER)) return "is not a file `suite` wrote";
-  const at = header.slice(BASELINE_HEADER.length);
-  if (at !== commit) return `was recorded at ${at}, not at the target's commit ${commit}`;
-  const failures: string[] = [];
-  const packages = new Map<string, PackageRun>();
-  for (const line of rest) {
-    const exit = BASELINE_EXIT.exec(line);
-    const file = BASELINE_FILE.exec(line);
-    if (exit !== null)
-      packages.set(exit[1] ?? "", {
-        exit: exit[2] === "on a signal" ? null : Number(exit[2]),
-        files: exit[3] === undefined ? new Map() : null,
-      });
-    // baselineText writes a package's exit line before its files.
-    else if (file !== null) packages.get(file[1] ?? "")?.files?.set(file[2] ?? "", Number(file[3]));
-    // An older format's lines would read as failures, and its packages as absent.
-    else if (line.startsWith("# ")) return `has a line suite does not write: ${line}`;
-    else failures.push(line);
-  }
-  if (packages.size === 0) return "has no package lines: record it again with this script's suite";
-  return { failures, packages };
-};
-/**
- * verify's owed lines for the full suite: each failure new, also failing at the target, or not
- * comparable; each package to read for unhandled errors, which Vitest's JSON report leaves out;
- * each target test file that did not run or ran fewer tests, those `forkChanged` holds listed apart.
- */
-export const suiteOwed = (
-  run: Suite,
-  baseline: Suite | null,
-  target: string,
-  forkChanged: ReadonlySet<string>,
-): string[] => {
-  const list = (items: ReadonlyArray<string>, mark = "") =>
-    items.map((line) => `\n  - [ ] ${mark}${line}`).join("");
-  const packageOf = (failure: string) => failure.slice(0, failure.indexOf(": "));
-  const exitLine = (name: string, { exit, files }: PackageRun, note = "") =>
-    `${name}: its test script exited ${exitText(exit)}${note}${files === null ? " and wrote no report" : ""}; read its output above for unhandled errors`;
-  const exited = [...run.packages].filter(([, { exit }]) => exit !== 0);
-  if (baseline === null) {
-    const silent = exited
-      .filter(([name]) => !run.failures.some((line) => packageOf(line) === name))
-      .map(([name, ran]) => exitLine(name, ran));
-    return [
-      `- No baseline was given (--baseline <file>) or kept by suite for ${target} (FORK.md step 5): ${run.failures.length + silent.length} full-suite failures, none marked new or also failing at ${target}, and no test file compared; read each.${list([...run.failures, ...silent])}`,
-    ];
-  }
-  // undefined (no such package at the target) and null (no report) alike leave nothing to compare.
-  const reported = (name: string) => (baseline.packages.get(name)?.files ?? null) !== null;
-  const uncomparable = run.failures.filter((line) => !reported(packageOf(line)));
-  const compared = run.failures.filter((line) => reported(packageOf(line)));
-  const fresh = compared.filter((line) => !baseline.failures.includes(line));
-  const known = compared.filter((line) => baseline.failures.includes(line));
-  const unexplained = exited.flatMap(([name, ran]) => {
-    const wasZero = baseline.packages.get(name)?.exit === 0;
-    return wasZero || !fresh.some((line) => packageOf(line) === name)
-      ? [exitLine(name, ran, wasZero ? ` (0 at ${target})` : "")]
-      : [];
-  });
-  const dropped: string[] = [];
-  const forkFewer: string[] = [];
-  for (const [name, { files }] of baseline.packages) {
-    const now = run.packages.get(name);
-    // Its exit line above already says it wrote no report.
-    if (now !== undefined && now.files === null && now.exit !== 0) continue;
-    for (const [file, was] of files ?? []) {
-      const ran = now?.files?.get(file);
-      if (ran === undefined)
-        dropped.push(`${name}: ${file}: did not run, ${was} tests at ${target}`);
-      else if (ran < was)
-        (forkChanged.has(file) ? forkFewer : dropped).push(
-          `${name}: ${file}: ${ran} tests ran, ${was} at ${target}`,
-        );
-    }
-  }
-  return [
-    ...(run.failures.length > 0
-      ? [
-          `- The full suite: ${fresh.length} new, ${known.length} also failing at ${target}, ${uncomparable.length} cannot be compared (no report or no such package at ${target}); read each, new ones first.${list(fresh, "new: ")}${list(uncomparable, "cannot be compared: ")}${list(known, `also fails at ${target}: `)}`,
-        ]
-      : []),
-    ...(unexplained.length > 0
-      ? [
-          `- ${unexplained.length} packages exited non-zero with no new failure, or exited 0 at ${target}:${list(unexplained)}`,
-        ]
-      : []),
-    ...(dropped.length > 0
-      ? [
-          `- ${dropped.length} of ${target}'s test files did not run, or ran fewer tests where the fork does not modify them: find what the rebase dropped (a Vite project, a test file, a test).${list(dropped)}`,
-        ]
-      : []),
-    ...(forkFewer.length > 0
-      ? [
-          `- ${forkFewer.length} of ${target}'s test files ran fewer tests; the fork changes these files: check the rebase kept upstream's new tests.${list(forkFewer)}`,
-        ]
-      : []),
-  ];
-};
-/** The first file path an `exports` entry names, through any conditions (`types` first, as written). */
 const exportTarget = (value: unknown): string | null =>
   typeof value === "string"
     ? value
@@ -827,7 +649,7 @@ export const upstreamFileFates = (
     const added = mine.status === "A" || mine.status === "R" ? (mine.to ?? mine.path) : null;
     if (added !== null && upstreamAdds.has(added))
       flags.push(
-        `the fork and upstream both add \`${added}\`: the rebase stops on an add/add conflict there; merge the two or move the fork's file (FORK.md step 4).`,
+        `the fork and upstream both add \`${added}\`: the merge stops on an add/add conflict there; merge the two or move the fork's file (FORK.md step 4).`,
       );
     if (mine.status === "A") continue;
     const theirs = byPath.get(mine.path);
@@ -847,7 +669,7 @@ export const upstreamFileFates = (
       );
     else if (mine.status === "R")
       flags.push(
-        `the fork moves \`${mine.path}\` to \`${mine.to}\`, and upstream changed it: check that the rebase carried upstream's change into the moved file.`,
+        `the fork moves \`${mine.path}\` to \`${mine.to}\`, and upstream changed it: check that the merge carried upstream's change into the moved file.`,
       );
     else hot.push(mine.path);
   }
@@ -945,140 +767,6 @@ export const releaseNote = (
   return { say: `### ${tag}\n\n${body === "" ? "(no notes)" : body}` };
 };
 
-/** check:changed's failed steps, read from its summary lines ("  FAIL  i18n  14.7s"). */
-export const failedCheckSteps = (output: string): string[] =>
-  [...output.matchAll(/^ {2}FAIL {2}(.+?) {2}[\d.]+m?s$/gm)].map((match) => match[1] ?? "");
-
-// A GT catalog entry's own words: its strings and plural branches, not the variable names.
-const entryWords = (value: unknown): string[] => {
-  if (typeof value === "string") return [value];
-  if (Array.isArray(value))
-    return value.flatMap((part) =>
-      Array.isArray(part)
-        ? part.slice(1).flatMap((arg) => (typeof arg === "string" ? [] : entryWords(arg)))
-        : entryWords(part),
-    );
-  if (typeof value === "object" && value !== null) return Object.values(value).flatMap(entryWords);
-  return [];
-};
-
-/**
- * Why a regenerated en.json is not drift the fork alone causes (FORK.md, "Translation"), or null:
- * the fork never edits a catalog, so the only expected drift is keys whose words its own lines add.
- * An entry with no word of three letters (variables and punctuation only) cannot be traced, and passes.
- */
-export const catalogDriftProblem = (
-  committed: Readonly<Record<string, unknown>>,
-  generated: Readonly<Record<string, unknown>>,
-  forkAdded: string,
-): string | null => {
-  const removed = Object.keys(committed).filter((key) => !(key in generated));
-  if (removed.length > 0)
-    return `the source no longer has ${removed.length} catalog key(s): ${removed.join(", ")}`;
-  const changed = Object.keys(committed).filter(
-    (key) => JSON.stringify(committed[key]) !== JSON.stringify(generated[key]),
-  );
-  if (changed.length > 0)
-    return `${changed.length} catalog entry(s) changed: ${changed.join(", ")}`;
-  // JSX copy wraps over several added lines, where its entry is one.
-  const forkWords = forkAdded.replace(/\n\+?\s*/g, " ");
-  const foreign = Object.keys(generated)
-    .filter((key) => !(key in committed))
-    .filter((key) =>
-      entryWords(generated[key])
-        .map((word) => word.trim())
-        .some((word) => word.length >= 3 && !forkWords.includes(word)),
-    );
-  return foreign.length === 0
-    ? null
-    : `${foreign.length} new catalog entry(s) whose words no fork line adds: ${foreign
-        .map((key) => JSON.stringify(generated[key]))
-        .join("; ")}`;
-};
-
-/** Test files `vp test list --filesOnly` did not place in any project: `vp test run` skips them silently. */
-export const undiscovered = (listing: string, wanted: ReadonlyArray<string>): string[] => {
-  const found = new Set([...listing.matchAll(/^\[.+\] (\S+)$/gm)].map((m) => m[1]));
-  return wanted.filter((path) => !found.has(path));
-};
-/**
- * What the rebase lost: each item before it that is neither after it nor named as dropped, counted
- * as a multiset, so two fork commits with one subject need two matches.
- */
-export const lost = (
-  before: ReadonlyArray<string>,
-  after: ReadonlyArray<string>,
-  named: ReadonlyArray<string>,
-): string[] => {
-  const left = [...after, ...named];
-  return before.filter((item) => {
-    const at = left.indexOf(item);
-    if (at >= 0) left.splice(at, 1);
-    return at < 0;
-  });
-};
-
-/**
- * From `git range-diff --no-color` output: each fork commit whose patch the rebase changed (`!`),
- * with the files whose hunks differ; each unpaired one, only in the kept head (`<`) or new in HEAD
- * (`>`), with its files from `numstat(<its sha>)`, as range-diff prints no body for either.
- */
-type Patch = { readonly head: string; readonly files: Map<string, number> };
-export const changedPatches = (
-  rangeDiff: string,
-  numstat: (sha: string) => string,
-  /** The fork commits in the kept head: each names one line (`=`, `!`, `<`) in the form read. */
-  commits: number,
-): {
-  readonly patches: string[];
-  /** Why the list cannot be trusted (fewer commit lines read than commits); null when it can. */
-  readonly refusal: string | null;
-} => {
-  const out: Patch[] = [];
-  let kept = 0;
-  let current: Patch | null = null;
-  let file = "";
-  for (const line of lines(rangeDiff)) {
-    // `<old n>:  <sha> <mark> <new n>:  <sha> <subject>`, a missing side written `-:  -------`.
-    const [, oldSha = "", mark = "", newSha = ""] =
-      /^\s*[\d-]+:\s+(\S+) ([=!<>])\s+[\d-]+:\s+(\S+) /.exec(line) ?? [];
-    if (mark !== "") {
-      if (mark !== ">") kept += 1;
-      current = mark === "!" ? { head: line.trim(), files: new Map() } : null;
-      if (current !== null) out.push(current);
-      else if (mark !== "=") {
-        const files = lines(numstat(mark === "<" ? oldSha : newSha).trimEnd()).map((stat) => {
-          const [plus, minus, path] = stat.split("\t");
-          return `${path} +${plus} −${minus}`;
-        });
-        out.push({
-          head: `${line.trim()}: ${mark === "<" ? "no match in HEAD" : "new in HEAD"}, read it (${files.join(", ")})`,
-          files: new Map(),
-        });
-      }
-      file = "";
-    } else if (current !== null && line.startsWith("    ")) {
-      const body = line.slice(4);
-      // A file's section opens ` ## <path> ##` (behind the outer diff's mark); a hunk `@@ <path>`.
-      const header = /^(?:[-+ ] ## (.+) ##|@@ ([^:]+?)(?::.*)?)$/.exec(body);
-      if (header !== null) file = header[1] ?? header[2] ?? "";
-      // A changed line carries the outer mark and an inner one; a bare `-`/`+` is a blank separator.
-      else if (/^[-+][-+ @]/.test(body) && file !== "")
-        current.files.set(file, (current.files.get(file) ?? 0) + 1);
-    }
-  }
-  return {
-    patches: out.map(
-      ({ head, files }) =>
-        `${head}${files.size === 0 ? "" : ` (${[...files].map(([path, n]) => `${path} ±${n}`).join(", ")})`}`,
-    ),
-    refusal:
-      kept < commits
-        ? `read ${kept} commit lines for ${commits} fork commits: its output is not in the form this reads, so a changed or dropped patch could go unlisted; read it by hand, and update changedPatches`
-        : null,
-  };
-};
-
 /** Upstream's changes under the migrations folder no manifest line names: edited migrations, helpers, unwired files. */
 export const otherMigrationChanges = (
   upstream: ReadonlyArray<Change>,
@@ -1126,7 +814,7 @@ export const plan = (
   say(`# Upstream sync plan: ${base} → ${target}`);
   say();
   say(
-    `Fork head: \`${git("rev-parse", "--short", head)}\` on ${base}, ${lines(git("rev-list", `${base}..${head}`)).length} fork commits to replay. Upstream commits in range: ${commits.length}. Every \`[ ]\` line is something to read or do; this report judges nothing safe. What verify checks after the rebase is FORK.md step 5.`,
+    `Fork head: \`${git("rev-parse", "--short", head)}\` on ${base}, ${lines(git("rev-list", "--no-merges", `${base}..${head}`)).length} fork commits. Upstream commits in range: ${commits.length}. Every \`[ ]\` line is something to read or do; this report judges nothing safe. What verify checks after the merge is FORK.md step 5.`,
   );
 
   // Node: FORK.md step 2 runs git and vp under the target's engines.node.
@@ -1136,7 +824,7 @@ export const plan = (
   const exactTarget = exactVersion(nodeTarget);
   if (exactTarget === null)
     item(
-      `engines.node at ${target} is \`${nodeTarget}\`, not one version: rebase and verify compare exact versions only and refuse it; pick a Node that satisfies it and run FORK.md's steps by hand.`,
+      `engines.node at ${target} is \`${nodeTarget}\`, not one version: merge and verify compare exact versions only and refuse it; pick a Node that satisfies it and run FORK.md's steps by hand.`,
     );
   else if (nodeBase === nodeTarget) say(`- unchanged: ${nodeTarget}`);
   else
@@ -1383,7 +1071,7 @@ export const plan = (
     if (!overlapsFork(line.slice(line.indexOf(" ") + 1), paths, forkPaths)) continue;
     overlaps += 1;
     item(
-      `\`${line}\`: read it; if upstream shipped its own version of a fork feature, ask the owner before rebasing.`,
+      `\`${line}\`: read it; if upstream shipped its own version of a fork feature, ask the owner before merging.`,
     );
   }
   if (overlaps === 0) say("- none whose subject and paths both name a fork feature");
@@ -1409,10 +1097,10 @@ export const plan = (
 
   say("\n## Next");
   say(
-    `- Now, in the background: \`suite\` in a worktree at ${target} (FORK.md step 5), so its baseline is kept by the time verify runs.`,
+    `- \`node scripts/fork/upstream-sync.ts preview --target ${target}\`: the files the merge will stop on.`,
   );
   say(
-    `- \`node scripts/fork/upstream-sync.ts rebase --target ${target}\` (under node ${exactTarget ?? nodeTarget}), resolve conflicts by FORK.md step 4, then \`… verify --target ${target}\`, which reads that baseline.`,
+    `- \`node scripts/fork/upstream-sync.ts merge --target ${target}\` (under node ${exactTarget ?? nodeTarget}), resolve conflicts by FORK.md step 4, then \`… verify --target ${target}\`.`,
   );
   say(`\n${items} item(s) to read or do.`);
   return report.join("\n");
@@ -1430,136 +1118,10 @@ const requireNode = (target: string): void => {
       `run this under the target's Node: mise install node@${wanted} && mise exec node@${wanted} -- node ${import.meta.filename} …`,
     );
 };
-// Children find this validated Node first, then the checkout's vp (mise's shim has no version set);
-// verify's run of this script's own test makes its 4864 proof fail rather than skip without its refs.
-// The T3 service's T3CODE_PORT and T3CODE_HOST hang AppRoot browser tests (FORK.md, "Known noise").
-const nodeEnv = (): NodeJS.ProcessEnv => {
-  const { T3CODE_PORT: _port, T3CODE_HOST: _host, ...env } = process.env;
-  return {
-    ...env,
-    PATH: [
-      NodePath.dirname(process.execPath),
-      NodePath.join(ROOT_DIR, "node_modules", ".bin"),
-      env.PATH ?? "",
-    ].join(NodePath.delimiter),
-    UPSTREAM_SYNC_PROOF: "required",
-  };
-};
-const spawnIn = (
-  dir: string,
-  command: string,
-  args: string[],
-  env: NodeJS.ProcessEnv = nodeEnv(),
-): number | null =>
-  NodeChildProcess.spawnSync(command, args, { cwd: dir, stdio: "inherit", env }).status;
-/**
- * Browser pages a web test run opens at once, about 1 GB each: ten ran an 18 GB Mac out of memory.
- * Whether fewer pages mean fewer failures is unmeasured (FORK.md, "Known noise").
- */
-const WEB_PAGES = 4;
-/** For a step that runs Vitest directly. A cached `vp run … test` never sees the variable. */
-const directTestEnv = (): NodeJS.ProcessEnv => ({
-  ...nodeEnv(),
-  VITEST_MAX_WORKERS: String(WEB_PAGES),
-});
-const GT_APPS = ["apps/web", "apps/mobile", "apps/desktop"];
-const catalogDir = (app: string) => `${app}/src/i18n/translations`;
-const readCatalog = (path: string): Record<string, unknown> =>
-  JSON.parse(NodeFS.readFileSync(NodePath.join(ROOT_DIR, path), "utf8"));
-
-/**
- * Whether the catalogs drift only by the fork's own untranslated copy: each app's en.json is
- * regenerated, compared with the committed one, and restored, whatever the outcome.
- */
-const forkOnlyCatalogDrift = (target: string): boolean => {
-  const touched = git("diff", "--name-only", target, "HEAD", "--", ...GT_APPS.map(catalogDir));
-  if (touched !== "") {
-    console.log(
-      `upstream-sync: the fork changes committed catalogs, which it never should:\n${touched}`,
-    );
-    return false;
-  }
-  const forkAdded = lines(git("diff", "--no-color", "-U0", target, "HEAD"))
-    .filter((line) => line.startsWith("+") && !line.startsWith("+++"))
-    .join("\n");
-  let clean = true;
-  for (const app of GT_APPS) {
-    const enJson = `${catalogDir(app)}/en.json`;
-    const committed = readCatalog(enJson);
-    try {
-      const gt = NodeChildProcess.spawnSync(
-        process.execPath,
-        ["node_modules/gt/bin/main.js", "generate"],
-        {
-          cwd: NodePath.join(ROOT_DIR, app),
-          encoding: "utf8",
-          env: nodeEnv(),
-        },
-      );
-      const problem =
-        gt.status === 0
-          ? catalogDriftProblem(committed, readCatalog(enJson), forkAdded)
-          : `gt generate failed: ${gt.stderr.trim() || gt.stdout.trim()}`;
-      const added = Object.keys(readCatalog(enJson)).length - Object.keys(committed).length;
-      console.log(
-        `upstream-sync: ${app}: ${problem ?? `${added} new catalog key(s), each the fork's own copy`}`,
-      );
-      if (problem !== null) clean = false;
-    } finally {
-      git("checkout", "--", catalogDir(app));
-    }
-  }
-  const left = git("status", "--porcelain", "--", ...GT_APPS.map(catalogDir));
-  if (left !== "") {
-    console.log(`upstream-sync: generating left catalog files behind; remove them:\n${left}`);
-    return false;
-  }
-  return clean;
-};
-
-/**
- * check:changed, passing when it fails only on its i18n step and that drift is the fork's own
- * untranslated copy (FORK.md, "Translation"); its output streams through tee so its steps can be read.
- */
-const checkChanged = (vp: string, target: string): boolean => {
-  const log = NodePath.join(
-    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "upstream-sync-check-")),
-    "out.txt",
-  );
-  const status = NodeChildProcess.spawnSync(
-    "bash",
-    ["-o", "pipefail", "-c", '"$0" run check:changed "$1" 2>&1 | tee "$2"', vp, target, log],
-    { cwd: ROOT_DIR, stdio: "inherit", env: directTestEnv() },
-  ).status;
-  if (status === 0) return true;
-  const failedSteps = failedCheckSteps(NodeFS.readFileSync(log, "utf8"));
-  if (failedSteps.length !== 1 || failedSteps[0] !== "i18n") return false;
-  console.log("\nupstream-sync: check:changed failed only on i18n; reading which keys drift:");
-  return forkOnlyCatalogDrift(target);
-};
-/** The checkout's vp, once it starts under this Node; a missing or broken one refuses before any step. */
-const requireVp = (root: string): string => {
-  const vp = NodePath.join(root, "node_modules", ".bin", "vp");
-  const probe = NodeChildProcess.spawnSync(vp, ["--version"], {
-    cwd: root,
-    encoding: "utf8",
-    env: nodeEnv(),
-  });
-  return probe.status === 0
-    ? vp
-    : fail(
-        `${vp} does not start (${probe.error?.message ?? (probe.stderr.trim() || `exit ${probe.status}`)}); run vp i in ${root} first`,
-      );
-};
-/** The packages the full suite runs at `ref`: verify and suite refuse alike, before running anything, when there are none. */
-const suitePackages = (ref: string): string[] => {
-  const packages = testPackages(repo, ref);
-  return packages.length > 0
-    ? packages
-    : fail(
-        `found no workspace package with a test script (pnpm-workspace.yaml's packages at ${ref})`,
-      );
-};
+/** Runs git with its output shown. Its hooks find this validated Node. */
+const spawnGit = (args: string[]): number | null =>
+  NodeChildProcess.spawnSync("git", args, { cwd: ROOT_DIR, stdio: "inherit", env: nodeEnv() })
+    .status;
 const rebasing = (): boolean =>
   ["rebase-merge", "rebase-apply"].some((name) =>
     NodeFS.existsSync(git("rev-parse", "--path-format=absolute", "--git-path", name)),
@@ -1568,464 +1130,9 @@ const rebasing = (): boolean =>
 const STATUS = ["status", "--porcelain", "--untracked-files=normal"];
 const isDirty = (): boolean => git(...STATUS) !== "";
 
-export interface RebaseState {
-  readonly rebasing: boolean;
-  readonly dirty: boolean;
-  readonly branch: string;
-  readonly keep: string;
-  /** The backup branch's commit, or null when it does not exist yet. */
-  readonly keepSha: string | null;
-  readonly headSha: string;
-  /** Whether origin/fork/main, just fetched, is in local fork/main's history. */
-  readonly hasOrigin: boolean;
-  /** Whether `<base>..fork/main` holds a merge commit. */
-  readonly merges: boolean;
-}
-/** Why `rebase` must not start; null when it may. A backup equal to fork/main is an aborted run: rerun. */
-export const rebaseRefusal = (state: RebaseState): string | null => {
-  if (state.rebasing)
-    return "a rebase is in progress: finish it (git rebase --continue) or abort it (git rebase --abort), then rerun";
-  if (state.dirty) return "the working tree has changes; commit or remove them first";
-  if (state.branch !== "fork/main") return "check out fork/main first";
-  if (!state.hasOrigin)
-    return "origin/fork/main has commits local fork/main lacks (pushed from another machine): pull them in first, or the rebase drops them";
-  if (state.merges)
-    return "fork/main has merge commits; the rebase would flatten them and lose what only a merge holds: flatten them (git rebase <base> fork/main), push fork/main with --force-with-lease, then rerun";
-  if (state.keepSha !== null && state.keepSha !== state.headSha)
-    return `${state.keep} exists and fork/main has moved since: a rebase onto this target already ran. Verify it, or delete ${state.keep} if it is stale`;
-  return null;
-};
-
-// The origin/fork/main commit rebase checked before rewriting: the final push leases against it, so a
-// push from another machine since, even one a background fetch brought in, makes the push fail.
-const LEASE = "upstream-sync-lease";
 // An explicit refspec: `git fetch origin fork/main` updates origin/fork/main only when the remote's
 // configured fetch refspec covers it, and a narrowed one leaves it stale.
 const FETCH_ORIGIN = ["fetch", "origin", "+refs/heads/fork/main:refs/remotes/origin/fork/main"];
-const leaseFile = (): string => git("rev-parse", "--path-format=absolute", "--git-path", LEASE);
-const pushCommand = (checked: string): string =>
-  `git push --force-with-lease=refs/heads/fork/main:${checked} origin fork/main`;
-
-/** What to say when `git rebase` exits non-zero: a stop, on conflicts or not, or a failure before it began. */
-export const rebaseStopped = (state: {
-  readonly rebasing: boolean;
-  readonly conflicted: ReadonlyArray<string>;
-  readonly before: string;
-  readonly after: string;
-  readonly keep: string;
-}): string[] =>
-  state.rebasing
-    ? state.conflicted.length === 0
-      ? [
-          "The rebase stopped without a conflict: read git's message above (an empty commit, a failed hook) and act on it, `git rebase --continue`, then run verify.",
-        ]
-      : [
-          `The rebase stopped on ${state.conflicted.length} conflicted file(s):`,
-          ...state.conflicted.map((path) => `  ${path}`),
-          "Re-apply the fork's intent, not the old hunk (FORK.md step 4), `git rebase --continue`, then run verify.",
-        ]
-    : state.before === state.after
-      ? [
-          `git rebase failed before it began (no rebase is in progress): nothing was rewritten, fork/main is still ${state.before} and ${state.keep} holds it on origin. Fix what git printed above, then rerun.`,
-        ]
-      : [
-          `git rebase failed and no rebase is in progress, yet fork/main moved from ${state.before} to ${state.after}: compare it with ${state.keep} (git range-diff ${state.keep}...fork/main) or reset it there (git reset --hard ${state.keep}).`,
-        ];
-
-const rebase = (args: Args): void => {
-  const target = args.target ?? fail("rebase needs --target <tag>; read plan's report first");
-  const base = baseTagOf("fork/main");
-  const targetSha = requireTarget(target, base);
-  requireNode(target);
-  const keep = `fork/main-pre-${buildNumber(target)}`;
-  if (spawnIn(ROOT_DIR, "git", FETCH_ORIGIN) !== 0)
-    fail("could not fetch origin's fork/main, so commits pushed from another machine are unknown");
-  const checked =
-    gitTry("rev-parse", "--verify", "--quiet", "refs/remotes/origin/fork/main^{commit}") ??
-    fail("origin has no fork/main to lease the final push against");
-  const headSha = git("rev-parse", "fork/main");
-  const refusal = rebaseRefusal({
-    rebasing: rebasing(),
-    dirty: isDirty(),
-    branch: gitTry("symbolic-ref", "--short", "HEAD") ?? "(detached)",
-    keep,
-    keepSha: gitTry("rev-parse", "--verify", "--quiet", `refs/heads/${keep}`),
-    headSha,
-    hasOrigin: gitTry("merge-base", "--is-ancestor", checked, "fork/main") !== null,
-    merges: git("rev-list", "--merges", `${base}..fork/main`) !== "",
-  });
-  if (refusal !== null) fail(refusal);
-  NodeFS.writeFileSync(leaseFile(), `${checked}\n`);
-  console.log(
-    `Checked origin/fork/main at ${checked}. Once verify passes, push with: ${pushCommand(checked)}`,
-  );
-  if (gitTry("rev-parse", "--verify", "--quiet", `refs/heads/${keep}`) === null)
-    git("branch", keep, "fork/main");
-  // The backup goes up before anything is rewritten: a rebase that goes wrong on this machine
-  // must not take the only copy of the old head with it.
-  if (spawnIn(ROOT_DIR, "git", ["push", "origin", keep]) !== 0)
-    fail(`could not push ${keep}; nothing was rebased. Push it, then rerun`);
-  console.log(`Kept and pushed the old head as ${keep}.`);
-  // `base` is the fork's merge-base with upstream/main (FORK.md step 2): the Nightly tags sit on
-  // main. Commits, not names, go to git; --no-update-refs keeps rebase.updateRefs from moving `keep`.
-  const status = spawnIn(ROOT_DIR, "git", [
-    "rebase",
-    "--no-update-refs",
-    "--onto",
-    targetSha,
-    git("rev-parse", `${base}^{commit}`),
-    "fork/main",
-  ]);
-  if (status !== 0) {
-    const inProgress = rebasing();
-    console.error(
-      `\n${rebaseStopped({
-        rebasing: inProgress,
-        conflicted: inProgress ? lines(git("diff", "--name-only", "--diff-filter=U")) : [],
-        before: headSha,
-        after: git("rev-parse", "fork/main"),
-        keep,
-      }).join("\n")}`,
-    );
-    process.exit(1);
-  }
-  console.log(
-    `Rebased onto ${target}. Next: vp i, then node scripts/fork/upstream-sync.ts verify --target ${target}, once suite has kept the baseline at ${target} (FORK.md step 5)`,
-  );
-};
-
-export interface VerifyState {
-  readonly rebasing: boolean;
-  /** Tracked changes or untracked files git does not ignore: check:changed reads the working tree. */
-  readonly dirty: boolean;
-  readonly branch: string;
-  /** The Nightly tag below HEAD, and its commit; the target's commit. */
-  readonly onto: string;
-  readonly ontoCommit: string;
-  readonly targetCommit: string;
-}
-/** Why `verify` must not run; null when it may. It checks the rebased fork/main, whole and committed. */
-export const verifyRefusal = (state: VerifyState): string | null => {
-  if (state.rebasing)
-    return "a rebase is in progress: finish it (git rebase --continue) before verifying";
-  if (state.dirty)
-    return "the working tree has changes or untracked files: check:changed would check them, not the commits; commit or remove them first";
-  if (state.branch !== "fork/main")
-    return `HEAD is ${state.branch}, not fork/main: verify checks the rebased fork/main; check it out`;
-  if (state.ontoCommit !== state.targetCommit)
-    return `HEAD sits on ${state.onto}, not on the target's commit: rebase onto the target first`;
-  return null;
-};
-/** An advisory, never a refusal: a newer install record proves nothing, and `vp i` is the step anyway. */
-const lockAdvice = (lock: number | undefined, installed: number | undefined): string | null =>
-  lock !== undefined && (installed === undefined || installed < lock)
-    ? "node_modules/.pnpm/lock.yaml is older than pnpm-lock.yaml (or missing): run vp i if you have not since the rebase."
-    : null;
-const verify = async (args: Args): Promise<void> => {
-  const target = args.target ?? fail("verify needs --target <tag>, the tag rebase moved onto");
-  // The fork's tests are the test files it adds or changes. A test the rebase dropped is in the
-  // kept head's list and not HEAD's, so the expected list comes from the kept head.
-  const keep = `fork/main-pre-${buildNumber(target)}`;
-  if (gitTry("rev-parse", "--verify", "--quiet", `refs/heads/${keep}`) === null)
-    fail(
-      `${keep} is missing: verify checks a rebase onto ${target} against the head rebase kept there; is ${target} the tag rebase moved onto?`,
-    );
-  const keptBase = baseTagOf(keep);
-  const targetSha = requireTarget(target, keptBase);
-  const onto = baseTagOf("HEAD");
-  const refusal = verifyRefusal({
-    rebasing: rebasing(),
-    dirty: isDirty(),
-    branch: gitTry("symbolic-ref", "--short", "HEAD") ?? "(detached)",
-    onto,
-    ontoCommit: git("rev-parse", `refs/tags/${onto}^{commit}`),
-    targetCommit: targetSha,
-  });
-  if (refusal !== null) fail(refusal);
-  requireNode(target);
-  // `--baseline <file>` when given, else the one `suite` kept for the target, if any.
-  const kept = keptBaseline(targetSha);
-  const writing = args.baseline === null && !NodeFS.existsSync(kept) ? writingRefusal(kept) : null;
-  if (writing !== null) fail(writing);
-  const baselineFile = args.baseline ?? (NodeFS.existsSync(kept) ? kept : null);
-  if (baselineFile === null) console.log(`No kept baseline at ${kept}.`);
-  const named = `${args.baseline === null ? "the kept baseline" : "--baseline"} ${baselineFile}`;
-  const recorded =
-    baselineFile === null
-      ? null
-      : baselineAt(
-          NodeFS.existsSync(baselineFile)
-            ? NodeFS.readFileSync(baselineFile, "utf8")
-            : fail(`${named} does not exist`),
-          targetSha,
-        );
-  const baseline = typeof recorded === "string" ? fail(`${named} ${recorded}`) : recorded;
-  if (baselineFile !== null) console.log(`Full-suite baseline: ${baselineFile}`);
-  // A commit a conflict resolution skipped (`git rebase --skip`) leaves no failing test behind.
-  const subjects = (range: string) => lines(gitLog("--no-merges", "--format=%s", range));
-  // range-diff, like this, leaves merges out.
-  const forkCommits = subjects(`${keptBase}..${keep}`);
-  const lostCommits = lost(forkCommits, subjects(`${targetSha}..HEAD`), args.droppedCommits);
-  if (lostCommits.length > 0)
-    fail(
-      `fork commits in ${keep} whose subject HEAD no longer has: ${lostCommits.map((s) => `"${s}"`).join(", ")}. Name each one the rebase meant to drop or reword with --dropped-commit <subject>, then rerun`,
-    );
-  // A subject that survived says nothing of its hunks: one dropped from a file no test reads
-  // (index.css, agentContextBudget.json, AGENTS.md) passes every step below.
-  const rangeArgs = ["range-diff", "--no-color", `${keptBase}..${keep}`, `${targetSha}..HEAD`];
-  const range = `git ${rangeArgs.join(" ")}`;
-  const { patches, refusal: unread } = changedPatches(
-    git(...rangeArgs),
-    (sha) => git("show", NO_SIGNATURE, "--format=", "--numstat", "--no-renames", sha),
-    forkCommits.length,
-  );
-  if (unread !== null) fail(`\`${range}\` (${keep}): ${unread}`);
-  console.log(
-    patches.length === 0
-      ? `Every fork commit's patch is unchanged by the rebase, and HEAD adds none (${range}).`
-      : `Fork commits whose patch the rebase changed, dropped or added: read each in \`${range}\`:\n${patches.map((line) => `- [ ] ${line}`).join("\n")}`,
-  );
-  const mtime = (path: string) =>
-    NodeFS.statSync(NodePath.join(ROOT_DIR, path), { throwIfNoEntry: false })?.mtimeMs;
-  const advice = lockAdvice(mtime("pnpm-lock.yaml"), mtime("node_modules/.pnpm/lock.yaml"));
-  if (advice !== null) console.log(advice);
-  const testsBetween = (from: string, to: string) =>
-    lines(git("diff", "--name-only", "--no-renames", "--diff-filter=AM", from, to)).filter(isTest);
-  const tests = testsBetween(targetSha, "HEAD");
-  // The fork's own changes, before the rebase: on HEAD, a conflict resolution that dropped an
-  // upstream test would excuse its file.
-  const forkChanged = new Set(lines(git("diff", "--name-only", "--no-renames", keptBase, keep)));
-  const lostTests = lost(testsBetween(keptBase, keep), tests, args.dropped);
-  if (lostTests.length > 0)
-    fail(
-      `fork test files in ${keep} that HEAD no longer has: ${lostTests.join(", ")}. Name each one the rebase meant to drop or rename with --dropped <path>, then rerun`,
-    );
-  if (tests.length === 0) fail(`no fork test files between ${target} and HEAD`);
-  const vp = requireVp(ROOT_DIR);
-  const listing = NodeChildProcess.spawnSync(vp, ["test", "list", "--filesOnly", ...tests], {
-    cwd: ROOT_DIR,
-    encoding: "utf8",
-    env: nodeEnv(),
-  });
-  if (listing.status !== 0)
-    fail(
-      `vp test list failed (${listing.error?.message ?? listing.stderr.trim()}); run vp i first`,
-    );
-  const missing = undiscovered(listing.stdout, tests);
-  if (missing.length > 0)
-    fail(
-      `no Vite test project includes these, so vp test run would skip them: ${missing.join(", ")}`,
-    );
-  const packages = suitePackages("HEAD");
-  const steps: ReadonlyArray<readonly [string, () => boolean]> = [
-    ["check:changed", () => checkChanged(vp, target)],
-    [
-      `${tests.length} fork test files`,
-      () => spawnIn(ROOT_DIR, vp, ["test", "run", ...tests], directTestEnv()) === 0,
-    ],
-  ];
-  const failed = steps
-    .filter(([name, step]) => {
-      console.log(`\n== ${name}`);
-      return !step();
-    })
-    .map(([name]) => name);
-  // Why the full suite runs, and why its failures are read rather than fail verify: FORK.md step 5.
-  console.log(`\n== the full test suite (${packages.length} packages' test scripts)`);
-  const run = await suiteRun(ROOT_DIR, vp, packages);
-  const lease = NodeFS.existsSync(leaseFile())
-    ? NodeFS.readFileSync(leaseFile(), "utf8").trim()
-    : null;
-  console.log("\n== Still owed by a person (FORK.md steps 6 and 7):");
-  if (patches.length > 0)
-    console.log(`- Read the ${patches.length} fork commit(s) listed above from git range-diff.`);
-  if (failed.length > 0)
-    console.log(
-      `- Fix each failed step (${failed.join(", ")}); a failure FORK.md "Known noise" lists also fails upstream, and any other blocks the push.`,
-    );
-  for (const line of suiteOwed(run, baseline, target, forkChanged)) console.log(line);
-  console.log(`- FORK.md: update every note the rebase changed, and add the seams you re-applied.`);
-  console.log("- Live check on an isolated .t3 (step 6), after migrate-dev-db.");
-  console.log(
-    `- Build with scripts/fork/build.sh (step 7); only after all of this passes, push: ${
-      lease === null
-        ? `no lease recorded at ${leaseFile()} (rebase writes it): git fetch origin fork/main, confirm origin/fork/main is in ${keep}'s history, then ${pushCommand("<that origin/fork/main sha>")}`
-        : pushCommand(lease)
-    }`,
-  );
-  if (failed.length > 0) process.exit(1);
-};
-
-/** One package's test script; its output is held until it ends, so runs side by side do not interleave. */
-const runPackage = (
-  root: string,
-  vp: string,
-  name: string,
-  report: string,
-  children: Set<NodeChildProcess.ChildProcess>,
-) =>
-  new Promise<number | null>((resolve) => {
-    const child = NodeChildProcess.spawn(
-      vp,
-      [
-        "run",
-        // A cached task runs under Vite+'s file tracer, a dylib that breaks Apple's own binaries on macOS.
-        "--no-cache",
-        "--filter",
-        name,
-        "test",
-        "--reporter=default",
-        "--reporter=json",
-        `--outputFile.json=${report}`,
-        ...(name === "@t3tools/web" ? [`--maxWorkers=${WEB_PAGES}`] : []),
-      ],
-      { cwd: root, env: nodeEnv(), stdio: ["ignore", "pipe", "pipe"] },
-    );
-    children.add(child);
-    // Its output waits for its end, so this line is what shows a package that hangs.
-    process.stdout.write(`== ${name} started\n`);
-    const output: Buffer[] = [];
-    child.stdout.on("data", (chunk: Buffer) => output.push(chunk));
-    child.stderr.on("data", (chunk: Buffer) => output.push(chunk));
-    // A child that never started emits `error` and may not emit `close`: null, as spawnSync's status.
-    let ended = false;
-    const end = (exit: number | null, note = "") => {
-      if (ended) return;
-      ended = true;
-      children.delete(child);
-      process.stdout.write(`\n== ${name}: its test script exited ${exitText(exit)}${note}\n`);
-      process.stdout.write(Buffer.concat(output));
-      resolve(exit);
-    };
-    child.on("error", (error) => end(null, ` (${error.message})`));
-    child.on("close", (exit) => end(exit));
-  });
-/**
- * How many test scripts `suite` runs side by side. Ceiling: one per four CPUs, as each Vitest
- * spreads over every CPU (one per CPU timed out four tests a lone run passes, 2026-11-21). To raise
- * it, lower the divisor and compare the failures.
- */
-export const suiteWidth = (cpus: number): number => Math.max(1, Math.floor(cpus / 4));
-const suiteReports = (): string =>
-  NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "upstream-sync-suite-"));
-/**
- * The full suite at `root`: each package's own `test` script (`vp run -r test` stops at the first
- * failure; a root `vp test run` runs files no CI job runs), each failure as `<package>: <failure>`.
- * `width` scripts run side by side (suiteWidth). Each report goes in `reports`, removed at the end;
- * `children` holds the scripts still running, for a caller that stops them on a signal.
- */
-export const suiteRun = async (
-  root: string,
-  vp: string,
-  packages: ReadonlyArray<string>,
-  {
-    width = suiteWidth(NodeOS.availableParallelism()),
-    reports = suiteReports(),
-    children = new Set<NodeChildProcess.ChildProcess>(),
-  } = {},
-): Promise<Suite> => {
-  const report = (index: number) => NodePath.join(reports, `${index}.json`);
-  // Each result at its package's index, so they read in the packages' order whatever order they
-  // finished in: the baseline and the owed list read alike.
-  const results: Array<{ readonly name: string; readonly exit: number | null }> = [];
-  // One iterator shared by every worker: each takes the next package when it is free.
-  const queue = packages.entries();
-  const worker = async () => {
-    for (const [index, name] of queue)
-      results[index] = {
-        name,
-        exit: await runPackage(root, vp, name, report(index), children),
-      };
-  };
-  await Promise.all(Array.from({ length: Math.min(packages.length, width) }, worker));
-  const failures: string[] = [];
-  const runs = new Map<string, PackageRun>();
-  for (const [index, { name, exit }] of results.entries()) {
-    const read = readReport(
-      NodeFS.existsSync(report(index)) ? NodeFS.readFileSync(report(index), "utf8") : "",
-      root,
-    );
-    runs.set(name, { exit, files: read.files });
-    failures.push(...read.failures.map((failure) => `${name}: ${failure}`));
-  }
-  NodeFS.rmSync(reports, { recursive: true, force: true });
-  return { failures, packages: runs };
-};
-/** Where `suite` keeps the baseline of `commit`: the git common dir, which every worktree of this checkout shares. */
-const keptBaseline = (commit: string): string =>
-  NodePath.join(
-    git("rev-parse", "--path-format=absolute", "--git-common-dir"),
-    "upstream-sync",
-    `baseline-${commit}.txt`,
-  );
-/**
- * verify's refusal while a running suite writes `kept` (its `<kept>.<pid>`), or null; a crashed
- * one's file is passed over. Ceiling: a crashed suite's pid that a live process reuses reads as
- * running, which the refusal names the file for.
- */
-export const writingRefusal = (kept: string): string | null => {
-  const prefix = `${NodePath.basename(kept)}.`;
-  const entries = NodeFS.existsSync(NodePath.dirname(kept))
-    ? NodeFS.readdirSync(NodePath.dirname(kept))
-    : [];
-  for (const entry of entries) {
-    const pid = entry.startsWith(prefix) ? Number(entry.slice(prefix.length)) : Number.NaN;
-    if (!Number.isInteger(pid)) continue;
-    try {
-      // Signal 0 only asks whether it runs.
-      process.kill(pid, 0);
-      return `suite (pid ${pid}) is still writing the baseline to ${kept}.${pid}; run verify once it ends, or pass --baseline <file> (if pid ${pid} is no suite, remove that file)`;
-    } catch {
-      // It no longer runs.
-    }
-  }
-  return null;
-};
-/**
- * verify's baseline: the full suite in the checkout this runs in, under its own Node. That checkout
- * is a worktree of this script's, so this repo reads its commit; the header names only the commit,
- * so the checkout must be clean. It is kept by commit, where verify looks for it by default.
- */
-const suite = async (): Promise<void> => {
-  const root = git("-C", process.cwd(), "rev-parse", "--show-toplevel");
-  const head = git("-C", root, "rev-parse", "HEAD");
-  if (gitTry("cat-file", "-e", `${head}^{commit}`) === null)
-    fail(
-      `${root}'s HEAD ${head} is not in ${ROOT_DIR}: run suite in a worktree of it (FORK.md step 5)`,
-    );
-  if (git("-C", root, ...STATUS) !== "")
-    fail(
-      `${root} has changes; the baseline names only its commit ${head}: run suite on a clean worktree`,
-    );
-  requireNode(head);
-  const packages = suitePackages(head);
-  const vp = requireVp(root);
-  // Written from the start and renamed into place at the end, so verify never reads half of one,
-  // and knows by `<kept>.<pid>` that one is coming (writingRefusal). Removed however this ends
-  // short (a crash, fail, or a signal), so verify never waits on a suite that is gone.
-  const kept = keptBaseline(head);
-  const writing = `${kept}.${process.pid}`;
-  NodeFS.mkdirSync(NodePath.dirname(kept), { recursive: true });
-  process.on("exit", () => NodeFS.rmSync(writing, { force: true }));
-  // A signal (a `kill`, which reaches this process alone) stops the test scripts too, removes what
-  // the run wrote, and ends this process by that signal, so its caller reads how it ended. `once`
-  // has removed the listener when it runs, so the signal's default action ends the process.
-  const reports = suiteReports();
-  const children = new Set<NodeChildProcess.ChildProcess>();
-  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
-    process.once(signal, () => {
-      for (const child of children) child.kill(signal);
-      NodeFS.rmSync(reports, { recursive: true, force: true });
-      NodeFS.rmSync(writing, { force: true });
-      process.kill(process.pid, signal);
-    });
-  NodeFS.writeFileSync(writing, "");
-  const text = `${baselineText(head, await suiteRun(root, vp, packages, { reports, children }))}\n`;
-  NodeFS.writeFileSync(writing, text);
-  NodeFS.renameSync(writing, kept);
-  console.log(`\n${text}\nKept at ${kept}.`);
-};
-
 const forkDocAt = (ref: string): string => gitTry("show", `${ref}:FORK.md`) ?? "";
 /** Read-only: how a merge of `--target` (upstream/main) into `--head` (fork/main) would go right now. */
 const preview = async (args: Args): Promise<void> => {
@@ -2053,7 +1160,7 @@ const merge = async (args: Args): Promise<void> => {
   const target = args.target ?? fail("merge needs --target <tag>; read plan's report first");
   const targetSha = requireTarget(target, baseTagOf("fork/main"));
   requireNode(target);
-  if (spawnIn(ROOT_DIR, "git", FETCH_ORIGIN) !== 0)
+  if (spawnGit(FETCH_ORIGIN) !== 0)
     fail("could not fetch origin's fork/main, so commits pushed from another machine are unknown");
   const refusal = mergeRefusal({
     rebasing: rebasing(),
@@ -2068,7 +1175,7 @@ const merge = async (args: Args): Promise<void> => {
   const doc = forkDocAt(before);
   const stopped = await withMergiraf(async (mergiraf) => {
     const { solved } = await conflictsOf(before, targetSha, mergiraf);
-    const status = spawnIn(ROOT_DIR, "git", [
+    const status = spawnGit([
       ...RERERE,
       ...(mergiraf?.options ?? []),
       "merge",
@@ -2105,9 +1212,13 @@ const merge = async (args: Args): Promise<void> => {
   );
 };
 
-const surface = async (args: Args): Promise<void> => {
+/** The fork's replayed conflicts at HEAD, and why they do not pass (null: they do). */
+const replayHead = async (): Promise<{
+  readonly report: string;
+  readonly problem: string | null;
+}> => {
   const base = baseTagOf("HEAD");
-  const missing = [CEILING.base, ...CEILING.against].filter((tag) => !isFetchedTag(tag));
+  const missing = CEILING.against.filter((tag) => !isFetchedTag(tag));
   // A tag that is not here cannot be merged, and a shorter list would read as fewer conflicts.
   if (missing.length > 0)
     fail(
@@ -2116,19 +1227,52 @@ const surface = async (args: Args): Promise<void> => {
   const runs = await withMergiraf((mergiraf) =>
     replay(git("rev-parse", "HEAD"), commitOf(base), CEILING.against, mergiraf),
   );
-  console.log(
-    `${editsReport(surfaceAt(commitOf(base), "HEAD"), base)}\n\n${replayReport(runs, base)}`,
-  );
-  const problem = replayProblem(runs, base);
+  return { report: replayReport(runs, base), problem: replayProblem(runs, base) };
+};
+const surface = async (args: Args): Promise<void> => {
+  const base = baseTagOf("HEAD");
+  console.log(`${editsReport(surfaceAt(commitOf(base), "HEAD"), base)}\n`);
+  const { report, problem } = await replayHead();
+  console.log(report);
   if (problem !== null) console.log(`\n${problem}`);
   if (args.check && problem !== null) process.exit(1);
+};
+
+const verify = async (args: Args): Promise<void> => {
+  const target = args.target ?? fail("verify needs --target <tag>, the tag merge brought in");
+  const refusal = verifyRefusal({
+    rebasing: rebasing(),
+    merging: gitStateExists("MERGE_HEAD"),
+    dirty: isDirty(),
+    branch: gitTry("symbolic-ref", "--short", "HEAD") ?? "(detached)",
+  });
+  if (refusal !== null) fail(refusal);
+  if (!isFetchedTag(target))
+    fail(`tag ${target} is not fetched here: is it the tag merge brought in?`);
+  const merged =
+    mergeOf(commitOf(target)) ??
+    fail(`fork/main holds no merge of ${target}: run merge --target ${target} first`);
+  const targetSha = requireTarget(target, baseTagOf(`${merged}^1`));
+  requireNode(target);
+  const packages = testPackages(repo, "HEAD");
+  if (packages.length === 0)
+    fail("found no workspace package with a test script (pnpm-workspace.yaml's packages at HEAD)");
+  const passed = await verifyMerge({
+    target,
+    targetSha,
+    build: buildNumber(target),
+    merged,
+    packages,
+    dropped: args.dropped,
+    resume: args.resume,
+    replayProblem: async () => (await replayHead()).problem,
+  });
+  if (!passed) process.exit(1);
 };
 
 const main = async (): Promise<void> => {
   const args = parseArgs(process.argv.slice(2));
   if (args.command === "plan") console.log(plan(args));
-  else if (args.command === "rebase") rebase(args);
-  else if (args.command === "suite") await suite();
   else if (args.command === "surface") await surface(args);
   else if (args.command === "preview") await preview(args);
   else if (args.command === "merge") await merge(args);
