@@ -289,7 +289,7 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   Q3: Leave it out"; not knowing, it called `answer` with `source: "latest"` and was refused as citing
   no message.) The description says the owner's message closes most questions by itself, so `list`
   comes first and `answer` is for one it left open; with the two new fields it grew
-  `mcpToolListJsonBytes` from 65568 to 65655 (`agentContextBudget.json`). Eval cases
+  `mcpToolListJsonBytes` from 65568 to 65655 (then all in `agentContextBudget.json`). Eval cases
   `question-closed-by-message` (the report) and `question-answer-without-source`
   (`evals/mcp-tool-use/cases/questions.ndjson`) hold it. `drop` closes one as `dropped` with a
   `reason`; the owner is told nothing but the row. `words` and `reason` are `ThreadParkedText`
@@ -310,7 +310,7 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   withdrawal reader ("Stale questions" below) set `settled_by`; Reopen, a re-ask and every other
   closing (a message's, a card's, Dismiss) clear it, and every write of it writes `settled_how` too,
   so a row an older server reopened without clearing it does not read as the agent's once closed
-  again. The tool's description grew `mcpToolListJsonBytes` (`agentContextBudget.json`); its eval cases
+  again. The tool's description grew `mcpToolListJsonBytes`; its eval cases
   (`evals/mcp-tool-use/cases/questions.ndjson`) have only run with `--dry-run`. _Rejected:_ Dismiss
   by the owner alone (a click per question, 51 here); new state values (above); a source message of
   any author; a source that must follow the question (asked for in PR #22's review: an earlier
@@ -449,7 +449,7 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   line render with `parseRawHtml={false}` (`escapeHtml` for a pin's line), so `feature/<key>-web` no
   longer reads `feature/-web`. The trade: an agent's intended `<br>`, `<kbd>` or `<details>` shows
   as text there too, as no allowlist tells `<path>` from `<p>`; markdown still renders. The tool's
-  description still says only "markdown" for `context`: the budget (`agentContextBudget.json`) is
+  description still says only "markdown" for `context`: the budget (`agentContextBudget.fork.json`) is
   exact and growth needs the `agent-context-increase` label. Show in the chat quotes the reply as
   the chat renders an agent's text (`replyQuote`: raw HTML parsed), so a `<key>` the Tracker shows
   is left out of the quote and the reveal still finds the line.
@@ -463,7 +463,7 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   the description says "never from a subagent", and a T3 subagent or delegated thread is refused. The
   description also says to ask only choices the user must make and not to repeat them in a Q-block,
   which stays the way to ask without the tool. It grew `mcpToolListJsonBytes` from 63570 to 64734
-  (`agentContextBudget.json`, measured by `AgentContextBudget.test.ts`): about half the new action's
+  (measured by `AgentContextBudget.test.ts`): about half the new action's
   description, half the schema of its input and of `list`'s new fields, in a tool list Claude loads
   behind ToolSearch. Its eval cases (`question-ask-owner-choice`, `question-ask-not-own-choices`,
   `question-ask-child-does-not-ask` in `evals/mcp-tool-use/cases/questions.ndjson`) have only run with
@@ -520,8 +520,8 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
     (another thread's included: labels are per thread), one already closed, one the same call asks
     (its own `label` included) and one named twice; `askProblem` checks the last two, `ask` the first
     two in its transaction before any write, from one read of the labels it names. The tool's
-    description gained one sentence (`mcpToolListJsonBytes` 66148 to 66286, `agentContextBudget.json`;
-    the PR needs the `agent-context-increase` label). Eval case `question-ask-replaces`
+    description gained one sentence (`mcpToolListJsonBytes` 66148 to 66286;
+    the PR needed the `agent-context-increase` label). Eval case `question-ask-replaces`
     (`evals/mcp-tool-use/cases/questions.ndjson`) has only run with `--dry-run` (no API key, MAIN-15).
   - **Withdrawals in a reply:** a reply that says one of this thread's open questions is withdrawn
     closes it `dropped`, `settled_by = 'agent'`, `settled_how = 'withdrawn'`, `settled_in` the reply,
@@ -1052,12 +1052,12 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   a summary, action `tracker-park`): since 6253 upstream refuses at compile time a served tool with
   no entry in `T3_MCP_TOOL_DEFINITIONS` (`RequirePresentation`, `McpHttpServer.ts`), and before it
   a `t3_park` call showed as a bare tool. Its description was cut to keep the tool list within
-  `fork/main`'s agent context budget (`agentContextBudget.json`). The "Agent context budget" CI check
-  compares with the repo's `main`, an older upstream, and fails for every fork PR without its
-  `agent-context-increase` label. It refuses delegated child threads itself, and passes on
-  `ThreadDecisions.park`'s refusals as `invalid_request`: a side chat (`SIDE_CHAT_PARK_MESSAGE`, the
-  one rule, as `/park`), a subagent (`SUBAGENT_PARK_MESSAGE`, for a caller other than `t3_park`,
-  which refuses one first), a workflow step (`WORKFLOW_STEP_PARK_MESSAGE`) and placeholder text.
+  `fork/main`'s agent context budget (`agentContextBudget.fork.json`): a PR into `fork/main` that
+  raises it fails `.github/workflows/fork-context-budget.yml` without the `agent-context-increase`
+  label. It refuses delegated child threads itself, and passes on `ThreadDecisions.park`'s refusals
+  as `invalid_request`: a side chat (`SIDE_CHAT_PARK_MESSAGE`, the one rule, as `/park`), a subagent
+  (`SUBAGENT_PARK_MESSAGE`, for a caller other than `t3_park`, which refuses one first), a workflow
+  step (`WORKFLOW_STEP_PARK_MESSAGE`) and placeholder text.
   Its eval cases
   (`evals/mcp-tool-use/cases/parked.ndjson`) have only run with `--dry-run`; a real run is owed.
 - **Moved threads** (the owner's Q101, 2026-11-30, superseding their MAIN-152 veto): a park on a
@@ -2431,7 +2431,7 @@ instructions, rather than from each tool's description alone.
   `packages/provider-core/src/server/forkToolsSection.ts`, which
   `packages/provider-core/src/server/orchestrationInstructions.ts` imports and re-exports. Its test
   holds it under 1,000 bytes (655 today). With `t3_message_pin` and `send_to_user`'s `pin` it raised
-  `apps/server/src/provider/agentContextBudget.json`: `claudeSystemAppendBytes` 6272 to 6929,
+  the agent context budget (then all in `agentContextBudget.json`): `claudeSystemAppendBytes` 6272 to 6929,
   `codexAdditionalContextBytes` 7862 to 8517, `mcpToolListJsonBytes` 66878 to 67673. No eval was run
   for it (evals call paid models); `evals/mcp-tool-use` has no pin case yet.
 - _Not chosen_ (implementation choices): lines inside upstream's sections (a rebase would
@@ -4093,7 +4093,7 @@ speed up my flow"). One page answers it from stored data; it starts no agent tur
   (`fork_pull_request_headlines`), since several threads link one, and linking it again replaces it.
   Questions and choices written in a reply have no field, so they always use the fallback. _Rejected:_ a
   model that words the rows, since the page calls none.
-- **The tool list grew by 832 bytes** (`agentContextBudget.json`, 68,852 to 69,684). The four `headline-*`
+- **The tool list grew by 832 bytes** (68,852 to 69,684). The four `headline-*`
   cases in `questions.ndjson` were built with `--dry-run` only: there is no API key here.
 - **Cost** (2026-12-25, a copy of the live database, through T3's own client): 8 to 15 ms a reading, the
   median of 25 back to back. In a running server 32 readings took 11 to 290 ms, the median 100, and the first
@@ -4335,8 +4335,9 @@ it fails instead. The steps below are what the script encodes and what stays a p
      - `t3_park` and `t3_question`, the MCP thread toolkit:
        `apps/server/src/mcp/toolkits/thread/tools.ts`,
        `apps/server/src/mcp/toolkits/thread/handlers.ts`, and the budget they grow,
-       `apps/server/src/provider/agentContextBudget.json` with
-       `apps/server/src/provider/AgentContextBudget.test.ts` (whose real graph takes `ThreadDecisions`
+       `apps/server/src/provider/agentContextBudget.fork.json`, added to upstream's by
+       `agentContextBudget.fork.ts`, which `apps/server/src/provider/AgentContextBudget.test.ts`
+       imports in place of upstream's `agentContextBudget.json` (and whose real graph takes `ThreadDecisions`
        with its judge in `layerRepos`, beside `TextGeneration`); and how the transcript shows a
        `t3_question`, `t3_message_pin` or `t3_park` call ("Asked through t3_question"): the fork's entries at the end of
        `packages/shared/src/t3McpToolPresentation.ts`'s `T3_MCP_TOOL_DEFINITIONS` (`T3_MCP_TOOLS` before
@@ -4712,8 +4713,10 @@ it fails instead. The steps below are what the script encodes and what stays a p
      it reads only comments, annotations, elements and terminals.
    - Most conflicts are two lists growing at once (imports, surface kinds, layers, test cases):
      keep both.
-   - `apps/server/src/provider/agentContextBudget.json` must equal the measured size exactly; the fork's
-     `t3_park` adds to `mcpToolListJsonBytes`. Set it from `AgentContextBudget.test.ts`'s output.
+   - `apps/server/src/provider/agentContextBudget.json` is upstream's: take theirs whole. What the
+     fork's tools and instructions add is `agentContextBudget.fork.json`; an upgrade
+     changes it only when a fork tool or its schema changes. When `AgentContextBudget.test.ts` still
+     fails, first look for text of ours that was lost or doubled, then set it: measured minus theirs.
    - Lint rules bind fork files as they bind upstream's. Since 6068: `t3code/no-mock-soup-in-tests`
      (upstream #53201) bans `vi.mock`, `vi.doMock` and `Layer.mock` in tests, and upstream exempts
      its own older tests through `oxlint-plugin-t3code/legacy-mock-soup-allowlist.json`. A fork test
@@ -4790,7 +4793,7 @@ it fails instead. The steps below are what the script encodes and what stays a p
    `git rebase --skip` while resolving a conflict leaves no failing test behind. It then lists, from `git range-diff`, each fork commit
    whose patch the rebase changed, with the files that differ, and each commit the rebase dropped
    or HEAD adds, with its files: read each, since a hunk dropped from a file no test reads
-   (`index.css`, `agentContextBudget.json`, `AGENTS.md`), or undone by a commit added while
+   (`index.css`, `AGENTS.md`), or undone by a commit added while
    resolving a conflict, passes every check. `vp run i18n:check` is expected to fail on fork keys
    only; see "Translation".
 6. **Live check:** on a dev server on an isolated home, never `~/.t3`. Reseed it first, since the

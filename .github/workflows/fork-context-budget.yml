@@ -1,0 +1,52 @@
+name: Fork Context Budget
+
+# agent-context-budget.yml's gate for the fork's share, which upstream's check does not read: a PR
+# that raises a value in agentContextBudget.fork.json fails until it has the same
+# agent-context-increase label. And a PR leaves upstream's agentContextBudget.json alone: that file
+# changes only with an upgrade, which is no PR, or it conflicts at the next one.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+jobs:
+  budget:
+    name: Fork context budget
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      FOLDER: apps/server/src/provider
+      ALLOW_INCREASE: ${{ contains(github.event.pull_request.labels.*.name, 'agent-context-increase') }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: apps/server/src/provider
+          fetch-depth: 2
+
+      # HEAD is the PR merged onto its base, HEAD^1 that base.
+      - name: Compare with the base
+        run: |
+          budget=$FOLDER/agentContextBudget.fork.json
+          # Asked of the tree: the checkout has no old blobs, so a failed `git show` may be a failed
+          # download, which must stop the step.
+          if [ -z "$(git ls-tree --name-only HEAD^1 -- "$budget")" ]; then
+            echo "The base has no fork budget yet."
+            exit 0
+          fi
+          if ! git diff --quiet HEAD^1 HEAD -- "$FOLDER/agentContextBudget.json"; then
+            echo "::error file=$FOLDER/agentContextBudget.json::This file is upstream's. The fork's bytes go in agentContextBudget.fork.json."
+            exit 1
+          fi
+          git show "HEAD^1:$budget" > "$RUNNER_TEMP/base.json"
+          grown=$(jq -r --slurpfile base "$RUNNER_TEMP/base.json" '
+            to_entries[] | select(.value > ($base[0][.key] // 0))
+            | "\(.key): \($base[0][.key]) -> \(.value)"' "$budget")
+          [ -n "$grown" ] || { echo "The fork's share is not larger."; exit 0; }
+          printf "The fork's share grew:\n%s\n" "$grown"
+          [ "$ALLOW_INCREASE" = true ] && exit 0
+          echo "::error file=$budget::The fork's agent context grew. Cut the added text, or add the agent-context-increase label."
+          exit 1

@@ -109,7 +109,7 @@ import * as ModelManifest from "./ModelManifest.ts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
-import budget from "./agentContextBudget.json" with { type: "json" };
+import budget from "./agentContextBudget.fork.ts";
 
 const layerOfflineHttpClient = Layer.succeed(
   HttpClient.HttpClient,
@@ -395,7 +395,7 @@ it.layer(layerAdvertisedTools)("AgentContextBudget", (it) => {
 
       expect(
         measured,
-        "Set agentContextBudget.json to the measured values. Before you cut text to fit, run the evals that cover it (evals/README.md).",
+        "Fork: in agentContextBudget.fork.json, set the measured values minus agentContextBudget.json's. Before you cut text to fit, run the evals that cover it (evals/README.md).",
       ).toEqual(budget);
     }),
   );
