@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { editedFiles, kindOf, surfaceProblems, surfaceReport } from "./surface.ts";
+import type { Replayed } from "./merge.ts";
+import {
+  editedFiles,
+  editsReport,
+  kindOf,
+  replayProblem,
+  replayReport,
+  type Ceiling,
+} from "./surface.ts";
 
 // What `git diff -U0` prints for a code file edited in two places, a test, a manifest and a doc.
 const diff = [
@@ -58,20 +66,49 @@ describe("the fork's surface", () => {
     expect(kindOf("apps/server/src/orchestration-v2/testkit/World.ts")).toBe("test");
     expect(kindOf("apps/web/src/latest.ts")).toBe("code");
   });
-  it("fails on each count above its ceiling, and only then", () => {
-    expect(surfaceProblems(files, { code: 2, test: 1, hunks: 5 })).toEqual([]);
-    expect(surfaceProblems(files, { code: 1, test: 0, hunks: 4 })).toEqual([
-      expect.stringContaining("2 upstream code files edited, 1 allowed"),
-      expect.stringContaining("1 upstream test files edited, 0 allowed"),
-      expect.stringContaining("5 hunks in upstream's files, 4 allowed"),
-    ]);
-  });
-  it("ranks files by hunks times upstream's commits, and says when a ceiling can come down", () => {
-    const report = surfaceReport(files, "v1", { code: 3, test: 1, hunks: 5 });
+  it("ranks files by hunks times upstream's commits", () => {
+    const report = editsReport(files, "v1");
     expect(report).toContain("    10  2 hunks × 5 commits  apps/web/src/App.tsx");
     expect(report).toContain("The 1 costliest");
     expect(report).toMatch(/^all +5 +5 {2}\+6 −2$/m);
-    expect(report).toContain("Below the ceiling: code 2 of 3.");
-    expect(surfaceReport(files, "v1", { code: 2, test: 1, hunks: 5 })).not.toContain("Below");
+  });
+});
+
+describe("the replayed conflicts", () => {
+  const ceiling: Ceiling = { base: "v2", against: ["v0", "v1"], mergiraf: 3, git: 5 };
+  const runs = (mergiraf: boolean, more: ReadonlyArray<string> = []): Replayed[] => [
+    {
+      against: "v0",
+      byGit: ["a", "b", "c", ...more],
+      byMergiraf: mergiraf ? ["a", "b", ...more] : null,
+    },
+    { against: "v1", byGit: ["a", "c"], byMergiraf: mergiraf ? ["a"] : null },
+  ];
+  it("fails when one more file conflicts than the ceiling allows, by mergiraf's count or else git's", () => {
+    expect(replayProblem(runs(true), "v2", ceiling)).toBeNull();
+    expect(replayProblem(runs(true, ["d"]), "v2", ceiling)).toContain(
+      "4 replayed conflicts with mergiraf, 3 allowed",
+    );
+    expect(replayProblem(runs(false), "v2", ceiling)).toBeNull();
+    expect(replayProblem(runs(false, ["d"]), "v2", ceiling)).toContain(
+      "6 replayed conflicts with git alone, 5 allowed",
+    );
+  });
+  it("fails on a base the ceiling was not measured on, and says what to record", () => {
+    expect(replayProblem(runs(true), "v3", ceiling)).toContain(
+      "record base v3, mergiraf 3, git 5 (it was 3 and 5)",
+    );
+    expect(replayProblem(runs(false), "v3", ceiling)).toContain("install mergiraf");
+  });
+  it("prints each Nightly's count, the files that conflict most, and a ceiling that can come down", () => {
+    const report = replayReport(runs(true), "v2", ceiling);
+    expect(report).toMatch(/^v0 +3 +2$/m);
+    expect(report).toMatch(/^total +5 +3$/m);
+    expect(report).toContain("   2  a\n   1  b");
+    expect(report).not.toContain("Below the ceiling");
+    expect(replayReport(runs(true), "v2", { ...ceiling, mergiraf: 9 })).toContain(
+      "Below the ceiling (9): record mergiraf 3, git 5",
+    );
+    expect(replayReport(runs(false), "v2", ceiling)).toContain("git's count is checked");
   });
 });
