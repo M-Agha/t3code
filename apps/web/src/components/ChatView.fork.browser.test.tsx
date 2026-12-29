@@ -2100,6 +2100,7 @@ it("the comment box of a quote takes words with the keyboard up", async () => {
   await expect.element(selectionBar).toBeVisible();
   await press(centreOf(citeButton.element()), 50);
   const comment = page.getByRole("textbox", { name: /comment/i });
+  const save = page.getByRole("button", { name: /^Save/ });
   await expect.element(comment).toBeVisible();
   await page.viewport(PHONE.width, 520);
   await vi.waitFor(() => {
@@ -2108,7 +2109,11 @@ it("the comment box of a quote takes words with the keyboard up", async () => {
     expect(box.bottom).toBeLessThanOrEqual(520);
   });
   await comment.fill("too vague");
-  await page.getByRole("button", { name: /^Save/ }).click();
+  await vi.waitFor(() => {
+    const { x, y } = centreOf(save.element());
+    expect(save.element().contains(document.elementFromPoint(x, y)), "Save is in reach").toBe(true);
+  });
+  await save.click();
   await expect.element(comment).not.toBeInTheDocument();
   // The composer is open or closed by now; its draft has the comment either way.
   const draft = useComposerDraftStore.getState().getComposerDraft(view.secondRef);

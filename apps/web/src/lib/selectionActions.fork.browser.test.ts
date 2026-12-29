@@ -164,6 +164,11 @@ it("brings them back after a scroll, and ends them at a tap that leaves the sele
   line.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, detail: 1 }));
   wait();
   expect(isShown()).toBe(false);
+  // Ended, they stay so through a scroll over the selection that still stands.
+  send("pointerdown");
+  send("pointercancel");
+  wait();
+  expect(isShown()).toBe(false);
 });
 
 it("brings a finger's back after a resize, as the keyboard's leaving is", async () => {
