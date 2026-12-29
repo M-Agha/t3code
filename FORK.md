@@ -2909,7 +2909,7 @@ Thread notifications.
   notification when the list fails after it loaded", "holds a question back only while the
   Workflows page lists its environment". `settings.fork.test.ts`: "are on for settings saved before the
   switch, …". `upstream-sync.test.ts`: "flags workflow notifications, in either order, but not a
-  thread's". `upstream-upgrade.test.ts`: "is version 8", "answers a question asked before a
+  thread's". `upstream-upgrade.test.ts`: "is version 10", "answers a question asked before a
   restart, after it".
 - **Live check** (on each Mac, after install; not yet run): with T3 in the background, the next
   workflow question gives a banner credited to Tundra (macOS must allow it in System
@@ -2997,7 +2997,7 @@ by hand only from the CLI (`t3 workflow start`); the Workflows page has no start
   hand asks with the press's due time and goes on to install", the build and install questions' due
   time by hand, "two runs started by hand while a run holds the checkout are two runs, each
   skipped", the run titles in those and in "offers the upgrade only once an earlier day's run saw
-  fork/main behind", "is version 8"). The page's own hiding of the menu while a definition is open
+  fork/main behind", "is version 10"). The page's own hiding of the menu while a definition is open
   (`editing`) is not tested.
 - **Seams in upstream files:** `apps/server/src/workflows/WorkflowEngine.ts` (`scheduled` on a
   summary); `packages/contracts/src/workflow.ts` (`scheduled`, `WorkflowStartInput`,
