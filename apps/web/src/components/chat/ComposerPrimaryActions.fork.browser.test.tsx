@@ -274,14 +274,17 @@ it("a held finger that moves a little on Send still sends once", async () => {
   expect(view.sends).toEqual(["alternate"]);
 });
 
+// The plain button is the measure: how far a finger may drift and still tap is the browser's own.
+// Chromium clicks after 14 px on GitHub's Linux and not on macOS. The two ends are fixed.
 it.each([
   [2, 1],
-  [5, 1],
-  [9, 1],
-  [14, 0],
+  [5, null],
+  [9, null],
+  [14, null],
+  [40, 0],
 ] as const)(
-  "a tap at Send's edge that drifts %d px over it sends as a plain button clicks: %d",
-  async (drift, times) => {
+  "a tap at Send's edge that drifts %d px over it sends as often as a plain button clicks",
+  async (drift, fixed) => {
     await using view = await openSend();
     const tap = async (button: Element, x: number, y: number) => {
       const { left, right, top, bottom } = button.getBoundingClientRect();
@@ -299,9 +302,10 @@ it.each([
       view.sends.length = 0;
       view.onPlainClick.mockClear();
       await tap(view.plain.element(), x, y);
-      expect(view.onPlainClick).toHaveBeenCalledTimes(times);
+      const clicks = view.onPlainClick.mock.calls.length;
+      if (fixed !== null) expect(clicks).toBe(fixed);
       await tap(view.send("Steer message").element(), x, y);
-      expect(view.sends).toEqual(times === 1 ? ["default"] : []);
+      expect(view.sends).toEqual(Array.from({ length: clicks }, () => "default"));
     }
   },
 );
