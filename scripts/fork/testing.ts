@@ -12,11 +12,18 @@ type Files = Readonly<Record<string, string>>;
 /**
  * A fork of an upstream whose next Nightly changes `a.ts` where the fork did, and `clean.ts` away
  * from the fork's line; the scripts, copied in, run there as they do in the real checkout. `more`
- * adds files to upstream's first commit, to the fork's, and to upstream's next.
+ * adds files to upstream's first commit, to the fork's, and to upstream's next, which can also move
+ * and delete some.
  */
 export const forkRepo = (
   body: (repo: ForkRepo) => void,
-  more: { readonly upstream?: Files; readonly fork?: Files; readonly next?: Files } = {},
+  more: {
+    readonly upstream?: Files;
+    readonly fork?: Files;
+    readonly next?: Files;
+    readonly nextMoves?: Files;
+    readonly nextDrops?: ReadonlyArray<string>;
+  } = {},
 ) => {
   const root = NodeFS.realpathSync(
     NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "upstream-sync-fork-")),
@@ -76,6 +83,8 @@ export const forkRepo = (
     git("switch", "-q", "main");
     write("a.ts", "export const a = 2;\n");
     write("clean.ts", "export const one = 1;\n\n\n\n\nexport const two = 3;\n");
+    for (const [from, to] of Object.entries(more.nextMoves ?? {})) git("mv", from, to);
+    for (const file of more.nextDrops ?? []) git("rm", "-q", file);
     commit("upstream two", more.next);
     git("tag", NEW);
     git("update-ref", "refs/remotes/upstream/main", "main");
@@ -113,20 +122,39 @@ export interface ForkRepo {
   ) => { readonly status: number | null; readonly stdout: string; readonly out: string };
 }
 /**
- * A stand-in for mergiraf: a merge driver that takes the fork's side whole and calls it solved, but
- * for a file in `leaves`. As mergiraf does, it keeps each attempt under XDG_DATA_HOME. Its folder's
- * name holds what a shell would trip on.
+ * A stand-in for mergiraf: a merge driver that takes the fork's side whole, leaves a file of `leaves`
+ * in conflict, crashes on one of `fails`, and knows the answers to `KNOWN_CONFLICT`. It keeps each
+ * attempt under XDG_DATA_HOME, and its folder's name holds what a shell would trip on.
  */
-export const fakeMergiraf = (dir: string, leaves: ReadonlyArray<string> = []): string => {
+export const fakeMergiraf = (
+  dir: string,
+  leaves: ReadonlyArray<string> = [],
+  fails: ReadonlyArray<string> = [],
+): string => {
   const path = NodePath.join(dir, "..", "it's a folder", "mergiraf");
   NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
   NodeFS.writeFileSync(
     path,
     `#!/bin/sh
-while [ $# -gt 0 ] && [ "$1" != -p ]; do shift; done
-[ $# -gt 0 ] || exit 0
-[ -z "$XDG_DATA_HOME" ] || { mkdir -p "$XDG_DATA_HOME/mergiraf" && echo "$2" >> "$XDG_DATA_HOME/mergiraf/attempts"; }
-case " ${leaves.join(" ")} " in *" $2 "*) exit 1 ;; esac
+[ "$1" = merge ] || exit 0
+shift
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -t | -l) shift 2 ;;
+    -s) base_name="$2"; shift 2 ;;
+    -x) our_name="$2"; shift 2 ;;
+    -y) their_name="$2"; shift 2 ;;
+    -p) file="$2"; shift 2 ;;
+    --git) base="$2"; ours="$3"; theirs="$4"; shift 4 ;;
+    *) echo "unexpected argument '$1' found" >&2; exit 2 ;;
+  esac
+done
+case " ${fails.join(" ")} " in *" $file "*) echo "panicked on $file" >&2; exit 101 ;; esac
+[ -z "$XDG_DATA_HOME" ] || { mkdir -p "$XDG_DATA_HOME/mergiraf" && echo "$file" >> "$XDG_DATA_HOME/mergiraf/attempts"; }
+case " known-left.ts ${leaves.join(" ")} " in
+  *" $file "*) git merge-file -L "$our_name" -L "$base_name" -L "$their_name" "$ours" "$base" "$theirs"; exit 1 ;;
+esac
+[ "$file" != known-solved.ts ] || echo 'import { a, b, c } from "m";' > "$ours"
 `,
     { mode: 0o755 },
   );
