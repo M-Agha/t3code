@@ -6,7 +6,7 @@ import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { DIFF, diffBodies, seamLines } from "./git.ts";
+import { DIFF, diffBodies, lines, seamLines } from "./git.ts";
 import { forkRepo, NEW, OLD } from "./testing.ts";
 import {
   WIDE,
@@ -76,6 +76,7 @@ describe("target and Node", () => {
     expect(
       targetProblem("v0.1.11-nightly.20261120.4969", base, { ...ok, upstream: false }),
     ).toContain("not on upstream/main's history");
+    expect(targetProblem("v0.1.12-nightly.20261118.4864", base, ok)).toContain("not newer");
     // Twin tags: 4865 on 4864's commit is the same build under another number.
     expect(
       targetProblem("v0.1.11-nightly.20261118.4865", base, { ...ok, sameCommit: true }),
@@ -300,6 +301,7 @@ describe("the fork's tables", () => {
   it("reads production code only", () => {
     expect(isProduction("scripts/fork/upstream-sync.ts")).toBe(false);
     expect(isProduction("apps/server/src/persistence/Sqlite.test.ts")).toBe(false);
+    expect(isProduction("apps/server/README.md")).toBe(false);
     expect(isProduction("apps/server/src/decisions/ThreadDecisions.ts")).toBe(true);
   });
 });
@@ -353,6 +355,8 @@ describe("imports", () => {
       t: {
         "apps/web/tsconfig.json":
           '{\n  // comment\n  "compilerOptions": { "paths": { "~/*": ["./src/*"], "#env": ["./src/lib.ts"] } }\n}',
+        "tsconfig.json": '{ "compilerOptions": { "paths": { "@root/*": ["./tools/*"] } } }',
+        "tools/x.ts": "",
         "apps/web/src/lib.ts": "",
         // A vendored repo's package may share a name with one of the workspace's.
         ".repos/theirs/package.json": JSON.stringify({ name: "@t3tools/plain" }),
@@ -365,6 +369,8 @@ describe("imports", () => {
           exports: {
             "./*": { types: "./lib/*.ts", import: "./lib/*.ts" },
             "./other/*": "./elsewhere/*.ts",
+            "./closed": null,
+            "./inner": { browser: null, import: "./lib/x/y.ts" },
           },
         }),
         "packages/shared/lib/x/y.ts": "",
@@ -408,6 +414,14 @@ describe("imports", () => {
     expect(at("#internal")).toBe("unresolved");
     expect(at("@t3tools/shared/nope")).toBe("unresolved");
     expect(at("@t3tools/shared")).toBe("unresolved");
+    expect(at("@t3tools/shared/closed")).toBe("unresolved");
+    expect(at("@t3tools/shared/inner")).toEqual({ path: "packages/shared/lib/x/y.ts" });
+    // Only a key that ends in `*` stands for more than itself.
+    expect(at("@t3tools/contracts/nope")).toBe("unresolved");
+    expect(at("#env/nope")).toBe("unresolved");
+    // The nearest tsconfig.json alone counts, and at the root that is the root's.
+    expect(at("@root/x")).toBe("package");
+    expect(resolveSpec(repo, "t", "scripts/run.ts", "@root/x")).toEqual({ path: "tools/x.ts" });
     expect(at("effect/Effect")).toBe("package");
     expect(at("node:fs")).toBe("package");
   });
@@ -462,14 +476,14 @@ describe("the full suite", () => {
 describe("upstream files the fork changes", () => {
   it("flags moves, deletions and files both sides add, and keeps edits on both as hot", () => {
     const fork = parseNameStatus(
-      "M\ta.ts\nM\tb.ts\nD\tc.ts\nR090\td.ts\te.ts\nA\tf.ts\nA\tboth.ts\nA\tmoved-here.ts",
+      "M\ta.ts\nM\tb.ts\nD\tc.ts\nR090\td.ts\te.ts\nA\tf.ts\nA\tboth.ts\nA\tmoved-here.ts\nR090\tgone.ts\tkept.ts\nR090\tk.ts\tmet.ts",
     );
     const upstream = parseNameStatus(
-      "R100\ta.ts\ta2.ts\nM\tb.ts\nM\tc.ts\nM\td.ts\nA\tg.ts\nA\tboth.ts\nR100\tz.ts\tmoved-here.ts",
+      "R100\ta.ts\ta2.ts\nM\tb.ts\nM\tc.ts\nM\td.ts\nA\tg.ts\nA\tboth.ts\nR100\tz.ts\tmoved-here.ts\nD\tgone.ts\nA\tmet.ts",
     );
     const fates = upstreamFileFates(fork, upstream);
     expect(fates.hot).toEqual(["b.ts"]);
-    expect(fates.flags).toHaveLength(5);
+    expect(fates.flags).toHaveLength(7);
     expect(fates.flags[0]).toContain(
       "`a.ts`, which the fork has changed, moved upstream to `a2.ts`",
     );
@@ -477,6 +491,10 @@ describe("upstream files the fork changes", () => {
     expect(fates.flags[2]).toContain("the fork moves `d.ts` to `e.ts`");
     expect(fates.flags[3]).toContain("both add `both.ts`");
     expect(fates.flags[4]).toContain("both add `moved-here.ts`");
+    expect(fates.flags[5]).toContain(
+      "`gone.ts`, which the fork has moved to `kept.ts`, was deleted upstream",
+    );
+    expect(fates.flags[6]).toContain("both add `met.ts`");
   });
   it("reads each file's hunk lines, and never a header", () => {
     const diff = [
@@ -488,6 +506,7 @@ describe("upstream files the fork changes", () => {
       '+import { a } from "./a.ts";',
       " context",
       "--- a/not-a-header",
+      "+++ b/not-a-header",
       "diff --git a/gone.ts b/gone.ts",
       "--- a/gone.ts",
       "+++ /dev/null",
@@ -495,9 +514,14 @@ describe("upstream files the fork changes", () => {
       "-bye",
     ].join("\n");
     expect([...diffBodies(diff)]).toEqual([
-      ["x.ts", ['+import { a } from "./a.ts";', " context", "--- a/not-a-header"]],
+      [
+        "x.ts",
+        ['+import { a } from "./a.ts";', " context", "--- a/not-a-header", "+++ b/not-a-header"],
+      ],
       ["gone.ts", ["-bye"]],
     ]);
+    // What git prints nothing of is no line, not an empty one.
+    expect(lines("")).toEqual([]);
   });
   it("parses git's own diff whatever the user's prefix, driver or hunk-merging config", () => {
     scratchGit((run, dir) => {
@@ -557,6 +581,13 @@ describe("lint", () => {
     expect(lintFlags([], at(), at("0.2.0", "1.5.0"))).toEqual([
       "package.json @shadcn/lint 0.1.5 → 0.2.0 upstream: new lint rules possible; verify's check:changed lints the fork's files against it.",
       "pnpm-workspace.yaml catalog vite-plus 1.4.0 → 1.5.0 upstream: new lint rules possible; verify's check:changed lints the fork's files against it.",
+    ]);
+    const asDependency = (version: string) => ({
+      pkg: { dependencies: { "@shadcn/lint": version } },
+      workspace: workspace("1.4.0"),
+    });
+    expect(lintFlags([], asDependency("0.1.5"), asDependency("0.2.0"))).toEqual([
+      expect.stringContaining("package.json @shadcn/lint 0.1.5 → 0.2.0 upstream"),
     ]);
     // A version this cannot find at the target is said, never read as unchanged.
     const unfound = (tool: string) =>
@@ -647,6 +678,10 @@ describe("plan, in a repo of its own", () => {
     [`${SERVER}/config.ts`]: config("userdata", "statev2.sqlite"),
     [`${SERVER}/persistence/Migrations.ts`]: migrations('[1, "A", One]', '[2, "B", Two]'),
     [`${SERVER}/persistence/Migrations/001_A.ts`]: "sql`CREATE TABLE threads (id TEXT)`;\n",
+    [`${SERVER}/persistence/Migrations/002_B.ts`]:
+      "sql`CREATE TABLE runs (id TEXT)`;\nsql`CREATE TABLE tested (id TEXT)`;\n",
+    [`${SERVER}/steady.test.ts`]: "",
+    "docs/guide.md": "",
     [`${SERVER}/store.ts`]: "export const all = sql`SELECT id FROM threads`;\n",
     [`${SERVER}/store.test.ts`]: "export const all = sql`SELECT id FROM threads`;\n",
     [`${SERVER}/helper.ts`]: "export const helper = 1;\n",
@@ -796,7 +831,7 @@ describe("plan, in a repo of its own", () => {
         ]);
         for (const line of [
           "- upstream migration head: 2 → unknown",
-          "- the fork's tables: threads (",
+          "- the fork's tables: runs, threads (",
           `- the base ${OLD}: every recorded id is in its manifest under the same name (head 2)`,
           "- 1 upstream-changed file(s) imported",
           `### ${NEW}\n\nwhat is new`,
@@ -810,8 +845,10 @@ describe("plan, in a repo of its own", () => {
 
         // What it cannot find it says, rather than read it as nothing to do.
         git("switch", "-q", "main");
-        commit("upstream four", {
+        commit("feat: park by hand", {
           "package.json": manifest(">=1.3"),
+          // No path of a feature's, but one the fork changes.
+          "a.ts": "export const a = 4;\n",
           [`${SERVER}/config.ts`]: "export {};\n",
         });
         git("tag", "v0.1.19-nightly.20261230.7001");
@@ -819,6 +856,10 @@ describe("plan, in a repo of its own", () => {
         git("update-ref", "refs/remotes/upstream/main", "main");
         git("switch", "-q", "fork/main");
         write(`${SERVER}/fork/list.ts`, "export const list = sql`SELECT id FROM somewhere`;\n");
+        write(
+          `${SERVER}/edited.ts`,
+          'import { helper } from "./helper.ts";\nexport const x = helper;\n',
+        );
         commit("(fork) a query on no table of upstream's");
         const unsure = (nightly: string) =>
           sync(["plan", "--target", "v0.1.19-nightly.20261230.7001", "--nightly", nightly], {
@@ -831,6 +872,7 @@ describe("plan, in a repo of its own", () => {
           expect.arrayContaining([
             starts("is `>=1.3`, not one version: merge and verify compare exact versions only"),
             starts("the fork's production code holds SQL, yet names no upstream table"),
+            expect.stringMatching(/^`[0-9a-f]+ feat: park by hand`: read it; if upstream shipped/),
             starts("no longer names its state folder as `stateDir = join(…)`"),
             starts('no longer names its database as `dbPath = join(stateDir, "…")`'),
             starts("the installed Nightly no-nightly is not a fetched Nightly tag"),
@@ -850,7 +892,10 @@ describe("plan, in a repo of its own", () => {
             'import { helper } from "../helper.ts";\nimport { steady } from "../steady.ts";\nimport "../nowhere.ts";\nimport "./other.ts";\nimport "effect";\nexport const list = sql`SELECT id FROM threads`;\nexport const load = (name: string) => import(name);\n',
           [`${SERVER}/fork/other.ts`]: "",
           [`${SERVER}/edited.ts`]:
-            'import { helper } from "./helper.ts";\nexport const x = helper;\n',
+            'import { helper } from "./helper.ts";\nexport const x = helper;\nexport const runs = sql`SELECT id FROM runs`;\n',
+          // The fork's edits of a test and of a doc: no query it ships, no code it loads.
+          [`${SERVER}/steady.test.ts`]: "export const all = sql`SELECT id FROM tested`;\n",
+          "docs/guide.md": 'import { helper } from "./missing.ts"\n',
           [`${SERVER}/beside.ts`]: 'import { helper } from "./helper.ts";\nexport const y = 2;\n',
           [`${SERVER}/gone.ts`]: "export const gone = 2;\n",
           // Neither is fork code that runs on upstream's: a doc, and this folder's own scripts.
@@ -861,7 +906,7 @@ describe("plan, in a repo of its own", () => {
     );
   });
   it("refuses a base that is no Nightly below the fork, and a target nobody named", () => {
-    forkRepo(({ sync }) => {
+    forkRepo(({ git, sync }) => {
       const refused = (...args: string[]) => {
         const { status, out } = sync(["plan", ...args]);
         expect(status, out).toBe(2);
@@ -872,6 +917,19 @@ describe("plan, in a repo of its own", () => {
       expect(refused("--target", NEW, "--base", NEW)).toContain(`--base ${NEW} ${below}`);
       expect(refused("--nightly", "none")).toContain("no installed Nightly to target");
       expect(refused("--target", "main")).toContain("main is not an upstream Nightly tag");
+      expect(refused("--target", NEW, "--nightly", "none")).toContain("Migrations.ts missing at");
+      const tagged = (build: number, commit: string) => {
+        const tag = `v0.1.19-nightly.20261230.${build}`;
+        git("tag", tag, commit);
+        return tag;
+      };
+      const treeOnly = (...parents: string[]) =>
+        git("commit-tree", `${NEW}^{tree}`, "-m", "elsewhere", ...parents);
+      expect(refused("--target", tagged(7001, OLD))).toContain("tags the same commit as");
+      expect(refused("--target", tagged(7002, treeOnly()))).toContain("does not descend from");
+      expect(refused("--target", tagged(7003, treeOnly("-p", NEW)))).toContain(
+        "not on upstream/main's history",
+      );
       expect(refused("--tagret", NEW)).toMatch(/plan does not take --tagret\nusage: /);
     });
   });
