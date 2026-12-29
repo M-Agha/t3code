@@ -252,7 +252,12 @@ describe("verify, in a repo of its own", () => {
         );
         expect(out).toContain("run vp i if you have not since the merge");
         expect(out).toContain("- [ ] a.ts: merged by mergiraf alone");
-        expect(out).toContain("- [ ] slipped-in.ts: changed in the merge where nothing conflicted");
+        expect(out).toMatch(
+          /- \[ \] slipped-in\.ts: changed in the merge where nothing conflicted; .* a commit after it$/m,
+        );
+        expect(out).toMatch(
+          /- \[ \] FORK\.md: .* but for the line on the Nightly the fork sits on$/m,
+        );
         const plain = sync(["verify", "--target", NEW, "--resume"]).out;
         expect(plain).toContain(
           "mergiraf does not start here, so what it solved alone is not marked",
