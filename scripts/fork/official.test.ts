@@ -160,9 +160,10 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
         (at) => `statev2.sqlite_${at}`,
       );
       for (const name of [...backups, "../kept"]) box.file(`.t3/fork-install/backups/${name}`);
-      expect(await box.official(["install", NEW.fork, "--role", "installer"])).toMatchObject({
-        code: 0,
-      });
+      // By hand, which takes the newest build and opens the app too.
+      const run = await box.run("install.sh", ["--official", "--role", "installer"]);
+      expect(run).toMatchObject({ code: 0 });
+      expect(run.out).toContain("The app is open and shows our screens.");
       expect(box.state()).toMatchObject({
         app: `app ${NEW.app}`,
         desktopSettings: {
@@ -338,6 +339,10 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
       expect((await box.run("install.sh", ["--tundra"])).out).toContain("no Tundra build");
       expect(box.state().mode).toBe("official\n");
       expect(stops(box)).toEqual([]);
+      NodeFS.writeFileSync(`${box.ownRepo()}/release/Tundra-${OLD.fork}-arm64.zip`, "");
+      expect(await box.official(["leave"])).toMatchObject({ code: 0 });
+      expect(box.state()).toMatchObject({ mode: undefined, server: OLD.fork, running: true });
+      expect(box.state().desktopSettings).not.toHaveProperty("customFrontend");
     });
 
     it("builds for the official app: the guard and the download first, then no app of its own", async () => {
