@@ -426,6 +426,24 @@ it("reads stored text as plain words", () => {
   expect(ago(minutesAgo(125), NOW)).toBe("2 h 05 min ago");
 });
 
+it.each([
+  ["a statement after it", "Shall I merge it? The checks are green.", "Shall I merge it?"],
+  ["?!", "Shall I merge? Are you sure?!", "Are you sure?!"],
+  ["?)", "It is off. (Shall I go on?) Then I build.", "(Shall I go on?)"],
+  ['?"', 'It asks "Go on?" Then it waits.', 'It asks "Go on?"'],
+  ["a bracket in it", "It is off. Shall we (or can we?) build?", "Shall we (or can we?) build?"],
+  ["e.g.", "It is slow. A queue, e.g. SQS, for this?", "A queue, e.g. SQS, for this?"],
+  ["i.e.", "It is slow. One lane, i.e. no queue?", "One lane, i.e. no queue?"],
+  ["vs.", "It is slow. SQS vs. Redis?", "SQS vs. Redis?"],
+  ["etc.", "It is slow. Drop logs, etc. now?", "Drop logs, etc. now?"],
+])("finds the asking sentence with %s", (_, text, asked) => {
+  expect(askingSentence(text)).toBe(asked);
+});
+
+it("says how long ago", () => {
+  expect(ago(minutesAgo(125), NOW)).toBe("2 h 05 min ago");
+});
+
 it("says when the page is behind, and from when its reading is", () => {
   const fine = { connected: true, error: null, behind: false, readAt: "9:14 AM" };
   expect(pageNotice(fine)).toBeNull();

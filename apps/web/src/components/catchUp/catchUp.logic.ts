@@ -144,14 +144,20 @@ export const firstSentence = (text: string, limit = 150): string => {
   return cutAtWord(/^.+?[.!?](?=\s|$)/.exec(line)?.[0] ?? line, limit);
 };
 
-/** The asking sentence of a question: its last one that ends in "?". */
+/**
+ * Between two sentences: past a mark, or past a mark and what closes it, where no small letter goes
+ * on ("Shall we (or can we?) build?"). An abbreviation's dot ends none.
+ */
+const SENTENCE_END = /(?<=[.!?])(?<!\b(?:e\.g|i\.e|vs|etc)\.)\s+|(?<=[.!?][)"'”’]+)\s+(?!\p{Ll})/u;
+
+/** The asking sentence of a question: its last one that ends in "?", or in "?!", "?)" or '?"'. */
 export const askingSentence = (text: string, limit = 170): string => {
   const line = plain((text.split(/\n\s*\n/)[0] ?? "").split(/\bMy pick is\b/)[0] ?? "").replace(
     /^.*? asks: /,
     "",
   );
-  const sentences = line.split(/(?<=[.!?])\s+/);
-  return cutAtWord(sentences.findLast((one) => one.endsWith("?")) ?? line, limit);
+  const asking = line.split(SENTENCE_END).findLast((one) => /\?[!?)"'”’]*$/.test(one));
+  return cutAtWord(asking ?? line, limit);
 };
 
 export const plural = (count: number, one: string, many = `${one}s`) =>

@@ -104,6 +104,7 @@ reasons are the ones they accepted.
 | `(fork) catch-up: answer, Wrong and Bring back on the page, each held 10 seconds for its Undo`        | The catch-up page             |
 | `(fork) catch-up: agents give each question, choice and pull request a headline in plain words`       | The catch-up page             |
 | `(fork) catch-up: a dot inside a word does not cut a question short`                                  | The catch-up page             |
+| `(fork) catch-up: a question may end in ?!, and e.g. ends none`                                       | The catch-up page             |
 | `(fork) catch-up: a short answer stands in the middle of its button`                                  | The catch-up page             |
 | `(fork) phone: an iPad's mouse and keyboard work: the cursor, the buttons, Cmd+1 to 9`                | Tundra on the phone           |
 | `(fork) alerts: a question's alert shows the whole question and its choices`                          | Phone alerts                  |
@@ -4239,7 +4240,7 @@ speed up my flow"). One page answers it from stored data; it starts no agent tur
 - **Headlines** are an agent's plain words for one row: a field of `t3_question`'s `ask` and `decided` and of
   `link_pull_request` and `pull_request_create`, whose texts say what plain means and turn one builder's line
   into a plain one. Always asked for, never required: a session from before them still works, and the page
-  then falls back to the question's asking sentence (a dot in `notes.md` ends none), the choice's first
+  then falls back to the question's asking sentence (a dot in `notes.md` or `e.g.` ends none), the choice's first
   sentence or the pull request's title.
   `decided` answers how many it missed. A poor headline is trimmed to one line (`headlineOf`), never refused,
   so it cannot cost the question it came with. A revision keeps its own, so a rewind brings the earlier one
