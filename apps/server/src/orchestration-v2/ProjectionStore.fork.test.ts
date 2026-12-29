@@ -1,6 +1,7 @@
 import * as NodeUtil from "node:util";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   EventId,
@@ -14,8 +15,11 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Tracer from "effect/Tracer";
@@ -370,3 +374,22 @@ it.layer(layerTest)("a refused continuation's retry time", (it) => {
     }),
   );
 });
+
+// The fork runs forkLimitRecoveryCandidates.ts in its place, so git merges upstream's edits to this
+// one without a word. When this fails: carry upstream's change over there, then take the new hash.
+it.effect("upstream's candidates query is the one the fork's copy was made from", () =>
+  Effect.gen(function* () {
+    const files = yield* FileSystem.FileSystem;
+    const crypto = yield* Digest.Digest;
+    const text = yield* files.readFileString(`${import.meta.dirname}/ProjectionStore.ts`);
+    const from = text.indexOf("\n    const laterReset = sql`");
+    const to = text.indexOf("\n    const getLimitRecoveryWakeAt = ");
+    assert.isAbove(from, 0);
+    assert.isAbove(to, from);
+    const hash = yield* crypto.digest(
+      Digest.sha256,
+      new TextEncoder().encode(text.slice(from, to)),
+    );
+    assert.strictEqual(Hex.encode(hash).slice(0, 16), "25d6d93e25725813");
+  }).pipe(Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))),
+);

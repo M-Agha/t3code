@@ -94,9 +94,9 @@ import { truncatedCommandNotificationPrefix } from "@t3tools/shared/toolActivity
 import {
   latestRootProviderFailure,
   latestUnheldRun,
+  refusedContinuationRetryAt,
   runRanAfter,
   threadErrorSummary,
-  usageLimitRecoveryResetAt,
   usageLimitRunPresentedAsLatest,
 } from "@t3tools/shared/orchestrationV2ThreadError";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
@@ -134,6 +134,10 @@ import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@t3tools/shared/turnFoldReplies";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
 import { DELEGATED_TASK_MESSAGE_CONDITION } from "./delegatedTaskMessage.ts";
+import {
+  type ForkLimitRecoveryRow,
+  forkLimitRecoveryCandidates,
+} from "./forkLimitRecoveryCandidates.ts";
 import {
   DEFERRED_COMMAND_MESSAGE_CONDITION,
   JAVASCRIPT_TRIM_WHITESPACE,
@@ -272,13 +276,7 @@ export type ProjectionLimitRecoveryCandidate = Pick<
   readonly refusedContinuationOfRunId?: RunId;
 };
 
-type LimitRecoveryRow = ProjectionLimitRecoveryCandidate & {
-  readonly latestRunModel: string;
-  /** The model a resume starts with: the thread's own selection. */
-  readonly resumeModel: string;
-  /** The run the latest run continued after a usage limit, when it was such a continuation. */
-  readonly latestRunContinuationOfRunId: RunId | null;
-};
+type LimitRecoveryRow = ProjectionLimitRecoveryCandidate & { readonly latestRunModel: string };
 
 export type ProjectionThreadPullRequests = Pick<
   OrchestrationV2AppThread,
@@ -1106,7 +1104,11 @@ export interface ProjectionStoreV2Shape {
     readonly now: DateTime.Utc;
     readonly autoResume: boolean;
     readonly snooze: boolean;
-  }) => Effect.Effect<ReadonlyArray<LimitRecoveryRow>, ProjectionStoreV2Error>;
+    // Fork (Early resume on room): ForkLimitRecoveryRow is the fork's own columns.
+  }) => Effect.Effect<
+    ReadonlyArray<LimitRecoveryRow & ForkLimitRecoveryRow>,
+    ProjectionStoreV2Error
+  >;
   /** Epoch ms of the next armed reset or snooze end after `now`, when a waiting thread becomes a candidate. */
   readonly getLimitRecoveryWakeAt: (
     now: DateTime.Utc,
@@ -2152,10 +2154,7 @@ const overlayThreadUpdatedAt = <T extends { readonly updatedAt: DateTime.Utc }>(
     : { ...thread, updatedAt };
 };
 
-// A payload that is not JSON reaches here as null from the limit-recovery candidates query, and fails to decode.
-const decodeThreadRow = (
-  row: Omit<ThreadPayloadRow, "payload_json"> & { readonly payload_json: string | null },
-) =>
+const decodeThreadRow = (row: ThreadPayloadRow) =>
   decodeThreadPayload(row.payload_json).pipe(
     Effect.map((thread) => overlayThreadUpdatedAt(thread, row.updated_at)),
   );
@@ -7636,32 +7635,44 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ),
     );
 
-    // A refused continuation's retry time by its run id: a pure function of a history that a
-    // later run would change the id of. SQL cannot tell an early refusal from one after the
-    // kept reset without walking the chain, so the walk is kept, read once per run. Only a read
-    // that worked is remembered; one that failed is tried again and logged once per run.
-    const refusedRetryAtByRun = new Map<string, string | null>();
-    const unreadableRuns = new Set<string>();
-    // Threads whose row or failure item did not decode, logged once until they read or leave the query.
-    const unreadableThreads = new Set<string>();
-
     // The latest run's usage-limit reset is after the run ended.
     const laterReset = sql`COALESCE(julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(COALESCE(r.completed_at, r.requested_at)), 0)`;
     const refusedContinuation = sql`(
       json_extract(r.payload_json, '$.usageLimitContinuationOfRunId') IS NOT NULL AND NOT ${laterReset}
     )`;
+    // The refused continuation `from` retried, when it was one too; mirrors usageLimitRecoveryResetAt.
+    const refusedSourceOf = (alias: string, from: string) => {
+      const run = sql.literal(alias);
+      return sql`LEFT JOIN orchestration_v2_projection_runs ${run}
+        ON ${run}.run_id = json_extract(${sql.literal(from)}.payload_json, '$.usageLimitContinuationOfRunId')
+        AND ${run}.thread_id = t.thread_id
+        AND ${run}.status = 'failed'
+        AND json_extract(${run}.payload_json, '$.usageLimitContinuationOfRunId') IS NOT NULL
+        AND COALESCE((
+          SELECT json_extract(error.payload_json, '$.failure.class') = 'usage_limit'
+            AND NOT COALESCE(julianday(json_extract(error.payload_json, '$.failure.resetAt'))
+              > julianday(COALESCE(${run}.completed_at, ${run}.requested_at)), 0)
+          FROM orchestration_v2_projection_turn_items error
+          WHERE error.thread_id = t.thread_id AND error.run_id = ${run}.run_id
+            AND error.type = 'error' AND error.status = 'failed'
+            AND error.node_id IS json_extract(${run}.payload_json, '$.rootNodeId')
+          ORDER BY error.updated_at DESC, error.ordinal DESC, error.turn_item_id DESC
+          LIMIT 1
+        ), 0)`;
+    };
+
     const getLimitRecoveryCandidates = Effect.fn("ProjectionStore.getLimitRecoveryCandidates")(
       function* (options: Parameters<ProjectionStoreV2Shape["getLimitRecoveryCandidates"]>[0]) {
         const rows = yield* sql<{
           readonly thread_id: string;
-          readonly payload_json: string | null;
+          readonly payload_json: string;
           readonly updated_at: string;
           readonly run_id: string;
           readonly completed_at: string | null;
           readonly requested_at: string;
           readonly failure_payload_json: string;
           readonly continuation_of_run_id: string | null;
-          readonly refused: number;
+          readonly refusals: number;
           readonly run_model: string;
           readonly last_error: string | null;
         }>`
@@ -7669,10 +7680,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             json_extract(r.payload_json, '$.modelSelection.model') AS run_model,
             item.payload_json AS failure_payload_json,
             json_extract(r.payload_json, '$.usageLimitContinuationOfRunId') AS continuation_of_run_id,
-            ${refusedContinuation} AS refused,
+            CASE WHEN ${refusedContinuation}
+              THEN 1 + (c1.run_id IS NOT NULL) + (c2.run_id IS NOT NULL)
+              ELSE 0
+            END AS refusals,
             (
-              SELECT CASE WHEN json_valid(session.payload_json)
-                THEN json_extract(session.payload_json, '$.lastError') END
+              SELECT json_extract(session.payload_json, '$.lastError')
               -- Keep bindings outermost: one provider instance can hold every session.
               FROM orchestration_v2_projection_provider_session_bindings binding
               CROSS JOIN orchestration_v2_projection_provider_sessions session
@@ -7682,13 +7695,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ORDER BY session.updated_at DESC, session.provider_session_id DESC
               LIMIT 1
             ) AS last_error
-          -- A payload that is not JSON reads as null, so json_extract below cannot fail the whole
-          -- sweep; the row's decode fails instead, and only its thread is left out.
-          FROM (
-            SELECT thread_id, provider_instance_id, updated_at, deleted_at, archived_at,
-              CASE WHEN json_valid(payload_json) THEN payload_json END AS payload_json
-            FROM orchestration_v2_projection_threads
-          ) t
+          FROM orchestration_v2_projection_threads t
           INNER JOIN orchestration_v2_projection_runs r ON r.run_id = (
             SELECT latest.run_id FROM orchestration_v2_projection_runs latest
             WHERE latest.thread_id = t.thread_id
@@ -7710,6 +7717,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ORDER BY error.updated_at DESC, error.ordinal DESC, error.turn_item_id DESC
             LIMIT 1
           )
+          ${refusedSourceOf("c1", "r")}
+          ${refusedSourceOf("c2", "c1")}
+          ${refusedSourceOf("c3", "c2")}
           WHERE t.deleted_at IS NULL
             AND ${options.threadId === undefined ? sql`1` : sql`t.thread_id = ${options.threadId}`}
             AND t.provider_instance_id = r.provider_instance_id
@@ -7732,7 +7742,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ? sql`(julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)})
                   OR (json_extract(item.payload_json, '$.failure.resetAt') IS NULL
                       AND julianday(r.completed_at) > julianday(${DateTime.formatIso(options.now)}, '-7 days')))`
-                : sql`(${laterReset} OR ${refusedContinuation})
+                : sql`(${laterReset} OR (${refusedContinuation} AND c3.run_id IS NULL))
             AND t.archived_at IS NULL
             AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
             AND json_extract(t.payload_json, '$.handoff.state') IS NOT 'departed'
@@ -7794,23 +7804,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ORDER BY t.thread_id
         `;
         const candidates: Array<LimitRecoveryRow> = [];
-        const seenRefusedRuns = new Set<string>();
-        const undecoded = new Set<string>();
         for (const row of rows) {
           // One undecodable thread must not hide the others' limits, or stop the server from starting.
           const decoded = yield* Effect.all([
             decodeThreadRow(row),
             decodeTurnItemPayload(row.failure_payload_json),
           ]).pipe(
-            Effect.tapError((cause) => {
-              undecoded.add(row.thread_id);
-              if (unreadableThreads.has(row.thread_id)) return Effect.void;
-              unreadableThreads.add(row.thread_id);
-              return Effect.logWarning("Skipped an unreadable thread during usage-limit recovery", {
+            Effect.tapError((cause) =>
+              Effect.logWarning("Skipped an unreadable thread during usage-limit recovery", {
                 threadId: row.thread_id,
                 cause,
-              });
-            }),
+              }),
+            ),
             Effect.option,
           );
           if (Option.isNone(decoded)) continue;
@@ -7821,50 +7826,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           );
           if (summary.lastErrorClass !== "usage_limit") continue;
           const refusedSource =
-            !options.activeLimitsOnly && row.refused === 1 ? row.continuation_of_run_id : null;
-          // A refused continuation retries on the decider's own schedule, or keeps the reset of
-          // a resume refused before it; null once recovery gives up.
-          let refusedRetryAt: string | null = null;
-          if (refusedSource !== null) {
-            seenRefusedRuns.add(row.run_id);
-            const known = refusedRetryAtByRun.get(row.run_id);
-            if (known !== undefined) refusedRetryAt = known;
-            else {
-              // A history that does not read leaves out this thread this time, not the others.
-              const read = yield* getThreadRecords(thread.id, ["runs", "turnItems"], {
-                turnItemTypes: ["error"],
-                turnItemStatuses: ["failed"],
-              }).pipe(
-                Effect.map((records) =>
-                  usageLimitRecoveryResetAt(
-                    records.runs.find((run) => run.id === row.run_id) ?? null,
-                    records.runs,
-                    records.turnItems,
-                  ),
-                ),
-                Effect.exit,
-              );
-              if (read._tag === "Failure") {
-                if (!unreadableRuns.has(row.run_id)) {
-                  unreadableRuns.add(row.run_id);
-                  yield* Effect.logWarning("orchestration-v2.limit-recovery.history-unreadable", {
-                    threadId: thread.id,
-                    cause: read.cause,
-                  });
-                }
-                continue;
-              }
-              refusedRetryAt = read.value;
-              refusedRetryAtByRun.set(row.run_id, refusedRetryAt);
-            }
-            if (refusedRetryAt === null) continue;
-          }
+            !options.activeLimitsOnly && row.refusals > 0 ? row.continuation_of_run_id : null;
           candidates.push({
             id: thread.id,
             providerInstanceId: thread.providerInstanceId,
             status: "failed",
             lastErrorClass: summary.lastErrorClass,
-            usageLimitResetAt: refusedSource !== null ? refusedRetryAt : summary.usageLimitResetAt,
+            usageLimitResetAt:
+              refusedSource !== null
+                ? refusedContinuationRetryAt(
+                    DateTime.makeUnsafe(row.completed_at ?? row.requested_at),
+                    row.refusals,
+                  )
+                : summary.usageLimitResetAt,
             ...(refusedSource === null
               ? {}
               : { refusedContinuationOfRunId: RunId.make(refusedSource) }),
@@ -7873,9 +7847,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ? { latestRunRequestedAt: DateTime.makeUnsafe(row.requested_at) }
               : {}),
             latestRunModel: row.run_model,
-            resumeModel: thread.modelSelection.model,
-            latestRunContinuationOfRunId:
-              row.continuation_of_run_id === null ? null : RunId.make(row.continuation_of_run_id),
             latestRunCompletedAt:
               row.completed_at === null ? null : DateTime.makeUnsafe(row.completed_at),
             updatedAt: thread.updatedAt,
@@ -7885,17 +7856,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             limitRecovery: thread.limitRecovery ?? null,
             snoozedUntil: thread.snoozedUntil ?? null,
           });
-        }
-        // A full read names every refused thread still waiting; the rest left the query.
-        if (options.threadId === undefined && !options.activeLimitsOnly) {
-          for (const runs of [refusedRetryAtByRun.keys(), unreadableRuns.values()])
-            for (const runId of runs)
-              if (!seenRefusedRuns.has(runId)) {
-                refusedRetryAtByRun.delete(runId);
-                unreadableRuns.delete(runId);
-              }
-          for (const threadId of unreadableThreads)
-            if (!undecoded.has(threadId)) unreadableThreads.delete(threadId);
         }
         return candidates;
       },
@@ -15477,7 +15437,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getRuntimeRequest: readOnReader(getRuntimeRequest),
       getPlan: readOnReader(getPlan),
       getProviderControlContext: readOnReader(getProviderControlContext),
-      getLimitRecoveryCandidates: readOnReader(getLimitRecoveryCandidates),
+      // Fork (Early resume on room): the fork's query and loop, in place of the one above.
+      getLimitRecoveryCandidates: readOnReader(
+        forkLimitRecoveryCandidates(getLimitRecoveryCandidates, {
+          sql,
+          getThreadRecords,
+          decodeThreadRow,
+          decodeTurnItemPayload,
+          setupError: (cause) => new ProjectionStoreSetupError({ cause }),
+        }),
+      ),
       getLimitRecoveryWakeAt: readOnReader(getLimitRecoveryWakeAt),
       getRecoveryThreadIds: readOnReader(getRecoveryThreadIds),
       endDeletedThreadProviderWork,

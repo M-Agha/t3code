@@ -165,7 +165,7 @@ export function usageLimitRecoveryResetAt(
 }
 
 /** When recovery retries a continuation refused `refusals` times in a row; null once it gives up. */
-function refusedContinuationRetryAt(endedAt: DateTime.Utc, refusals: number): string | null {
+export function refusedContinuationRetryAt(endedAt: DateTime.Utc, refusals: number): string | null {
   const minutes = REFUSED_CONTINUATION_BACKOFF_MINUTES[refusals - 1];
   return minutes === undefined ? null : DateTime.formatIso(DateTime.add(endedAt, { minutes }));
 }
