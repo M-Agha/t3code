@@ -8,6 +8,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { fail, git, ROOT_DIR } from "./git.ts";
+import { union } from "./losses.ts";
 
 const WEB = "@t3tools/web";
 const SERVER = "t3";
@@ -50,8 +51,23 @@ export const requireVp = (root: string): string => {
 
 /** The running children. Each leads a process group of its own: `vp` alone does not pass a signal on to Vitest. */
 const children = new Set<NodeChildProcess.ChildProcess>();
-/** A signal (a `kill`, a closed terminal) stops every child's group, then ends this process by that signal. */
-export const stopChildrenOnSignal = (): void => {
+/** What to put back when this process ends before the step that changed it has. */
+const undos = new Set<() => void>();
+const undoAll = (): void => {
+  for (const undo of undos) undo();
+  undos.clear();
+};
+/** Has `undo` run should `fail` or a signal end this process; the function it returns calls that off. */
+export const undoneOnExit = (undo: () => void): (() => void) => {
+  undos.add(undo);
+  return () => undos.delete(undo);
+};
+/**
+ * A signal (a `kill`, a closed terminal) stops every child's group, puts back what `undoneOnExit`
+ * holds, then ends this process by that signal.
+ */
+export const cleanUpOnExit = (): void => {
+  process.once("exit", undoAll);
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
     // `once` has removed the listener when it runs, so the signal's default action ends the process.
     process.once(signal, () => {
@@ -63,13 +79,16 @@ export const stopChildrenOnSignal = (): void => {
           // The group has ended.
         }
       }
+      undoAll();
       process.kill(process.pid, signal);
     });
 };
 export interface Ended {
   /** Null when a signal ended it, or it never started. */
   readonly exit: number | null;
+  /** Both streams as they came; `stdout` is the first alone. */
   readonly output: string;
+  readonly stdout: string;
 }
 /** Runs a command to its end, its output held, or shown as it comes with `show`. */
 export const runChild = (
@@ -86,16 +105,24 @@ export const runChild = (
     });
     children.add(child);
     const output: Buffer[] = [];
+    const stdout: Buffer[] = [];
     const take = (chunk: Buffer) => {
       output.push(chunk);
       if (options.show === true) process.stdout.write(chunk);
     };
-    child.stdout.on("data", take);
+    child.stdout.on("data", (chunk: Buffer) => {
+      stdout.push(chunk);
+      take(chunk);
+    });
     child.stderr.on("data", take);
     // A child that never started emits `error` and may not emit `close`; the first one counts.
     const end = (exit: number | null, note = "") => {
       children.delete(child);
-      resolve({ exit, output: Buffer.concat(output).toString() + note });
+      resolve({
+        exit,
+        output: Buffer.concat(output).toString() + note,
+        stdout: Buffer.concat(stdout).toString(),
+      });
     };
     child.on("error", (error) => end(null, error.message));
     child.on("close", (exit) => end(exit));
@@ -112,6 +139,36 @@ export interface FileRun {
 }
 /** Test files by their path from the repo root. */
 export type Report = Readonly<Record<string, FileRun>>;
+/**
+ * Two runs of one file as one, which has every failure of either. A test one of them skipped and the
+ * other ran did run: so this Mac answers for what GitHub skipped.
+ */
+export const joinRuns = (one: FileRun | undefined, other: FileRun): FileRun => {
+  if (one === undefined) return other;
+  const failed = [
+    ...one.failed,
+    ...other.failed.filter(
+      ({ test, message }) =>
+        !one.failed.some((had) => had.test === test && had.message === message),
+    ),
+  ];
+  const passed = union(one.passed, other.passed);
+  const ran = new Set([...passed, ...failed.map(({ test }) => test)]);
+  const errors = new Set([one.error, other.error].filter((error) => error !== null));
+  return {
+    passed,
+    skipped: union(one.skipped, other.skipped).filter((test) => !ran.has(test)),
+    failed,
+    error: errors.size === 0 ? null : [...errors].join("; "),
+  };
+};
+/** Several reports as one: a file in more than one of them has all its runs joined. */
+export const joinReports = (reports: Iterable<Report>): Record<string, FileRun> => {
+  const files: Record<string, FileRun> = {};
+  for (const report of reports)
+    for (const [file, run] of Object.entries(report)) files[file] = joinRuns(files[file], run);
+  return files;
+};
 
 interface VitestReport {
   readonly testResults?: ReadonlyArray<{
@@ -173,28 +230,19 @@ export const readReport = (
     }));
     const failed = named.filter((test) => test.status === "failed");
     const path = NodePath.relative(root, file.name);
-    // Two Vitest projects can each run one file (web's unit and browser): one entry holds both.
-    const had = files[path];
-    files[path] = {
-      passed: [
-        ...(had?.passed ?? []),
-        ...named.filter((test) => test.status === "passed").map((test) => test.name),
-      ],
-      skipped: [
-        ...(had?.skipped ?? []),
-        ...named
-          .filter((test) => test.status !== "passed" && test.status !== "failed")
-          .map((test) => test.name),
-      ],
-      failed: [
-        ...(had?.failed ?? []),
-        ...failed.map(({ name, message }) => ({ test: name, message })),
-      ],
+    // Two Vitest projects of one config could each run a file; none do today (web's unit and browser
+    // projects have no file in common).
+    files[path] = joinRuns(files[path], {
+      passed: named.filter((test) => test.status === "passed").map((test) => test.name),
+      skipped: named
+        .filter((test) => test.status !== "passed" && test.status !== "failed")
+        .map((test) => test.name),
+      failed: failed.map(({ name, message }) => ({ test: name, message })),
       error:
         file.status === "failed" && failed.length === 0
           ? line(file.message) || "failed with no failed test"
-          : (had?.error ?? null),
-    };
+          : null,
+    });
   }
   const homeless: string[] = [];
   for (const { message, origin } of unhandledErrors(output)) {
@@ -327,31 +375,32 @@ const runTests = async (
 
 /** What a run has so far, saved as each part ends. */
 export interface Progress {
-  readonly format: 1;
+  readonly format: 2;
   readonly commit: string;
   readonly target: string;
   /** Whether check:changed passed; null until it ran. */
   checked: boolean | null;
   readonly units: Record<string, UnitRun>;
-  /** Each failed file's second run, alone at HEAD, and its run at the target; null: no report. */
+  /** Each failed file's second run, alone at HEAD, by `keyOf`; null: no report. */
   readonly alone: Record<string, FileRun | null>;
-  readonly atTarget: Record<string, FileRun | null>;
+  /** The same for each file another commit was asked about, by that commit. */
+  readonly asked: Record<string, Record<string, FileRun | null>>;
 }
 export const freshProgress = (commit: string, target: string): Progress => ({
-  format: 1,
+  format: 2,
   commit,
   target,
   checked: null,
   units: {},
   alone: {},
-  atTarget: {},
+  asked: {},
 });
 /** The saved run at `path` when it is one of this commit onto this target, or why it cannot go on. */
 export const savedProgress = (path: string, commit: string, target: string): Progress | string => {
   if (!NodeFS.existsSync(path)) return "no run is saved";
   try {
     const saved: Progress = JSON.parse(NodeFS.readFileSync(path, "utf8"));
-    if (saved.format !== 1) return "the saved run is another version's";
+    if (saved.format !== 2) return "the saved run is another version's";
     return saved.commit === commit && saved.target === target
       ? saved
       : `the saved run is of ${saved.commit.slice(0, 11)}, not of ${commit.slice(0, 11)}`;
@@ -367,34 +416,51 @@ export const saveProgress = (path: string, progress: Progress): void => {
   NodeFS.renameSync(writing, path);
 };
 
-export interface Sorted {
+/** One test file as a package runs it; null: Vitest runs it from the repo root. */
+export interface TestFile {
   readonly pkg: string | null;
   readonly file: string;
+}
+export const keyOf = ({ pkg, file }: TestFile): string => `${pkg ?? "root"}: ${file}`;
+export interface Sorted extends TestFile {
   /** Null for a failure outside every test. */
   readonly test: string | null;
   readonly message: string;
 }
+/** A failure's message without what each run makes anew: temporary paths, ids, ports, times. */
+const lasting = (message: string): string =>
+  message
+    .replace(/(?:\/private)?\/(?:var\/folders|tmp)\/[^\s"'`)]+/g, "<tmp>")
+    .replace(/\b[0-9a-f]{8}(?:-?[0-9a-f]{4}){3}-?[0-9a-f]{12}\b/gi, "<id>")
+    .replace(/:\d{4,5}\b/g, ":<port>")
+    .replace(/\b\d+(?:\.\d+)? ?m?s\b/g, "<time>");
+/** A failure the target has too, with the message it has there. */
+export interface Otherwise extends Sorted {
+  readonly there: string;
+}
 /**
  * Whose each failure is, by evidence alone: unsteady only when that very test ran and passed by
- * itself, upstream's own only when it fails at the target too; everything else is new.
+ * itself, upstream's own only when it fails at the target too and says the same; `otherwise` when it
+ * says something else there, which may hide what the fork broke; everything else is new.
  */
 export const sortFailures = (
-  failing: ReadonlyArray<{
-    readonly pkg: string | null;
-    readonly file: string;
-    readonly run: FileRun;
-  }>,
+  failing: ReadonlyArray<TestFile & { readonly run: FileRun }>,
   alone: Readonly<Record<string, FileRun | null>>,
   atTarget: Readonly<Record<string, FileRun | null>>,
-): { readonly fresh: Sorted[]; readonly upstream: Sorted[]; readonly unsteady: Sorted[] } => {
-  const sorted: Record<"fresh" | "upstream" | "unsteady", Sorted[]> = {
-    fresh: [],
-    upstream: [],
-    unsteady: [],
-  };
+): {
+  readonly fresh: Sorted[];
+  readonly upstream: Sorted[];
+  readonly unsteady: Sorted[];
+  readonly otherwise: Otherwise[];
+} => {
+  const fresh: Sorted[] = [];
+  const upstream: Sorted[] = [];
+  const unsteady: Sorted[] = [];
+  const otherwise: Otherwise[] = [];
   for (const { pkg, file, run } of failing) {
-    const again = alone[file] ?? null;
-    const there = atTarget[file] ?? null;
+    const key = keyOf({ pkg, file });
+    const again = alone[key] ?? null;
+    const target = atTarget[key] ?? null;
     // One that fails only alone is no steadier for having passed among the others: it is sorted too.
     const failures = new Map<string | null, string>();
     for (const one of [run, again]) {
@@ -406,19 +472,18 @@ export const sortFailures = (
         test === null
           ? again !== null && again.error === null && again.passed.length > 0
           : again !== null && passesIn(again, test);
-      const theirs =
+      const there =
         test === null
-          ? there !== null && there.error !== null && there.error === message
-          : there !== null && there.failed.some((failure) => failure.test === test);
-      sorted[steady ? "unsteady" : theirs ? "upstream" : "fresh"].push({
-        pkg,
-        file,
-        test,
-        message,
-      });
+          ? [target?.error ?? null].filter((error) => error !== null)
+          : (target?.failed ?? []).filter((one) => one.test === test).map((one) => one.message);
+      const failure = { pkg, file, test, message };
+      if (steady) unsteady.push(failure);
+      else if (there[0] === undefined) fresh.push(failure);
+      else if (there.some((said) => lasting(said) === lasting(message))) upstream.push(failure);
+      else otherwise.push({ ...failure, there: there[0] });
     }
   }
-  return sorted;
+  return { fresh, upstream, unsteady, otherwise };
 };
 /** A failed file's tests that did not pass when it ran alone: only these ask the target. */
 const stillFails = (run: FileRun, again: FileRun | null): boolean =>
@@ -427,19 +492,17 @@ const stillFails = (run: FileRun, again: FileRun | null): boolean =>
   run.failed.some(({ test }) => !passesIn(again, test)) ||
   (run.error !== null && again.passed.length === 0);
 
-/** Every file the units reported, with the package that ran it. A file two units ran keeps its worse run. */
-const filesOf = (
-  units: ReadonlyArray<Unit>,
-  runs: Readonly<Record<string, UnitRun>>,
-): Map<string, { readonly pkg: string | null; readonly run: FileRun }> => {
-  const files = new Map<string, { readonly pkg: string | null; readonly run: FileRun }>();
-  for (const { id, pkg } of units)
-    for (const [file, run] of Object.entries(runs[id]?.files ?? {})) {
-      const had = files.get(file);
-      if (had === undefined || (isFailing(run) && !isFailing(had.run)))
-        files.set(file, { pkg, run });
+/** Each file's run in each package that ran it, by `keyOf`. */
+const runsByPackage = (
+  parts: Iterable<{ readonly pkg: (file: string) => string | null; readonly files: Report }>,
+): Map<string, TestFile & { readonly run: FileRun }> => {
+  const runs = new Map<string, TestFile & { readonly run: FileRun }>();
+  for (const { pkg, files } of parts)
+    for (const [file, run] of Object.entries(files)) {
+      const its = { pkg: pkg(file), file };
+      runs.set(keyOf(its), { ...its, run: joinRuns(runs.get(keyOf(its))?.run, run) });
     }
-  return files;
+  return runs;
 };
 
 /** Runs no sorting can answer for: one without a report, or that failed for a reason no file carries. */
@@ -487,15 +550,6 @@ export const macUnits = (
     slots: pkg === SERVER ? 1 : SLOTS_PER_SCRIPT,
   }));
 };
-/** A file GitHub ran and this machine ran too: here answers for the tests skipped there, and clears no failure. */
-export const fill = (there: FileRun, here: FileRun): FileRun => ({
-  passed: [...new Set([...there.passed, ...here.passed])],
-  skipped: there.skipped.filter(
-    (test) => !here.passed.includes(test) && !here.failed.some((failure) => failure.test === test),
-  ),
-  failed: [...there.failed, ...here.failed],
-  error: there.error ?? here.error,
-});
 /** The workspace package whose `test` script runs a file: the nearest one above it that has the script. */
 const packageAbove = (packages: ReadonlyArray<string>) => {
   const nameAt = (dir: string): string | null => {
@@ -517,11 +571,88 @@ const packageAbove = (packages: ReadonlyArray<string>) => {
   };
 };
 
+/** Another commit, checked out and installed beside this checkout while it is asked. */
+export interface Elsewhere {
+  readonly sha: string;
+  /** As in "the target's worktree" and "alone at the target". */
+  readonly name: string;
+  readonly where: string;
+  readonly dir: string;
+}
+export interface Worktrees {
+  /** Checks it out and installs it, once. */
+  readonly open: (at: Elsewhere) => Promise<void>;
+  /** Removes those that were opened. A run that ends before this leaves them to `verify --resume`. */
+  readonly close: () => void;
+}
+export const worktrees = (): Worktrees => {
+  const opened = new Set<string>();
+  return {
+    open: async ({ sha, name, dir }) => {
+      if (opened.has(dir)) return;
+      // One a killed run left behind serves again; anything else there is not this tool's to touch.
+      const left = NodeFS.existsSync(dir);
+      if (
+        left &&
+        !git("worktree", "list", "--porcelain").includes(`worktree ${dir}\nHEAD ${sha}\n`)
+      )
+        fail(
+          `${dir} is in the way of ${name}'s worktree: look at it, move it, then verify --resume`,
+        );
+      if (!left) git("worktree", "add", "--quiet", "--detach", dir, sha);
+      console.log(`== installing ${name} in ${dir}`);
+      const install = await runChild(
+        NodePath.join(ROOT_DIR, "node_modules/.bin/vp"),
+        ["i", "--frozen-lockfile"],
+        { cwd: dir, env: nodeEnv(dir) },
+      );
+      if (install.exit !== 0) {
+        process.stdout.write(install.output);
+        fail(`could not install ${name} in ${dir}: fix it there, then verify --resume`);
+      }
+      opened.add(dir);
+    },
+    close: () => {
+      for (const dir of opened) git("worktree", "remove", "--force", dir);
+      opened.clear();
+    },
+  };
+};
+/** One file run by itself, nothing beside it: that is what tells a failure from a crowded machine's. */
+const runAlone = async (root: string, its: TestFile, where: string): Promise<FileRun | null> => {
+  const { files, output, exit } = await runTests(root, requireVp(root), {
+    pkg: its.pkg,
+    args: [NodePath.join(root, its.file)],
+  });
+  const run = files?.[its.file] ?? null;
+  console.log(
+    `== ${its.file} alone ${where}: ${run === null ? `no report (exit ${exit})` : isFailing(run) ? "fails" : "passes"}`,
+  );
+  if (run === null || isFailing(run)) process.stdout.write(output);
+  return run;
+};
+/** Asks another commit for a file's run, once. Null when it gave no report, or has no such file. */
+export type Ask = (at: Elsewhere, its: TestFile) => Promise<FileRun | null>;
+export const asker =
+  (progress: Progress, save: () => void, { open }: Worktrees): Ask =>
+  async (at, its) => {
+    const asked = (progress.asked[at.sha] ??= {});
+    const had = asked[keyOf(its)] ?? null;
+    if (had !== null || git("ls-tree", "--name-only", at.sha, "--", its.file) === "") return had;
+    await open(at);
+    const run = await runAlone(at.dir, its, at.where);
+    asked[keyOf(its)] = run;
+    save();
+    return run;
+  };
+
 export interface SuiteResult {
   readonly sorted: ReturnType<typeof sortFailures>;
   /** Failed on GitHub and passed alone here: its machine's or its system's, which only GitHub can tell. */
   readonly onlyGitHub: ReadonlyArray<Sorted>;
   readonly files: ReadonlyMap<string, FileRun>;
+  /** The package that ran a file. */
+  readonly packageOf: (file: string) => string | null;
   readonly unread: ReadonlyArray<string>;
   /** Test files of `expected` that no run reported. */
   readonly neverRan: ReadonlyArray<string>;
@@ -537,17 +668,17 @@ export const runSuite = async (options: {
   readonly github: Readonly<Record<string, UnitRun>> | null;
   /** Every test file at HEAD that must run. */
   readonly expected: ReadonlyArray<string>;
-  readonly targetSha: string;
-  /** Where the target is checked out while it is asked, beside this checkout. */
-  readonly targetDir: string;
+  readonly target: Elsewhere;
+  readonly ask: Ask;
   readonly progress: Progress;
   readonly save: () => void;
 }): Promise<SuiteResult> => {
-  const { progress, save, targetSha, targetDir } = options;
+  const { progress, save, target, ask } = options;
   const vp = requireVp(ROOT_DIR);
   const runUnits = (units: ReadonlyArray<Unit>) =>
     inSlots(
-      units.filter(({ id }) => (progress.units[id]?.files ?? null) === null),
+      // One no sorting can answer for runs again too: a report alone does not settle it.
+      units.filter((unit) => unreadRuns([unit], progress.units).length > 0),
       suiteWidth(NodeOS.availableParallelism()) * SLOTS_PER_SCRIPT,
       async (unit) => {
         // Its output waits for its end, so this line is what shows a run that hangs.
@@ -568,17 +699,18 @@ export const runSuite = async (options: {
     );
   const packageOf = packageAbove(options.packages);
   const jobs = Object.entries(options.github ?? {});
-  const github: Report = Object.fromEntries(
-    jobs.flatMap(([, run]) => Object.entries(run.files ?? {})),
-  );
+  const github: Report = joinReports(jobs.map(([, run]) => run.files ?? {}));
   const units =
     options.github === null
       ? suiteUnits(options.packages)
       : macUnits(github, options.expected, packageOf, ROOT_DIR);
   await runUnits(units);
-  const ran = filesOf(units, progress.units);
+  const reportsOf = (some: ReadonlyArray<Unit>) =>
+    some.map(({ id, pkg }) => ({ pkg: () => pkg, files: progress.units[id]?.files ?? {} }));
+  const ran = joinReports(reportsOf(units).map(({ files }) => files));
   const leftOver = options.expected.filter(
-    (file) => !ran.has(file) && (github[file] === undefined || github[file].skipped.length > 0),
+    (file) =>
+      ran[file] === undefined && (github[file] === undefined || github[file].skipped.length > 0),
   );
   // A package that wrote no report has run nothing known: its files are its failure, not left over.
   const silent = units.some(({ id }) => (progress.units[id]?.files ?? null) === null);
@@ -590,67 +722,35 @@ export const runSuite = async (options: {
   };
   const all = leftOver.length > 0 && !silent ? [...units, root] : units;
   await runUnits(all.slice(units.length));
-  const files = filesOf(all, progress.units);
-  for (const [file, run] of Object.entries(github)) {
-    const here = files.get(file);
-    files.set(file, {
-      pkg: here?.pkg ?? packageOf(file),
-      run: here === undefined ? run : fill(run, here.run),
-    });
-  }
-  const failing = [...files]
-    .filter(([, { run }]) => isFailing(run))
-    .map(([file, { pkg, run }]) => ({ pkg, file, run }));
-
-  // One at a time, nothing beside it: that is what tells a failure from a crowded machine's.
-  const alone = async (
-    root: string,
-    its: { readonly pkg: string | null; readonly file: string },
-    where: string,
-  ): Promise<FileRun | null> => {
-    const {
-      files: report,
-      output,
-      exit,
-    } = await runTests(root, requireVp(root), {
-      pkg: its.pkg,
-      args: [NodePath.join(root, its.file)],
-    });
-    const run = report?.[its.file] ?? null;
-    console.log(
-      `== ${its.file} alone ${where}: ${run === null ? `no report (exit ${exit})` : isFailing(run) ? "fails" : "passes"}`,
-    );
-    if (run === null || isFailing(run)) process.stdout.write(output);
-    return run;
-  };
+  const runs = [...runsByPackage([...reportsOf(all), { pkg: packageOf, files: github }]).values()];
+  const failing = runs.filter(({ run }) => isFailing(run));
   for (const its of failing) {
-    if ((progress.alone[its.file] ?? null) !== null) continue;
-    progress.alone[its.file] = await alone(ROOT_DIR, its, "at HEAD");
+    if ((progress.alone[keyOf(its)] ?? null) !== null) continue;
+    progress.alone[keyOf(its)] = await runAlone(ROOT_DIR, its, "at HEAD");
     save();
   }
-  const ask = failing.filter(
-    ({ file, run }) =>
-      stillFails(run, progress.alone[file] ?? null) && (progress.atTarget[file] ?? null) === null,
+  for (const its of failing)
+    if (stillFails(its.run, progress.alone[keyOf(its)] ?? null)) await ask(target, its);
+  const { unsteady, ...sorted } = sortFailures(
+    failing,
+    progress.alone,
+    progress.asked[target.sha] ?? {},
   );
-  const there = ask.filter(
-    ({ file }) => git("ls-tree", "--name-only", targetSha, "--", file) !== "",
-  );
-  if (there.length > 0)
-    await atTarget(targetSha, targetDir, async () => {
-      for (const its of there) {
-        progress.atTarget[its.file] = await alone(targetDir, its, "at the target");
-        save();
-      }
-    });
-  const { unsteady, ...sorted } = sortFailures(failing, progress.alone, progress.atTarget);
   const byGitHub = ({ file, test }: Sorted) =>
     test === null
       ? (github[file]?.error ?? null) !== null
       : (github[file]?.failed.some((failure) => failure.test === test) ?? false);
+  const files = new Map<string, FileRun>();
+  for (const { run, ...its } of runs) {
+    // One that broke outside its tests named none of them; the run alone does.
+    const again = run.error === null ? null : (progress.alone[keyOf(its)] ?? null);
+    files.set(its.file, joinRuns(files.get(its.file), again === null ? run : joinRuns(run, again)));
+  }
   return {
     sorted: { ...sorted, unsteady: unsteady.filter((one) => !byGitHub(one)) },
     onlyGitHub: unsteady.filter(byGitHub),
-    files: new Map([...files].map(([file, { run }]) => [file, run])),
+    files,
+    packageOf: (file) => runs.find((one) => one.file === file)?.pkg ?? null,
     unread: [
       ...unreadRuns(all, progress.units),
       ...unreadRuns(
@@ -660,30 +760,4 @@ export const runSuite = async (options: {
     ],
     neverRan: options.expected.filter((file) => !files.has(file)),
   };
-};
-
-/** Runs `body` with the target checked out and installed at `dir`, a worktree removed afterwards. */
-const atTarget = async (sha: string, dir: string, body: () => Promise<void>): Promise<void> => {
-  // One a killed run left behind serves again; anything else there is not this tool's to touch.
-  const left = NodeFS.existsSync(dir);
-  if (left && !git("worktree", "list", "--porcelain").includes(`worktree ${dir}\nHEAD ${sha}\n`))
-    fail(
-      `${dir} is in the way of the target's worktree: look at it, move it, then verify --resume`,
-    );
-  if (!left) git("worktree", "add", "--quiet", "--detach", dir, sha);
-  console.log(`== installing the target in ${dir}`);
-  const install = await runChild(
-    NodePath.join(ROOT_DIR, "node_modules/.bin/vp"),
-    ["i", "--frozen-lockfile"],
-    {
-      cwd: dir,
-      env: nodeEnv(dir),
-    },
-  );
-  if (install.exit !== 0) {
-    process.stdout.write(install.output);
-    fail(`could not install the target in ${dir}: fix it there, then verify --resume`);
-  }
-  await body();
-  git("worktree", "remove", "--force", dir);
 };

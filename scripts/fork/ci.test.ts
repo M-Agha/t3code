@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { ciProblem, type CiFacts } from "./ci.ts";
-import { fill, macUnits } from "./suite.ts";
+import { joinRuns, macUnits } from "./suite.ts";
 
 const run = (more: object = {}) => ({
   databaseId: 7,
@@ -138,13 +138,33 @@ describe("what GitHub leaves to the Mac", () => {
       skipped: ["todo"],
       failed: [{ test: "w", message: "n" }],
     };
-    expect(fill(there, here)).toEqual({
+    expect(joinRuns(there, here)).toEqual({
       passed: ["x", "y", "z"],
       skipped: ["todo"],
       failed: [...failed, { test: "w", message: "n" }],
       error: null,
     });
-    expect(fill({ ...none, error: "threw" }, here).error).toBe("threw");
-    expect(fill(there, { ...none, error: "threw here" }).error).toBe("threw here");
+    expect(joinRuns({ ...none, error: "threw" }, here).error).toBe("threw");
+    expect(joinRuns(there, { ...none, error: "threw here" }).error).toBe("threw here");
+    expect(joinRuns({ ...none, error: "threw" }, { ...none, error: "again" }).error).toBe(
+      "threw; again",
+    );
+    // Two runs that fail on different tests, or on one for two reasons, keep each.
+    expect(
+      joinRuns(there, {
+        ...none,
+        failed: [
+          { test: "z", message: "m" },
+          { test: "z", message: "o" },
+        ],
+      }).failed,
+    ).toEqual([
+      { test: "z", message: "m" },
+      { test: "z", message: "o" },
+    ]);
+    // Three tests of one name stay three: a table that lost a row has two.
+    expect(
+      joinRuns({ ...none, passed: ["r", "r", "r"] }, { ...none, passed: ["r"] }).passed,
+    ).toEqual(["r", "r", "r"]);
   });
 });
