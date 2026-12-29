@@ -5,7 +5,7 @@
 //   rebase  pushes the old head as a branch, then rebases the fork's commits onto the target tag
 //   verify  after the rebase, before the push: what it runs and reaches is FORK.md step 5
 //   suite   the full suite wherever it runs (failures, exits, tests run per file): verify's baseline, from a worktree at the target, kept per commit
-//   surface what the fork edits of upstream's files; `--check` fails when that grew past its ceilings
+//   surface the fork's conflicts replayed against past Nightlies, and the upstream files it edits; `--check` fails when the conflicts grew
 // `plan` judges nothing safe: it lists files and facts to read.
 // Exit codes: 0 done, 1 a step failed or the rebase stopped on a conflict, 2 refused before acting.
 import * as NodeChildProcess from "node:child_process";
@@ -33,10 +33,11 @@ import {
   mergeSubject,
   NO_MERGIRAF,
   previewReport,
+  replay,
   withMergiraf,
   withSeam,
 } from "./merge.ts";
-import { surfaceAt, surfaceProblems, surfaceReport } from "./surface.ts";
+import { CEILING, editsReport, replayProblem, replayReport, surfaceAt } from "./surface.ts";
 
 const UPSTREAM_REPO = "pingdotgg/t3code";
 const MIGRATIONS_FILE = "apps/server/src/persistence/Migrations.ts";
@@ -106,7 +107,7 @@ interface Args {
   /** plan reads HEAD without it, preview fork/main. */
   readonly head: string | null;
   readonly notes: boolean;
-  /** surface's `--check`: exit 1 when a count is above its ceiling. */
+  /** surface's `--check`: exit 1 when the replayed conflicts pass their ceiling. */
   readonly check: boolean;
   /** `--nightly <tag|none>`: the Nightly this machine falls back to; null reads the installed app. */
   readonly nightly: string | null;
@@ -2104,13 +2105,23 @@ const merge = async (args: Args): Promise<void> => {
   );
 };
 
-const surface = (args: Args): void => {
+const surface = async (args: Args): Promise<void> => {
   const base = baseTagOf("HEAD");
-  const files = surfaceAt(commitOf(base), "HEAD");
-  console.log(surfaceReport(files, base));
-  const problems = surfaceProblems(files);
-  for (const problem of problems) console.log(`\n${problem}`);
-  if (args.check && problems.length > 0) process.exit(1);
+  const missing = [CEILING.base, ...CEILING.against].filter((tag) => !isFetchedTag(tag));
+  // A tag that is not here cannot be merged, and a shorter list would read as fewer conflicts.
+  if (missing.length > 0)
+    fail(
+      `the replay needs tags this clone lacks: git fetch upstream --no-tags ${missing.map((tag) => `tag ${tag}`).join(" ")}`,
+    );
+  const runs = await withMergiraf((mergiraf) =>
+    replay(git("rev-parse", "HEAD"), commitOf(base), CEILING.against, mergiraf),
+  );
+  console.log(
+    `${editsReport(surfaceAt(commitOf(base), "HEAD"), base)}\n\n${replayReport(runs, base)}`,
+  );
+  const problem = replayProblem(runs, base);
+  if (problem !== null) console.log(`\n${problem}`);
+  if (args.check && problem !== null) process.exit(1);
 };
 
 const main = async (): Promise<void> => {
@@ -2118,7 +2129,7 @@ const main = async (): Promise<void> => {
   if (args.command === "plan") console.log(plan(args));
   else if (args.command === "rebase") rebase(args);
   else if (args.command === "suite") await suite();
-  else if (args.command === "surface") surface(args);
+  else if (args.command === "surface") await surface(args);
   else if (args.command === "preview") await preview(args);
   else if (args.command === "merge") await merge(args);
   else await verify(args);

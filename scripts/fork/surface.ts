@@ -1,20 +1,95 @@
-// The fork's surface: the upstream files it edits, and how much. Each hunk there is a place an
-// upstream merge can conflict, so `surface --check` (run by verify) fails when they grow.
+// What the fork costs at each upstream merge. `surface --check` (run by verify) holds the replayed
+// conflicts under a ceiling: they, and not the files or hunks edited, are what a merge stops on
+// (with mergiraf, rpc.ts holds 222 fork lines and no conflict, agentContextBudget.json 3 and ten).
 import { DIFF, git, lines } from "./git.ts";
+import type { Replayed } from "./merge.ts";
 
 /**
- * The most the fork may edit of upstream's code. A ratchet: lower it whenever the counts fall, and
- * raise it only for a seam FORK.md gives a reason for.
+ * The most conflicted files the fork may have, summed over `against`: its present shape, on `base`,
+ * merged with upstream at each of those Nightlies. A ratchet: lower it whenever the count falls, and
+ * raise it only for an edit FORK.md gives a reason for. The count belongs to its base (a newer one
+ * lies further from every tag), so an upgrade measures and records it anew.
  */
-const CEILING: Ceiling = { code: 170, test: 71, hunks: 1022 };
+export const CEILING: Ceiling = {
+  base: "v0.1.19-nightly.20261227.6872",
+  against: [
+    "v0.1.15-nightly.20261207.5864",
+    "v0.1.16-nightly.20261211.6068",
+    "v0.1.17-nightly.20261215.6253",
+    "v0.1.17-nightly.20261216.6303",
+    "v0.1.17-nightly.20261217.6360",
+    "v0.1.17-nightly.20261217.6386",
+    "v0.1.18-nightly.20261221.6559",
+    "v0.1.18-nightly.20261223.6683",
+    "v0.1.18-nightly.20261225.6800",
+    "v0.1.19-nightly.20261228.6952",
+  ],
+  mergiraf: 523,
+  git: 804,
+};
 export interface Ceiling {
-  /** Upstream code files edited. */
-  readonly code: number;
-  /** Upstream test files edited. */
-  readonly test: number;
-  /** Hunks in every upstream file edited, whatever its kind. */
-  readonly hunks: number;
+  readonly base: string;
+  readonly against: ReadonlyArray<string>;
+  /** With mergiraf solving what it can, as `merge` does: the number checked wherever it runs. */
+  readonly mergiraf: number;
+  /** With git alone, checked where mergiraf does not start. */
+  readonly git: number;
 }
+
+const total = (runs: ReadonlyArray<Replayed>, by: "byGit" | "byMergiraf"): number =>
+  runs.reduce((sum, run) => sum + (run[by]?.length ?? 0), 0);
+/** Why the replayed conflicts do not pass; null when they do. `base` is the Nightly the fork sits on. */
+export const replayProblem = (
+  runs: ReadonlyArray<Replayed>,
+  base: string,
+  ceiling: Ceiling = CEILING,
+): string | null => {
+  const withMergiraf = runs.every((run) => run.byMergiraf !== null);
+  const now = { git: total(runs, "byGit"), mergiraf: total(runs, "byMergiraf") };
+  if (base !== ceiling.base)
+    return withMergiraf
+      ? `CEILING in scripts/fork/surface.ts was measured on ${ceiling.base}, and the fork sits on ${base}: record base ${base}, mergiraf ${now.mergiraf}, git ${now.git} (it was ${ceiling.mergiraf} and ${ceiling.git}), in a commit after the merge`
+      : `CEILING in scripts/fork/surface.ts was measured on ${ceiling.base}, and the fork sits on ${base}: install mergiraf (or name it in MERGIRAF) to measure it anew`;
+  const by = withMergiraf ? "mergiraf" : "git";
+  return now[by] > ceiling[by]
+    ? `${now[by]} replayed conflicts with ${by === "git" ? "git alone" : by}, ${ceiling[by]} allowed: move the new edit out of upstream's lines (a fork file behind a one-line seam)`
+    : null;
+};
+/** The replay as `surface` prints it: conflicts by Nightly, then the files that conflict most. */
+export const replayReport = (
+  runs: ReadonlyArray<Replayed>,
+  base: string,
+  ceiling: Ceiling = CEILING,
+): string => {
+  const withMergiraf = runs.every((run) => run.byMergiraf !== null);
+  const row = (name: string, byGit: string, byMergiraf: string) =>
+    `${name.padEnd(32)}${byGit.padStart(5)}${withMergiraf ? byMergiraf.padStart(10) : ""}`;
+  const files = new Map<string, number>();
+  for (const run of runs)
+    for (const path of run.byMergiraf ?? run.byGit) files.set(path, (files.get(path) ?? 0) + 1);
+  const most = [...files].toSorted((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 20);
+  const now = { git: total(runs, "byGit"), mergiraf: total(runs, "byMergiraf") };
+  const by = withMergiraf ? "mergiraf" : "git";
+  return [
+    `Conflicted files when the fork, on ${base}, is merged with upstream at:`,
+    row("", "git", "mergiraf"),
+    ...runs.map((run) =>
+      row(run.against, String(run.byGit.length), String(run.byMergiraf?.length ?? "")),
+    ),
+    row("total", String(now.git), String(now.mergiraf)),
+    ...(withMergiraf
+      ? []
+      : ["mergiraf does not start here (MERGIRAF names its binary): git's count is checked."]),
+    ...(base === ceiling.base && now[by] < ceiling[by]
+      ? [
+          `Below the ceiling (${ceiling[by]}): record mergiraf ${withMergiraf ? now.mergiraf : "<run with mergiraf>"}, git ${now.git} in CEILING, scripts/fork/surface.ts, to keep it there.`,
+        ]
+      : []),
+    "",
+    `The ${most.length} files that conflict most:`,
+    ...most.map(([path, count]) => `${String(count).padStart(4)}  ${path}`),
+  ].join("\n");
+};
 
 const CHURN_DAYS = 60;
 const KINDS = ["code", "test", "config", "doc"] as const;
@@ -57,47 +132,16 @@ export const editedFiles = (diff: string, churn: ReadonlyMap<string, number>): E
       };
     });
 
-const measured = (files: ReadonlyArray<Edited>): Ceiling => ({
-  code: files.filter((file) => file.kind === "code").length,
-  test: files.filter((file) => file.kind === "test").length,
-  hunks: files.reduce((sum, file) => sum + file.hunks, 0),
-});
-/** Each count above its ceiling, as a line naming both; empty when the surface did not grow. */
-export const surfaceProblems = (
-  files: ReadonlyArray<Edited>,
-  ceiling: Ceiling = CEILING,
-): string[] => {
-  const now = measured(files);
-  return (
-    [
-      ["code", "upstream code files edited"],
-      ["test", "upstream test files edited"],
-      ["hunks", "hunks in upstream's files"],
-    ] as const
-  ).flatMap(([key, what]) =>
-    now[key] > ceiling[key]
-      ? [
-          `${now[key]} ${what}, ${ceiling[key]} allowed: move the new edit into a file of the fork's own`,
-        ]
-      : [],
-  );
-};
-/** The table `surface` prints: totals by kind, the 20 files that cost most, and the room left. */
-export const surfaceReport = (
-  files: ReadonlyArray<Edited>,
-  base: string,
-  ceiling: Ceiling = CEILING,
-): string => {
-  const total = (list: ReadonlyArray<Edited>, key: "plus" | "minus" | "hunks") =>
-    list.reduce((sum, file) => sum + file[key], 0);
+/** Information, held to no ceiling: the files edited by kind, and the 20 edited most where upstream works most. */
+export const editsReport = (files: ReadonlyArray<Edited>, base: string): string => {
+  const sum = (list: ReadonlyArray<Edited>, key: "plus" | "minus" | "hunks") =>
+    list.reduce((count, file) => count + file[key], 0);
   const row = (name: string, list: ReadonlyArray<Edited>) =>
-    `${name.padEnd(8)}${String(list.length).padStart(6)}${String(total(list, "hunks")).padStart(8)}  +${total(list, "plus")} −${total(list, "minus")}`;
+    `${name.padEnd(8)}${String(list.length).padStart(6)}${String(sum(list, "hunks")).padStart(8)}  +${sum(list, "plus")} −${sum(list, "minus")}`;
   const costly = files
     .filter((file) => file.hunks * file.churn > 0)
     .toSorted((a, b) => b.hunks * b.churn - a.hunks * a.churn || a.path.localeCompare(b.path))
     .slice(0, 20);
-  const now = measured(files);
-  const below = (["code", "test", "hunks"] as const).filter((key) => now[key] < ceiling[key]);
   return [
     `Upstream files the fork edits, since ${base}:`,
     "kind     files   hunks  lines",
@@ -114,12 +158,6 @@ export const surfaceReport = (
       (file) =>
         `${String(file.hunks * file.churn).padStart(6)}  ${file.hunks} hunks × ${file.churn} commits  ${file.path}`,
     ),
-    ...(below.length > 0
-      ? [
-          "",
-          `Below the ceiling: ${below.map((key) => `${key} ${now[key]} of ${ceiling[key]}`).join(", ")}. Lower CEILING in scripts/fork/surface.ts to keep it there.`,
-        ]
-      : []),
   ].join("\n");
 };
 
