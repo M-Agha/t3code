@@ -145,6 +145,7 @@ case "$1 \${2:-}" in
     serve ;;
   "thread list") [ ! -e "$HOME/forgets-threads-${version}" ] || exit 0; /usr/bin/sqlite3 "$HOME/.t3/userdata/statev2.sqlite" "select thread_id || '  idle  ' || title from orchestration_v2_projection_threads" ;;
   "install ")
+    echo "t3 ${version} install into '$T3CODE_INSTALL_BIN_DIR'" >>"$HOME/calls"
     mkdir -p "$T3CODE_INSTALL_BIN_DIR"
     printf '#!/bin/sh\\nexec "%s" "$@"\\n' "$0" >"$T3CODE_INSTALL_BIN_DIR/t3"
     chmod 755 "$T3CODE_INSTALL_BIN_DIR/t3"

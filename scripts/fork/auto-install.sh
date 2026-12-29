@@ -508,8 +508,10 @@ official_job() {
   fi
   open_app "installed $version"
   if [ -n "$switch" ]; then
-    say "Replacing the app once more, as a night's install does."
     so_far="installed $version, but the second replacement did not start"
+    # What a signal leaves as the result, up to the last open: the first open's SUCCESS would hide it.
+    result="FAILED: installed $version, but the job was stopped before the app was replaced a second time and open again"
+    say "Replacing the app once more, as a night's install does."
     for tries in 1 2 3; do
       while password_window; do
         say "Waiting: $blocked."

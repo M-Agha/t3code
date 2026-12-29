@@ -1174,6 +1174,15 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
         [],
         "t3 install did not record",
       ],
+      [
+        "a t3 command that cannot be written at all",
+        (box) => {
+          withNewTundra(box);
+          box.on("t3", 'case "$1" in install) exit 1 ;; esac');
+        },
+        [],
+        `fork-bin/t3 may still run ${NEW.fork}, and the server is ${OLD.fork}`,
+      ],
     ];
     it.each(refusedTundras)(
       "stays on the official app when --tundra meets %s",
@@ -1189,9 +1198,15 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
         expect(box.has("Applications/Tundra.app")).toBe(false);
         expect(appVersion(box)).toBe(`app ${OLD.app}`);
         expect(box.has("home/service-loaded")).toBe(true);
+        const installs = box.calls().filter((call) => call.startsWith("t3 "));
         // What ~/.t3/bin/t3 runs, where the refusal came that late: the server's own build.
         if (/could not take|t3 install/.test(why)) {
           expect(box.read("home/.t3/runtime/fork-bin/t3")).toContain(`${OLD.fork}/t3`);
+          const back = `t3 ${OLD.fork} install into '<box>/home/.t3/runtime/fork-bin'`;
+          expect(installs.at(-1)).toBe(back);
+        } else {
+          // Before that no t3 command is written: with no folder named, it would go to ~/.local/bin.
+          expect(installs).toEqual([]);
         }
       },
     );
@@ -1805,6 +1820,30 @@ if [ "$*" = +%s ] && [ -e "$HOME/past" ]; then echo 5000000000; else exec /bin/d
           expect(box.has("home/app-running")).toBe(true);
         },
       );
+
+      it("does not report the first swap's success when it is stopped before the second", async () => {
+        const box = made.box();
+        box.remove("home/.t3/fork-install/job-proved");
+        box.on("open", `printf '${"x\\n".repeat(50)}' >"$HOME/password-window"`);
+        // As launchd stops a job at logout: a signal from another process, in the wait for the window.
+        box.on(
+          "sleep",
+          `[ ! -s "$HOME/password-window" ] || { touch "$HOME/told"; kill -TERM "$(cat "$HOME/pgid")"; /bin/sleep 1; }`,
+        );
+        await job(box, ["--switch"]);
+        expect(box.has("home/told")).toBe(true);
+        const { outcome, reason } = result(box);
+        expect(outcome).toBe("FAILED");
+        expect(reason).toContain(`installed ${NEW.fork}, but the job was stopped before`);
+        expect(box.state()).toMatchObject({
+          app: `app ${NEW.app}`,
+          server: NEW.fork,
+          running: true,
+          unfinished: [],
+        });
+        expect(box.has("home/.t3/fork-install/job-proved")).toBe(false);
+        expect(box.calls().filter((call) => call.startsWith("open"))).toHaveLength(1);
+      });
 
       it("installs nothing while a thread works, and says at the deadline which", async () => {
         const box = made.box();
