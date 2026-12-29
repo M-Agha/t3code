@@ -1,0 +1,388 @@
+// oxlint-disable effecttsgo/node-builtin-import -- The tests lose things in throwaway repos and run verify on them.
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import { describe, expect, it } from "vite-plus/test";
+
+import { droppedBy, lost, lostNames, patchGone, takenAway, testTitles } from "./losses.ts";
+import { logged, mergedRepo, NEW } from "./testing.ts";
+
+describe("a test's names", () => {
+  it("counts what is lost, so one test of two with a name is missed too", () => {
+    expect(lost(["a", "b", "b"], ["b", "a"])).toEqual(["b"]);
+    expect(lost(["a"], ["a", "c"])).toEqual([]);
+  });
+  it("reads a test's title whatever the call: each, effect, a modifier, an alias, any quote", () => {
+    expect(
+      testTitles(
+        [
+          'it("one", () => {});',
+          "it.effect('two', () => run);",
+          'test.each([[1, f(2)], [3, 4]])("three %s", () => {});',
+          "it.skipIf(process.platform === `win32`)(`four`, () => {});",
+          'it.effect(\n  "five \\"quoted\\"",\n  () => {});',
+          'effectIt.effect("six", () => run);',
+          'itRunsReplayFixtures("seven", {});',
+          'gradeIt("eight", () => {});',
+          // A group's name, and what only looks like a call of a test.
+          'it.layer(Layer.mergeAll(a, b))("a group", (it) => {});',
+          'expect(/^gh/.test("gh pr view")).toBe(true);',
+          'const edit = submit("not a test");',
+        ].join("\n"),
+      ),
+    ).toEqual(["one", "two", "three %s", "four", 'five \\"quoted\\"', "six", "seven", "eight"]);
+  });
+  it("misses the target's tests and the fork's own, but not one either side meant to drop", () => {
+    const sides = {
+      base: ["old", "dropped by the fork", "dropped by upstream"],
+      before: ["old", "dropped by upstream", "the fork's"],
+      target: ["old", "dropped by the fork", "upstream's new"],
+      head: ["old", "upstream's new", "the fork's"],
+    };
+    expect(lostNames(sides)).toEqual([]);
+    expect(lostNames({ ...sides, head: ["old"] })).toEqual(["upstream's new", "the fork's"]);
+    // New on both sides, as when the fork took it over early: one is enough.
+    expect(lostNames({ base: [], before: ["n"], target: ["n"], head: ["n"] })).toEqual([]);
+    expect(lostNames({ base: [], before: ["n"], target: ["n"], head: [] })).toEqual(["n"]);
+  });
+  it("takes a name for dropped on purpose only by the base's text and one side's", () => {
+    const both = { base: ["works"], before: ["works"], target: ["works"] };
+    expect(takenAway("api > works", both)).toBe(false);
+    expect(takenAway("api > works", { ...both, target: [] })).toBe(true);
+    expect(takenAway("api > works", { ...both, before: [] })).toBe(true);
+    // Nothing at the base names it, so nobody took it away; nor is it another test's ending.
+    expect(takenAway("api > works", { ...both, base: ["%s"], target: [] })).toBe(false);
+    expect(takenAway("api > it works", { ...both, target: [] })).toBe(false);
+  });
+});
+
+describe("a side's edit", () => {
+  it("is gone when a line it added is missing, or one it removed is back", () => {
+    expect(patchGone([" x", "+fork", "+"], "x\nfork")).toBe(false);
+    expect(patchGone(["+fork", "+fork"], "fork")).toBe(true);
+    expect(patchGone([" x", "-gone"], "x")).toBe(false);
+    expect(patchGone([" x", "-gone"], "x\ngone")).toBe(true);
+  });
+});
+
+describe("--dropped", () => {
+  it("accepts a path, or one test by its name, its title in the file, or its describe", () => {
+    const dropped = droppedBy(["a.ts", "b.test.ts::api > works", "c.test.ts::row %s of ${n}"]);
+    expect(dropped.path("a.ts", "gone")).toBe(true);
+    expect(dropped.path("b.test.ts", "gone")).toBe(false);
+    expect(dropped.test("a.ts", "any", "gone")).toBe(false);
+    expect(dropped.test("b.test.ts", "api > works", "gone")).toBe(true);
+    expect(dropped.test("b.test.ts", "api > works > twice", "gone")).toBe(true);
+    expect(dropped.test("b.test.ts", "api > works too", "gone")).toBe(false);
+    expect(dropped.test("c.test.ts", "row %s of ${n}", "gone")).toBe(true);
+    expect(dropped.test("c.test.ts", "table > row 1 of 2", "gone")).toBe(true);
+    expect(dropped.test("c.test.ts", "table > rows", "gone")).toBe(false);
+    expect(dropped.accepted()).toEqual([
+      "a.ts: gone",
+      "b.test.ts::api > works: gone",
+      "b.test.ts::api > works > twice: gone",
+      "c.test.ts::row %s of ${n}: gone",
+      "c.test.ts::table > row 1 of 2: gone",
+    ]);
+  });
+});
+
+const EDITED = "pkgs/b/edited.test.ts";
+/** Both sides add a test to one file. */
+const bothEdit = {
+  upstream: { [EDITED]: 'it("old", "pass");\n' },
+  fork: { [EDITED]: 'it("old", "pass");\nit("the fork\'s", "pass");\n' },
+  next: { [EDITED]: 'it("old", "pass");\nit("upstream\'s new", "pass");\n' },
+};
+/** Ends the stopped merge as merge says to. */
+const conclude = (git: (...args: string[]) => string) => {
+  git("add", "-A");
+  git("commit", "-q", "--no-verify", "--no-edit");
+};
+
+describe("verify fails on what a merge lost, before the suite", () => {
+  it("names the fork's tests in a file resolved to upstream's, and takes them by --dropped", () => {
+    mergedRepo(
+      ({ git, log, verify }) => {
+        git("checkout", "--theirs", "--", EDITED);
+        conclude(git);
+        const { status, out } = verify([]);
+        expect(status, out).toBe(1);
+        expect(out).toContain(`${EDITED}::the fork's`);
+        expect(out).toContain("verify stopped before check:changed and the suite");
+        expect(logged(log)).toEqual([]);
+        // The edit went with the test: each is named.
+        const one = verify(["--dropped", `${EDITED}::the fork's`]);
+        expect(one.status, one.out).toBe(1);
+        expect(one.out).toContain(`the fork's edit to these is gone`);
+        const both = verify(["--dropped", `${EDITED}::the fork's`, "--dropped", EDITED]);
+        expect(both.status, both.out).toBe(0);
+        const end = both.out.slice(both.out.indexOf("Accepted with --dropped"));
+        expect(end).toContain(`${EDITED}::the fork's: `);
+        expect(end).toContain(`${EDITED}: `);
+      },
+      { ...bothEdit, leaves: [EDITED] },
+    );
+  });
+  it("names an upstream test gone from a file the fork edits, and one an aliased caller names", () => {
+    const aliased = "pkgs/a/aliased.test.ts";
+    mergedRepo(
+      ({ commit, verify }) => {
+        commit("(fork) lose two", {
+          [EDITED]: 'it("the fork\'s", "pass");\n',
+          [aliased]: 'effectIt.effect("two", "pass");\n',
+        });
+        const { status, out } = verify([]);
+        expect(status, out).toBe(1);
+        expect(out).toContain(`${EDITED}::old`);
+        expect(out).toContain(`${aliased}::one`);
+      },
+      {
+        upstream: {
+          [EDITED]: 'it("old", "pass");\n',
+          [aliased]: 'effectIt.effect("one", "pass");\neffectIt.effect("two", "pass");\n',
+        },
+        fork: bothEdit.fork,
+      },
+    );
+  });
+  it("names a file of the fork's own or upstream's that is gone, but not one a side had dropped or moved", () => {
+    mergedRepo(
+      ({ git, commit, verify }) => {
+        git("rm", "-q", "own/feature.ts", "docs/new.md");
+        commit("(fork) lose two");
+        const { status, out } = verify([]);
+        expect(status, out).toBe(1);
+        expect(out).toMatch(
+          /2 files of upstream's or the fork's are gone[^\n]*\n\s+- \[ \] docs\/new\.md\n\s+- \[ \] own\/feature\.ts\n/,
+        );
+        const dropped = verify(["--dropped", "own/feature.ts", "--dropped", "docs/new.md"]);
+        expect(dropped.status, dropped.out).toBe(0);
+        expect(dropped.out).toMatch(/Accepted with --dropped[^\n]*\n[^]*own\/feature\.ts/);
+      },
+      {
+        upstream: {
+          "docs/moved.md": "one\ntwo\nthree\nfour\nfive\n",
+          "docs/theirs.md": "",
+        },
+        fork: {
+          "own/feature.ts": "",
+          "docs/moved.md": "one\ntwo\nthree\nfour\nfive\nthe fork's\n",
+        },
+        next: { "docs/new.md": "" },
+        nextMoves: { "docs/moved.md": "docs/here.md" },
+        nextDrops: ["docs/theirs.md"],
+      },
+    );
+  });
+  it("names a source file, or a binary, resolved to one side whole; the other's change is gone", () => {
+    const files = ["kept.ts", "taken.ts", "kept.bin", "taken.bin"];
+    const all = (text: (file: string) => string) =>
+      Object.fromEntries(files.map((file) => [file, text(file)]));
+    const at = (side: string) => (file: string) =>
+      file.endsWith(".bin") ? `\0${side}` : `${side}\n`;
+    mergedRepo(
+      ({ git, verify }) => {
+        git("checkout", "--ours", "--", "kept.ts", "kept.bin");
+        git("checkout", "--theirs", "--", "taken.ts", "taken.bin");
+        conclude(git);
+        const { status, out } = verify([]);
+        expect(status, out).toBe(1);
+        expect(out).toContain("- [ ] kept.ts: kept as the fork's");
+        expect(out).toContain("- [ ] kept.bin: kept as the fork's");
+        expect(out).toContain("- [ ] taken.ts: taken from upstream");
+        expect(out).toContain("- [ ] taken.bin: taken from upstream");
+        const quick = out.slice(out.indexOf("== Quick checks"));
+        expect(quick).toMatch(
+          /the fork's edit to these is gone[^\n]*\n\s+- \[ \] taken\.bin\n\s+- \[ \] taken\.ts\n/,
+        );
+        expect(quick).toMatch(
+          /upstream's change to these is gone[^\n]*\n\s+- \[ \] kept\.bin\n\s+- \[ \] kept\.ts\n/,
+        );
+        const flags = files.flatMap((file) => ["--dropped", file]);
+        const accepted = verify(flags);
+        expect(accepted.status, accepted.out).toBe(0);
+      },
+      { upstream: all(at("one")), fork: all(at("fork")), next: all(at("two")), leaves: files },
+    );
+  });
+  it("says who settled each conflict, though git's own diff of the merge leaves it out", () => {
+    mergedRepo(
+      ({ dir, git, sync, verify, write }) => {
+        // a.ts, which mergiraf merged, is changed by hand in the merge commit; the kept file is not in
+        // `git show --remerge-diff`, since git leaves the fork's copy in the tree.
+        write("a.ts", "export const a = 'by hand';\n");
+        conclude(git);
+        expect(git("show", "--remerge-diff", "--name-only", "--format=")).not.toContain("kept.txt");
+        const { out } = verify([]);
+        expect(out).toContain("- [ ] kept.txt: kept as the fork's");
+        expect(out).toMatch(
+          /- \[ \] a\.ts: mergiraf merged it, and the merge commit has it otherwise/,
+        );
+        // Without mergiraf nothing says that it had a part in it.
+        const plain = sync(["verify", "--target", NEW]).out;
+        expect(plain).toContain("- [ ] a.ts: resolved by hand");
+        expect(NodeFS.existsSync(NodePath.join(dir, "kept.txt"))).toBe(true);
+      },
+      {
+        upstream: { "kept.txt": "one\n" },
+        fork: { "kept.txt": "fork\n" },
+        nextDrops: ["kept.txt"],
+        leaves: ["kept.txt"],
+      },
+    );
+  });
+});
+
+describe("verify fails on a test that stopped running", () => {
+  const T = "pkgs/a/t.test.ts";
+  it.each([
+    ["a skip in the file", { [T]: 'it("runs", "skip");\nit("stays", "pass");\n' }],
+    ["a gate outside it", { gate: "" }],
+  ])("names one that runs at the target and is skipped here by %s", (_, files) => {
+    mergedRepo(
+      ({ commit, log, verify }) => {
+        commit("(fork) stop one", files);
+        const { status, out } = verify([]);
+        expect(status, out).toBe(1);
+        expect(out.slice(out.indexOf("verify FAILED:"))).toContain(`${T}::runs`);
+        expect(out).not.toContain(`${T}::stays`);
+        expect(logged(log)).toContain(`run a ${T} at the target`);
+        const accepted = verify(["--resume", "--dropped", `${T}::runs`]);
+        expect(accepted.status, accepted.out).toBe(0);
+        expect(accepted.out).toMatch(/Accepted with --dropped[^]*t\.test\.ts::runs/);
+      },
+      { upstream: { [T]: 'it("runs", "gated");\nit("stays", "pass");\n' } },
+    );
+  });
+  const rows = (...names: string[]) =>
+    Object.fromEntries(names.map((row) => [`row ${row}`, "passed"]));
+  const others = {
+    "pkgs/a/must.test.ts": { "guard > holds": "passed" },
+    "pkgs/a/a.test.ts": { adds: "passed" },
+    "pkgs/b/b.test.ts": { builds: "passed" },
+  };
+  const ROWS = "pkgs/a/rows.txt";
+  it("names a row GitHub ran before the merge and no longer runs, but none upstream took away", () => {
+    mergedRepo(
+      ({ git, write, commit, log, verify, onGitHub }) => {
+        write(ROWS, "one\nours\n");
+        conclude(git);
+        commit("(fork) a shorter table", { [ROWS]: "one\n" });
+        onGitHub(
+          [{ name: "Packages", files: { ...others, [T]: rows("one", "theirs", "ours") } }],
+          {},
+          "HEAD^^1",
+        );
+        onGitHub([{ name: "Packages", files: { ...others, [T]: rows("one") } }]);
+        const { status, out } = verify(["--dropped", ROWS]);
+        expect(status, out).toBe(1);
+        const failed = out.slice(out.indexOf("verify FAILED:"));
+        // `ours` never ran at the base: the fork's own. `theirs` did, and upstream dropped it.
+        expect(failed).toContain(`${T}::row ours`);
+        expect(failed).not.toContain("row theirs");
+        expect(failed).not.toContain("row one");
+        expect(logged(log)).toEqual([
+          "check",
+          "install at the target",
+          `run a ${T} at the target`,
+          "install at the base",
+          `run a ${T} at the base`,
+        ]);
+      },
+      {
+        upstream: { [T]: 'it("row %s", "rows");\n', [ROWS]: "one\ntheirs\n" },
+        fork: { [ROWS]: "one\ntheirs\nours\n" },
+        next: { [ROWS]: "one\n" },
+        leaves: [ROWS],
+      },
+    );
+  });
+  it("names an upstream row that a resolution to the fork's table left out", () => {
+    const table = (...names: string[]) =>
+      ['it("row %s", "table");', ...names.map((name) => `// ${name}`), ""].join("\n");
+    mergedRepo(
+      ({ git, verify, onGitHub }) => {
+        git("checkout", "--ours", "--", T);
+        conclude(git);
+        const jobs = [{ name: "Packages", files: { ...others, [T]: rows("one", "ours") } }];
+        onGitHub(jobs, {}, "HEAD^1");
+        onGitHub(jobs);
+        const { status, out } = verify(["--dropped", T]);
+        expect(status, out).toBe(1);
+        const failed = out.slice(out.indexOf("verify FAILED:"));
+        expect(failed).toContain(`${T}::row new`);
+        expect(failed).not.toContain("row ours");
+      },
+      {
+        upstream: { [T]: table("one") },
+        fork: { [T]: table("one", "ours") },
+        next: { [T]: table("one", "new") },
+        leaves: [T],
+      },
+    );
+  });
+  it("asks the old head here when GitHub has no run of it, and passes what it skipped too", () => {
+    const own = "pkgs/b/own.test.ts";
+    mergedRepo(
+      ({ commit, log, verify }) => {
+        const same = verify([]);
+        expect(same.status, same.out).toBe(0);
+        expect(logged(log)).toContain(`run b ${own} before the merge`);
+        commit("(fork) stop its own", { gate: "" });
+        const { status, out } = verify([]);
+        expect(status, out).toBe(1);
+        expect(out.slice(out.indexOf("verify FAILED:"))).toContain(`${own}::now gated`);
+        expect(out).not.toContain(`${own}::always skipped`);
+      },
+      { fork: { [own]: 'it("now gated", "gated");\nit("always skipped", "skip");\n' } },
+    );
+  });
+  it("does not take a target that gives no report for one with nothing to compare", () => {
+    mergedRepo(
+      ({ commit, verify }) => {
+        commit("(fork) stop one", { [T]: 'it("runs", "skip");\n' });
+        const { status, out } = verify([]);
+        expect(status, out).toBe(1);
+        expect(out.slice(out.indexOf("verify FAILED:"))).toMatch(
+          new RegExp(`${T}: the target gave no report of it`),
+        );
+      },
+      { upstream: { [T]: 'it("runs", "vanishes");\n' } },
+    );
+  });
+});
+
+describe("verify fails on a failure it cannot lay on upstream", () => {
+  it("names one the target fails for another reason, with both reasons", () => {
+    const T = "pkgs/a/why.test.ts";
+    mergedRepo(
+      ({ commit, verify }) => {
+        commit("(fork) break it", { "why.txt": "the fork broke it" });
+        const { status, out } = verify([]);
+        expect(status, out).toBe(1);
+        expect(out).toMatch(
+          /1 that fail at \S+ too, for another reason[^\n]*\n[^\n]*why\.test\.ts::starts: Error: the fork broke it \(there: Error: electron is not installed\)/,
+        );
+        expect(out).toContain("0 of upstream's own");
+        const accepted = verify(["--resume", "--dropped", `${T}::starts`]);
+        expect(accepted.status, accepted.out).toBe(0);
+      },
+      { upstream: { [T]: 'it("starts", "why");\n', "why.txt": "electron is not installed" } },
+    );
+  });
+  it("keeps the failure of one GitHub job when another passed the same file", () => {
+    mergedRepo(({ verify, onGitHub }) => {
+      const rest = {
+        "pkgs/a/must.test.ts": { "guard > holds": "passed" },
+        "pkgs/b/b.test.ts": { builds: "passed" },
+      };
+      onGitHub([
+        { name: "Server 1", files: { "pkgs/a/a.test.ts": { adds: "failed" } } },
+        { name: "Packages", files: { ...rest, "pkgs/a/a.test.ts": { adds: "passed" } } },
+      ]);
+      const { status, out } = verify([]);
+      expect(status, out).toBe(1);
+      expect(out).toMatch(/1 that failed on GitHub[^\n]*\n[^\n]*a\.test\.ts > adds/);
+    });
+  });
+});

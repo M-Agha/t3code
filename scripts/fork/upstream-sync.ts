@@ -112,7 +112,7 @@ interface Args {
   readonly check: boolean;
   /** `--nightly <tag|none>`: the Nightly this machine falls back to; null reads the installed app. */
   readonly nightly: string | null;
-  /** `--dropped <path>`, repeatable: a test file verify no longer expects after the merge. */
+  /** `--dropped <path>` or `<path>::<test>`, repeatable: what verify takes for lost on purpose. */
   readonly dropped: ReadonlyArray<string>;
   /** verify's `--resume`: go on with the saved run of this commit. */
   readonly resume: boolean;
@@ -130,7 +130,7 @@ const FLAGS: Readonly<Record<string, ReadonlyArray<string>>> = {
 /** Flags that stand alone; every other takes a value. */
 const SWITCHES = new Set(["--notes", "--check", "--resume"]);
 const USAGE =
-  "usage: upstream-sync.ts plan [--target <tag>] [--base <tag>] [--head <ref>] [--nightly <tag|none>] [--notes] | preview [--target <ref>] [--head <ref>] | merge --target <tag> | verify --target <tag> [--dropped <path>]… [--resume] | surface [--check]";
+  "usage: upstream-sync.ts plan [--target <tag>] [--base <tag>] [--head <ref>] [--nightly <tag|none>] [--notes] | preview [--target <ref>] [--head <ref>] | merge --target <tag> | verify --target <tag> [--dropped <path>[::<test>]]… [--resume] | surface [--check]";
 /** The command line read, or what is wrong with it: every word must be understood. */
 export const readArgs = (argv: ReadonlyArray<string>): Args | string => {
   const [command = "plan", ...rest] = argv;

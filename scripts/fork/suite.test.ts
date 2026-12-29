@@ -179,13 +179,14 @@ describe("whose failure it is", () => {
   const sort = (first: FileRun, again: FileRun | null, there: FileRun | null) => {
     const sorted = sortFailures(
       [{ pkg: "a", file: "f", run: first }],
-      { f: again },
-      there === null ? {} : { f: there },
+      { "a: f": again },
+      there === null ? {} : { "a: f": there },
     );
     return {
       fresh: sorted.fresh.map(({ test }) => test),
       upstream: sorted.upstream.map(({ test }) => test),
       unsteady: sorted.unsteady.map(({ test }) => test),
+      otherwise: sorted.otherwise.map(({ test }) => test),
     };
   };
   it("sorts each test of a file by itself", () => {
@@ -195,7 +196,7 @@ describe("whose failure it is", () => {
         run({ passed: ["crowded"], failed: failed("new", "theirs") }),
         run({ passed: ["new"], failed: failed("theirs") }),
       ),
-    ).toEqual({ fresh: ["new"], upstream: ["theirs"], unsteady: ["crowded"] });
+    ).toEqual({ fresh: ["new"], upstream: ["theirs"], unsteady: ["crowded"], otherwise: [] });
   });
   it("calls a failure new without the evidence for anything kinder", () => {
     const first = run({ failed: failed("t") });
@@ -212,12 +213,26 @@ describe("whose failure it is", () => {
       fresh: ["u"],
       upstream: [],
       unsteady: ["t"],
+      otherwise: [],
     });
+  });
+  it("takes a failure for upstream's own only when the target says the same of it", () => {
+    const says = (message: string) => run({ failed: [{ test: "t", message }] });
+    const at = "Error: no /private/var/folders/x1/T/a-8f/db on 127.0.0.1:54321 after 5012ms";
+    const there = "Error: no /tmp/b-31/db on 127.0.0.1:61002 after 4980 ms";
+    expect(sort(says(at), says(at), says(there)).upstream).toEqual(["t"]);
+    for (const [here, other] of [
+      ["the fork broke it", "electron is not installed"],
+      ["expected 3 to be 4", "expected 5 to be 4"],
+    ] as const) {
+      const sorted = sort(says(here), says(here), says(other));
+      expect(sorted).toEqual({ fresh: [], upstream: [], unsteady: [], otherwise: ["t"] });
+    }
   });
   it("compares a file that failed outside every test by its message", () => {
     const broken = run({ error: "boom" });
     expect(sort(broken, broken, broken).upstream).toEqual([null]);
-    expect(sort(broken, broken, run({ error: "another" })).fresh).toEqual([null]);
+    expect(sort(broken, broken, run({ error: "another" })).otherwise).toEqual([null]);
     expect(sort(broken, run({ passed: ["t"] }), null).unsteady).toEqual([null]);
     // It reported nothing at all alone, or wrote no report: neither is a pass.
     expect(sort(broken, run({}), null).fresh).toEqual([null]);

@@ -8,7 +8,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { git } from "./git.ts";
-import { nodeEnv, readReport, type FileRun, type UnitRun } from "./suite.ts";
+import { joinReports, nodeEnv, readReport, type Report, type UnitRun } from "./suite.ts";
 
 const WORKFLOW = "fork-tests.yml";
 /** The workflow's step that runs the tests: its reports and its log say why it failed. */
@@ -115,7 +115,7 @@ const jobRun = (repo: string, job: Job, artifact: Artifact): UnitRun => {
     NodeFS.writeFileSync(zip, gh("api", `repos/${repo}/actions/artifacts/${artifact.id}/zip`));
     NodeChildProcess.execFileSync("unzip", ["-q", zip, "-d", dir], { stdio: "pipe" });
     const reports = NodeFS.readdirSync(dir).filter((file) => file.endsWith(".json"));
-    const files: Record<string, FileRun> = {};
+    const read: Report[] = [];
     // A step beside the tests that failed is in no report, and a failed test must not hide it.
     const homeless = job.steps
       .filter(
@@ -127,15 +127,16 @@ const jobRun = (repo: string, job: Job, artifact: Artifact): UnitRun => {
           `the step "${step.name}" ${step.conclusion === "failure" ? "failed" : "did not end"}`,
       );
     for (const file of reports) {
-      const read = readReport(
+      const report = readReport(
         NodeFS.readFileSync(NodePath.join(dir, file), "utf8"),
         logOf(file.slice(0, -".json".length)),
         root,
       );
-      if (read === null) throw new Error(`${job.name}'s ${file} is no Vitest report`);
-      Object.assign(files, read.files);
-      homeless.push(...read.homeless);
+      if (report === null) throw new Error(`${job.name}'s ${file} is no Vitest report`);
+      read.push(report.files);
+      homeless.push(...report.homeless);
     }
+    const files = joinReports(read);
     if (Object.keys(files).length === 0) throw new Error(`${job.name}'s report names no test file`);
     const took = Date.parse(job.completed_at ?? "") - Date.parse(job.started_at);
     return { exit: passed ? 0 : 1, seconds: Math.round(took / 1000), files, homeless };
