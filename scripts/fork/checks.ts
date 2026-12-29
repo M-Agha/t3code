@@ -1,13 +1,14 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- A one-shot fork tool; synchronous Node APIs keep it small.
 // check:changed as verify runs it: every step but its tests, which the full suite runs once, and with
 // the catalog drift the fork's own copy causes told apart from any other (FORK.md, "Translation").
-import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { git, lines, ROOT_DIR } from "./git.ts";
-import { nodeEnv, requireVp, runChild } from "./suite.ts";
+import { lost } from "./losses.ts";
+import { nodeEnv, requireVp, runChild, undoneOnExit } from "./suite.ts";
 
 // A GT catalog entry's own words: its strings and plural branches, not the variable names.
 const entryWords = (value: unknown): string[] => {
@@ -65,7 +66,7 @@ const readCatalog = (path: string): Record<string, unknown> =>
  * Whether the catalogs drift only by the fork's own untranslated copy: each app's en.json is
  * regenerated, compared with the committed one, and restored, whatever the outcome.
  */
-const forkOnlyCatalogDrift = (target: string): boolean => {
+const forkOnlyCatalogDrift = async (target: string): Promise<boolean> => {
   const touched = git("diff", "--name-only", target, "HEAD", "--", ...GT_APPS.map(catalogDir));
   if (touched !== "") {
     console.log(
@@ -79,28 +80,32 @@ const forkOnlyCatalogDrift = (target: string): boolean => {
   let clean = true;
   for (const app of GT_APPS) {
     const enJson = `${catalogDir(app)}/en.json`;
+    if (!NodeFS.existsSync(NodePath.join(ROOT_DIR, enJson))) {
+      console.log(`upstream-sync: no catalog at ${enJson}: did upstream move it?`);
+      return false;
+    }
     const committed = readCatalog(enJson);
+    const restore = () => {
+      git("checkout", "--", catalogDir(app));
+    };
+    const restored = undoneOnExit(restore);
     try {
-      const gt = NodeChildProcess.spawnSync(
-        process.execPath,
-        ["node_modules/gt/bin/main.js", "generate"],
-        {
-          cwd: NodePath.join(ROOT_DIR, app),
-          encoding: "utf8",
-          env: nodeEnv(),
-        },
-      );
+      const gt = await runChild(process.execPath, ["node_modules/gt/bin/main.js", "generate"], {
+        cwd: NodePath.join(ROOT_DIR, app),
+        env: nodeEnv(),
+      });
       const problem =
-        gt.status === 0
+        gt.exit === 0
           ? catalogDriftProblem(committed, readCatalog(enJson), forkAdded)
-          : `gt generate failed: ${gt.stderr.trim() || gt.stdout.trim()}`;
+          : `gt generate failed: ${gt.output.trim()}`;
       const added = Object.keys(readCatalog(enJson)).length - Object.keys(committed).length;
       console.log(
         `upstream-sync: ${app}: ${problem ?? `${added} new catalog key(s), each the fork's own copy`}`,
       );
       if (problem !== null) clean = false;
     } finally {
-      git("checkout", "--", catalogDir(app));
+      restore();
+      restored();
     }
   }
   const left = git("status", "--porcelain", "--", ...GT_APPS.map(catalogDir));
@@ -111,17 +116,30 @@ const forkOnlyCatalogDrift = (target: string): boolean => {
   return clean;
 };
 
-const DEFERRED = "upstream-sync: deferred to the full suite";
-/** check:changed's steps by outcome, read from its summary lines ("  FAIL  i18n  14.7s"). */
+/** Each failing step's own output (`> vp <name>  FAIL  2.0s`, then what it printed). */
+const stepBlocks = (output: string): Map<string, string> =>
+  new Map(
+    output
+      .split(/^> vp /m)
+      .slice(1)
+      .flatMap((block) => {
+        const [, name = "", said = ""] =
+          /^(.+?) {2}FAIL {2}[^\n]*\n([^]*?)(?:\ncheck:changed summary\n[^]*)?$/.exec(block) ?? [];
+        return name === "" ? [] : [[name, said] as const];
+      }),
+  );
+/**
+ * check:changed's steps by outcome, read from its summary lines ("  FAIL  i18n  14.7s"). `deferral` is
+ * what a deferred step prints: a marker made for that one run, as this file's own text can stand in a
+ * failing step's output.
+ */
 export const checkSteps = (
   output: string,
+  deferral: string,
 ): { readonly kept: string[]; readonly deferred: string[]; readonly failed: string[] } => {
-  // A failing step's own block (`> vp <name>  FAIL  2.0s`, then its output) says it was deferred.
-  const deferred = output
-    .split(/^> vp /m)
-    .slice(1)
-    .filter((block) => block.includes(DEFERRED))
-    .map((block) => /^(.+?) {2}FAIL {2}/.exec(block)?.[1] ?? "");
+  const deferred = [...stepBlocks(output)]
+    .filter(([, said]) => said.includes(deferral))
+    .map(([name]) => name);
   const steps = [
     ...output.matchAll(/^ {2}(pass|FAIL|TIMEOUT) {2}(.+?) {2}(?:[\d.]+s|killed after \d+s)$/gm),
   ].map(([, outcome = "", name = ""]) => ({ outcome, name }));
@@ -134,48 +152,100 @@ export const checkSteps = (
   };
 };
 /**
- * A `vp` for check:changed to find first, which refuses `vp test run …` and hands everything else to
- * the real one. Its test steps would each run again in the full suite; steps upstream adds later
- * still run. Refusing fails the step on purpose: check:changed remembers a pass, and tests it never
- * ran must not be remembered as passing.
+ * The failed steps that the target fails too, each line this checkout's step printed being one the
+ * target's prints: a line of its own is something the fork broke. Numbers (times, counts, positions)
+ * are passed over, a step's name being the same but for how many files it names; and a step that timed
+ * out printed nothing to compare.
  */
-const deferringVp = (dir: string, vp: string): void =>
-  NodeFS.writeFileSync(
-    NodePath.join(dir, "vp"),
-    `#!/bin/sh\nif [ "$1 $2" = "test run" ]; then echo "${DEFERRED}"; exit 1; fi\nexec "${vp}" "$@"\n`,
-    { mode: 0o755 },
-  );
-/** Whether check:changed passes against `target`, its test steps aside. */
-export const checkChanged = async (target: string): Promise<boolean> => {
-  const vp = requireVp(ROOT_DIR);
+export const failedThereToo = (
+  failed: ReadonlyArray<string>,
+  here: string,
+  there: string,
+): string[] => {
+  const steady = (text: string) =>
+    text
+      .replaceAll(new RegExp(String.raw`${String.fromCharCode(27)}\[[0-9;]*m`, "g"), "")
+      .replace(/\d+(?:\.\d+)?/g, "#");
+  const said = (output: string) =>
+    new Map(
+      [...stepBlocks(output)].map(([name, text]) => [
+        steady(name),
+        steady(text)
+          .split("\n")
+          .map((line) => line.trim())
+          .filter((line) => line !== ""),
+      ]),
+    );
+  const [ours, theirs] = [said(here), said(there)];
+  return failed.filter((name) => {
+    const printed = ours.get(steady(name)) ?? [];
+    return printed.length > 0 && lost(printed, theirs.get(steady(name)) ?? []).length === 0;
+  });
+};
+
+/**
+ * Runs check:changed in the checkout at `root` against `ref`, its test steps left out: a `vp` that it
+ * finds first refuses `vp test run …` and hands everything else to the real one. Its test steps would
+ * each run again in the full suite; steps upstream adds later still run. Refusing fails the step on
+ * purpose: check:changed remembers a pass, and tests it never ran must not be remembered as passing.
+ */
+const runChecks = async (root: string, ref: string) => {
+  const vp = requireVp(root);
+  const deferral = `upstream-sync: deferred to the full suite (${NodeCrypto.randomUUID()})`;
   const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "upstream-sync-check-"));
   try {
-    deferringVp(dir, vp);
-    const env = nodeEnv();
-    const { exit, output } = await runChild(
-      process.execPath,
-      ["scripts/check-changed.ts", target],
-      {
-        cwd: ROOT_DIR,
-        env: { ...env, PATH: `${dir}${NodePath.delimiter}${env.PATH ?? ""}` },
-        show: true,
-      },
+    NodeFS.writeFileSync(
+      NodePath.join(dir, "vp"),
+      `#!/bin/sh\nif [ "$1 $2" = "test run" ]; then echo "${deferral}"; exit 1; fi\nexec "${vp}" "$@"\n`,
+      { mode: 0o755 },
     );
-    if (exit === 0) return true;
-    const { kept, deferred, failed } = checkSteps(output);
-    if (deferred.length > 0)
-      console.log(
-        `\nupstream-sync: check:changed ran ${kept.join(", ")}. Left to the full suite below, which runs every test: ${deferred.join(", ")}.`,
-      );
-    // It failed, yet neither a step nor a deferral says why: it broke off before its summary.
-    if (failed.length === 0) return deferred.length > 0;
-    if (failed.length > 1 || failed[0] !== "i18n") {
-      console.log(`upstream-sync: check:changed failed: ${failed.join(", ")}`);
-      return false;
-    }
-    console.log("upstream-sync: check:changed failed only on i18n; reading which keys drift:");
-    return forkOnlyCatalogDrift(target);
+    const env = nodeEnv(root);
+    const { exit, output } = await runChild(process.execPath, ["scripts/check-changed.ts", ref], {
+      cwd: root,
+      env: { ...env, PATH: `${dir}${NodePath.delimiter}${env.PATH ?? ""}` },
+      show: true,
+    });
+    // Without this checkout's own folder, so that its output compares with another's.
+    const said = output.replaceAll(`${root}/`, "");
+    return { exit, output: said, ...checkSteps(said, deferral) };
   } finally {
     NodeFS.rmSync(dir, { recursive: true, force: true });
   }
+};
+/**
+ * Whether check:changed passes against `target`, its test steps aside. A step that fails is asked of
+ * the target itself, checked against `base` in the folder `openTarget` gives: one that fails there
+ * the same way is upstream's own, and passes.
+ */
+export const checkChanged = async (
+  target: string,
+  base: string,
+  openTarget: () => Promise<string>,
+): Promise<boolean> => {
+  const { exit, output, kept, deferred, failed } = await runChecks(ROOT_DIR, target);
+  if (exit === 0) return true;
+  if (deferred.length > 0)
+    console.log(
+      `\nupstream-sync: check:changed ran ${kept.join(", ")}. Left to the full suite below, which runs every test: ${deferred.join(", ")}.`,
+    );
+  // It failed, yet neither a step nor a deferral says why: it broke off before its summary.
+  if (failed.length === 0) return deferred.length > 0;
+  const ours = [...failed];
+  if (ours.includes("i18n")) {
+    console.log("upstream-sync: check:changed failed on i18n; reading which keys drift:");
+    if (await forkOnlyCatalogDrift(target)) ours.splice(ours.indexOf("i18n"), 1);
+  }
+  if (ours.length === 0) return true;
+  console.log(
+    `upstream-sync: check:changed failed: ${ours.join(", ")}; asking the target the same`,
+  );
+  const there = await runChecks(await openTarget(), base);
+  const theirs = failedThereToo(ours, output, there.output);
+  if (theirs.length > 0)
+    console.log(
+      `upstream-sync: upstream's own, as the target fails it the same way: ${theirs.join(", ")}`,
+    );
+  const left = ours.filter((name) => !theirs.includes(name));
+  if (left.length > 0) console.log(`upstream-sync: check:changed failed: ${left.join(", ")}`);
+  return left.length === 0;
 };

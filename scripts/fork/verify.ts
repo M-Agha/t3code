@@ -2,22 +2,29 @@
 // verify: what stands between an upstream merge and its push. The quick checks come first and stop it
 // together, as each needs a commit; then check:changed and the full suite, each test once; then what
 // a person must still read.
-import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import { checkChanged } from "./checks.ts";
 import { readCi } from "./ci.ts";
-import { DIFF, diffBodies, fail, git, gitTry, lines, ROOT_DIR } from "./git.ts";
+import { DIFF, diffBodies, git, gitTry, lines, ROOT_DIR } from "./git.ts";
+import { droppedBy, lost, lostNames, patchGone, testTitles, type Dropped } from "./losses.ts";
 import { conflictsOf, GENERATED, withDrivers } from "./merge.ts";
+import { stoppedTests } from "./stopped.ts";
 import {
+  asker,
+  cleanUpOnExit,
   freshProgress,
+  joinReports,
   nodeEnv,
   requireVp,
+  runChild,
   runSuite,
   savedProgress,
   saveProgress,
-  stopChildrenOnSignal,
+  undoneOnExit,
+  worktrees,
+  type Elsewhere,
   type FileRun,
   type Sorted,
 } from "./suite.ts";
@@ -99,46 +106,8 @@ export const mergeOf = (target: string): string | null => {
 /** Upstream's stories (`apps/server/stories/`) are tests too: their package's `test` script runs them. */
 const isTestFile = (path: string): boolean =>
   /\.(?:test|spec|story)\.[cm]?[jt]sx?$/.test(path) && !/^(?:\.repos|\.github)\//.test(path);
-const testFilesAt = (ref: string): string[] =>
-  lines(git("-c", "core.quotePath=false", "ls-tree", "-r", "--name-only", ref)).filter(isTestFile);
-/** What `before` has that `after` lacks, counted: two tests of one name need two matches. */
-export const lost = (before: ReadonlyArray<string>, after: ReadonlyArray<string>): string[] => {
-  const left = [...after];
-  return before.filter((item) => {
-    const at = left.indexOf(item);
-    if (at >= 0) left.splice(at, 1);
-    return at < 0;
-  });
-};
-/** The names a test file gives its tests, read as text: `it("…")`, `test.each(…)("…")` and their kin. */
-export const testTitles = (source: string): string[] =>
-  [
-    ...source.matchAll(
-      /\b(?:it|test)(?:\.\w+)*(?:\((?:[^()]|\([^()]*\))*\))?\(\s*(["'`])((?:\\.|(?!\1)[^\\])*)\1/g,
-    ),
-  ].map((match) => match[2] ?? "");
-/** One test file at the four points of a merge; null where it does not exist. */
-export interface Sides {
-  /** The Nightly the fork sat on. */
-  readonly base: string | null;
-  /** The fork just before the merge. */
-  readonly before: string | null;
-  readonly target: string | null;
-  readonly head: string | null;
-}
-/**
- * The tests HEAD lacks: the target's own, but for those the fork had already dropped, and the
- * fork's own additions.
- */
-export const lostTitles = (sides: Sides): string[] => {
-  const base = testTitles(sides.base ?? "");
-  const before = testTitles(sides.before ?? "");
-  return lost(
-    [...lost(testTitles(sides.target ?? ""), lost(base, before)), ...lost(before, base)],
-    testTitles(sides.head ?? ""),
-  );
-};
-
+const filesAt = (ref: string): string[] =>
+  lines(git("-c", "core.quotePath=false", "ls-tree", "-r", "--name-only", ref));
 /** How the fork's patch to each file differs across the merge; a file whose patch is the same is left out. */
 export const patchChanges = (
   before: ReadonlyMap<string, ReadonlyArray<string>>,
@@ -164,25 +133,118 @@ export const patchChanges = (
     ];
   });
 };
-/** A binary file has no lines to compare: its content is. */
-const binaryChanges = (
-  base: string,
-  before: string,
-  target: string,
-): Array<{ readonly path: string; readonly note: string }> => {
-  const binaries = (from: string, to: string) =>
-    lines(git("-c", "core.quotePath=false", ...DIFF, "--numstat", from, to)).flatMap((line) =>
-      line.startsWith("-\t-\t") ? [line.slice(4)] : [],
+const blob = (ref: string, path: string): string | null =>
+  gitTry("rev-parse", "--verify", "-q", `${ref}:${path}`);
+const textAt = (ref: string, path: string): string | null => gitTry("show", `${ref}:${path}`);
+/** One side's patch: the hunk lines of each text file, and the binary files, which have none. */
+interface Patch {
+  readonly text: ReadonlyMap<string, ReadonlyArray<string>>;
+  readonly binary: ReadonlyArray<string>;
+}
+const patchOf = (from: string, to: string, ...paths: string[]): Patch => ({
+  text: diffBodies(git("-c", "core.quotePath=false", ...DIFF, "-U3", from, to, "--", ...paths)),
+  binary: lines(
+    git("-c", "core.quotePath=false", ...DIFF, "--numstat", from, to, "--", ...paths),
+  ).flatMap((line) => (line.startsWith("-\t-\t") ? [line.slice(4)] : [])),
+});
+/** Whether HEAD's `file` lacks what the change of `path` from `from` to `to` made of it. */
+const changeGone = (patch: Patch, to: string, path: string, file: string): boolean => {
+  if (blob(to, path) === blob("HEAD", file)) return false;
+  const body = patch.text.get(path);
+  return body === undefined
+    ? patch.binary.includes(path)
+    : patchGone(body, textAt("HEAD", file) ?? "");
+};
+/** What a merge or the commits after it lost while git said nothing, a problem for each kind. */
+const lossProblems = (sides: {
+  readonly base: string;
+  readonly before: string;
+  readonly target: string;
+  readonly fork: Patch;
+  readonly forkNow: Patch;
+  /** Conflicted files, but for generated ones and those mergiraf settled. */
+  readonly conflicts: ReadonlyArray<string>;
+  /** Files upstream moved, by their path at the base. */
+  readonly moved: ReadonlyMap<string, string>;
+  readonly oldPath: (file: string) => string;
+  readonly dropped: Dropped;
+}): string[] => {
+  const { base, before, target, fork, forkNow, moved, dropped } = sides;
+  const [now, had, upstreamHad] = ["HEAD", before, base].map((ref) => new Set(filesAt(ref)));
+  const here = (path: string) => now?.has(path) === true;
+  const nowAt = (path: string) => (here(path) ? path : (moved.get(path) ?? path));
+  const forkFiles = lines(
+    git("-c", "core.quotePath=false", ...DIFF, "--name-only", "--diff-filter=AM", base, before),
+  );
+  // What the fork had dropped before the merge stays dropped.
+  const theirs = filesAt(target).filter((file) => had?.has(file) || !upstreamHad?.has(file));
+  const gone = [...new Set([...theirs, ...forkFiles.map(nowAt)])].filter((file) => !here(file));
+  const edits = forkFiles.filter((path) => {
+    const file = nowAt(path);
+    return (
+      here(file) &&
+      !GENERATED.includes(file) &&
+      !forkNow.text.has(file) &&
+      !forkNow.binary.includes(file) &&
+      changeGone(fork, before, path, file)
     );
-  const blob = (ref: string, path: string) =>
-    gitTry("rev-parse", "--verify", "-q", `${ref}:${path}`);
-  return [...new Set([...binaries(base, before), ...binaries(target, "HEAD")])]
-    .filter((path) => blob(before, path) !== blob("HEAD", path))
-    .map((path) => ({ path, note: "a binary file whose content differs" }));
+  });
+  const changes = sides.conflicts.filter(
+    (path) =>
+      here(path) &&
+      blob(before, path) === blob("HEAD", path) &&
+      changeGone(patchOf(base, target, path), target, path, path),
+  );
+  const paths = (files: ReadonlyArray<string>, what: string) =>
+    files.filter((file) => !dropped.path(file, what)).toSorted();
+  const titles = new Set([
+    ...lines(git("-c", "core.quotePath=false", ...DIFF, "--name-only", target, "HEAD")),
+    ...forkFiles.map(nowAt),
+  ])
+    .values()
+    .filter((file) => isTestFile(file) && here(file))
+    .flatMap((file) => {
+      const old = sides.oldPath(file);
+      const names = (text: string | null) => testTitles(text ?? "");
+      return lostNames({
+        base: names(textAt(base, old)),
+        before: names(textAt(before, old)),
+        target: names(textAt(target, file)),
+        head: names(textAt("HEAD", file)),
+      })
+        .filter((title) => !dropped.test(file, title, "the test is gone"))
+        .map((title) => `${file}::${title}`);
+    })
+    .toArray();
+  const problem = (items: ReadonlyArray<string>, what: string) =>
+    items.length === 0 ? [] : [`${what}:${todo(items)}`];
+  const lostFiles = paths(gone, "the file is gone");
+  return [
+    ...problem(
+      lostFiles,
+      `${lostFiles.length} files of upstream's or the fork's are gone; name each one meant to go with --dropped <path>`,
+    ),
+    ...problem(
+      paths(edits, "the fork's edit is gone"),
+      "the fork's edit to these is gone, whole: put it back, or name the file with --dropped <path>",
+    ),
+    ...problem(
+      paths(changes, "upstream's change is gone"),
+      "upstream's change to these is gone, as a conflict was resolved to the fork's side whole: take it in, or name the file with --dropped <path>",
+    ),
+    ...problem(
+      titles,
+      "tests of upstream's or the fork's are gone: put each back, or name it with --dropped '<path>::<test>'",
+    ),
+  ];
 };
 
 const todo = (items: ReadonlyArray<string>): string =>
   items.map((item) => `\n  - [ ] ${item}`).join("");
+const acceptedReport = ({ accepted }: Dropped): string =>
+  accepted().length === 0
+    ? ""
+    : `\n== Accepted with --dropped: say why in the upgrade's report${todo(accepted())}\n`;
 const failureLine = ({ pkg, file, test, message }: Sorted): string =>
   `${pkg ?? "root"}: ${file}${test === null ? "" : ` > ${test}`}: ${message}`;
 
@@ -201,8 +263,8 @@ export const verifyMerge = async (options: {
   const head = git("rev-parse", "HEAD");
   const before = git("rev-parse", `${merged}^1`);
   const base = git("merge-base", before, targetSha);
-  const at = (ref: string, path: string) => gitTry("show", `${ref}:${path}`);
-  stopChildrenOnSignal();
+  const dropped = droppedBy(options.dropped);
+  cleanUpOnExit();
 
   // The saved run is found before the quick checks: a mistyped --resume is told at once.
   const path = NodePath.join(
@@ -226,43 +288,64 @@ export const verifyMerge = async (options: {
     );
 
   console.log(`\n== What the merge of ${target} left to read`);
-  const { solved, byGit } = await withDrivers(async (drivers) => {
+  const { solved, byGit, left, tree } = await withDrivers(async (drivers) => {
     const conflicts = await conflictsOf(before, targetSha, drivers);
-    if (drivers.mergiraf === null)
-      console.log("mergiraf does not start here, so what it solved alone is not marked.");
+    if (drivers.without !== null)
+      console.log(`${drivers.without}, so what it solved alone is not marked.`);
     return conflicts;
   });
+  /** Settled by mergiraf, and in the merge commit as it left it. */
+  const byMergiraf = (name: string) =>
+    solved.includes(name) && blob(merged, name) === blob(tree, name);
+  const howResolved = (name: string): string => {
+    if (GENERATED.includes(name))
+      return "kept as the fork's; the quick checks hold it to its generator";
+    if (byMergiraf(name)) return "merged by mergiraf alone";
+    if (![...solved, ...byGit, ...left].includes(name))
+      return `changed in the merge where nothing conflicted; that belongs in a commit after it${name === "FORK.md" ? ", but for the line on the Nightly the fork sits on" : ""}`;
+    const result = blob(merged, name);
+    if (result === blob(before, name)) return "kept as the fork's";
+    if (result === blob(targetSha, name)) return "taken from upstream";
+    return solved.includes(name)
+      ? "mergiraf merged it, and the merge commit has it otherwise"
+      : "resolved by hand";
+  };
   const remerge = `git show --remerge-diff ${merged.slice(0, 11)}`;
-  const inMerge = lines(
-    git(
-      "-c",
-      "core.quotePath=false",
-      "show",
-      "--no-show-signature",
-      "--remerge-diff",
-      "--name-only",
-      "--format=",
-      merged,
-    ),
-  ).map((name) =>
-    GENERATED.includes(name)
-      ? `${name}: kept as the fork's; the quick checks hold it to its generator`
-      : solved.includes(name)
-        ? `${name}: merged by mergiraf alone`
-        : byGit.includes(name)
-          ? `${name}: resolved by hand`
-          : `${name}: changed in the merge where nothing conflicted; that belongs in a commit after it${name === "FORK.md" ? ", but for the line on the Nightly the fork sits on" : ""}`,
-  );
+  // git's own diff of the merge leaves out a conflict whose answer is what git left in the tree: one
+  // side of a binary, or the file the other side deleted.
+  const inMerge = [
+    ...new Set([
+      ...lines(
+        git(
+          "-c",
+          "core.quotePath=false",
+          "show",
+          "--no-show-signature",
+          "--remerge-diff",
+          "--name-only",
+          "--format=",
+          merged,
+        ),
+      ),
+      ...byGit,
+      ...left,
+    ]),
+  ]
+    .toSorted()
+    .map((name) => `${name}: ${howResolved(name)}`);
   console.log(
     inMerge.length === 0
       ? `- The merge resolved nothing by hand (${remerge} is empty).`
       : `- ${remerge}: how each conflict was resolved.${todo(inMerge)}`,
   );
-  const patch = (from: string, to: string) =>
-    diffBodies(git("-c", "core.quotePath=false", ...DIFF, "-U3", from, to));
+  const fork = patchOf(base, before);
+  const forkNow = patchOf(targetSha, "HEAD");
+  const changed = patchChanges(fork.text, forkNow.text);
   const changes = [
-    ...patchChanges(patch(base, before), patch(targetSha, "HEAD")),
-    ...binaryChanges(base, before, targetSha),
+    ...changed,
+    ...[...new Set([...fork.binary, ...forkNow.binary])]
+      .filter((name) => blob(before, name) !== blob("HEAD", name))
+      .map((name) => ({ path: name, note: "a binary file whose content differs" })),
   ].map((change) => `${change.path}: ${change.note}`);
   console.log(
     changes.length === 0
@@ -277,93 +360,108 @@ export const verifyMerge = async (options: {
   // scripts/fork/watch.ts belongs here once it exists: what upstream changed under each fork feature,
   // where an entry without an agent's verdict is a problem like the others.
 
-  const now = new Set(testFilesAt("HEAD"));
-  const had = new Set(testFilesAt(before));
-  const upstreamHad = new Set(testFilesAt(base));
-  const theirs = testFilesAt(targetSha).filter((file) => had.has(file) || !upstreamHad.has(file));
-  const added = lines(
-    git("-c", "core.quotePath=false", ...DIFF, "--name-only", "--diff-filter=AM", base, before),
-  ).filter(isTestFile);
-  const missing = [...new Set([...theirs, ...added])].filter(
-    (file) => !now.has(file) && !options.dropped.includes(file),
+  const moved = new Map(
+    lines(
+      git(
+        "-c",
+        "core.quotePath=false",
+        "diff",
+        "-M",
+        "--diff-filter=R",
+        "--name-status",
+        base,
+        targetSha,
+      ),
+    ).map((line) => {
+      const [, from = "", to = ""] = line.split("\t");
+      return [from, to] as const;
+    }),
   );
-  if (missing.length > 0)
-    problems.push(
-      `${missing.length} test files of upstream's or the fork's are gone; name each one meant to go with --dropped <path>:${todo(missing)}`,
-    );
-  const titlesToRead: string[] = [];
-  for (const file of lines(
-    git("-c", "core.quotePath=false", ...DIFF, "--name-only", targetSha, "HEAD"),
-  )) {
-    if (!isTestFile(file) || !now.has(file)) continue;
-    const sides = {
-      base: at(base, file),
-      before: at(before, file),
-      target: at(targetSha, file),
-      head: at("HEAD", file),
-    };
-    const titles = lostTitles(sides);
-    if (titles.length === 0) continue;
-    const line = `${file}: ${titles.map((title) => `"${title}"`).join(", ")}`;
-    // The fork's own edit may have replaced a test; in a file it never edited, the merge lost it.
-    if (sides.base === sides.before)
-      problems.push(`upstream's tests are gone from a file the fork did not edit: ${line}`);
-    else titlesToRead.push(line);
-  }
-  if (titlesToRead.length > 0)
-    console.log(
-      `- Tests of upstream's or the fork's that are gone from files the fork edits; read each.${todo(titlesToRead)}`,
-    );
+  const movedFrom = new Map([...moved].map(([from, to]) => [to, from]));
+  const oldPath = (file: string) => movedFrom.get(file) ?? file;
+  problems.push(
+    ...lossProblems({
+      base,
+      before,
+      target: targetSha,
+      fork,
+      forkNow,
+      conflicts: [...new Set([...byGit, ...left])].filter(
+        (name) => !GENERATED.includes(name) && !byMergiraf(name),
+      ),
+      moved,
+      oldPath,
+      dropped,
+    }),
+  );
   for (const { file, within, guards } of MUST_RUN)
-    if (!(at("HEAD", file) ?? "").includes(`describe("${within}"`))
+    if (!(textAt("HEAD", file) ?? "").includes(`describe("${within}"`))
       problems.push(`${file} has no describe("${within}"); it guards against ${guards}`);
   // Listing the tests loads the web app's Vite config, whose router plugin writes its route tree. One
   // that fails only prints it, so each file goes first: one that is still gone was not written.
   const inTree = (file: string) => NodePath.join(ROOT_DIR, file);
+  const vp = requireVp(ROOT_DIR);
+  const restore = () => GENERATED.forEach((file) => gitTry("checkout", "HEAD", "--", file));
+  const listed = undoneOnExit(restore);
   for (const file of GENERATED) NodeFS.rmSync(inTree(file), { force: true });
   // It also builds the Vitest cache the runs below share: several starting at once race to (check-changed.ts).
-  const listing = NodeChildProcess.spawnSync(requireVp(ROOT_DIR), ["test", "list", "--filesOnly"], {
+  const listing = await runChild(vp, ["test", "list", "--filesOnly"], {
     cwd: ROOT_DIR,
-    encoding: "utf8",
     env: nodeEnv(),
-    maxBuffer: 64 * 1024 * 1024,
   });
   const unwritten = GENERATED.filter((file) => !NodeFS.existsSync(inTree(file)));
-  for (const file of unwritten) {
-    gitTry("checkout", "HEAD", "--", file);
+  if (listing.exit !== 0 || unwritten.length > 0) restore();
+  listed();
+  if (listing.exit !== 0)
+    problems.push(
+      `vp test list failed, so no test file or generated file could be checked; run vp i first:\n${listing.output.trim().split("\n").slice(-20).join("\n")}`,
+    );
+  for (const file of listing.exit === 0 ? unwritten : [])
     problems.push(
       `\`vp test list --filesOnly\` did not write ${file}: its output says why, or upstream moved the file and GENERATED in scripts/fork/merge.ts has to follow`,
     );
-  }
   for (const file of lines(git("diff", "--name-only", "--", ...GENERATED)))
     problems.push(
       `${file} was not what its generator writes; it is now, in the working tree: commit it`,
     );
-  if (listing.status !== 0)
-    fail(
-      `vp test list failed (${listing.error?.message ?? listing.stderr.trim()}); run vp i first`,
-    );
   const found = new Set([...listing.stdout.matchAll(/^\[.+\] (\S.*)$/gm)].map((match) => match[1]));
-  const undiscovered = [...now].filter((file) => !found.has(file));
+  const now = filesAt("HEAD").filter(isTestFile);
+  const undiscovered = listing.exit === 0 ? now.filter((file) => !found.has(file)) : [];
   if (undiscovered.length > 0)
     problems.push(`no Vite test project includes these, so no run would:${todo(undiscovered)}`);
   if (problems.length > 0) {
     console.log(
-      `${problems.map((problem) => `- [ ] ${problem}`).join("\n")}\n\nverify stopped before check:changed and the suite: each of these takes a commit (or --dropped), and a new commit runs them anew.`,
+      `${problems.map((problem) => `- [ ] ${problem}`).join("\n")}\n\nverify stopped before check:changed and the suite: each of these takes a commit (or --dropped), and a new commit runs them anew.${acceptedReport(dropped)}`,
     );
     return false;
   }
   console.log("They pass.");
 
   const save = () => saveProgress(path, progress);
+  const beside = worktrees();
+  const ask = asker(progress, save, beside);
+  const folder = `${ROOT_DIR}-verify-${options.build}`;
+  const elsewhere = {
+    target: { sha: targetSha, name: "the target", where: "at the target", dir: folder },
+    before: {
+      sha: before,
+      name: "the old head",
+      where: "before the merge",
+      dir: `${folder}-before`,
+    },
+    base: { sha: base, name: "the base", where: "at the base", dir: `${folder}-base` },
+  } satisfies Record<string, Elsewhere>;
   if (progress.checked !== true) {
     console.log("\n== check:changed");
-    progress.checked = await checkChanged(target);
+    progress.checked = await checkChanged(target, base, async () => {
+      await beside.open(elsewhere.target);
+      return elsewhere.target.dir;
+    });
     save();
   } else console.log("\n== check:changed passed in the saved run");
 
   console.log(
-    `\n== The full test suite (${options.packages.length} packages, ${now.size} test files)`,
+    `\n== The full test suite (${options.packages.length} packages, ${now.length} test files)`,
   );
   const ci = readCi(head);
   if (ci.kind === "running") {
@@ -375,16 +473,51 @@ export const verifyMerge = async (options: {
       ? `Read from ${ci.what}; what it skipped or left out runs here.`
       : `It runs here: ${ci.why}.`,
   );
-  const { sorted, onlyGitHub, files, unread, neverRan } = await runSuite({
+  const { sorted, onlyGitHub, files, packageOf, unread, neverRan } = await runSuite({
     packages: options.packages,
     github: ci.kind === "run" ? ci.jobs : null,
-    expected: [...now],
-    targetSha,
-    targetDir: `${ROOT_DIR}-verify-${options.build}`,
+    expected: now,
+    target: elsewhere.target,
+    ask,
     progress,
     save,
   });
   const notRun = mustRunProblems(files);
+
+  console.log("\n== Tests that ran before the merge or run at the target, and not here");
+  const old = readCi(before);
+  console.log(
+    old.kind === "run"
+      ? `The old head's tests are read from ${old.what}.`
+      : `The old head is asked here, about files with a skipped test, a changed fork patch, or fewer tests than titles alone: ${old.why}.`,
+  );
+  const { stopped, mute } = await stoppedTests({
+    now: files,
+    packageOf,
+    was:
+      old.kind === "run"
+        ? joinReports(Object.values(old.jobs).map((run) => run.files ?? {}))
+        : null,
+    onGitHub: ci.kind === "run",
+    changed: new Set(changed.map((change) => change.path).filter(isTestFile)),
+    oldPath,
+    textAt,
+    at: elsewhere,
+    ask,
+  });
+  beside.close();
+  const unanswered = mute
+    .filter(({ file, where }) => !dropped.path(file, `${where} gave no report of it`))
+    .map(({ file, where }) => `${file}: ${where} gave no report of it to compare`);
+  const notRunning = stopped
+    .filter(({ file, test }) => !dropped.test(file, test, "it does not run"))
+    .map(({ file, test, where }) => `${file}::${test}: ${where}`);
+  const otherwise = sorted.otherwise.filter(
+    ({ file, test }) =>
+      !(test === null
+        ? dropped.path(file, "it fails at the target for another reason")
+        : dropped.test(file, test, "it fails at the target for another reason")),
+  );
 
   const list = (what: string, failures: ReadonlyArray<Sorted>) =>
     console.log(`- ${failures.length} ${what}${todo(failures.map(failureLine))}`);
@@ -395,6 +528,10 @@ export const verifyMerge = async (options: {
   );
   list(`of upstream's own: each fails at HEAD and at ${target}.`, sorted.upstream);
   list("unsteady: each failed once and passed alone.", sorted.unsteady);
+  if (otherwise.length > 0)
+    console.log(
+      `- ${otherwise.length} that fail at ${target} too, for another reason, which can hide what the fork broke. Fix it, or name it with --dropped '<path>::<test>'.${todo(otherwise.map(({ file, test, message, there }) => `${file}${test === null ? "" : `::${test}`}: ${message} (there: ${there})`))}`,
+    );
   if (onlyGitHub.length > 0)
     list(
       "that failed on GitHub and passed alone here: its runner's or Linux's own, or ours. Rerun its failed jobs there, then verify --resume; one that fails again is fixed in a commit.",
@@ -407,9 +544,22 @@ export const verifyMerge = async (options: {
     ...unread.map((line) => `${line}: read its output above, then verify --resume`),
     ...(neverRan.length > 0 ? [`${neverRan.length} test files never ran:${todo(neverRan)}`] : []),
     ...notRun.map((line) => `must run, and did not: ${line}`),
+    ...(otherwise.length > 0
+      ? [`${otherwise.length} failures the target has for another reason`]
+      : []),
+    ...(notRunning.length > 0
+      ? [
+          `${notRunning.length} tests stopped running: put each back, or name it with --dropped '<path>::<test>':${todo(notRunning)}`,
+        ]
+      : []),
+    ...(unanswered.length > 0
+      ? [
+          `${unanswered.length} files whose tests cannot be compared: read the output above, or name each with --dropped <path>:${todo(unanswered)}`,
+        ]
+      : []),
   ];
   console.log(
-    `\n== Still owed by a person (FORK.md)
+    `${acceptedReport(dropped)}\n== Still owed by a person (FORK.md)
 - Read what the merge left to read, listed at the top.
 - FORK.md: correct every note the merge made wrong, and add the seams you re-applied.
 - Live check on an isolated .t3, after migrate-dev-db.
