@@ -27,6 +27,7 @@ import {
   environmentConnectionAtom,
   provideAtomRuntime,
 } from "./runtime.ts";
+import { markUnreadFrom } from "./threadUnreadFrom.ts";
 import { waitForTitleRegenerationOutcome } from "./threadTitleRegeneration.ts";
 import {
   type InterruptThreadTurnInput,
@@ -509,7 +510,7 @@ export function createThreadEnvironmentAtoms<R, E>(
       commands.setModelSelection,
       ThreadShellUpdates.setModelSelection,
     ),
-    markUnread: early(commands.markUnread, ThreadShellUpdates.markUnread),
+    markUnread: early(commands.markUnread, markUnreadFrom), // Fork (Mark unread from here)
     setGroup: early(commands.setGroup, ThreadShellUpdates.setGroup),
     archive: early(commands.archive, () => ThreadShellUpdates.archive),
     delete: early(commands.delete, ThreadShellUpdates.remove),

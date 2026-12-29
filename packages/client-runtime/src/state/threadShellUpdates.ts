@@ -1,10 +1,8 @@
 import { latestResultCompletedAt } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
-import * as Option from "effect/Option";
 
 import type {
   DeleteThreadInput,
-  MarkThreadUnreadInput,
   PinThreadInput,
   ReorderActiveThreadInput,
   ReorderPinnedThreadInput,
@@ -136,23 +134,19 @@ export const rename =
     input.title === undefined ? thread : { ...thread, title: input.title };
 
 // As the server does it: seen just before the latest result, and a snooze that is over ends,
-// or the row would say "Woke" again. Fork (Mark unread from here): or just before `from`, when
-// that is earlier, as the server clamps it.
-export const markUnread =
-  (input: Pick<MarkThreadUnreadInput, "from">): ThreadShellUpdate =>
-  (thread, now) => {
-    const resultAt = latestResultCompletedAt(thread);
-    if (thread.lastVisitedAt === undefined || resultAt === null) return thread;
-    const from = input.from === undefined ? Option.none() : DateTime.make(input.from);
-    const seenFrom = Option.isSome(from) ? DateTime.min(from.value, resultAt) : resultAt;
-    return {
-      ...thread,
-      lastVisitedAt: DateTime.subtract(seenFrom, { milliseconds: 1 }),
-      ...(thread.snoozedUntil != null && DateTime.isLessThanOrEqualTo(thread.snoozedUntil, now)
-        ? { snoozedUntil: null, snoozedAt: null }
-        : {}),
-    };
-  };
+// or the row would say "Woke" again.
+export const markUnread: ThreadShellUpdate = (thread, now) => {
+  const resultAt = latestResultCompletedAt(thread);
+  return thread.lastVisitedAt === undefined || resultAt === null
+    ? thread
+    : {
+        ...thread,
+        lastVisitedAt: DateTime.subtract(resultAt, { milliseconds: 1 }),
+        ...(thread.snoozedUntil != null && DateTime.isLessThanOrEqualTo(thread.snoozedUntil, now)
+          ? { snoozedUntil: null, snoozedAt: null }
+          : {}),
+      };
+};
 
 export const setGroup =
   (input: Pick<SetThreadGroupInput, "group">): ThreadShellUpdate =>

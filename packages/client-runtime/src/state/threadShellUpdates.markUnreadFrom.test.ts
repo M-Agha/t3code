@@ -1,10 +1,19 @@
 // Fork (Mark unread from here). FORK.md, "Mark unread from here".
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { expect, it } from "@effect/vitest";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
-import { expect, it } from "vite-plus/test";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
-import { markUnread } from "./threadShellUpdates.ts";
+import * as EnvironmentRegistry from "../connection/registry.ts";
+import * as EnvironmentThreads from "./environmentThreads.ts";
+import * as ThreadCommandQueue from "./threadCommandQueue.ts";
+import { createThreadEnvironmentAtoms } from "./threadCommands.ts";
+import { markUnreadFrom } from "./threadUnreadFrom.ts";
 
 const runEnd = DateTime.makeUnsafe("2026-11-21T10:00:10.000Z");
 const shell = {
@@ -15,7 +24,7 @@ const shell = {
 } as unknown as OrchestrationV2ThreadShell;
 const now = DateTime.makeUnsafe("2026-11-21T10:01:00.000Z");
 const shownFrom = (from?: string, thread = shell) => {
-  const seen = markUnread(from === undefined ? {} : { from })(thread, now, false).lastVisitedAt;
+  const seen = markUnreadFrom(from === undefined ? {} : { from })(thread, now, false).lastVisitedAt;
   return seen == null ? seen : DateTime.formatIso(seen);
 };
 
@@ -33,4 +42,43 @@ it("clamps `from` to the result before a quiet scheduled run, as the server does
   };
   expect(shownFrom("2026-11-21T10:00:08.000Z", quiet)).toBe("2026-11-21T10:00:04.999Z");
   expect(shownFrom("2026-11-21T10:00:04.000Z", quiet)).toBe("2026-11-21T10:00:03.999Z");
+});
+
+it.effect("is what the markUnread command shows before the reply", () => {
+  let shown: ThreadCommandQueue.ThreadShellUpdate | undefined;
+  // Only the queue is asked; it keeps the row's update instead of sending the command.
+  const layer = Layer.mergeAll(
+    Layer.succeed(ThreadCommandQueue.ThreadCommandQueue, {
+      optimistic: (_thread: unknown, update: ThreadCommandQueue.ThreadShellUpdate) => {
+        shown = update;
+        return Effect.succeed({ sequence: 1 });
+      },
+    } as unknown as ThreadCommandQueue.ThreadCommandQueue["Service"]),
+    Layer.succeed(
+      EnvironmentRegistry.EnvironmentRegistry,
+      {} as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"],
+    ),
+    Layer.succeed(
+      EnvironmentThreads.EnvironmentThreads,
+      {} as unknown as EnvironmentThreads.EnvironmentThreads["Service"],
+    ),
+    Layer.succeed(
+      SecureRandom.SecureRandom,
+      SecureRandom.make((size) => new Uint8Array(size)),
+    ),
+  );
+  const commands = createThreadEnvironmentAtoms(
+    Atom.runtime(layer),
+    () => Atom.make(null),
+    () => Atom.make(undefined),
+  );
+  return Effect.gen(function* () {
+    yield* commands.markUnread.run(AtomRegistry.make(), {
+      environmentId: EnvironmentId.make("environment"),
+      input: { threadId: shell.id, from: "2026-11-21T10:00:04.000Z" },
+    });
+    expect(shown?.(shell, now, false).lastVisitedAt).toEqual(
+      DateTime.makeUnsafe("2026-11-21T10:00:03.999Z"),
+    );
+  });
 });
