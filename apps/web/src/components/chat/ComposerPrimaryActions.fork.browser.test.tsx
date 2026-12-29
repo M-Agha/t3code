@@ -59,14 +59,10 @@ async function openSend(overrides: Partial<Props> = {}) {
   const sends: Array<"default" | "alternate"> = [];
   const onResume = vi.fn();
   const onSubmit = vi.fn((event: { preventDefault: () => void }) => event.preventDefault());
-  const onPlainClick = vi.fn();
   const form = (props: Partial<Props>) => (
     <form className="flex justify-center p-20" onSubmit={onSubmit}>
       <input aria-label="Message" />
       <div data-testid="beside" className="size-12" onPointerDown={(e) => e.preventDefault()} />
-      <button type="button" className="fixed start-20 bottom-40 size-9" onClick={onPlainClick}>
-        Plain
-      </button>
       <ComposerPrimaryActions
         compact
         canOperateThread
@@ -112,8 +108,6 @@ async function openSend(overrides: Partial<Props> = {}) {
     vibrate,
     onResume,
     onSubmit,
-    onPlainClick,
-    plain: screen.getByRole("button", { name: "Plain" }),
     update: (props: Partial<Props>) => screen.rerender(form({ ...overrides, ...props })),
     message: screen.getByRole("textbox", { name: "Message" }),
     [Symbol.asyncDispose]: () => stack.disposeAsync(),
@@ -274,8 +268,8 @@ it("a held finger that moves a little on Send still sends once", async () => {
   expect(view.sends).toEqual(["alternate"]);
 });
 
-// The plain button is the measure: how far a finger may drift and still tap is the browser's own.
-// Chromium clicks after 14 px on GitHub's Linux and not on macOS. The two ends are fixed.
+// Send without the hold is the measure: how far a finger may drift and still tap, and what a tap past
+// an edge lands on, are the browser's own. The two ends are fixed.
 it.each([
   [2, 1],
   [5, null],
@@ -283,29 +277,34 @@ it.each([
   [14, null],
   [40, 0],
 ] as const)(
-  "a tap at Send's edge that drifts %d px over it sends as often as a plain button clicks",
+  "a tap at Send's edge that drifts %d px over it sends as Send without the hold does",
   async (drift, fixed) => {
     await using view = await openSend();
-    const tap = async (button: Element, x: number, y: number) => {
-      const { left, right, top, bottom } = button.getBoundingClientRect();
+    const tap = async (x: number, y: number) => {
+      const { left, right, top, bottom } = view
+        .send("Steer message")
+        .element()
+        .getBoundingClientRect();
       const from = {
         x: x ? right - 1 : (left + right) / 2,
         y: y ? bottom - 1 : (top + bottom) / 2,
       };
       await press(from, () => wait(40), { to: { x: from.x + x * drift, y: from.y + y * drift } });
       await view.settle();
+      return view.sends.splice(0);
+    };
+    const tapWithoutHold = async (x: number, y: number) => {
+      // The hold stands aside where a browser tells no lift.
+      using _touchEvent = stubGlobal("TouchEvent", undefined);
+      return await tap(x, y);
     };
     for (const [x, y] of [
       [1, 0],
       [0, 1],
     ] as const) {
-      view.sends.length = 0;
-      view.onPlainClick.mockClear();
-      await tap(view.plain.element(), x, y);
-      const clicks = view.onPlainClick.mock.calls.length;
-      if (fixed !== null) expect(clicks).toBe(fixed);
-      await tap(view.send("Steer message").element(), x, y);
-      expect(view.sends).toEqual(Array.from({ length: clicks }, () => "default"));
+      const without = await tapWithoutHold(x, y);
+      if (fixed !== null) expect(without).toHaveLength(fixed);
+      expect(await tap(x, y)).toEqual(without);
     }
   },
 );
