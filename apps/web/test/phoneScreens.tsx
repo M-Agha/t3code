@@ -1,0 +1,672 @@
+// Fork (FORK.md, "Tundra on the phone", "Every main screen at phone size"): the screens, what each
+// promises, and the exceptions. A new screen is one entry in PHONE_SCREENS. Every name here is
+// invented: the pictures are public.
+import "@fontsource-variable/inter";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { MessageId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { CatchUpReading } from "@t3tools/contracts/catchUp";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type {
+  ThreadDecisionQuestion,
+  ThreadDecisionsSnapshot,
+} from "@t3tools/contracts/threadDecisions";
+import * as Schema from "effect/Schema";
+import { expect } from "vite-plus/test";
+import { page, type Locator } from "vite-plus/test/browser";
+
+import { openCommandPalette } from "~/commandPaletteBus";
+import { useComposerDraftStore } from "~/composerDraftStore";
+import { endLaunch } from "~/lastShownThread";
+import { useRightPanelStore } from "~/rightPanelStore";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { serverEnvironment } from "~/state/server";
+import appCss from "../src/index.css?inline";
+import {
+  CODEX_PROVIDER,
+  ENVIRONMENT_ID,
+  installFakeEnvironment,
+  threadWithHistory,
+  type FakeThread,
+} from "./fakeEnvironment";
+import { openApp } from "./forkApp";
+import { answerStreamRpc, threadWithQuestion } from "./forkEnvironment";
+import { machineNamed, type ForkFakeThread } from "./forkFixtures";
+import { act } from "./render";
+import { emulateDevice, IPAD_PORTRAIT, PHONE } from "./touchDevice";
+
+const NAMES = {
+  ordinary: {
+    thread: "Fix login redirect",
+    project: "atlas",
+    machine: "Studio-Mac-mini",
+    model: "GPT-5.4",
+    branch: "main",
+    file: "notes.md",
+    keyWords: "retry cap",
+  },
+  long: {
+    thread:
+      "Retry queue backoff with jitter, and keep every failed upload until the server has answered it",
+    project: "design-system-playground-and-docs",
+    machine: "Studio-Mac-mini-in-the-back-office-by-the-window",
+    model: "GPT-5.4 Codex Extended Preview",
+    branch: "feature/retry-queue-backoff-with-jitter-and-upload-limits",
+    file: "quarterly-report-final-with-comments-2026-12.pdf",
+    keyWords: "whether failed uploads are retried after a restart",
+  },
+} as const;
+export type Length = keyof typeof NAMES;
+type Names = (typeof NAMES)[Length];
+
+const LINKED = `T3 Code · ${NAMES.long.machine}`;
+
+const PROJECT = ProjectId.make("project-pictures");
+const AT = "2026-03-17T19:12:28.000Z";
+
+const question = (names: Names, label: string, oneWay = false): ThreadDecisionQuestion => ({
+  label,
+  keyWords: names.keyWords,
+  question: `Shall the queue retry a failed upload of ${names.file}?`,
+  pick: "yes",
+  reason: "a restart loses it otherwise",
+  sourceMessageId: MessageId.make("reply"),
+  askedAt: AT,
+  state: "open",
+  answerText: null,
+  answerMessageId: null,
+  resolvedAt: null,
+  settledByAgent: false,
+  origin: "reply",
+  options: null,
+  context: null,
+  blocks: null,
+  oneWay,
+  matchedOption: null,
+  askedInRun: null,
+  askedInRunReply: null,
+  settledHow: null,
+  staleAfter: null,
+});
+
+const decisionsOf = (
+  thread: FakeThread,
+  questions: ThreadDecisionQuestion[],
+): ThreadDecisionsSnapshot => ({
+  threadId: thread.id,
+  questions,
+  decidedWithoutAsking: [],
+  openCount: questions.length,
+  parked: [],
+  parkedOpenCount: 0,
+  artifacts: [],
+  artifactCount: 0,
+  hiddenArtifacts: [],
+  hiddenArtifactCount: 0,
+  lastTypedMessageRead: null,
+  readBackCount: 0,
+  readBack: null,
+  pinned: [],
+  unreadLines: [],
+});
+
+const readCatchUp = Schema.decodeUnknownSync(CatchUpReading);
+const none = { settled: 0, helperEnded: 0, helperAsking: 0, delegated: 0, sideChat: 0 };
+const catchUpOf = (thread: FakeThread, names: Names) =>
+  readCatchUp({
+    behind: false,
+    snapshot: {
+      readAt: AT,
+      mark: null,
+      knownMerges: [],
+      since: { at: AT, from: "day" },
+      questions: ["Q7", "Q8"].map((label) => ({
+        threadId: thread.id,
+        threadTitle: names.thread,
+        headline: null,
+        question: {
+          ...question(names, label),
+          sourceMessageId: `ask-${label}`,
+          origin: "tool",
+          options: [{ label: "yes" }, { label: "not yet" }],
+        },
+      })),
+      notYours: { ...none, workflowStep: 0, gone: 0 },
+      decided: [],
+      decidedTotal: 0,
+      decidedByHelpers: 0,
+      agentAnswered: [],
+      merged: [],
+      mergedTotal: 0,
+      openPullRequests: 0,
+      replies: [],
+      parkedForYou: 0,
+    },
+  });
+
+/** A finger's size in px. */
+export const TOUCH_SIZE = 44;
+
+/**
+ * The least px between two controls side by side, or a control and a chip: what the header's toggles,
+ * the closest of today's, have. Never 0: the owner sent a chip back for "touching" a toggle.
+ */
+export const LEAST_GAP = 4;
+export interface Closer {
+  readonly pair: RegExp;
+  readonly least: number;
+  readonly at: string;
+}
+/** `<left> | <right>` that may stand closer. */
+export const CLOSER: ReadonlyArray<Closer> = [
+  // A tab and the cross in it are one thing to the eye.
+  { pair: /^Close Tracker \| Tracker$/, least: 2, at: "tracker" },
+];
+/** Drawn as a line at an edge at most, so what stands beside it has nothing to touch. */
+export const NOT_BESIDE = /^Resize Sidebar$/;
+
+export interface Small {
+  readonly names: RegExp;
+  /** Only in an element that matches; the first entry that fits a control is the one that counts. */
+  readonly inside?: string;
+  /** Only from this width on. */
+  readonly from?: number;
+  readonly least: readonly [width: number, height: number];
+  /** The screen that has it at its smallest; `least` lies no more than 2 px under that. */
+  readonly at: string;
+}
+
+const USER_MESSAGE = '[data-message-role="user"]';
+const SIDEBAR = '[data-slot="sidebar"]';
+const SETTINGS_SECTIONS = '[aria-label="Settings sections"]';
+
+/** Controls under TOUCH_SIZE, by accessible name: why, and the size each may not go below. */
+export const SMALL: ReadonlyArray<{
+  readonly because: string;
+  readonly controls: ReadonlyArray<Small>;
+}> = [
+  {
+    because: "a line of text in the header, as upstream has it; the header is no taller",
+    controls: [
+      {
+        names: /^New thread in /,
+        inside: "header",
+        least: [44, 20],
+        at: "chat-linked-beside-panel",
+      },
+      { names: /^Thread actions for /, least: [44, 24], at: "chat-composer-closed" },
+    ],
+  },
+  {
+    because: "from 640 px on the header keeps upstream's row of 32 px toggles",
+    controls: [
+      {
+        names: /^Toggle (thread details panel|terminal drawer)$/,
+        from: 640,
+        least: [32, 44],
+        at: "chat-composer-closed",
+      },
+      { names: /^Maximize panel$/, from: 640, least: [32, 44], at: "tracker" },
+    ],
+  },
+  {
+    because: "a sent message's actions stand 26 px apart, and each takes its neighbour's edge",
+    controls: [
+      {
+        names: /^Copy (message|prompt link)$/,
+        inside: USER_MESSAGE,
+        least: [26, 44],
+        at: "chat-composer-closed",
+      },
+      {
+        names: /^Pin this message$/,
+        inside: USER_MESSAGE,
+        least: [38, 44],
+        at: "chat-composer-closed",
+      },
+    ],
+  },
+  {
+    because: "the sidebar is as upstream has it",
+    controls: [
+      { names: /^Search threads$/, least: [44, 22], at: "sidebar" },
+      { names: /^Projects$/, inside: SIDEBAR, least: [32, 44], at: "sidebar" },
+      { names: /^New thread$/, inside: SIDEBAR, least: [28, 44], at: "sidebar" },
+      { names: /^T3 Code home$/, least: [44, 28], at: "sidebar" },
+      {
+        names: /^(Settings|Catch up|Pull requests|Usage|Wrapped \d+)$/,
+        least: [32, 32],
+        at: "sidebar",
+      },
+      { names: /^Resize Sidebar$/, least: [16, 44], at: "sidebar" },
+    ],
+  },
+  {
+    because: "upstream's menu rows, which a finger takes the whole width of",
+    controls: [
+      { names: /./, inside: '[data-context-menu="true"]', least: [44, 28], at: "title-menu" },
+    ],
+  },
+  {
+    because: "the palette's rows and field are upstream's",
+    controls: [
+      {
+        names: /./,
+        inside: '[role="dialog"]:has([role="listbox"])',
+        least: [44, 32],
+        at: "command-palette",
+      },
+    ],
+  },
+  {
+    because: "from 640 px on the settings' list and page are upstream's, side by side",
+    controls: [
+      { names: /^Search settings$/, from: 640, least: [44, 22], at: "settings-page" },
+      { names: /./, inside: SETTINGS_SECTIONS, from: 640, least: [44, 32], at: "settings-page" },
+      {
+        names: /notifications$|needs you$|^Alerts on this device$/,
+        from: 640,
+        least: [30, 18],
+        at: "settings-list",
+      },
+      { names: /^Find a machine on the map$/, from: 640, least: [44, 26], at: "settings-page" },
+      { names: /^How to use the map$/, from: 640, least: [44, 43], at: "settings-page" },
+      { names: /^Zoom out$/, from: 640, least: [28, 44], at: "settings-page" },
+    ],
+  },
+  {
+    because: "upstream's settings search is a line of text in a taller box",
+    controls: [{ names: /^Search settings$/, least: [44, 24], at: "settings-list" }],
+  },
+  {
+    because: "on a phone the panel's row of tabs leaves it this much",
+    controls: [{ names: /^Maximize panel$/, least: [41, 44], at: "tracker" }],
+  },
+  {
+    because: "the question's own head and its Submit are upstream's",
+    controls: [
+      { names: /^Choice$/, least: [44, 36], at: "chat-question" },
+      { names: /^Dismiss question without answering$/, least: [44, 40], at: "chat-question" },
+      { names: /^Submit$/, least: [44, 32], at: "chat-question" },
+      { names: /^Worked for /, least: [44, 23], at: "chat-question" },
+    ],
+  },
+  {
+    because: "the panel's tab and the cross in it are upstream's",
+    controls: [
+      { names: /^Close Tracker$/, least: [16, 16], at: "tracker" },
+      { names: /^Tracker$/, least: [44, 24], at: "tracker" },
+    ],
+  },
+  {
+    because: "in the Tracker a neighbour's target takes its edge",
+    controls: [
+      { names: /^Select$/, least: [44, 41], at: "tracker" },
+      { names: /^Show the latest reply in the chat$/, least: [42, 44], at: "tracker" },
+    ],
+  },
+  {
+    because: "the new thread's row of pickers and its project are upstream's",
+    controls: [
+      { names: /^Current checkout$/, least: [33, 42], at: "new-thread" },
+      { names: /^(Branch|Permissions): /, least: [44, 42], at: "new-thread" },
+      { names: /^(atlas|design-system-playground-and-docs)$/, least: [38, 24], at: "new-thread" },
+    ],
+  },
+];
+
+export interface Promised {
+  readonly control: string;
+  readonly find: Locator;
+  /** A name in it, and the least px of that name that can be read, or all of it where that is shorter. */
+  readonly name?: { readonly of: string; readonly least: number };
+  /** Text that may end in an ellipsis or under the fold. */
+  readonly mayBeCut?: true;
+  /** The control drawn over this text, which takes its taps. */
+  readonly under?: RegExp;
+}
+
+/** The sizes a screen is opened at: a phone's, half an iPad's, an upright iPad's, and one on its side. */
+const HEIGHTS = {
+  360: 780,
+  412: PHONE.height,
+  600: IPAD_PORTRAIT.height,
+  820: IPAD_PORTRAIT.height,
+  1180: IPAD_PORTRAIT.width,
+} as const;
+type Width = keyof typeof HEIGHTS;
+export const WIDTHS: ReadonlyArray<Width> = [360, 412, 820];
+
+interface At {
+  readonly names: Names;
+  readonly width: number;
+  readonly length: Length;
+}
+
+export interface PhoneScreen {
+  readonly name: string;
+  /** Default: WIDTHS. */
+  readonly widths?: ReadonlyArray<Width>;
+  readonly thread?: (names: Names, id: string) => Partial<ForkFakeThread>;
+  /** Labels of the thread's open questions. */
+  readonly questions?: ReadonlyArray<string>;
+  /** Default: the thread. */
+  readonly path?: string;
+  readonly draft?: (names: Names) => string;
+  /** From the open app to the screen. */
+  readonly show?: (at: At & { readonly thread: ForkFakeThread }) => Promise<void>;
+  readonly promises: (at: At) => ReadonlyArray<Promised>;
+}
+
+const isPhone = ({ width }: { readonly width: number }) => width < 640;
+const byRole =
+  (role: Parameters<typeof page.getByRole>[0]) =>
+  (name: string | RegExp, rest: Pick<Promised, "name" | "mayBeCut"> = {}): Promised => ({
+    control: String(name),
+    find: page.getByRole(role, typeof name === "string" ? { name, exact: true } : { name }),
+    ...rest,
+  });
+const button = byRole("button");
+const menuItem = byRole("menuitem");
+const option = byRole("option");
+const text = (name: string, least: number): Promised => ({
+  control: name,
+  find: page.getByText(name, { exact: true }),
+  name: { of: name, least },
+  mayBeCut: true,
+});
+/** The composer leaves "GPT-" out of a long name. */
+const shownModel = ({ model }: Names) => model.replace(/^GPT-/, "");
+const press = (name: string | RegExp) => button(name).find.click();
+
+const header = (at: At) => [
+  button("Toggle main sidebar"),
+  button(/^New thread in /, { name: { of: at.names.project, least: 28 } }),
+  button(/^Thread actions for /, { name: { of: at.names.thread, least: 80 } }),
+  ...(isPhone(at)
+    ? [button("More actions")]
+    : [button("Toggle thread details panel"), button("Toggle terminal drawer")]),
+  button("Toggle right panel"),
+];
+const composer = (at: At) => [
+  { control: "message", find: page.getByTestId("composer-editor") },
+  button("Attach files"),
+  button("Paste"),
+  button(new RegExp(`^${at.names.model}`), { name: { of: shownModel(at.names), least: 60 } }),
+];
+const openComposer = async (at: At) => {
+  if (isPhone(at)) await press("Expand composer");
+};
+
+const openTracker = ({ id }: ForkFakeThread) =>
+  act(() => useRightPanelStore.getState().open(scopeThreadRef(ENVIRONMENT_ID, id), "decisions"));
+
+export const PHONE_SCREENS: ReadonlyArray<PhoneScreen> = [
+  {
+    name: "chat-composer-closed",
+    promises: (at) => [
+      ...header(at),
+      ...(isPhone(at) ? [button("Expand composer"), button("Paste")] : composer(at)),
+      button(new RegExp(`^${at.names.model}`), { name: { of: shownModel(at.names), least: 60 } }),
+      button(isPhone(at) ? "Send message" : "Submit message"),
+      button("Fork from this response"),
+      button("Reply to this response"),
+      button("Mark unread from here"),
+    ],
+  },
+  {
+    name: "chat-composer-open",
+    draft: ({ file }) => `Then update ${file}`,
+    show: openComposer,
+    promises: (at) => [...header(at), ...composer(at), button("Submit message")],
+  },
+  {
+    // The page asks for `interactive-widget=resizes-content`: the keyboard takes its height.
+    name: "chat-keyboard",
+    draft: ({ file }) => `Then update ${file}`,
+    show: async (at) => {
+      await openComposer(at);
+      await page.getByTestId("composer-editor").click();
+      await page.viewport(at.width, window.innerHeight - 340);
+    },
+    promises: (at) => [...header(at), ...composer(at), button("Submit message")],
+  },
+  {
+    name: "chat-question",
+    thread: ({ file }, name) => {
+      const { title: _, ...rest } = threadWithQuestion(name, `Which copy of ${file} should stay?`);
+      return rest;
+    },
+    promises: (at) => [
+      ...header(at),
+      button(/^Choice/),
+      button("Dismiss question without answering"),
+      button(/^Continue/),
+      button(/^Submit/),
+    ],
+  },
+  {
+    name: "chat-decision-card",
+    questions: ["Q1", "Q2", "Q3"],
+    promises: (at) => [
+      ...header(at),
+      button("Show Q1"),
+      { ...text(at.names.keyWords, 40), under: /^Show Q1$/ },
+      button("Open Tracker"),
+      button(/^Dismiss Q1/),
+    ],
+  },
+  {
+    name: "chat-linked",
+    // Half an iPad's too: the narrowest header that has the room for the chip.
+    widths: [360, 412, 600, 820],
+    // A long machine beside an ordinary title too: the chip then takes all the room it is given.
+    thread: () => ({ linkOrigin: { sessionId: "s", label: LINKED, access: "full-access" } }),
+    // It gives way to the title: gone on a phone, and beside a long title.
+    promises: (at) => [
+      ...header(at),
+      ...(at.width < 600 || at.length === "long" ? [] : [text(`From ${LINKED}`, 64)]),
+    ],
+  },
+  {
+    // Only an iPad on its side has the room for the panel beside the chat, whose header is then short.
+    name: "chat-linked-beside-panel",
+    widths: [1180],
+    thread: () => ({ linkOrigin: { sessionId: "s", label: LINKED, access: "full-access" } }),
+    show: ({ thread }) => openTracker(thread),
+    promises: (at) => [
+      button(/^New thread in /, { name: { of: at.names.project, least: 28 } }),
+      button(/^Thread actions for /, { name: { of: at.names.thread, least: 80 } }),
+      button("Toggle thread details panel"),
+      ...composer(at),
+      button("Submit message"),
+    ],
+  },
+  {
+    name: "sidebar",
+    show: async (at) => {
+      if (isPhone(at)) await press("Toggle main sidebar");
+    },
+    promises: (at) => [
+      button("Toggle main sidebar"),
+      byRole("combobox")("Search threads"),
+      byRole("combobox")("Projects"),
+      button("New thread"),
+      text(at.names.project, 60),
+      text(at.names.thread, 100),
+      text(at.names.machine, 60),
+      ...["Settings", "Catch up", "Pull requests", "Usage"].map((name) => button(name)),
+    ],
+  },
+  {
+    name: "title-menu",
+    show: () => press(/^Thread actions for /),
+    promises: ({ names }) => [
+      menuItem(`New thread on ${names.branch}`, {
+        name: { of: names.branch, least: 90 },
+        mayBeCut: true,
+      }),
+      ...["Snooze", "Rename thread", "Regenerate title", "Mark unread", "Copy link"].map((name) =>
+        menuItem(name),
+      ),
+      menuItem("Project settings"),
+      menuItem("Archive thread"),
+      menuItem("Delete"),
+    ],
+  },
+  {
+    name: "tracker",
+    questions: ["Q1", "Q2", "Q3"],
+    show: ({ thread }) => openTracker(thread),
+    promises: () => [
+      button("Close Tracker"),
+      button("Add panel surface"),
+      button("Maximize panel"),
+      button("Toggle right panel"),
+      button(/^Questions/),
+      button("Decisions"),
+      button("Pinned"),
+      button("Select"),
+      button(/^Accept 3 picks/),
+      button(/^Accept Q1: yes/),
+      button("Answer Q1 in your draft"),
+      button(/^Q1 is not a decision/),
+      button(/^Dismiss Q1/),
+      button(/^Dismiss Q3/),
+    ],
+  },
+  {
+    name: "catch-up",
+    path: "/catch-up",
+    promises: ({ names }) => [
+      button("Toggle main sidebar"),
+      button("I’ve seen this"),
+      button(/need you$/),
+      button(/running$/),
+      text(names.thread, 90),
+      button("yes"),
+      button("not yet"),
+      byRole("link")(/^Read it/),
+    ],
+  },
+  {
+    name: "settings-list",
+    path: "/settings",
+    promises: () => [
+      byRole("combobox")("Search settings"),
+      button("Close"),
+      button("General"),
+      button("Providers"),
+      button("Projects"),
+      button("Archive"),
+    ],
+  },
+  {
+    name: "settings-page",
+    path: "/settings/connections",
+    promises: (at) => [
+      button("Close"),
+      button("Add environment"),
+      ...(isPhone(at) ? [button("Back to all settings")] : [button("How to use the map")]),
+    ],
+  },
+  {
+    name: "new-thread",
+    path: "/",
+    promises: (at) => [
+      button("Toggle main sidebar"),
+      button(/^New thread in /, { name: { of: at.names.project, least: 28 } }),
+      byRole("combobox")(at.names.project, { name: { of: at.names.project, least: 60 } }),
+      ...composer(at),
+      button("Current checkout"),
+      byRole("combobox")(/^Branch: /),
+      button(/^Permissions: /),
+    ],
+  },
+  {
+    name: "command-palette",
+    show: async () => {
+      await act(() => openCommandPalette());
+    },
+    promises: ({ names }) => [
+      byRole("combobox")(/.*/),
+      option(new RegExp(`^New thread in ${names.project}`), {
+        name: { of: names.project, least: 90 },
+        mayBeCut: true,
+      }),
+      option("New thread in..."),
+      option("Link pull request to thread"),
+    ],
+  },
+];
+
+/**
+ * What the owner's Android phone draws the app in, and the same on every machine that measures: the
+ * app's own stack asks for Apple's font first, which a Mac has and GitHub's Linux does not.
+ */
+const FONT = '"Inter Variable"';
+/** Fails where another font would be measured in its place, which nothing else would show. */
+async function loadFont() {
+  const faces = await document.fonts.load(`14px ${FONT}`);
+  expect(
+    faces.map(({ status }) => status),
+    `${FONT} is loaded`,
+  ).toEqual(["loaded"]);
+  const [first] = getComputedStyle(document.body).fontFamily.split(",");
+  expect(first, "the font the page asks for first").toBe(FONT);
+}
+
+export async function openScreen(screen: PhoneScreen, width: Width, length: Length) {
+  const names = NAMES[length];
+  const stack = new AsyncDisposableStack();
+  // Its own threads per screen: the app keeps what it once read of a thread for the page's life.
+  const id = `${screen.name}-${width}-${length}`;
+  const place = { inProject: PROJECT, onBranch: names.branch };
+  const thread: ForkFakeThread = {
+    ...threadWithHistory(id, 1),
+    ...screen.thread?.(names, id),
+    title: names.thread,
+    ...place,
+  };
+  const other: ForkFakeThread = {
+    ...threadWithHistory(`${id}-other`, 1),
+    title: "Notes",
+    ...place,
+  };
+
+  const style = document.head.appendChild(document.createElement("style"));
+  style.textContent = `${appCss}\n:root { --font-sans: ${FONT}, sans-serif; }`;
+  stack.defer(() => style.remove());
+  await loadFont();
+  stack.use(machineNamed(names.machine));
+  stack.use(
+    installFakeEnvironment([thread, other], {
+      acceptCommands: true,
+      extraProjects: [{ id: PROJECT, title: names.project }],
+      providers: [
+        {
+          ...CODEX_PROVIDER,
+          models: CODEX_PROVIDER.models.map((model) => ({ ...model, name: names.model })),
+        },
+      ],
+    }),
+  );
+  const questions = (screen.questions ?? []).map((label) => question(names, label));
+  stack.use(answerStreamRpc(WS_METHODS.threadDecisionsSubscribe, decisionsOf(thread, questions)));
+  stack.use(answerStreamRpc(WS_METHODS.catchUpSubscribe, catchUpOf(thread, names)));
+  appAtomRegistry.refresh(
+    serverEnvironment.catchUpLive({ environmentId: ENVIRONMENT_ID, input: {} }),
+  );
+  const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  stack.defer(() => useRightPanelStore.getState().close(ref));
+  stack.use(await emulateDevice({ width, height: HEIGHTS[width] }));
+  useComposerDraftStore.getState().setPrompt(ref, screen.draft?.(names) ?? "");
+  // The first visit to / of a page's life opens Catch-up; a screen must not need another before it.
+  endLaunch();
+  stack.use(await openApp(screen.path ?? `/${ENVIRONMENT_ID}/${thread.id}`));
+  if (screen.path === undefined) {
+    await expect.element(page.getByText(`Answer 0 for ${id}.`)).toBeVisible();
+  }
+  const at = { names, width, length };
+  await screen.show?.({ ...at, thread });
+  return { promises: screen.promises(at), [Symbol.asyncDispose]: () => stack.disposeAsync() };
+}

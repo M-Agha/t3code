@@ -119,6 +119,7 @@ reasons are the ones they accepted.
 | `(fork) phone: the origin chip keeps clear of the header's toggles`                                   | Tundra on the phone           |
 | `(fork) phone: a Tracker question's second row of buttons keeps a finger's distance`                  | Tundra on the phone           |
 | `(fork) phone: a test's thread can name its branch, and its environment its machine`                  | Tundra on the phone           |
+| `(fork) phone: every main screen is measured at phone size, with short and long names`                | Tundra on the phone           |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
@@ -3731,6 +3732,31 @@ Safari: what only a device can show is in each item.
   "All runs" was cut and Definitions was off the screen. Tests:
   `ChatView.fork.browser.test.tsx`, "on a phone the sidebar opens Workflows…" and "the sidebar has no
   Workflows link on…".
+- **Every main screen at phone size.** The owner's ask (2026-12-29): each main screen photographed at
+  phone size, with long names, before each build. `apps/web/test/phoneScreens.tsx` lists the screens;
+  each is drawn 360, 412 and 820 px wide (the linked thread's chip also at 600, and at 1180 beside the
+  open panel), with a touch pointer, with ordinary names and with long ones. They are always drawn in
+  Inter, on every machine: the owner's Android phone shows the app in it (`appearanceFonts.ts`'s stack
+  has Apple's font first, and that phone has none), and a Mac and GitHub's Linux then measure the same.
+  An iPad shows Apple's font, and is measured in Inter too.
+  - _The rules_ (`phoneRules.ts`) need no old picture. Each control a screen promises is there, whole
+    inside what scrolls it, and not covered at its middle; a finger has 44 px of it; the name in it that
+    a screen promises keeps its least width, over all its lines; controls and chips side by side keep 4
+    px between them, and no chip lies under a button; nothing scrolls sideways. 4 px is the least the
+    screens had when this was written. What is drawn counts, not the box: a chip or a text from its edge,
+    an icon-only button from its box, or from its icon when both neighbours are icons. The rules run with
+    the web tests on every push (`phoneScreens1.fork.browser.test.tsx` and `phoneScreens2…`);
+    `phoneRules.fork.browser.test.ts` breaks each rule on a page of its own, one step past its limit, and
+    steps outside each kind of exception, since the screens would also pass a rule that finds nothing.
+  - _A new screen_ is one entry in `PHONE_SCREENS`: what its thread holds, how to open it, and what it
+    `promises`. A control under 44 px by design goes into `SMALL` with its reason, the width it starts
+    at (`from`) and the screen that has it at its smallest (`at`): a floor over 2 px under what that
+    screen has fails, and so does an entry the screen no longer needs.
+  - _In an upgrade,_ a failure names the screen, width, names and control. Correct
+    the screen where the merge broke it. A control upstream renamed or moved is a change to the entry. A fault is corrected, or it becomes an entry with its reason in `SMALL` or `CLOSER`; a rule
+    is never loosened to pass.
+  - _Not seen:_ Safari, a real keyboard (the window is only made shorter), Apple's font (an iPad's), text
+    cut inside a control that promises no `name`, and any screen or state not on the list.
 - **Maskable icon and Apple tags.** The manifest offered only `purpose: any` icons, so Android put
   the icon on a white plate. `assets/fork/tundra-maskable.svg` is the Peak for a launcher's mask:
   the sky fills the square and the peak is scaled (0.66) into the safe zone, the centred circle of
