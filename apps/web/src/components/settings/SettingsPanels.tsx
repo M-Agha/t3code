@@ -147,6 +147,10 @@ import { useUpdateEverythingRun } from "../sidebar/updateEverythingRun";
 import { awaitsTrackSwitch, channelSwitchLabel } from "../sidebar/updateEverything.logic";
 import { isHostedByThisApp } from "../sidebar/useUpdateEverything";
 import { askWorkflowNotificationPermission } from "../workflows/WorkflowNotificationCoordinator";
+import {
+  useWorkflowNotifications,
+  writeWorkflowNotifications,
+} from "../workflows/workflowNotificationSetting";
 import { PhoneAlertsSettings } from "../../pushAlerts/PhoneAlertsSettings";
 
 const RESPONSE_STREAMING_MODE_LABELS: Record<ResponseStreamingMode, string> = {
@@ -483,6 +487,7 @@ export function useSettingsRestore(onRestored?: () => void) {
     clearThemeHalves,
     themeHalves,
   } = useTheme();
+  const workflowNotifications = useWorkflowNotifications();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
 
@@ -539,9 +544,7 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.inAppNotificationsEnabled !== DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled
       ? [gt`In-app notifications`]
       : []),
-    ...(settings.workflowNotifications !== DEFAULT_UNIFIED_SETTINGS.workflowNotifications
-      ? [gt`Workflow notifications`]
-      : []),
+    ...(workflowNotifications ? [] : [gt`Workflow notifications`]),
     ...(settings.sidebarProjectGroupingMode !== DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode
       ? [gt`Project Grouping`]
       : []),
@@ -744,7 +747,6 @@ export function useSettingsRestore(onRestored?: () => void) {
       hostRequestNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.hostRequestNotificationsEnabled,
       inAppNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled,
       notificationsOnlyWhenNeeded: DEFAULT_UNIFIED_SETTINGS.notificationsOnlyWhenNeeded,
-      workflowNotifications: DEFAULT_UNIFIED_SETTINGS.workflowNotifications,
       wordWrap: DEFAULT_UNIFIED_SETTINGS.wordWrap,
       persistComposerContextStrip: DEFAULT_UNIFIED_SETTINGS.persistComposerContextStrip,
       sharedPanelWidth: DEFAULT_UNIFIED_SETTINGS.sharedPanelWidth,
@@ -820,6 +822,7 @@ export function useSettingsRestore(onRestored?: () => void) {
     });
     setHiddenNavigationEntries([]);
     setResizeImageAttachments(DEFAULT_RESIZE_IMAGE_ATTACHMENTS);
+    writeWorkflowNotifications(true);
     onRestored?.();
   };
 
@@ -886,6 +889,7 @@ export function GeneralSettingsPanel() {
   const gt = useGT();
   const m = useMessages();
   const setting = useSearchableSetting();
+  const workflowNotifications = useWorkflowNotifications();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const lastEnabledProjectGroupingMode = useRef<SidebarProjectGroupingMode>(
@@ -921,9 +925,9 @@ export function GeneralSettingsPanel() {
           }
           control={
             <Switch
-              checked={settings.workflowNotifications}
+              checked={workflowNotifications}
               onCheckedChange={(checked) => {
-                updateSettings({ workflowNotifications: checked });
+                writeWorkflowNotifications(checked);
                 if (checked) askWorkflowNotificationPermission();
               }}
               aria-label={gt`Workflow notifications`}

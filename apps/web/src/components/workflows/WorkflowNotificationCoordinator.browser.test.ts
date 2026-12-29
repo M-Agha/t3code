@@ -14,7 +14,6 @@ import { takeUses } from "~/forkUse";
 
 const state = vi.hoisted(() => ({
   settings: null as unknown as ClientSettings,
-  settingsListeners: new Set<() => void>(),
   hydrated: true,
   hydrationListeners: new Set<() => void>(),
   toast: vi.fn(),
@@ -68,10 +67,6 @@ vi.mock(import("../../state/primaryEnvironment"), async (original) => {
 });
 vi.mock(import("../../hooks/useSettings"), async (original) => ({
   ...(await original()),
-  subscribeClientSettings: ((listener: () => void) => {
-    state.settingsListeners.add(listener);
-    return () => state.settingsListeners.delete(listener);
-  }) as never,
   subscribeClientSettingsHydration: ((listener: () => void) => {
     state.hydrationListeners.add(listener);
     return () => state.hydrationListeners.delete(listener);
@@ -84,6 +79,7 @@ import {
   askWorkflowNotificationPermission,
   startWorkflowNotifications,
 } from "./WorkflowNotificationCoordinator";
+import { writeWorkflowNotifications } from "./workflowNotificationSetting";
 
 const liveAtom = Atom.family((_environmentId: string) =>
   Atom.make<AsyncResult.AsyncResult<WorkflowRunsSnapshot, Error>>(AsyncResult.initial()),
@@ -141,7 +137,6 @@ const setup = () => {
     notificationMode: "off",
     inAppNotificationsEnabled: false,
   };
-  state.settingsListeners.clear();
   state.hydrated = true;
   state.hydrationListeners.clear();
   TestNotification.sent = [];
@@ -190,10 +185,6 @@ const setup = () => {
     hydrate: () => {
       state.hydrated = true;
       for (const listener of state.hydrationListeners) listener();
-    },
-    changeSettings: (patch: Partial<ClientSettings>) => {
-      state.settings = { ...state.settings, ...patch };
-      for (const listener of state.settingsListeners) listener();
     },
     [Symbol.dispose]: () => {
       stop();
@@ -295,7 +286,7 @@ it("stays quiet while workflow notifications are off, and turning them off close
   app.start();
   app.list(q1);
   const notification = TestNotification.sent[0]!;
-  app.changeSettings({ workflowNotifications: false });
+  writeWorkflowNotifications(false);
   expect(notification.close).toHaveBeenCalled();
 
   state.live.mockClear();
@@ -312,13 +303,13 @@ it("announces nothing once turned off, before any restart", () => {
   using app = setup();
   app.start();
   app.list(q1);
-  app.changeSettings({ workflowNotifications: false });
+  writeWorkflowNotifications(false);
   app.list(q1, q2);
   expect(TestNotification.sent).toHaveLength(1);
   expect(state.toast).not.toHaveBeenCalled();
 });
 
-// Opus r1 F7: before hydration the setting reads as its default, on.
+// Opus r1 F7: before hydration an "off" saved as a client setting (before 2026-12-29) is unread.
 it("waits for client settings to load before it watches", () => {
   using app = setup();
   // Before hydration the store holds the default, on, though this client turned it off.
@@ -330,7 +321,7 @@ it("waits for client settings to load before it watches", () => {
   app.hydrate();
   app.list(q1);
   expect(TestNotification.sent).toHaveLength(0);
-  app.changeSettings({ workflowNotifications: true });
+  writeWorkflowNotifications(true);
   app.list(q1);
   expect(TestNotification.sent).toHaveLength(1);
 });
@@ -416,7 +407,7 @@ it("closes a removed environment's notifications, and no other's", () => {
   app.list(q2);
   app.listOn("env2", q1);
   app.environments("env");
-  app.changeSettings({ inAppNotificationsEnabled: true });
+  writeWorkflowNotifications(true);
   expect(TestNotification.sent.map((sent) => sent.close.mock.calls.length)).toEqual([0, 1]);
 });
 

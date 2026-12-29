@@ -14,7 +14,6 @@ import { countUse } from "../../forkUse";
 import {
   getClientSettings,
   isClientSettingsHydrated,
-  subscribeClientSettings,
   subscribeClientSettingsHydration,
 } from "../../hooks/useSettings";
 import { readLocalStorageValue, writeLocalStorageValue } from "../../hooks/useLocalStorage";
@@ -24,6 +23,11 @@ import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { serverEnvironment } from "../../state/server";
 import { toastManager } from "../ui/toast";
 import { workflowEnvironmentIdsAtom } from "./useWorkflowEnvironmentIds";
+import {
+  adoptSavedWorkflowNotifications,
+  readWorkflowNotifications,
+  subscribeWorkflowNotifications,
+} from "./workflowNotificationSetting";
 import type { WorkflowsSearch } from "./WorkflowsPage";
 
 // Past this many announced keys, closed questions' keys go, oldest first. An open question's never
@@ -206,9 +210,10 @@ export const startWorkflowNotifications = (
   };
 
   const sync = () => {
-    // Before hydration the setting is its default, on, even for a client that turned it off.
+    // Before hydration an "off" saved as a client setting has not been read.
     if (!isClientSettingsHydrated()) return;
-    const on = getClientSettings().workflowNotifications;
+    adoptSavedWorkflowNotifications(getClientSettings());
+    const on = readWorkflowNotifications();
     if (!on) closeAll();
     const ids = new Set(on ? registry.get(workflowEnvironmentIdsAtom) : []);
     for (const [environmentId, { stop }] of watched) {
@@ -228,7 +233,7 @@ export const startWorkflowNotifications = (
       if (!watched.has(environmentId)) watched.set(environmentId, watch(environmentId));
     }
   };
-  const unsubscribeSettings = subscribeClientSettings(sync);
+  const unsubscribeSettings = subscribeWorkflowNotifications(sync);
   const unsubscribeHydration = subscribeClientSettingsHydration(sync);
   const unsubscribeIds = registry.subscribe(workflowEnvironmentIdsAtom, sync);
   const unsubscribeCatalog = registry.subscribe(environmentSummaries.environmentIdsAtom, sync);
