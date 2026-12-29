@@ -164,12 +164,13 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
               of.remove(`home/${mute}`);
               // Without one the server would begin an empty one.
               const there = of.has("home/.t3/userdata/statev2.sqlite");
-              expect(there, `step ${step} leaves a database`).toBe(true);
+              if (!there) return { step, there };
               const started = of.login();
               of.says("after the login");
               const repair = await of.official(["repair"]);
               const outcome = {
                 step,
+                there,
                 planted: of.steps().at(step - 1),
                 started,
                 state: of.state(),
@@ -181,6 +182,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
           );
           for (const outcome of outcomes) {
             const said = JSON.stringify(outcome);
+            // Judged only here: a script that still runs would outlive the sandbox.
+            expect(outcome.there, `step ${outcome.step} leaves a database`).toBe(true);
+            if (!("state" in outcome)) continue;
             expect(outcome.planted, `step ${outcome.step} was reached`).toBeDefined();
             // The old server is the unit's again only at the undo's last steps.
             if (outcome.step < moved + 20) expect(outcome.started, said).toBe(NEW.fork);

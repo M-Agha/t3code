@@ -609,7 +609,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
       expect(from).toBeGreaterThan(0);
       expect(to - from).toBeGreaterThan(4);
       const cuts = steps.slice(from, to + 1).map((line, i) => ({ line, step: from + i + 1 }));
-      await Promise.all(
+      // Judged once all have ended: a script that still runs would outlive the sandbox.
+      const outcomes = await Promise.all(
         cuts.map(async ({ line, step }) => {
           const box = made.clone(ready);
           await box.official(["repair"], { STEP_HOW: "KILL", STEP_AT: String(step) });
@@ -617,28 +618,33 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
           const [backup = ""] = NodeFS.readdirSync(`${box.work}/backups`);
           const before = NodeFS.readFileSync(`${box.work}/backups/${backup}`);
           const log = NodeFS.existsSync(`${db}-wal`) && NodeFS.statSync(`${db}-wal`).size > 0;
-          expect(
-            log && NodeFS.readFileSync(db).equals(before),
-            `cut at "${line}": the database from before lies beside the new version's log`,
-          ).toBe(false);
+          const mixed = log && NodeFS.readFileSync(db).equals(before);
           const kept = aside(box, "unread")
             .map((name) => `${box.work}/${name}/statev2.sqlite`)
             .filter((file) => NodeFS.existsSync(file));
           const words = [db, ...kept].flatMap((file) => wordsIn(box, file));
-          expect(words, `cut at "${line}": what was only in the log`).toContain("in the log");
 
           // The new server starts and is written to, and the next repair cannot open that one either.
           box.login();
           saysInTheLog(box, "after the login");
-          expect(await box.official(["repair"])).toMatchObject({ code: 0 });
+          const { code } = await box.official(["repair"]);
           const all = aside(box, "unread").flatMap((name) =>
             wordsIn(box, `${box.work}/${name}/statev2.sqlite`),
           );
-          expect(all, `cut at "${line}", then a second repair`).toEqual(
-            expect.arrayContaining(["in the log", "after the login"]),
-          );
+          return { line, mixed, words, code, all };
         }),
       );
+      for (const { line, mixed, words, code, all } of outcomes) {
+        expect(
+          mixed,
+          `cut at "${line}": the database from before lies beside the new version's log`,
+        ).toBe(false);
+        expect(words, `cut at "${line}": what was only in the log`).toContain("in the log");
+        expect(code, `cut at "${line}", then a second repair`).toBe(0);
+        expect(all, `cut at "${line}", then a second repair`).toEqual(
+          expect.arrayContaining(["in the log", "after the login"]),
+        );
+      }
     });
 
     // Every first try on the live database fails, once an install has moved the service.
