@@ -128,6 +128,24 @@ describe("merge, in a repo of its own", () => {
       expect(out).not.toContain("filled in");
     });
   });
+  it("says of a path neither side has any more that both took it away, not that one changed it", () => {
+    const text = "one\ntwo\nthree\nfour\nfive\n";
+    forkRepo(
+      ({ git, sync }) => {
+        const { status, out } = sync(["merge", "--target", NEW]);
+        expect(status, out).toBe(1);
+        expect(git("ls-files", "-u")).toMatch(/ 1\twas\.md/);
+        expect(out).toMatch(/ was\.md [^:]*: both sides deleted or moved it: git rm it/);
+        expect(out).toMatch(/ ours\.md [^:]*: upstream deleted it/);
+      },
+      {
+        upstream: { "was.md": text },
+        fork: { "ours.md": text },
+        forkDrops: ["was.md"],
+        nextMoves: { "was.md": "theirs.md" },
+      },
+    );
+  });
   it("commits a merge that conflicts nowhere, never fast-forwarding, and names what mergiraf solved", () => {
     forkRepo(({ dir, git, sync }) => {
       const before = git("rev-parse", "HEAD");

@@ -385,7 +385,9 @@ export const unmergedFiles = (
     if (ours === undefined || theirs === undefined) {
       notes.set(
         path,
-        `${ours === undefined ? "the fork" : "upstream"} deleted it and the other side changed it, which no mark shows: git add or git rm it`,
+        ours === theirs
+          ? "both sides deleted or moved it: git rm it"
+          : `${ours === undefined ? "the fork" : "upstream"} deleted it and the other side changed it, which no mark shows: git add or git rm it`,
       );
       continue;
     }

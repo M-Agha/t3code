@@ -698,6 +698,43 @@ describe("verify, in a repo of its own", () => {
       { upstream: { "pkgs/a/new.test.ts": 'it("breaks", "pass");\n' } },
     );
   });
+  it("leaves no worktree behind: not while GitHub's run goes on, nor a killed run's on --resume", () => {
+    mergedRepo(
+      ({ dir, git, verify, onGitHub }) => {
+        onGitHub([], { status: "in_progress", conclusion: "" });
+        const running = verify([]);
+        expect(running.status, running.out).toBe(1);
+        expect(running.out).toContain("== installing the target in");
+        expect(git("worktree", "list").split("\n")).toHaveLength(1);
+
+        git("rm", "-q", "bad-types.ts");
+        git("commit", "-q", "-m", "(fork) types that hold");
+        // What a killed run left, beside a folder and a link at such a place that git has no worktree at.
+        const at = (name: string) => `${dir}-verify-6952${name}`;
+        const elsewhere = NodePath.join(dir, "..", "someone's");
+        git("worktree", "add", "-q", "--detach", at("-before"), "HEAD~2");
+        git("worktree", "add", "-q", "--detach", elsewhere, "HEAD");
+        NodeFS.symlinkSync(elsewhere, at("-base"));
+        NodeFS.mkdirSync(at(""));
+        verify([]);
+        expect(git("worktree", "list")).toContain(at("-before"));
+        verify(["--resume"]);
+        const left = git("worktree", "list");
+        expect(left).not.toContain(at("-before"));
+        expect(NodeFS.existsSync(at("-before"))).toBe(false);
+        expect(left).toContain("someone's");
+        expect(NodeFS.lstatSync(at("-base")).isSymbolicLink()).toBe(true);
+        expect(NodeFS.existsSync(at(""))).toBe(true);
+        // Nor where the quick checks stop it.
+        git("worktree", "add", "-q", "--detach", at("-before"), "HEAD");
+        git("rm", "-q", "clean.ts");
+        git("commit", "-q", "-m", "(fork) lose a file");
+        expect(verify(["--resume"]).out).toContain("verify stopped before check:changed");
+        expect(git("worktree", "list")).not.toContain(at("-before"));
+      },
+      { fork: { "bad-types.ts": "" } },
+    );
+  });
   it("stopped by a signal, ends its test scripts whole and keeps what had ended for --resume", () => {
     mergedRepo(({ dir, log, verify }) => {
       const parent = NodePath.dirname(dir);
@@ -958,6 +995,11 @@ This error originated in "b.test.ts" test file. It`;
       const step = verify([]);
       expect(step.status).toBe(1);
       expect(suiteOf(step.out)).toContain('the step "Test release checks" failed');
+      // Its output is on GitHub, and the same finished run would be read again.
+      expect(suiteOf(step.out)).toMatch(
+        /release checks" failed: read https:\/\/github\.com\/someone\/fork\/actions\/runs\/7, then gh run rerun 7 --failed -R someone\/fork, and verify --resume once it has ended\n/,
+      );
+      expect(suiteOf(step.out)).not.toContain("read its output above");
       const log = [
         "Vitest caught 1 unhandled error during the test run.",
         "",
