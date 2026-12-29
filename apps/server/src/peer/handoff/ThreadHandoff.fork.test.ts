@@ -834,7 +834,7 @@ it.effect("a move sends rows only for what it last read, and none it did not rea
           createdAt: "2026-10-06T10:01:00.000Z",
         })),
       } as never),
-    );
+    ).pipe(Effect.match({ onFailure: (error) => error.message, onSuccess: () => "sent" }));
   const read = Effect.flatMap(ThreadManagement.ThreadManagementService, (threads) =>
     threads.getTimelinePage(threadId, {
       view: "messages",
@@ -844,15 +844,14 @@ it.effect("a move sends rows only for what it last read, and none it did not rea
   );
   return withTrackerRows(
     Effect.gen(function* () {
-      const unread = yield* Effect.flip(send("kept"));
-      expect(unread.message).toBe("The conversation could not be read.");
+      expect(yield* send("kept")).toBe("The conversation could not be read.");
       yield* read;
       shown = ["kept"];
       yield* read;
-      yield* send("rewound", "kept");
-      expect(matched).toEqual([["handoff-report:1", "kept"]]);
+      expect(yield* send("kept", "rewound")).toBe("sent");
+      expect(matched).toEqual([["kept", "handoff-report:0"]]);
       // Landed: nothing of the conversation stays in memory.
-      yield* Effect.flip(send("kept"));
+      expect(yield* send("kept")).toBe("The conversation could not be read.");
     }),
   ).pipe(
     Effect.provide(
