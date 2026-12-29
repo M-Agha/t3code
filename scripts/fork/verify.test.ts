@@ -244,6 +244,17 @@ describe("verify, in a repo of its own", () => {
       { next: { "pkgs/a/gone.test.ts": 'it("new upstream", "pass");\n' } },
     );
   });
+  it("stops before the suite on a test file no Vite test project includes", () => {
+    mergedRepo(({ commit, log, verify }) => {
+      commit("(fork) a test nothing runs", { "unlisted/u.test.ts": 'it("waits", "pass");\n' });
+      const { status, out } = verify([]);
+      expect(status).toBe(1);
+      expect(out).toMatch(
+        /no Vite test project includes these[^\n]*\n\s+- \[ \] unlisted\/u\.test\.ts/,
+      );
+      expect(logged(log)).toEqual([]);
+    });
+  });
   it("fails a must-run test that was skipped, an error outside every test, and a failed check", () => {
     mergedRepo(({ commit, verify }) => {
       commit("(fork) three more", {
