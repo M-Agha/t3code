@@ -213,7 +213,8 @@ describe("Mark unread from here: the opening jump", () => {
   });
 
   it("jumps after upstream restores a remembered position with a command, once rows arrive", async () => {
-    const props = baseProps();
+    // A position away from the end opens with follow released, as in the app.
+    const props = { ...baseProps(), liveFollowEnabled: false };
     rememberTimelinePosition(
       props.routeThreadKey,
       { rowId: "entry-u25", offsetWithinRow: 0, scrollOffset: 0, atEnd: false },
@@ -292,18 +293,20 @@ describe("Mark unread from here: the opening jump", () => {
       unreadMarker: marker(props.routeThreadKey, at(4)),
       onViewportAttach,
     });
-    const viewport = props.listRef.current!.getScrollableNode()!;
-    // Shown, not just mounted: LegendList hides its rows until its load, and until then the jump
-    // reads a command as upstream's opening restore. The user can only click once they see it.
-    await expect.element(page.getByText("Answer 29", { exact: true })).toBeVisible();
-    await act(async () => {});
-    // Scroll to end, as ChatView's button sends it: a command, not a gesture.
+    // LegendList shows its rows as it reports its load; until the jump has heard of that, it reads
+    // this command as upstream's. The rows are hidden by opacity, which toBeVisible does not see.
+    const answer = page.getByText("Answer 29", { exact: true }).element();
+    await vi.waitFor(() => expect(answer.checkVisibility({ opacityProperty: true })).toBe(true));
+    // Runs the effects React may still hold back after the load.
+    await screen.rerender(ui(all.slice(20), true));
+    // Scroll to end while following, as End in the composer sends it: a command, not a gesture.
     await act(async () => timelineViewport!.navigate({ releasesFollow: false }));
+    // A jump starts with a navigation, in the commit that brings its rows: no clock to wait out.
+    const navigated = vi.fn();
+    timelineViewport!.subscribe(navigated);
     await screen.rerender(ui(all, false));
-    await vi.waitFor(() => expect(screen.container.textContent).toContain("Question 0"));
-    using _timers = fakeTimers();
-    await act(() => vi.advanceTimersByTime(1000));
-    expect(dividerAtTop(screen.container, viewport)).toBe(false);
+    expect(screen.container.textContent).toContain("Question 0");
+    expect(navigated).not.toHaveBeenCalled();
   });
 
   it("does not jump once the user has scrolled the viewport of a list that remounted", async () => {
@@ -539,6 +542,23 @@ describe("Mark unread from here: the opening holds through re-measures", () => {
     await screen.rerender(<FollowedTimeline {...props} inset={300} />);
     await expectHeldAt(recorded, "end");
     expect(divider(screen.container)).toBeNull();
+  });
+
+  it("does not jump when the user scrolls to the end while a remembered position is still being restored", async () => {
+    const props = openedAtDivider();
+    // Left scrolled up, so ChatView shows its scroll to end from the first frame, during the restore.
+    rememberTimelinePosition(
+      props.routeThreadKey,
+      { rowId: "entry-u25", offsetWithinRow: 0, scrollOffset: 0, atEnd: false },
+      false,
+    );
+    const { screen, recorded } = await switchTo(props);
+    await using _screen = screen;
+    using _recorded = recorded;
+    // In the page, not through the browser's mouse: that round trip outlasts the restore.
+    await act(async () => screen.container.querySelector("button")!.click());
+    await expectHeldAt(recorded, "end");
+    expect(recorded.positions).not.toContain("divider");
   });
 
   it("hands back to upstream's follow once the user scrolls to the end", async () => {

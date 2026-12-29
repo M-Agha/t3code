@@ -59,6 +59,7 @@ export const useUnreadDivider = ({
   hasMoreHistory,
   latestRun,
   latestRunQuiet,
+  following,
   listReady,
   listRef,
   viewportRef,
@@ -72,6 +73,8 @@ export const useUnreadDivider = ({
   readonly hasMoreHistory: boolean;
   readonly latestRun: TimelineLatestRun | null;
   readonly latestRunQuiet: boolean;
+  /** Upstream's follow holds the end; ChatView shows its scroll to end only while it does not. */
+  readonly following: boolean;
   /** The list has loaded and its opening restore has positioned it. */
   readonly listReady: boolean;
   readonly listRef: RefObject<LegendListRef | null>;
@@ -101,12 +104,16 @@ export const useUnreadDivider = ({
     // Keyed on the element: a cold open attaches the list after the empty state, a remount anew.
     const viewport = viewportElement === null ? null : viewportRef.current;
     if (viewport === null || settledOpenRef.current === openId) return;
-    // Until the list is positioned, commands are upstream's opening restore; after, every
-    // navigation is the user's (scroll to end, the minimap, find, page keys, a citation).
+    // Until the list is positioned, upstream sends commands too: its opening restore releases
+    // follow, and a growing composer scrolls to the end while following. A scroll to end while
+    // not following is the user's from the start (the button shows during the restore); after,
+    // every navigation is (the minimap, find, page keys, a citation).
     return viewport.subscribe((navigation) => {
-      if (listReady || navigation.source !== "command") settledOpenRef.current = openId;
+      const mayBeUpstreams =
+        !listReady && navigation.source === "command" && (navigation.releasesFollow || following);
+      if (!mayBeUpstreams) settledOpenRef.current = openId;
     });
-  }, [listReady, openId, viewportElement, viewportRef]);
+  }, [following, listReady, openId, viewportElement, viewportRef]);
 
   // The jump in flight, stopped when its opening ends (another thread, or unmount).
   const jumpRef = useRef<{ readonly openId: number; readonly stop: () => void } | null>(null);

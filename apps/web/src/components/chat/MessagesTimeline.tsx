@@ -1800,6 +1800,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     hasMoreHistory: historyControls?.hasMoreHistory ?? false,
     latestRun,
     latestRunQuiet,
+    following: liveFollowEnabled,
     listReady: findListReady && !restoringThreadPosition,
     listRef,
     viewportRef,
