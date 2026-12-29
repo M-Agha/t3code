@@ -39,6 +39,7 @@ const touchButtons = [
       <PreviewRecentUrlCard
         threadRef={THREAD}
         entry={{ url: "http://localhost:3000/", title: "App", lastVisitedAt: 1 } as never}
+        disabled={false}
         onOpen={() => {}}
         onRemove={() => {}}
       />
