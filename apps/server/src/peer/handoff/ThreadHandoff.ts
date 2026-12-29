@@ -21,7 +21,6 @@ import {
 import { ThreadHandoffError } from "@t3tools/contracts/peerLink";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ThreadHandoffOption, ThreadHandoffProjectChoice } from "@t3tools/contracts/rpc";
-import { THREAD_HANDOFF_ROWS_VERSION } from "@t3tools/contracts/threadDecisions";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -39,7 +38,6 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { projectsWithRepository } from "@t3tools/shared/repositoryProjects";
 
-import * as ThreadDecisions from "../../decisions/ThreadDecisions.ts";
 import { runtimeModeRank } from "../../mcp/delegatedTaskModes.ts";
 import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import { AttachmentToolkit } from "../../mcp/toolkits/attachment/tools.ts";
@@ -56,6 +54,7 @@ import { forkParked } from "../../serverActivation.ts";
 import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import { projectFolders } from "../../workspace/WorkspaceFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
+import { withTrackerRows } from "./withTrackerRows.ts";
 import * as PeerLinks from "../PeerLinks.ts";
 import { isPeerTransportFailure } from "../PeerMcpClient.ts";
 import * as HandoffGit from "./HandoffGit.ts";
@@ -252,7 +251,6 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
-  const decisions = yield* ThreadDecisions.ThreadDecisions;
   const hereId = yield* ServerEnvironment.ServerEnvironment.pipe(
     Effect.flatMap((environment) => environment.getEnvironmentId),
   );
@@ -532,11 +530,6 @@ const make = Effect.gen(function* () {
     return reportMessages(summary, [...sections, ...missing, ...inventory]);
   };
 
-  /**
-   * The conversation as the thread there will see it, with each message's id here, in the same
-   * order: (fork) the Tracker rows that travel point at messages by their place in it. The reports
-   * hold their places in `messageIds` too, under ids no row names.
-   */
   const conversation = (threadId: ThreadId, reports: ReadonlyArray<string>) =>
     threads
       .getThreadRecords(threadId, ["messages"], {
@@ -553,7 +546,6 @@ const make = Effect.gen(function* () {
                 createdAt: DateTime.formatIso(now),
               }));
               const messages: Array<OrchestratorMcpImportedMessage> = [];
-              const messageIds: Array<MessageId> = [];
               let bytes = chunks.reduce(
                 (sum, message) => sum + Buffer.byteLength(JSON.stringify(message)) + 1,
                 0,
@@ -575,22 +567,14 @@ const make = Effect.gen(function* () {
                 bytes += Buffer.byteLength(JSON.stringify(imported)) + 1;
                 if (bytes > 4 * 1024 * 1024) break;
                 messages.push(imported);
-                messageIds.push(message.id);
               }
               if (chunks.length > 0) {
                 // Both import budgets favor recent messages. Keep the last exchange after the reports.
                 const user = messages.findIndex((message) => message.role === "user");
                 const assistant = messages.findIndex((message) => message.role === "assistant");
-                const at = Math.max(user, assistant) + 1;
-                messages.splice(at, 0, ...chunks);
-                // (fork) A report has no message here: an id no row names holds its place.
-                messageIds.splice(
-                  at,
-                  0,
-                  ...chunks.map((_, index) => MessageId.make(`handoff-report:${index}`)),
-                );
+                messages.splice(Math.max(user, assistant) + 1, 0, ...chunks);
               }
-              return { messages: messages.reverse(), messageIds: messageIds.reverse() };
+              return messages.reverse();
             }),
           ),
         ),
@@ -860,24 +844,6 @@ const make = Effect.gen(function* () {
       const subagentBranches = extras.flatMap(({ branch, commit }) =>
         commit === null ? [] : [{ branch, commit }],
       );
-      const { messages, messageIds } = yield* conversation(
-        threadId,
-        subagentReports(subagents, extras),
-      );
-      // (fork) The Tracker rows go only to a peer that reads them: an official build refuses an
-      // argument it does not know, which would fail the whole move (FORK.md, "Tracker rows on a
-      // handoff").
-      const peer = yield* links
-        .resolve(handoff.environmentId)
-        .pipe(
-          Effect.mapError(
-            (error) => new ThreadHandoffError({ reason: "failed", message: error.message }),
-          ),
-        );
-      const forkThreadRows =
-        peer.capabilities.forkThreadRows === THREAD_HANDOFF_ROWS_VERSION
-          ? yield* decisions.handoffRows(threadId, messageIds)
-          : undefined;
       const continuation =
         handoff.continuationPrompt ??
         (bundle === undefined && scratch === undefined
@@ -901,11 +867,10 @@ const make = Effect.gen(function* () {
         modelSelection: thread.modelSelection,
         runtimeMode: yield* modeWithinLink(handoff.environmentId, thread.runtimeMode),
         interactionMode: thread.interactionMode,
-        messages,
+        messages: yield* conversation(threadId, subagentReports(subagents, extras)),
         continuationPrompt: continuation.slice(0, 120_000 - lfsNotice.length) + lfsNotice,
         ...(subagentBranches.length === 0 ? {} : { subagentBranches }),
         ...(bundle === undefined ? {} : { bundle }),
-        ...(forkThreadRows === undefined ? {} : { forkThreadRows }),
       };
       const placement: Pick<OrchestratorMcpThreadImportInput, "group" | "pin"> = {
         ...(thread.group ? { group: thread.group } : {}),
@@ -1630,4 +1595,5 @@ const make = Effect.gen(function* () {
   return ThreadHandoff.of({ options, propose, start, cancel, adopt, start_, settle });
 });
 
-export const layer = Layer.effect(ThreadHandoff, make);
+// Fork (Tracker rows on a handoff): make, sending a move's Tracker rows with its import.
+export const layer = Layer.effect(ThreadHandoff, withTrackerRows(make));
