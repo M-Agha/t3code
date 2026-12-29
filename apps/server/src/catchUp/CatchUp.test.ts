@@ -13,7 +13,9 @@ import type { OrchestrationV2StoredEvent } from "@t3tools/contracts/orchestratio
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as PubSub from "effect/PubSub";
@@ -162,6 +164,9 @@ const layerWorkflows = Layer.effect(
         answer: (runId: string, name: string, value: unknown, answeredBy: Effect.Effect<unknown>) =>
           Effect.flatMap(answeredBy, (by) =>
             Ref.update(answers, (all) => [...all, [runId, name, value, by]]),
+          ).pipe(
+            // As the real one, which finishes an answer whose caller has left.
+            Effect.uninterruptible,
           ),
       }) as unknown as Workflows.Workflows["Service"],
   ),
@@ -1080,6 +1085,34 @@ it.effect("signs a workflow's answer with the device that pressed", () =>
     yield* handlers[WS_METHODS.catchUpSend]({ messageId: MessageId.make("one"), send });
     const [sent] = yield* Ref.get((yield* Outbox).answers);
     assert.deepEqual(sent, ["run", "go-on", { choice: "Go on" }, PHONE]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a workflow's answer arrives though the page that pressed closes during the lookup", () =>
+  Effect.gen(function* () {
+    const lookingUp = yield* Deferred.make<void>();
+    const found = yield* Deferred.make<ReadonlyArray<AuthClientSession>>();
+    const handlers = CatchUp.catchUpWsHandlers(yield* CatchUp.CatchUp, {
+      enqueue: (effect) => effect,
+      sessionId: "session" as AuthSessionId,
+      sessions: Deferred.succeed(lookingUp, undefined).pipe(Effect.andThen(Deferred.await(found))),
+    });
+    const request = yield* handlers[WS_METHODS.catchUpSend]({
+      messageId: MessageId.make("closed"),
+      send: { kind: "workflow", ...WAITING, choice: "Go on" },
+    }).pipe(Effect.forkChild);
+    yield* Deferred.await(lookingUp);
+    const closing = yield* Fiber.interrupt(request).pipe(
+      Effect.forkChild({ startImmediately: true }),
+    );
+    yield* Effect.yieldNow;
+    yield* Deferred.succeed(found, [
+      { current: true, client: { label: "Phone" } },
+    ] as unknown as ReadonlyArray<AuthClientSession>);
+    yield* Fiber.join(closing);
+    assert.deepEqual(yield* Ref.get((yield* Outbox).answers), [
+      ["run", "go-on", { choice: "Go on" }, PHONE],
+    ]);
   }).pipe(Effect.provide(layerTest)),
 );
 
