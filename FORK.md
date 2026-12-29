@@ -2698,13 +2698,16 @@ finder lines and Decided without asking), Parked items, Artifacts and pins.
   send of one attempt carries the same rows, and a peer that does not read them is asked once.
 - **Which message a row names:** `sentMessageIds` finds each sent message among the stored ones by its
   role, time and text, from the newest end back, as the conversation is picked: an older twin that did
-  not fit keeps its own id. Both reads take the same window: since 6992 (#66680) upstream sends what the
-  timeline shows, timed by each item (`startedAt`), not by its message (`createdAt`), so
-  `withTrackerRows.ts`'s `shownMessages` reads the timeline as upstream's function of that name does. A
+  not fit keeps its own id. Since 6992 (#66680) upstream sends what the
+  timeline shows, timed by each item (`startedAt`), not by its message (`createdAt`). The stored ones are
+  the very pages that move read: `withTrackerRows.ts` hands `ThreadHandoff` a `ThreadManagementService`
+  whose `getTimelinePage` keeps them until an import of the thread succeeds, so nothing of upstream's
+  reading, paging or filtering is copied. A
   fork's inherited messages travel too, and name the ids they have in the thread they came from.
-- **When a read fails:** a link or messages that cannot be read for the rows fail
-  the move (it says why, and the thread stays here); only the Tracker's own sync or read failing moves
-  it without them, logged.
+- **When a read fails:** a link that cannot be read for the rows fails
+  the move (it says why, and the thread stays here), and so does a move that did not read its
+  conversation through `getTimelinePage`, as when upstream comes to read it another way; only the
+  Tracker's own sync or read failing moves it without them, logged.
 - **Where it lands:** `importsWithTrackerRows.ts` gives one import what to run before the first run
   (`BeforeFirstRun` in `beforeFirstRun.ts`): `ThreadDecisions.receiveHandoffRows`, when the call carries
   rows. `withBeforeFirstRun` wraps upstream's `ThreadImportService` where its layer is built and runs it
@@ -2823,7 +2826,8 @@ finder lines and Decided without asking), Parked items, Artifacts and pins.
   - `packages/contracts/src/orchestratorMcp.ts`: the optional `forkThreadRows` (`Schema.Unknown`)
     last in `OrchestratorMcpThreadImportInput`.
   - `apps/server/src/peer/handoff/ThreadHandoff.ts`: its layer line, `withTrackerRows(make)`. The fork's
-    `withTrackerRows.ts` gives it a `PeerForwarding` that adds `forkThreadRows` to `t3_thread_import`.
+    `withTrackerRows.ts` gives it a `PeerForwarding` that adds `forkThreadRows` to `t3_thread_import`,
+    and a `ThreadManagementService` that keeps the pages it reads.
     It finds each sent message's id here by role, time and text; a message with none (a subagent
     report) gets a `handoff-report:<n>` id, which no row names.
   - `apps/server/src/orchestration-v2/ThreadImportService.ts`: its layer line,
@@ -2862,10 +2866,12 @@ finder lines and Decided without asking), Parked items, Artifacts and pins.
   hold up another move's" and "rows from a clock ahead stay after the messages they came after, all
   before now"; `ThreadHandoff.fork.test.ts` "a
   move sent twice carries one reading of the rows, and a later pin stays here", "a pin lands on its own
-  message past ones that share its role, time or text" (each condition of `sentMessageIds`), "a
-  move sent twice to an official build asks once whether it reads the rows", "a move whose messages
-  cannot be read for its rows fails and leaves the thread here", the same for one whose
-  link is gone, and "a move that may have landed stays open when its rows cannot be read on a retry"
+  message past ones that share its role, time or text" (each condition of `sentMessageIds`, over three
+  pages), "a pin lands on a message sent on later, and on a reply that took a while" (the time matched),
+  "a move sends rows only for what it last read, and none it did not read", "a
+  move sent twice to an official build asks once whether it reads the rows", "a move whose link is gone
+  when its rows are read fails and leaves the thread here", and "a move that may have landed stays open
+  when its link cannot be read on a retry"
   (another failure code would end it, with the thread live on both machines); `handlers.fork.test.ts`
   "an import writes no message later than now, and takes rows it cannot read"; and the handoff test once more
   for a fork advertising another version (nothing arrives). From review round 2, in
@@ -2895,7 +2901,9 @@ finder lines and Decided without asking), Parked items, Artifacts and pins.
   change `importedMessageId` in `handoffRows.ts` to match (the handoff test's pin ids fail when they
   drift). If upstream changes what `conversation()` writes of a
   message (its role, time or text), change `sentMessageIds` in `withTrackerRows.ts` to match (the
-  handoff test's pins fail until then). If upstream adds an extension field or a post-import hook to
+  handoff test's pins fail until then); if it reads the conversation by another call than
+  `getTimelinePage`, keep what that call reads instead (every move to a fork then fails with "The
+  conversation could not be read."). If upstream adds an extension field or a post-import hook to
   `t3_thread_import`, move the rows onto it, keeping the capability gate unless upstream's peers
   then accept unknown arguments. If upstream starts the continuation another way than
   the import's one `message.dispatch`, or sends a second message, move `withBeforeFirstRun` onto it: the rows go after the history
@@ -3052,7 +3060,8 @@ Thread notifications.
   `startGuideRunNotifications` in `AppNotifications`; `appInit.tsx` before 6253); `useWorkflowEnvironmentIds.ts` (`export` on
   `workflowEnvironmentIdsAtom`); the setting in `packages/contracts/src/settings.ts` (the schema,
   right after `notificationsOnlyWhenNeeded` (since 6559; beside `inAppNotificationsEnabled` before); since 6145 upstream derives `ClientSettingsPatch` from it) and its tests in `settings.fork.test.ts` and
-  `DesktopClientSettings.fork.test.ts`; `settingsSearch.ts` (the `workflow-notifications` entry) and
+  `DesktopClientSettings.fork.test.ts`; `settingsSearch.ts` (the `workflow-notifications` entry, and since 6992 its place under the heading,
+  with the phone alerts': `settingsSearch.fork.test.ts` reads the rows from the panels) and
   `SettingsPanels.tsx` (the row after upstream's `notifications-only-when-needed` row, which since 6559
   follows `<NotificationSettings />` and belongs with it; the fork's row calls
   `askWorkflowNotificationPermission`, and the setting in
@@ -3295,8 +3304,9 @@ icon is "Peak" (Q711); the repository keeps its name until the owner says yes (Q
   (`applyWebBrandAssets`), so they stay as upstream has them. Linux and Windows icons stay
   upstream's: the fork builds macOS only.
   Since 6992 (#68749) upstream's Mac app also ships an asset catalog (`assets/prod/Assets.car`,
-  `CFBundleIconName`), which macOS 26 draws in place of the .icns, so a Tundra build ships neither:
-  with them it would show T3 Code's icon. Without a catalog macOS 26 draws some sizes of the icon on
+  `CFBundleIconName`), which macOS 26 draws in place of the .icns, so a Tundra build ships neither
+  (`withoutIconCatalog` in `scripts/lib/fork-icon-catalog.ts` takes both out of upstream's finished Mac
+  config): with them it would show T3 Code's icon. Without a catalog macOS 26 draws some sizes of the icon on
   a grey tile, as before 6992; one compiled from a Tundra `.icon` project (`assets/README.md`) would
   end that.
 - **Mark and wordmark:** `TundraMark` draws Peak in one colour. The T3 mark's square uses (the T3
@@ -3327,7 +3337,7 @@ icon is "Peak" (Q711); the repository keeps its name until the owner says yes (Q
   `displayName`, `resolveDesktopAppInternalName`), `apps/desktop/src/app/DesktopAppIdentity.ts`
   (`setName`'s argument, `credits`), `scripts/build-desktop-artifact.ts`
   (`resolveDesktopProductName`, `artifactName`, `resolveDesktopBuildIconAssets`'s `macIconPng`,
-  `createBuildConfig`'s `extraResources` and `CFBundleIconName` for the Mac,
+  `createBuildConfig`'s `withoutIconCatalog` line after upstream's Mac config,
   `stageDesktopDmgBackground`'s source, `KEYCHAIN_PACKAGE_NAME` in the staged package.json, and
   `validateMacPackagedPayload`'s call to `verifyPackagedKeychainName`), `scripts/lib/brand-assets.ts`
   (the `fork*` keys and the `production` web sources),
@@ -3346,7 +3356,7 @@ icon is "Peak" (Q711); the repository keeps its name until the owner says yes (Q
   `scripts/build-desktop-artifact.fork.test.ts`, `apps/web/src/components/TundraMark.tsx`,
   `apps/web/src/components/TundraWordmark.tsx`,
   `apps/web/src/branding.tundra.test.ts`, `apps/desktop/resources/dmg/dmg-background-tundra.svg`,
-  `scripts/lib/fork-keychain-name.ts`.
+  `scripts/lib/fork-keychain-name.ts`, `scripts/lib/fork-icon-catalog.ts`.
 - **Tests:** `DesktopEnvironment.fork.test.ts` "shows Tundra and keeps the internal name for every
   stage"; `DesktopAppIdentity.test.ts` "uses a valid native User-Agent product name for $stage"
   (`setName` is "T3 Code Fork", the About panel "Tundra" with its credits);
@@ -3690,7 +3700,8 @@ is not Safari: what only a device can show is in each item.
     context reads that one function. `isWeb` stays true there. A touch screen
     hides the model picker's own key hints (the iPad's too), since a phone has no such keys.
 
-  Tests: `ipadPointer.browser.test.tsx` (the buttons on touch and hidden on the desktop; the composer
+  Tests: `ProviderModelPicker.fork.browser.test.tsx` (the picker made ready while idle with a mouse, not
+  where a touch opens it); `ipadPointer.browser.test.tsx` (the buttons on touch and hidden on the desktop; the composer
   menu), `useFocusComposerOnThreadOpen.fork.browser.test.tsx` (the side chat) and `ChatView.fork.browser.test.tsx`
   ("an iPad", "a Samsung phone", "Cmd and a digit", "a saved isDesktop shortcut"). Untested: `isDesktop` on
   the pull requests, issues and workflow pages (the same function), and two looks: the hidden key hints
@@ -4693,7 +4704,7 @@ speed up my flow"). One page answers it from stored data; it starts no agent tur
 - **Tests:** `CatchUp.test.ts` (every open question in one place and the places adding up, settle and
   unsettle with the row unchanged, the mark, the gap, what is learned after the mark shown once, a merge
   counted once, vetoes, each event that is read for, a failed reading told and caught up, nothing read while
-  nobody looks, each kind of press sent once and only while it stands, its message written by the server, a
+  nobody looks, a workflow's answer that arrives though the page closed during the lookup, each kind of press sent once and only while it stands, its message written by the server, a
   question answered while its agent still works); `RpcAuthorization.fork.test.ts` "requires provider management to
   send /logout through a catch-up press"; `ForkMigrations.test.ts` "017 …";
   `ThreadDecisions.test.ts` "(fork) records when it learned of a choice …" and "(fork) keeps an agent's
@@ -5333,7 +5344,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
      `<DecisionJudgeModelRow />` alone in a fork `tracker` section right after the `text-generation`
      section in `SettingsPanels.tsx` (`ThreadsSettingsPanel`). If upstream reshapes the cleanup setting, reshape this one the same way.
      Since 6800 `useScopedModelDisabledReason` takes the setting's key first, and `DecisionJudgeModelRow.tsx`
-     passes `decisionJudgeModelSelection`.
+     passes `decisionJudgeModelSelection`. Since 6992 the picker takes a `settingLabel`
+     (`ChatView.fork.browser.test.tsx` "the Decision judge's model picker says which setting it is").
      `apps/server/src/serverSettings.ts`'s `NULLABLE_MODEL_SELECTION_KEYS` names it too, so removing a
      custom provider clears it (`serverSettings.fork.test.ts`).
      Since 6559 (#57987) `ManagedPolicy.test.ts` wants every manageable setting in
