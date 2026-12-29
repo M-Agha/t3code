@@ -613,7 +613,7 @@ export interface Elsewhere {
 export interface Worktrees {
   /** Checks it out and installs it, once. */
   readonly open: (at: Elsewhere) => Promise<void>;
-  /** Removes those that were opened, and what a killed run left at `leftovers`. */
+  /** Removes those that were opened, and those a killed run left. */
   readonly close: () => void;
 }
 /**
@@ -629,21 +629,30 @@ const isBeside = (dir: string): boolean => {
     lines(git("worktree", "list", "--porcelain")).includes(`worktree ${dir}`)
   );
 };
-/** A run that ends before `close` leaves its worktrees to `verify --resume`, which names them as `leftovers`. */
-export const worktrees = (leftovers: ReadonlyArray<string>): Worktrees => {
+/**
+ * Stops at a folder that is not as this tool leaves a worktree: at that commit, with nothing
+ * uncommitted. Someone may work in it, and `close` removes what is in there.
+ */
+const refuseOthers = ({ sha, name, dir }: Elsewhere): void => {
+  const isOurs =
+    git("worktree", "list", "--porcelain").includes(`worktree ${dir}\nHEAD ${sha}\n`) &&
+    git("-C", dir, "status", "--porcelain") === "";
+  if (!isOurs)
+    fail(
+      `${dir} is in the way of ${name}'s worktree, at another commit or with changes: look at it, move it, then verify --resume`,
+    );
+};
+/** A run that ends before `close` leaves its worktrees to `verify --resume`, which names all it can have left. */
+export const worktrees = (all: ReadonlyArray<Elsewhere>): Worktrees => {
+  const leftovers = all.filter(({ dir }) => isBeside(dir));
+  leftovers.filter(({ dir }) => NodeFS.existsSync(dir)).forEach(refuseOthers);
   const opened = new Set<string>();
   return {
-    open: async ({ sha, name, dir }) => {
+    open: async (at) => {
+      const { sha, name, dir } = at;
       if (opened.has(dir)) return;
-      // One a killed run left behind serves again; anything else there is not this tool's to touch.
       const left = NodeFS.existsSync(dir);
-      if (
-        left &&
-        !git("worktree", "list", "--porcelain").includes(`worktree ${dir}\nHEAD ${sha}\n`)
-      )
-        fail(
-          `${dir} is in the way of ${name}'s worktree: look at it, move it, then verify --resume`,
-        );
+      if (left) refuseOthers(at);
       if (!left) git("worktree", "add", "--quiet", "--detach", dir, sha);
       console.log(`== installing ${name} in ${dir}`);
       const install = await runChild(
@@ -658,7 +667,7 @@ export const worktrees = (leftovers: ReadonlyArray<string>): Worktrees => {
       opened.add(dir);
     },
     close: () => {
-      for (const dir of new Set([...opened, ...leftovers.filter(isBeside)]))
+      for (const dir of new Set([...opened, ...leftovers.map(({ dir }) => dir)]))
         git("worktree", "remove", "--force", dir);
       opened.clear();
     },
