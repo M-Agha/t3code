@@ -20,6 +20,7 @@ const run = (more: object = {}) => ({
 const job = (name: string, more: object = {}) => ({
   id: 1,
   name,
+  html_url: "https://github.com/someone/fork/actions/runs/7/job/1",
   conclusion: "success",
   started_at: "2026-12-29T02:50:00Z",
   completed_at: "2026-12-29T02:59:00Z",
@@ -145,11 +146,14 @@ describe("a run that still goes on", () => {
         kind: "running",
         why: "https://github.com/someone/fork/actions/runs/7 has not ended (in_progress)",
       });
-      // The control: the same run can be read once a Mac's job is all it waits for.
-      expect(reads({ ...going, name: "Mac service", runner: "macos-26" })).toMatchObject({
+      // The control: the same run can be read once a Mac's job is all it waits for, and has no runner.
+      const mac = { ...going, name: "Mac service", runner: "macos-26" };
+      expect(reads(mac)).toMatchObject({
         kind: "run",
-        mac: ["Mac service has not ended"],
+        mac: [{ said: "Mac service still waits for a runner", todo: null }],
       });
+      const runs = { name: "Mac service", files: null, conclusion: null, runner: "macos-26" };
+      expect(reads(runs).kind).toBe("running");
     });
   });
 });
@@ -157,23 +161,35 @@ describe("a run that still goes on", () => {
 describe("GitHub's jobs on a Mac", () => {
   const steps = [{ name: "Test", conclusion: "failure" }];
   it.each([
-    ["passed", {}, "passed"],
-    ["failed", { conclusion: "failure", steps }, "failed"],
-    ["was stopped", { conclusion: "cancelled", steps }, "ended cancelled"],
+    ["passed", {}, "passed", false],
+    ["failed", { conclusion: "failure", steps }, "failed", true],
+    ["was stopped", { conclusion: "cancelled", steps }, "ended cancelled", true],
     // As run 52575102192 had it, after three attempts.
     [
       "never ran",
       { conclusion: "cancelled", steps: [] },
       "never ran (cancelled, no runner took it)",
+      false,
     ],
-    ["still waits", { conclusion: null, completed_at: null, steps: [] }, "has not ended"],
-  ])("say what became of them, and refuse no run: one that %s", (_, more, says) => {
-    const mac = job("Mac service", { labels: ["macos-26"], ...more });
-    const facts = { ...whole, jobs: { total_count: 3, jobs: [...whole.jobs.jobs, mac] } };
-    // None has a report here: one that is read would be refused for it.
-    expect(ciProblem("abc", facts)).toBeNull();
-    expect(macJobs(facts)).toEqual([`Mac service ${says}`]);
-  });
+    [
+      "still waits",
+      { conclusion: null, completed_at: null, steps: [] },
+      "still waits for a runner",
+      false,
+    ],
+  ])(
+    "refuse no run, and are to read when they ran and are red: one that %s",
+    (_, more, says, isRed) => {
+      const mac = job("Mac service", { labels: ["macos-26"], ...more });
+      const facts = { ...whole, jobs: { total_count: 3, jobs: [...whole.jobs.jobs, mac] } };
+      // None has a report here: one that is read would be refused for it.
+      expect(ciProblem("abc", facts)).toBeNull();
+      const todo = `read ${mac.html_url}, then rerun it`;
+      expect(macJobs(facts, "rerun it")).toEqual([
+        { said: `Mac service ${says}`, todo: isRed ? todo : null },
+      ]);
+    },
+  );
 });
 
 describe("what GitHub leaves to the Mac", () => {
