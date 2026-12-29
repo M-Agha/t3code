@@ -301,7 +301,7 @@ if (args[0] === "i") {
         // It passes, with an error no test caught.
         if (how === "outside") outside.push(path.relative(pkg === null ? root : path.join(root, "pkgs", pkg), name));
         failed ||= status === "failed";
-        assertionResults.push({ ancestorTitles: group, title, status, failureMessages: status === "failed" ? ["Error: " + why + "\\n    at x"] : [] });
+        assertionResults.push({ ancestorTitles: [...group], title, status, failureMessages: status === "failed" ? ["Error: " + why + "\\n    at x"] : [] });
       }
       return { name, status: assertionResults.some((test) => test.status === "failed") ? "failed" : "passed", message: "", assertionResults };
     });

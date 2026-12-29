@@ -5464,11 +5464,13 @@ it fails instead. The steps below are what the script encodes and what stays a p
      green. A test that ran both before the merge and at the target, and does not run here, fails
      `verify`; so does one that ran on one side alone, unless the base ran it too: the other side then
      took it away. Only a file with a sign of it (a name that ran before, a skip, a changed fork patch,
-     fewer tests than titles) is asked about: at the target, then at the old head where GitHub's run of
-     it leaves a test open, then at the base, each in a worktree of its own. A package runs its files
-     together, `t3` in four shards, and one that fails there again alone. A file's text decides only
-     where the base gives no report. GitHub keeps a run's reports for a week; without them the old
-     head is asked here about every file with a sign.
+     a title with no test of its own, a file that breaks before its first test) is asked about: at the
+     target, then at the old head, then at the base for a test that one side alone ran, each in a
+     worktree of its own. A package runs its files together, `t3` in four shards, and one that fails
+     there again alone. Where one of the three has the file and gives no report of it, `verify` says
+     so and fails. GitHub keeps a run's reports for a week: without the old head's, a row that is gone
+     from a table shows only in a file with another sign. What can still pass in silence, each with its
+     reason, is listed in `scripts/fork/tables.test.ts`, which tries every combination.
    - **Tests that must run:** `MUST_RUN` in `scripts/fork/verify.ts` names the fork tests that guard
      what breaks in silence, and `verify` fails when one of them did not run or was skipped. Add a
      test there when nothing else would show the break.

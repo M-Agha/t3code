@@ -1,18 +1,8 @@
 // Tests that stopped running: each ran before the merge or runs at the target, and HEAD, whose suite
-// has just run, runs it no more. A skip, a gate, a config or a shorter table does that, and the suite
-// stays green. Only a file with a sign of it has other commits asked, one commit after the other. The
-// runs decide; what they cannot tell apart is named, for `--dropped` to take.
-import {
-  inBoth,
-  isTitleOf,
-  lost,
-  lostNames,
-  ran,
-  takenAway,
-  testTitles,
-  union,
-  type Sides,
-} from "./losses.ts";
+// has just run, runs it no more. A skip, a gate or a shorter table does that, and the suite stays green.
+// Only a file with a sign of it has other commits asked, one after the other. Their runs decide, not the
+// text; what they cannot tell apart is named. tables.test.ts lists what still passes in silence.
+import { allThere, inBoth, lost, lostNames, ran, testTitles, union, type Sides } from "./losses.ts";
 import type { AskAll, Elsewhere, FileRun, Report } from "./suite.ts";
 
 export interface Stopped {
@@ -25,11 +15,13 @@ export interface Stopped {
 const known = (run: FileRun | null): string[] => [...ran(run), ...(run?.skipped ?? [])];
 const answers = (run: FileRun | null): run is FileRun =>
   run !== null && (run.error === null || known(run).length > 0);
+/** It broke before its first test. */
+const broke = (run: FileRun): boolean => run.error !== null && ran(run).length === 0;
 
 export const stoppedTests = async (options: {
   readonly now: ReadonlyMap<string, FileRun>;
   readonly packageOf: (file: string) => string | null;
-  /** GitHub's run of the old head; null when there is none to read: that head is then asked here. */
+  /** GitHub's run of the old head, for what only Linux runs; null when there is none to read. */
   readonly was: Report | null;
   /** Whether GitHub ran HEAD too. If not, a test skipped now may be one this Mac never runs. */
   readonly onGitHub: boolean;
@@ -46,13 +38,11 @@ export const stoppedTests = async (options: {
   const { was, at, textAt, askAll } = options;
   const suspects = [...options.now].flatMap(([file, run]) => {
     const head = ran(run);
-    // It broke before its first test: that failure is its own, and sorted with the others.
-    if (run.error !== null && head.length === 0) return [];
     const old = options.oldPath(file);
     const seen = was?.[old] ?? null;
-    const titles = testTitles(options.textNow(file));
     if (
-      known(run).length >= titles.length &&
+      !broke(run) &&
+      allThere(testTitles(options.textNow(file)), known(run)) &&
       run.skipped.length === 0 &&
       !options.changed.has(file) &&
       lost(known(seen), head).length === 0
@@ -69,34 +59,28 @@ export const stoppedTests = async (options: {
 
   const atTarget = await askAll(at.target, suspects);
   const half = suspects.flatMap((one) => {
-    const { file, run, head, seen, texts } = one;
+    const { file, run, seen, texts } = one;
     const there = atTarget.get(file) ?? null;
-    if (texts.target !== null && !answers(there)) {
+    // Broken here and not at the target is a new failure, which names the file. Broken at both reads as
+    // upstream's own: whether it ran before the merge is then for the old head to say.
+    if (broke(run) && (there === null || there.error === null)) return [];
+    if (texts.target !== null && !answers(there) && !broke(run)) {
       mute.push({ file, where: at.target.name });
       return [];
     }
-    const target = ran(there);
-    // GitHub's run does not say whether a test it skipped or left out runs on a Mac. Nor, when it has
-    // no run of HEAD, does a skip here say that a test which ran there has stopped.
+    // When GitHub has no run of HEAD, a skip here does not say that a test which ran there has stopped.
     const before = ran(seen).filter((test) => options.onGitHub || !run.skipped.includes(test));
-    const open = union(union(known(seen), target), lost(run.skipped, known(there)));
-    const unsure =
-      known(seen).length === 0 ||
-      lost(open, union(before, head)).length > 0 ||
-      testTitles(texts.before ?? "").some(
-        (title) => !known(seen).some((test) => isTitleOf(title, test)),
-      );
-    return [{ ...one, target, before, askHere: texts.before !== null && unsure }];
+    return [{ ...one, target: ran(there), before }];
   });
 
   const atOld = ({ pkg, old }: { readonly pkg: string | null; readonly old: string }) => ({
     pkg,
     file: old,
   });
-  const atBefore = await askAll(at.before, half.filter(({ askHere }) => askHere).map(atOld));
+  const atBefore = await askAll(at.before, half.map(atOld));
   const compared = half.flatMap((one) => {
     const here = atBefore.get(one.old) ?? null;
-    if (one.askHere && !answers(here)) {
+    if (one.texts.before !== null && !answers(here) && (here === null || !broke(one.run))) {
       mute.push({ file: one.file, where: at.before.name });
       return [];
     }
@@ -108,24 +92,13 @@ export const stoppedTests = async (options: {
   });
 
   const atBase = await askAll(at.base, compared.filter(({ oneSided }) => oneSided).map(atOld));
-  const stopped = compared.flatMap(({ file, old, head, texts, before, target, both }) => {
+  const stopped = compared.flatMap(({ file, old, head, texts, before, target, both, oneSided }) => {
     const base = atBase.get(old) ?? null;
-    const [had, ours, theirs] = [
-      testTitles(texts.base ?? ""),
-      testTitles(texts.before ?? ""),
-      testTitles(texts.target ?? ""),
-    ];
-    const byText = (test: string) =>
-      !both.includes(test) &&
-      takenAway(
-        test,
-        before.includes(test)
-          ? { base: had, away: theirs, other: ours }
-          : { base: had, away: ours, other: theirs },
-      );
-    const gone = answers(base)
+    const baseIsKnown = texts.base === null || answers(base);
+    if (oneSided && !baseIsKnown) mute.push({ file, where: at.base.name });
+    const gone = baseIsKnown
       ? lostNames({ base: ran(base), before, target, head })
-      : lost(union(before, target), head).filter((test) => !byText(test));
+      : lost(both, head);
     return [...new Set(gone)].map((test) => ({
       file,
       test,
