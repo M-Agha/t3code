@@ -114,7 +114,7 @@ import { getProviderSummary } from "@t3tools/client-runtime/provider-status";
 import { AddProviderInstanceDialog } from "../settings/AddProviderInstanceDialog";
 import { useDesktopCliCommand } from "../settings/CliCommandSettingsRow";
 import { useTelemetryLockedOffMessage } from "../settings/TelemetrySettings";
-import { useTelemetryOffMessage } from "../settings/useTelemetryOffMessage";
+import { useTelemetryOffMessage } from "../settings/useTelemetryOffMessage"; // Fork (Telemetry off by default)
 import { TerminalViewport } from "../ThreadTerminalDrawer";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import {
@@ -456,6 +456,7 @@ function TelemetryNotice({ environmentId }: { readonly environmentId: Environmen
     managedTelemetryOffMessage(useManagedPolicy(environmentId), messages) ?? lockedOff;
   return (
     <p className="mt-auto pt-12 text-2xs leading-relaxed text-muted-foreground/70">
+      {/* Fork (Telemetry off by default): `offHere` */}
       {(telemetryOff ?? offHere) === undefined ? (
         <T>
           T3 Code collects pseudonymous product usage data to improve the app. To change the level
@@ -472,6 +473,7 @@ function TelemetryNotice({ environmentId }: { readonly environmentId: Environmen
         </T>
       ) : (
         <>
+          {/* Fork (Telemetry off by default): `offHere` */}
           {telemetryOff ?? offHere}{" "}
           <T>
             See the{" "}

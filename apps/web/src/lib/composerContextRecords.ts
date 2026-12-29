@@ -13,7 +13,6 @@ import {
   COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
   COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS,
   COMPOSER_CONTEXT_TERMINAL_TEXT_MAX_CHARS,
-  ParkedContextRecord,
   type ComposerContextId,
   type ComposerContextRecord,
   type EnvironmentContextRecord,
@@ -27,8 +26,9 @@ import {
   type TerminalContextRecord,
   type ThreadContextRecord,
 } from "@t3tools/contracts/composerContext";
+import { ParkedContextRecord } from "@t3tools/contracts/composerContext"; // Fork (Parked)
 import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
-import * as Schema from "effect/Schema";
+import * as Schema from "effect/Schema"; // Fork (Parked)
 import { mSource, msg, plural as gtPlural, part, select } from "gt-react";
 import { upgradeLegacyContextMessage } from "@t3tools/shared/composerContextLegacy";
 import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
@@ -648,7 +648,7 @@ export function buildMessageContext(input: {
   previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
   threadContexts?: ReadonlyArray<ThreadContextRecord>;
   environmentContexts?: ReadonlyArray<EnvironmentContextRecord>;
-  parkedContexts?: ReadonlyArray<ParkedContextRecord>;
+  parkedContexts?: ReadonlyArray<ParkedContextRecord>; // Fork (Parked)
   replyTo?: ResponseContextRecord | null;
   attachments?: ReadonlyArray<BoundComposerAttachment>;
 }): OrchestrationMessageContext | undefined {
@@ -662,7 +662,7 @@ export function buildMessageContext(input: {
     ...input.reviewComments.map(reviewCommentContextRecord),
     ...(input.threadContexts ?? []),
     ...(input.environmentContexts ?? []),
-    ...(input.parkedContexts ?? []),
+    ...(input.parkedContexts ?? []), // Fork (Parked)
     ...(input.replyTo ? [input.replyTo] : []),
     ...input.previewAnnotations.map((annotation) =>
       previewAnnotationContextRecord(annotation, {
@@ -674,7 +674,7 @@ export function buildMessageContext(input: {
   return records.length === 0 ? undefined : { version: 1, records };
 }
 
-export const isParkedContextRecord = Schema.is(ParkedContextRecord);
+export const isParkedContextRecord = Schema.is(ParkedContextRecord); // Fork (Parked)
 
 export function asKnownContextRecord(
   record: ComposerContextRecord | undefined,

@@ -118,8 +118,8 @@ import {
   terminalContextReference,
   threadContextReference,
   environmentContextReference,
-  parkedContextReference,
 } from "./lib/composerContextRecords";
+import { parkedContextReference } from "./lib/composerContextRecords"; // Fork (Parked)
 import { ParkedContextRecord } from "@t3tools/contracts/composerContext"; // Fork (Parked)
 import { create } from "zustand";
 import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
@@ -142,7 +142,7 @@ const isProviderDriverKind = Schema.is(ProviderDriverKind);
 const isReviewCommentContext = Schema.is(ReviewCommentContextSchema);
 const isThreadContextRecord = Schema.is(ThreadContextRecord);
 const isEnvironmentContextRecord = Schema.is(EnvironmentContextRecord);
-const isParkedContextRecord = Schema.is(ParkedContextRecord);
+const isParkedContextRecord = Schema.is(ParkedContextRecord); // Fork (Parked)
 const isSnapShotSource = Schema.is(SnapShotSource);
 const isPreviewAnnotationPayload = Schema.is(PreviewAnnotationPayloadSchema);
 const isResponseContextRecord = Schema.is(ResponseContextRecord);
@@ -432,7 +432,7 @@ const PersistedComposerThreadDraftState = Schema.Struct({
   reviewComments: Schema.optionalKey(Schema.Array(ReviewCommentContextSchema)),
   threadContexts: Schema.optionalKey(Schema.Array(ThreadContextRecord)),
   environmentContexts: Schema.optionalKey(Schema.Array(EnvironmentContextRecord)),
-  parkedContexts: Schema.optionalKey(Schema.Array(ParkedContextRecord)),
+  parkedContexts: Schema.optionalKey(Schema.Array(ParkedContextRecord)), // Fork (Parked)
   replyTo: Schema.optionalKey(ResponseContextRecord),
   modelSelectionByProvider: Schema.optionalKey(Schema.Record(ProviderInstanceId, ModelSelection)),
   activeProvider: Schema.optionalKey(Schema.NullOr(ProviderInstanceId)),
@@ -586,7 +586,7 @@ export function composerDraftHasNonPromptContent(
     draft.reviewComments.length > 0 ||
     draft.threadContexts.length > 0 ||
     draft.environmentContexts.length > 0 ||
-    draft.parkedContexts.length > 0 ||
+    draft.parkedContexts.length > 0 || // Fork (Parked)
     draft.replyTo !== null
   );
 }
@@ -1024,7 +1024,7 @@ const EMPTY_PREVIEW_ANNOTATIONS: PreviewAnnotationPayload[] = [];
 const EMPTY_REVIEW_COMMENTS: ReviewCommentContext[] = [];
 const EMPTY_THREAD_CONTEXTS: ThreadContextRecord[] = [];
 const EMPTY_ENVIRONMENT_CONTEXTS: EnvironmentContextRecord[] = [];
-const EMPTY_PARKED_CONTEXTS: ParkedContextRecord[] = [];
+const EMPTY_PARKED_CONTEXTS: ParkedContextRecord[] = []; // Fork (Parked)
 Object.freeze(EMPTY_IMAGES);
 Object.freeze(EMPTY_FILES);
 Object.freeze(EMPTY_IDS);
@@ -1033,7 +1033,7 @@ Object.freeze(EMPTY_PREVIEW_ANNOTATIONS);
 Object.freeze(EMPTY_REVIEW_COMMENTS);
 Object.freeze(EMPTY_THREAD_CONTEXTS);
 Object.freeze(EMPTY_ENVIRONMENT_CONTEXTS);
-Object.freeze(EMPTY_PARKED_CONTEXTS);
+Object.freeze(EMPTY_PARKED_CONTEXTS); // Fork (Parked)
 const EMPTY_MODEL_SELECTION_BY_PROVIDER: Partial<Record<ProviderDriverKind, ModelSelection>> =
   Object.freeze({});
 const EMPTY_COMPOSER_DRAFT_MODEL_STATE = Object.freeze<ComposerDraftModelState>({
@@ -1053,7 +1053,7 @@ const EMPTY_THREAD_DRAFT = Object.freeze<ComposerThreadDraftState>({
   reviewComments: EMPTY_REVIEW_COMMENTS,
   threadContexts: EMPTY_THREAD_CONTEXTS,
   environmentContexts: EMPTY_ENVIRONMENT_CONTEXTS,
-  parkedContexts: EMPTY_PARKED_CONTEXTS,
+  parkedContexts: EMPTY_PARKED_CONTEXTS, // Fork (Parked)
   replyTo: null,
   modelSelectionByProvider: EMPTY_MODEL_SELECTION_BY_PROVIDER,
   activeProvider: null,
@@ -1073,7 +1073,7 @@ function createEmptyThreadDraft(): ComposerThreadDraftState {
     reviewComments: EMPTY_REVIEW_COMMENTS,
     threadContexts: EMPTY_THREAD_CONTEXTS,
     environmentContexts: EMPTY_ENVIRONMENT_CONTEXTS,
-    parkedContexts: EMPTY_PARKED_CONTEXTS,
+    parkedContexts: EMPTY_PARKED_CONTEXTS, // Fork (Parked)
     replyTo: null,
     modelSelectionByProvider: EMPTY_MODEL_SELECTION_BY_PROVIDER,
     activeProvider: null,
@@ -1188,7 +1188,7 @@ function shouldRemoveDraft(draft: ComposerThreadDraftState): boolean {
     draft.reviewComments.length === 0 &&
     draft.threadContexts.length === 0 &&
     draft.environmentContexts.length === 0 &&
-    draft.parkedContexts.length === 0 &&
+    draft.parkedContexts.length === 0 && // Fork (Parked)
     draft.replyTo === null &&
     Object.keys(draft.modelSelectionByProvider).length === 0 &&
     draft.activeProvider === null &&
@@ -2356,6 +2356,7 @@ function normalizePersistedDraftsByThreadId(
     const environmentContexts = Array.isArray(draftCandidate.environmentContexts)
       ? draftCandidate.environmentContexts.filter(isEnvironmentContextRecord)
       : [];
+    // Fork (Parked)
     const parkedContexts = Array.isArray(draftCandidate.parkedContexts)
       ? draftCandidate.parkedContexts.filter(isParkedContextRecord)
       : [];
@@ -2477,7 +2478,7 @@ function normalizePersistedDraftsByThreadId(
       reviewComments.length === 0 &&
       threadContexts.length === 0 &&
       environmentContexts.length === 0 &&
-      parkedContexts.length === 0 &&
+      parkedContexts.length === 0 && // Fork (Parked)
       replyTo === null &&
       !hasModelData &&
       !runtimeMode &&
@@ -2504,7 +2505,7 @@ function normalizePersistedDraftsByThreadId(
       ...(terminalContexts.length > 0 ? { terminalContexts } : {}),
       ...(previewAnnotations.length > 0 ? { previewAnnotations } : {}),
       ...(reviewComments.length > 0 ? { reviewComments } : {}),
-      ...(parkedContexts.length > 0 ? { parkedContexts } : {}),
+      ...(parkedContexts.length > 0 ? { parkedContexts } : {}), // Fork (Parked)
       ...(threadContexts.length > 0 ? { threadContexts } : {}),
       ...(environmentContexts.length > 0 ? { environmentContexts } : {}),
       ...(replyTo ? { replyTo: replyTo as Types.DeepMutable<ResponseContextRecord> } : {}),
@@ -2533,7 +2534,7 @@ function persistedComposerDraftHasUserContent(draft: PersistedComposerThreadDraf
     (draft.reviewComments?.length ?? 0) > 0 ||
     (draft.threadContexts?.length ?? 0) > 0 ||
     (draft.environmentContexts?.length ?? 0) > 0 ||
-    (draft.parkedContexts?.length ?? 0) > 0 ||
+    (draft.parkedContexts?.length ?? 0) > 0 || // Fork (Parked)
     draft.replyTo !== undefined
   );
 }
@@ -2648,7 +2649,7 @@ export function partializeComposerDraftStoreState(
       draft.reviewComments.length === 0 &&
       draft.threadContexts.length === 0 &&
       draft.environmentContexts.length === 0 &&
-      draft.parkedContexts.length === 0 &&
+      draft.parkedContexts.length === 0 && // Fork (Parked)
       draft.replyTo === null &&
       !hasModelData &&
       draft.runtimeMode === null &&
@@ -2708,6 +2709,7 @@ export function partializeComposerDraftStoreState(
       ...(draft.environmentContexts.length > 0
         ? { environmentContexts: draft.environmentContexts.map((record) => ({ ...record })) }
         : {}),
+      // Fork (Parked)
       ...(draft.parkedContexts.length > 0
         ? { parkedContexts: draft.parkedContexts.map((record) => ({ ...record })) }
         : {}),
@@ -3005,7 +3007,7 @@ function toHydratedThreadDraft(
       ...(persistedDraft.previewAnnotations ?? []).map(previewAnnotationContextReference),
       ...(persistedDraft.threadContexts ?? []).map(threadContextReference),
       ...(persistedDraft.environmentContexts ?? []).map(environmentContextReference),
-      ...(persistedDraft.parkedContexts ?? []).map(parkedContextReference),
+      ...(persistedDraft.parkedContexts ?? []).map(parkedContextReference), // Fork (Parked)
       ...files.map(fileContextReference),
     ]),
     images,
@@ -3024,7 +3026,7 @@ function toHydratedThreadDraft(
     reviewComments: persistedDraft.reviewComments?.map((comment) => ({ ...comment })) ?? [],
     threadContexts: persistedDraft.threadContexts?.map((record) => ({ ...record })) ?? [],
     environmentContexts: persistedDraft.environmentContexts?.map((record) => ({ ...record })) ?? [],
-    parkedContexts: persistedDraft.parkedContexts?.map((record) => ({ ...record })) ?? [],
+    parkedContexts: persistedDraft.parkedContexts?.map((record) => ({ ...record })) ?? [], // Fork (Parked)
     replyTo: persistedDraft.replyTo ?? null,
     modelSelectionByProvider,
     activeProvider,
@@ -4739,6 +4741,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             return { draftsByThreadKey: nextDraftsByThreadKey };
           });
         },
+        // Fork (Parked)
         addParkedContexts: (threadRef, records) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef);
           if (!threadKey) return;
@@ -4946,7 +4949,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 ...current.reviewComments.map(reviewCommentContextReference),
                 ...current.threadContexts.map(threadContextReference),
                 ...current.environmentContexts.map(environmentContextReference),
-                ...current.parkedContexts.map(parkedContextReference),
+                ...current.parkedContexts.map(parkedContextReference), // Fork (Parked)
                 ...current.previewAnnotations.map(previewAnnotationContextReference),
               ]),
               images: [],

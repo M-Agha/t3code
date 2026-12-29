@@ -212,7 +212,7 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { hasOwnAppWindow, isElectron } from "../env";
+import { hasOwnAppWindow, isElectron } from "../env"; // Fork (Tundra on the phone)
 import { useActiveThreadRef } from "../hooks/useActiveThreadRef";
 import { formatAssistantCitationForComposer } from "../composer-logic";
 import {
@@ -267,7 +267,7 @@ import {
 import { BranchToolbar, type BranchToolbarHandle } from "./BranchToolbar";
 import { ComposerContextPermissions } from "./ComposerContextPermissions";
 import { makeWorkspaceFileDropHandlers } from "./chat/workspaceFileDrop";
-import { focusRaisesKeyboardQuery } from "../lib/focusKeyboard";
+import { focusRaisesKeyboardQuery } from "../lib/focusKeyboard"; // Fork (Tundra on the phone)
 import { isEditableFocused } from "../lib/editableFocus";
 import { backgroundVoiceInput, hasPresentedActiveVoiceInput } from "../speech/voiceInputSession";
 import { DEFAULT_RESOLVED_KEYBINDINGS, isMacPlatform } from "@t3tools/shared/keybindings";
@@ -440,7 +440,7 @@ import { useRightPanelSurfaceClose } from "../hooks/useRightPanelSurfaceClose";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./chat/ComposerBannerStack";
 import { modelFallbackBannerItem } from "./chat/ComposerUsageLimits";
 import { ComposerSurface } from "./chat/ComposerSurface";
-import { useForkChatView } from "./chat/useForkChatView"; // Fork
+import { useForkChatView } from "./chat/useForkChatView"; // Fork (what its ChatView adds)
 import { hasAvailableCompactionProvider } from "./chat/compaction.logic";
 import {
   deriveLatestContextWindowSnapshot,
@@ -2623,7 +2623,7 @@ export default function ChatView(props: ChatViewProps) {
     setTimelineAnchor,
   });
 
-  // Focusing the composer without a tap raises the on-screen keyboard on touch devices. Asked at each
+  // Fork (Tundra on the phone): focusing without a tap raises the on-screen keyboard. Asked at each
   // focus, not held as state: an iPad's mouse coming or going must not itself move the focus.
   const focusComposerWithoutTap = useStableCallback(() => {
     if (!view.matchMedia(focusRaisesKeyboardQuery()).matches) focusComposerStable();
@@ -2633,12 +2633,13 @@ export default function ChatView(props: ChatViewProps) {
     workspaceLayoutElement,
     !embedded,
     terminalUiState.terminalOpen,
-    focusComposerWithoutTap,
+    focusComposerWithoutTap, // Fork (Tundra on the phone)
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window focus listener that refocuses the composer after the window regains focus on a fine pointer
   useEffect(() => {
     if (embedded || !activeThread?.id || terminalUiState.terminalOpen || isMobileViewport) {
+      // Fork (Tundra on the phone)
       return;
     }
     let frame: number | null = null;
@@ -2662,7 +2663,7 @@ export default function ChatView(props: ChatViewProps) {
             !isInSideChatPane(doc.activeElement) &&
             shouldRefocusComposerOnWindowFocus(doc.activeElement, doc.getSelection())
           ) {
-            focusComposerWithoutTap();
+            focusComposerWithoutTap(); // Fork (Tundra on the phone)
           }
         });
       });
@@ -2677,7 +2678,7 @@ export default function ChatView(props: ChatViewProps) {
   }, [
     activeThread?.id,
     embedded,
-    focusComposerWithoutTap,
+    focusComposerWithoutTap, // Fork (Tundra on the phone)
     isMobileViewport,
     terminalUiState.terminalOpen,
     view,
@@ -3098,6 +3099,7 @@ export default function ChatView(props: ChatViewProps) {
     pendingUserInputs.length > 0;
   // A typed /compact queues behind a running turn, so only the immediate compaction waits for idle.
   const compactDisabled = compactThreadUnavailable || isWorking || missingWorkspace !== null;
+  // Fork (what its ChatView adds): one hook, spread in the marked lines below.
   const fork = useForkChatView({
     routeKind,
     routeThreadRef,
@@ -3387,7 +3389,7 @@ export default function ChatView(props: ChatViewProps) {
       }),
       composerRequiresModifier: composerRequiresModifier(settings.sendShortcut, promptRef.current),
       isWeb: !isElectron,
-      isDesktop: hasOwnAppWindow(),
+      isDesktop: hasOwnAppWindow(), // Fork (Tundra on the phone)
     };
   };
   const getShortcutContextStable = useStableCallback(getShortcutContext);

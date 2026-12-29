@@ -77,7 +77,7 @@ import { showThreadUndoNotice } from "./showThreadUndoNotice";
 import { useAtomCommand } from "../state/use-atom-command";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
-import { earlierTime } from "../components/chat/unreadFromHere.logic";
+import { earlierTime } from "../components/chat/unreadFromHere.logic"; // Fork (Mark unread from here)
 
 export class ThreadArchiveBlockedError extends Schema.TaggedError<ThreadArchiveBlockedError>()(
   "ThreadArchiveBlockedError",
@@ -274,6 +274,7 @@ export function useMarkThreadUnread() {
   });
   const markThreadUnreadLocal = useUiStateStore((state) => state.markThreadUnread);
   return (target: ScopedThreadRef, from?: string) => {
+    // Fork (Mark unread from here)
     const thread = readThreadShell(target);
     if (
       readEnvironmentServerConfigLoaded(target.environmentId) &&
@@ -281,13 +282,13 @@ export function useMarkThreadUnread() {
     ) {
       // The server refuses a read-only client, whose row must not change and then go back.
       if (!readEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope)) {
-        return "skipped" as const;
+        return "skipped" as const; // Fork (Mark unread from here)
       }
       return markThreadUnreadMutation({
         environmentId: target.environmentId,
-        input: { threadId: target.threadId, ...(from === undefined ? {} : { from }) },
+        input: { threadId: target.threadId, ...(from === undefined ? {} : { from }) }, // Fork (Mark unread from here)
       }).then((result) => {
-        if (result._tag === "Success") return result;
+        if (result._tag === "Success") return result; // Fork (Mark unread from here)
         toastManager.add(
           stackedThreadToast({
             type: "error",
@@ -297,9 +298,10 @@ export function useMarkThreadUnread() {
               m(msg("An error occurred.")),
           }),
         );
-        return result;
+        return result; // Fork (Mark unread from here)
       });
     }
+    // Fork (Mark unread from here)
     markThreadUnreadLocal(
       scopedThreadKey(target),
       earlierTime(from, thread?.latestRun?.completedAt),

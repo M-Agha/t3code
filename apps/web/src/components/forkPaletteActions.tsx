@@ -19,13 +19,13 @@ type PaletteItem = CommandPaletteActionItem | CommandPaletteSubmenuItem;
 /** Adds the fork's rows to upstream's finished list, each group after the upstream row it follows. */
 export const insertForkPaletteActions = (
   items: PaletteItem[],
+  // Its own parameter, not a field: the translation scan follows only that.
+  gt: ReturnType<typeof useGT>,
   {
     activeThread,
-    gt,
     navigate,
   }: {
     readonly activeThread: SidebarThreadSummary | null;
-    readonly gt: ReturnType<typeof useGT>;
     readonly navigate: ReturnType<typeof useNavigate>;
   },
 ) => {

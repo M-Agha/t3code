@@ -26,7 +26,7 @@ import { useWrappedUnopened } from "../../state/wrappedNotice";
 import { cn } from "../../lib/utils";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
 import { TundraWordmark } from "../TundraWordmark";
-import { APP_BASE_NAME } from "../../branding";
+import { APP_BASE_NAME } from "../../branding"; // Fork (Tundra branding)
 import {
   resolveEnvironmentIdentificationPillLabel,
   resolveSidebarStageBackdropVariant,
@@ -130,7 +130,7 @@ export function SidebarBrandWidthProbe({
       ref={observeWidth}
     >
       <div className="ml-[var(--workspace-titlebar-content-left)] flex gap-1">
-        <SidebarBrandMark />
+        <SidebarBrandMark onBackdrop={false} />
         {isElectron ? <div className="w-[calc(2*var(--workspace-titlebar-control-size))]" /> : null}
       </div>
     </div>
@@ -199,13 +199,13 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
       }}
       to="/"
     >
-      <SidebarBrandMark />
+      <SidebarBrandMark onBackdrop={onBackdrop} />
     </Link>
   );
 }
 
 // Fork (Tundra branding): the Tundra wordmark in place of the T3 mark and "Code" (FORK.md).
-function SidebarBrandMark() {
+function SidebarBrandMark(_: { onBackdrop: boolean }) {
   return (
     <span className="inline-flex min-w-0 items-baseline text-sm font-medium tracking-tight">
       <TundraWordmark aria-label={APP_BASE_NAME} role="img" className="h-[1cap] w-auto shrink-0" />

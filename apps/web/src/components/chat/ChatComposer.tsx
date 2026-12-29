@@ -227,10 +227,10 @@ import {
 import {
   environmentContextRecord,
   formatComposerContextReference,
-  sanitizeComposerContextLabel,
   threadContextRecord,
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
+import { sanitizeComposerContextLabel } from "@t3tools/shared/composerContextReferences"; // Fork (Parked)
 import {
   shouldUseCompactComposerPrimaryActions,
   shouldUseCompactComposerFooter,
@@ -268,7 +268,7 @@ import {
   environmentContextReference,
 } from "~/lib/composerContextRecords";
 import { rememberCopiedComposerAttachments } from "~/lib/copiedComposerAttachments";
-import { browserClientOs } from "~/connection/clientMetadata";
+import { browserClientOs } from "~/connection/clientMetadata"; // Fork (Tundra on the phone)
 import { useThreadContextDrop, threadContextDropTargetProps } from "./threadContextDrag";
 import { droppedThreadContextRecord } from "./threadContextDrop.logic";
 import { readThreadShell } from "~/state/entities";
@@ -315,7 +315,7 @@ import {
   isComposerSubmissionBlocked,
   submitComposerDraft,
 } from "./composerSubmission";
-import { ComposerPasteButton, ComposerPictureButton } from "./ComposerPasteButton";
+import { ComposerPasteButton, ComposerPictureButton } from "./ComposerPasteButton"; // Fork (Tundra on the phone)
 import { ComposerPromptLengthValidation } from "./ComposerPromptLengthValidation";
 import { notifyIfDraftWorkPending, pendingDraftWork } from "./pendingDraftWork";
 import { importComposerThreadAttachment } from "./composerThreadImport";
@@ -513,7 +513,7 @@ export interface ChatComposerHandle {
     reviewComments: ReviewCommentContext[];
     threadContexts: ThreadContextRecord[];
     environmentContexts: EnvironmentContextRecord[];
-    parkedContexts: ParkedContextRecord[];
+    parkedContexts: ParkedContextRecord[]; // Fork (Parked)
     selectedPromptEffort: string | null;
     selectedModelSelection: ModelSelection;
     multipleModelSelections: ReadonlyArray<ModelSelection> | null;
@@ -526,7 +526,7 @@ export interface ChatComposerHandle {
   validateProviderInput: (providerInput: string) => boolean;
   setMultipleModelSelections: (selections: ReadonlyArray<ModelSelection>) => void;
   /**
-   * Sends the draft as the send button does (queue or steer while a run is busy, as set): "sent" once
+   * Fork (Tracker): sends the draft as the send button does (queue or steer while a run is busy, as set): "sent" once
    * it reached the send path, "refused" when it refused and said why, "blocked" when it refused
    * without a word (dictating, sending disabled, no right to operate). While dictating it refuses
    * rather than sending once dictation ends.
@@ -581,7 +581,7 @@ export interface ChatComposerProps {
   onForkLatest?: ForkLatest | undefined;
   /** Arms a fresh session for the next message; absent where `/clear` is unavailable. */
   onFreshSession?: (() => void) | undefined;
-  /** Offers `/park` in the slash menu; the send path handles the command either way. */
+  /** Fork (Parked): offers `/park` in the slash menu; the send path handles the command either way. */
   parkAvailable?: boolean;
   /**
    * Fork (Parked): whether an undo may bring back a parked chip whose record the composer kept when it
@@ -1018,7 +1018,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerReviewComments = composerDraft.reviewComments;
   const composerThreadContexts = attachmentDraft.threadContexts;
   const composerEnvironmentContexts = composerDraft.environmentContexts;
-  const composerParkedContexts = composerDraft.parkedContexts;
+  const composerParkedContexts = composerDraft.parkedContexts; // Fork (Parked)
   const {
     pendingSnapShotAnimations,
     pendingSnapShotIds,
@@ -1128,7 +1128,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     previewAnnotations: composerPreviewAnnotations,
     threadContexts: composerThreadContexts,
     environmentContexts: composerEnvironmentContexts,
-    parkedContexts: composerParkedContexts,
+    parkedContexts: composerParkedContexts, // Fork (Parked)
     images: composerImages,
     files: composerFiles,
     existingAttachments: activeEditingQueuedAttachments ?? undefined,
@@ -1512,7 +1512,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const pasteAsTextShortcutUntilRef = useRef(0);
   const composerFormRef = useRef<HTMLFormElement>(null);
   const composerAttachInputRef = useRef<HTMLInputElement>(null);
-  const composerPictureInputRef = useRef<HTMLInputElement>(null);
+  const composerPictureInputRef = useRef<HTMLInputElement>(null); // Fork (Tundra on the phone)
   const composerSurfaceRef = useRef<HTMLDivElement>(null);
   const providerInputRejectedRef = useRef(false);
   const composerSelectLockRef = useRef(false);
@@ -1593,7 +1593,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       composerReviewComments.length +
       composerThreadContexts.length +
       composerEnvironmentContexts.length +
-      composerParkedContexts.length,
+      composerParkedContexts.length, // Fork (Parked)
   });
   const composerTriggerKind = composerTrigger?.kind ?? null;
   const slashCommandAtPromptStart =
@@ -1631,7 +1631,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     forkAvailable: props.onForkLatest !== undefined,
     secretAvailable: canStorePastedSecrets && !requiresSelections,
     freshSessionAvailable: props.onFreshSession !== undefined,
-    parkAvailable: props.parkAvailable === true,
+    parkAvailable: props.parkAvailable === true, // Fork (Parked)
     compactSlashCommandAvailable,
     slashCommandAtPromptStart,
     selectedProvider,
@@ -1801,7 +1801,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const setComposerDraftEnvironmentContexts = useComposerDraftStore(
     (store) => store.setEnvironmentContexts,
   );
-  const setComposerDraftParkedContexts = useComposerDraftStore((store) => store.setParkedContexts);
+  const setComposerDraftParkedContexts = useComposerDraftStore((store) => store.setParkedContexts); // Fork (Parked)
   const buildContextClipboardFragment = (contextIds: ReadonlyArray<string>): string | null => {
     const wanted = new Set(contextIds);
     const copiedFiles = new Map<string, File>();
@@ -1819,7 +1819,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         .map(terminalContextRecord),
       ...composerThreadContexts.filter((record) => wanted.has(record.contextId)),
       ...composerEnvironmentContexts.filter((record) => wanted.has(record.contextId)),
-      ...composerParkedContexts.filter((record) => wanted.has(record.contextId)),
+      ...composerParkedContexts.filter((record) => wanted.has(record.contextId)), // Fork (Parked)
       ...composerReviewComments
         .filter((c) => wanted.has(reviewCommentContextId(c.id)))
         .map(reviewCommentContextRecord),
@@ -2834,6 +2834,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         else if (clearCommand()) props.onFreshSession?.();
         return;
       }
+      // Fork (Parked)
       if (item.command === "park") {
         const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "/park ", {
           expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
@@ -3166,7 +3167,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       reviewComments: latestDraft.reviewComments,
                       threadContexts: latestDraft.threadContexts,
                       environmentContexts: latestDraft.environmentContexts,
-                      parkedContexts: latestDraft.parkedContexts,
+                      parkedContexts: latestDraft.parkedContexts, // Fork (Parked)
                     }
                   : {}),
                 prompt: transcribedText,
@@ -3635,7 +3636,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerReviewComments.length === 0 &&
     composerThreadContexts.length === 0 &&
     composerEnvironmentContexts.length === 0 &&
-    composerParkedContexts.length === 0;
+    composerParkedContexts.length === 0; // Fork (Parked)
   const codexFeedbackOffered = selectedProvider === "codex" && multipleModelSelections === null;
   const commandRunsLocally = composerRunsDraftLocally({
     text: prompt,
@@ -4950,7 +4951,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         reviewComments: composerReviewComments,
         threadContexts: composerThreadContexts,
         environmentContexts: composerEnvironmentContexts,
-        parkedContexts: composerParkedContexts,
+        parkedContexts: composerParkedContexts, // Fork (Parked)
         selectedPromptEffort,
         selectedModelSelection,
         multipleModelSelections:
@@ -4998,6 +4999,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         );
         return validationMessage === null;
       },
+      // Fork (Tracker)
       submit: () => {
         if (
           voiceInputActive ||
@@ -5040,7 +5042,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       composerReviewComments,
       composerThreadContexts,
       composerEnvironmentContexts,
-      composerParkedContexts,
+      composerParkedContexts, // Fork (Parked)
       submissionBlocked,
       submitComposerStable,
       focusComposer,
@@ -5270,6 +5272,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           onPickFiles={addComposerAttachmentsAndFocus}
         />
       ) : null}
+      {/* Fork (Tundra on the phone) */}
       {composerAttachButton && isAndroid ? (
         <ComposerAttachInput
           ref={composerPictureInputRef}
@@ -5329,6 +5332,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   )}
                 </button>
                 {collapsedComposerImagePreviews}
+                {/* Fork (Tundra on the phone) */}
                 {composerTouchButton}
                 <CollapsedComposerStopAction
                   key={`${environmentId}:${activeThreadId ?? "new"}`}
@@ -5344,7 +5348,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   <button
                     type="button"
                     data-chat-composer-transition-actions="true"
-                    className="flex size-8 shrink-0 items-center justify-center rounded-full bg-message-action text-message-action-foreground hover:bg-message-action-hover disabled:opacity-64 pointer-coarse:size-[44px]"
+                    className="flex size-8 shrink-0 items-center justify-center rounded-full bg-message-action text-message-action-foreground hover:bg-message-action-hover disabled:opacity-64 pointer-coarse:size-[44px]" // Fork (Tundra on the phone)
                     disabled={collapsedComposerPrimaryActionDisabled}
                     aria-label={collapsedComposerPrimaryActionLabel}
                     aria-busy={composerSendHeld || isSendBusy || undefined}
@@ -5515,7 +5519,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     onCitationDraftSave={saveCitationDraftToPromptStable}
                     citationVoiceDraft={citationVoiceDraft}
                     onPaste={onComposerPasteStable}
-                    restoresParkedChip={restoresParkedChip}
+                    restoresParkedChip={restoresParkedChip} // Fork (Parked)
                     placeholder={
                       isComposerApprovalState
                         ? activePendingApproval?.supportsFeedback
@@ -5624,7 +5628,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 data-chat-composer-footer="true"
                 className={cn(
                   "flex min-w-0 flex-nowrap items-center overflow-visible px-2 pb-2",
-                  COARSE_POINTER_BUTTON_TARGETS,
+                  COARSE_POINTER_BUTTON_TARGETS, // Fork (Tundra on the phone)
                   pendingUserInputs.length > 0 && "pt-2",
                   showMobilePendingAnswerActions &&
                     keys.length === 0 &&
@@ -5632,6 +5636,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     "hidden sm:flex",
                 )}
               >
+                {/* Fork (Tundra on the phone) */}
                 {composerAttachButton ? (
                   <div className="me-2 flex">
                     {composerAttachButton}
@@ -5720,6 +5725,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               </div>
             )}
             {showInlineRestingControls ? (
+              // Fork (Tundra on the phone)
               <div className="h-8 pointer-coarse:h-[44px]">
                 <div
                   ref={setInlineRestingControlsHost}
@@ -5732,7 +5738,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     inert={restingControlsVisible ? undefined : true}
                     className={cn(
                       "relative flex w-max min-w-0 max-w-full items-center gap-1 text-muted-foreground/70 [&_button]:text-xs!",
-                      COARSE_POINTER_BUTTON_TARGETS,
+                      COARSE_POINTER_BUTTON_TARGETS, // Fork (Tundra on the phone)
                       !restingControlsVisible && "invisible",
                     )}
                   >

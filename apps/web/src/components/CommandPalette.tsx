@@ -2158,7 +2158,7 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  insertForkPaletteActions(actionItems, { activeThread, gt, navigate }); // Fork (Tracker, Catch up)
+  insertForkPaletteActions(actionItems, gt, { activeThread, navigate }); // Fork (Tracker, Catch up)
   const rootGroups = buildRootGroups({ actionItems, recentThreadItems }, messages);
   const sourceSelectionViewValue =
     addProjectEnvironmentId === null ? null : `sources:${addProjectEnvironmentId}`;

@@ -141,6 +141,7 @@ import {
   markAsCompositionReplace,
 } from "@t3tools/client-runtime/composer-editor/undo-grouping";
 import { collectInlineContextIds } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+// Fork (Parked)
 import {
   pastesOnlyParkedReferences,
   withoutParkedReferences,
@@ -1678,11 +1679,11 @@ function ComposerPromptEditorTiptapInner(
       sourceType?.isInSet($pasteFrom.marks()) &&
       !paste.context?.records.length &&
       !pastedText.includes("\n") &&
-      collectComposerPromptInlineTokens(`${unparkedText}\n`).length === 0
+      collectComposerPromptInlineTokens(`${unparkedText}\n`).length === 0 // Fork (Parked)
     ) {
       view.dispatch(
         markAsClipboardEdit(
-          view.state.tr.insertText(unparkedText, pasteFrom, pasteTo),
+          view.state.tr.insertText(unparkedText, pasteFrom, pasteTo), // Fork (Parked)
           "paste",
         ).scrollIntoView(),
       );
@@ -2230,6 +2231,7 @@ function ComposerPromptEditorTiptapInner(
         if (removesRefusedParkedChips(updated, undoing)) return;
         // Undo can restore a chip for a skill or model the environment no longer offers.
         if (!literalText && undoing) {
+          // Fork (Parked)
           const stale = skillChipReplacements(
             updated.state.doc,
             skillLabelFor,
