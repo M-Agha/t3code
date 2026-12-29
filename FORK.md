@@ -139,6 +139,7 @@ reasons are the ones they accepted.
 | `(fork) phone: a jump from another chat finds room too, and a thread's own window takes one`          | Tundra on the phone           |
 | `(fork) phone: a thread in its own window is judged by that window, and one in a tab keeps its panel` | Tundra on the phone           |
 | `(fork) phone: a linked pull request's menu button takes taps in its own row, all of it`              | Tundra on the phone           |
+| `(fork) phone: a long press on a reply or a file's line shows Cite and its neighbours`                | Tundra on the phone           |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
@@ -3833,6 +3834,30 @@ Safari: what only a device can show is in each item.
   callout, that the on-screen keyboard stays, and how 500 ms feels.
   Conflict guidance: if upstream adds a long press to its web Send, take it and drop ours. Keep
   `sendHold.props` after any `onPointerDown` on the button, and pass that handler to `useSendHold`.
+- **Cite with a finger.** The owner (2026-12-29, Chrome on a Samsung S23 Ultra): "How to cite on phone".
+  Not at all until then: upstream's bar over a selection (Cite, Ask in side chat, Read from here) waited
+  for a `mouseup`, which a long press never sends, and Android's `contextmenu`, which comes before the
+  selection, switched it off. Now, after a finger's press in the chat, the selection alone decides
+  (`observeSelectionActions`, `lib/selectionActions.ts`): the bar shows once the finger is up and the
+  selection has stood still for 250 ms, whichever of `contextmenu`, `pointercancel` and
+  `selectionchange` comes first or not at all, and each change of the selection hides it until the new
+  one stands still, since a dragged handle sends the page nothing else. A tap elsewhere ends it; a scroll and
+  a resize (the keyboard's leaving) bring it back; a tap on one of its buttons keeps it though the tap
+  drops the selection. A hold on a link or a picture selects nothing, so it shows none.
+  It stands 36 px below the selection, under the browser's handles; where the composer leaves no room
+  there, 64 px above it, over the browser's own bar; else at the foot of the open chat. Its buttons are
+  44 px (`forkTouch.css`). A mouse, its right click included, and a pen are as upstream has them.
+  The file viewer's Quote and Comment go by the same observer and get the same. An HTML preview's
+  selection is watched inside its frame by its own script, so there only the buttons' size changes.
+  Seams: `lib/selectionActions.ts` (`touch`), `AssistantSelectionToolbar.tsx` (`composerInset`,
+  `touch`), `MessagesTimeline.tsx` (passes the inset), `FileSelectionToolbar.tsx` (`touch`). Upstream has
+  the same fault; nothing here leans on the fork, so the first and its tests could be offered there.
+  Tests: `selectionActions.fork.browser.test.ts` (each order of events, a handle, a tap that drops the
+  selection, a scroll, a resize, a link, a mouse), `selectionActions.fork.test.ts` (a selection that fills
+  the chat), `ChatView.fork.browser.test.tsx`, "a long press on a reply…" and the cases after it, with
+  Chromium's own long press, and `ReadOnlySourcePreview.fork.browser.test.tsx`.
+  Device only: Android's bar and handles over ours, their real size, and all of it on an iPad.
+  Conflict guidance: if upstream shows its bar for a finger, take it and drop ours.
 - **Enter on an Android phone.** The owner (2026-12-27, Brave on a Samsung): "Enter on the phone
   actually sends the text, the prompt, and doesn't add a new line." Upstream knows an on-screen
   keyboard's Enter by its empty `code`, or by a keyboard it sees open, which it misses on Android; a
@@ -4955,7 +4980,10 @@ it fails instead. The steps below are what the script encodes and what stays a p
        input) and `apps/web/src/components/chat/ComposerAttachmentStrip.tsx` (`onePicture`).
        For the origin chip, `apps/web/src/components/chat/ChatHeader.tsx` (the `Badge` import and
        `min-w-28`); for a long press on Send, `apps/web/src/components/chat/ComposerPrimaryActions.tsx`
-       and `ChatComposer.tsx`'s closed Send.
+       and `ChatComposer.tsx`'s closed Send. For Cite with a finger, `apps/web/src/lib/selectionActions.ts`,
+       `apps/web/src/components/chat/AssistantSelectionToolbar.tsx`,
+       `apps/web/src/components/chat/MessagesTimeline.tsx` (its `composerInset`) and
+       `apps/web/src/components/files/FileSelectionToolbar.tsx`.
      - Prompt cache row (its section): `apps/web/src/components/chat/ThreadDetailsPanel.tsx`,
        `apps/web/src/components/chat/ThreadDetailsPanel.browser.test.tsx` (`ThreadDetailsContext`
        needs `cache`, so an upstream test that renders it gets `cache={null}`).

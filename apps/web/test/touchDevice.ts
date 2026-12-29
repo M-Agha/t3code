@@ -128,3 +128,16 @@ export async function swipe(
   await send(end, []);
   await lifted;
 }
+
+/** A finger held on a point and lifted, through the browser's own gesture: it selects, or opens a menu. */
+export async function press(point: Point, holdMs: number): Promise<void> {
+  const frame = window.frameElement?.getBoundingClientRect();
+  const scale = frame ? frame.width / window.innerWidth : 1;
+  await cdp().send("Input.synthesizeTapGesture", {
+    x: Math.round((frame?.left ?? 0) + point.x * scale),
+    y: Math.round((frame?.top ?? 0) + point.y * scale),
+    duration: holdMs,
+    tapCount: 1,
+    gestureSourceType: "touch",
+  });
+}

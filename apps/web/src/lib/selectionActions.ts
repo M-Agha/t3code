@@ -1,5 +1,10 @@
 export const SELECTION_MULTI_CLICK_INTERVAL_MS = 500;
 const SELECTION_SCROLL_SETTLE_MS = 150;
+// Fork (Cite with a finger): how long a finger's selection stands still before its actions show.
+const TOUCH_SELECTION_SETTLE_MS = 250;
+// Fork: the room a touch browser's own bar takes above a selection, and its handles under each end.
+const TOUCH_BROWSER_BAR = 64;
+const TOUCH_HANDLE = 36;
 const SELECTION_TOOLBAR_GAP = 6;
 const SELECTION_TOOLBAR_MARGIN = 8;
 // Where the cursor lands inside the toolbar: on its first action, past the border and padding.
@@ -29,6 +34,8 @@ export function resolveSelectionToolbarPosition(
     selection: { top: number; bottom: number };
     anchorLeft: number;
     release?: SelectionPoint | null;
+    /** Fork: below the selection's handles, or above the browser's own bar. */
+    touch?: boolean;
     size: { width: number; height: number };
   },
 ) {
@@ -50,6 +57,11 @@ export function resolveSelectionToolbarPosition(
     const above = release.y - SELECTION_TOOLBAR_GAP - size.height;
     // A drag can let go over the composer or above the timeline.
     return { x, y: Math.max(minTop, Math.min(below <= maxTop ? below : above, maxTop)) };
+  }
+  if (options.touch) {
+    const under = Math.min(selection.bottom, bounds.bottom) + TOUCH_HANDLE;
+    const over = Math.max(selection.top, bounds.top) - TOUCH_BROWSER_BAR - size.height;
+    return { x, y: under <= maxTop ? under : over >= minTop ? over : Math.max(minTop, maxTop) };
   }
   const above = Math.max(selection.top, bounds.top) - SELECTION_TOOLBAR_GAP - size.height;
   const below = Math.min(selection.bottom, bounds.bottom) + SELECTION_TOOLBAR_GAP;
@@ -119,8 +131,11 @@ export function observeSelectionActions({
    * interval. The action must then sit clear of the spot where a following click lands.
    */
   immediateMultiClick?: boolean;
-  /** `release` is where a single-click mouse or pen drag let go; null for every other selection. */
-  onSelection: (release: SelectionPoint | null) => void;
+  /**
+   * `release` is where a single-click mouse or pen drag let go; null for every other selection.
+   * Fork: `touch` says a finger made it, so the browser draws a bar and handles of its own.
+   */
+  onSelection: (release: SelectionPoint | null, touch: boolean) => void;
   onDismiss: (reason: "interaction" | "cancel") => void;
 }) {
   const document = element.ownerDocument;
@@ -133,7 +148,12 @@ export function observeSelectionActions({
   let release: SelectionPoint | null = null;
   let timer: number | null = null;
   let frame: number | null = null;
+  // Fork: the last press in `element` was a finger's. It sends no mouseup, its `contextmenu` comes
+  // before, after or without the selection, and a dragged handle sends only `selectionchange`: the
+  // selection alone decides, from its first change after the press (`dismissed`) until the next press.
   let touch = false;
+  let actionPressed = false;
+  let shownAtPress = false;
 
   const isActionTarget = (target: EventTarget | null) =>
     target !== null && (getActionElement?.()?.contains(target as Node) ?? false);
@@ -154,6 +174,7 @@ export function observeSelectionActions({
     onDismiss("cancel");
   };
   const onContextMenu = () => {
+    if (touch) return;
     cancel();
     onDismiss("interaction");
   };
@@ -165,19 +186,29 @@ export function observeSelectionActions({
       timer = null;
       frame = view.requestAnimationFrame(() => {
         frame = null;
-        onSelection(point);
+        onSelection(point, touch);
       });
     }, delay);
   };
+  /** Fork: hides the actions until the finger is up and the selection has stood still. */
+  const settleTouch = () => {
+    cancelPending();
+    onDismiss("cancel");
+    dismissed = false;
+    if (!pointerDown) schedule(TOUCH_SELECTION_SETTLE_MS);
+  };
   const onPointerDown = (event: PointerEvent) => {
     if (!event.isPrimary) return;
-    if (isActionTarget(event.target)) {
+    actionPressed = isActionTarget(event.target);
+    if (actionPressed) {
       cancel();
       return;
     }
     cancelPending();
     pointerDown = event.button === 0;
     const inside = element.contains(event.target as Node);
+    shownAtPress = touch && !dismissed;
+    touch = inside && event.pointerType === "touch";
     gestureActive = false;
     dismissed = true;
     restorable = restoreOnFocus = false;
@@ -185,16 +216,22 @@ export function observeSelectionActions({
     else if (getActionElement?.()) onDismiss("cancel");
   };
   const onSelectionStart = (event: PointerEvent) => {
-    if (!event.isPrimary) return;
+    if (!event.isPrimary || touch) return;
     const target = event.target as Element | null;
     if (target?.closest("button, [role=button]")) return;
     gestureActive = event.button === 0 && !event.defaultPrevented;
     dismissed = !gestureActive;
-    touch = event.pointerType === "touch";
   };
   const onPointerUp = (event: PointerEvent) => {
     // Preventing pointerdown (for example on a toolbar) can suppress mouseup.
     if (event.isPrimary && event.button === 0) pointerDown = false;
+    if (event.isPrimary && touch && !dismissed) settleTouch();
+  };
+  const onPointerCancel = () => {
+    if (!touch) return dismiss();
+    pointerDown = false;
+    // The browser took the finger over: for its selection, or for a scroll, which leaves one standing.
+    if (!dismissed || shownAtPress) settleTouch();
   };
   const onMouseUp = (event: MouseEvent) => {
     if (event.button !== 0) return;
@@ -204,8 +241,7 @@ export function observeSelectionActions({
     if (event.detail >= 2) {
       schedule(immediateMultiClick ? 0 : SELECTION_MULTI_CLICK_INTERVAL_MS);
     } else {
-      // Under a finger the actions would be hidden.
-      schedule(0, touch ? null : { x: event.clientX, y: event.clientY });
+      schedule(0, { x: event.clientX, y: event.clientY });
     }
   };
   const onKeyDown = (event: KeyboardEvent) => {
@@ -250,11 +286,14 @@ export function observeSelectionActions({
     onDismiss("cancel");
   };
 
+  // Fork: a finger's selection takes the focus from a field, and the keyboard's leaving resizes the page.
+  const onResize = () => (touch && !dismissed ? settleTouch() : dismiss());
+
   document.addEventListener("pointerdown", onPointerDown, true);
   element.addEventListener("pointerdown", onSelectionStart);
   view.addEventListener("pointerup", onPointerUp);
   view.addEventListener("mouseup", onMouseUp);
-  view.addEventListener("pointercancel", dismiss);
+  view.addEventListener("pointercancel", onPointerCancel);
   element.addEventListener("keydown", onKeyDown);
   document.addEventListener("keydown", onKeyDown);
   document.addEventListener("focusin", onFocusIn);
@@ -262,7 +301,7 @@ export function observeSelectionActions({
   element.addEventListener("scroll", onScroll, true);
   view.addEventListener("blur", onBlur);
   view.addEventListener("focus", onFocus);
-  view.addEventListener("resize", dismiss);
+  view.addEventListener("resize", onResize);
 
   return {
     get pending() {
@@ -271,6 +310,11 @@ export function observeSelectionActions({
     cancel,
     selectionChanged() {
       if (isActionTarget(document.activeElement)) return;
+      if (touch) {
+        // A tap on an action can drop the selection that the action is about to use.
+        if (!actionPressed || view.getSelection()?.isCollapsed === false) settleTouch();
+        return;
+      }
       if (pointerDown || gestureActive) {
         onDismiss("cancel");
       } else if (!dismissed && timer === null && frame === null) {
@@ -283,7 +327,7 @@ export function observeSelectionActions({
       element.removeEventListener("pointerdown", onSelectionStart);
       view.removeEventListener("pointerup", onPointerUp);
       view.removeEventListener("mouseup", onMouseUp);
-      view.removeEventListener("pointercancel", dismiss);
+      view.removeEventListener("pointercancel", onPointerCancel);
       element.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("focusin", onFocusIn);
@@ -291,7 +335,7 @@ export function observeSelectionActions({
       element.removeEventListener("scroll", onScroll, true);
       view.removeEventListener("blur", onBlur);
       view.removeEventListener("focus", onFocus);
-      view.removeEventListener("resize", dismiss);
+      view.removeEventListener("resize", onResize);
     },
   };
 }

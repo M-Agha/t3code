@@ -37,6 +37,7 @@ import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread
 
 export function AssistantSelectionToolbar({
   viewport,
+  composerInset,
   isWorking,
   threadRef,
   onCite,
@@ -45,6 +46,8 @@ export function AssistantSelectionToolbar({
   readFromHere,
 }: {
   viewport: HTMLElement | null;
+  /** Fork (Cite with a finger): how much of the viewport's end the composer lies over. */
+  composerInset: number;
   isWorking: boolean;
   threadRef: ScopedThreadRef;
   onCite?: (citation: AssistantCitation, sourceAnchor: AssistantCitationSourceAnchor) => boolean;
@@ -61,7 +64,7 @@ export function AssistantSelectionToolbar({
     citation: AssistantCitation;
     placement: Pick<
       Parameters<typeof resolveSelectionToolbarPosition>[0],
-      "bounds" | "selection" | "anchorLeft" | "release"
+      "bounds" | "selection" | "anchorLeft" | "release" | "touch"
     >;
     sourceAnchor: AssistantCitationSourceAnchor;
   } | null>(null);
@@ -120,8 +123,11 @@ export function AssistantSelectionToolbar({
     // an earlier position near the right edge would wrap them sooner.
     toolbar.style.left = "0px";
     toolbar.style.maxWidth = `${resolveSelectionToolbarMaxWidth({ bounds: selection.placement.bounds, viewport })}px`;
+    const { bounds, touch } = selection.placement;
+    const { left, top, right, bottom } = bounds;
     const position = resolveSelectionToolbarPosition({
       ...selection.placement,
+      bounds: touch ? { left, top, right, bottom: bottom - composerInset } : bounds,
       release: onCite ? (selection.placement.release ?? null) : null,
       size: { width: toolbar.offsetWidth, height: toolbar.offsetHeight },
       viewport,
@@ -139,7 +145,7 @@ export function AssistantSelectionToolbar({
   useEffect(() => {
     if (!viewport) return;
     const clear = () => setSelection(null);
-    const update = (release: SelectionPoint | null) => {
+    const update = (release: SelectionPoint | null, touch: boolean) => {
       const nativeSelection = view.getSelection();
       const captured = captureAssistantTextSelection(viewport, nativeSelection);
       const messageId = captured?.source.dataset.assistantCitationSource;
@@ -194,6 +200,7 @@ export function AssistantSelectionToolbar({
           // The message's own edge, so selections without a release point share one column.
           anchorLeft: captured.source.getBoundingClientRect().left,
           release,
+          touch,
         },
       });
     };

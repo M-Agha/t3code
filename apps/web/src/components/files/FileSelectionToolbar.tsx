@@ -17,6 +17,7 @@ import {
   observeSelectionActions,
   resolveSelectionToolbarMaxWidth,
   resolveSelectionToolbarPosition,
+  type SelectionPoint,
 } from "~/lib/selectionActions";
 
 import { dismissChatOverlaysIn } from "../chat/dismissChatOverlaysIn";
@@ -117,6 +118,7 @@ interface ActiveFileSelection {
   readonly container: HTMLElement;
   readonly resetKey: string | number | undefined;
   readonly value: ResolvedFileSelection;
+  readonly touch: boolean; // Fork (Cite with a finger)
 }
 
 export function FileSelectionToolbar({
@@ -167,6 +169,7 @@ export function FileSelectionToolbar({
     toolbar.style.maxWidth = `${resolveSelectionToolbarMaxWidth({ bounds: selection.placement.bounds, viewport })}px`;
     const position = resolveSelectionToolbarPosition({
       ...selection.placement,
+      touch: activeSelection?.touch ?? false,
       size: { width: toolbar.offsetWidth, height: toolbar.offsetHeight },
       viewport,
     });
@@ -178,9 +181,9 @@ export function FileSelectionToolbar({
   useEffect(() => {
     if (!container || disabled) return;
     const clear = () => setActiveSelection(null);
-    const update = () => {
+    const update = (_release: SelectionPoint | null, touch: boolean) => {
       const next = readSelection();
-      setActiveSelection(next ? { container, resetKey, value: next } : null);
+      setActiveSelection(next ? { container, resetKey, value: next, touch } : null);
     };
     const actions = observeSelectionActions({
       element: container,

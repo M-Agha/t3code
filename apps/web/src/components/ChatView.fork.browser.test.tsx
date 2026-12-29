@@ -94,6 +94,7 @@ import {
   IPAD_PORTRAIT,
   isShown,
   PHONE,
+  press,
   swipe,
 } from "../../test/touchDevice";
 import appCss from "../index.css?inline";
@@ -2011,6 +2012,86 @@ it("on a phone Back closes a maximized panel first, and its step outlasts maximi
 it("on an iPad on its side a maximized panel adds no step for Back", async () => {
   const { view } = await openMaximizedPins({ width: 1180, height: 820 });
   expect(view.index()).toBe(1);
+});
+
+// Fork (FORK.md, "Cite with a finger").
+/** `second` is the case's own thread: a draft outlives its app. */
+async function openReplyToHold(second: string) {
+  const stack = new AsyncDisposableStack();
+  onTestFinished(() => stack.disposeAsync());
+  stack.use(injectAppCss());
+  const view = stack.use(await openSecondThread(PHONE, { second, turns: 3 }));
+  stack.defer(() => void window.getSelection()?.removeAllRanges());
+  const reply = page.getByText(`Answer 1 for ${second}.`).element().getBoundingClientRect();
+  return { view, word: { x: reply.left + 20, y: reply.top + reply.height / 2 } };
+}
+const selectionBar = page.getByRole("toolbar", { name: "Selection actions" });
+const centreOf = (element: Element) => {
+  const box = element.getBoundingClientRect();
+  return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+};
+const HOLD_MS = 900;
+
+const citeButton = selectionBar.getByRole("button", { name: "Cite selection in composer" });
+const quoted = page.getByTestId("composer-editor");
+const barBox = () => selectionBar.element().getBoundingClientRect();
+const selectedText = () => String(window.getSelection()).trim();
+const composerTop = () =>
+  document.querySelector("[data-chat-composer-overlay]")!.getBoundingClientRect().top;
+/** Clear of the browser's own bar over the selection, of its handles under it, and of the composer. */
+const expectBarOutOfTheWay = () => {
+  const bar = barBox();
+  const selected = window.getSelection()!.getRangeAt(0).getBoundingClientRect();
+  const clear = bar.top >= selected.bottom + 30 || bar.bottom <= selected.top - 60;
+  expect(clear, "clear of the browser's bar and handles").toBe(true);
+  expect(bar.top).toBeGreaterThanOrEqual(chatList().getBoundingClientRect().top);
+  expect(bar.bottom).toBeLessThanOrEqual(composerTop());
+  expect(bar.left).toBeGreaterThanOrEqual(0);
+  expect(bar.right).toBeLessThanOrEqual(window.innerWidth);
+};
+
+it("a long press on a reply shows Cite below the word, and a tap on it quotes the word", async () => {
+  const { word } = await openReplyToHold("thread-cite-a");
+  await press(word, HOLD_MS);
+  expect(selectedText()).toBe("Answer");
+  await expect.element(selectionBar).toBeVisible();
+  expectBarOutOfTheWay();
+  expect(barBox().top).toBeGreaterThan(word.y);
+  const sizes = [...selectionBar.element().querySelectorAll("button")].map((button) => {
+    const { width, height } = button.getBoundingClientRect();
+    return Math.min(width, height);
+  });
+  expect(sizes.length).toBeGreaterThan(1);
+  expect(Math.min(...sizes)).toBeGreaterThanOrEqual(44);
+  await press(centreOf(citeButton.element()), 50);
+  await expect.element(quoted).toHaveTextContent("Answer");
+  await expect.element(selectionBar).not.toBeInTheDocument();
+});
+
+it("a word right above the composer has the bar over the browser's own", async () => {
+  await openReplyToHold("thread-cite-b");
+  const line = page.getByText("Answer 2 for thread-cite-b.").element();
+  const room = () => composerTop() - line.getBoundingClientRect().bottom;
+  // A finger's scroll first, so the list lets go of its end; it glides on for a while.
+  await swipe({ x: 200, y: 300 }, { x: 200, y: 340 });
+  let last = Number.NaN;
+  await vi.waitFor(
+    () => {
+      const now = chatList().scrollTop;
+      const moved = now !== last;
+      last = now;
+      expect(moved).toBe(false);
+    },
+    { timeout: 5_000, interval: 100 },
+  );
+  chatList().scrollTop -= room() - 20;
+  await vi.waitFor(() => expect(room()).toBeCloseTo(20, 0));
+  const box = line.getBoundingClientRect();
+  await press({ x: box.left + 20, y: box.top + 11 }, HOLD_MS);
+  await expect.element(selectionBar).toBeVisible();
+  expect(selectedText()).not.toBe("");
+  expectBarOutOfTheWay();
+  expect(barBox().bottom).toBeLessThan(line.getBoundingClientRect().top);
 });
 
 // Fork (FORK.md, "A swipe closes a sheet"): with the app's styles, so the sheets have their size.

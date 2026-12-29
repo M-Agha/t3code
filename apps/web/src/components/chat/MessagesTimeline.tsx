@@ -2018,6 +2018,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
               <AssistantSelectionToolbar
                 isWorking={isWorking}
                 viewport={timelineViewportElement}
+                composerInset={contentInsetEndAdjustment}
                 threadRef={citationThreadRef}
                 {...(onCiteAssistantText ? { onCite: onCiteAssistantText } : {})}
                 {...(getShortcutContext ? { getShortcutContext } : {})}
