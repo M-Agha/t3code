@@ -1,12 +1,7 @@
-// oxlint-disable effecttsgo/node-builtin-import -- A one-shot fork tool; synchronous Node APIs keep it small.
 // Tests that stopped running: each ran before the merge or runs at the target, and HEAD, whose suite
 // has just run, runs it no more. A skip, a gate, a config or a shorter table does that, and the suite
 // stays green. Only a file with a sign of it has other commits asked, one commit after the other. The
 // runs decide; what they cannot tell apart is named, for `--dropped` to take.
-import * as NodeFS from "node:fs";
-import * as NodePath from "node:path";
-
-import { ROOT_DIR } from "./git.ts";
 import {
   inBoth,
   isTitleOf,
@@ -42,6 +37,8 @@ export const stoppedTests = async (options: {
   readonly changed: ReadonlySet<string>;
   /** A file as it is at HEAD, by the path it had before the merge. */
   readonly oldPath: (file: string) => string;
+  /** A file's text at HEAD, and at another commit: null when that has no such file. */
+  readonly textNow: (file: string) => string;
   readonly textAt: (sha: string, file: string) => string | null;
   readonly at: Omit<Sides<Elsewhere>, "head">;
   readonly askAll: AskAll;
@@ -53,7 +50,7 @@ export const stoppedTests = async (options: {
     if (run.error !== null && head.length === 0) return [];
     const old = options.oldPath(file);
     const seen = was?.[old] ?? null;
-    const titles = testTitles(NodeFS.readFileSync(NodePath.join(ROOT_DIR, file), "utf8"));
+    const titles = testTitles(options.textNow(file));
     if (
       known(run).length >= titles.length &&
       run.skipped.length === 0 &&
