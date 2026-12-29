@@ -325,9 +325,10 @@ export interface FakeJob {
   readonly name: string;
   /**
    * Test files and how each test ended: `{ "pkgs/a/a.test.ts": { adds: "passed" } }`, a failure's own
-   * message as `failed: <message>`; null uploads no report.
+   * message as `failed: <message>`; a text in place of the tests is what the file broke with before its
+   * first one; null uploads no report.
    */
-  readonly files: Readonly<Record<string, Readonly<Record<string, string>>>> | null;
+  readonly files: Readonly<Record<string, Readonly<Record<string, string>> | string>> | null;
   /** The same, in a second report of the job. */
   readonly again?: FakeJob["files"];
   /** Default: `failure` when a test failed, else `success`. */
@@ -360,7 +361,9 @@ export const fakeGitHub = (
     );
   const isRed = (status: string) => status.startsWith("failed");
   const failed = ({ files }: FakeJob) =>
-    Object.values(files ?? {}).some((tests) => Object.values(tests).some(isRed));
+    Object.values(files ?? {}).some(
+      (tests) => typeof tests === "string" || Object.values(tests).some(isRed),
+    );
   const conclusion = (job: FakeJob) => job.conclusion ?? (failed(job) ? "failure" : "success");
   put("runs", [
     {
@@ -405,16 +408,18 @@ export const fakeGitHub = (
       const report = NodePath.join(at, `pkgs_${id}_${nth}.json`);
       const testResults = Object.entries(of ?? {}).map(([file, tests]) => ({
         name: `/home/runner/work/fork/fork/${file}`,
-        status: Object.values(tests).some(isRed) ? "failed" : "passed",
-        message: "",
-        assertionResults: Object.entries(tests).map(([name, status]) => ({
-          ancestorTitles: name.split(" > ").slice(0, -1),
-          title: name.split(" > ").at(-1),
-          status: isRed(status) ? "failed" : status,
-          failureMessages: isRed(status)
-            ? [`Error: ${status.slice("failed: ".length) || `${name} on Linux`}`]
-            : [],
-        })),
+        status: typeof tests === "string" || Object.values(tests).some(isRed) ? "failed" : "passed",
+        message: typeof tests === "string" ? tests : "",
+        assertionResults: Object.entries(typeof tests === "string" ? {} : tests).map(
+          ([name, status]) => ({
+            ancestorTitles: name.split(" > ").slice(0, -1),
+            title: name.split(" > ").at(-1),
+            status: isRed(status) ? "failed" : status,
+            failureMessages: isRed(status)
+              ? [`Error: ${status.slice("failed: ".length) || `${name} on Linux`}`]
+              : [],
+          }),
+        ),
       }));
       NodeFS.writeFileSync(report, JSON.stringify({ testResults }));
       return report;

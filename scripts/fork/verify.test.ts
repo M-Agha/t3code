@@ -153,8 +153,11 @@ describe("verify, in a repo of its own", () => {
           "install at the target",
           "run a pkgs/a/new.test.ts at the target",
           "run b pkgs/b/theirs.test.ts at the target",
+          // The fork changed it since the merge: the old head may have run a test it has no more.
+          "install before the merge",
+          "run a pkgs/a/new.test.ts before the merge",
         ]);
-        // The target's worktree is gone, from git's list and from the disk.
+        // The other commits' worktrees are gone, from git's list and from the disk.
         expect(git("worktree", "list").split("\n")).toHaveLength(1);
         expect(
           NodeFS.readdirSync(NodePath.dirname(dir)).filter((name) => /-verify-/.test(name)),
@@ -655,6 +658,8 @@ describe("verify, in a repo of its own", () => {
         expect(logged(log)).toEqual([
           "install at the target",
           "run a pkgs/a/new.test.ts at the target",
+          "install before the merge",
+          "run a pkgs/a/new.test.ts before the merge",
         ]);
         expect(git("worktree", "list")).not.toContain(at);
       },
