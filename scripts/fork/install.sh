@@ -292,7 +292,7 @@ echo "Run one T3 Code app at a time: they share ~/.t3."
 # to the trash first. The server reloads it by itself, once Settings → Labs → Workflows is on; it
 # loads only .ts files there, so the role file beside it is the workflow's alone. The role goes in
 # first, and no role means no copy: a machine that upgraded by default would race the one upgrader
-# to force-push fork/main.
+# to push fork/main.
 flow="$repo/evals/fork/upstream-upgrade.ts"
 flows="$t3_home/workflows"
 role_file="$flows/upstream-upgrade.role"

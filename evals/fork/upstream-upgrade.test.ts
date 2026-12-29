@@ -114,8 +114,9 @@ const machine = (options: {
   };
   /** Pushes to origin fail: their URL leads nowhere. */
   readonly pushDenied?: boolean;
-  /** No t3code-fork skill file. */
+  /** No t3code-fork skill file, or one written before the fork merged upstream. */
   readonly noSkill?: boolean;
+  readonly oldSkill?: boolean;
   /** No T3 project at the checkout (another path has one). */
   readonly noProject?: boolean;
   /** No statev2.sqlite in the T3 home's userdata. */
@@ -218,7 +219,11 @@ const machine = (options: {
   process.env.PATH = `${bin}:${process.env.PATH}`;
   const roleFile = NodePath.join(root, "upstream-upgrade.role");
   const skill = NodePath.join(root, "SKILL.md");
-  if (options.noSkill !== true) write(skill, "the t3code-fork skill\n");
+  if (options.noSkill !== true)
+    write(
+      skill,
+      options.oldSkill === true ? "3. **Rebase**\n" : "3. **Merge:** `merge --target <tag>`\n",
+    );
   // The server's projects, with only the columns the workflow reads (ProjectStore.ts has them all).
   const home = NodePath.join(root, "t3");
   NodeFS.mkdirSync(NodePath.join(home, "userdata"), { recursive: true });
@@ -1567,6 +1572,7 @@ upgradeIt(
       "STOP BEFORE",
       "start no review yourself",
       "verify must exit 0",
+      "with --dropped",
     ]) {
       if (!first.prompt.includes(words)) problems.push(`The upgrade's brief lacks "${words}".`);
     }
@@ -3126,6 +3132,12 @@ upgradeIt(
         key: "skill",
         options: { noSkill: true, installedFromCheckout: true, installed: BASE_BUILD },
         reason: (m: { skill: string }) => `no t3code-fork skill at ${m.skill}`,
+      },
+      {
+        key: "old-skill",
+        options: { oldSkill: true, installedFromCheckout: true, installed: BASE_BUILD },
+        reason: (m: { skill: string }) =>
+          `the t3code-fork skill at ${m.skill} does not name \`merge --target\`, so it is older than the fork's tools: update the agent-skills checkout it links to`,
       },
       {
         key: "project",

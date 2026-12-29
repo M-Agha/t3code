@@ -776,13 +776,13 @@ const upgradeBrief = (role: Role, upstream: Upstream, target: string) =>
     "What this workflow adds to the skill:",
     `- The target is fixed at ${target}: do not chase a newer Nightly.`,
     "- STOP BEFORE step 6, Install: the workflow asks the owner and installs. Hand over no install steps.",
-    "- verify must exit 0: it passes over upstream's own failures and unsteady ones by itself, and every new failure is fixed before the push, in a commit after the merge.",
+    "- verify must exit 0: it passes over upstream's own failures and unsteady ones by itself, and every new failure is fixed before the push, in a commit after the merge. It fails on whatever the merge lost, too: put it back, or name what is meant to go with --dropped, each with its reason in your report.",
     `- ${noReview(role)}`,
     `- ${BUILD}`,
     `- ${WHEN_DONE}`,
     "",
     "Your result (t3_submit_output):",
-    "- Done: outcome \"built\", the pushed fork/main's full SHA, the merge commit's SHA, the build version, verify's failures split into upstream's own or unsteady (each with FORK.md's Known noise entry where one covers it) and new ones, and `report`: what plan listed and how each item was settled, each conflict and how it was resolved (FORK.md seams file by file), verify's sorted lists quoted, what you read of each file it listed, the live check, and where the plan, verify and build logs are.",
+    "- Done: outcome \"built\", the pushed fork/main's full SHA, the merge commit's SHA, the build version, verify's failures split into upstream's own or unsteady (each with FORK.md's Known noise entry where one covers it) and new ones, and `report`: what plan listed and how each item was settled, each conflict and how it was resolved (FORK.md seams file by file), verify's sorted lists quoted, what --dropped accepted and why, what you read of each file it listed, the live check, and where the plan, verify and build logs are.",
     '- At every point the skill or FORK.md says to ask the owner: outcome "needs-owner" with the question in plain words and your pick. The owner\'s answer comes back in this thread.',
   ].join("\n");
 
@@ -961,10 +961,18 @@ const canUpgrade = Effect.fn("canUpgrade")(function* (checkout: string) {
     "origin",
     "refs/remotes/origin/fork/main:refs/heads/fork/main",
   ).pipe(Effect.mapError((error) => new Error(`no push access to origin: ${error.message}`)));
-  yield* Effect.tryPromise({
-    try: () => NodeFSP.access(skillFile(), NodeFSP.constants.R_OK),
+  const skill = yield* Effect.tryPromise({
+    try: () => NodeFSP.readFile(skillFile(), "utf8"),
     catch: () => new Error(`no t3code-fork skill at ${skillFile()}`),
   });
+  // One written for the rebase sends the agent after commands that are gone.
+  if (!/\bmerge --target\b/.test(skill)) {
+    return yield* Effect.fail(
+      new Error(
+        `the t3code-fork skill at ${skillFile()} does not name \`merge --target\`, so it is older than the fork's tools: update the agent-skills checkout it links to`,
+      ),
+    );
+  }
   // The merge and its fixes are committed as this identity, into a public repository. git var
   // resolves it as a commit would: user.email, author/committer.email and the environment.
   const email = (ident: string) =>
