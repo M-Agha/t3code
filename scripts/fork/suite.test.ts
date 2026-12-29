@@ -195,17 +195,25 @@ describe("whose failure it is", () => {
     ...more,
   });
   const failed = (...tests: string[]) => tests.map((test) => ({ test, message: "m" }));
-  const sort = (first: FileRun, again: FileRun | null, there: FileRun | null) => {
+  const none = { fresh: [], upstream: [], unsteady: [], otherwise: [], onlyGitHub: [] };
+  const sort = (
+    first: FileRun,
+    again: FileRun | null,
+    there: FileRun | null,
+    github: FileRun | null = null,
+  ) => {
     const sorted = sortFailures(
       [{ pkg: "a", file: "f", run: first }],
       { "a: f": again },
       there === null ? {} : { "a: f": there },
+      github === null ? {} : { f: github },
     );
     return {
       fresh: sorted.fresh.map(({ test }) => test),
       upstream: sorted.upstream.map(({ test }) => test),
       unsteady: sorted.unsteady.map(({ test }) => test),
       otherwise: sorted.otherwise.map(({ test }) => test),
+      onlyGitHub: sorted.onlyGitHub.map(({ test, message }) => `${test}: ${message}`),
     };
   };
   it("sorts each test of a file by itself", () => {
@@ -215,7 +223,7 @@ describe("whose failure it is", () => {
         run({ passed: ["crowded"], failed: failed("new", "theirs") }),
         run({ passed: ["new"], failed: failed("theirs") }),
       ),
-    ).toEqual({ fresh: ["new"], upstream: ["theirs"], unsteady: ["crowded"], otherwise: [] });
+    ).toEqual({ ...none, fresh: ["new"], upstream: ["theirs"], unsteady: ["crowded"] });
   });
   it("calls a failure new without the evidence for anything kinder", () => {
     const first = run({ failed: failed("t") });
@@ -229,10 +237,9 @@ describe("whose failure it is", () => {
     expect(sort(first, run({ passed: ["t"], failed: failed("t") }), null).fresh).toEqual(["t"]);
     // It passed among the others and fails alone.
     expect(sort(first, run({ passed: ["t"], failed: failed("u") }), null)).toEqual({
+      ...none,
       fresh: ["u"],
-      upstream: [],
       unsteady: ["t"],
-      otherwise: [],
     });
   });
   it("takes a failure for upstream's own only when the target says the same of it", () => {
@@ -247,8 +254,44 @@ describe("whose failure it is", () => {
       ["expected 3 to be 4", "expected 5 to be 4"],
     ] as const) {
       const sorted = sort(says(here), says(here), says(other));
-      expect(sorted).toEqual({ fresh: [], upstream: [], unsteady: [], otherwise: ["t"] });
+      expect(sorted).toEqual({ ...none, otherwise: ["t"] });
     }
+  });
+  it("sorts every message of a test, so that upstream's own hides none the fork made", () => {
+    const says = (...messages: string[]) =>
+      run({ failed: messages.map((message) => ({ test: "t", message })) });
+    const [broke, display] = [says("the fork broke it"), says("no display after 12 ms")];
+    // In the suite and alone; alone and in the suite; both in the suite, of two runs of the file.
+    for (const [first, again] of [
+      [broke, display],
+      [display, broke],
+      [says("no display after 9 ms", "the fork broke it"), display],
+    ] as const)
+      expect(sort(first, again, display)).toEqual({ ...none, upstream: ["t"], otherwise: ["t"] });
+    expect(sort(run({ error: "boom" }), run({ error: "loose" }), run({ error: "loose" }))).toEqual({
+      ...none,
+      upstream: [null],
+      otherwise: [null],
+    });
+  });
+  it("leaves to GitHub what only it said, of a test that passes here or that nothing here runs", () => {
+    const linux = run({ failed: [{ test: "t", message: "on Linux" }] });
+    const both = run({ failed: [...linux.failed, { test: "t", message: "crowded" }] });
+    const passes = run({ passed: ["t"] });
+    expect(sort(both, passes, null, linux)).toEqual({
+      ...none,
+      onlyGitHub: ["t: on Linux"],
+      unsteady: ["t"],
+    });
+    const skips = run({ passed: ["u"], skipped: ["t"] });
+    expect(sort(linux, skips, skips, linux)).toEqual({ ...none, onlyGitHub: ["t: on Linux"] });
+    // The target runs it here, so a skip at HEAD is no proof; nor is one of a failure GitHub never saw.
+    expect(sort(linux, skips, passes, linux).fresh).toEqual(["t"]);
+    expect(sort(both, skips, skips, linux)).toEqual({
+      ...none,
+      onlyGitHub: ["t: on Linux"],
+      fresh: ["t"],
+    });
   });
   it("compares a file that failed outside every test by its message", () => {
     const broken = run({ error: "boom" });
