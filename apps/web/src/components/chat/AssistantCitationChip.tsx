@@ -293,21 +293,24 @@ export function AssistantCitationChip({
     if (!commentOpen || !trigger) return;
     const composer = trigger.closest("[data-composer-rich-text]");
     // Fork (Cite with a finger): a phone's closed composer hides its editor, chip and pencil included.
-    const closed = trigger.closest<HTMLElement>('[data-chat-composer-mobile-collapsed="true"]');
-    const fallback = {
-      contextElement: closed ?? trigger,
+    // It closes and opens under an open comment box, so each use asks again.
+    const closedComposer = () =>
+      trigger.closest<HTMLElement>('[data-chat-composer-mobile-collapsed="true"]');
+    const fallback = () => ({
+      contextElement: closedComposer() ?? trigger,
       getBoundingClientRect: () => {
+        const closed = closedComposer();
         if (closed) return closed.getBoundingClientRect();
         const rect = trigger.getBoundingClientRect();
         const box = composer?.getBoundingClientRect();
         if (box) rect.y = Math.min(Math.max(rect.y, box.top), box.bottom - rect.height);
         return rect;
       },
-    };
+    });
     if (!source) {
       const reconnect = () => {
         const anchor = findAssistantCitationSourceAnchor(view.document, citation);
-        if (anchor || source === undefined) setPencil({ ...fallback, source: anchor });
+        if (anchor || source === undefined) setPencil({ ...fallback(), source: anchor });
       };
       reconnect();
       const timeline =
@@ -325,7 +328,7 @@ export function AssistantCitationChip({
     const stopObserving = observeAssistantCitationCommentSource({
       anchor: source,
       citation,
-      onUnavailable: () => setPencil({ ...fallback, source: null }),
+      onUnavailable: () => setPencil({ ...fallback(), source: null }),
     });
     // Base UI tracks the pencil's scroll parents. The quote moves independently in the timeline.
     let previous = range.getBoundingClientRect();
@@ -351,12 +354,16 @@ export function AssistantCitationChip({
         }
       }
       const popup = commentPopupRef.current?.getBoundingClientRect();
-      const bottom = fallback.getBoundingClientRect().top - 4;
+      const bottom = fallback().getBoundingClientRect().top - 4;
       const overlaps = (rect: DOMRect) =>
         popup && rect.top < bottom && rect.bottom > bottom - popup.height;
       const reposition = overlaps(previous) || overlaps(quote);
       previous = quote;
-      setPencil((current) => (current && !reposition ? current : { ...fallback, source }));
+      setPencil((current) =>
+        current && !reposition && current.contextElement === fallback().contextElement
+          ? current
+          : { ...fallback(), source },
+      );
     };
     const content = message.closest(".legend-list-content-container");
     const stopResize = observeResize(content ? [message, content] : message, updatePosition);

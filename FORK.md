@@ -142,6 +142,7 @@ reasons are the ones they accepted.
 | `(fork) phone: a long press on a reply or a file's line shows Cite and its neighbours`                | Tundra on the phone           |
 | `(fork) phone: a quote's comment box stays when the keyboard scrolls the quote away`                  | Tundra on the phone           |
 | `(fork) phone: the Cite bar stays under a finger, whatever the turn, the chat or the page does`       | Tundra on the phone           |
+| `(fork) phone: a quote's comment box follows a composer that closes under it`                         | Tundra on the phone           |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
@@ -3855,7 +3856,8 @@ Safari: what only a device can show is in each item.
   composer, at the foot of the open chat. Its buttons are
   44 px (`forkTouch.css`). The box for a comment that opens after Cite stands by the quote; when the
   keyboard scrolls the quote away it stands on the composer, closed or open (`AssistantCitationChip.tsx`:
-  a closed composer hides the pencil it stood on, and the box went with it). A mouse, its right click included, and a pen
+  a closed composer hides the pencil it stood on, and the box went with it; each placement asks anew, as a
+  phone turned upright closes the composer under an open box). A mouse, its right click included, and a pen
   are as upstream has them.
   The file viewer's Quote and Comment go by the same observer and get the same. An HTML preview's
   selection is watched inside its frame by its own script, so there only the buttons' size changes.
@@ -5011,7 +5013,7 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/web/src/components/chat/AssistantSelectionToolbar.tsx`,
        `apps/web/src/components/chat/MessagesTimeline.tsx` (its `composerInset`),
        `apps/web/src/components/files/FileSelectionToolbar.tsx` and
-       `apps/web/src/components/chat/AssistantCitationChip.tsx` (`closed`).
+       `apps/web/src/components/chat/AssistantCitationChip.tsx` (`closedComposer`).
      - Prompt cache row (its section): `apps/web/src/components/chat/ThreadDetailsPanel.tsx`,
        `apps/web/src/components/chat/ThreadDetailsPanel.browser.test.tsx` (`ThreadDetailsContext`
        needs `cache`, so an upstream test that renders it gets `cache={null}`).

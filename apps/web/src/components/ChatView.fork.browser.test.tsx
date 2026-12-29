@@ -2091,14 +2091,9 @@ it("a tap on Cite quotes the word though the turn ends under the finger", async 
   await expect.element(quoted).toHaveTextContent("Answer");
 });
 
-it("a word right above the composer has the bar over the browser's own", async () => {
-  await openReplyToHold("thread-cite-b");
-  const line = page.getByText("Answer 2 for thread-cite-b.").element();
-  const room = () => composerTop() - line.getBoundingClientRect().bottom;
-  // A finger's scroll first, so the list lets go of its end; it glides on for a while.
-  await swipe({ x: 200, y: 300 }, { x: 200, y: 340 });
+const chatAtRest = () => {
   let last = Number.NaN;
-  await vi.waitFor(
+  return vi.waitFor(
     () => {
       const now = chatList().scrollTop;
       const moved = now !== last;
@@ -2107,6 +2102,15 @@ it("a word right above the composer has the bar over the browser's own", async (
     },
     { timeout: 5_000, interval: 100 },
   );
+};
+
+it("a word right above the composer has the bar over the browser's own", async () => {
+  await openReplyToHold("thread-cite-b");
+  const line = page.getByText("Answer 2 for thread-cite-b.").element();
+  const room = () => composerTop() - line.getBoundingClientRect().bottom;
+  // A finger's scroll first, so the list lets go of its end; it glides on for a while.
+  await swipe({ x: 200, y: 300 }, { x: 200, y: 340 });
+  await chatAtRest();
   chatList().scrollTop -= room() - 20;
   await vi.waitFor(() => expect(room()).toBeCloseTo(20, 0));
   const box = line.getBoundingClientRect();
@@ -2117,30 +2121,68 @@ it("a word right above the composer has the bar over the browser's own", async (
   expect(barBox().bottom).toBeLessThan(line.getBoundingClientRect().top);
 });
 
+const commentBox = page.getByRole("textbox", { name: /comment/i });
+const saveComment = page.getByRole("button", { name: /^Save/ });
+const expectCommentBoxInReach = () =>
+  vi.waitFor(() => {
+    const box = commentBox.element().getBoundingClientRect();
+    expect(box.top).toBeGreaterThanOrEqual(0);
+    expect(box.bottom).toBeLessThanOrEqual(window.innerHeight);
+    const save = saveComment.element();
+    const { x, y } = centreOf(save);
+    expect(save.contains(document.elementFromPoint(x, y)), "Save is in reach").toBe(true);
+  });
+
 it("the comment box of a quote takes words with the keyboard up", async () => {
   const { view, word } = await openReplyToHold("thread-cite-c");
   await press(word, HOLD_MS);
   await expect.element(selectionBar).toBeVisible();
   await press(centreOf(citeButton.element()), 50);
-  const comment = page.getByRole("textbox", { name: /comment/i });
-  const save = page.getByRole("button", { name: /^Save/ });
-  await expect.element(comment).toBeVisible();
+  await expect.element(commentBox).toBeVisible();
   await page.viewport(PHONE.width, 520);
-  await vi.waitFor(() => {
-    const box = comment.element().getBoundingClientRect();
-    expect(box.top).toBeGreaterThanOrEqual(0);
-    expect(box.bottom).toBeLessThanOrEqual(520);
-  });
-  await comment.fill("too vague");
-  await vi.waitFor(() => {
-    const { x, y } = centreOf(save.element());
-    expect(save.element().contains(document.elementFromPoint(x, y)), "Save is in reach").toBe(true);
-  });
-  await save.click();
-  await expect.element(comment).not.toBeInTheDocument();
+  await expectCommentBoxInReach();
+  await commentBox.fill("too vague");
+  await expectCommentBoxInReach();
+  await saveComment.click();
+  await expect.element(commentBox).not.toBeInTheDocument();
   // The composer is open or closed by now; its draft has the comment either way.
   const draft = useComposerDraftStore.getState().getComposerDraft(view.secondRef);
   expect(draft?.prompt).toContain("comment=too+vague");
+});
+
+it("the comment box stands on the composer that closes under it", async () => {
+  await openReplyToHold("thread-cite-e");
+  // A phone on its side has the composer open.
+  await page.viewport(PHONE.height, PHONE.width);
+  const line = page.getByText("Answer 0 for thread-cite-e.").element();
+  const word = () => {
+    const box = line.getBoundingClientRect();
+    return { x: box.left + 20, y: box.top + box.height / 2 };
+  };
+  await chatAtRest();
+  line.scrollIntoView({ block: "center" });
+  await chatAtRest();
+  await press(word(), HOLD_MS);
+  await expect.element(selectionBar).toBeVisible();
+  await press(centreOf(citeButton.element()), 50);
+  await expect.element(commentBox).toBeVisible();
+  const closed = () => document.querySelector('[data-chat-composer-mobile-collapsed="true"]');
+  expect(closed()).toBeNull();
+  // Upright with the keyboard up, the quote scrolled away; then the field lets go of the keyboard.
+  await page.viewport(PHONE.width, 520);
+  await chatAtRest();
+  chatList().scrollTop = chatList().scrollHeight;
+  await chatAtRest();
+  await act(() => commentBox.element().blur());
+  await vi.waitFor(() => expect(closed()).not.toBeNull());
+  // The page moves once more, so the box is not where it was placed before.
+  await page.viewport(PHONE.width, 480);
+  await vi.waitFor(() => {
+    const above = composerTop() - saveComment.element().getBoundingClientRect().bottom;
+    expect(above, "the box stands on the composer").toBeGreaterThan(0);
+    expect(above, "the box stands on the composer").toBeLessThan(40);
+  });
+  await expectCommentBoxInReach();
 });
 
 // Fork (FORK.md, "A swipe closes a sheet"): with the app's styles, so the sheets have their size.
