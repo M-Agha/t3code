@@ -70,6 +70,7 @@ describe("the fork's surface", () => {
     const report = editsReport(files, "v1");
     expect(report).toContain("    10  2 hunks × 5 commits  apps/web/src/App.tsx");
     expect(report).toContain("The 1 costliest");
+    expect(report).toMatch(/^code +2 +2 {2}\+3 −1$/m);
     expect(report).toMatch(/^all +5 +5 {2}\+6 −2$/m);
   });
 });
