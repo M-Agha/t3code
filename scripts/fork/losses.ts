@@ -90,9 +90,9 @@ export const filesLost = (merge: {
 }): Record<"gone" | "forks" | "upstreams", string[]> => {
   const { base, fork, upstream, head } = merge;
   /**
-   * The files whose change by `one` HEAD has nothing of: the other side's stands there, or one that
-   * `one` had removed. git's own merge is the judge of what nobody lost; mergiraf's is not, as
-   * no one has read it.
+   * The files whose change by `one` HEAD has nothing of: the other side's copy stands there, the
+   * base's, or one that `one` had removed. git's own merge is the judge of what nobody lost;
+   * mergiraf's is not, as no one has read it.
    */
   const changesGone = (one: Side, other: Side) =>
     one.changed.flatMap((path) => {
@@ -100,10 +100,10 @@ export const filesLost = (merge: {
       const here = head.get(file);
       if (here === undefined || GENERATED.includes(file)) return [];
       if (here === merge.merged.get(file) && !merge.conflicts.includes(file)) return [];
-      return !one.files.has(path) ||
-        [file, one.movedFrom.get(path) ?? path].some((at) => other.files.get(at) === here)
-        ? [file]
-        : [];
+      const own = one.files.get(path);
+      const from = one.movedFrom.get(path) ?? path;
+      const without = [other.files.get(file), other.files.get(from), base.get(from)];
+      return own === undefined || (own !== here && without.includes(here)) ? [file] : [];
     });
   // What the fork had dropped before the merge stays dropped.
   const theirs = [...upstream.files.keys()].filter(

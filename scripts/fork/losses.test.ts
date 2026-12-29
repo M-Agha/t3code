@@ -4,7 +4,7 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
 import { droppedBy, inBoth, lost, lostNames, takenAway, testTitles } from "./losses.ts";
-import { logged, mergedRepo, NEW } from "./testing.ts";
+import { logged, mergedRepo, NEW, OLD } from "./testing.ts";
 
 describe("a test's names", () => {
   it("counts what is lost, so one test of two with a name is missed too", () => {
@@ -322,25 +322,29 @@ describe("verify asks of every file whether a side's change is gone whole, whoev
         expect(fine.status, fine.out).toBe(1);
         expect(named(fine.out, "upstream's change to these is gone")).toEqual(["wrong.ts"]);
         git("checkout", "HEAD^1", "--", "a.ts", "clean.ts", "ours-to.ts");
+        git("checkout", OLD, "--", "both.ts");
         commit("(fork) the old head's copies", { "theirs-to.ts": numbers("fork", "5") });
         const { status, out } = verify([]);
         expect(status, out).toBe(1);
         // early.ts is as the fork had it too, which already held upstream's change.
-        const gone = ["a.ts", "clean.ts", "ours-to.ts", "theirs-to.ts", "wrong.ts"];
+        const gone = ["a.ts", "both.ts", "clean.ts", "ours-to.ts", "theirs-to.ts", "wrong.ts"];
         expect(named(out, "upstream's change to these is gone")).toEqual(gone);
-        expect(out).not.toContain("the fork's edit to these is gone");
+        // As neither side has it but the base: both lost theirs.
+        expect(named(out, "the fork's edit to these is gone")).toEqual(["both.ts"]);
         const accepted = verify(gone.flatMap((file) => ["--dropped", file]));
         expect(accepted.status, accepted.out).toBe(0);
       },
       {
         upstream: {
           "wrong.ts": numbers("1", "5"),
+          "both.ts": numbers("1", "5"),
           "early.ts": numbers("1", "5"),
           "ours.ts": numbers("ours", "5"),
           "theirs.ts": numbers("1", "5"),
         },
         fork: {
           "wrong.ts": numbers("fork", "5"),
+          "both.ts": numbers("fork", "5"),
           "early.ts": numbers("fork", "5 more"),
           "ours-to.ts": numbers("ours", "5"),
           "theirs.ts": numbers("fork", "5"),
@@ -348,6 +352,7 @@ describe("verify asks of every file whether a side's change is gone whole, whoev
         forkDrops: ["ours.ts"],
         next: {
           "wrong.ts": numbers("1", "5 more"),
+          "both.ts": numbers("1", "5 more"),
           "early.ts": numbers("1", "5 more"),
           "ours.ts": numbers("ours", "5 more"),
           "theirs-to.ts": numbers("1", "5 more"),
