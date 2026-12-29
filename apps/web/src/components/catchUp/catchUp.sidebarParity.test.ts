@@ -11,6 +11,7 @@ import {
 import { RunId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
+import * as Struct from "effect/Struct";
 import { expect, it } from "vite-plus/test";
 
 import { makeThreadFixture } from "../../test-fixtures";
@@ -65,40 +66,70 @@ const SOURCE_FACTS: Values<Source> = {
   latestRunPermissionDenied: [true],
 };
 
-const ran = (status: "completed" | "failed" | "running" | "preparing", failure?: "usage_limit") => {
-  const active = status === "running" || status === "preparing";
-  const run = {
-    runId: RunId.make("run"),
-    status,
-    requestedAt: minutesAgo(21),
-    startedAt: minutesAgo(21),
-    completedAt: active ? null : minutesAgo(20),
-    assistantMessageId: null,
-  };
-  const runtime = {
-    status,
-    activeRunId: active ? run.runId : null,
-    providerInstanceId: ProviderInstanceId.make("codex"),
-    providerName: null,
-    lastError: null,
-    updatedAt: minutesAgo(20),
-    ...(failure === undefined ? {} : { lastErrorClass: failure }),
-  };
-  return { latestRun: run, runtime } satisfies Pick<Row, "latestRun" | "runtime">;
+type Run = NonNullable<Row["latestRun"]>;
+type Runtime = NonNullable<Row["runtime"]>;
+type Failure = NonNullable<Runtime["lastErrorClass"]>;
+
+/** Every status a run can have, and whether it still runs; one that upstream adds is a type error. */
+const RUN: Record<Run["status"], "active" | "ended"> = {
+  preparing: "active",
+  queued: "active",
+  starting: "active",
+  running: "active",
+  waiting: "active",
+  completed: "ended",
+  interrupted: "ended",
+  failed: "ended",
+  cancelled: "ended",
+  rolled_back: "ended",
 };
-const THREADS: Record<string, Pick<Row, "latestRun" | "runtime">> = {
-  finished: ran("completed"),
-  failed: ran("failed"),
-  "out of usage": ran("failed", "usage_limit"),
-  running: ran("running"),
-  preparing: ran("preparing"),
-  "between turns": {
-    ...ran("completed"),
-    runtime: { ...ran("completed").runtime, status: "idle" },
-  },
+/** What a runtime shows and a run cannot: the agent waits on work it left in the background. */
+const RUNTIME_ONLY: Record<Exclude<Runtime["status"], Run["status"]>, true> = { idle: true };
+const FAILURE: Record<Failure, true> = {
+  usage_limit: true,
+  provider_error: true,
+  transport_error: true,
+  permission_error: true,
+  validation_error: true,
+  unknown: true,
 };
 
-const placeOnPage = (thread: ReturnType<typeof makeThreadFixture>): Place => {
+/**
+ * Each run status with every runtime status `shellRuntime` (models.ts) can give beside it: its own,
+ * one a run cannot have, or that of another run still at work. A failure comes in each class.
+ */
+const THREADS = Struct.keys(RUN).flatMap((status) => {
+  const atWork = Struct.keys(RUN).filter((other) => other !== status && RUN[other] === "active");
+  return [status, ...Struct.keys(RUNTIME_ONLY), ...atWork].flatMap((runtimeStatus) =>
+    (runtimeStatus === "failed" ? [undefined, ...Struct.keys(FAILURE)] : [undefined]).map(
+      (failure) => {
+        const active = runtimeStatus !== "idle" && RUN[runtimeStatus] === "active";
+        const runId = RunId.make("run");
+        const latestRun = {
+          runId,
+          status,
+          requestedAt: minutesAgo(21),
+          startedAt: minutesAgo(21),
+          completedAt: RUN[status] === "active" ? null : minutesAgo(20),
+          assistantMessageId: null,
+        };
+        const runtime = {
+          status: runtimeStatus,
+          activeRunId: active ? runId : null,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          providerName: null,
+          lastError: null,
+          updatedAt: minutesAgo(20),
+          ...(failure === undefined ? {} : { lastErrorClass: failure }),
+        };
+        const name = `run ${status}, runtime ${runtimeStatus}${failure ? ` (${failure})` : ""}`;
+        return { name, latestRun, runtime };
+      },
+    ),
+  );
+});
+
+const placeOnPage = (thread: ReturnType<typeof makeThreadFixture>): string => {
   const page = readCatchUp({
     threads: [thread],
     hiddenCount: 0,
@@ -110,7 +141,9 @@ const placeOnPage = (thread: ReturnType<typeof makeThreadFixture>): Place => {
   if (page.needs.length > 0) return "needs you";
   if (page.running.length > 0) return "running";
   if (page.replies.length > 0) return "reply";
-  return page.needsLeftOut.length > 0 ? "limited" : "quiet";
+  // Only this one means the limit; any other part left out says something else of the thread.
+  const leftOut = page.needsLeftOut.map(({ words }) => words).join(", ");
+  return leftOut === "waiting for usage to come back" ? "limited" : leftOut || "quiet";
 };
 
 it("the page puts a thread where the sidebar's row says it stands", () => {
@@ -123,7 +156,7 @@ it("the page puts a thread where the sidebar's row says it stands", () => {
       values.map((value) => ({ name: `${key} ${value}`, over: {}, source: { [key]: value } })),
     ),
   ];
-  const apart = Object.entries(THREADS).flatMap(([thread, state]) =>
+  const apart = THREADS.flatMap(({ name: thread, ...state }) =>
     facts.flatMap((one, index) =>
       facts.slice(index).flatMap((other) => {
         const plain = makeThreadFixture({ lastVisitedAt: minutesAgo(600), ...state });
@@ -136,7 +169,10 @@ it("the page puts a thread where the sidebar's row says it stands", () => {
         const status = resolveThreadListRowStatus(shell);
         // Opening a failed run settles its row; the page keeps it until it runs again or is old.
         const keptFailure = status === "ready" && resolveThreadListStatus(shell) === "failed";
-        const unread = hasUnseenCompletion(shell) ? "reply" : "quiet";
+        // A rewind ends the newest run as `rolled_back` at that moment, and the thread shows it until
+        // the next run starts. The sidebar calls it unread; the page wants a completed run.
+        const rewound = state.latestRun.status === "rolled_back";
+        const unread = hasUnseenCompletion(shell) && !rewound ? "reply" : "quiet";
         const sidebar = keptFailure ? PLACE.failed : status === "ready" ? unread : PLACE[status];
         const page = placeOnPage(shell);
         return page === sidebar
