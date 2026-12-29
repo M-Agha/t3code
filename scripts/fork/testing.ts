@@ -387,6 +387,7 @@ export const fakeGitHub = (
     jobs: jobs.map((job, index) => ({
       id: runId * 100 + index,
       name: job.name,
+      html_url: `https://github.com/someone/fork/actions/runs/${runId}/job/${runId * 100 + index}`,
       conclusion: conclusion(job),
       started_at: "2026-12-29T02:50:00Z",
       completed_at: "2026-12-29T02:59:00Z",
