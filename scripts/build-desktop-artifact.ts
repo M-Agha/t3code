@@ -32,6 +32,7 @@ import {
   updateReleasePackageVersions,
 } from "./update-release-package-versions.ts";
 import { applyWebBrandAssets } from "./apply-web-brand-assets.ts";
+import { withoutIconCatalog } from "./lib/fork-icon-catalog.ts";
 import { KEYCHAIN_PACKAGE_NAME, verifyPackagedKeychainName } from "./lib/fork-keychain-name.ts";
 import {
   BRAND_ASSET_PATHS,
@@ -3115,15 +3116,20 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       target: target === "dmg" ? [target, "zip"] : [target],
       icon: "icon.icns",
       // Without an asset catalog, macOS 26 and newer draw some sizes of our .icns on a grey tile.
-      // Fork-only: a Tundra build (latest channel) ships none. Upstream's holds T3 Code's icon, which
-      // macOS 26 would draw in place of the .icns (FORK.md, "Tundra branding").
-      extraResources:
-        updateChannel === "nightly"
-          ? [{ from: path.join(repoRoot, "assets", "nightly", "Assets.car"), to: "Assets.car" }]
-          : [],
+      extraResources: [
+        {
+          from: path.join(
+            repoRoot,
+            "assets",
+            updateChannel === "nightly" ? "nightly" : "prod",
+            "Assets.car",
+          ),
+          to: "Assets.car",
+        },
+      ],
       category: "public.app-category.developer-tools",
       extendInfo: {
-        ...(updateChannel === "nightly" ? { CFBundleIconName: "app-icon" } : {}), // Fork-only, as above
+        CFBundleIconName: "app-icon",
         // macOS 26 offers Messages/Mail codes in every text field unless opted out.
         NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac: true,
         NSLocalNetworkUsageDescription:
@@ -3174,6 +3180,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
           }
         : {}),
     };
+    if (updateChannel !== "nightly") buildConfig.mac = withoutIconCatalog(buildConfig.mac); // Fork-only
   }
 
   if (platform === "mac" && target === "dmg") {
