@@ -28,20 +28,22 @@ import { getRouter } from "~/router";
 import {
   ENVIRONMENT_ID,
   answerRpc,
-  answerStreamRpc,
   dispatchedCommands,
-  emitThreadEvent,
   installFakeEnvironment,
   rejectPendingCommand,
-  runningRun,
   threadWithHistory,
-  threadWithQuestion,
-  userItem,
   type FakeDriver,
   type FakeThread,
 } from "../../../test/fakeEnvironment";
 import { act, fakeTimers, render } from "../../../test/render";
-import { testHistory } from "../../../test/openApp";
+import { testHistory } from "../../../test/forkApp";
+import {
+  answerStreamRpc,
+  emitThreadEvent,
+  runningRun,
+  threadWithQuestion,
+  userItem,
+} from "../../../test/forkEnvironment";
 import { DESKTOP, emulateDevice, IPAD_PORTRAIT, PHONE, swipe } from "../../../test/touchDevice";
 import { toastManager } from "../ui/toast";
 import type { ChatComposerHandle } from "./ChatComposer";

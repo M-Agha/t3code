@@ -11,12 +11,12 @@ import { act } from "../test/render";
 import "~/components/ChatView";
 import {
   ENVIRONMENT_ID,
-  holdEnvironmentDescriptor,
   installFakeEnvironment,
   threadWithHistory,
   type FakeDriver,
 } from "../test/fakeEnvironment";
-import { openApp } from "../test/openApp";
+import { openApp } from "../test/forkApp";
+import { holdEnvironmentDescriptor } from "../test/forkEnvironment";
 import { emulateDevice, emulateInstalledApp, PHONE } from "../test/touchDevice";
 
 // The socket is the only fake layer.

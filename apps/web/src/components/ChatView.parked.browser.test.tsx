@@ -34,12 +34,12 @@ import { getRouter } from "~/router";
 import {
   ENVIRONMENT_ID,
   answerRpc,
-  answerStreamRpc,
   dispatchedCommands,
   installFakeEnvironment,
   threadWithHistory,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
+import { answerStreamRpc } from "../../test/forkEnvironment";
 import { render } from "../../test/render";
 
 // The socket is the only fake layer; see test/appScenarios.renders.tsx.

@@ -1,16 +1,12 @@
 // An in-process environment for app render scenarios: a fetch stub for its HTTP API and a
 // session that answers the shell, thread and config subscriptions from fixtures. Other RPCs
 // stay pending so nothing retries on timers. Everything above the wire is the app's own.
-import { vi } from "vite-plus/test";
 import { AuthStandardClientScopes } from "@t3tools/contracts/auth";
 import {
   EnvironmentId,
-  EventId,
   MessageId,
-  NodeId,
   ProjectId,
   RunId,
-  RuntimeRequestId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
@@ -57,6 +53,7 @@ import type * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as RpcSchema from "effect/rpc/RpcSchema";
+import { forkServerConfig, forkShellOf } from "./forkFixtures";
 
 export const ENVIRONMENT_ID = EnvironmentId.make("environment-render");
 export const PROJECT_ID = ProjectId.make("project-render");
@@ -82,7 +79,6 @@ const descriptor = {
     threadStop: true,
   },
 };
-const { fileAttachments: _, ...capabilitiesWithoutFiles } = descriptor.capabilities;
 const auth = {
   policy: "loopback-browser",
   bootstrapMethods: ["one-time-token"],
@@ -122,15 +118,11 @@ const makeServerConfig = (
   supportsIssues = false,
   settings: Record<string, unknown> = {},
   scratchWorkspaceRoot?: string,
-  takesFiles = true,
 ): ServerConfig => ({
   ...decodeServerConfig({
     environment: {
       ...descriptor,
-      capabilities: {
-        ...(takesFiles ? descriptor.capabilities : capabilitiesWithoutFiles),
-        issues: supportsIssues,
-      },
+      capabilities: { ...descriptor.capabilities, issues: supportsIssues },
     },
     auth,
     cwd: "/workspace/render",
@@ -250,10 +242,6 @@ export interface FakeThread {
   readonly sideChatOf?: ThreadId;
   /** Makes this a subagent the provider started under that thread, which takes no messages. */
   readonly providerSubagentOf?: ThreadId;
-  /** Fork (Parked): makes this a subagent T3 started under that thread (delegate_task), which takes messages. */
-  readonly delegateOf?: ThreadId;
-  /** Fork (Parked): makes this a workflow run's agent step (MAIN-114). */
-  readonly workflowStep?: true;
   /** Makes this an older settled thread the shell leaves out; only its family read returns it. */
   readonly olderSettled?: true;
   /** Makes this a thread whose snooze has ended, which the sidebar marks Woke until it is visited. */
@@ -303,49 +291,7 @@ export function threadWithHistory(
   return { id, title: `Thread ${name}`, modelSelection, runs, items };
 }
 
-/** A one-turn thread whose agent waits on an answer to one question. */
-export function threadWithQuestion(name: string, question: string): FakeThread {
-  const thread = threadWithHistory(name, 1);
-  const requestId = RuntimeRequestId.make(`${name}-request`);
-  return {
-    ...thread,
-    items: [
-      ...thread.items,
-      {
-        ...base(thread.id, RunId.make(`${name}-run-0`), `${name}-question`, 2),
-        type: "user_input_request",
-        requestId,
-        responseMode: "message",
-        questions: [
-          {
-            id: "choice",
-            header: "Choice",
-            question,
-            required: true,
-            allowCustomAnswer: false,
-            options: [{ label: "Continue", value: "continue", description: "Resume work" }],
-          },
-        ],
-      },
-    ],
-    runtimeRequests: [
-      {
-        id: requestId,
-        nodeId: NodeId.make(`${name}-node`),
-        providerTurnId: null,
-        nativeRequestRef: null,
-        kind: "user_input",
-        status: "pending",
-        responseCapability: { type: "message" },
-        createdAt: AT,
-        resolvedAt: null,
-      },
-    ],
-  };
-}
-
-const parentOf = (thread: FakeThread) =>
-  thread.sideChatOf ?? thread.providerSubagentOf ?? thread.delegateOf;
+const parentOf = (thread: FakeThread) => thread.sideChatOf ?? thread.providerSubagentOf;
 
 function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
   const latest = thread.runs.at(-1);
@@ -368,13 +314,12 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     lineage: {
       rootThreadId: parentOf(thread) ?? thread.id,
       parentThreadId: parentOf(thread) ?? null,
-      relationshipToParent: thread.providerSubagentOf || thread.delegateOf ? "subagent" : null,
+      relationshipToParent: thread.providerSubagentOf ? "subagent" : null,
       ...(thread.sideChatOf ? { sideChat: true } : {}),
-      ...(thread.workflowStep ? { workflowStep: true } : {}),
     },
     forkedFrom: null,
-    createdBy: thread.providerSubagentOf || thread.delegateOf ? "agent" : "user",
-    creationSource: thread.providerSubagentOf ? "provider" : thread.delegateOf ? "mcp" : "web",
+    createdBy: thread.providerSubagentOf ? "agent" : "user",
+    creationSource: thread.providerSubagentOf ? "provider" : "web",
     latestRunId: latest?.id ?? null,
     activeRunId: null,
     // Idle reads as waiting on the user, which shows a per-second duration in the sidebar.
@@ -393,6 +338,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     lastVisitedAt: AT,
     deletedAt: null,
     ...(thread.woke ? { snoozedAt: AT, snoozedUntil: WOKE_AT } : {}),
+    ...forkShellOf(thread),
   };
 }
 
@@ -683,8 +629,6 @@ export function installFakeEnvironment(
     readonly providers?: ReadonlyArray<unknown>;
     readonly settings?: Record<string, unknown>;
     readonly scratchWorkspaceRoot?: string;
-    /** False: a server that takes no attached files. */
-    readonly takesFiles?: boolean;
     /** Groups the project with its copy on another machine. */
     readonly repositoryIdentity?: OrchestrationProjectShell["repositoryIdentity"];
   },
@@ -696,10 +640,10 @@ export function installFakeEnvironment(
       fixtures.some((thread) => (thread.issues?.length ?? 0) > 0),
       options?.settings,
       options?.scratchWorkspaceRoot,
-      options?.takesFiles,
     ),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
   };
+  baseServerConfig = forkServerConfig(baseServerConfig);
   dispatched = [];
   acceptCommands = options?.acceptCommands === true;
   projects = [
@@ -774,8 +718,6 @@ export function dispatchedCommands(): ReadonlyArray<OrchestrationV2Command> {
   return dispatched;
 }
 
-type ThreadEvent = Extract<OrchestrationV2ThreadStreamItem, { readonly kind: "event" }>["event"];
-
 /** Answers one RPC method with `handler` until disposed. */
 export function answerRpc(method: string, handler: RpcHandler): Disposable {
   const previous = handlers[method];
@@ -784,82 +726,6 @@ export function answerRpc(method: string, handler: RpcHandler): Disposable {
     [Symbol.dispose]: () => {
       if (previous) handlers[method] = previous;
       else delete handlers[method];
-    },
-  };
-}
-
-/**
- * Answers one streaming RPC method with `first` until disposed; `push` sends each live subscription
- * the next value, as the server's later pushes.
- */
-export function answerStreamRpc<A>(method: string, first: A) {
-  const queues = new Set<Queue.Queue<A>>();
-  const answer = answerRpc(method, () =>
-    subscribe([first], (queue) => {
-      queues.add(queue);
-      return () => queues.delete(queue);
-    }),
-  );
-  return {
-    push: async (value: A) => {
-      for (const queue of queues) await Effect.runPromise(Queue.offer(queue, value));
-    },
-    [Symbol.dispose]: () => answer[Symbol.dispose](),
-  };
-}
-
-/** Delivers one domain event, such as a run or turn-item update, to the thread's subscription. */
-export async function emitThreadEvent(
-  threadId: ThreadId,
-  event: Pick<ThreadEvent, "type" | "payload">,
-): Promise<void> {
-  // The Tracker's snapshot can show before the thread's own subscription is live.
-  const queue = await vi.waitFor(() => {
-    const live = threadSubscribers.get(threadId);
-    if (!live) throw new Error(`No live subscription for ${threadId}`);
-    return live;
-  });
-  sequence += 1;
-  await Effect.runPromise(
-    Queue.offer(queue, {
-      kind: "event",
-      sequence,
-      event: { ...event, id: EventId.make(`event-${sequence}`), threadId, occurredAt: AT },
-    } as OrchestrationV2ThreadStreamItem),
-  );
-}
-
-export function runningRun(threadId: ThreadId, id: string, ordinal: number, userMessageId: string) {
-  return {
-    ...run(threadId, RunId.make(id), ordinal, userMessageId),
-    status: "running" as const,
-    completedAt: null,
-  };
-}
-
-export { userItem };
-
-/**
- * Holds every request for the environment's descriptor until `release`, as a Mac that answers late
- * does: the app registers the Mac that serves it only from that answer. Install the fake
- * environment first; disposing releases it.
- */
-export function holdEnvironmentDescriptor() {
-  const serving = globalThis.fetch;
-  let release = () => {};
-  const released = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  globalThis.fetch = (input, init) =>
-    new URL(input instanceof Request ? input.url : String(input), window.location.href).pathname ===
-    "/.well-known/t3/environment"
-      ? released.then(() => serving(input, init))
-      : serving(input, init);
-  return {
-    release: () => release(),
-    [Symbol.dispose]: () => {
-      release();
-      if (globalThis.fetch !== serving) globalThis.fetch = serving;
     },
   };
 }
