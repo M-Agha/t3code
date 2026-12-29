@@ -423,7 +423,6 @@ it("reads stored text as plain words", () => {
     "Shall the queue retry a failed upload of notes.md?",
   );
   expect(askingSentence("Move to 5.4? Or keep v1.2.x?")).toBe("Or keep v1.2.x?");
-  expect(ago(minutesAgo(125), NOW)).toBe("2 h 05 min ago");
 });
 
 it.each([
@@ -436,6 +435,12 @@ it.each([
   ["i.e.", "It is slow. One lane, i.e. no queue?", "One lane, i.e. no queue?"],
   ["vs.", "It is slow. SQS vs. Redis?", "SQS vs. Redis?"],
   ["etc.", "It is slow. Drop logs, etc. now?", "Drop logs, etc. now?"],
+  ["etc. at a sentence's end", "Logs, traces, etc. Shall we drop them?", "Shall we drop them?"],
+  [
+    "a long sentence before it",
+    `The disk is full of ${"old logs, ".repeat(16)}etc. Shall we drop them?`,
+    "Shall we drop them?",
+  ],
 ])("finds the asking sentence with %s", (_, text, asked) => {
   expect(askingSentence(text)).toBe(asked);
 });

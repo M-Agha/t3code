@@ -105,6 +105,7 @@ reasons are the ones they accepted.
 | `(fork) catch-up: agents give each question, choice and pull request a headline in plain words`       | The catch-up page             |
 | `(fork) catch-up: a dot inside a word does not cut a question short`                                  | The catch-up page             |
 | `(fork) catch-up: a question may end in ?!, and e.g. ends none`                                       | The catch-up page             |
+| `(fork) catch-up: etc. ends a sentence unless a small letter follows`                                 | The catch-up page             |
 | `(fork) catch-up: a short answer stands in the middle of its button`                                  | The catch-up page             |
 | `(fork) phone: an iPad's mouse and keyboard work: the cursor, the buttons, Cmd+1 to 9`                | Tundra on the phone           |
 | `(fork) alerts: a question's alert shows the whole question and its choices`                          | Phone alerts                  |

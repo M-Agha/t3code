@@ -146,9 +146,11 @@ export const firstSentence = (text: string, limit = 150): string => {
 
 /**
  * Between two sentences: past a mark, or past a mark and what closes it, where no small letter goes
- * on ("Shall we (or can we?) build?"). An abbreviation's dot ends none.
+ * on ("Shall we (or can we?) build?"). The dot of "e.g.", "i.e." or "vs." ends none, nor that of "etc."
+ * before a small letter.
  */
-const SENTENCE_END = /(?<=[.!?])(?<!\b(?:e\.g|i\.e|vs|etc)\.)\s+|(?<=[.!?][)"'”’]+)\s+(?!\p{Ll})/u;
+const SENTENCE_END =
+  /(?<=[.!?])(?<!\b(?:e\.g|i\.e|vs)\.)(?!(?<=\betc\.)\s+\p{Ll})\s+|(?<=[.!?][)"'”’]+)\s+(?!\p{Ll})/u;
 
 /** The asking sentence of a question: its last one that ends in "?", or in "?!", "?)" or '?"'. */
 export const askingSentence = (text: string, limit = 170): string => {
