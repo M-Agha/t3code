@@ -252,8 +252,8 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   changes nothing, so an Undo after a re-ask reports no error. The card's Dismiss waits while the
   draft answers its question, as the Tracker row's does (the row offers it only undrafted); after a
   Dismiss the card shows the next question with focus on its row, and the Tracker moves focus to the
-  next row (`neighbourOf`); with none left, in either, the composer has focus. ChatView holds it
-  (`useDismissWithUndo`), so the Undo outlives the card and the panel. The state is a new value in
+  next row (`neighbourOf`); with none left, in either, the composer has focus. The chat view holds it
+  (`useDismissWithUndo`, in `useForkChatView.ts`), so the Undo outlives the card and the panel. The state is a new value in
   `fork_thread_decision_questions.state`, a plain TEXT column, so no fork migration; a client from
   before it drops such rows (`ForwardCompatibleArray`). (2026-11-21: the owner could close a
   question the agent had replaced only by sending a message.) _Rejected:_ a table of its own;
@@ -878,17 +878,19 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   section, "Pinned messages"). Parked and Artifacts
   are right-panel surfaces of their own beside it (kinds and ids `parked` and `artifacts`,
   per-thread singletons like it; MAIN-57, MAIN-58, 2026-11-19), each with its count on its strip
-  tab and in the tab's accessible name (open parked items; every artifact row): `surfaceCounts` on
-  `RightPanelTabs`, filled by ChatView from the snapshot. Their add-panel letters are K (Parked) and
+  tab and in the tab's accessible name (open parked items; every artifact row): `useForkChatView.ts`
+  counts them from the snapshot, `RightPanelTabs` takes them in its `forkPanel` prop, and
+  `useForkTabCount` (`forkRightPanel.tsx`) words them. Their add-panel letters are K (Parked) and
   R (Artifacts; A until 5967, when upstream's Subagents took A), their icons the palette's `ArchiveIcon` and `ShapesIcon`; a bare `/park` and the
   palette's "Show parked items" (not in a side chat) / "Show artifacts" open them. `decisions.toggle`
   still toggles the Tracker alone (since 6145 `rightPanelStore.ts` has no `toggle(ref, kind)`, so
-  `useRightPanelActions.ts` closes the panel when the Tracker is its shown surface and otherwise
-  calls upstream's `open`). Its user-visible name is Tracker everywhere (its tab, both
+  `forkPanelShortcuts` in `forkRightPanel.tsx`, which `useRightPanelActions.ts` spreads into
+  upstream's shortcuts, closes the panel when the Tracker is its shown surface and otherwise calls
+  upstream's `open`). Its user-visible name is Tracker everywhere (its tab, both
   add-panel menus, the command palette's "Show Tracker", the keybinding's "Tracker: Toggle" in
   `KeybindingsSettings.logic.ts`'s `LATE_COMMAND_LABELS`, the panel header's Open Tracker); the tabs
-  keep their names. Its ids stay `decisions` (the surface kind and id in `rightPanelStore.ts` and
-  `closedViewStore.ts`, the `decisions.toggle` command, `decisionsPanelTabStore.ts`): persisted panel
+  keep their names. Its ids stay `decisions` (the surface kind and id in `forkRightPanelSurfaces.ts`
+  and `closedViewStore.ts`, the `decisions.toggle` command, `decisionsPanelTabStore.ts`): persisted panel
   state, reopenable closed tabs and saved keybindings name them. (2026-11-17: the owner's Q31 renamed
   it from "Decisions".) Its look is the owner's approved final design (Q36, 2026-11-17; boards and
   spec in the dotfiles repo's `.local/.execution/t3-native-board/notes/tracker-final-design.md`):
@@ -907,7 +909,7 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
     and Add add their lines without it (`insert`'s `focus: false`), and focus goes to the row's next
     control (Edit after Accept, Accept or Answer… after Remove, Remove after Veto and back, Select
     after Add; `useFocusAfter`), so a keyboard user answers row after row. The panel is keyed by its
-    thread (`RightPanelSurfaceContent.tsx`), so Select mode never carries over to another thread.
+    thread (`ForkSurfaceContent.tsx`), so Select mode never carries over to another thread.
   - **Show in the chat** goes through T3's citation reveal (`assistantCitationNavigation`), quoting
     the group's first `Qn, key words` (or a choice's text): it scrolls to the reply and highlights the
     quote. The quote has no real offsets, so one that occurs twice in the reply, or whose markdown
@@ -975,7 +977,8 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
     reaches it while it fades still counts; each toast acts on its own hold only, so a toast still
     fading after Undo cannot send a newer Reopen of the same row. Undo and the ✕ cancel; Escape and a
     swipe close the toast like its timer, so they send it (Base UI reports them as an ordinary
-    close). ChatView holds it (`useReopenWithUndo`, passed in the Tracker's actions), not the panel,
+    close). The chat view holds it (`useReopenWithUndo`, which `useForkChatView.ts` puts in the
+    Tracker's actions), not the panel,
     so switching to Parked or Artifacts, which unmounts the panel, keeps the Undo (Astra on #7); the
     hold names its thread, so its toast reopens that one after a thread switch too. ChatView
     unmounting or the page going away (`pagehide`, best effort) sends what is still held. With Dismiss (above), it is one of the two Tracker actions that skip the draft; the row's Reopen
@@ -1798,8 +1801,8 @@ menu item" and answered Q64 "yes, with the divider" (2026-11-21; _rejected:_ the
   `apps/web/src/components/chat/TimelineAssistantRows.tsx` (the button in `AssistantMessageMeta`),
   `apps/web/src/components/chat/MessagesTimeline.tsx` (the `unreadMarker` and `latestRunQuiet` props, the
   `useUnreadDivider` call, the divider in `renderItem`, its row in `listExtraData`), and
-  `apps/web/src/components/ChatView.tsx` (the `useUnreadMarker` call and the
-  props).
+  `apps/web/src/components/ChatView.tsx` (the timeline's props, spread from `useForkChatView.ts`,
+  which calls `useUnreadMarker`).
 - **Tests:** `apps/server/src/orchestration-v2/Orchestrator.markUnreadFrom.test.ts`,
   `packages/client-runtime/src/state/threadShellUpdates.markUnreadFrom.test.ts`,
   `apps/web/src/hooks/useThreadActions.markUnreadFrom.test.ts` (its second case: a refused command
@@ -1807,8 +1810,9 @@ menu item" and answered Q64 "yes, with the divider" (2026-11-21; _rejected:_ the
   and `UnreadFromHere.browser.test.tsx` in `apps/web/src/components/chat/`. The browser test's
   "the opening holds through re-measures" cases wire the timeline to upstream's `useTimelineFollow`
   as ChatView does and switch threads, then record the position on every scroll: a card docking during
-  the opening restore and late rows with a card fail without the follow check. Not covered:
-  ChatView itself.
+  the opening restore and late rows with a card fail without the follow check. ChatView's own wiring
+  is held by `ChatView.fork.browser.test.tsx` "a thread with a reply since the last visit opens with a
+  New divider above it".
 - **Conflict guidance:** clamp `from` to whatever upstream's own mark rewinds to, in the decider and in
   `markUnread` alike. If upstream gives `thread.mark-unread` a time of its own, drop the fork's
   field and call upstream's. If upstream moves an agent message's actions, put the button with them.
@@ -2344,9 +2348,10 @@ scrolled to one message, here or on a linked Mac.
   opener (`useThreadLifecycle.tsx`) reads a thread on a linked machine this client does not reach
   through its link (`readLinkedThreadOpen`), which the fork's own sender link used to do. The fork
   adds one thing: a `t3_thread_send` row's link opens the thread at the message the send left
-  there (`startJumpWhereOpened` in `openThreadAt.ts`, with `threadSendMessageId` from
-  `packages/client-runtime/src/work-log/itemDetail.ts`). The row calls upstream's `onOpenThread` as
-  every row does, and beside it starts the jump under the key of the timeline that opens:
+  there. `withSentMessageJump` in `openThreadAt.ts` gives such a row a context whose `onOpenThread`
+  calls upstream's and beside it starts the jump (`startJumpWhereOpened`; the message is
+  `threadSendMessageId`'s, from `packages/client-runtime/src/work-log/itemDetail.ts`), so upstream's
+  row is as it was. The jump starts under the key of the timeline that opens:
   `linkedThreadTimelineKey` when upstream's `readLinkedThreadOpen`, which the opener itself asks,
   answers "linked", the thread's own (`scopedThreadKey`) when it answers "direct", and no jump when
   it answers "unavailable" (since 6800, #65021: a machine this client never paired with, whose link
@@ -2361,7 +2366,7 @@ scrolled to one message, here or on a linked Mac.
 - **Where:** `apps/web/src/messageLinkRoute.ts` (the route's search, `messageLinkSearch`),
   `apps/web/src/components/chat/pinnedJumpStore.ts` (`openJumpTimeline` too),
   `apps/web/src/components/chat/ThreadPinned.tsx` (`usePinnedJump`'s `ready`, `useJumpLanding`,
-  `foldsHolding`), `apps/web/src/components/chat/openThreadAt.ts` (`startJumpWhereOpened`).
+  `foldsHolding`), `apps/web/src/components/chat/openThreadAt.ts` (`withSentMessageJump`).
 - **Seams in upstream files:** `packages/shared/src/threadLinks.ts` (`splitMessage`, the
   `messageId` in each form), `packages/shared/src/threadLinksCopy.ts`,
   `apps/server/src/mcp/McpInvocationContext.ts` (`threadLinkFor`'s `messageId`),
@@ -2379,9 +2384,8 @@ scrolled to one message, here or on a linked Mac.
   display option upstream's own two calls there give it, `foldBackgroundUpdates` since 6872: the
   options are optional, so the fork types its own as `Required`, and a new one fails the typecheck
   until the jump passes it),
-  `apps/web/src/components/chat/TimelineWorkEntryRow.tsx` (`WorkEntryLogRow`'s
-  `openRelatedThread`, `ThreadNameLink`'s `onOpenThread`, which starts a send's jump beside
-  upstream's opener),
+  `apps/web/src/components/chat/TimelineWorkEntryRow.tsx` (the row's context goes through
+  `withSentMessageJump`),
   `packages/client-runtime/src/work-log/itemDetail.ts` (`threadSendMessageId`); their tests
   `packages/shared/src/threadLinks.fork.test.ts`,
   `packages/client-runtime/src/work-log/itemDetail.fork.test.ts`,
@@ -2417,7 +2421,7 @@ scrolled to one message, here or on a linked Mac.
   `LinkedThreadPane` changes its timeline key, change `linkedThreadTimelineKey` with it. If
   upstream's `ThreadNameLink` or the work row's `threadLink` changes how it opens a thread, give a
   send's link its message the new way. If upstream's opener starts opening a thread at a message
-  itself, drop `startJumpWhereOpened` for it. If the opener stops asking `readLinkedThreadOpen`, ask
+  itself, drop `withSentMessageJump` for it. If the opener stops asking `readLinkedThreadOpen`, ask
   what it asks.
 
 ### T3 Code (Fork) tools
@@ -3043,7 +3047,8 @@ usage limits, MCP OAuth, speech and devices.
   further down a step (the packager, or build-exe's `vp pack`) could bring those variables back, or
   a token an `[env]` sets only later; vite or `vp` loading `.env` or `.env.local` into
   `process.env` could bring them back (a token there is refused).
-- **The welcome page's notice** (`WelcomePage.tsx`'s `TelemetryNotice`) says "Telemetry is off on
+- **The welcome page's notice** (`WelcomePage.tsx`'s `TelemetryNotice`, with the fork's
+  `settings/useTelemetryOffMessage.ts`) says "Telemetry is off on
   this computer." whenever its computer's level is Off (`telemetryFleet.hostsAtom`), where upstream's
   says so only for a lock and otherwise that T3 Code collects usage data. The words are upstream's,
   so they are translated.
@@ -3053,8 +3058,8 @@ usage limits, MCP OAuth, speech and devices.
   answer to its renderer (`installRelayTelemetryEnabled`, `window.ts`). Fork builds carry no relay
   token, so no relay trace is sent either way.
 - **Seams:** `packages/contracts/src/settings.ts` (`DEFAULT_TELEMETRY_TIER`, with a `Fork:` comment
-  naming this section); `apps/web/src/components/onboarding/WelcomePage.tsx` (the notice's Off
-  case); the default lines of `docs/user/telemetry.md` and
+  naming this section); `apps/web/src/components/onboarding/WelcomePage.tsx` (the notice reads
+  `useTelemetryOffMessage` where upstream finds no lock); the default lines of `docs/user/telemetry.md` and
   `docs/internals/08_product-analytics.md`; `scripts/fork/build.sh` (the relay-token refusal).
 - **Tests:** `apps/server/src/telemetry/AnalyticsService.fork.test.ts` "(fork) sends nothing with no
   saved level, and sends once opted in"; upstream's `AnalyticsService.test.ts` saves Minimal for its
@@ -3128,8 +3133,9 @@ icon is "Peak" (Q711); the repository keeps its name until the owner says yes (Q
   development (blueprint) icons, and the desktop build copies the production brand's over them
   (`applyWebBrandAssets`), so they stay as upstream has them. Linux and Windows icons stay
   upstream's: the fork builds macOS only.
-- **Mark and wordmark:** `T3Wordmark` draws Peak in one colour, so its square uses (the T3 tools'
-  work-log icon, a created thread's row) show the new mark at their size; the sidebar and the
+- **Mark and wordmark:** `TundraMark` draws Peak in one colour. The T3 mark's square uses (the T3
+  tools' work-log icon, a created thread's row) import it under `T3Wordmark`'s name, so they show the
+  new mark at their size and their markup stays upstream's, as `T3Wordmark.tsx` does; the sidebar and the
   standalone page draw `TundraWordmark` (the Peak wordmark's strokes, in the current colour) in
   place of the T3 mark and "Code". `T3AppIcon` stays upstream's: it pictures T3 Code's GitHub App,
   as GitHub shows it beside that app's name.
@@ -3157,8 +3163,10 @@ icon is "Peak" (Q711); the repository keeps its name until the owner says yes (Q
   (`resolveDesktopProductName`, `artifactName`, `resolveDesktopBuildIconAssets`'s `macIconPng`,
   `stageDesktopDmgBackground`'s source, `KEYCHAIN_PACKAGE_NAME` in the staged package.json, and
   `validateMacPackagedPayload`'s call to `verifyPackagedKeychainName`), `scripts/lib/brand-assets.ts`
-  (the `fork*` keys and the `production` web sources), `apps/web/src/components/T3Wordmark.tsx`
-  (its body), `apps/web/src/components/sidebar/SidebarChrome.tsx` (`SidebarBrandMark`),
+  (the `fork*` keys and the `production` web sources),
+  `apps/web/src/components/chat/TimelineToolActivityIcon.tsx` and
+  `apps/web/src/components/chat/V2LifecycleRow.tsx` (the import of the mark),
+  `apps/web/src/components/sidebar/SidebarChrome.tsx` (`SidebarBrandMark`),
   `apps/web/src/components/ui/standalone-page.tsx` (`StandalonePageHeader`'s mark),
   `apps/web/src/branding.ts`, `apps/web/src/branding.logic.ts` (`WEB_APP_BASE_NAME`, and
   `resolveWebAppStageLabel`'s "Latest"), `apps/web/vite.config.ts` (`bootstrapTitlePlugin`),
@@ -3168,7 +3176,8 @@ icon is "Peak" (Q711); the repository keeps its name until the owner says yes (Q
   `apps/desktop/src/app/DesktopPreReadyPlatform.test.ts` (the entry's `Name=Tundra`) and
   `scripts/build-desktop-artifact.test.ts` (`makePackagedAppFixture` writes a package.json). Fork
   files: `assets/fork/*`, `apps/desktop/src/app/DesktopEnvironment.fork.test.ts`,
-  `scripts/build-desktop-artifact.fork.test.ts`, `apps/web/src/components/TundraWordmark.tsx`,
+  `scripts/build-desktop-artifact.fork.test.ts`, `apps/web/src/components/TundraMark.tsx`,
+  `apps/web/src/components/TundraWordmark.tsx`,
   `apps/web/src/branding.tundra.test.ts`, `apps/desktop/resources/dmg/dmg-background-tundra.svg`,
   `scripts/lib/fork-keychain-name.ts`.
 - **Tests:** `DesktopEnvironment.fork.test.ts` "shows Tundra and keeps the internal name for every
@@ -3296,7 +3305,7 @@ the next message re-reads the whole thread, so it is slower and uses more of the
   No `ChatView` test: the fake environment's threads carry no provider turns.
 - **Seams in upstream files:** `ThreadDetailsUsage.tsx` (`ThreadDetailsContext` takes `cache`; and
   `UsageRow` takes `quietValue`, the value in the muted colour), `ThreadDetailsPanel.tsx` (passes
-  it), `ChatView.tsx` (`activePromptCache`), `contextWindow.ts` (the helper, and
+  it), `ChatView.tsx` (passes what `useForkChatView.ts` reads), `contextWindow.ts` (the helper, and
   `latestCompletedCompactionOf`, taken out of upstream's `deriveLatestContextWindowSnapshot` so both
   read one rule).
 - **Conflict guidance:** if upstream moves the Context row, the Cache row follows it; if upstream
@@ -3408,11 +3417,11 @@ Safari: what only a device can show is in each item.
   an entry no sheet owns steps back off it, since it shows the page under it; a sheet open at a
   reload takes that entry over instead. Used by the phone's sidebar sheet
   (`ui/sidebar.tsx`), every right panel shown as a sheet, the Tracker among them
-  (`RightPanelSheet.tsx`), and the thread details popup (`ThreadDetailsCard.tsx`). A navigation that
+  (`ForkRightPanelSheet.tsx`, which wraps upstream's `RightPanelSheet.tsx`), and the thread details popup (`ThreadDetailsCard.tsx`). A navigation that
   replaces the entry (rather than pushing) leaves the sidebar sheet or the details popup open with no
   entry, and Back then leaves the page, as before; a right panel's sheet closes instead (next). On a
   touch screen, a jump into the chat from a right panel shown as a sheet closes that sheet, which
-  covers most of a phone (`useCloseOnJumpIntoChat` in `RightPanelSheet.tsx`): any navigation (a
+  covers most of a phone (`useCloseOnJumpIntoChat` in `ForkRightPanelSheet.tsx`): any navigation (a
   reply's citation, "Show in the chat", a message link) and a pinned row's in-page jump into the
   panel's own thread (`pinnedJumpStore`'s `start`); a sheet opening over it (its history step) is no
   jump. The destination keeps the sheet's entry, so one Back leaves it. With a mouse nothing closes:
@@ -3466,8 +3475,10 @@ Safari: what only a device can show is in each item.
   sidebar with one to the left: it follows the finger, closes past its middle or on a flick (a mean
   speed of 0.5 px/ms over the gesture, Base UI's rule, so a slow drag that ends in a flick springs
   back), else springs back. The gesture is Base UI's own `Drawer`, the same dialog underneath:
-  `Sheet`'s `swipeToClose` swaps in the drawer's root, viewport and popup (`ui/swipe-sheet.tsx`), and
-  everything else is the plain sheet's. The pointer is read once, when the sheet mounts: the drawer is
+  `ui/sheet.tsx` is upstream's but for the import of its primitive, which is `SheetPrimitive` from
+  `ui/swipe-sheet.tsx`. Each part of that is the dialog's own until a sheet asks for `swipeToClose` on
+  a touch screen; then the root, viewport and popup are the drawer's and the backdrop follows the
+  finger. The pointer is read once, when the sheet mounts: the drawer is
   another component, so a later change would remount the panel. With a mouse alone the sheet is
   upstream's. _Rejected:_ a gesture hook of our own (Base UI's already settles scrolling against
   swiping, on iOS too). What `swipe-sheet.tsx` adds to the drawer:
@@ -3657,7 +3668,7 @@ Safari: what only a device can show is in each item.
 
 - **Workflows in the phone's sidebar.** The page's one way in was "Open workflows" in the command
   palette, which opens by a shortcut a phone does not have. Below md the sidebar's footer has a
-  Workflows button while a connected machine has workflows on (`SidebarChrome.tsx`); wider, the
+  Workflows button while a connected machine has workflows on (`sidebar/ForkUtilityItems.tsx`); wider, the
   footer is as before, since its row is full at the narrowest sidebar. Below sm the page's top bar
   (`WorkflowsPage.tsx`) has a second row, for the server and "Needs you" / "All runs": in one row
   "All runs" was cut and Definitions was off the screen. Tests:
@@ -4140,8 +4151,10 @@ speed up my flow"). One page answers it from stored data; it starts no agent tur
   "stuck": a long test run looks the same.
 - English only, as the Tracker ("Translation"). Neither mobile app has it (rule 5).
 - **Seams in upstream files:** `_chat.index.tsx`, `routeTree.gen.ts` (generated), `keybindings.ts` in
-  contracts and shared, `promptLinks.ts`, `commandPaletteCommands.ts`, `CommandPalette.tsx`,
-  `KeybindingsSettings.logic.ts`, `ThreadPopoutHost.tsx`, `SidebarChrome.tsx`, `AppRoot.tsx`; `ws.ts`,
+  contracts and shared, `promptLinks.ts`, `commandPaletteCommands.ts`, `CommandPalette.tsx`
+  (one call: the rows are in the fork's `forkPaletteActions.tsx`), `KeybindingsSettings.logic.ts`,
+  `ThreadPopoutHost.tsx`, `SidebarChrome.tsx` (one line: the buttons are in the fork's
+  `ForkUtilityItems.tsx`), `AppRoot.tsx`; `ws.ts`,
   `server.ts`, `RpcAuthorization.ts`, `RpcInstrumentation.ts`, `rpc.ts`, `clientRpcPermissions.ts`,
   `packages/contracts/package.json`, `packages/client-runtime/src/state/server.ts` and `src/rpc/client.ts`;
   `McpHttpServer.ts` and the pull request toolkit's `tools.ts` and `handlers.ts` (the headline's schema
@@ -4418,22 +4431,32 @@ it fails instead. The steps below are what the script encodes and what stays a p
      - The right panel's surfaces: `apps/web/src/rightPanelStore.ts`,
        `apps/web/src/closedViewStore.ts`, `apps/web/src/components/RightPanelTabs.tsx`,
        `apps/web/src/components/chat/RightPanelSurfaceContent.tsx`,
-       `apps/web/src/components/chat/useRightPanelActions.ts`, and the palette's Show Tracker,
-       parked and Artifacts actions in `apps/web/src/components/CommandPalette.tsx`, no parked one
-       in a side chat, a subagent or a workflow step (MAIN-114; its cases are in `ChatView.parked.browser.test.tsx`; the fork's block tests
-       `if (activeThread)`, as upstream's palette test passes `undefined` for no thread). Since 5024 upstream's thread surfaces are `thread` and
+       `apps/web/src/components/chat/useRightPanelActions.ts`, and
+       `apps/web/src/components/CommandPalette.tsx`. Each keeps a few marked lines; the code is in the
+       fork's own files: the kinds and surfaces in `apps/web/src/forkRightPanelSurfaces.ts`; the
+       titles, icons, add-panel actions, counts and shortcut in
+       `apps/web/src/components/forkRightPanel.tsx`; the panels in
+       `apps/web/src/components/chat/ForkSurfaceContent.tsx`; and the palette's Show Tracker, parked
+       and Artifacts actions, with the catch-up page's, in
+       `apps/web/src/components/forkPaletteActions.tsx`, no parked one in a side chat, a subagent or a
+       workflow step (MAIN-114; its cases are in `ChatView.parked.browser.test.tsx`). That file puts
+       each group after the upstream row it follows, by the row's `value`, or at the end of the list
+       when upstream has dropped that row, which the case "lists the panel rows after Show subagents, …"
+       in the same test catches. Since 5024 upstream's thread surfaces are `thread` and
        `linked-thread` (7c6e889ddb renamed `side-chat`, and `decodeThreadSurface` still reads a
        saved `side-chat`). The fork's kinds `decisions`, `parked` and `artifacts` sit right after
-       `issue` (before `thread`) in `RIGHT_PANEL_KINDS`, the surface union and the tab switches, and
-       among the singletons (after `pull-requests` and, since 5967, upstream's `subagents`) in
-       `closedViewStore.ts`'s check and `rightPanelStore.ts`'s `singletonSurface`. Since 5967
+       `issue` (before `thread`) in `RIGHT_PANEL_KINDS`, and among the singletons in
+       `closedViewStore.ts`'s check. `rightPanelStore.ts`'s `singletonSurface` and the tab's title and
+       icon switches in `RightPanelTabs.tsx` hand their `default` to the fork's files, so a kind
+       upstream adds and forgets there is a type error; `RightPanelSurfaceContent.tsx` names the three,
+       since upstream leaves kinds of its own unhandled in that switch. Since 5967
        upstream's `subagents` surface has its own palette action (`activeThread != null`, before
        the fork's) and a tab activity state, `tabActivityState`; a fork tab's count names it in the
        tab's accessible name only when that state is null. A surface letter picks the first
        available action that has it, so the fork's add-panel letters, Q (Tracker), K (Parked) and
        R (Artifacts), must stay unique against upstream's in both lists, `RightPanelEmptyState`'s
        `actions` and `addSurfaceActions`; `RightPanelTabs.fork.browser.test.tsx` "surface letters" fails
-       on a repeat. An action whose `onAdd*` prop is absent is left out of both lists, so at each
+       on a repeat. An upstream action whose `onAdd*` prop is absent is left out of both lists, so at each
        upgrade pass every new upstream `onAdd*` (and its `…Available`) prop in that test's render,
        or a letter colliding with it passes. Since 5954 upstream can draw a thread in a pop-out
        window (a desktop lab, off by default), and since 6145 (f301016c74) a pop-out draws its own
@@ -4492,7 +4515,9 @@ it fails instead. The steps below are what the script encodes and what stays a p
      - `packages/shared/package.json`: the fork's subpath exports, in one block at the top of `exports`.
      - Tundra branding (its section, "Seams in upstream files"): `apps/desktop/src/app/DesktopEnvironment.ts`,
        `apps/desktop/src/app/DesktopAppIdentity.ts`, `scripts/build-desktop-artifact.ts`,
-       `scripts/lib/brand-assets.ts`, `apps/web/src/components/T3Wordmark.tsx`,
+       `scripts/lib/brand-assets.ts`,
+       `apps/web/src/components/chat/TimelineToolActivityIcon.tsx`,
+       `apps/web/src/components/chat/V2LifecycleRow.tsx`,
        `apps/web/src/components/sidebar/SidebarChrome.tsx`,
        `apps/web/src/components/ui/standalone-page.tsx`, `apps/web/src/branding.ts`,
        `apps/web/src/branding.logic.ts`, `apps/web/vite.config.ts`, `apps/web/index.html`,
@@ -4536,12 +4561,10 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/web/src/components/workflows/WorkflowsPage.tsx`,
        `apps/web/src/components/workflows/WorkflowInbox.tsx`, and the RPC files the thread decisions list
        names.
-     - Tundra on the phone (its section): `apps/web/src/components/chat/ChatRightPanel.tsx` (the
-       sheet's `threadKey`, which every `RightPanelSheet` a test renders needs too:
-       `apps/web/src/browser/BrowserSurfaceSlot.browser.test.tsx`,
-       `apps/web/src/components/diffs/DiffCommentAnnotation.browser.test.tsx`),
-       `apps/web/src/components/RightPanelSheet.tsx` (that prop, `useBackClosesSheet` and
-       `useCloseOnJumpIntoChat`), `apps/web/src/lib/navigationBlockers.ts` (`blockLast`, and
+     - Tundra on the phone (its section): `apps/web/src/components/chat/ChatRightPanel.tsx`
+       (imports the fork's `ForkRightPanelSheet.tsx` as `RightPanelSheet`, and gives it the panel's
+       thread; that file has `useBackClosesSheet` and `useCloseOnJumpIntoChat`),
+       `apps/web/src/lib/navigationBlockers.ts` (`blockLast`, and
        whether a navigation is still being asked), `apps/web/src/routes/_chat.tsx`
        (`noteFirstLoad`, `rememberShownThread`), `apps/web/src/routes/_chat.index.tsx` (the launch
        to the last shown thread and its one deadline), `apps/web/test/openApp.tsx` (one
@@ -4559,8 +4582,9 @@ it fails instead. The steps below are what the script encodes and what stays a p
        and one description), `apps/web/src/state/shell.ts` (`useEnvironmentCatalogComplete`),
        and for Android's Enter `apps/web/src/composer-logic.ts` and
        `apps/web/src/components/ComposerPromptEditorTiptap.tsx` (`browserClientOs`).
-       For the swipe, `apps/web/src/components/ui/sheet.tsx` (`swipeToClose`, and the drawer's parts
-       where it is on), with the prop in `RightPanelSheet.tsx` and `ui/sidebar.tsx`: after a Base UI
+       For the swipe, `apps/web/src/components/ui/sheet.tsx` (the import of `SheetPrimitive` from the
+       fork's `ui/swipe-sheet.tsx`), with `swipeToClose` in
+       `apps/web/src/components/RightPanelSheet.tsx` and `ui/sidebar.tsx`: after a Base UI
        upgrade rerun `ui/swipe-sheet*.test.tsx`, as they rest on the drawer's behaviour.
        For the Paste button and Android's picture button, `apps/web/src/components/chat/ChatComposer.tsx`
        (`composerTouchButton`, in the closed composer's row and beside the paperclip, and the picture
@@ -4608,6 +4632,12 @@ it fails instead. The steps below are what the script encodes and what stays a p
        upgrade workflow as an entry of `evals`; since 6559 the lint exemptions sit at the end of
        `vite.config.ts`'s exported `lintIgnorePatterns`, which `vite.i18n-audit.config.ts` shares),
        and `AGENTS.md` (the pointer to this file).
+   - Where a fork module stands in for an upstream one (a swap: upstream's file stays as it is, and its
+     importers name the fork's), a new importer upstream adds merges clean, type-checks and lacks the
+     fork's behaviour. So each such upstream module goes in `SWAPS` in
+     `apps/web/src/forkSwaps.test.tsx`, with the module to use and the files that may still import the
+     original, usually the wrapper alone. When that test names a new importer, point it at the fork's
+     module.
    - Seams the fork added to upstream files: `ComposerBannerStack.tsx`'s optional `content` on a
      stack item, drawn in place of the notice row inside the same card (the decisions panel uses it
      so it keeps its place in the stack with no notice header; upstream's row is split out as
@@ -4617,8 +4647,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
      `submitComposerStable` to its dependency list, as upstream already lists `voiceInputActive`),
      the send button's `submitComposer` (it reports
      whether it refused without a word), which the Tracker's Send draft calls (ChatView wraps the
-     composer's `onSend` to keep the send in flight, `composerSendingRef`, so it can wait for the
-     outcome). The Tracker's Edit and Remove use the handle's upstream `focusAt` and
+     composer's `onSend` in `useForkChatView.ts`'s `trackSend` to keep the send in flight, so it can wait
+     for the outcome). The Tracker's Edit and Remove use the handle's upstream `focusAt` and
      `resetCursorState`, and its "show in the chat" upstream's `assistantCitationNavigation`. The
      handle's `insertTextAtEnd` takes a fork option, `focus: false` (passed on as
      `focusEditorAfterReplace: false`), so the Tracker can add a line without moving focus.
@@ -4668,7 +4698,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
      re-reads after an image hold), `ChatView.logic.ts`'s send snapshot, `chatViewSend.ts`,
      `useQueuedRunEdit.ts`, `composerContextUndo.ts`, `composerSend.logic.ts`, `useComposerStash.ts`
      and `composerInlineTokenPaste.ts`, which drop the chip). Most hunks are a `parked` line beside
-     its `environment` twin; the rest carry a `Fork (Parked)` comment. `ParkedContextChip.tsx` is
+     its `environment` twin, or set apart from it where upstream's newer lines would conflict; the rest
+     carry a `Fork (Parked)` comment, as the lines set apart do. `ParkedContextChip.tsx` is
      drawn as `EnvironmentContextChip.tsx` is, its tooltip through `SharedTooltipTrigger`
      ("Tooltips").
      `chatViewSend.ts` restores a refused send's parked chips through upstream's `withRestored`,
@@ -4693,15 +4724,17 @@ it fails instead. The steps below are what the script encodes and what stays a p
      "Parked items" (Undo) says why.
      `ChatComposer.tsx` builds that prop from the record it kept on delete (its label cleaned, equal
      to the chip's) and `parkedChipRestorable`, and restores the kept record of every returning chip
-     the editor lets through. `ChatView.tsx` calls `useParkedDraft` (`ThreadDecisions.tsx`) and passes
-     its
+     the editor lets through. What the chat view runs for the fork is one hook,
+     `apps/web/src/components/chat/useForkChatView.ts`: `ChatView.tsx` calls it once and hands each
+     result on in a marked line, so few of upstream's lines have the fork's beside them. The hook
+     calls `useParkedDraft` (`ThreadDecisions.tsx`) and passes its
      `actions` to the Tracker and its `chipRestorable` to the composer as `parkedChipRestorable`.
      It also puts `useReopenWithUndo` and `useDismissWithUndo` in the Tracker's actions (`reopen` and
      `dismiss`, so their toasts outlive the panel), and `questionsHeld` (from `threadDecisions`,
      `serverConversationRows` (since 6683, when upstream dropped `serverVisibleTurnItems` for
      per-kind row selections; the hold reads only user messages), `serverProjection`'s messages and
      runs, and `optimisticUserMessages`; "Hidden while a send is judged"), and keys the composer menu's `parkAvailable` and the panel's
-     `onAddParked` on `parkOffered`, which is `threadParks` (contracts) of the thread; `threadParks`
+     Parked add action on `threadParks` (contracts) of the thread; `threadParks`
      reads `isDelegatedAppThread`, whose parameter `packages/contracts/src/orchestrationV2.ts`
      widens to take the null `delegatedFrom` of client-runtime's `EnvironmentThreadShell`.
      `useComposerSend.ts` passes the thread to `composerParkDecision` (`composerSend.logic.ts`),
@@ -4728,9 +4761,10 @@ it fails instead. The steps below are what the script encodes and what stays a p
      `snapshotComposerSend` case
      (since 5864) carry the `parkedContexts` slot, and since 6872
      `apps/web/src/questionAttachments.test.ts`. Since 6872 (#65359) a queued edit's context goes
-     through `apps/web/src/components/chat/queuedMessageEdit.ts`: `parked` is among its owned kinds, in
-     `HydratedQueuedEditContext` and in `draftContextRecords`, and `useQueuedRunEdit.ts` writes it back
-     with `setParkedContexts`; `canMoveEditToStash` still keeps an edit with a parked chip out of
+     through upstream's `queuedMessageEdit.ts`, which the fork's
+     `apps/web/src/components/chat/parkedQueuedEdit.ts` wraps: it loads a queued message's parked
+     records, lists them with the draft's others and tells when they changed. `useQueuedRunEdit.ts`
+     imports the wrapper and writes them back with `setParkedContexts`; `canMoveEditToStash` still keeps an edit with a parked chip out of
      the stash. `ContextHandoffService.ts`'s `"payload" in record` test needs no `parked` exception:
      it reads only comments, annotations, elements and terminals.
    - Most conflicts are two lists growing at once (imports, surface kinds, layers, test cases):
