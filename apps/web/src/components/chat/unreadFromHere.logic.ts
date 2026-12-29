@@ -22,6 +22,15 @@ export const earlierTime = (
     ? completedAt
     : from;
 
+type UnseenInput = Parameters<typeof hasUnseenCompletion>[0];
+/**
+ * Every input upstream's rule reads, so one it adds (6303's quiet flag, 6872's result date) is a type
+ * error at our call, not a divider the sidebar disagrees with. Give it, or say there why not.
+ */
+type EveryUnseenInput = Required<UnseenInput> & {
+  readonly source: Required<NonNullable<UnseenInput["source"]>>;
+};
+
 type MessageEntry = Extract<TimelineEntry, { kind: "message" }>;
 
 const isAgentMessage = (entry: TimelineEntry): entry is MessageEntry =>
@@ -72,12 +81,14 @@ export const firstUnreadEntryId = (
       anchorMayHoldUnread(entry, index),
   );
   if (started !== undefined) return started.id;
-  if (
-    latestRun === null ||
-    !hasUnseenCompletion({ latestRun, lastVisitedAt: since, source: { latestRunQuiet } })
-  ) {
-    return null;
-  }
+  if (latestRun === null) return null;
+  const unseen: EveryUnseenInput = {
+    latestRun,
+    lastVisitedAt: since,
+    // The timeline is not given the result's date (FORK.md, "Known limit (since 6872)").
+    source: { latestRunQuiet, lastResultAt: null },
+  };
+  if (!hasUnseenCompletion(unseen)) return null;
   const menuMark =
     latestRun.completedAt !== null && Date.parse(latestRun.completedAt) - 1 === sinceMs;
   // None started after the watermark, so one updated after it was being written at it; one
