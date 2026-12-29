@@ -17,6 +17,9 @@ export const union = (one: ReadonlyArray<string>, other: ReadonlyArray<string>):
   ...one,
   ...lost(other, one),
 ];
+/** What both lists have, an item as often as the list that has fewer of it. */
+export const inBoth = (one: ReadonlyArray<string>, other: ReadonlyArray<string>): string[] =>
+  lost(one, lost(one, other));
 /** One thing at the four points of a merge. */
 export interface Sides<A> {
   /** The Nightly the fork sat on. */
@@ -26,9 +29,16 @@ export interface Sides<A> {
   readonly target: A;
   readonly head: A;
 }
-/** What HEAD lacks of what either side has: all but what one side already had taken away. */
-export const lostNames = ({ base, before, target, head }: Sides<ReadonlyArray<string>>): string[] =>
-  lost(union(lost(target, lost(base, before)), lost(before, lost(base, target))), head);
+/** What HEAD lacks of what both sides have, or of what one has and the other had not taken away. */
+export const lostNames = ({
+  base,
+  before,
+  target,
+  head,
+}: Sides<ReadonlyArray<string>>): string[] => {
+  const kept = union(lost(target, lost(base, before)), lost(before, lost(base, target)));
+  return lost(union(kept, inBoth(before, target)), head);
+};
 
 /**
  * The names a test file gives its tests, read as text: `it("…")`, `test.each(…)("…")`,
@@ -47,14 +57,26 @@ export const ran = (run: FileRun | null | undefined): string[] => [
   ...(run?.passed ?? []),
   ...(run?.failed ?? []).map(({ test }) => test),
 ];
+/** Whether a title in a file is that of the test a run calls `name`. One with a placeholder (`%s`) is no row's. */
+export const isTitleOf = (title: string, name: string): boolean =>
+  name === title || name.endsWith(` > ${title}`);
 /**
- * Whether the text settles that a side took this test away on purpose: the base's file names it,
- * and the fork's before the merge or the target's no longer does.
+ * Whether the text settles that one side took away a test that ran on the other: that side's file
+ * names it less often than the base's, and the other side's no more often. A title says nothing of the
+ * `describe` around it, so this is read only where the base gives no report.
  */
-export const takenAway = (name: string, titles: Omit<Sides<ReadonlyArray<string>>, "head">) => {
-  const named = (list: ReadonlyArray<string>) =>
-    list.some((title) => name === title || name.endsWith(` > ${title}`));
-  return named(titles.base) && !(named(titles.before) && named(titles.target));
+export const takenAway = (
+  name: string,
+  titles: {
+    readonly base: ReadonlyArray<string>;
+    /** The side that no longer runs it. */
+    readonly away: ReadonlyArray<string>;
+    readonly other: ReadonlyArray<string>;
+  },
+): boolean => {
+  const count = (list: ReadonlyArray<string>) =>
+    list.filter((title) => isTitleOf(title, name)).length;
+  return count(titles.away) < count(titles.base) && count(titles.other) <= count(titles.base);
 };
 
 export interface Dropped {

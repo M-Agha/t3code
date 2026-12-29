@@ -7,7 +7,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { fail, git, ROOT_DIR } from "./git.ts";
+import { fail, git, lines, ROOT_DIR } from "./git.ts";
 import { union } from "./losses.ts";
 
 const WEB = "@t3tools/web";
@@ -537,14 +537,19 @@ export const macUnits = (
     ...expected.filter((file) => there[file] === undefined),
     ...Object.keys(there).filter((file) => (there[file]?.skipped.length ?? 0) > 0),
   ].toSorted();
-  // A file no package runs is left over below, as in a suite run here.
+  return unitsOf(
+    left.map((file) => ({ pkg: packageOf(file), file })),
+    root,
+    "what GitHub skipped or left out",
+  );
+};
+/** One unit a package for some of its files in the checkout at `root`. A file no package runs is in none. */
+const unitsOf = (some: ReadonlyArray<TestFile>, root: string, what: string): Unit[] => {
   const byPackage = new Map<string, string[]>();
-  for (const file of left) {
-    const pkg = packageOf(file);
+  for (const { pkg, file } of some)
     if (pkg !== null) byPackage.set(pkg, [...(byPackage.get(pkg) ?? []), file]);
-  }
   return [...byPackage].map(([pkg, files]) => ({
-    id: `${pkg}, what GitHub skipped or left out`,
+    id: `${pkg}, ${what}`,
     pkg,
     args: [
       ...(pkg === WEB ? [`--maxWorkers=${WEB_PAGES}`] : []),
@@ -647,6 +652,44 @@ export const asker =
     asked[keyOf(its)] = run;
     save();
     return run;
+  };
+
+/** `Ask` for several files, their runs by path. */
+export type AskAll = (
+  at: Elsewhere,
+  some: ReadonlyArray<TestFile>,
+) => Promise<ReadonlyMap<string, FileRun | null>>;
+/**
+ * Has each package run its files together first, as an upgrade can have some hundred to ask about. An
+ * answer from that crowd stands only where nothing failed, since a failure's evidence is a run alone.
+ */
+export const togetherAsker =
+  (progress: Progress, save: () => void, { open }: Worktrees, ask: Ask): AskAll =>
+  async (at, some) => {
+    const asked = (progress.asked[at.sha] ??= {});
+    const there = new Set(lines(git("ls-tree", "-r", "--name-only", at.sha)));
+    const unasked = some.filter(
+      (its) => (asked[keyOf(its)] ?? null) === null && there.has(its.file),
+    );
+    const crowds = unitsOf(unasked, at.dir, "files to compare").filter(
+      ({ pkg }) => unasked.filter((its) => its.pkg === pkg).length > 1,
+    );
+    if (crowds.length > 0) await open(at);
+    await inSlots(
+      crowds,
+      suiteWidth(NodeOS.availableParallelism()) * SLOTS_PER_SCRIPT,
+      async (unit) => {
+        console.log(`== ${unit.id} ${at.where} started`);
+        const { files, seconds } = await runTests(at.dir, requireVp(at.dir), unit);
+        const whole = Object.entries(files ?? {}).filter(([, run]) => !isFailing(run));
+        for (const [file, run] of whole) asked[keyOf({ pkg: unit.pkg, file })] = run;
+        save();
+        console.log(`== ${unit.id} ${at.where}: ${whole.length} answered after ${seconds} s`);
+      },
+    );
+    const runs = new Map<string, FileRun | null>();
+    for (const its of some) runs.set(its.file, await ask(at, its));
+    return runs;
   };
 
 export interface SuiteResult {

@@ -5313,12 +5313,14 @@ it fails instead. The steps below are what the script encodes and what stays a p
      own_ (fail there with the same message) and _unsteady_ (passed alone) do not; compare them with
      "Known noise" and add what is missing there. A failure whose test passes only in company is new.
    - **Tests that stopped running.** A skip, a gate, a config or a shorter table keeps the suite
-     green. A test that ran before the merge, by GitHub's run of the old head, or that runs at the
-     target, and does not run here fails `verify`, unless a side took it away on purpose. Only a file
-     with a sign of it (a name that ran before, a skip, a changed fork patch) is asked about, alone, at
-     the target and, where that does not settle it, at the old head and the base, each in a worktree
-     of its own. GitHub keeps a run's reports for a week; without them the old head is asked here, and
-     only about files with such a sign or with fewer tests than titles.
+     green. A test that ran both before the merge and at the target, and does not run here, fails
+     `verify`; so does one that ran on one side alone, unless the base ran it too: the other side then
+     took it away. Only a file with a sign of it (a name that ran before, a skip, a changed fork patch,
+     fewer tests than titles) is asked about: at the target, then at the old head where GitHub's run of
+     it leaves a test open, then at the base, each in a worktree of its own. A package runs its files
+     together, and one that fails there again alone. A file's text decides only where the base gives
+     no report. GitHub keeps a run's reports for a week; without them the old head is asked here about
+     every file with a sign.
    - **Tests that must run:** `MUST_RUN` in `scripts/fork/verify.ts` names the fork tests that guard
      what breaks in silence, and `verify` fails when one of them did not run or was skipped. Add a
      test there when nothing else would show the break.
