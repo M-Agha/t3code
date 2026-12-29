@@ -53,7 +53,7 @@ describe("check:changed's steps", () => {
     // place; and a table that a step prints is none of the summary's.
     expect(
       checkSteps(
-        "  FAIL  a table  1.0s\n\ncheck:changed summary\n  pass  format  0.2s\n  SKIPPED  knip  no config",
+        "  FAIL  a table  1.0s\n\ncheck:changed summary\n  pass  format  0.2s\n  NOT-RUN  knip  no config",
         "x",
       ),
     ).toEqual({ kept: ["format", "knip"], deferred: [], failed: ["knip"] });
