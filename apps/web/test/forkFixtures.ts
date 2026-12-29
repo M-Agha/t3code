@@ -7,7 +7,8 @@ import type { ServerConfig } from "@t3tools/contracts/server";
 import type { FakeThread } from "./fakeEnvironment";
 
 export interface ForkFakeThread extends FakeThread {
-  /** Fork (Parked): makes this a subagent T3 started under that thread (delegate_task), which takes messages. */
+  /** Fork (Parked): makes this a subagent T3 started under that thread (delegate_task), which takes messages.
+   *  Only its shell says so: the fake server's getThreadFamily reads upstream's fields and gives it alone. */
   readonly delegateOf?: ThreadId;
   /** Fork (Parked): makes this a workflow run's agent step (MAIN-114). */
   readonly workflowStep?: true;
