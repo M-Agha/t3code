@@ -212,30 +212,35 @@ const runChecks = async (root: string, ref: string) => {
     NodeFS.rmSync(dir, { recursive: true, force: true });
   }
 };
+export interface Checked {
+  readonly passed: boolean;
+  /** The steps that failed and passed for upstream's own: a person reads each. */
+  readonly excused: ReadonlyArray<string>;
+}
 /**
  * Whether check:changed passes against `target`, its test steps aside. A step that fails is asked of
  * the target itself, checked against `base` in the folder `openTarget` gives: one that fails there
- * the same way is upstream's own, and passes.
+ * the same way is upstream's own, and is excused.
  */
 export const checkChanged = async (
   target: string,
   base: string,
   openTarget: () => Promise<string>,
-): Promise<boolean> => {
+): Promise<Checked> => {
   const { exit, output, kept, deferred, failed } = await runChecks(ROOT_DIR, target);
-  if (exit === 0) return true;
+  if (exit === 0) return { passed: true, excused: [] };
   if (deferred.length > 0)
     console.log(
       `\nupstream-sync: check:changed ran ${kept.join(", ")}. Left to the full suite below, which runs every test: ${deferred.join(", ")}.`,
     );
   // It failed, yet neither a step nor a deferral says why: it broke off before its summary.
-  if (failed.length === 0) return deferred.length > 0;
+  if (failed.length === 0) return { passed: deferred.length > 0, excused: [] };
   const ours = [...failed];
   if (ours.includes("i18n")) {
     console.log("upstream-sync: check:changed failed on i18n; reading which keys drift:");
     if (await forkOnlyCatalogDrift(target)) ours.splice(ours.indexOf("i18n"), 1);
   }
-  if (ours.length === 0) return true;
+  if (ours.length === 0) return { passed: true, excused: [] };
   console.log(
     `upstream-sync: check:changed failed: ${ours.join(", ")}; asking the target the same`,
   );
@@ -247,5 +252,5 @@ export const checkChanged = async (
     );
   const left = ours.filter((name) => !theirs.includes(name));
   if (left.length > 0) console.log(`upstream-sync: check:changed failed: ${left.join(", ")}`);
-  return left.length === 0;
+  return { passed: left.length === 0, excused: theirs };
 };

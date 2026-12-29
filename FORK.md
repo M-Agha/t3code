@@ -5434,7 +5434,7 @@ it fails instead. The steps below are what the script encodes and what stays a p
    - **check:changed** (the typecheck, lint and the rest) without its test steps, which it names and
      leaves to the suite. A failure on i18n passes when only the fork's own copy drifts
      ("Translation"). Any other failed step is asked of the target, in the worktree below: one that
-     prints there all it prints here is upstream's own, and passes.
+     prints there all it prints here is upstream's own, and passes. The suite's list names it again.
    - **GitHub's run in the suite's place:** a green run does not replace `verify` (the workflow's
      header says what it leaves out); it shortens it. With a finished `fork-tests.yml` run of exactly
      this commit, `verify` reads its reports by test name and runs here only the files it skipped a
