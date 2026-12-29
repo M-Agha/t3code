@@ -4,10 +4,12 @@ import { EnvironmentId, EventId, ProjectId, ThreadId } from "@t3tools/contracts/
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
+import { BeforeFirstRun } from "../../../orchestration-v2/beforeFirstRun.ts";
 import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
 import * as DocumentText from "../../../provider/DocumentText.ts";
@@ -117,16 +119,21 @@ it.effect("an import writes no message later than now, and takes rows it cannot 
       const seen: Array<
         Parameters<ThreadImportService.ThreadImportService["Service"]["importThread"]>[0]
       > = [];
+      let before: BeforeFirstRun["Service"] | undefined;
       const { projectId, modelSelection, call } = yield* linkedImportHarness({
-        importThread: (input) => {
-          seen.push(input);
-          return Effect.succeed({
-            threadId: ThreadId.make("thread:import:test"),
-            projectId: input.projectId,
-            created: true,
-            runId: null,
-          });
-        },
+        importThread: (input) =>
+          Effect.serviceOption(BeforeFirstRun).pipe(
+            Effect.map((given) => {
+              seen.push(input);
+              before = Option.getOrUndefined(given);
+              return {
+                threadId: ThreadId.make("thread:import:test"),
+                projectId: input.projectId,
+                created: true,
+                runId: null,
+              };
+            }),
+          ),
       });
       const result = yield* call("t3_thread_import", {
         source: {
@@ -142,17 +149,14 @@ it.effect("an import writes no message later than now, and takes rows it cannot 
           { role: "user", text: "Migrate it.", createdAt: "2026-11-29T12:00:00.000Z" },
           { role: "assistant", text: "Started.", createdAt: "2026-12-01T12:00:00.000Z" },
         ],
-        continuationPrompt: "Carry on.",
         forkThreadRows: { questions: "not rows" },
       });
       expect(result.at(-1)?.result).toMatchObject({ projectId, created: true });
       expect(seen.map((input) => input.messages.map((message) => message.createdAt))).toEqual([
         ["2026-11-29T12:00:00.000Z", "2026-11-30T11:59:59.999Z"],
-        ["2026-11-29T12:00:00.000Z", "2026-11-30T11:59:59.999Z"],
       ]);
-      // Rows go to the Tracker, which checks them, between the history and the import that starts the
-      // run; the tool's schema lets any through.
-      expect(seen.map((input) => input.continuationPrompt)).toEqual([undefined, "Carry on."]);
+      // Rows go to the Tracker, which checks them; the tool's schema lets any through.
+      expect(before).toBeTypeOf("function");
     }),
   ),
 );

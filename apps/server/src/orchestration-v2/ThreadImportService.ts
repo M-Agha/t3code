@@ -29,6 +29,7 @@ import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ImportedHistory from "./importedHistory.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
+import { withBeforeFirstRun } from "./beforeFirstRun.ts";
 
 const IMPORT_EVENT_PREFIX = "thread-import:v1";
 
@@ -298,4 +299,5 @@ const make = Effect.gen(function* () {
   return ThreadImportService.of({ importThread });
 });
 
-export const layer = Layer.effect(ThreadImportService, make);
+// Fork (Tracker rows on a handoff): make, with the rows a move carries written before its first run.
+export const layer = Layer.effect(ThreadImportService, withBeforeFirstRun(make));

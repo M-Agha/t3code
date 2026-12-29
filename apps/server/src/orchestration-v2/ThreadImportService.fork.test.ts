@@ -1,10 +1,19 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
-import { type CommandId, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ThreadHandoffRows } from "@t3tools/contracts/threadDecisions";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 
@@ -114,6 +123,50 @@ const importWith = (afterHistory: (threadId: ThreadId) => Effect.Effect<void>) =
     ),
   );
 
+/** The same with real rows, one parked item, once `before` has run between the history and them. */
+const importAfter = (before: (threadId: ThreadId) => Effect.Effect<void>) =>
+  importsWithTrackerRows.pipe(
+    Effect.flatMap((imports) =>
+      imports.importThread({
+        ...request,
+        forkThreadRows: {
+          questions: [],
+          revisions: [],
+          decided: [],
+          finderLines: [],
+          readBackAt: null,
+          parked: [
+            {
+              kind: "me",
+              text: "Check the CI logs.",
+              state: "open",
+              parkedBy: "user",
+              createdAt: "2026-10-06T10:02:00.000Z",
+              updatedAt: "2026-10-06T10:02:00.000Z",
+              resolvedAt: null,
+            },
+          ],
+          artifacts: [],
+          artifactTypeNames: [],
+          pins: [],
+        } satisfies ThreadHandoffRows,
+      }),
+    ),
+    Effect.updateService(ThreadDecisions.ThreadDecisions, (real) =>
+      ThreadDecisions.ThreadDecisions.of({
+        ...real,
+        receiveHandoffRows: (threadId, ...rest) =>
+          before(threadId).pipe(Effect.andThen(real.receiveHandoffRows(threadId, ...rest))),
+      }),
+    ),
+  );
+
+const parkedIn = (threadId: ThreadId) =>
+  ThreadDecisions.ThreadDecisions.pipe(
+    Effect.flatMap((decisions) => decisions.snapshot(threadId)),
+    Effect.map((snapshot) => snapshot.parked.map((item) => item.text)),
+  );
+
 // (fork) The seam the Tracker's rows arrive through (FORK.md, "Tracker rows on a handoff").
 it.effect(
   "afterHistory runs on the history before the first run, a retry's too after a crash",
@@ -151,6 +204,98 @@ it.effect(
           [history.length, 0],
           [history.length + 1, 1],
         ]);
+      }).pipe(Effect.provide(layerFor(dispatched)));
+    }),
+);
+
+// The source sends a move's import again when the reply is lost, while the first may still run here.
+it.effect("two imports of one move at once write its rows once and start one first run", () =>
+  Effect.gen(function* () {
+    const dispatched = yield* Ref.make<ReadonlyArray<CommandId>>([]);
+    yield* Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const atRows = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const first = yield* importAfter(() =>
+        Deferred.succeed(atRows, undefined).pipe(Effect.andThen(Deferred.await(release))),
+      ).pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(atRows);
+      // The second carries no rows, as when the source's sync did not finish: started now, its run
+      // would make the first's rows too late.
+      const second = yield* importsWithTrackerRows.pipe(
+        Effect.flatMap((imports) =>
+          imports.importThread({ ...request, forkThreadRows: undefined }),
+        ),
+        Effect.forkChild({ startImmediately: true }),
+      );
+      for (let turn = 0; turn < 200; turn++) yield* Effect.yieldNow;
+      assert.isEmpty(yield* Ref.get(dispatched));
+
+      yield* Deferred.succeed(release, undefined);
+      const made = yield* Fiber.join(first);
+      const found = yield* Fiber.join(second);
+      assert.isTrue(made.created);
+      assert.isFalse(found.created);
+      assert.strictEqual(found.runId, made.runId);
+      assert.deepEqual(yield* parkedIn(made.threadId), ["Check the CI logs."]);
+      const { runs, messages } = yield* projections.getThreadProjection(made.threadId);
+      assert.lengthOf(runs, 1);
+      assert.lengthOf(messages, history.length + 1);
+    }).pipe(Effect.provide(layerFor(dispatched)));
+  }),
+);
+
+it.effect("a thread deleted before its rows are written is not made again", () =>
+  Effect.gen(function* () {
+    const dispatched = yield* Ref.make<ReadonlyArray<CommandId>>([]);
+    yield* Effect.gen(function* () {
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const moved = yield* importAfter((threadId) =>
+        threads
+          .dispatch({
+            type: "thread.delete",
+            commandId: CommandId.make("command:owner-deletes"),
+            threadId,
+          })
+          .pipe(Effect.orDie, Effect.asVoid),
+      );
+      assert.isTrue(moved.created);
+      assert.isNull(moved.runId);
+      assert.isNull(yield* threads.getThreadShell(moved.threadId));
+    }).pipe(Effect.provide(layerFor(dispatched)));
+  }),
+);
+
+it.effect(
+  "the owner's message before the rows stays, and the move's prompt is still sent once",
+  () =>
+    Effect.gen(function* () {
+      const dispatched = yield* Ref.make<ReadonlyArray<CommandId>>([]);
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const { threadId } = yield* importAfter((threadId) =>
+          threads
+            .dispatch({
+              type: "message.dispatch",
+              createdBy: "user",
+              creationSource: "web",
+              commandId: CommandId.make("command:owner-writes"),
+              threadId,
+              messageId: MessageId.make("message:owner"),
+              text: "Wait, look at CI first.",
+              attachments: [],
+              dispatchMode: { type: "start_immediately" },
+            })
+            .pipe(Effect.orDie, Effect.asVoid),
+        );
+        const { messages } = yield* projections.getThreadProjection(threadId);
+        assert.deepEqual(
+          messages.slice(history.length).map((message) => message.text),
+          ["Wait, look at CI first.", request.continuationPrompt],
+        );
+        // The thread was used first, so it keeps what it holds (`writeHandoffRows`, "continued").
+        assert.isEmpty(yield* parkedIn(threadId));
       }).pipe(Effect.provide(layerFor(dispatched)));
     }),
 );
