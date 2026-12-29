@@ -80,6 +80,25 @@ it.layer(NodeServices.layer)("build-desktop-artifact, the fork's build", (it) =>
     }),
   );
 
+  it.effect(
+    "ships no icon catalog of T3 Code's, which macOS 26 would draw over the Tundra icon",
+    () =>
+      Effect.gen(function* () {
+        const macOf = (version: string) =>
+          createBuildConfig("mac", "dmg", version, false, false, undefined, undefined).pipe(
+            Effect.map(({ mac }) => JSON.stringify(mac)),
+          );
+        const fork = yield* macOf("0.1.19-fork.20261229.6992.1");
+        assert.include(fork, '"icon":"icon.icns"');
+        assert.notInclude(fork, "Assets.car");
+        assert.notInclude(fork, "CFBundleIconName");
+        // Upstream still names both this way: a renamed key would pass the checks above unseen.
+        const nightly = yield* macOf("0.1.19-nightly.20261229.6992");
+        assert.include(nightly, "assets/nightly/Assets.car");
+        assert.include(nightly, "CFBundleIconName");
+      }),
+  );
+
   it.effect("gives the fork build the Tundra icon and DMG background", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
