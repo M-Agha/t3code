@@ -5416,9 +5416,11 @@ it fails instead. The steps below are what the script encodes and what stays a p
    (`git push origin --delete upgrade/<n>`). In order:
    - **What is lost fails it,** and so does what cannot be compared: nobody reads a list at night. Put
      it back, or name it as meant to go, one flag each: `--dropped <path>` for a file, or one side's
-     whole edit to it; `--dropped '<path>::<test>'` for a test, by the name `verify` prints, or for a
-     whole `describe`. What was accepted is listed at the end: give each a reason in the upgrade's
-     report.
+     whole edit to it; `--dropped '<path>::<test>'` for a test, by the name `verify` prints. A test
+     that stopped running can also be named by its `describe`, or by its table's title when that has a
+     word of its own (`row %s`, not `%s`). What was accepted is listed at the end: give each a reason
+     in the upgrade's report. `verify` asks too often rather than too seldom: a change you made on
+     purpose can be on its lists.
    - **What to read.** Each conflicted file and any other in the merge commit, and how it was
      settled (by hand, by mergiraf alone, one side's whole); then each file whose fork patch differs
      before and after the merge, in the merge or in a commit after it. Read each with the commands

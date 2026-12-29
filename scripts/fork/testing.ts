@@ -272,11 +272,13 @@ if (args[0] === "i") {
     const also = path.join(root, "pkgs", pkg ?? "", "also");
     const shared = fs.existsSync(also) ? fs.readFileSync(also, "utf8").trim().split("\\n").map((file) => path.join(root, file)) : [];
     const testResults = (given.length > 0 ? named : [...tests(path.join(root, "pkgs", pkg)), ...shared]).map((name) => {
-      // A file that starts with a throw ends before its first test; \`throw crowded\`, only among others.
-      const thrown = /^throw( crowded)?/.exec(fs.readFileSync(name, "utf8"));
-      if (thrown !== null && !(thrown[1] !== undefined && named.length > 0)) {
+      // A file that starts with a throw ends before its first test; \`throw crowded\`, only among others,
+      // and \`throw why\` with the words of why.txt.
+      const thrown = /^throw( crowded| why)?/.exec(fs.readFileSync(name, "utf8"));
+      if (thrown !== null && !(thrown[1] === " crowded" && named.length > 0)) {
         failed = true;
-        return { name, status: "failed", message: "Error: it does not load", assertionResults: [] };
+        const message = thrown[1] === " why" ? fs.readFileSync(path.join(root, "why.txt"), "utf8").trim() : "it does not load";
+        return { name, status: "failed", message: "Error: " + message, assertionResults: [] };
       }
       const group = [];
       const assertionResults = [];
