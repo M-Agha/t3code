@@ -134,9 +134,9 @@ describe("the replayed conflicts", () => {
   });
   it("lists the files that conflict most first, whatever order git named them in", () => {
     const named = [
-      { against: "v0", byGit: ["c", "b", "a"], byMergiraf: null },
-      { against: "v1", byGit: ["a"], byMergiraf: null },
+      { against: "v0", byGit: ["b", "a", "c"], byMergiraf: null },
+      { against: "v1", byGit: ["c"], byMergiraf: null },
     ];
-    expect(replayReport(named, "v2", ceiling)).toContain("   2  a\n   1  b\n   1  c");
+    expect(replayReport(named, "v2", ceiling)).toContain("   2  c\n   1  a\n   1  b");
   });
 });
