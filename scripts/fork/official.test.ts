@@ -1135,6 +1135,14 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
       box.file(".t3/runtime/t3-grant-holder");
       NodeFS.chmodSync(`${box.t3}/runtime/t3-grant-holder`, 0o755);
     };
+    // One of the new version, whose runtime is there: the refusal comes after `t3 install`.
+    const withNewTundra = (box: Box) => {
+      const runtimes = `${box.t3}/runtime/versions`;
+      const [from, to] = [`${runtimes}/${OLD.fork}`, `${runtimes}/${NEW.fork}`];
+      NodeFS.cpSync(from, to, { recursive: true, verbatimSymlinks: true });
+      NodeFS.writeFileSync(`${to}/.install-complete`, `${NEW.fork}\n`);
+      withTundra(box, "pk_live_test", NEW.fork);
+    };
     const refusedTundras: Array<[string, (box: Box) => void, Array<string>, string]> = [
       ["an unknown argument", withTundra, ["--bogus"], "usage: install.sh"],
       ["no build of any", () => {}, [], "no build in"],
@@ -1143,15 +1151,33 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
       [
         "settings that cannot be read",
         (box) => {
-          const runtimes = `${box.t3}/runtime/versions`;
-          const [from, to] = [`${runtimes}/${OLD.fork}`, `${runtimes}/${NEW.fork}`];
-          NodeFS.cpSync(from, to, { recursive: true, verbatimSymlinks: true });
-          NodeFS.writeFileSync(`${to}/.install-complete`, `${NEW.fork}\n`);
-          withTundra(box, "pk_live_test", NEW.fork);
+          withNewTundra(box);
           box.file(".t3/userdata/desktop-settings.json", '{"localEnvironmentEnabled":false,}');
         },
         [],
         "could not take this Mac off the official app",
+      ],
+      [
+        "a t3 command that fails once it is written",
+        (box) => {
+          withNewTundra(box);
+          box.on(
+            "t3",
+            `case "$0 $*" in *"${NEW.fork}/t3 install")
+               mkdir -p "$T3CODE_INSTALL_BIN_DIR"; echo "$0" >"$T3CODE_INSTALL_BIN_DIR/t3"; exit 1 ;; esac`,
+          );
+        },
+        [],
+        "t3 install failed, so prune could remove",
+      ],
+      [
+        "a t3 command that is not recorded",
+        (box) => {
+          withNewTundra(box);
+          box.file("not-recorded");
+        },
+        [],
+        "t3 install did not record",
       ],
     ];
     it.each(refusedTundras)(
@@ -1169,7 +1195,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
         expect(appVersion(box)).toBe(`app ${OLD.app}`);
         expect(box.has("home/service-loaded")).toBe(true);
         // What ~/.t3/bin/t3 runs, where the refusal came that late: the server's own build.
-        if (why.includes("could not take")) {
+        if (/could not take|t3 install/.test(why)) {
           expect(box.read("home/.t3/runtime/fork-bin/t3")).toContain(`${OLD.fork}/t3`);
         }
       },

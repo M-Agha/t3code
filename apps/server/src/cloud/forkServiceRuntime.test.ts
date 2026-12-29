@@ -1136,6 +1136,8 @@ it.layer(NodeServices.layer)("scripts/fork/install.sh", (it) => {
         const unrecorded = yield* m.install({ UNRECORDED: "1" });
         assert.notEqual(unrecorded.code, 0);
         assert.include(unrecorded.stderr, "did not record");
+        // Only a Mac that stays on the official app has a build to point the launcher back to.
+        assert.notInclude(unrecorded.stderr, "may still run");
         assert.isUndefined(yield* m.installedVersion);
 
         // Seeded, its launcher written and recorded, installed; no service yet, so none is started,
