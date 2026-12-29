@@ -115,6 +115,7 @@ reasons are the ones they accepted.
 | `(fork) phone: a Paste button puts the clipboard into the message`                                    | Tundra on the phone           |
 | `(fork) phone: on Android a picture button takes the Paste button's place`                            | Tundra on the phone           |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
+| `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -4758,8 +4759,11 @@ it fails instead. The steps below are what the script encodes and what stays a p
    test files beside the changed files), then every test file the fork adds or changes, then the
    full test suite once (each workspace package's own `test` script, as CI runs them, every one
    even after another fails): upstream's tests of a file the fork modifies sit anywhere, and
-   `ci.yml` never runs on a push to `fork/main`. A failed `check:changed` or fork test file fails
-   `verify`; a failure "Known noise" lists also fails upstream. The full suite never fails
+   `ci.yml` never runs on a push to `fork/main`. A commit pushed to the fork, on `fork/main` or a
+   topic branch, is tested on GitHub after the push (`.github/workflows/fork-tests.yml`, through
+   `scripts/fork/ci-tests.sh`): its header says
+   what a green run leaves out, so it does not replace `verify`. A failed `check:changed` or fork
+   test file fails `verify`; a failure "Known noise" lists also fails upstream. The full suite never fails
    `verify`, because many of its tests fail on this Mac without the fork (a root `vp test run`, a
    different set of projects from the package scripts `verify` runs, failed 60 tests in 35 files
    on 2026-11-20). `verify` lists what the full suite leaves to read under "Still owed by a

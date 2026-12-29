@@ -1,0 +1,123 @@
+# The fork's own test run. ci.yml asks for upstream's Blacksmith runners, which this fork does not
+# have, so its jobs stay queued. Standard runners cost a public repository nothing.
+# A file of the fork's own: ci.yml keeps upstream's bytes.
+#
+# A green run is not the Mac's run. Left out: ci.yml's Rust crates, its lint and build jobs, and the
+# tests that skip off macOS, among them the upgrade workflow's in evals/fork, launchd and codesign in
+# apps/server/src/cloud/forkServiceRuntime.test.ts. `git grep -nE '(skip|run)If\(' -- apps packages evals`
+# lists the tests that skip.
+name: Fork Tests
+
+on:
+  push:
+    branches-ignore:
+      - main # upstream's branch, mirrored
+      - fork/main-pre-* # what fork/main was, tested then
+      - backup/**
+
+permissions:
+  contents: read
+
+# One run per commit: fork/main often takes the commit of a branch pushed seconds before, and its run
+# then replaces that branch's.
+concurrency:
+  group: fork-tests-${{ github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  server:
+    name: Server ${{ matrix.shard }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - &checkout
+        name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      # No pnpm store is saved: a cache is shared only from the default branch, where this never runs.
+      - &setup
+        name: Setup Vite+
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          save-pnpm-store: false
+
+      - name: Install Chromium
+        run: node apps/server/node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
+
+      - name: Test
+        run: scripts/fork/ci-tests.sh "$RUNNER_TEMP/reports" t3 --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+
+      # Test names and failures as JSON, to compare with the Mac's run by name.
+      - &reports
+        name: Upload test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reports-${{ github.job }}-${{ matrix.shard || 'all' }}
+          path: ${{ runner.temp }}/reports/*.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Twice ci.yml's shards: a standard runner has half the cores of the one its web job asks for.
+  web:
+    name: Web ${{ matrix.shard }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - *checkout
+      - *setup
+
+      - name: Install Chromium
+        run: node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
+
+      - name: Test
+        run: scripts/fork/ci-tests.sh "$RUNNER_TEMP/reports" @t3tools/web --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+
+      - *reports
+
+  packages:
+    name: Packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - *checkout
+
+      # The desktop tests compile the browser secret helper.
+      - name: Install browser secret helper build libraries
+        run: |
+          update() { sudo apt-get update; }
+          update || { sleep 10 && update; } || { sleep 10 && update; }
+          sudo apt-get install -y libsecret-1-dev pkg-config
+
+      - *setup
+
+      - name: Ensure Electron runtime is installed
+        run: vp run --filter @t3tools/desktop ensure:electron
+
+      - name: Test preview artifact validation
+        run: python3 -B .github/scripts/stage-preview-bundle.test.py
+
+      - name: Test release checks
+        if: ${{ !cancelled() }}
+        run: node --test .github/scripts/*.test.mjs .github/scripts/*.test.cjs
+
+      - name: Test
+        if: ${{ !cancelled() }}
+        run: scripts/fork/ci-tests.sh "$RUNNER_TEMP/reports"
+
+      - *reports
