@@ -571,6 +571,65 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
       expect(shut.state()).toEqual(before);
     });
 
+    // A database and the log beside it, as sqlite reads the two, looked at in a copy.
+    const wordsIn = (box: Box, file: string) => {
+      const look = NodeFS.mkdtempSync(`${box.root}/look-`);
+      for (const suffix of ["", "-wal"]) {
+        if (NodeFS.existsSync(file + suffix)) {
+          NodeFS.copyFileSync(file + suffix, `${look}/db${suffix}`);
+        }
+      }
+      const db = new NodeSqlite.DatabaseSync(`${look}/db`);
+      const rows = db.prepare("select message_id from orchestration_v2_projection_messages").all();
+      db.close();
+      return rows.map((row) => row["message_id"]);
+    };
+    // Written by a server that ended before it folded its log into the database.
+    const saysInTheLog = (box: Box, id: string) =>
+      NodeChildProcess.execFileSync("/usr/bin/sqlite3", [
+        "-cmd",
+        ".dbconfig no_ckpt_on_close on",
+        `${box.t3}/userdata/statev2.sqlite`,
+        `insert into orchestration_v2_projection_messages values ('${id}', 't1', 'user')`,
+      ]);
+    // Only one that does not open still has its log then: whatever opens it folds the log in.
+    it("never leaves the database from before beside the new version's log, wherever the swap is cut", async () => {
+      const ready = made.box();
+      await cutLate(ready);
+      ready.file(`mute-${NEW.fork}`);
+      saysInTheLog(ready, "in the log");
+      ready.on("sqlite3", 'case "$*" in *userdata/statev2.sqlite*) exit 14 ;; esac');
+      const whole = made.clone(ready);
+      expect(await whole.official(["repair"], { STEP_HOW: "count" })).toMatchObject({ code: 0 });
+      const steps = whole.steps();
+      const from = steps.findIndex((line) =>
+        line.includes("mkdir -p <box>/home/.t3/fork-install/unread-db_"),
+      );
+      const to = steps.findIndex((line) => line.includes("t3 service install"));
+      expect(from).toBeGreaterThan(0);
+      expect(to - from).toBeGreaterThan(4);
+      const cuts = steps.slice(from, to + 1).map((line, i) => ({ line, step: from + i + 1 }));
+      await Promise.all(
+        cuts.map(async ({ line, step }) => {
+          const box = made.clone(ready);
+          await box.official(["repair"], { STEP_HOW: "KILL", STEP_AT: String(step) });
+          const db = `${box.t3}/userdata/statev2.sqlite`;
+          const [backup = ""] = NodeFS.readdirSync(`${box.work}/backups`);
+          const before = NodeFS.readFileSync(`${box.work}/backups/${backup}`);
+          const log = NodeFS.existsSync(`${db}-wal`) && NodeFS.statSync(`${db}-wal`).size > 0;
+          expect(
+            log && NodeFS.readFileSync(db).equals(before),
+            `cut at "${line}": the database from before lies beside the new version's log`,
+          ).toBe(false);
+          const kept = aside(box, "unread")
+            .map((name) => `${box.work}/${name}/statev2.sqlite`)
+            .filter((file) => NodeFS.existsSync(file));
+          const words = [db, ...kept].flatMap((file) => wordsIn(box, file));
+          expect(words, `cut at "${line}": what was only in the log`).toContain("in the log");
+        }),
+      );
+    });
+
     // Every first try on the live database fails, once an install has moved the service.
     const failsOnce = `case "$*" in *userdata/statev2.sqlite*) if [ -e "$HOME/.t3/fork-install/run/started" ]; then
       if [ -e "$HOME/tried" ]; then rm "$HOME/tried"; else touch "$HOME/tried" "$HOME/failed-once"; exit 14; fi; fi ;; esac`;
