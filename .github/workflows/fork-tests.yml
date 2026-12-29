@@ -82,8 +82,9 @@ jobs:
       - *checkout
       - *setup
 
+      # The whole browser too, not only its headless shell: serviceWorker.test.ts shows notifications.
       - name: Install Chromium
-        run: node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
+        run: node apps/web/node_modules/playwright/cli.js install --with-deps chromium
 
       - name: Test
         run: scripts/fork/ci-tests.sh "$RUNNER_TEMP/reports" @t3tools/web --shard ${{ matrix.shard }}/${{ strategy.job-total }}

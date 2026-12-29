@@ -1,3 +1,5 @@
+// The app's own font where macOS's is missing, as main.tsx loads it: another one is wider.
+import "@fontsource-variable/inter";
 import "~/index.css";
 import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, vi } from "vite-plus/test";
@@ -140,7 +142,9 @@ it("holds four full panels on a 1366 x 860 screen beside the sidebar, with nothi
     screen.container.firstElementChild!,
     ...screen.container.querySelectorAll("section"),
   ];
-  expect(parts.map(overflow).filter((one) => one.down > 0 || one.across > 0)).toEqual([]);
+  await document.fonts.ready;
+  const cut = parts.map(overflow).filter((one) => one.down > 0 || one.across > 0);
+  expect(cut.map((one) => JSON.stringify(one))).toEqual([]);
 });
 
 it("is one column at 390 px, its counts on top and every button 44 px", async () => {
