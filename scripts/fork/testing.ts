@@ -298,12 +298,14 @@ if (args[0] === "i") {
         if (how === "dies" || (how === "vanishes" && named.length > 0)) { console.log("Killed: 9"); process.exit(137); }
         const alone = named.length > 0;
         // lonely fails when its file runs alone, crowded when not; a package's name passes there only.
-        const fails = ["fail", "vanishes", "why"].includes(how) || how === (alone ? "lonely" : "crowded") || (how === "unmended" && !mended) || (/^[ab]$/.test(how) && how !== pkg);
+        const fails = ["fail", "vanishes", "why"].includes(how) || how === (alone ? "lonely" : "crowded") || (how === "strays" && !alone) || (how === "unmended" && !mended) || (/^[ab]$/.test(how) && how !== pkg);
         // gated is skipped where the checkout holds a file \`gate\`.
         const status = fails ? "failed" : how === "skip" || (how === "gated" && fs.existsSync(path.join(root, "gate"))) ? "skipped" : "passed";
         const why = how === "why" ? fs.readFileSync(path.join(root, "why.txt"), "utf8").trim() : title;
         // It passes, with an error no test caught.
         if (how === "outside") outside.push(path.relative(pkg === null ? root : path.join(root, "pkgs", pkg), name));
+        // Alone it passes, with an error that names no file.
+        if (how === "strays" && alone) outside.push(null);
         failed ||= status === "failed";
         assertionResults.push({ ancestorTitles: [...group], title, status, failureMessages: status === "failed" ? ["Error: " + why + "\\n    at x"] : [] });
       }
@@ -311,7 +313,7 @@ if (args[0] === "i") {
     });
     if (outside.length > 0) {
       console.log("Vitest caught " + outside.length + " unhandled error" + (outside.length > 1 ? "s" : "") + " during the test run.");
-      for (const file of outside) console.log('\\n⎯⎯ Uncaught Exception ⎯⎯\\nError: loose\\n\\nThis error originated in "' + file + '" test file. It');
+      for (const file of outside) console.log('\\n⎯⎯ Uncaught Exception ⎯⎯\\nError: loose\\n' + (file === null ? "" : '\\nThis error originated in "' + file + '" test file. It'));
     }
     const report = args.find((arg) => arg.startsWith("--outputFile.json=")).slice("--outputFile.json=".length);
     fs.writeFileSync(report, JSON.stringify({ testResults }));
@@ -449,12 +451,14 @@ export const fakeGitHub = (
     });
     if (withheld !== true)
       NodeChildProcess.execFileSync("zip", ["-qj", NodePath.join(at, `zip-${id}`), ...reports]);
-    // As `gh run view --log` prints it: the job, the step and the time before each line.
+    // As `gh run view --log` prints it (2.107.0, 2026-12-29): no step's name, the time before each line,
+    // and `^[` for the escape a colour starts with.
     put(
       `log-${id}`,
       log
+        .replaceAll("\u001b", "^[")
         .split("\n")
-        .map((line) => `job\tTest\t2026-12-29T02:51:00.0000000Z ${line}\n`)
+        .map((line) => `job\tUNKNOWN STEP\t2026-12-29T02:51:00.0000000Z ${line}\n`)
         .join(""),
     );
   }

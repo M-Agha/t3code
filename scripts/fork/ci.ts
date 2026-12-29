@@ -11,7 +11,7 @@ import { git } from "./git.ts";
 import { joinReports, nodeEnv, readReport, type Report, type UnitRun } from "./suite.ts";
 
 const WORKFLOW = "fork-tests.yml";
-/** The workflow's step that runs the tests: its reports and its log say why it failed. */
+/** The workflow's step that runs the tests: its reports say why it failed. */
 const TEST_STEP = "Test";
 
 interface Run {
@@ -164,16 +164,20 @@ const jobsOf = (repo: string, run: Run): Tried => {
     throw new Error(`only ${jobs.length} of the ${total} jobs of ${run.url} were read`);
   return { run, jobs };
 };
-/** A job's test log by package folder (its `##[group]`), and whole; the workflow escapes what is not ASCII. */
+/**
+ * A job's log by package folder (its `##[group]`), and whole; the workflow escapes what is not ASCII. gh
+ * names no line's step (2.107.0 prints "UNKNOWN STEP"), so the other steps' lines are in it.
+ */
 const testLog = (repo: string, job: Job): ((label: string) => string) => {
-  const text = gh("run", "view", "--job", String(job.id), "--log", "-R", repo)
+  const said = gh("run", "view", "--job", String(job.id), "--log", "-R", repo)
     .toString()
     .split("\n")
-    .flatMap((line) => {
-      const [, step = "", said = ""] = /^[^\t]*\t([^\t]*)\t\S+ ?(.*)$/.exec(line) ?? [];
-      return step === TEST_STEP ? [said] : [];
-    })
+    .flatMap((line) => /^[^\t]*\t[^\t]*\t\S+ ?(.*)$/.exec(line)?.[1] ?? []);
+  if (said.length === 0) throw new Error(`nothing of ${job.name}'s log could be read`);
+  const text = said
     .join("\n")
+    // gh prints the escape a colour starts with as two plain characters.
+    .replaceAll("^[[", "\u001b[")
     .replace(/\\u([0-9a-f]{4})/g, (_, code: string) => String.fromCodePoint(parseInt(code, 16)));
   const groups = new Map(
     text.split(/^##\[group\]/m).map((part) => {
