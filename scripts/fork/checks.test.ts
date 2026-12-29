@@ -46,6 +46,9 @@ describe("check:changed's steps", () => {
       deferred: [],
       failed: [],
     });
+    // Without its summary no step is known, so a deferral excuses nothing.
+    const unsummed = output.replace("check:changed summary", "summary");
+    expect(checkSteps(unsummed, "deferred, run 1")).toEqual({ kept: [], deferred: [], failed: [] });
     // A word upstream may add for a step that did not pass is no pass, whatever stands in its time's
     // place; and a table that a step prints is none of the summary's.
     expect(

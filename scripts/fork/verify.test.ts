@@ -501,7 +501,7 @@ PATH='${process.env.PATH}' exec git "$@"
       expect(broken.status).toBe(1);
       expect(broken.out).toContain("- [ ] check:changed failed (its output is above)");
       const two = script(
-        'console.log("  FAIL  i18n  0.1s\\n  FAIL  knip  0.1s");\nprocess.exit(1);\n',
+        'console.log("check:changed summary\\n  FAIL  i18n  0.1s\\n  FAIL  knip  0.1s");\nprocess.exit(1);\n',
       );
       expect(two.status).toBe(1);
       expect(two.out).toContain("check:changed failed: i18n, knip");
