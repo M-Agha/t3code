@@ -114,7 +114,7 @@ import { getProviderSummary } from "@t3tools/client-runtime/provider-status";
 import { AddProviderInstanceDialog } from "../settings/AddProviderInstanceDialog";
 import { useDesktopCliCommand } from "../settings/CliCommandSettingsRow";
 import { useTelemetryLockedOffMessage } from "../settings/TelemetrySettings";
-import { telemetryFleet } from "~/lib/telemetryFleet";
+import { useTelemetryOffMessage } from "../settings/useTelemetryOffMessage";
 import { TerminalViewport } from "../ThreadTerminalDrawer";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import {
@@ -448,20 +448,15 @@ function WelcomeHeadline({
 }
 
 function TelemetryNotice({ environmentId }: { readonly environmentId: EnvironmentId }) {
-  const gt = useGT();
+  // Fork (Telemetry off by default): Off, with no lock, until the owner picks a level.
+  const offHere = useTelemetryOffMessage(environmentId);
   const messages = useMessages();
   const lockedOff = useTelemetryLockedOffMessage();
-  // Fork ("Telemetry off by default"): the level is Off with no lock until the owner picks one.
-  const off = useAtomValue(telemetryFleet.hostsAtom).some(
-    (host) => host.environmentId === environmentId && host.status?.effectiveTier === "off",
-  );
   const telemetryOff =
-    managedTelemetryOffMessage(useManagedPolicy(environmentId), messages) ??
-    lockedOff ??
-    (off ? gt`Telemetry is off on this computer.` : undefined);
+    managedTelemetryOffMessage(useManagedPolicy(environmentId), messages) ?? lockedOff;
   return (
     <p className="mt-auto pt-12 text-2xs leading-relaxed text-muted-foreground/70">
-      {telemetryOff === undefined ? (
+      {(telemetryOff ?? offHere) === undefined ? (
         <T>
           T3 Code collects pseudonymous product usage data to improve the app. To change the level
           or turn it off, open Settings. For details, see the{" "}
@@ -477,7 +472,7 @@ function TelemetryNotice({ environmentId }: { readonly environmentId: Environmen
         </T>
       ) : (
         <>
-          {telemetryOff}{" "}
+          {telemetryOff ?? offHere}{" "}
           <T>
             See the{" "}
             <a
