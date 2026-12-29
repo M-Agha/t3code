@@ -128,6 +128,7 @@ reasons are the ones they accepted.
 | `(fork) phone: menus, the palette, the sidebar's foot and Submit take a finger`                       | Tundra on the phone           |
 | `(fork) phone: a reply's time is not cut beside its buttons`                                          | Tundra on the phone           |
 | `(fork) phone: Undo and Back in the sidebar and the palette take a finger`                            | Tundra on the phone           |
+| `(fork) phone: a sent message's buttons wrap, and a code block keeps its own`                         | Tundra on the phone           |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
@@ -3581,16 +3582,17 @@ Safari: what only a device can show is in each item.
   each 28.5 px, as upstream's 32 px buttons are squeezed there too. The foot's badges stay on their icons.
   The icons leave Undo ("Settled, ⌘Z to undo") no room, so on touch it has a line above them while it
   stands. A palette submenu's Back grows away from the field's text, so a tap on the text is no Back.
-  With the fork's two a reply has five or six such buttons, so on touch they stand without a gap and its time
-  wraps whole below them where the lane is narrow (`AssistantMessageMeta`).
+  With the fork's two a reply has five or six such buttons, so on touch they stand without a gap, and
+  where the lane is narrow its time wraps whole below them (`AssistantMessageMeta`); a sent message's
+  time stands above its buttons there.
   Left as upstream has them: the sidebar's rows.
   Test: `ThreadDecisions.question-panel.browser.test.tsx`,
   "on a touch screen, a reply's actions, the question card and the composer are 44 px targets"
   (phone and iPad: every button at least 44 px, none overlapping) and "with a mouse, a reply's
   actions and the card's controls keep their size" (the answers too);
   `ThreadPinned.browser.test.tsx`, "on a phone a sent message's pin button is a 44 px target";
-  `ChatView.fork.browser.test.tsx`, from "the dot of the sidebar's foot stays on its icon" to
-  "a reply's time of yesterday is whole, on one line"; and the
+  `ChatView.fork.browser.test.tsx`, from "the dot of the sidebar's foot stays on its icon" to "a reply's
+  time of today stands beside its five buttons"; and the
   rule "a finger has 44 px of it" on every main screen, below. Device
   only: how a real finger lands.
 - **The header on a phone.** The four header toggles were 32 px, and the three on the right took

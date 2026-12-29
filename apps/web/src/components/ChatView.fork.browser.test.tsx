@@ -2098,7 +2098,7 @@ it.each([
 async function openHeader(
   size: { readonly width: number; readonly height: number },
   touch: boolean,
-  origin: Pick<FakeThread, "linkOrigin"> = {},
+  origin: Partial<Pick<FakeThread, "linkOrigin" | "items">> = {},
 ): Promise<AsyncDisposable> {
   const stack = new AsyncDisposableStack();
   onTestFinished(() => stack.disposeAsync());
@@ -2304,6 +2304,56 @@ it.each([
   expect(undo).toHaveBeenCalledOnce();
 });
 
+/**
+ * The row's buttons, with copies of its first up to `count`: this fixture draws no Pin, and "Edit from
+ * here" wants a checkpoint of the provider's.
+ */
+function withButtons(row: Element, count: number): ReadonlyArray<DOMRect> {
+  const buttons = () => [...row.querySelectorAll("button")];
+  for (let have = buttons().length; have < count; have++) {
+    buttons()[0]!.before(buttons()[0]!.cloneNode(true));
+  }
+  expect(buttons()).toHaveLength(count);
+  return buttons().map((one) => one.getBoundingClientRect());
+}
+
+it("on a 320 px phone a sent message's four buttons leave yesterday's time whole", async () => {
+  onTestFinished(() => void vi.useRealTimers());
+  vi.setSystemTime(new Date("2026-03-18T19:12:28.000Z"));
+  await using _header = await openHeader({ width: 320, height: 640 }, true);
+  const time = page.getByText(/^yesterday at \d+:\d\d/).first();
+  await expect.element(time).toBeVisible();
+  const buttons = withButtons(time.element().nextElementSibling!, 4);
+  for (const box of [...buttons, time.element().getBoundingClientRect()]) {
+    expect(box.left).toBeGreaterThanOrEqual(0);
+    expect(box.right).toBeLessThanOrEqual(320);
+  }
+  for (const box of buttons) expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+});
+
+it("on a phone's touch screen a code block in a sent message keeps its own buttons", async () => {
+  await using _header = await openHeader(PHONE, true, {
+    items: threadWithHistory("thread-header", 1).items.map((item) =>
+      item.type === "user_message" ? { ...item, text: "```ts\nconst a = 1;\n```" } : item,
+    ),
+  });
+  const copy = page.getByRole("button", { name: "Copy code" });
+  await expect.element(copy).toBeVisible();
+  expect(copy.element().closest("[data-user-message-bubble]")).not.toBeNull();
+  expect(copy.element().getBoundingClientRect().height).toBeLessThan(44);
+});
+
+it("on a 320 px phone a reply's time of today stands beside its five buttons", async () => {
+  onTestFinished(() => void vi.useRealTimers());
+  vi.setSystemTime(new Date("2026-03-17T20:00:00.000Z"));
+  await using _header = await openHeader({ width: 320, height: 640 }, true);
+  const time = page.getByText(/^\d+:\d\d/).last();
+  await expect.element(time).toBeVisible();
+  const row = time.element().parentElement!;
+  withButtons(row, 5);
+  expect(row.getBoundingClientRect().height).toBe(44);
+});
+
 it("on a 360 px phone's touch screen a reply's time of yesterday is whole, on one line", async () => {
   // The fixture's reply, a day later.
   onTestFinished(() => void vi.useRealTimers());
@@ -2311,6 +2361,7 @@ it("on a 360 px phone's touch screen a reply's time of yesterday is whole, on on
   await using _header = await openHeader({ width: 360, height: 780 }, true);
   const time = page.getByText(/^yesterday at \d+:\d\d/).last();
   await expect.element(time).toBeVisible();
+  withButtons(time.element().parentElement!, 5);
   const lane = time.element().closest(".chat-content-lane")!.getBoundingClientRect();
   const range = document.createRange();
   range.selectNodeContents(time.element());

@@ -60,9 +60,14 @@
     min-height: 44px;
   }
 
-  /* Copy, Copy prompt link, Edit from here and Pin under a sent message. */
-  [data-message-role="user"] .gap-0\.5 > button {
+  /* Copy, Copy prompt link, Edit from here and Pin under a sent message, not a code block's in it.
+     Four of them and a long time are wider than a small phone: the time then stands above. */
+  [data-message-role="user"] .gap-0\.5:not([data-user-message-bubble] *) > button {
     min-width: 44px;
     min-height: 44px;
+  }
+  [data-message-role="user"] div:has(> p + .gap-0\.5) {
+    flex-wrap: wrap;
+    flex-shrink: 1;
   }
 }
