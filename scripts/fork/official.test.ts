@@ -647,6 +647,62 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
       }
     });
 
+    it("decides on the database once: one that shuts after its messages were looked at stays where it is", async () => {
+      const box = made.box();
+      box.file("no-migration");
+      await cutLate(box);
+      box.file(`mute-${NEW.fork}`);
+      box.says("after the cut");
+      // From the moment the undo has taken the new app out.
+      box.on(
+        "sqlite3",
+        'case "$*" in *userdata/statev2.sqlite*) [ ! -e "$HOME/.t3/fork-install/run/new.app" ] || exit 14 ;; esac',
+      );
+      expect(await box.official(["repair"])).toMatchObject({ code: 0 });
+      box.remove("home/on/sqlite3");
+      expect(box.state()).toMatchObject({ server: OLD.fork, unfinished: [] });
+      expect(box.state().database.messages).toContain("after the cut");
+      expect((await box.official(["install", NEW.fork])).code).toBe(1);
+      expect(box.state().database.messages).toContain("after the cut");
+      expect([...aside(box, "failed"), ...aside(box, "unread")]).toEqual([]);
+    });
+
+    it("goes by what it reads once the server has stopped, when the database did not open before", async () => {
+      const whileServed =
+        'case "$*" in *userdata/statev2.sqlite*) [ ! -e "$HOME/service-loaded" ] || exit 14 ;; esac';
+      const box = made.box();
+      const before = box.state();
+      await cutLate(box);
+      box.file(`mute-${NEW.fork}`);
+      box.on("sqlite3", whileServed);
+      expect(await box.official(["repair"])).toMatchObject({ code: 0 });
+      expect(box.state()).toEqual(before);
+      expect(aside(box, "unread"), "it was read, so no result has to name it").toEqual([]);
+      expect(aside(box, "failed")).toHaveLength(1);
+
+      const other = made.box();
+      await cutLate(other);
+      other.file(`mute-${NEW.fork}`);
+      other.says("after the cut");
+      other.on("sqlite3", whileServed);
+      const cut_off = other.state();
+      expect((await other.official(["repair"])).out).toContain("T3 needs you");
+      expect(other.state()).toEqual(cut_off);
+      expect([...aside(other, "failed"), ...aside(other, "unread")]).toEqual([]);
+
+      // Nor is one replaced whose schema turns out to be the old one's.
+      const same = made.box();
+      same.file("no-migration");
+      await cutLate(same);
+      same.file(`mute-${NEW.fork}`);
+      same.says("after the cut");
+      same.on("sqlite3", whileServed);
+      expect(await same.official(["repair"])).toMatchObject({ code: 0 });
+      expect(same.state()).toMatchObject({ server: OLD.fork, unfinished: [] });
+      expect(same.state().database.messages).toContain("after the cut");
+      expect([...aside(same, "failed"), ...aside(same, "unread")]).toEqual([]);
+    });
+
     // Every first try on the live database fails, once an install has moved the service.
     const failsOnce = `case "$*" in *userdata/statev2.sqlite*) if [ -e "$HOME/.t3/fork-install/run/started" ]; then
       if [ -e "$HOME/tried" ]; then rm "$HOME/tried"; else touch "$HOME/tried" "$HOME/failed-once"; exit 14; fi; fi ;; esac`;

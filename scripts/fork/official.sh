@@ -330,20 +330,26 @@ written_since() {
 }
 # The owner may have worked on the new server for hours, after a power cut above all, or written in the
 # minutes it was asked. Then no script goes back: what they wrote is worth more than the old version.
+# What it finds is the decision restore_database goes by. Asked again there, a database that no longer
+# opens would read as one with another schema, and its messages would not have been looked at.
+restore=""
 keep_what_was_written() {
-  if must_restore && written_since; then
+  restore=""
+  must_restore || return 0
+  restore=yes
+  if written_since; then
     start_service
     fail "T3 needs you: its new version ($(cat "$run/to")) does not answer as it should, and going back would lose messages written since, so nothing was undone. Ask an agent to look (FORK.md, \"T3 needs you\"), or try again with: $self repair"
   fi
 }
 # A clone where the disk can (APFS), which takes no time and no room.
 copy() { cp -c "$1" "$2" 2>/dev/null || cp "$1" "$2"; }
-# The database from before, where must_restore says so. What it was is kept aside whole, never deleted
-# here. The last `mv` swaps the two in one step: with no database there for a moment, a power cut in it
-# would have the server that starts at the next login begin an empty one.
+# The database from before, where the last keep_what_was_written found it is needed. What it was is kept
+# aside whole, never deleted here. The last `mv` swaps the two in one step: with no database there for a
+# moment, a power cut in it would have the server that starts at the next login begin an empty one.
 restore_database() {
   local aside suffix
-  must_restore || return 0
+  [ -n "$restore" ] || return 0
   if [ ! -e "$run/database" ]; then
     # Its own time, not the install's: an undo may put the database back twice.
     date +%Y%m%d_%H%M%S >"$run/restored"
@@ -376,8 +382,8 @@ restore_database() {
   fi
 }
 # Names end in the time, so the oldest come first. Three backups; of the databases moved aside, the
-# last. Those were read, and hold no message of the owner's (keep_what_was_written). One that nobody
-# could read has a name of its own (unread-db_), and stays until a person has looked.
+# last. Those hold no message of the owner's that the one put back lacks: keep_what_was_written compared
+# them in the look that had them moved. One that nobody could read has a name of its own (unread-db_), and stays until a person has looked.
 trim() {
   set -- "$work/backups"/statev2.sqlite_*
   while [ $# -gt 3 ]; do
