@@ -313,16 +313,27 @@ export function AssistantCitationChip({
         if (anchor || source === undefined) setPencil({ ...fallback(), source: anchor });
       };
       reconnect();
+      // Fork (Cite with a finger): nothing scrolls for a quote that is gone, so its closing composer tells.
+      const stopResize = observeResize(trigger, () =>
+        setPencil((current) =>
+          current && current.contextElement !== fallback().contextElement
+            ? { ...fallback(), source: current.source }
+            : current,
+        ),
+      );
       const timeline =
         view.document.querySelector(
           `[data-thread-find-key="${CSS.escape(scopedThreadKey(citation))}"]`,
         ) ??
         trigger.closest("[data-chat-canvas]")?.querySelector("[data-timeline-loading]")
           ?.parentElement;
-      if (!timeline) return;
+      if (!timeline) return stopResize;
       const observer = new MutationObserver(reconnect);
       observer.observe(timeline, { childList: true, subtree: true });
-      return () => observer.disconnect();
+      return () => {
+        observer.disconnect();
+        stopResize();
+      };
     }
     const { viewport, range, source: message } = source;
     const stopObserving = observeAssistantCitationCommentSource({

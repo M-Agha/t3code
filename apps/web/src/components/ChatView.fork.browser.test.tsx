@@ -2150,7 +2150,10 @@ it("the comment box of a quote takes words with the keyboard up", async () => {
   expect(draft?.prompt).toContain("comment=too+vague");
 });
 
-it("the comment box stands on the composer that closes under it", async () => {
+it.each([
+  ["scrolled away", () => {}],
+  ["gone", (line: Element) => void ((line.firstChild as Text).data = "Something else.")],
+])("the comment box stands on the composer that closes under it, its quote %s", async (_, lose) => {
   await openReplyToHold("thread-cite-e");
   // A phone on its side has the composer open.
   await page.viewport(PHONE.height, PHONE.width);
@@ -2168,6 +2171,7 @@ it("the comment box stands on the composer that closes under it", async () => {
   await expect.element(commentBox).toBeVisible();
   const closed = () => document.querySelector('[data-chat-composer-mobile-collapsed="true"]');
   expect(closed()).toBeNull();
+  lose(line);
   // Upright with the keyboard up, the quote scrolled away; then the field lets go of the keyboard.
   await page.viewport(PHONE.width, 520);
   await chatAtRest();

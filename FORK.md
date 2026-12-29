@@ -143,6 +143,7 @@ reasons are the ones they accepted.
 | `(fork) phone: a quote's comment box stays when the keyboard scrolls the quote away`                  | Tundra on the phone           |
 | `(fork) phone: the Cite bar stays under a finger, whatever the turn, the chat or the page does`       | Tundra on the phone           |
 | `(fork) phone: a quote's comment box follows a composer that closes under it`                         | Tundra on the phone           |
+| `(fork) phone: the comment box follows a closing composer when its quote is gone`                     | Tundra on the phone           |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
