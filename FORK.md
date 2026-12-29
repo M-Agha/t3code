@@ -5273,6 +5273,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
      - Early resume on room (its section): `apps/server/src/orchestration-v2/usageLimitRecovery.ts`,
        `apps/server/src/orchestration-v2/UsageLimitRecoveryWorker.test.ts` (`ProviderRegistry.layerEmpty`)
        and `apps/server/src/orchestration-v2/ProjectionStore.test.ts` (two fields a candidate row has).
+     - Tests on GitHub (no feature): `apps/web/src/components/chat/MessagesTimeline.browser.test.tsx`
+       ("MessagesTimeline citations"): a slow page can scroll too late after one wheel, so the test sends more.
      - Tooling: `vite.config.ts` and `knip.jsonc` (rule 4's exemptions, `knip.jsonc`'s in the root `ignoreIssues`;
        it also lists the
        upgrade workflow as an entry of `evals`; since 6559 the lint exemptions sit at the end of
