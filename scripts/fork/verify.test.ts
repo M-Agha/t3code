@@ -164,7 +164,7 @@ describe("verify, in a repo of its own", () => {
         commit("(fork) a fix", { "pkgs/a/new.test.ts": 'it("breaks", "fail");\n' });
         const { status, stdout, out } = verify([]);
         expect(status, out).toBe(1);
-        expect(out).not.toContain("Nothing to resume");
+        expect(out).not.toMatch(/Nothing to resume|starts over|run vp i if|does not start here/);
         const sorted = stdout.slice(stdout.indexOf("== The suite, sorted"));
         expect(sorted).toMatch(
           /1 new failures:[^\n]*\n {2}- \[ \] a: pkgs\/a\/new\.test\.ts > breaks: Error: breaks\n/,
@@ -225,9 +225,12 @@ describe("verify, in a repo of its own", () => {
   });
   it("lists what the merge left to read: who resolved each conflict, and each changed fork patch", () => {
     mergedRepo(
-      ({ git, commit, verify }) => {
+      ({ git, write, commit, sync, verify }) => {
+        write("slipped-in.ts", "");
+        git("add", "slipped-in.ts");
+        git("commit", "-q", "--amend", "--no-edit");
         const merged = git("rev-parse", "HEAD");
-        commit("(fork) another picture", { "logo.bin": "\0again" });
+        commit("(fork) another picture", { "logo.bin": "\0again", "pnpm-lock.yaml": "" });
         // Another machine's work, pulled in after the upgrade: a newer merge, and not the target's.
         git("switch", "-qc", "elsewhere", "HEAD^");
         commit("(fork) from the other machine", { "other.ts": "" });
@@ -238,7 +241,14 @@ describe("verify, in a repo of its own", () => {
         expect(out).toContain(
           `git show --remerge-diff ${merged.slice(0, 11)}: how each conflict was resolved`,
         );
+        expect(out).toContain("run vp i if you have not since the merge");
         expect(out).toContain("- [ ] a.ts: merged by mergiraf alone");
+        expect(out).toContain("- [ ] slipped-in.ts: changed in the merge where nothing conflicted");
+        const plain = sync(["verify", "--target", NEW, "--resume"]).out;
+        expect(plain).toContain(
+          "mergiraf does not start here, so what it solved alone is not marked",
+        );
+        expect(plain).toContain("- [ ] a.ts: resolved by hand");
         expect(out).toContain("- [ ] a.ts: the fork's own lines: 1 new, 1 gone");
         expect(out).toContain("- [ ] logo.bin: a binary file whose content differs");
         expect(out.split("a binary file whose content differs")).toHaveLength(2);
@@ -272,6 +282,17 @@ describe("verify, in a repo of its own", () => {
       },
       { next: { "pkgs/a/gone.test.ts": 'it("new upstream", "pass");\n' } },
     );
+  });
+  it("does not ask for a test file the fork had dropped before the merge", () => {
+    mergedRepo(({ dir, git, commit, sync, verify }) => {
+      git("reset", "-q", "--hard", "HEAD^1");
+      git("rm", "-q", "pkgs/b/b.test.ts");
+      commit("(fork) drop a test");
+      const merged = sync(["merge", "--target", NEW], { MERGIRAF: fakeMergiraf(dir) });
+      expect(merged.status, merged.out).toBe(0);
+      const { status, out } = verify([]);
+      expect(status, out).toBe(0);
+    });
   });
   it("counts upstream's stories, which the packages run as tests", () => {
     mergedRepo(
