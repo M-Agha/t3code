@@ -225,7 +225,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     if (!canPrepare || !trigger || !form || !view?.requestIdleCallback) return;
     const doc = trigger.ownerDocument;
     let idle: number | undefined;
-    if (!background && !isCoarsePointer && !preparedDocuments.has(doc)) {
+    if (!background && !focusRaisesKeyboard && !preparedDocuments.has(doc)) {
       idle = view.requestIdleCallback(() => {
         if (preparedDocuments.has(doc) || !trigger.checkVisibility({ visibilityProperty: true }))
           return;
@@ -249,7 +249,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       form.removeEventListener("pointerover", enter);
       form.removeEventListener("pointerleave", leave);
     };
-  }, [canPrepare, background, isCoarsePointer]);
+  }, [canPrepare, background, focusRaisesKeyboard]);
 
   const activeEntry =
     props.instanceEntries.find((entry) => entry.instanceId === props.activeInstanceId) ?? null;
