@@ -19,8 +19,6 @@ import * as PendingUploadOwners from "../src/assets/PendingUploadOwners.ts";
 import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
 import * as CheckpointStore from "../src/checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../src/config.ts";
-import * as DecisionJudge from "../src/decisions/DecisionJudge.ts";
-import * as ThreadDecisions from "../src/decisions/ThreadDecisions.ts";
 import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
 import * as GitWorkflow from "../src/git/GitWorkflowService.ts";
 import * as CommandReceiptStore from "../src/orchestration-v2/CommandReceiptStore.ts";
@@ -75,6 +73,7 @@ import * as LayoutCommandApprovals from "../src/workspace/LayoutCommandApprovals
 import * as TaskFolders from "../src/workspace/TaskFolders.ts";
 import * as TaskFolderStore from "../src/workspace/TaskFolderStore.ts";
 import * as WorkspacePaths from "../src/workspace/WorkspacePaths.ts";
+import { layerForkToolServices } from "./McpToolkitSupport.fork.ts";
 import * as ProviderReplayHarness from "./ProviderReplayHarness.ts";
 import { makeProviderSession, makeProviderThread } from "./PersistenceFixtures.ts";
 
@@ -144,11 +143,7 @@ const layerWorkspaceServices = Layer.mergeAll(
   SourceControlRepositoryService.layer,
   TextGeneration.layer,
   Layer.fresh(TaskFolders.layer),
-  // Fork: ThreadDecisions for t3_park, with its decision judge (FORK.md, "Parked items"). The
-  // judge's TextGeneration is the one above: layers memoize by reference.
-  ThreadDecisions.layer.pipe(
-    Layer.provide(DecisionJudge.layer.pipe(Layer.provide(TextGeneration.layer))),
-  ),
+  layerForkToolServices,
 ).pipe(Layer.provideMerge(layerProjectAndGit));
 
 const layerProjectOrchestration = Layer.mergeAll(
@@ -190,9 +185,7 @@ export const makeMcpTestBaseLayer = (options?: {
   readonly recoverOnStartup?: boolean;
   readonly databaseLayer?: ProviderReplayHarness.ProviderReplayLayerOptions["databaseLayer"];
   readonly adapterRegistry?: Layer.Layer<ProviderAdapterRegistry.ProviderAdapterRegistryV2>;
-  /** Also read by the runtime, such as `DelegateLaunches`' usage reads. */
   readonly providerRegistry?: Layer.Layer<ProviderRegistry.ProviderRegistry>;
-  readonly providerInstances?: ProviderReplayHarness.ProviderReplayLayerOptions["providerInstances"];
 }) => {
   const descriptor = options?.environmentDescriptor ?? defaultEnvironmentDescriptor;
   const layerConfig = ServerConfig.layerTest(options?.baseDir ?? process.cwd(), {
@@ -215,19 +208,12 @@ export const makeMcpTestBaseLayer = (options?: {
         : { runEffectWorker: options?.runEffectWorker ?? false }),
       ...(options?.managedPolicy !== undefined ? { managedPolicy: options.managedPolicy } : {}),
       ...(options?.settings !== undefined ? { settings: options.settings } : {}),
-      ...(options?.providerInstances !== undefined
-        ? { providerInstances: options.providerInstances }
-        : {}),
       continuationRequests: Layer.succeed(
         ProviderContinuationRequests.ProviderContinuationRequests,
         { offer: () => Effect.void, take: Effect.never },
       ),
     },
   );
-  const layerRuntime =
-    options?.providerRegistry === undefined
-      ? layerOrchestrator
-      : layerOrchestrator.pipe(Layer.provide(options.providerRegistry));
   const layerSecrets = ServerSecretStore.layer.pipe(
     Layer.provideMerge(layerConfig),
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -238,7 +224,7 @@ export const makeMcpTestBaseLayer = (options?: {
   );
   const layerThreads = ThreadManagementService.layer.pipe(
     Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
-    Layer.provideMerge(Layer.mergeAll(layerRuntime, layerSettings, layerManagedPolicy)),
+    Layer.provideMerge(Layer.mergeAll(layerOrchestrator, layerSettings, layerManagedPolicy)),
     Layer.provideMerge(EventSink.layer.pipe(Layer.provide(layerStores))),
     Layer.provideMerge(layerStores),
     Layer.provideMerge(layerSecrets),

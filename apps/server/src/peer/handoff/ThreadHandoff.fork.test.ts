@@ -1,0 +1,555 @@
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { CommandId, EventId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { THREAD_HANDOFF_ROWS_VERSION } from "@t3tools/contracts/threadDecisions";
+import { expect, it } from "@effect/vitest";
+import * as Fiber from "effect/Fiber";
+import * as Context from "effect/Context";
+import * as Queue from "effect/Queue";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+
+import * as AssetSigner from "../../assets/AssetSigner.ts";
+import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../../config.ts";
+import * as DecisionJudge from "../../decisions/DecisionJudge.ts";
+import * as ThreadDecisions from "../../decisions/ThreadDecisions.ts";
+import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
+import * as ServerHttp from "../../http.ts";
+import * as McpHttpServer from "../../mcp/McpHttpServer.ts";
+import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
+import * as EventSink from "../../orchestration-v2/EventSink.ts";
+import * as EventStore from "../../orchestration-v2/EventStore.ts";
+import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
+import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
+import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ThreadImportService from "../../orchestration-v2/ThreadImportService.ts";
+import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
+import {
+  type CapturedTurn,
+  makeCapturingCodexAdapter,
+} from "../../../testkit/CapturingCodexAdapter.ts";
+import * as McpToolkitSupport from "../../../testkit/McpToolkitSupport.ts";
+import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
+import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import * as DocumentText from "../../provider/DocumentText.ts";
+import * as ServerSettings from "../../serverSettings.ts";
+import * as VcsProcess from "../../vcs/VcsProcess.ts";
+import * as PeerForwarding from "../PeerForwarding.ts";
+import * as PeerLinks from "../PeerLinks.ts";
+import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "../PeerLinks.testkit.ts";
+import * as PeerMcpClient from "../PeerMcpClient.ts";
+import * as HandoffGit from "./HandoffGit.ts";
+import * as HandoffImport from "./HandoffImport.ts";
+import * as ThreadHandoff from "./ThreadHandoff.ts";
+
+// Fork-only (FORK.md, "Tracker rows on a handoff"). The two environments are ThreadHandoff.test.ts's,
+// cut to what these moves need, each with a Tracker of its own.
+
+const laptop = descriptorOf("environment-laptop", "Laptop");
+// A fork box, as every fork environment says it reads the Tracker rows a move carries.
+const box = descriptorOf("environment-box", "Box", {
+  forkThreadRows: THREAD_HANDOFF_ROWS_VERSION,
+});
+// The same box as an official build describes it: nothing about the fork's rows.
+const officialBox = descriptorOf("environment-box", "Box");
+
+// (fork) Each environment's Tracker, on its own database; nothing here reaches the judge.
+// Fresh: the test's layers share one memo map, and each environment has a database of its own.
+const layerDecisions = () =>
+  Layer.fresh(
+    ThreadDecisions.layer.pipe(
+      Layer.provide(
+        Layer.succeed(
+          DecisionJudge.DecisionJudge,
+          DecisionJudge.DecisionJudge.of({
+            judge: () => Effect.undefined,
+            find: () => Effect.undefined,
+            withdrawn: () => Effect.undefined,
+          }),
+        ),
+      ),
+    ),
+  );
+const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+
+const git = (cwd: string, args: ReadonlyArray<string>) =>
+  VcsProcess.VcsProcess.pipe(
+    Effect.flatMap((processes) =>
+      processes.run({
+        operation: "ThreadHandoff.test",
+        command: "git",
+        cwd,
+        args,
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: "Test",
+          GIT_AUTHOR_EMAIL: "test@example.com",
+          GIT_COMMITTER_NAME: "Test",
+          GIT_COMMITTER_EMAIL: "test@example.com",
+        },
+      }),
+    ),
+    Effect.map((result) => result.stdout),
+    Effect.orDie,
+  );
+
+/** An origin and the laptop's and the box's clones of it. */
+const makeRepos = Effect.gen(function* () {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-thread-handoff-" });
+  const origin = path.join(root, "origin.git");
+  const seed = path.join(root, "seed");
+  yield* fileSystem.makeDirectory(seed);
+  yield* git(root, ["init", "--quiet", "--bare", "--initial-branch=main", origin]);
+  yield* git(seed, ["init", "--quiet", "--initial-branch=main"]);
+  yield* fileSystem.writeFileString(path.join(seed, "app.ts"), "export const version = 1;\n");
+  yield* git(seed, ["add", "."]);
+  yield* git(seed, ["commit", "--quiet", "-m", "start"]);
+  yield* git(seed, ["remote", "add", "origin", origin]);
+  yield* git(seed, ["push", "--quiet", "origin", "main"]);
+  const laptopRepo = path.join(root, "laptop");
+  const boxRepo = path.join(root, "box");
+  yield* git(root, ["clone", "--quiet", origin, laptopRepo]);
+  yield* git(root, ["clone", "--quiet", origin, boxRepo]);
+  // A local remote names no repository to match on, so each clone knows the origin by a
+  // forge address that git rewrites to the local one.
+  const forgeUrl = "https://github.com/acme/handoff-app.git";
+  for (const repo of [laptopRepo, boxRepo]) {
+    yield* git(repo, ["remote", "set-url", "origin", forgeUrl]);
+    yield* git(repo, ["config", `url.${origin}.insteadOf`, forgeUrl]);
+  }
+  return { root, laptopRepo, boxRepo, origin, forgeUrl };
+});
+
+const seedProject = (id: string, workspaceRoot: string) =>
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const store = yield* ProjectStore.ProjectStoreV2;
+      yield* store.apply({
+        sequence: 1,
+        eventId: EventId.make(`seed-project:${id}`),
+        aggregateKind: "project",
+        aggregateId: ProjectId.make(id),
+        occurredAt: "2026-10-01T00:00:00.000Z",
+        commandId: null,
+        causationEventId: null,
+        correlationId: null,
+        metadata: {},
+        type: "project.created",
+        payload: {
+          projectId: ProjectId.make(id),
+          title: "app",
+          workspaceRoot,
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: "2026-10-01T00:00:00.000Z",
+          updatedAt: "2026-10-01T00:00:00.000Z",
+        },
+      });
+    }),
+  ).pipe(Layer.provide(ProjectStore.layer));
+
+/** What each test runs on: a test HTTP server, git, and Node. */
+const layerTestHost = Layer.mergeAll(NodeHttpServer.layerTest, VcsProcess.layer).pipe(
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+);
+
+/** A real orchestrator on an in-memory database, with a capturing provider. */
+const layerOrchestration = (
+  name: string,
+  workspace: string,
+  captured: Ref.Ref<ReadonlyArray<CapturedTurn>>,
+  holdTurn?: Effect.Effect<void>,
+) => {
+  const layerDatabase = SqlitePersistence.layerMemory;
+  const layerStores = Layer.mergeAll(
+    layerDatabase,
+    EventStore.layer.pipe(Layer.provideMerge(layerDatabase)),
+    ProjectionStore.layer.pipe(Layer.provideMerge(layerDatabase)),
+  );
+  const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
+    {
+      name,
+      runtimePolicyOverride: {
+        cwd: workspace,
+        approvalPolicy: "never",
+        sandboxPolicy: { type: "readOnly", access: { type: "fullAccess" }, networkAccess: false },
+      },
+    },
+    ProviderAdapterRegistry.layerSingle(
+      makeCapturingCodexAdapter(captured, {
+        response: `${name} replied.`,
+        modelSelection,
+        ...(holdTurn === undefined ? {} : { holdTurn }),
+      }),
+    ),
+    { databaseLayer: layerDatabase },
+  );
+  return ThreadManagement.layer.pipe(
+    Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
+    Layer.provideMerge(Layer.merge(layerOrchestrator, ServerSettings.layerTest())),
+    Layer.provideMerge(EventSink.layer.pipe(Layer.provide(layerStores))),
+    Layer.provideMerge(layerStores),
+  );
+};
+
+/** The box: its real tools on a real /mcp, with uploads, on its own repo. */
+const serveBox = (
+  boxRepo: string,
+  stateDir: string,
+  captured: Ref.Ref<ReadonlyArray<CapturedTurn>>,
+  descriptor = box,
+) =>
+  Effect.gen(function* () {
+    const core = yield* Layer.mergeAll(
+      Layer.merge(ThreadImportService.layer, layerDecisions()).pipe(
+        Layer.provideMerge(layerOrchestration("box", boxRepo, captured)),
+      ),
+      VcsProcess.layer,
+    ).pipe(
+      Layer.provide(NodeCrypto.layer),
+      // Not merged out: uploads are signed, stored and read with the served peer's own.
+      Layer.provide(
+        ServerSecretStore.layer.pipe(
+          Layer.provideMerge(ServerConfig.layerTest(process.cwd(), stateDir)),
+        ),
+      ),
+      Layer.provideMerge(NodeServices.layer),
+      Layer.build,
+    );
+    const layerCore = Layer.succeedContext(core);
+    // One signer for the tool that signs an upload URL and the route that checks it.
+    const layerUploads = Layer.succeedContext(
+      yield* Layer.mergeAll(AssetSigner.layer, DocumentText.layer).pipe(
+        Layer.provide(
+          ServerSecretStore.layer.pipe(
+            Layer.provideMerge(ServerConfig.layerTest(process.cwd(), stateDir)),
+          ),
+        ),
+        Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        Layer.build,
+      ),
+    );
+    const layerBoxEnv = Layer.succeed(ServerEnvironment.ServerEnvironment, {
+      getEnvironmentId: Effect.succeed(descriptor.environmentId),
+      getDescriptor: Effect.succeed(descriptor),
+    });
+    const layerBoxPeerLinks = PeerMcpClient.layer.pipe(
+      Layer.provideMerge(PeerLinks.layer),
+      Layer.provide(FetchHttpClient.layer),
+    );
+    const layerBoxSupport = McpToolkitSupport.layerMcpToolkitSupport.pipe(
+      Layer.provideMerge(seedProject("project:box", boxRepo)),
+      Layer.provide(ServerConfig.layerTest(process.cwd(), stateDir)),
+      Layer.provide(layerBoxPeerLinks),
+      Layer.provide(layerBoxEnv),
+      Layer.provide(FetchHttpClient.layer),
+    );
+    const tools = Layer.mergeAll(
+      McpHttpServer.layerOrchestratorToolkit,
+      McpHttpServer.layerProjectRegistration,
+      McpHttpServer.layerAttachmentToolkit,
+    ).pipe(
+      Layer.provide(HandoffImport.layer.pipe(Layer.provide(HandoffGit.layer))),
+      // (fork) The project tools take the box's Tracker rows into the box's own ThreadDecisions.
+      Layer.provide(
+        Layer.succeed(
+          ThreadDecisions.ThreadDecisions,
+          Context.get(core, ThreadDecisions.ThreadDecisions),
+        ),
+      ),
+      Layer.provide(layerBoxSupport),
+      Layer.provide(layerCore),
+      Layer.provide(layerUploads),
+      Layer.provide(NodeCrypto.layer),
+    );
+    const served = yield* servePeer(descriptor, tools, ServerHttp.layerAttachmentUploadRoute).pipe(
+      Effect.provide(Layer.merge(layerCore, layerUploads)),
+    );
+    return {
+      ...served,
+      orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
+      decisions: Context.get(core, ThreadDecisions.ThreadDecisions),
+    };
+  });
+
+/** The laptop: a real orchestrator with a thread mid-conversation, linked to the box. */
+const makeLaptop = (
+  laptopRepo: string,
+  captured: Ref.Ref<ReadonlyArray<CapturedTurn>>,
+  holdTurn?: Effect.Effect<void>,
+) =>
+  Effect.gen(function* () {
+    const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
+    const path = yield* Path.Path;
+    const core = yield* layerOrchestration("laptop", laptopRepo, captured, holdTurn).pipe(
+      Layer.provideMerge(
+        ServerSecretStore.layer.pipe(
+          Layer.provideMerge(
+            ServerConfig.layerTest(
+              process.cwd(),
+              path.join(path.dirname(laptopRepo), "laptop-state"),
+            ),
+          ),
+        ),
+      ),
+      Layer.provideMerge(NodeServices.layer),
+      Layer.build,
+    );
+    const layerHere = ThreadHandoff.layer.pipe(
+      Layer.provideMerge(PeerForwarding.layer),
+      Layer.provide(HandoffGit.layer),
+      // On the orchestrator's database, not the link store's, which is provided first.
+      Layer.provideMerge(layerDecisions().pipe(Layer.provide(Layer.succeedContext(core)))),
+      Layer.provide(McpToolkitSupport.layerMcpToolkitSupport),
+      Layer.provide(seedProject("project:laptop", laptopRepo)),
+      Layer.provide(
+        Layer.succeed(ServerEnvironment.ServerEnvironment, {
+          getEnvironmentId: Effect.succeed(laptop.environmentId),
+          getDescriptor: Effect.succeed(laptop),
+        }),
+      ),
+      Layer.provide(Layer.succeedContext(linking)),
+      Layer.provide(Layer.succeedContext(core)),
+      Layer.provide(VcsProcess.layer),
+      Layer.provide(NodeCrypto.layer),
+      // Uploads go to the box's own address, not the test server's.
+      Layer.provide(FetchHttpClient.layer),
+      Layer.provideMerge(NodeServices.layer),
+      Layer.fresh,
+    );
+    const here = yield* Layer.build(layerHere);
+    return {
+      links: Context.get(linking, PeerLinks.PeerLinks),
+      orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
+      threads: Context.get(core, ThreadManagement.ThreadManagementService),
+      handoff: Context.get(here, ThreadHandoff.ThreadHandoff),
+      decisions: Context.get(here, ThreadDecisions.ThreadDecisions),
+    };
+  });
+
+const threadId = ThreadId.make("thread:laptop-login");
+
+/** The laptop's thread: one finished turn about the bug, on the laptop's checkout. */
+const createThread = (
+  laptopEnv: Effect.Success<ReturnType<typeof makeLaptop>>,
+  laptopRepo: string,
+  id = threadId,
+) =>
+  laptopEnv.orchestrator.dispatch({
+    type: "thread.create",
+    createdBy: "user",
+    creationSource: "web",
+    commandId: CommandId.make(`command:create:${id}`),
+    threadId: id,
+    projectId: ProjectId.make("project:laptop"),
+    title: "Flaky login test",
+    modelSelection,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: laptopRepo,
+  });
+
+const seedThread = (laptopEnv: Effect.Success<ReturnType<typeof makeLaptop>>, laptopRepo: string) =>
+  Effect.gen(function* () {
+    yield* createThread(laptopEnv, laptopRepo);
+    yield* laptopEnv.orchestrator.dispatch({
+      type: "message.dispatch",
+      createdBy: "user",
+      creationSource: "web",
+      commandId: CommandId.make("command:send:laptop-login"),
+      threadId,
+      messageId: MessageId.make("message:laptop-login:1"),
+      text: "LAPTOP_QUESTION: why does the login test flake?",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+    });
+    yield* idle(laptopEnv.orchestrator, threadId);
+  });
+
+/** The thread's projection once `done` holds, read after each of its events. */
+const until = (
+  orchestrator: Orchestrator.OrchestratorV2["Service"],
+  id: ThreadId,
+  done: (projection: OrchestrationV2ThreadProjection) => boolean,
+) =>
+  orchestrator.streamStoredEvents.pipe(
+    Stream.filter((stored) => stored.event.threadId === id),
+    Stream.mapEffect(() => orchestrator.getThreadProjection(id)),
+    Stream.filter(done),
+    Stream.runHead,
+    Effect.flatMap(Effect.fromOption),
+    Effect.orDie,
+  );
+
+const idle = (orchestrator: Orchestrator.OrchestratorV2["Service"], id: ThreadId) =>
+  until(
+    orchestrator,
+    id,
+    (projection) =>
+      projection.runs.length > 0 &&
+      projection.runs.every(
+        (run) => !["queued", "starting", "running", "waiting", "preparing"].includes(run.status),
+      ),
+  );
+
+it.live.each([
+  { peer: "a fork, which reads them", descriptor: box, carried: true },
+  { peer: "an official build, which would refuse them", descriptor: officialBox, carried: false },
+  {
+    peer: "a fork reading another version of them",
+    descriptor: descriptorOf("environment-box", "Box", {
+      forkThreadRows: THREAD_HANDOFF_ROWS_VERSION + 1,
+    }),
+    carried: false,
+  },
+])("(fork) the Tracker's rows move with a thread only to $peer", ({ descriptor, carried }) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns, descriptor);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:send:laptop-login:2"),
+        threadId,
+        messageId: MessageId.make("message:laptop-login:2"),
+        text: "And on CI?",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* idle(a.orchestrator, threadId);
+
+      // On the laptop: every message pinned, an item parked, an artifact linked.
+      const sent = (yield* a.orchestrator.getThreadProjection(threadId)).messages;
+      expect(sent.map((message) => message.text)).toEqual([
+        "LAPTOP_QUESTION: why does the login test flake?",
+        "And on CI?",
+      ]);
+      for (const message of sent) {
+        yield* a.decisions.setPinned({ threadId, messageId: message.id, pinned: true });
+      }
+      yield* a.decisions.park({
+        threadId,
+        items: [{ kind: "me", text: "Check the CI logs." }],
+        parkedBy: "user",
+      });
+      yield* a.decisions.linkArtifact({ threadId, url: "https://claude.ai/artifact/loginNotes" });
+      // Read up to date, as the move's own sync leaves it.
+      yield* a.decisions.sync(threadId);
+      const before = yield* a.decisions.snapshot(threadId);
+
+      const moved = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      if (moved.state !== "departed") return yield* Effect.die("not departed");
+
+      // On the box: the same rows, the pins on that copy's own messages; or none at all.
+      const there = yield* b.decisions.snapshot(moved.threadId);
+      expect(there.pinned.map((pin) => [pin.messageId, pin.role, pin.firstLine])).toEqual(
+        carried
+          ? [
+              [`${moved.threadId}:000000`, "user", sent[0]?.text],
+              [`${moved.threadId}:000001`, "user", sent[1]?.text],
+            ]
+          : [],
+      );
+      expect(there.parked.map((item) => [item.text, item.state, item.parkedBy])).toEqual(
+        carried ? [["Check the CI logs.", "open", "user"]] : [],
+      );
+      expect(there.artifacts.map((artifact) => artifact.url)).toEqual(
+        carried ? ["https://claude.ai/artifact/loginNotes"] : [],
+      );
+      // The laptop's copy keeps its rows: it is read-only, not gone.
+      expect(yield* a.decisions.snapshot(threadId)).toEqual(before);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live(
+  "a carried pin names its message, though the subagents' reports are imported before it",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const { root, laptopRepo, boxRepo } = yield* makeRepos;
+        const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+        const releases = yield* Queue.unbounded<void>();
+        const a = yield* makeLaptop(laptopRepo, turns, Queue.take(releases));
+        yield* linkTo(a.links, b, "full-access");
+        const seeding = yield* seedThread(a, laptopRepo).pipe(Effect.forkScoped);
+        const asked = (yield* until(a.orchestrator, threadId, (projection) =>
+          projection.runs.some((run) => run.status === "running"),
+        )).runs.at(-1)!;
+        yield* a.orchestrator.dispatch({
+          type: "delegated_task.request",
+          commandId: CommandId.make("command:delegate:laptop-login"),
+          parentThreadId: threadId,
+          parentRunId: asked.id,
+          parentNodeId: asked.rootNodeId!,
+          task: "SUBAGENT_TASK: bisect the flake",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          completionWake: "always",
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        // The thread's own turn ends; its subagent is still at work.
+        yield* Queue.offer(releases, undefined);
+        yield* Fiber.join(seeding);
+        // Dispose before stopping so the completion cannot wake the parent during the move.
+        const [task] = (yield* a.orchestrator.getThreadProjection(threadId)).subagents;
+        yield* a.orchestrator.dispatch({
+          type: "delegated_task.completion-delivery.dispose",
+          commandId: CommandId.make("command:delegate:laptop-login:dispose"),
+          parentThreadId: threadId,
+          taskId: task!.id,
+        });
+        yield* a.threads.stopDelegatedTasks({
+          threadId,
+          commandId: CommandId.make("command:delegate:laptop-login:stop"),
+        });
+        yield* until(a.orchestrator, threadId, (projection) =>
+          ["cancelled", "interrupted"].includes(projection.subagents[0]?.status ?? ""),
+        );
+        // A pin is carried by its message's place in the import, and since 6253 upstream puts the
+        // reports ahead of the last exchange.
+        const [asked0] = (yield* a.orchestrator.getThreadProjection(threadId)).messages;
+        yield* a.decisions.setPinned({ threadId, messageId: asked0!.id, pinned: true });
+        yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+        const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+        if (moved?.state !== "departed") return yield* Effect.die("the thread did not move");
+        const there = yield* idle(b.orchestrator, moved.threadId);
+        const reports = there.messages.find((message) =>
+          message.text.includes("Task: SUBAGENT_TASK: bisect the flake"),
+        );
+        const pins = (yield* b.decisions.snapshot(moved.threadId)).pinned;
+        const askedThere = there.messages.find((message) => message.text === asked0!.text);
+        expect(pins.map((pin) => [pin.messageId, pin.firstLine])).toEqual([
+          [askedThere!.id, asked0!.text],
+        ]);
+        expect(there.messages.indexOf(askedThere!)).toBeGreaterThan(
+          there.messages.indexOf(reports!),
+        );
+      }),
+    ).pipe(Effect.provide(layerTestHost)),
+);
