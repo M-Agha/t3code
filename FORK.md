@@ -5454,10 +5454,11 @@ it fails instead. The steps below are what the script encodes and what stays a p
      When a Linux job is red while a Mac's still waits, its log cannot be read yet: `verify` says so
      and names `gh run cancel <run>`. A test that failed there and passes here alone fails `verify`,
      since only GitHub can settle it: rerun its failed jobs (`gh run rerun <run> --failed`), then
-     `verify --resume`. One that failed in GitHub's run of the old head too, with the same message, was red
-     there before the merge: it passes, on a list of its own. Both hold too for a test this Mac
-     skips, here and at the target. Without a readable run of the old head it cannot be told apart
-     and fails: `gh run rerun <old head's run>` makes one again.
+     `verify --resume`. One that failed in GitHub's run of the old head too, with the same message
+     (at the same line of a test file nobody edited in between), was red there before the merge: it
+     passes, on a list of its own. Both hold too for a test this Mac skips, here and at the target.
+     Without a readable run of the old head it cannot be told apart and fails: `gh run rerun <old
+     head's run>` makes one again.
    - **The full suite, each test once** (without such a run): every workspace package's own `test`
      script side by side (`suiteWidth` in `scripts/fork/suite.ts` says how many), `t3` in four shards,
      and once from the root the test files no package runs.
@@ -5465,13 +5466,14 @@ it fails instead. The steps below are what the script encodes and what stays a p
      at the target, in a worktree beside the checkout that it makes and removes. _New_ failures (fail
      twice here, pass there or are not there) fail `verify`: fix each in a commit and run it again. So
      do those that _fail there for another reason_, or by a name that two tests share, which can hide
-     what the fork broke. _Upstream's own_ (fail there with the same message) and _unsteady_ (passed
-     alone) do not; compare them with "Known noise" and add what is missing there. Before it calls one
-     upstream's own, `verify` asks the old head, and where that passed it, the base: what passed before
-     the merge and not at the base is a fix of the fork's that is lost, and fails `verify`, as does a
-     commit that gives no report. What passed at both, upstream broke; its line says so, as it says
-     where the old head has no test of the name. A failure whose test passes only in company is new. A
-     test that failed with two messages is sorted by each.
+     what the fork broke. _Upstream's own_ (fail there with the same message, at the same line of
+     the test) and _unsteady_ (passed alone) do not; compare them with "Known noise" and add what is
+     missing there. Before it calls one upstream's own, `verify` asks the old head, and where that
+     passed it, the base: what passed before the merge and not at the base is a fix of the fork's
+     that is lost, and fails `verify`, as does a commit that gives no report. What passed at both,
+     upstream broke; its line says so, as it says where the old head has no test of the name. A
+     failure whose test passes only in company is new. A test that failed with two messages is
+     sorted by each.
    - **Tests that stopped running.** A skip, a gate, a config or a shorter table keeps the suite
      green. A test that ran both before the merge and at the target, and does not run here, fails
      `verify`; so does one that ran on one side alone, unless the base ran it too: the other side then

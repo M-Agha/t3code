@@ -7,7 +7,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { fail, git, lines, ROOT_DIR } from "./git.ts";
+import { escapeRegExp, fail, git, lines, ROOT_DIR } from "./git.ts";
 import { ran, union } from "./losses.ts";
 
 const WEB = "@t3tools/web";
@@ -221,12 +221,23 @@ export const readReport = (
   if (json?.testResults === undefined) return null;
   const line = (message: string) =>
     (message.replace(ANSI, "").trim().split("\n")[0] ?? "").replaceAll(`${root}/`, "");
+  /**
+   * A failed check: its message's first line and last, and the lines of the test file it came through,
+   * as two checks of a test can fail in the same words.
+   */
+  const check = (message: string, path: string): string => {
+    const [said = "", ...stack] = message.split(/\n\s+at /);
+    const last = said.trimEnd().split("\n").slice(1).at(-1);
+    const place = new RegExp(`${escapeRegExp(NodePath.basename(path))}[^\\s():]*:(\\d+):\\d+`);
+    const at = stack.flatMap((frame) => place.exec(frame)?.[1] ?? []);
+    return `${line(said)}${last === undefined ? "" : ` … ${line(last)}`}${at.length === 0 ? "" : ` (line ${at.join(", ")})`}`;
+  };
   const files: Record<string, FileRun> = {};
   for (const file of json.testResults) {
     const named = file.assertionResults.map((test) => ({
       name: [...test.ancestorTitles, test.title].join(" > "),
       status: test.status,
-      message: line(test.failureMessages?.[0] ?? ""),
+      message: (test.failureMessages ?? []).map((message) => check(message, file.name)).join("; "),
     }));
     const failed = named.filter((test) => test.status === "failed");
     const path = NodePath.relative(root, file.name);
@@ -238,10 +249,10 @@ export const readReport = (
         .filter((test) => test.status !== "passed" && test.status !== "failed")
         .map((test) => test.name),
       failed: failed.map(({ name, message }) => ({ test: name, message })),
+      // The report has a hook's error only where it is the file's own, not a `describe`'s.
       error:
-        file.status === "failed" && failed.length === 0
-          ? line(file.message) || "failed with no failed test"
-          : null,
+        line(file.message) ||
+        (file.status === "failed" && failed.length === 0 ? "failed with no failed test" : null),
     });
   }
   const homeless: string[] = [];
@@ -443,6 +454,8 @@ const lasting = (message: string): string =>
     .replace(/:\d{4,5}\b/g, ":<port>")
     .replace(/\b\d+(?:\.\d+)? ?m?s\b/g, "<time>");
 export const sameWords = (one: string, other: string): boolean => lasting(one) === lasting(other);
+/** A failure's message without the lines of its test file, for one that was edited in between. */
+export const withoutLines = (message: string): string => message.replace(/ \(line [\d, ]+\)/g, "");
 /** What a run says of a test's failure, or of what failed outside every test (null). */
 export const saidOf = (run: FileRun | null | undefined, test: string | null): string[] =>
   test === null
@@ -687,11 +700,17 @@ export const worktrees = (all: ReadonlyArray<Elsewhere>): Worktrees => {
 };
 /** One file run by itself, nothing beside it: that is what tells a failure from a crowded machine's. */
 const runAlone = async (root: string, its: TestFile, where: string): Promise<FileRun | null> => {
-  const { files, output, exit } = await runTests(root, requireVp(root), {
+  const { output, ...ended } = await runTests(root, requireVp(root), {
     pkg: its.pkg,
     args: [NodePath.join(root, its.file)],
   });
-  const run = files?.[its.file] ?? null;
+  const { exit } = ended;
+  const found = ended.files?.[its.file] ?? null;
+  // Nothing ran beside it, so what fails the run and names no file is this one's.
+  const id = "it ran alone";
+  const [loose = null] = unreadRuns([{ id }], { [id]: ended });
+  const none = { passed: [], skipped: [], failed: [] };
+  const run = found === null || loose === null ? found : joinRuns(found, { ...none, error: loose });
   console.log(
     `== ${its.file} alone ${where}: ${run === null ? `no report (exit ${exit})` : isFailing(run) ? "fails" : "passes"}`,
   );
@@ -739,11 +758,15 @@ export const togetherAsker =
       suiteWidth(NodeOS.availableParallelism()) * SLOTS_PER_SCRIPT,
       async (unit) => {
         console.log(`== ${unit.id} ${at.where} started`);
-        const { files, seconds } = await runTests(at.dir, requireVp(at.dir), unit);
-        const whole = Object.entries(files ?? {}).filter(([, run]) => !isFailing(run));
+        const ended = await runTests(at.dir, requireVp(at.dir), unit);
+        // Nor is there an answer where an error names no file: it may be any one's.
+        const isRead = unreadRuns([unit], { [unit.id]: ended }).length === 0;
+        const whole = Object.entries(isRead ? (ended.files ?? {}) : {}).filter(
+          ([, run]) => !isFailing(run),
+        );
         for (const [file, run] of whole) asked[keyOf({ pkg: unit.pkg, file })] = run;
         save();
-        console.log(`== ${unit.id} ${at.where}: ${whole.length} answered after ${seconds} s`);
+        console.log(`== ${unit.id} ${at.where}: ${whole.length} answered after ${ended.seconds} s`);
       },
     );
     const runs = new Map<string, FileRun | null>();

@@ -33,7 +33,7 @@ describe("check:changed's steps", () => {
     // A test step that ran, and failed, is a failure like any other.
     expect(
       checkSteps(
-        "> vp test (1 files)  FAIL  9.0s\nboom\n  FAIL  test (1 files)  9.0s",
+        "> vp test (1 files)  FAIL  9.0s\nboom\n\ncheck:changed summary\n  FAIL  test (1 files)  9.0s",
         "deferred, run 1",
       ),
     ).toEqual({
@@ -46,6 +46,14 @@ describe("check:changed's steps", () => {
       deferred: [],
       failed: [],
     });
+    // A word upstream may add for a step that did not pass is no pass, whatever stands in its time's
+    // place; and a table that a step prints is none of the summary's.
+    expect(
+      checkSteps(
+        "  FAIL  a table  1.0s\n\ncheck:changed summary\n  pass  format  0.2s\n  SKIPPED  knip  no config",
+        "x",
+      ),
+    ).toEqual({ kept: ["format", "knip"], deferred: [], failed: ["knip"] });
     // Another run's marker, as a failing check that quotes this file would print, defers nothing.
     expect(checkSteps(output, "deferred, run 2").failed).toContain("test (105 files)");
   });

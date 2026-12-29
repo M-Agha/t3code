@@ -11,6 +11,7 @@ import {
   macUnits,
   nodeEnv,
   readReport,
+  sameWords,
   requireVp,
   savedProgress,
   saveProgress,
@@ -77,6 +78,47 @@ describe("Vitest's report", () => {
     });
     for (const text of ["JSON report written to x", "", "{}"])
       expect(readReport(text, "", "/")).toBeNull();
+  });
+  it("tells a file's own error from its tests' and one failed check of a test from another", () => {
+    // Vitest 5.1.2's own messages for two soft checks, a check in a helper and a message of three lines.
+    const path = `${root}/pkgs/a/x.test.ts`;
+    const same = "AssertionError: expected false to be true // Object.is equality";
+    const failed = (title: string, ...failureMessages: string[]) => ({
+      ancestorTitles: [],
+      status: "failed",
+      title,
+      failureMessages,
+    });
+    const vitest = "at file:///r/node_modules/@vitest/runner/dist/index.js:145:11";
+    const text = JSON.stringify({
+      testResults: [
+        {
+          name: path,
+          status: "failed",
+          message: "file hook",
+          assertionResults: [
+            failed("one", `${same}\n    at ${path}:5:37\n    ${vitest}`),
+            failed("two", `${same}\n    at ${path}:1206:7\n    ${vitest}`),
+            failed("soft", `${same}\n    at ${path}:5:37`, `Error: b\n    at ${path}:6:1`),
+            failed("helper", `${same}\n    at check (${path}:2:49)\n    at ${path}:7:5`),
+            failed("browser", `${same}\n    at http://localhost:1/${path}?import&browserv=1:9:3`),
+            failed("long", `AssertionError: one\ntwo\nthree: expected 1 to be 2\n    ${vitest}`),
+          ],
+        },
+      ],
+    });
+    const file = readReport(text, "", root)?.files["pkgs/a/x.test.ts"];
+    expect(file?.error).toBe("file hook");
+    const said = file?.failed.map(({ message }) => message) ?? [];
+    expect(said).toEqual([
+      `${same} (line 5)`,
+      `${same} (line 1206)`,
+      `${same} (line 5); Error: b (line 6)`,
+      `${same} (line 2, 7)`,
+      `${same} (line 9)`,
+      "AssertionError: one … three: expected 1 to be 2",
+    ]);
+    expect(sameWords(said[0] ?? "", said[1] ?? "")).toBe(false);
   });
   it("finds the errors no test caught in the text output, the only place that has them", () => {
     // Vitest 5.1.2's own output for a thrown timer callback and a rejected string, stacks cut. The
