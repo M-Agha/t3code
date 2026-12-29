@@ -168,7 +168,7 @@ const swipeStyle = ({ transitionDuration, ...style }: CSSProperties = {}) => {
   return { instant, style: { ...duration, ...style } as CSSProperties };
 };
 
-export type RootProps<Payload> = Omit<Dialog.Root.Props<Payload>, "handle" | "onOpenChange"> & {
+type RootProps<Payload> = Omit<Dialog.Root.Props<Payload>, "handle" | "onOpenChange"> & {
   onOpenChange?: Drawer.Root.Props<Payload>["onOpenChange"];
   /**
    * On a touch screen, a swipe to this edge closes the sheet. The sheet must be controlled (`open`),
@@ -178,7 +178,7 @@ export type RootProps<Payload> = Omit<Dialog.Root.Props<Payload>, "handle" | "on
   swipeToClose?: SwipeSide;
 };
 
-export function Root<Payload>({ swipeToClose, ...props }: RootProps<Payload>) {
+function SheetRoot<Payload>({ swipeToClose, ...props }: RootProps<Payload>) {
   const swipeSide = useSwipeSideOnTouch(swipeToClose);
   if (swipeSide) return <SwipeRoot {...props} side={swipeSide} />;
   return (
@@ -188,7 +188,7 @@ export function Root<Payload>({ swipeToClose, ...props }: RootProps<Payload>) {
   );
 }
 
-export function Backdrop({ className, style, ...props }: Backdrop.Props) {
+function SheetBackdrop({ className, style, ...props }: SheetPrimitive.Backdrop.Props) {
   const swipe = swipeStyle(style);
   if (!use(SwipeSideContext)) {
     return <Dialog.Backdrop {...props} className={className} style={style} />;
@@ -215,12 +215,12 @@ export function Backdrop({ className, style, ...props }: Backdrop.Props) {
   );
 }
 
-export function Viewport(props: Dialog.Viewport.Props) {
+function SheetViewport(props: Dialog.Viewport.Props) {
   const Part = use(SwipeSideContext) ? SwipeViewport : Dialog.Viewport;
   return <Part {...props} />;
 }
 
-export function Popup({ className, style, ...props }: Popup.Props) {
+function SheetPopup({ className, style, ...props }: SheetPrimitive.Popup.Props) {
   const swipeSide = use(SwipeSideContext);
   const swipe = swipeStyle(style);
   if (!swipeSide) return <Dialog.Popup {...props} className={className} style={style} />;
@@ -242,30 +242,42 @@ export function Popup({ className, style, ...props }: Popup.Props) {
   );
 }
 
-export const Portal = Dialog.Portal;
-export const Close = Dialog.Close;
-export const Title = Dialog.Title;
-export const Description = Dialog.Description;
+/**
+ * One object, not a name per part: a component this folder exports as `Root` is what the no-restyle
+ * lint rule takes every other file's `<Root>` for.
+ */
+export const SheetPrimitive = {
+  Root: SheetRoot,
+  Backdrop: SheetBackdrop,
+  Viewport: SheetViewport,
+  Popup: SheetPopup,
+  Portal: Dialog.Portal,
+  Close: Dialog.Close,
+  Title: Dialog.Title,
+  Description: Dialog.Description,
+};
 
-// The types sheet.tsx names through its import, as Base UI's Dialog has them.
-export declare namespace Root {
-  type Props<Payload> = RootProps<Payload>;
-}
-export declare namespace Backdrop {
-  type Props = Omit<Dialog.Backdrop.Props, keyof Animated> & Animated;
-}
-export declare namespace Viewport {
-  type Props = Dialog.Viewport.Props;
-}
-export declare namespace Popup {
-  type Props = Omit<Dialog.Popup.Props, keyof Animated> & Animated;
-}
-export declare namespace Portal {
-  type Props = Dialog.Portal.Props;
-}
-export declare namespace Title {
-  type Props = Dialog.Title.Props;
-}
-export declare namespace Description {
-  type Props = Dialog.Description.Props;
+// The types sheet.tsx names through it, as Base UI's Dialog has them.
+export declare namespace SheetPrimitive {
+  namespace Root {
+    type Props<Payload> = RootProps<Payload>;
+  }
+  namespace Backdrop {
+    type Props = Omit<Dialog.Backdrop.Props, keyof Animated> & Animated;
+  }
+  namespace Viewport {
+    type Props = Dialog.Viewport.Props;
+  }
+  namespace Popup {
+    type Props = Omit<Dialog.Popup.Props, keyof Animated> & Animated;
+  }
+  namespace Portal {
+    type Props = Dialog.Portal.Props;
+  }
+  namespace Title {
+    type Props = Dialog.Title.Props;
+  }
+  namespace Description {
+    type Props = Dialog.Description.Props;
+  }
 }

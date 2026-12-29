@@ -1,4 +1,4 @@
-import * as SheetPrimitive from "./swipe-sheet"; // Fork (Tundra on the phone)
+import { SheetPrimitive } from "./swipe-sheet"; // Fork (Tundra on the phone)
 import { useGT } from "gt-react";
 import { XIcon } from "lucide-react";
 import type { CSSProperties } from "react";
