@@ -3084,20 +3084,15 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       target: target === "dmg" ? [target, "zip"] : [target],
       icon: "icon.icns",
       // Without an asset catalog, macOS 26 and newer draw some sizes of our .icns on a grey tile.
-      extraResources: [
-        {
-          from: path.join(
-            repoRoot,
-            "assets",
-            updateChannel === "nightly" ? "nightly" : "prod",
-            "Assets.car",
-          ),
-          to: "Assets.car",
-        },
-      ],
+      // Fork-only: a Tundra build (latest channel) ships none. Upstream's holds T3 Code's icon, which
+      // macOS 26 would draw in place of the .icns (FORK.md, "Tundra branding").
+      extraResources:
+        updateChannel === "nightly"
+          ? [{ from: path.join(repoRoot, "assets", "nightly", "Assets.car"), to: "Assets.car" }]
+          : [],
       category: "public.app-category.developer-tools",
       extendInfo: {
-        CFBundleIconName: "app-icon",
+        ...(updateChannel === "nightly" ? { CFBundleIconName: "app-icon" } : {}), // Fork-only, as above
         // macOS 26 offers Messages/Mail codes in every text field unless opted out.
         NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac: true,
         NSLocalNetworkUsageDescription:
