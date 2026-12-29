@@ -67,13 +67,14 @@ it.effect("the sweep takes a deleted thread's rows from every fork table", () =>
         "go from it (name it in sweepDeletedThreads too), NOT_SWEPT if something else takes them, " +
         "NO_THREAD if it holds nothing of one thread.",
     );
-    const withThreadId = columns.filter(({ column }) => column === "thread_id");
+    const naming = columns.filter(({ column }) => /thread/i.test(column));
     const tables = [...SWEPT, ...Object.keys(NOT_SWEPT)].sort();
     assert.deepEqual(
-      withThreadId.map(({ table }) => table),
-      tables,
+      naming.map(({ column, table }) => `${table}.${column}`),
+      tables.map((table) => `${table}.thread_id`),
       "SWEPT and NOT_SWEPT hold the tables with a `thread_id`, by which this test reads what is left; " +
-        "a table with one is not for NO_THREAD.",
+        "a table with one is not for NO_THREAD. If it names the thread in another column, call that " +
+        "one `thread_id`, or teach this test its column.",
     );
 
     const unseeded: Array<string> = [];
