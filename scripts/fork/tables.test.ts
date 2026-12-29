@@ -55,13 +55,15 @@ describe("a file's copies at the base, the fork, the target and HEAD", () => {
       movedFrom: new Map(moved ? [[path, OLD]] : []),
     };
   };
-  it("names every change HEAD has nothing of, whoever moved the file", () => {
+  it("names every change HEAD has nothing of, and no other, whoever moved the file", () => {
     const [copies, silent] = [[NONE, "A", "B", "C"], new Map<string, string>()];
+    const needless = new Set<string>();
+    const ALIKE = "both moved it alike";
     const places = [
       { who: "nobody moved it", forkAt: OLD, targetAt: OLD },
       { who: "the fork moved it", forkAt: NEW, targetAt: OLD },
       { who: "upstream moved it", forkAt: OLD, targetAt: NEW },
-      { who: "both moved it alike", forkAt: NEW, targetAt: NEW },
+      { who: ALIKE, forkAt: NEW, targetAt: NEW },
       { who: "each moved it elsewhere", forkAt: NEW, targetAt: OTHER },
     ].flatMap((place) =>
       [...new Set([OLD, place.forkAt, place.targetAt])].map((headAt) => ({ ...place, headAt })),
@@ -100,23 +102,24 @@ describe("a file's copies at the base, the fork, the target and HEAD", () => {
                   const [text, place] = [own !== base, ownAt !== OLD];
                   return !clean && ((text && head !== own) || (place && headAt !== ownAt));
                 };
-                const note = (whose: string) =>
-                  silent.set(
-                    `${shape([base, fork, target, head])}, ${whose}`,
-                    `${who}, git ${merged === null ? "stopped" : `made it ${merged}`}, HEAD has it at ${headAt}`,
-                  );
-                if (lost(fork, forkAt, target) && named.gone.length + named.forks.length === 0)
-                  note("the fork's");
-                if (
-                  lost(target, targetAt, fork) &&
-                  named.gone.length + named.upstreams.length === 0
-                )
-                  note("upstream's");
+                const four = shape([base, fork, target, head]);
+                const seen = `${who}, git ${merged === null ? "stopped" : `made it ${merged}`}, HEAD has it at ${headAt}`;
+                for (const [whose, isLost, names] of [
+                  ["the fork's", lost(fork, forkAt, target), named.forks],
+                  ["upstream's", lost(target, targetAt, fork), named.upstreams],
+                ] as const) {
+                  if (isLost && named.gone.length + names.length === 0)
+                    silent.set(`${four}, ${whose}`, seen);
+                  // Where both moved it alike, each one's old path reads as a file it removed: it asks too often.
+                  if (!isLost && names.length > 0 && who !== ALIKE)
+                    needless.add(`${four}, ${whose}: ${seen}`);
+                }
               }
           }
     const listed = SILENT.flatMap((one) => one.at);
     expect([...silent].filter(([one]) => !listed.includes(one))).toEqual([]);
     expect(listed.filter((one) => !silent.has(one))).toEqual([]);
+    expect([...needless]).toEqual([]);
   });
 });
 
