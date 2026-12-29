@@ -434,6 +434,12 @@ const lasting = (message: string): string =>
     .replace(/\b[0-9a-f]{8}(?:-?[0-9a-f]{4}){3}-?[0-9a-f]{12}\b/gi, "<id>")
     .replace(/:\d{4,5}\b/g, ":<port>")
     .replace(/\b\d+(?:\.\d+)? ?m?s\b/g, "<time>");
+export const sameWords = (one: string, other: string): boolean => lasting(one) === lasting(other);
+/** What a run says of a test's failure, or of what failed outside every test (null). */
+export const saidOf = (run: FileRun | null | undefined, test: string | null): string[] =>
+  test === null
+    ? [run?.error ?? null].filter((error) => error !== null)
+    : (run?.failed ?? []).filter((one) => one.test === test).map(({ message }) => message);
 /** A failure the target has too, with the message it has there. */
 export interface Otherwise extends Sorted {
   readonly there: string;
@@ -472,14 +478,11 @@ export const sortFailures = (
         test === null
           ? again !== null && again.error === null && again.passed.length > 0
           : again !== null && passesIn(again, test);
-      const there =
-        test === null
-          ? [target?.error ?? null].filter((error) => error !== null)
-          : (target?.failed ?? []).filter((one) => one.test === test).map((one) => one.message);
+      const there = saidOf(target, test);
       const failure = { pkg, file, test, message };
       if (steady) unsteady.push(failure);
       else if (there[0] === undefined) fresh.push(failure);
-      else if (there.some((said) => lasting(said) === lasting(message))) upstream.push(failure);
+      else if (there.some((said) => sameWords(said, message))) upstream.push(failure);
       else otherwise.push({ ...failure, there: there[0] });
     }
   }
@@ -736,10 +739,9 @@ export const runSuite = async (options: {
     progress.alone,
     progress.asked[target.sha] ?? {},
   );
-  const byGitHub = ({ file, test }: Sorted) =>
-    test === null
-      ? (github[file]?.error ?? null) !== null
-      : (github[file]?.failed.some((failure) => failure.test === test) ?? false);
+  /** The failure once for each message GitHub has of it. */
+  const byGitHub = (one: Sorted) =>
+    saidOf(github[one.file], one.test).map((message) => ({ ...one, message }));
   const files = new Map<string, FileRun>();
   for (const { run, ...its } of runs) {
     // One that broke outside its tests named none of them; the run alone does.
@@ -747,8 +749,8 @@ export const runSuite = async (options: {
     files.set(its.file, joinRuns(files.get(its.file), again === null ? run : joinRuns(run, again)));
   }
   return {
-    sorted: { ...sorted, unsteady: unsteady.filter((one) => !byGitHub(one)) },
-    onlyGitHub: unsteady.filter(byGitHub),
+    sorted: { ...sorted, unsteady: unsteady.filter((one) => byGitHub(one).length === 0) },
+    onlyGitHub: unsteady.flatMap(byGitHub),
     files,
     packageOf: (file) => runs.find((one) => one.file === file)?.pkg ?? null,
     unread: [

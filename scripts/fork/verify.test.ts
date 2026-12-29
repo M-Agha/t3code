@@ -704,7 +704,7 @@ describe("verify, with GitHub's run of the commit", () => {
     const mac = "pkgs/b/fixture/deep/mac.test.ts";
     const stray = "stray/mac.test.ts";
     mergedRepo(
-      ({ log, verify, onGitHub }) => {
+      ({ dir, log, verify, onGitHub }) => {
         onGitHub([
           { name: "Server 1", files: { ...must, "pkgs/a/a.test.ts": { adds: "passed" } } },
           {
@@ -712,6 +712,11 @@ describe("verify, with GitHub's run of the commit", () => {
             files: { [mac]: { any: "passed", mac: "skipped" }, [stray]: { mac: "skipped" } },
           },
         ]);
+        // A push of the same commit to another branch has a newer run going: the ended one answers.
+        const runs = NodePath.join(dir, "../github/7/runs");
+        const [ended] = JSON.parse(read(runs));
+        const going = { ...ended, databaseId: 9, status: "in_progress", conclusion: "" };
+        NodeFS.writeFileSync(runs, JSON.stringify([going, ended]));
         const { status, out } = verify([]);
         expect(status, out).toBe(0);
         expect(out).toContain("https://github.com/someone/fork/actions/runs/7");
@@ -782,6 +787,69 @@ describe("verify, with GitHub's run of the commit", () => {
           "pkgs/b/theirs.test.ts": 'it("never worked", "fail");\n',
         },
       },
+    );
+  });
+  it("passes a failure only GitHub saw when it was red there before the merge in the same words, and lists it", () => {
+    const [was, moved] = ["pkgs/a/was.test.ts", "pkgs/a/moved.test.ts"];
+    const adds = "pkgs/a/a.test.ts";
+    const builds = "pkgs/b/b.test.ts";
+    const log = `Vitest caught 1 unhandled error during the test run.
+
+⎯⎯ Uncaught Exception ⎯⎯
+Error: loose
+
+This error originated in "b.test.ts" test file. It`;
+    mergedRepo(
+      ({ dir, verify, onGitHub }) => {
+        const job = { name: "Packages", conclusion: "failure", log };
+        const slow = (ms: number) => ({ cites: `failed: timed out in ${ms}ms` });
+        const before = {
+          ...must,
+          [was]: slow(15_000),
+          [adds]: { adds: "failed: of something else" },
+          [builds]: { builds: "passed" },
+        };
+        onGitHub([{ ...job, files: before }], {}, "HEAD^1");
+        const known = { ...must, [moved]: slow(15_001) };
+        onGitHub([
+          {
+            ...job,
+            files: { ...known, [adds]: { adds: "failed" }, [builds]: { builds: "failed" } },
+            // The same test, failing for a second reason that was there before: it hides no first one.
+            again: { [adds]: { adds: "failed: of something else" } },
+          },
+        ]);
+        const made = verify([]);
+        expect(made.status, made.out).toBe(1);
+        const sorted = suiteOf(made.out);
+        const cites = String.raw`[^\n]*moved\.test\.ts > cites: Error: timed out in 15001ms\n`;
+        const loose = String.raw`[^\n]*b\.test\.ts: outside every test: Error: loose\n`;
+        const listed = (count: number, ...lines: string[]) =>
+          new RegExp(
+            String.raw`- ${count} red on GitHub before this merge too:[^\n]*\n${lines.join("")}`,
+          );
+        const second = String.raw`[^\n]*a\.test\.ts > adds: Error: of something else\n`;
+        expect(sorted).toMatch(listed(3, cites, second, loose));
+        expect(sorted).toMatch(
+          /- 2 that failed on GitHub[^\n]*\n[^\n]*a\.test\.ts > adds: Error: adds on Linux \(before the merge: Error: of something else\)\n[^\n]*b\.test\.ts > builds: Error: builds on Linux\n/,
+        );
+        expect(sorted).not.toContain("cannot be told");
+        expect(sorted).toContain("- [ ] 2 failures only GitHub saw");
+
+        const green = { [adds]: { adds: "passed" }, [builds]: { builds: "passed" } };
+        onGitHub([{ ...job, files: { ...known, ...green } }]);
+        const old = verify(["--resume"]);
+        expect(old.status, old.out).toBe(0);
+        expect(suiteOf(old.out)).toMatch(listed(2, cites, loose));
+
+        NodeFS.rmSync(NodePath.join(dir, "../github/8"), { recursive: true });
+        const unknown = verify(["--resume"]);
+        expect(unknown.status, unknown.out).toBe(1);
+        expect(suiteOf(unknown.out)).toMatch(
+          /- 2 that failed on GitHub[^\n]* cannot be told: GitHub has no fork-tests\.yml run of /,
+        );
+      },
+      { upstream: { [was]: 'it("cites", "pass");\n' }, nextMoves: { [was]: moved } },
     );
   });
   it("does not pass a job that failed beyond its tests: another step, or an error no test caught", () => {

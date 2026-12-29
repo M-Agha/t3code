@@ -5440,7 +5440,10 @@ it fails instead. The steps below are what the script encodes and what stays a p
      cancelled or without its report is named, and the suite runs here; one still going stops
      `verify`, to go on with
      `--resume`. A test that failed there and passes here alone fails `verify`, since only GitHub can
-     settle it: rerun its failed jobs (`gh run rerun <run> --failed`), then `verify --resume`.
+     settle it: rerun its failed jobs (`gh run rerun <run> --failed`), then `verify --resume`. One
+     that failed in GitHub's run of the old head too, with the same message, was red there before the
+     merge: it passes, on a list of its own. Without a readable run of the old head it cannot be told
+     apart and fails: `gh run rerun <old head's run>` makes one again.
    - **The full suite, each test once** (without such a run): every workspace package's own `test`
      script side by side (`suiteWidth` in `scripts/fork/suite.ts` says how many), `t3` in four shards,
      and once from the root the test files no package runs.
