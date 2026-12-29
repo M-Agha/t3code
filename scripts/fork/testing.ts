@@ -108,16 +108,30 @@ export interface ForkRepo {
     env?: Readonly<Record<string, string>>,
   ) => { readonly status: number | null; readonly stdout: string; readonly out: string };
 }
-/** A stand-in for mergiraf: a merge driver that takes the fork's side whole and calls it solved. */
-export const fakeMergiraf = (dir: string): string => {
-  const path = NodePath.join(dir, "..", "mergiraf");
-  NodeFS.writeFileSync(path, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+/**
+ * A stand-in for mergiraf: a merge driver that takes the fork's side whole and calls it solved, but
+ * for a file in `leaves`. As mergiraf does, it keeps each attempt under XDG_DATA_HOME. Its folder's
+ * name holds what a shell would trip on.
+ */
+export const fakeMergiraf = (dir: string, leaves: ReadonlyArray<string> = []): string => {
+  const path = NodePath.join(dir, "..", "it's a folder", "mergiraf");
+  NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
+  NodeFS.writeFileSync(
+    path,
+    `#!/bin/sh
+while [ $# -gt 0 ] && [ "$1" != -p ]; do shift; done
+[ $# -gt 0 ] || exit 0
+[ -z "$XDG_DATA_HOME" ] || { mkdir -p "$XDG_DATA_HOME/mergiraf" && echo "$2" >> "$XDG_DATA_HOME/mergiraf/attempts"; }
+case " ${leaves.join(" ")} " in *" $2 "*) exit 1 ;; esac
+`,
+    { mode: 0o755 },
+  );
   return path;
 };
 
 /**
- * Upstream files for a repo verify can run in: packages `a` and `b`, a check:changed with one test
- * step, and a must-run test. A test file here says how each test ends, for `fakeVp` to report:
+ * Upstream files for a repo verify can run in: packages `a` and `b`, a check:changed with an i18n
+ * and a test step, and a must-run test. A test file here says how each test ends, for `fakeVp` to report:
  * `it("name", "pass")`, `fail`, `crowded` (fails unless its file runs alone), `skip`, or `outside`
  * (passes, with an error no test caught).
  */
@@ -130,7 +144,7 @@ export const verifiable: Files = {
   "pkgs/b/b.test.ts": 'it("builds", "pass");\n',
   "scripts/check-changed.ts": `import { spawnSync } from "node:child_process";
 const summary = [];
-for (const [name, ...args] of [["check", "check"], ["test (1 files)", "test", "run", "x"]]) {
+for (const [name, ...args] of [["check", "check"], ["i18n", "i18n"], ["test (1 files)", "test", "run", "x"]]) {
   const { status, stdout } = spawnSync("vp", args, { encoding: "utf8" });
   const outcome = status === 0 ? "pass" : "FAIL";
   if (status !== 0) console.log("\\n> vp " + name + "  FAIL  0.1s\\n" + stdout);
@@ -159,7 +173,7 @@ export const verifiableFork = (): Files => {
 /**
  * A vp that starts no Vitest: it reports each test file as its text says. Every run is a line of the
  * log it returns. `hold` in the repo's parent folder makes package b hang, in a child of its own; no
- * Vitest project includes a file under `unlisted/`.
+ * Vitest project includes a file under `unlisted/`; and the i18n step fails once the repo has apps.
  */
 export const fakeVp = (dir: string): string => {
   const parent = NodePath.dirname(dir);
@@ -185,6 +199,8 @@ if (args[0] === "i") {
 } else if (args[0] === "check") {
   log("check");
   process.exitCode = fs.existsSync(path.join(root, "bad-types.ts")) ? 1 : 0;
+} else if (args[0] === "i18n") {
+  process.exitCode = fs.existsSync(path.join(root, "apps")) ? 1 : 0;
 } else if (args[1] === "list") {
   for (const file of tests(root))
     if (!file.includes("unlisted")) console.log("[root] " + path.relative(root, file));

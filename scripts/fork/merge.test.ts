@@ -135,6 +135,34 @@ describe("merge, in a repo of its own", () => {
       expect(git("rev-parse", "HEAD")).toBe(before);
     });
   });
+  it("names a file mergiraf leaves in conflict as one to resolve, never as one it merged", () => {
+    forkRepo(({ dir, sync }) => {
+      const { status, out } = sync(["preview"], { MERGIRAF: fakeMergiraf(dir, ["a.ts"]) });
+      expect(status, out).toBe(0);
+      expect(out.split("\n")[0]).toContain("1 file to resolve, mergiraf merges 1 alone.");
+      expect(out).toContain("To resolve:\n- a.ts (FORK.md:2)");
+      expect(out).toMatch(/Merged by mergiraf alone[^\n]*\n- clean\.ts/);
+    });
+  });
+  it("keeps a trial's attempts out of mergiraf's own folder, where a merge's belong", () => {
+    forkRepo(({ dir, sync }) => {
+      const data = NodePath.join(dir, "..", "data");
+      const env = { MERGIRAF: fakeMergiraf(dir), XDG_DATA_HOME: data };
+      expect(sync(["preview"], env).out).toContain("mergiraf merges 2 alone");
+      expect(NodeFS.existsSync(data)).toBe(false);
+      expect(sync(["merge", "--target", NEW], env).status).toBe(0);
+      expect(NodeFS.readdirSync(data)).toEqual(["mergiraf"]);
+    });
+  });
+  it("stops when git cannot merge at all, and never calls that no conflict", () => {
+    forkRepo(({ git, sync }) => {
+      const stranger = git("commit-tree", "HEAD^{tree}", "-m", "no common history");
+      const { status, out } = sync(["preview", "--target", stranger]);
+      expect(status).toBe(1);
+      expect(out).toContain("refusing to merge unrelated histories");
+      expect(out).not.toContain("no conflict");
+    });
+  });
   it("previews without touching a ref, the index or the checkout", () => {
     forkRepo(({ dir, git, sync }) => {
       const state = () => [
