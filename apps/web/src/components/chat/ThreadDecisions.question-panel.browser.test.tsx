@@ -2447,6 +2447,17 @@ it("on a phone the closed card's One-way badge stands beside its short key words
   expect(badge.left - text.getBoundingClientRect().right).toBeLessThanOrEqual(8);
 });
 
+it("on a phone a closed card without key words keeps its question beside the label", async () => {
+  await using _device = await emulateDevice(PHONE);
+  await using _app = await openThread(threadWithHistory("thread-card-no-key-words", 1), undefined, {
+    questions: [{ ...open("Q4", "yes", "it stopped cleanly"), keyWords: "" }],
+  });
+  const question = page.getByText("Settle Q4?", { exact: true });
+  await expect.element(question).toBeVisible();
+  const label = page.getByText(/^Q4$/).element().getBoundingClientRect();
+  expect(question.element().getBoundingClientRect().top).toBe(label.top);
+});
+
 // Fork (FORK.md, "A swipe closes a sheet"). The owner: not from an edge, anywhere on the panel.
 it("on a phone a swipe from the middle of the Tracker's list closes it, and up scrolls it", async () => {
   await using _device = await emulateDevice(PHONE);
