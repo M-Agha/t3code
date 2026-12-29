@@ -38,6 +38,7 @@ import * as ToolFailures from "../../ToolFailures.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as GitManager from "../../../git/GitManager.ts";
+import { Headline } from "./forkHeadline.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
 import {
@@ -88,14 +89,6 @@ export const PullRequestTargetInput = Schema.Struct({
   ),
 });
 export type PullRequestTargetInput = typeof PullRequestTargetInput.Type;
-
-/** Fork (Catch up): FORK.md, "The catch-up page". Optional, so a session from before it still links. */
-const Headline = Schema.optional(
-  Schema.String.annotate({
-    description:
-      'Always give it: what the merge changes for the user, in everyday words without code names. Not "fix(auth): refresh race", but "You stay signed in after a restart".',
-  }),
-);
 
 const BranchDefaultNumber = Schema.optional(
   PositiveInt.annotate({ description: "Default: branch PR." }),
@@ -424,11 +417,13 @@ export type ListThreadPullRequestsResult = typeof ListThreadPullRequestsResult.T
 const LinkPullRequestTool = Tool.make("link_pull_request", {
   description:
     "Link a PR to this thread. Needs url or number. For several, use `link_pull_requests`.",
-  parameters: Schema.Struct({ ...PullRequestTargetInput.fields, headline: Headline }),
+  parameters: PullRequestTargetInput,
   success: LinkPullRequestResult,
   failure: PullRequestToolError,
   dependencies,
 })
+  // Fork (Catch up): the target, and what the merge changes for the user.
+  .setParameters(Schema.Struct({ ...PullRequestTargetInput.fields, headline: Headline }))
   .annotate(Tool.Title, "Link pull request to thread")
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false)
@@ -871,7 +866,7 @@ const CreatePullRequestTool = Tool.make("pull_request_create", {
     environmentId: OrchestratorMcpEnvironmentTarget,
     head: Schema.optional(TrimmedNonEmptyString),
     title: TrimmedNonEmptyString,
-    headline: Headline,
+    headline: Headline, // Fork (Catch up)
     body: Schema.String,
     base: Schema.optional(TrimmedNonEmptyString),
     draft: Schema.optional(Schema.Boolean),

@@ -42,8 +42,6 @@ import * as Schema from "effect/Schema";
 import * as ServerConfig from "../../../config.ts";
 import * as GitManager from "../../../git/GitManager.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
-import * as CatchUpStore from "../../../catchUp/CatchUpStore.ts";
-import { headlineOf } from "../../../decisions/toolAsks.ts";
 import * as PullRequestSyncReactor from "../../../orchestration-v2/PullRequestSyncReactor.ts";
 import { PULL_REQUEST_ENDED_CLOSING } from "../../../orchestration-v2/pullRequestWatch.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
@@ -72,6 +70,7 @@ import {
   visibleThreadPullRequests,
 } from "../../../sourceControl/threadPullRequests.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
+import { makeKeepHeadline } from "./forkHeadline.ts";
 import * as TaskFolders from "../../../workspace/TaskFolders.ts";
 import * as WorkspaceFolders from "../../../workspace/WorkspaceFolders.ts";
 import * as McpClientInput from "../../McpClientInput.ts";
@@ -507,26 +506,10 @@ const pushHooksQuestion = (
 const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
+  const keepHeadline = yield* makeKeepHeadline; // Fork (Catch up)
   const watches = yield* PullRequestWatchService.PullRequestWatchService;
   const pullRequests = yield* PullRequestService.PullRequestService;
   const pullRequestSync = yield* PullRequestSyncReactor.PullRequestSyncReactor;
-  // Fork (Catch up): by pull request, not by link, so linking one again can give it.
-  const catchUp = yield* CatchUpStore.CatchUpStore;
-  const keepHeadline = (
-    { host, repository, number }: ResolvedTarget,
-    words: string | undefined,
-  ) => {
-    const headline = headlineOf(words);
-    return headline === null
-      ? Effect.void
-      : catchUp
-          .setPullRequestHeadline({ host, repository, number, headline })
-          .pipe(
-            Effect.catch((cause) =>
-              Effect.logWarning("Could not keep a pull request's headline", { cause }),
-            ),
-          );
-  };
   const git = yield* GitManager.GitManager;
   const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -1164,7 +1147,7 @@ const make = Effect.gen(function* () {
             : {};
         const project = yield* projectOf(thread, PullRequestLinkFailedError);
         const target = yield* resolveTarget(input, project);
-        yield* keepHeadline(target, input.headline);
+        yield* keepHeadline(target, input.headline); // Fork (Catch up)
         const existing = threadPullRequestsOf(thread).find((link) =>
           threadPullRequestKeysEqual(link, target),
         );
@@ -1636,7 +1619,7 @@ const make = Effect.gen(function* () {
           });
         }
         const target = yield* resolveTarget({ url: created.url }, project);
-        yield* keepHeadline(target, input.headline);
+        yield* keepHeadline(target, input.headline); // Fork (Catch up)
         yield* linkToThread(thread, target);
         // Best effort: the PR is open either way, and a plain chain still merges layer by layer.
         // A PR just opened into the default branch has nothing below it to stack on.
