@@ -101,10 +101,13 @@ export class CatchUp extends Context.Service<
      */
     readonly subscribe: Stream.Stream<CatchUpReading>;
     readonly setMark: (input: CatchUpSetMarkInput) => Effect.Effect<void, CatchUpError>;
-    /** Sends a press if what it answers still stands. `answeredBy`: who a workflow's answer is from. */
+    /**
+     * Sends a press if what it answers still stands. `answeredBy`: who a workflow's answer is from,
+     * looked up as part of answering, so a page that closes meanwhile does not take the answer with it.
+     */
     readonly send: (
       input: CatchUpSendInput,
-      answeredBy: { readonly label: string; readonly sessionId: string },
+      answeredBy: Effect.Effect<{ readonly label: string; readonly sessionId: string }>,
     ) => Effect.Effect<CatchUpSendResult, CatchUpError>;
   }
 >()("t3/catchUp/CatchUp") {}
@@ -396,7 +399,7 @@ export const layer = Layer.effect(
     // thread: a few milliseconds, as between reading a question and pressing Enter in the composer.
     const sendIfStands = Effect.fnUntraced(function* (
       { messageId, send }: CatchUpSendInput,
-      answeredBy: { readonly label: string; readonly sessionId: string },
+      answeredBy: Effect.Effect<{ readonly label: string; readonly sessionId: string }>,
     ) {
       const commandId = CommandId.make(`catch-up:${messageId}`);
       // It went out before: the reply to that was lost with the connection, or another tab sent it.
@@ -482,17 +485,24 @@ export const catchUpWsHandlers = (
   [WS_METHODS.catchUpSubscribe]: (_input: unknown) => catchUp.subscribe,
   [WS_METHODS.catchUpSetMark]: (input: CatchUpSetMarkInput) => catchUp.setMark(input),
   [WS_METHODS.catchUpSend]: (input: CatchUpSendInput) =>
-    client.sessions.pipe(
-      Effect.map((sessions) => sessions.find((session) => session.current)?.client),
-      Effect.orElseSucceed(() => undefined),
-      Effect.map((device) => ({
-        label: EnvironmentAuth.clientSessionLabel(device),
-        sessionId: client.sessionId,
-      })),
-      Effect.flatMap((answeredBy) => client.enqueue(catchUp.send(input, answeredBy))),
-      Effect.catchTags({
-        ServerRuntimeStartupError: () =>
-          Effect.fail(new CatchUpError({ message: "The server is not ready." })),
-      }),
-    ),
+    client
+      .enqueue(
+        catchUp.send(
+          input,
+          client.sessions.pipe(
+            Effect.map((sessions) => sessions.find((session) => session.current)?.client),
+            Effect.orElseSucceed(() => undefined),
+            Effect.map((device) => ({
+              label: EnvironmentAuth.clientSessionLabel(device),
+              sessionId: client.sessionId,
+            })),
+          ),
+        ),
+      )
+      .pipe(
+        Effect.catchTags({
+          ServerRuntimeStartupError: () =>
+            Effect.fail(new CatchUpError({ message: "The server is not ready." })),
+        }),
+      ),
 });
