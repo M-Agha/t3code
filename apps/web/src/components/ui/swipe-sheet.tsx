@@ -1,5 +1,7 @@
-// Fork (Tundra on the phone): the parts a sheet uses when a finger can swipe it closed.
+// Fork (Tundra on the phone): what sheet.tsx has for Base UI's Dialog. Each part is the dialog's own
+// until a sheet asks for `swipeToClose` on a touch screen; then it is one a finger can swipe closed.
 // FORK.md, "Tundra on the phone", "A swipe closes a sheet".
+import { Dialog } from "@base-ui/react/dialog";
 import { Drawer } from "@base-ui/react/drawer";
 import {
   type ComponentProps,
@@ -12,25 +14,24 @@ import {
 } from "react";
 
 import { useMediaQuery } from "~/hooks/useMediaQuery";
+import { cn } from "~/lib/utils";
 
-export type SwipeSide = "left" | "right";
-
-export const SwipeSideContext = createContext<SwipeSide | null>(null);
+type SwipeSide = "left" | "right";
 
 /** The edge the enclosing sheet can be swiped to, or null where it is upstream's plain sheet. */
-export const useSheetSwipeSide = () => use(SwipeSideContext);
+const SwipeSideContext = createContext<SwipeSide | null>(null);
 
 /**
  * The side when the sheet mounts on a touch screen, else null. Read once: the swipe is another root
  * component, so following the pointer later would remount everything in the sheet.
  */
-export function useSwipeSideOnTouch(side: SwipeSide | undefined): SwipeSide | null {
+function useSwipeSideOnTouch(side: SwipeSide | undefined): SwipeSide | null {
   const coarsePointer = useMediaQuery({ pointer: "coarse" });
   const [swipeSide] = useState(coarsePointer && side ? side : null);
   return swipeSide;
 }
 
-export function SwipeSheetRoot<Payload>({
+function SwipeRoot<Payload>({
   side,
   open,
   onOpenChange,
@@ -74,7 +75,7 @@ function ownsFinger(event: ReactTouchEvent<HTMLElement>): boolean {
   return false;
 }
 
-export function SwipeSheetViewport(props: Drawer.Viewport.Props) {
+function SwipeViewport(props: Drawer.Viewport.Props) {
   return (
     <Drawer.Viewport
       {...props}
@@ -94,7 +95,7 @@ export function SwipeSheetViewport(props: Drawer.Viewport.Props) {
   );
 }
 
-export function SwipeSheetPopup(props: Omit<Drawer.Popup.Props, "render" | "ref">) {
+function SwipePopup(props: Omit<Drawer.Popup.Props, "render" | "ref">) {
   return (
     <Drawer.Popup
       {...props}
@@ -133,18 +134,138 @@ function ReleasesDrags({ swiping, ...props }: ComponentProps<"div"> & { swiping:
  * The popup follows the finger, then leaves by its own edge at the speed the finger had. Not
  * important: Base UI holds the drag's inline transform until it has written that speed.
  */
-export const SWIPE_POPUP_CLASS: Record<SwipeSide, string> = {
+const POPUP_SIDE_CLASS: Record<SwipeSide, string> = {
   left: "data-swipe-dismiss:[transform:translateX(-100%)]",
   right: "data-swipe-dismiss:[transform:translateX(100%)]",
 };
-export const SWIPE_POPUP_BASE_CLASS =
+const POPUP_CLASS =
   "transition-[opacity,translate,transform] motion-reduce:transition-none duration-[calc(var(--drawer-swipe-strength,1)*var(--sheet-duration,200ms))] data-swipe-dismiss:translate-none! data-swipe-dismiss:opacity-100! data-swipe-dismiss:ease-out";
-export const SWIPE_BACKDROP_CLASS =
+const BACKDROP_CLASS =
   "opacity-[calc(1-var(--drawer-swipe-progress,0))] motion-reduce:transition-none duration-[var(--sheet-duration,200ms)] data-swiping:transition-none data-swipe-dismiss:opacity-0!";
-/** With panel animations off, all but the swipe is instant: it still ends its own slide. */
-export const SWIPE_INSTANT_POPUP_CLASS = "transition-[transform]";
-export const SWIPE_INSTANT_BACKDROP_CLASS =
-  "data-ending-style:opacity-100 data-starting-style:opacity-100";
-/** The sheet's own duration. Not `transitionDuration`: Base UI sets the `transition` shorthand here. */
-export const swipeDurationStyle = (durationMs: number | undefined): CSSProperties =>
-  (durationMs ? { "--sheet-duration": `${durationMs}ms` } : {}) as CSSProperties;
+
+/** What sheet.tsx passes the two parts that animate: a class list and a style, never a function. */
+interface Animated {
+  readonly className?: string | undefined;
+  readonly style?: CSSProperties | undefined;
+}
+
+/** Classes of sheet.tsx's instant sheet that would also stop the swipe's own slide. */
+const without = (className = "", ...dropped: ReadonlyArray<string>) =>
+  className
+    .split(" ")
+    .filter((name) => !dropped.includes(name))
+    .join(" ");
+
+/**
+ * sheet.tsx gives its duration as `transitionDuration`, and Base UI sets the `transition` shorthand
+ * here, so it becomes a variable. "0ms" is panel animations off: all but the swipe is instant then,
+ * and the swipe still ends its own slide.
+ */
+const swipeStyle = ({ transitionDuration, ...style }: CSSProperties = {}) => {
+  const instant = transitionDuration === "0ms";
+  const duration =
+    transitionDuration === undefined || instant ? {} : { "--sheet-duration": transitionDuration };
+  return { instant, style: { ...duration, ...style } as CSSProperties };
+};
+
+export type RootProps<Payload> = Omit<Dialog.Root.Props<Payload>, "handle" | "onOpenChange"> & {
+  onOpenChange?: Drawer.Root.Props<Payload>["onOpenChange"];
+  /**
+   * On a touch screen, a swipe to this edge closes the sheet. The sheet must be controlled (`open`),
+   * or it is not told of a swipe; its popup must be `keepMounted` and takes no `render`: nothing
+   * keeps the content while it closes otherwise.
+   */
+  swipeToClose?: SwipeSide;
+};
+
+export function Root<Payload>({ swipeToClose, ...props }: RootProps<Payload>) {
+  const swipeSide = useSwipeSideOnTouch(swipeToClose);
+  if (swipeSide) return <SwipeRoot {...props} side={swipeSide} />;
+  return (
+    <SwipeSideContext value={null}>
+      <Dialog.Root {...props} />
+    </SwipeSideContext>
+  );
+}
+
+export function Backdrop({ className, style, ...props }: Backdrop.Props) {
+  const swipe = swipeStyle(style);
+  if (!use(SwipeSideContext)) {
+    return <Dialog.Backdrop {...props} className={className} style={style} />;
+  }
+  return (
+    <Dialog.Backdrop
+      {...props}
+      className={
+        swipe.instant
+          ? cn(
+              without(
+                className,
+                "transition-none!",
+                "data-ending-style:opacity-100!",
+                "data-starting-style:opacity-100!",
+              ),
+              BACKDROP_CLASS,
+              "data-ending-style:opacity-100 data-starting-style:opacity-100",
+            )
+          : cn(className, BACKDROP_CLASS)
+      }
+      style={swipe.style}
+    />
+  );
+}
+
+export function Viewport(props: Dialog.Viewport.Props) {
+  const Part = use(SwipeSideContext) ? SwipeViewport : Dialog.Viewport;
+  return <Part {...props} />;
+}
+
+export function Popup({ className, style, ...props }: Popup.Props) {
+  const swipeSide = use(SwipeSideContext);
+  const swipe = swipeStyle(style);
+  if (!swipeSide) return <Dialog.Popup {...props} className={className} style={style} />;
+  return (
+    <SwipePopup
+      {...props}
+      className={
+        swipe.instant
+          ? cn(
+              without(className, "transition-none!", "will-change-auto!"),
+              POPUP_CLASS,
+              POPUP_SIDE_CLASS[swipeSide],
+              "transition-[transform]",
+            )
+          : cn(className, POPUP_CLASS, POPUP_SIDE_CLASS[swipeSide])
+      }
+      style={swipe.style}
+    />
+  );
+}
+
+export const Portal = Dialog.Portal;
+export const Close = Dialog.Close;
+export const Title = Dialog.Title;
+export const Description = Dialog.Description;
+
+// The types sheet.tsx names through its import, as Base UI's Dialog has them.
+export declare namespace Root {
+  type Props<Payload> = RootProps<Payload>;
+}
+export declare namespace Backdrop {
+  type Props = Omit<Dialog.Backdrop.Props, keyof Animated> & Animated;
+}
+export declare namespace Viewport {
+  type Props = Dialog.Viewport.Props;
+}
+export declare namespace Popup {
+  type Props = Omit<Dialog.Popup.Props, keyof Animated> & Animated;
+}
+export declare namespace Portal {
+  type Props = Dialog.Portal.Props;
+}
+export declare namespace Title {
+  type Props = Dialog.Title.Props;
+}
+export declare namespace Description {
+  type Props = Dialog.Description.Props;
+}
