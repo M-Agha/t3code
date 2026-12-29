@@ -15,12 +15,7 @@ import { useNowMinute } from "../../hooks/useNowMinute";
 import { useClientSettings } from "../../hooks/useSettings";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { useHiddenThreadKeys } from "../../state/entities";
-import {
-  useConnectedEnvironmentIds,
-  useEnvironmentConnected,
-  useEnvironments,
-  usePrimaryEnvironmentId,
-} from "../../state/environments";
+import { useEnvironmentConnected, useEnvironments } from "../../state/environments";
 import { useEnvironmentQuery, useEnvironmentQueryData } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentShellHasSnapshot } from "../../state/shell";
@@ -33,6 +28,7 @@ import { toastManager } from "../ui/toast";
 import { useWorkflowEnvironmentIds } from "../workflows/useWorkflowEnvironmentIds";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { ago, pageNotice, readCatchUp } from "./catchUp.logic";
+import { catchUpEnvironmentIdAtom } from "./catchUpMachine";
 import { useCatchUpPress } from "./catchUpPress";
 import { CatchUpView } from "./CatchUpView";
 import { UNDO_MS } from "./pressedActions";
@@ -136,10 +132,7 @@ function SeenButton(props: {
 /** What needs the owner, what finished and what runs, on one screen. FORK.md, "The catch-up page". */
 export function CatchUpPage() {
   const { environments } = useEnvironments();
-  const primaryId = usePrimaryEnvironmentId();
-  const connectedIds = useConnectedEnvironmentIds();
-  // The Mac that serves the app; the hosted app has none, so its first connected machine.
-  const environmentId = primaryId ?? connectedIds[0] ?? null;
+  const environmentId = useAtomValue(catchUpEnvironmentIdAtom);
   const loaded = useEnvironmentShellHasSnapshot(environmentId);
   const threads = useAtomValue(threadsAtom);
   const movedAt = useAtomValue(movedAtAtom);
@@ -199,7 +192,7 @@ export function CatchUpPage() {
       </WorkspacePageHeader>
       {!ready ? (
         <p role="status" className="p-6 text-sm text-muted-foreground">
-          Reading your threads…
+          {environmentId === null ? "Waiting for a machine to connect." : "Reading your threads…"}
         </p>
       ) : (
         <CatchUpView

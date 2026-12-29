@@ -4086,6 +4086,11 @@ speed up my flow"). One page answers it from stored data; it starts no agent tur
 - **Where:** `/catch-up`, `mod+shift+u` (`catchUp.open`), "Open catch up" in the palette, an icon in the
   sidebar's footer (the phone's way in), and `t3code://catch-up` (`promptLinkAppPath`, the one gate the
   desktop's link handling asks).
+- **One machine's page** (`catchUpMachine.ts`): this machine's (`localEnvironmentIdAtom`: the one that serves
+  the app, or with Local environment off the desktop app's own service). The first connected machine stands in
+  where there is none (the hosted app), while this one's connection is switched off, and until its threads
+  have loaded once or were kept from before. One that only drops or retries stays, with "Not connected"; with
+  no machine to show the page says so. The others are named as not counted.
 - **`/` shows it only as the first address of a page load** (`launchesToCatchUp` in `lastShownThread.ts`;
   the lead's ruling, Q1). About 17 callers use `/` to mean "a fresh draft" (archive, delete, the wordmark),
   so every later visit still opens one. The page takes over where the draft would start, so the hosted
@@ -4223,7 +4228,9 @@ speed up my flow"). One page answers it from stored data; it starts no agent tur
   plain words …"; `core.fork.test.ts` and `pullRequests/handlers.fork.test.ts` (a call without a headline still works);
   `catchUp.logic.test.ts`; `CatchUpView.browser.test.tsx` (four full panels fit 1366 x 860 beside the
   sidebar; one column and 44 px targets at 390 px; no answer button on a one-way question; Wrong's message
-  before Send); `pressedActions.browser.test.tsx` (nothing before 10 s, once after, none after Undo, left
+  before Send); `CatchUpPage.local-machine.browser.test.tsx` (which
+  machine it reads with none serving the app: this Mac second in the list, switched off, never reached and
+  then retried, the only one, dropped); `pressedActions.browser.test.tsx` (nothing before 10 s, once after, none after Undo, left
   for the next load on `pagehide`); `ChatView.fork.browser.test.tsx`, the tests from "a page load at / shows the
   catch-up page …" to "sends an answer still held as the page goes …"; `promptLinks.fork.test.ts`.
 
