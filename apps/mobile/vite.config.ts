@@ -62,6 +62,7 @@ const reactTests = [
   "src/widgets/SubscriptionUsageCoordinator.test.tsx",
   // Fork (Parked).
   "src/components/ComposerContextSheet.parked.test.tsx",
+  "src/components/ComposerEditor.ios.fork.test.tsx",
 ];
 
 const sourceRoot = `${normalizePath(NodeURL.fileURLToPath(new URL("./src", import.meta.url)))}/`;
