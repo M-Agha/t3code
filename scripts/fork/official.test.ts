@@ -703,17 +703,17 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
       expect([...aside(same, "failed"), ...aside(same, "unread")]).toEqual([]);
     });
 
-    // Every first try on the live database fails, once an install has moved the service.
-    const failsOnce = `case "$*" in *userdata/statev2.sqlite*) if [ -e "$HOME/.t3/fork-install/run/started" ]; then
-      if [ -e "$HOME/tried" ]; then rm "$HOME/tried"; else touch "$HOME/tried" "$HOME/failed-once"; exit 14; fi; fi ;; esac`;
-    it("asks a database again that did not open the first time, and replaces nothing for that", async () => {
+    // Two of every three tries on the live database fail, once an install has moved the service.
+    const failsTwice = `case "$*" in *userdata/statev2.sqlite*) if [ -e "$HOME/.t3/fork-install/run/started" ]; then
+      echo >>"$HOME/tries"; [ $(($(wc -l <"$HOME/tries") % 3)) = 0 ] || exit 14; fi ;; esac`;
+    it("asks a database again that did not open the first two times, and replaces nothing for that", async () => {
       const box = made.box();
       box.file(`mute-${NEW.fork}`);
       box.file("no-migration");
-      box.on("sqlite3", failsOnce);
+      box.on("sqlite3", failsTwice);
       const before = box.state();
       expect((await box.official(["install", NEW.fork])).code).toBe(1);
-      expect(box.has("home/failed-once")).toBe(true);
+      expect(box.has("home/tries")).toBe(true);
       const messages = ["m1", `said-${NEW.fork}`];
       expect(box.state()).toEqual({
         ...before,
@@ -726,13 +726,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
       third.sql("delete from effect_sql_migrations");
       third.file(`mute-${NEW.fork}`);
       third.file("no-migration");
-      third.on(
-        "sqlite3",
-        `case "$*" in *userdata/statev2.sqlite*) if [ -e "$HOME/.t3/fork-install/run/started" ]; then
-          echo >>"$HOME/tries"; [ $(($(wc -l <"$HOME/tries") % 3)) = 0 ] || exit 14; fi ;; esac`,
-      );
+      third.on("sqlite3", failsTwice);
       expect((await third.official(["install", NEW.fork])).code).toBe(1);
-      expect(third.has("home/tries")).toBe(true);
       expect(third.state().database.messages).toEqual(messages);
       expect([...aside(third, "failed"), ...aside(third, "unread")]).toEqual([]);
 
@@ -741,14 +736,14 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
       const start = quiet.state();
       await cutLate(quiet);
       quiet.file(`mute-${NEW.fork}`);
-      quiet.on("sqlite3", failsOnce);
+      quiet.on("sqlite3", failsTwice);
       expect(await quiet.official(["repair"])).toMatchObject({ code: 0 });
       expect(quiet.state()).toEqual(start);
       const other = made.box();
       await cutLate(other);
       other.file(`mute-${NEW.fork}`);
       other.says("after the cut");
-      other.on("sqlite3", failsOnce);
+      other.on("sqlite3", failsTwice);
       const cut_off = other.state();
       expect((await other.official(["repair"])).out).toContain("T3 needs you");
       expect(other.state()).toEqual(cut_off);
@@ -1418,7 +1413,8 @@ esac
       it("lets the Mac sleep in every wait, and holds it awake while the app is replaced", async () => {
         const box = made.box();
         box.file("app-running", "com.t3tools.t3code\n");
-        box.file("password-window", "1\n");
+        // One line a look: between the two looks for a run, and before the quit.
+        box.file("password-window", "1\n2\n");
         box.file("quit-refusals", "1\n");
         const awake = (where: string) =>
           `{ [ -e "$HOME/awake" ] && echo ${where} awake || echo ${where} asleep; } >>"$HOME/sleeps"`;
@@ -1718,6 +1714,95 @@ esac
           );
           expect((await job(box, ["--switch"])).code).toBe(code);
           expect(result(box).reason).toContain(said);
+        },
+      );
+
+      // The clock passes the deadline in the given wait; 0 is before the first.
+      const deadlineIn = (box: Box, wait: number) => {
+        const date = `#!/bin/bash
+if [ "$*" = +%s ] && [ -e "$HOME/past" ]; then echo 5000000000; else exec /bin/date "$@"; fi
+`;
+        NodeFS.writeFileSync(`${box.ownRepo()}/bin/date`, date, { mode: 0o755 });
+        if (wait === 0) box.file("past");
+        return `echo >>"$HOME/waits"; [ "$(wc -l <"$HOME/waits")" -lt ${wait} ] || touch "$HOME/past"`;
+      };
+      const until = ["--until", "4000000000"];
+      const window = "a password window is open";
+      const refusal = "com.t3tools.t3code did not take the quit";
+      const oneLook = "no run was active at the last look, and an install takes two such looks";
+
+      // Each try waits twice: between its two looks for a run, and for what held it.
+      it.each([
+        ["password-window", 0, window],
+        ["password-window", 1, window],
+        ["password-window", 2, window],
+        ["password-window", 3, window],
+        ["quit-refusals", 0, oneLook],
+        ["quit-refusals", 1, refusal],
+        ["quit-refusals", 2, refusal],
+        ["quit-refusals", 3, refusal],
+      ])("names what held it when the deadline comes: %s, wait %i", async (held, wait, said) => {
+        const box = made.box();
+        box.file("app-running", "com.t3tools.t3code\n");
+        box.file(held, "x\n".repeat(20));
+        const before = box.state();
+        box.on("sleep", deadlineIn(box, wait));
+        expect((await job(box, until)).code).toBe(1);
+        const { outcome, reason } = result(box);
+        expect(outcome).toBe("FAILED");
+        expect(reason).toContain(`: ${said}`);
+        // An app that was asked to quit and did not is not opened a second time, and that is said.
+        expect(reason).toMatch(
+          /; nothing was installed(; did not open .*, as a T3 Code app runs.*)?$/,
+        );
+        expect(box.state()).toEqual(before);
+        expect(box.has("home/app-running")).toBe(true);
+        expect(stops(box)).toEqual([]);
+      });
+
+      it("names the thread that works at the deadline, not the window from before it", async () => {
+        const box = made.box();
+        box.file("app-running", "com.t3tools.t3code\n");
+        box.file("password-window", "x\n");
+        box.on("sleep", `${deadlineIn(box, 2)}; [ -e "$HOME/past" ] || ${begin("r1")}`);
+        expect((await job(box, until)).code).toBe(1);
+        expect(result(box).reason).toMatch(
+          /: threads.* active: .*t1 "One"; nothing was installed$/,
+        );
+      });
+
+      it.each([
+        ["closes", 4, 0, "replaced the app twice; our screens show"],
+        [
+          "stays",
+          50,
+          1,
+          `${window}; installed ${NEW.fork}, but the second replacement did not start`,
+        ],
+      ])(
+        "waits for a password window before the second swap: it %s",
+        async (_, looks, code, said) => {
+          const box = made.box();
+          const awake = (where: string) =>
+            `{ [ -e "$HOME/awake" ] && echo ${where} awake || echo ${where} asleep; } >>"$HOME/sleeps"`;
+          // As the new app asks for its keychain item: no quit is taken until that is answered.
+          box.on(
+            "open",
+            `rm "$HOME/on/open"; printf '${"x\\n".repeat(looks)}' >"$HOME/password-window"`,
+          );
+          const held = `[ -s "$HOME/password-window" ]`;
+          const past = deadlineIn(box, 9);
+          box.on("sleep", `! ${held} || { ${awake("wait")}; ${past}; }`);
+          box.on(
+            "osascript",
+            `case "$2" in *"to quit") ! ${held} || exit 1; ${awake("quit")} ;; esac`,
+          );
+          expect((await job(box, ["--switch", ...until])).code).toBe(code);
+          expect(result(box).reason).toMatch(new RegExp(`${said}$`));
+          const sleeps = new Set((box.read("home/sleeps") ?? "").trim().split("\n"));
+          expect(sleeps).toEqual(new Set(["wait asleep", ...(code === 0 ? ["quit awake"] : [])]));
+          expect(box.state()).toMatchObject({ server: NEW.fork, unfinished: [] });
+          expect(box.has("home/app-running")).toBe(true);
         },
       );
 

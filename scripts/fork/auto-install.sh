@@ -344,10 +344,11 @@ busy() {
 }
 waited=0
 blocked=""
+so_far="nothing was installed"
 pause() {
   if [ -n "$official" ]; then
     if [ "$(date +%s)" -ge "$until" ]; then
-      result="FAILED: still waiting at $(date -r "$until" '+%F %T'): ${blocked:-threads/background work active: ${last:-(unread)}}; nothing was installed"
+      result="FAILED: still waiting at $(date -r "$until" '+%F %T'): ${blocked:-threads/background work active: ${last:-(unread)}}; $so_far"
       # Put off by `repair --unless-serving`, for the same wait.
       [ ! -d "$work/run" ] ||
         result="$result, and an earlier install, of $(cat "$work/run/to"), is still unfinished. When no run is active, run: $official_sh repair"
@@ -404,6 +405,11 @@ reopen_app() {
   open "$(this_app)" || say "Could not open $(this_app)."
   reopen=""
 }
+# A password window holds the app's quit, and may be the owner at work.
+password_window() {
+  pgrep -x SecurityAgent >/dev/null || return 1
+  blocked="a password window is open"
+}
 # Asks every app to quit and waits a minute for each to be gone; says in `blocked` why not.
 quit_apps() {
   local id still=""
@@ -453,17 +459,23 @@ official_job() {
   let_sleep
   say "Waiting until no run is active (polling every ${poll}s, until $(date -r "$until" '+%F %T'))."
   while :; do
-    # As below: two reads in a row.
+    # As below: two reads in a row. The deadline may fall between them, so what held the last try
+    # stays the reason until a run is active.
     idle=0
     while :; do
-      if busy; then idle=0; elif [ "$last" = none ]; then break; else idle=$((idle + 1)); fi
-      [ "$idle" -lt 2 ] || break
-      blocked=""
+      if busy; then
+        idle=0
+        blocked=""
+      elif [ "$last" = none ]; then
+        break
+      else
+        idle=$((idle + 1))
+        [ "$idle" -lt 2 ] || break
+        password_window || : "${blocked:=no run was active at the last look, and an install takes two such looks in a row}"
+      fi
       pause
     done
-    # A password window holds the app's quit, and may be the owner at work.
-    if pgrep -x SecurityAgent >/dev/null; then
-      blocked="a password window is open"
+    if password_window; then
       say "Waiting: $blocked."
       pause
       continue
@@ -497,9 +509,16 @@ official_job() {
   open_app "installed $version"
   if [ -n "$switch" ]; then
     say "Replacing the app once more, as a night's install does."
+    so_far="installed $version, but the second replacement did not start"
     for tries in 1 2 3; do
+      while password_window; do
+        say "Waiting: $blocked."
+        let_sleep
+        pause
+      done
+      hold_awake
       if quit_apps; then break; fi
-      [ "$tries" -lt 3 ] || { result="FAILED: installed $version, but the second replacement did not start: $blocked"; exit 1; }
+      [ "$tries" -lt 3 ] || { result="FAILED: $so_far: $blocked"; exit 1; }
     done
     reopen=yes
     if ! "$official_sh" again "$version"; then
