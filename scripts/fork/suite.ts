@@ -8,7 +8,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { fail, git, lines, ROOT_DIR } from "./git.ts";
-import { union } from "./losses.ts";
+import { ran, union } from "./losses.ts";
 
 const WEB = "@t3tools/web";
 const SERVER = "t3";
@@ -445,48 +445,63 @@ export interface Otherwise extends Sorted {
   readonly there: string;
 }
 /**
- * Whose each failure is, by evidence alone: unsteady only when that very test ran and passed by
- * itself, upstream's own only when it fails at the target too and says the same; `otherwise` when it
- * says something else there, which may hide what the fork broke; everything else is new.
+ * Whose each failure is, by evidence alone and for each message a test failed with: unsteady only when
+ * that very test ran and passed by itself, upstream's own only when it fails at the target too and
+ * says the same; what has no such evidence is new.
  */
 export const sortFailures = (
   failing: ReadonlyArray<TestFile & { readonly run: FileRun }>,
   alone: Readonly<Record<string, FileRun | null>>,
   atTarget: Readonly<Record<string, FileRun | null>>,
+  /** GitHub's run of HEAD, by file. */
+  github: Report,
 ): {
   readonly fresh: Sorted[];
   readonly upstream: Sorted[];
   readonly unsteady: Sorted[];
+  /** It says something else at the target, which may hide what the fork broke. */
   readonly otherwise: Otherwise[];
+  /** GitHub said it, of a test that passes alone here or that neither HEAD nor the target runs here. */
+  readonly onlyGitHub: Sorted[];
 } => {
   const fresh: Sorted[] = [];
   const upstream: Sorted[] = [];
   const unsteady: Sorted[] = [];
   const otherwise: Otherwise[] = [];
+  const onlyGitHub: Sorted[] = [];
   for (const { pkg, file, run } of failing) {
     const key = keyOf({ pkg, file });
     const again = alone[key] ?? null;
     const target = atTarget[key] ?? null;
     // One that fails only alone is no steadier for having passed among the others: it is sorted too.
-    const failures = new Map<string | null, string>();
-    for (const one of [run, again]) {
-      for (const { test, message } of one?.failed ?? []) failures.set(test, message);
-      if (one !== null && one.error !== null) failures.set(null, one.error);
-    }
-    for (const [test, message] of failures) {
+    const tests = new Set([
+      null,
+      ...[run, again].flatMap((one) => one?.failed ?? []).map(({ test }) => test),
+    ]);
+    for (const test of tests) {
       const steady =
         test === null
           ? again !== null && again.error === null && again.passed.length > 0
           : again !== null && passesIn(again, test);
+      const notHere =
+        test !== null && again?.skipped.includes(test) === true && !ran(target).includes(test);
       const there = saidOf(target, test);
-      const failure = { pkg, file, test, message };
-      if (steady) unsteady.push(failure);
-      else if (there[0] === undefined) fresh.push(failure);
-      else if (there.some((said) => sameWords(said, message))) upstream.push(failure);
-      else otherwise.push({ ...failure, there: there[0] });
+      const byGitHub = saidOf(github[file], test);
+      const messages: string[] = [];
+      for (const message of [...byGitHub, ...saidOf(run, test), ...saidOf(again, test)])
+        if (!messages.some((had) => sameWords(had, message))) messages.push(message);
+      for (const message of messages) {
+        const failure = { pkg, file, test, message };
+        if ((steady || notHere) && byGitHub.some((said) => sameWords(said, message)))
+          onlyGitHub.push(failure);
+        else if (steady) unsteady.push(failure);
+        else if (there[0] === undefined) fresh.push(failure);
+        else if (there.some((said) => sameWords(said, message))) upstream.push(failure);
+        else otherwise.push({ ...failure, there: there[0] });
+      }
     }
   }
-  return { fresh, upstream, unsteady, otherwise };
+  return { fresh, upstream, unsteady, otherwise, onlyGitHub };
 };
 /** A failed file's tests that did not pass when it ran alone: only these ask the target. */
 const stillFails = (run: FileRun, again: FileRun | null): boolean =>
@@ -694,8 +709,6 @@ export const togetherAsker =
 
 export interface SuiteResult {
   readonly sorted: ReturnType<typeof sortFailures>;
-  /** Failed on GitHub and passed alone here: its machine's or its system's, which only GitHub can tell. */
-  readonly onlyGitHub: ReadonlyArray<Sorted>;
   readonly files: ReadonlyMap<string, FileRun>;
   /** The package that ran a file. */
   readonly packageOf: (file: string) => string | null;
@@ -777,14 +790,6 @@ export const runSuite = async (options: {
   }
   for (const its of failing)
     if (stillFails(its.run, progress.alone[keyOf(its)] ?? null)) await ask(target, its);
-  const { unsteady, ...sorted } = sortFailures(
-    failing,
-    progress.alone,
-    progress.asked[target.sha] ?? {},
-  );
-  /** The failure once for each message GitHub has of it. */
-  const byGitHub = (one: Sorted) =>
-    saidOf(github[one.file], one.test).map((message) => ({ ...one, message }));
   const files = new Map<string, FileRun>();
   for (const { run, ...its } of runs) {
     // One that broke outside its tests named none of them; the run alone does.
@@ -792,8 +797,7 @@ export const runSuite = async (options: {
     files.set(its.file, joinRuns(files.get(its.file), again === null ? run : joinRuns(run, again)));
   }
   return {
-    sorted: { ...sorted, unsteady: unsteady.filter((one) => byGitHub(one).length === 0) },
-    onlyGitHub: unsteady.flatMap(byGitHub),
+    sorted: sortFailures(failing, progress.alone, progress.asked[target.sha] ?? {}, github),
     files,
     packageOf: (file) => runs.find((one) => one.file === file)?.pkg ?? null,
     unread: [
