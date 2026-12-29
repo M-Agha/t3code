@@ -280,10 +280,18 @@ const SERVER_SHARDS = 4;
  * lower the divisor and compare the failures.
  */
 export const suiteWidth = (cpus: number): number => Math.max(1, Math.floor(cpus / 4));
+/** One run as `count` shards. A shard is one process that runs one file at a time, so it takes one slot. */
+const shardsOf = (run: Pick<Unit, "id" | "pkg" | "args">, count: number): Unit[] =>
+  Array.from({ length: count }, (_, at) => ({
+    ...run,
+    id: `${run.id} ${at + 1}/${count}`,
+    args: [`--shard=${at + 1}/${count}`, ...run.args],
+    slots: 1,
+  }));
 /**
  * The suite's runs, longest first. The server's package runs one file at a time (its vite.config.ts:
  * parallel files make load-sensitive flakes) and took 49 of a suite's 55 minutes, so it is split
- * into shards by upstream's own sequencer, as CI splits it. A shard is one process, and one slot.
+ * into shards by upstream's own sequencer, as CI splits it.
  */
 export const suiteUnits = (packages: ReadonlyArray<string>): Unit[] => {
   const longest = [SERVER, WEB, "@t3tools/evals"];
@@ -292,12 +300,7 @@ export const suiteUnits = (packages: ReadonlyArray<string>): Unit[] => {
     .toSorted((a, b) => rank(a) - rank(b))
     .flatMap((pkg): Unit[] =>
       pkg === SERVER
-        ? Array.from({ length: SERVER_SHARDS }, (_, at) => ({
-            id: `${pkg} ${at + 1}/${SERVER_SHARDS}`,
-            pkg,
-            args: [`--shard=${at + 1}/${SERVER_SHARDS}`],
-            slots: 1,
-          }))
+        ? shardsOf({ id: pkg, pkg, args: [] }, SERVER_SHARDS)
         : [
             {
               id: pkg,
@@ -561,20 +564,22 @@ export const macUnits = (
     "what GitHub skipped or left out",
   );
 };
-/** One unit a package for some of its files in the checkout at `root`. A file no package runs is in none. */
+/**
+ * One unit a package, or the server's shards, for some of its files in the checkout at `root`. A file
+ * no package runs is in none.
+ */
 const unitsOf = (some: ReadonlyArray<TestFile>, root: string, what: string): Unit[] => {
   const byPackage = new Map<string, string[]>();
   for (const { pkg, file } of some)
     if (pkg !== null) byPackage.set(pkg, [...(byPackage.get(pkg) ?? []), file]);
-  return [...byPackage].map(([pkg, files]) => ({
-    id: `${pkg}, ${what}`,
-    pkg,
-    args: [
-      ...(pkg === WEB ? [`--maxWorkers=${WEB_PAGES}`] : []),
-      ...files.map((file) => NodePath.join(root, file)),
-    ],
-    slots: pkg === SERVER ? 1 : SLOTS_PER_SCRIPT,
-  }));
+  return [...byPackage].flatMap(([pkg, files]): Unit[] => {
+    const args = files.map((file) => NodePath.join(root, file));
+    const id = `${pkg}, ${what}`;
+    // Vitest refuses more shards than files.
+    if (pkg === SERVER) return shardsOf({ id, pkg, args }, Math.min(SERVER_SHARDS, files.length));
+    const pages = pkg === WEB ? [`--maxWorkers=${WEB_PAGES}`] : [];
+    return [{ id, pkg, args: [...pages, ...args], slots: SLOTS_PER_SCRIPT }];
+  });
 };
 /** The workspace package whose `test` script runs a file: the nearest one above it that has the script. */
 const packageAbove = (packages: ReadonlyArray<string>) => {
