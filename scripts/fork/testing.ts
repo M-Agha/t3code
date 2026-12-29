@@ -240,9 +240,10 @@ if (args[0] === "i") {
   log("install");
 } else if (args[0] === "check") {
   log("check");
-  // Each line of this file is an error the check prints.
+  // Each line of this file is an error the check prints; \`none\` is that there is none.
   const bad = path.join(root, "bad-types.ts");
-  if (fs.existsSync(bad)) { console.log("checking " + root + "/pkgs\\n" + fs.readFileSync(bad, "utf8")); process.exitCode = 1; }
+  const errors = fs.existsSync(bad) ? fs.readFileSync(bad, "utf8") : "none";
+  if (errors !== "none") { console.log("checking " + root + "/pkgs\\n" + errors); process.exitCode = 1; }
 } else if (args[0] === "i18n") {
   process.exitCode = fs.existsSync(path.join(root, "apps/web/src/i18n")) ? 1 : 0;
 } else if (args[1] === "list") {

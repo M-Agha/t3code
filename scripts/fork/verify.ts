@@ -447,12 +447,19 @@ export const verifyMerge = async (options: {
   const ask = asker(progress, save, beside);
   if (progress.checked !== true) {
     console.log("\n== check:changed");
-    const { passed, excused } = await checkChanged(target, base, async () => {
-      await beside.open(elsewhere.target);
-      return elsewhere.target.dir;
-    });
+    const openAt = (at: Elsewhere) => async () => {
+      await beside.open(at);
+      return at.dir;
+    };
+    const { passed, excused, doubted } = await checkChanged(
+      target,
+      base,
+      openAt(elsewhere.target),
+      openAt(elsewhere.before),
+    );
     progress.checked = passed;
     progress.excused = excused;
+    progress.doubted = doubted;
     save();
   } else console.log("\n== check:changed passed in the saved run");
 
@@ -524,6 +531,9 @@ export const verifyMerge = async (options: {
     (one) => !isDropped(one, "it fails at the target for another reason"),
   );
   const doubted = fixes.doubted.filter((one) => !isDropped(one, one.why));
+  const doubtedSteps = progress.doubted.filter(
+    (name) => !dropped.path(name, "the step fails as at the target, and did not before the merge"),
+  );
 
   // Red there before the merge, in the same words: the merge did not make it, and a rerun changes nothing.
   const thereBefore = ({ file, test }: Sorted) => saidOf(was?.[oldPath(file)], test);
@@ -593,6 +603,11 @@ export const verifyMerge = async (options: {
       : []),
     ...(doubted.length > 0
       ? [`${doubted.length} failures that may be the fork's fix gone, listed above`]
+      : []),
+    ...(doubtedSteps.length > 0
+      ? [
+          `${doubtedSteps.length} steps of check:changed fail as at the target, and did not before the merge: put the fork's fix back or, where upstream broke it, name the step with --dropped '<step>':${todo(doubtedSteps)}`,
+        ]
       : []),
     ...(notRunning.length > 0
       ? [
