@@ -56,6 +56,13 @@ describe("check:changed's steps", () => {
     expect(
       catalogDriftProblem(committed, { ...committed, c: "Open the inbox" }, forkAdded),
     ).toContain("no fork line adds");
+    // A plural's branches are words too, and three letters are enough to trace one.
+    const branch = [["count", "plural", { one: "Unread", other: ["Unread"] }]];
+    for (const foreign of [branch, "Off"])
+      expect(catalogDriftProblem(committed, { ...committed, c: foreign }, forkAdded)).toContain(
+        "no fork line adds",
+      );
+    expect(catalogDriftProblem(committed, { ...committed, c: "of" }, forkAdded)).toBeNull();
     const wrapped = "+          Alerts also reach\n+          other devices.\n+        </T>";
     expect(
       catalogDriftProblem(
