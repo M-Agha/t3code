@@ -19,31 +19,30 @@ const OUR_SLOT = /parkedContexts?$/i;
 
 const RECALL = "Recall brings back no parked record (FORK.md, Parked items).";
 const PASTE = "A paste drops parked chips (FORK.md, Parked items).";
-const WRAPPED = "parkedQueuedEdit.ts wraps this module and adds ours; its test holds that.";
 
-/** Lists that leave ours out on purpose, as `file#nearest named declaration`. */
-const WITHOUT_OURS: Record<string, string> = {
-  [`${CHAT}/ChatComposer.tsx#onSelectComposerItem`]: "The @-menu adds a machine, never a park.",
-  [`${CHAT}/ChatComposer.tsx#onComposerCommandKey`]: RECALL,
-  [`${CHAT}/chatViewSend.ts#rewindToMessage`]: RECALL,
-  [`${CHAT}/composerCommandKey.ts#composerCommandKeyHandler`]: RECALL,
-  [`${CHAT}/composerCommandKey.ts#replacePromptFromHistory`]: RECALL,
-  [`${CHAT}/composerPromptHistory.ts#ComposerPromptHistoryMentions`]: RECALL,
-  [`${CHAT}/composerPromptHistory.ts#NO_MENTIONS`]: RECALL,
-  [`${CHAT}/composerPromptHistory.ts#recallComposerMessage`]: RECALL,
-  [`${CHAT}/useComposerContextImport.ts#useComposerContextImport`]: PASTE,
-  [`${CHAT}/useComposerContextImport.ts#importContextRecords`]: PASTE,
-  [`${CHAT}/useComposerSend.ts#onSend`]:
+/** How many lists of `file#nearest named declaration` leave ours out on purpose, and why. */
+const WITHOUT_OURS: Record<string, readonly [lists: number, why: string]> = {
+  [`${CHAT}/ChatComposer.tsx#onSelectComposerItem`]: [
+    1,
+    "The @-menu adds a machine, never a park.",
+  ],
+  [`${CHAT}/ChatComposer.tsx#onComposerCommandKey`]: [1, RECALL],
+  [`${CHAT}/chatViewSend.ts#rewindToMessage`]: [1, RECALL],
+  [`${CHAT}/composerCommandKey.ts#composerCommandKeyHandler`]: [2, RECALL],
+  [`${CHAT}/composerCommandKey.ts#replacePromptFromHistory`]: [1, RECALL],
+  [`${CHAT}/composerPromptHistory.ts#ComposerPromptHistoryMentions`]: [1, RECALL],
+  [`${CHAT}/composerPromptHistory.ts#NO_MENTIONS`]: [1, RECALL],
+  [`${CHAT}/composerPromptHistory.ts#recallComposerMessage`]: [1, RECALL],
+  [`${CHAT}/useComposerContextImport.ts#useComposerContextImport`]: [1, PASTE],
+  [`${CHAT}/useComposerContextImport.ts#importContextRecords`]: [1, PASTE],
+  [`${CHAT}/useComposerSend.ts#onSend`]: [
+    1,
     "The side-chat count; a parked chip refuses a side chat on its own, just after.",
-  [`${CHAT}/useComposerStash.ts#stashedRecords`]:
+  ],
+  [`${CHAT}/useComposerStash.ts#stashedRecords`]: [
+    1,
     "A stash restore drops parked chips (FORK.md, Parked items).",
-  ...(NodeFS.existsSync(NodePath.join(REPO_ROOT, CHAT, "parkedQueuedEdit.ts"))
-    ? {
-        [`${CHAT}/queuedMessageEdit.ts#HydratedQueuedEditContext`]: WRAPPED,
-        [`${CHAT}/queuedMessageEdit.ts#draftContextRecords`]: WRAPPED,
-        [`${CHAT}/queuedMessageEdit.ts#hydrateQueuedEditContext`]: WRAPPED,
-      }
-    : {}),
+  ],
 };
 
 interface Node {
@@ -76,14 +75,15 @@ const slotLists = (file: string, text: string) => {
   // A file that parses in part would hide its lists.
   expect(errors, `${file} does not parse`).toEqual([]);
   const hits: Array<{ slot: string; at: number; path: ReadonlyArray<Node> }> = [];
+  const ours: Array<ReadonlyArray<Node>> = [];
   const visit = (value: unknown, path: ReadonlyArray<Node>): void => {
     if (Array.isArray(value)) return value.forEach((entry) => visit(entry, path));
     if (!isNode(value) || value.type === "ImportDeclaration") return;
     const name = nameOf(value);
     if (typeof name === "string") {
       const upstream = UPSTREAM_SLOT.exec(name)?.slice(1).find(Boolean)?.toLowerCase();
-      const slot = upstream ?? (OUR_SLOT.test(name) ? "ours" : undefined);
-      if (slot !== undefined) hits.push({ slot, at: value.start, path });
+      if (upstream !== undefined) hits.push({ slot: upstream, at: value.start, path });
+      else if (OUR_SLOT.test(name)) ours.push(path);
     }
     for (const child of Object.values(value)) visit(child, [...path, value]);
   };
@@ -91,22 +91,23 @@ const slotLists = (file: string, text: string) => {
 
   const slotsIn = (node: Node) =>
     new Set(hits.filter(({ at }) => at >= node.start && at < node.end).map(({ slot }) => slot));
-  const lists = new Map<Node, { place: string; hasOurs: boolean }>();
-  for (const { slot, path } of hits) {
-    if (slot !== "environment") continue;
-    let depth = path.findLastIndex((node) => {
-      const slots = slotsIn(node);
-      slots.delete("ours");
-      return slots.size > 1;
-    });
+  const listOf = (path: ReadonlyArray<Node>) => {
+    let depth = path.findLastIndex((node) => slotsIn(node).size > 1);
     while (CHAINS.has(path[depth]?.type ?? "") && CHAINS.has(path[depth - 1]?.type ?? "")) depth--;
-    const list = path[depth];
-    if (list === undefined || list.type === "Program") continue;
     const names = path
       .slice(0, depth + 1)
       .map(({ id, type }) => (DECLARES.has(type) && isNode(id) ? nameOf(id) : undefined));
     const place = `${file}#${names.findLast((name) => typeof name === "string") ?? "(module)"}`;
-    lists.set(list, { place, hasOurs: slotsIn(list).has("ours") });
+    return { list: path[depth], place };
+  };
+  // Ours counts for its own list only: a list nested in another says nothing for the outer one.
+  const withOurs = new Set(ours.map((path) => listOf(path).list));
+  const lists = new Map<Node, { place: string; hasOurs: boolean }>();
+  for (const { slot, path } of hits) {
+    if (slot !== "environment") continue;
+    const { list, place } = listOf(path);
+    if (list === undefined || list.type === "Program") continue;
+    lists.set(list, { place, hasOurs: withOurs.has(list) });
   }
   return [...lists.values()];
 };
@@ -114,7 +115,8 @@ const slotLists = (file: string, text: string) => {
 it("every list of the composer's context slots names the parked one", () => {
   const files = NodeChildProcess.execFileSync(
     "git",
-    ["grep", "--untracked", "-l", "environmentContexts", "--"].concat(
+    // -i, as a file may only have `addEnvironmentContexts`.
+    ["grep", "--untracked", "-l", "-i", "environmentContexts", "--"].concat(
       ":(glob)apps/web/src/**/*.ts",
       ":(glob)apps/web/src/**/*.tsx",
       ":(exclude,glob)**/*.test.*",
@@ -130,11 +132,17 @@ it("every list of the composer's context slots names the parked one", () => {
   // None with ours means the slots were renamed and this scan reads nothing.
   expect(lists.filter(({ hasOurs }) => hasOurs).length).toBeGreaterThan(20);
 
-  const missing = lists.filter(({ hasOurs, place }) => !hasOurs && !(place in WITHOUT_OURS));
+  const without = lists.filter(({ hasOurs }) => !hasOurs).map(({ place }) => place);
+  const apart = [...new Set([...without, ...Object.keys(WITHOUT_OURS)])].flatMap((place) => {
+    const found = without.filter((one) => one === place).length;
+    const allowed = WITHOUT_OURS[place]?.[0] ?? 0;
+    return found === allowed ? [] : [`${place}: ${found} without ours, ${allowed} on purpose`];
+  });
   expect(
-    [...new Set(missing.map(({ place }) => place))],
-    "These list the composer's context slots without `parkedContexts`, so a parked chip is lost " +
-      "there. Add it beside the others (`parked: parkedContexts` in a list of records); if a chip " +
-      "must not travel there, add the place to WITHOUT_OURS with why.",
+    apart,
+    "More than on purpose: a list there names the composer's context slots without " +
+      "`parkedContexts`, so a parked chip is lost. Add it beside the others (`parked: " +
+      "parkedContexts` in a list of records); if a chip must not travel there, count the list in " +
+      "WITHOUT_OURS with why. Fewer: lower the count there, or drop the entry.",
   ).toEqual([]);
 });
