@@ -351,6 +351,7 @@ export const readCatchUp = (input: {
     }
 
     if (thread.delegatedFrom != null) continue;
+    // Not `rolled_back`, though the sidebar may call it unread: a rewind leaves no reply to show.
     const finished = thread.latestRun?.status === "completed" && hasUnseenCompletion(thread);
     if (thread.settledOverride === "settled") {
       if (finished) settledReplies += 1;
