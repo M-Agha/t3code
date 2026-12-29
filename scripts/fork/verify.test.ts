@@ -811,7 +811,7 @@ describe("verify, with GitHub's run of the commit", () => {
       },
     );
   });
-  it("reads no job of GitHub's own Macs, waits for none, and runs their files here", () => {
+  it("reads no job of GitHub's own Macs, waits for no runner, and fails on one that ran and is red", () => {
     const mac = "pkgs/b/mac.test.ts";
     const runner = "macos-26";
     mergedRepo(
@@ -837,24 +837,31 @@ describe("verify, with GitHub's run of the commit", () => {
         onGitHub([{ ...linux, conclusion: "failure" }, waits], going);
         const red = verify([]);
         expect(red.status, red.out).toBe(1);
-        expect(red.out).toContain("actions/runs/7 has not ended (in_progress)");
-
-        onGitHub(
-          [
-            linux,
-            { name: "Mac 1", files: { [mac]: { mac: "passed" } }, runner },
-            { name: "Mac 2", files: { [mac]: { mac: "failed" } }, runner },
-            waits,
-          ],
-          going,
+        expect(red.out).toContain(
+          "actions/runs/7 has not ended (in_progress): Packages did not pass, and all that is left waits for a runner (Mac 3).",
         );
+        expect(red.out).toContain("to read it now, gh run cancel 7 -R someone/fork.");
+
+        const passed = { name: "Mac 1", files: { [mac]: { mac: "passed" } }, runner };
+        onGitHub([linux, passed, waits], going);
         const { status, out } = verify(["--resume"]);
         expect(status, out).toBe(0);
         expect(out).toContain(`GitHub's Mac 1 passed: not read, its files run here.
-GitHub's Mac 2 failed: not read, its files run here.
-GitHub's Mac 3 has not ended: not read, its files run here.
+GitHub's Mac 3 still waits for a runner: not read, its files run here.
 `);
         expect(logged(log)).toEqual(["check", `run b ${mac}`]);
+
+        // It passes here all the same: what fails there alone is a clean Mac's to say. That a Linux job
+        // has no report, so that the run is not read, does not hide it.
+        const failed = { name: "Mac 2", files: { [mac]: { mac: "failed" } }, runner };
+        for (const packages of [linux, { ...linux, files: null }]) {
+          onGitHub([packages, failed, waits], going);
+          const { status, out } = verify(["--resume"]);
+          expect(status, out).toBe(1);
+          expect(out.slice(out.indexOf("verify FAILED:"))).toContain(
+            "- [ ] GitHub's Mac 2 failed: read https://github.com/someone/fork/actions/runs/7/job/701, then gh run rerun 7 --failed -R someone/fork, and verify --resume once it has ended\n",
+          );
+        }
       },
       { fork: { [mac]: 'it("mac", "pass");\n' } },
     );
