@@ -28,6 +28,8 @@ interface Job {
   readonly conclusion: string | null;
   readonly started_at: string;
   readonly completed_at: string | null;
+  /** The runners it asked for. */
+  readonly labels: ReadonlyArray<string>;
   readonly steps: ReadonlyArray<{ readonly name: string; readonly conclusion: string | null }>;
 }
 interface Artifact {
@@ -56,16 +58,29 @@ const reportOf = (job: Job, { artifacts }: CiFacts): Artifact | undefined => {
       artifact.created_at <= (job.completed_at ?? ""),
   );
 };
+/**
+ * A job on GitHub's Mac runners is never read: its files skip their tests in the other jobs, so this
+ * Mac runs them, whatever became of it. It often gets no runner, which must not hold up an upgrade.
+ */
+const onMac = ({ labels }: Job): boolean => labels.some((label) => label.startsWith("macos"));
+const others = ({ jobs }: CiFacts): Job[] => jobs.jobs.filter((job) => !onMac(job));
+/** What became of each Mac job, to print: a red one has to be seen. */
+export const macJobs = ({ jobs }: CiFacts): string[] =>
+  jobs.jobs.filter(onMac).map(({ name, conclusion, steps }) => {
+    if (conclusion === "success") return `${name} passed`;
+    if (conclusion === null) return `${name} has not ended`;
+    if (steps.length === 0) return `${name} never ran (${conclusion}, no runner took it)`;
+    return `${name} ${conclusion === "failure" ? "failed" : `ended ${conclusion}`}`;
+  });
 const ENDED = ["success", "failure"];
-/** Why a finished run cannot stand in for the suite; null when every job ran and left its report. */
+/** Why a run cannot stand in for the suite; null when every job but a Mac's ran and left its report. */
 export const ciProblem = (sha: string, facts: CiFacts): string | null => {
   const { run, jobs } = facts;
   if (run.headSha !== sha) return `it is of ${run.headSha}`;
-  if (!ENDED.includes(run.conclusion)) return `it ended ${run.conclusion}`;
-  if (jobs.jobs.length === 0) return "it has no jobs";
+  if (others(facts).length === 0) return "it has no jobs";
   if (jobs.jobs.length !== jobs.total_count)
     return `only ${jobs.jobs.length} of its ${jobs.total_count} jobs were read`;
-  for (const job of jobs.jobs) {
+  for (const job of others(facts)) {
     if (!ENDED.includes(job.conclusion ?? ""))
       return `its job ${job.name} ended ${job.conclusion ?? "without a result"}`;
     if (reportOf(job, facts) === undefined)
@@ -153,6 +168,8 @@ export type CiRead =
       readonly url: string;
       /** The command that runs its failed jobs again. */
       readonly rerun: string;
+      /** What became of its Mac jobs, which are not among `jobs`. */
+      readonly mac: ReadonlyArray<string>;
       readonly jobs: Readonly<Record<string, UnitRun>>;
     };
 /** GitHub's newest run of the fork's tests for exactly this commit that ended, or why there is none to read. */
@@ -181,17 +198,23 @@ export const readCi = (sha: string): CiRead => {
         kind: "none",
         why: `GitHub has no ${WORKFLOW} run of ${sha} (a push of it to a branch of its own starts one)`,
       };
-    if (run.status !== "completed")
-      return { kind: "running", why: `${run.url} has not ended (${run.status})` };
     const of = `repos/${repo}/actions/runs/${run.databaseId}`;
     const facts: CiFacts = {
       run,
       jobs: JSON.parse(gh("api", `${of}/jobs?per_page=100`).toString()),
       artifacts: JSON.parse(gh("api", `${of}/artifacts?per_page=100`).toString()),
     };
+    // One that only waits for a Mac is read now. Its log can be read only once it has ended, so a red
+    // job waits for that.
+    if (
+      run.status !== "completed" &&
+      (others(facts).length === 0 ||
+        others(facts).some(({ conclusion }) => conclusion !== "success"))
+    )
+      return { kind: "running", why: `${run.url} has not ended (${run.status})` };
     const problem = ciProblem(sha, facts);
     if (problem !== null) return { kind: "none", why: `${run.url} cannot be read: ${problem}` };
-    const jobs = facts.jobs.jobs.flatMap((job) => {
+    const jobs = others(facts).flatMap((job) => {
       const artifact = reportOf(job, facts);
       return artifact === undefined
         ? []
@@ -201,6 +224,7 @@ export const readCi = (sha: string): CiRead => {
       kind: "run",
       what: `${run.url} (attempt ${run.attempt}, ${jobs.length} jobs)`,
       url: run.url,
+      mac: macJobs(facts),
       rerun: `gh run rerun ${run.databaseId} --failed -R ${repo}`,
       jobs: Object.fromEntries(jobs),
     };

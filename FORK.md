@@ -5441,13 +5441,14 @@ it fails instead. The steps below are what the script encodes and what stays a p
      test of (macOS's own, and `scripts/fork/ownDocument.test.ts`, which needs the base's tag to find
      a fork web file without its opening comment) or did not report. A run with a job missing,
      cancelled or without its report is named, and the suite runs here; one still going stops
-     `verify`, to go on with
-     `--resume`. A test that failed there and passes here alone fails `verify`, since only GitHub can
-     settle it: rerun its failed jobs (`gh run rerun <run> --failed`), then `verify --resume`. One
-     that failed in GitHub's run of the old head too, with the same message, was red there before the
-     merge: it passes, on a list of its own. Both hold too for a test this Mac skips, here and at the
-     target. Without a readable run of the old head it cannot be told
-     apart and fails: `gh run rerun <old head's run>` makes one again.
+     `verify`, to go on with `--resume`. Its jobs on GitHub's Macs (`mac`) are neither read nor waited
+     for, as they often get no runner: their files skip in the other jobs, so they run here, and
+     `verify` prints what became of each job. A test that failed there and passes here alone fails
+     `verify`, since only GitHub can settle it: rerun its failed jobs (`gh run rerun <run> --failed`),
+     then `verify --resume`. One that failed in GitHub's run of the old head too, with the same
+     message, was red there before the merge: it passes, on a list of its own. Both hold too for a
+     test this Mac skips, here and at the target. Without a readable run of the old head it cannot be
+     told apart and fails: `gh run rerun <old head's run>` makes one again.
    - **The full suite, each test once** (without such a run): every workspace package's own `test`
      script side by side (`suiteWidth` in `scripts/fork/suite.ts` says how many), `t3` in four shards,
      and once from the root the test files no package runs.
