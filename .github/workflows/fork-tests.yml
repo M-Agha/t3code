@@ -3,9 +3,9 @@
 # A file of the fork's own: ci.yml keeps upstream's bytes.
 #
 # A green run is not the Mac's run. Left out: ci.yml's Rust crates, its lint and build jobs, and the
-# tests that skip off macOS, among them the upgrade workflow's in evals/fork, launchd and codesign in
-# apps/server/src/cloud/forkServiceRuntime.test.ts. `git grep -nE '(skip|run)If\(' -- apps packages evals`
-# lists the tests that skip.
+# tests that skip off macOS, among them the upgrade workflow's in evals/fork; the job `mac` runs those of
+# the install scripts. `git grep -nE '(skip|run)If\(' -- apps packages evals scripts` lists the tests
+# that skip.
 name: Fork Tests
 
 on:
@@ -88,6 +88,31 @@ jobs:
 
       - name: Test
         run: scripts/fork/ci-tests.sh "$RUNNER_TEMP/reports" @t3tools/web --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+
+      - *reports
+
+  # The install scripts' tests, which skip anywhere else. Everything outside the test's own folder is a
+  # stand-in; from the runner they take what macOS has (jq, sqlite3, PlistBuddy, ditto, perl) and node.
+  mac:
+    name: Mac ${{ matrix.shard }}
+    runs-on: macos-26
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: official-app
+            package: "@t3tools/scripts"
+            files: fork/official.test.ts fork/official.crash.test.ts
+          - shard: service
+            package: t3
+            files: src/cloud/forkServiceRuntime.test.ts
+    steps:
+      - *checkout
+      - *setup
+
+      - name: Test
+        run: scripts/fork/ci-tests.sh "$RUNNER_TEMP/reports" ${{ matrix.package }} ${{ matrix.files }}
 
       - *reports
 

@@ -3299,7 +3299,7 @@ The work Mac stays on Tundra, so both ways must keep working.
   install, one whose server never answers, and the switch from Tundra. `official.test.ts` has the
   refusals, the way back, the build and the job. Both run in `officialSandbox.ts`, whose stand-ins
   cannot be passed by: with `T3_FORK_TOOLS_DIR` set, the scripts stop at a tool found elsewhere. macOS
-  only, so CI skips them: run them after a change to these scripts.
+  only: on GitHub the job `mac` of `fork-tests.yml` runs them, with `forkServiceRuntime.test.ts`.
 - **Not proven until the switch:** that macOS lets the job quit and replace the app, and that no
   Keychain window shows in real use.
 - **Known limits:** the app's name, icon and menu are upstream's. `upstream-sync.ts plan` with no
