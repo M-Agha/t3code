@@ -8,6 +8,9 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 
+import { importsWithTrackerRows } from "../decisions/importsWithTrackerRows.ts";
+import * as DecisionJudge from "../decisions/DecisionJudge.ts";
+import * as ThreadDecisions from "../decisions/ThreadDecisions.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
@@ -43,6 +46,7 @@ const request = {
   linkOrigin: { sessionId: "session-laptop", label: "T3 Code · Laptop" },
   messages: history,
   continuationPrompt: "Carry on from where you stopped on the laptop.",
+  forkThreadRows: { rows: "the Tracker's" },
 };
 
 const codexAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
@@ -82,11 +86,33 @@ const layerFor = (dispatched: Ref.Ref<ReadonlyArray<CommandId>>) => {
   ).pipe(Layer.provide(baseRuntime));
   return Layer.mergeAll(
     baseRuntime,
+    ThreadDecisions.layer.pipe(
+      Layer.provide(
+        Layer.succeed(
+          DecisionJudge.DecisionJudge,
+          DecisionJudge.DecisionJudge.of({
+            judge: () => Effect.undefined,
+            find: () => Effect.undefined,
+            withdrawn: () => Effect.undefined,
+          }),
+        ),
+      ),
+      Layer.provide(SqlitePersistence.layerMemory),
+    ),
     ThreadImportService.layer.pipe(
       Layer.provide(Layer.mergeAll(baseRuntime, recordedThreads, NodeCrypto.layer)),
     ),
   );
 };
+
+/** One import by the fork's service, whose Tracker rows are given to `afterHistory`. */
+const importWith = (afterHistory: (threadId: ThreadId) => Effect.Effect<void>) =>
+  importsWithTrackerRows.pipe(
+    Effect.flatMap((imports) => imports.importThread(request)),
+    Effect.updateService(ThreadDecisions.ThreadDecisions, (real) =>
+      ThreadDecisions.ThreadDecisions.of({ ...real, receiveHandoffRows: afterHistory }),
+    ),
+  );
 
 // (fork) The seam the Tracker's rows arrive through (FORK.md, "Tracker rows on a handoff").
 it.effect(
@@ -95,7 +121,6 @@ it.effect(
     Effect.gen(function* () {
       const dispatched = yield* Ref.make<ReadonlyArray<CommandId>>([]);
       yield* Effect.gen(function* () {
-        const imports = yield* ThreadImportService.ThreadImportService;
         const projections = yield* ProjectionStore.ProjectionStoreV2;
         const seen = yield* Ref.make<ReadonlyArray<readonly [number, number]>>([]);
         const afterHistory = (threadId: ThreadId) =>
@@ -109,16 +134,18 @@ it.effect(
           });
 
         // The import stops between its history and the hook: the thread is written, nothing sent.
-        const crashed = yield* imports
-          .importThread({ ...request, afterHistory: () => Effect.interrupt })
-          .pipe(Effect.exit);
+        const crashed = yield* importWith(() => Effect.interrupt).pipe(Effect.exit);
         assert.isTrue(Exit.hasInterrupts(crashed));
         assert.isEmpty(yield* Ref.get(dispatched));
 
         // The retry finds the thread and still runs the hook before the continuation; so does every
         // later one, after it (the hook does its work once).
-        yield* imports.importThread({ ...request, afterHistory });
-        yield* imports.importThread({ ...request, afterHistory });
+        const first = yield* importWith(afterHistory);
+        const later = yield* importWith(afterHistory);
+        // Each sees the thread the crashed import made, and only the first starts its run.
+        assert.isFalse(first.created);
+        assert.isFalse(later.created);
+        assert.strictEqual(later.runId, first.runId);
         // By the later import the continuation's own message is in the history too.
         assert.deepEqual(yield* Ref.get(seen), [
           [history.length, 0],

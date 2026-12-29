@@ -18,7 +18,6 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts/t3ProjectFile";
 import type { TaskFolderError } from "@t3tools/contracts/workspaceFolders";
 import type * as Tool from "effect/ai/Tool";
-import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -27,8 +26,6 @@ import * as Schema from "effect/Schema";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
 import { outputRequestProblem } from "../../../orchestration-v2/runOutput.ts";
 import { runOutcome } from "../../../orchestration-v2/RestartBackgroundNote.ts";
-import * as ThreadDecisions from "../../../decisions/ThreadDecisions.ts";
-import { handoffClock } from "../../../decisions/handoffRows.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
@@ -42,6 +39,7 @@ import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.t
 import * as Repositories from "../../../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
+import { startsThreadsWithTrackerRows } from "../../../decisions/importsWithTrackerRows.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as DateTime from "effect/DateTime";
 import { replaceHiddenModel } from "@t3tools/shared/listedModels";
@@ -819,7 +817,8 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         return launched;
       }).pipe(Effect.orElseSucceed(() => launched)),
   ),
-  t3_thread_import: McpToolAccess.startsThreads(
+  // Fork (Tracker rows on a handoff): McpToolAccess.startsThreads, importing a move's rows too.
+  t3_thread_import: startsThreadsWithTrackerRows(
     (input) => input,
     (input, { runtimeMode, interactionMode, linkOrigin }) =>
       Effect.gen(function* () {
@@ -887,16 +886,6 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           supportedRuntimeModes: provider?.supportedRuntimeModes,
         });
         const imports = yield* ThreadImportService.ThreadImportService;
-        // (fork) The Tracker rows the move carried, given to the thread before its first run, and a
-        // history and rows no later than now, by one clock, so the Tracker reads the continuation after
-        // them.
-        const decisions = yield* ThreadDecisions.ThreadDecisions;
-        const forkThreadRows = input.forkThreadRows;
-        const { messages, clock } = handoffClock(
-          input.messages,
-          forkThreadRows,
-          yield* Clock.currentTimeMillis,
-        );
         const bundle = input.bundle;
         const workspace =
           bundle === undefined
@@ -917,19 +906,12 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           .importThread({
             ...moved,
             projectId,
-            messages,
             ...(scope.threadGroups === true && group !== undefined ? { group } : {}),
             ...(worktreePath === undefined ? {} : { worktreePath }),
             runtimeMode: offeredMode,
             interactionMode,
             linkOrigin,
             ...(workspace === undefined ? {} : { workspace }),
-            ...(forkThreadRows === undefined
-              ? {}
-              : {
-                  afterHistory: (threadId: ThreadId) =>
-                    decisions.receiveHandoffRows(threadId, forkThreadRows, clock, messages),
-                }),
           })
           .pipe(
             Effect.mapError(

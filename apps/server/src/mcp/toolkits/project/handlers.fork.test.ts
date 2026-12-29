@@ -142,14 +142,17 @@ it.effect("an import writes no message later than now, and takes rows it cannot 
           { role: "user", text: "Migrate it.", createdAt: "2026-11-29T12:00:00.000Z" },
           { role: "assistant", text: "Started.", createdAt: "2026-12-01T12:00:00.000Z" },
         ],
+        continuationPrompt: "Carry on.",
         forkThreadRows: { questions: "not rows" },
       });
       expect(result.at(-1)?.result).toMatchObject({ projectId, created: true });
       expect(seen.map((input) => input.messages.map((message) => message.createdAt))).toEqual([
         ["2026-11-29T12:00:00.000Z", "2026-11-30T11:59:59.999Z"],
+        ["2026-11-29T12:00:00.000Z", "2026-11-30T11:59:59.999Z"],
       ]);
-      // Rows go to the Tracker, which checks them; the tool's schema lets any through.
-      expect(seen[0]?.afterHistory).toBeTypeOf("function");
+      // Rows go to the Tracker, which checks them, between the history and the import that starts the
+      // run; the tool's schema lets any through.
+      expect(seen.map((input) => input.continuationPrompt)).toEqual([undefined, "Carry on."]);
     }),
   ),
 );

@@ -279,11 +279,10 @@ const ThreadImportTool = Tool.make("t3_thread_import", {
   dependencies: [
     ...shared.dependencies,
     ThreadImportService.ThreadImportService,
+    ThreadDecisions.ThreadDecisions, // Fork (Tracker rows on a handoff)
     ProviderRegistry.ProviderRegistry,
     HandoffImport.HandoffImport,
     ManagedProjectFolders.ManagedProjectFolders,
-    // (fork) The Tracker rows a move carries.
-    ThreadDecisions.ThreadDecisions,
     GitVcsDriver.GitVcsDriver,
     FileSystem.FileSystem,
   ],
