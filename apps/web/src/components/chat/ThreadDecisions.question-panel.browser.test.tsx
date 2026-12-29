@@ -1212,6 +1212,32 @@ it("a send the server rejects leaves the draft as it was", async () => {
   expect(page.getByText("Not sent", { exact: true }).elements()).toHaveLength(0);
 });
 
+it("Send draft waits for its send in flight, so a next answer cannot overtake it", async () => {
+  await using app = await openThread(threadWithHistory("thread-decision-in-flight", 1), {
+    acceptCommands: true,
+    holdCommand: (command) => command.type === "message.dispatch",
+  });
+  await openTracker();
+  app.setDraft("Q4: yes");
+  await sendDraft().click();
+  await vi.waitFor(() => expect(sentTexts()).toEqual(["Q4: yes"]));
+  app.setDraft("Q5: only on main");
+  await expect.element(page.getByText("1 answer", { exact: true })).toBeVisible();
+  await expect.element(sendDraft()).toBeDisabled();
+});
+
+it("the Tracker's shortcut opens it, and closes the panel while it shows", async () => {
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+  await using _app = await openThread(threadWithHistory("thread-decision-shortcut", 1));
+  await page.viewport(1400, 900);
+  await expect.element(page.getByRole("button", { name: /^Open Tracker/ })).toBeVisible();
+  const view = page.getByLabelText("Tracker view");
+  await userEvent.keyboard("{Control>}{Shift>}y{/Shift}{/Control}");
+  await expect.element(view).toBeVisible();
+  await userEvent.keyboard("{Control>}{Shift>}y{/Shift}{/Control}");
+  await expect.element(view).not.toBeInTheDocument();
+});
+
 const dismissCard = (label: string) =>
   option(`Dismiss ${label} without answering (tells the agent nothing)`);
 const sentMessages = () =>

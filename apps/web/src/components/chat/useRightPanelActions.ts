@@ -44,7 +44,7 @@ import type { threadPullRequestPanelTarget } from "../pullRequest/pullRequestDet
 import { readLoadedDeviceState } from "../../state/device";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { openDeviceSetupDialog } from "./ChatOverlayHosts";
-import { useDecisionsPanelTab } from "./decisionsPanelTabStore";
+import { forkPanelShortcuts } from "../forkRightPanel"; // Fork (Tracker)
 import { previewEnvironment } from "../../state/preview";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { ChatShortcutCommands } from "./useChatShortcuts";
@@ -187,22 +187,6 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     useRightPanelStore.getState().open(activeThreadRef, "subagents");
   };
   const addSubagentsSurfaceStable = useStableCallback(addSubagentsSurface);
-  const addDecisionsSurface = () => {
-    if (!activeThreadRef) return;
-    useDecisionsPanelTab.getState().setTab("questions");
-    useRightPanelStore.getState().open(activeThreadRef, "decisions");
-  };
-  const addDecisionsSurfaceStable = useStableCallback(addDecisionsSurface);
-  const addParkedSurface = () => {
-    if (!activeThreadRef) return;
-    useRightPanelStore.getState().open(activeThreadRef, "parked");
-  };
-  const addParkedSurfaceStable = useStableCallback(addParkedSurface);
-  const addArtifactsSurface = () => {
-    if (!activeThreadRef) return;
-    useRightPanelStore.getState().open(activeThreadRef, "artifacts");
-  };
-  const addArtifactsSurfaceStable = useStableCallback(addArtifactsSurface);
   const addDeviceSurface = () => {
     if (!activeThreadRef) return;
     if (needsDeviceSetup(readLoadedDeviceState(activeThreadRef.environmentId), serverSettings)) {
@@ -381,12 +365,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     },
     "threadPanel.toggle": () => toggleThreadPanel(),
     "diff.toggle": () => onToggleDiff(),
-    "decisions.toggle": () => {
-      if (!activeThreadRef) return false;
-      const { open, close } = useRightPanelStore.getState();
-      if (activeRightPanelSurface?.kind === "decisions") return close(activeThreadRef);
-      open(activeThreadRef, "decisions");
-    },
+    ...forkPanelShortcuts(activeThreadRef, activeRightPanelSurface), // Fork (Tracker)
   } satisfies ChatShortcutCommands;
 
   return {
@@ -398,9 +377,6 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     addPullRequestSurfaceStable,
     addPullRequestsSurfaceStable,
     addSubagentsSurfaceStable,
-    addDecisionsSurfaceStable,
-    addParkedSurfaceStable,
-    addArtifactsSurfaceStable,
     closePreviewPanelStable,
     copyRightPanelFilePathStable,
     createBrowserSurface,

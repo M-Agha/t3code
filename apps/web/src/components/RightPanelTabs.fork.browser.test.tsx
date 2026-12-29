@@ -1,15 +1,19 @@
 // Fork (Right panel): the fork's cases of RightPanelTabs.browser.test.tsx.
 import "~/index.css";
 
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import type { RightPanelSurface } from "~/rightPanelStore";
+import { FORK_RIGHT_PANEL_KINDS, forkSingletonSurface } from "~/forkRightPanelSurfaces";
+import { type RightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 import { act, render } from "../../test/render";
+import { forkAddActions } from "./forkRightPanel";
 import { RightPanelTabs, type RightPanelTabsProps } from "./RightPanelTabs";
 
+const THREAD_REF = scopeThreadRef(EnvironmentId.make("environment-local"), ThreadId.make("thread"));
 const DIFF_SURFACE: RightPanelSurface = { id: "diff", kind: "diff" };
 
 function panelProps(activeSurface: RightPanelSurface): RightPanelTabsProps {
@@ -75,7 +79,8 @@ describe("surface letters", () => {
   // Upstream's Subagents took the fork's Artifacts letter in 5967; the first match wins a key.
   it("are unique in the empty state and the Add menu, so R opens Artifacts and A Subagents", async () => {
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
-    const onAddArtifacts = vi.fn();
+    const opened = () =>
+      useRightPanelStore.getState().byThreadKey[scopedThreadKey(THREAD_REF)]?.activeSurfaceId;
     const onAddSubagents = vi.fn();
     const noop = () => {};
     await using _screen = await render(
@@ -89,9 +94,7 @@ describe("surface letters", () => {
         subagentsAvailable
         onAddSideChat={noop}
         sideChatAvailable
-        onAddDecisions={noop}
-        onAddParked={noop}
-        onAddArtifacts={onAddArtifacts}
+        forkPanel={{ addActions: forkAddActions(THREAD_REF, true), counts: {} }}
       >
         {null}
       </RightPanelTabs>,
@@ -102,7 +105,8 @@ describe("surface letters", () => {
     expect(emptyLetters).toContain("R");
     expect(new Set(emptyLetters).size).toBe(emptyLetters.length);
     await userEvent.keyboard("r");
-    expect(onAddArtifacts).toHaveBeenCalledTimes(1);
+    expect(opened()).toBe("artifacts");
+    useRightPanelStore.setState({ byThreadKey: {} });
     await userEvent.keyboard("a");
     expect(onAddSubagents).toHaveBeenCalledTimes(1);
 
@@ -119,9 +123,29 @@ describe("surface letters", () => {
     });
     await userEvent.keyboard("r");
     await vi.waitFor(() => {
-      expect(onAddArtifacts).toHaveBeenCalledTimes(2);
+      expect(opened()).toBe("artifacts");
     });
     await expect.element(menu).not.toBeInTheDocument();
+  });
+});
+
+describe("the fork's strip tabs", () => {
+  // Upstream's SurfaceIcon declares no return type, so a lost `default:` type-checks and draws nothing.
+  it("draw an icon each", async () => {
+    const surfaces = FORK_RIGHT_PANEL_KINDS.map(forkSingletonSurface);
+    await using screen = await render(
+      <RightPanelTabs {...panelProps(DIFF_SURFACE)} surfaces={surfaces} activeSurfaceId="decisions">
+        {null}
+      </RightPanelTabs>,
+    );
+    for (const [title, icon] of [
+      ["Tracker", "message-circle-question"],
+      ["Parked", "archive"],
+      ["Artifacts", "shapes"],
+    ] as const) {
+      const tab = screen.getByRole("button", { name: title, exact: true }).element();
+      expect(tab.parentElement?.innerHTML, title).toContain(`lucide-${icon}`);
+    }
   });
 });
 
@@ -135,7 +159,7 @@ describe("Parked and Artifacts strip tabs", () => {
         {...props}
         surfaces={[parked, artifacts]}
         activeSurfaceId="parked"
-        surfaceCounts={{ parked: 3, artifacts: 0 }}
+        forkPanel={{ addActions: [], counts: { parked: 3, artifacts: 0 } }}
       >
         {null}
       </RightPanelTabs>,

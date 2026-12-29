@@ -19,6 +19,11 @@ import {
 } from "./linkedThreadSurface";
 import type { ThreadPanelPresentation } from "./rightPanelLayout";
 import type { ChatFileAttachment } from "./types";
+import {
+  FORK_RIGHT_PANEL_KINDS,
+  type ForkRightPanelSurface,
+  forkSingletonSurface,
+} from "./forkRightPanelSurfaces"; // Fork (Tracker)
 
 const RIGHT_PANEL_KINDS = [
   "diff",
@@ -31,9 +36,7 @@ const RIGHT_PANEL_KINDS = [
   "pull-requests",
   "subagents",
   "issue",
-  "decisions",
-  "parked",
-  "artifacts",
+  ...FORK_RIGHT_PANEL_KINDS, // Fork (Tracker)
   "thread",
   "linked-thread",
   "workflow-run",
@@ -112,9 +115,7 @@ export type RightPanelSurface =
       key: string;
       url?: string;
     }
-  | { id: "decisions"; kind: "decisions" }
-  | { id: "parked"; kind: "parked" }
-  | { id: "artifacts"; kind: "artifacts" }
+  | ForkRightPanelSurface // Fork (Tracker)
   /**
    * A thread of the panel's environment shown beside it: a side chat or a subagent. Which one is
    * the thread's own lineage, so the surface only names it.
@@ -368,14 +369,10 @@ const singletonSurface = (
       return { id: "pull-requests", kind };
     case "subagents":
       return { id: "subagents", kind };
-    case "decisions":
-      return { id: "decisions", kind };
-    case "parked":
-      return { id: "parked", kind };
-    case "artifacts":
-      return { id: "artifacts", kind };
     case "device":
       return { id: "device", kind };
+    default:
+      return forkSingletonSurface(kind); // Fork (Tracker)
   }
 };
 

@@ -15,9 +15,7 @@ import { lazy, Suspense, useState } from "react";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
 import { ThreadSubagentsPanel } from "./ThreadSubagentsPanel";
-import { ThreadArtifactsPanel } from "./ThreadArtifacts";
-import { type ThreadDecisionActions, ThreadDecisionsPanel } from "./ThreadDecisions";
-import { ThreadParkedPanel } from "./ThreadParked";
+import { ForkSurfaceContent, type ForkSurfaceContentProps } from "./ForkSurfaceContent"; // Fork (Tracker)
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
 import type { ShortcutMatchContext } from "../../keybindings";
 import { trackRequiredChunkLoad } from "../../lib/chunkReloadGuard";
@@ -86,6 +84,7 @@ interface RightPanelSurfaceContentProps {
   readonly surfaces: ReadonlyArray<RightPanelSurface>;
   readonly activeSurfaceId: string | null;
   readonly threadRef: ScopedThreadRef;
+  readonly decisionActions: ForkSurfaceContentProps["decisionActions"]; // Fork (Tracker)
   /** Null for a new thread that has no server thread yet. */
   readonly serverThreadRef: ScopedThreadRef | null;
   readonly environmentId: EnvironmentId;
@@ -111,7 +110,6 @@ interface RightPanelSurfaceContentProps {
   readonly onOpenInMainView?:
     | ((surface: Extract<RightPanelSurface, { kind: "thread" | "linked-thread" }>) => void)
     | undefined;
-  readonly decisionActions: ThreadDecisionActions;
 }
 
 type FilePanelSurface = Extract<RightPanelSurface, { kind: "files" | "file" }>;
@@ -413,27 +411,6 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
       );
     case "subagents":
       return <ThreadSubagentsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />;
-    case "decisions":
-      return (
-        // Per thread, so Select mode and its selection never carry over to another thread.
-        <ThreadDecisionsPanel
-          key={scopedThreadKey(threadRef)}
-          threadRef={threadRef}
-          actions={props.decisionActions}
-        />
-      );
-    case "parked":
-      return (
-        // Per thread, so an edit in progress never carries over to another thread.
-        <ThreadParkedPanel
-          key={scopedThreadKey(threadRef)}
-          threadRef={threadRef}
-          actions={props.decisionActions}
-        />
-      );
-    case "artifacts":
-      // Per thread, so the Hidden group's open state and a pending focus move stay with their thread.
-      return <ThreadArtifactsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />;
     case "thread":
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
       return (
@@ -482,5 +459,9 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
     case "files":
     case "file":
       return null;
+    case "decisions":
+    case "parked":
+    case "artifacts":
+      return <ForkSurfaceContent {...props} surface={surface} />; // Fork (Tracker)
   }
 }

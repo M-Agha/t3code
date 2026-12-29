@@ -18,6 +18,7 @@ import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import type * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
@@ -2172,4 +2173,22 @@ it("Cmd and a digit open that thread in an installed app and stay the browser's 
   );
   await expect.element(page.getByPlaceholder("Search models...")).toBeVisible();
   expect(press(1)).toBe(true);
+});
+
+// Fork (Mark unread from here): the chat hands its timeline the watermark the thread opened with.
+it("a thread with a reply since the last visit opens with a New divider above it", async () => {
+  const later = DateTime.makeUnsafe("2026-03-17T21:12:28.000Z");
+  const history = threadWithHistory("thread-new-divider", 1);
+  const thread = {
+    ...history,
+    items: history.items.map((item) =>
+      item.type === "assistant_message"
+        ? { ...item, startedAt: later, completedAt: later, updatedAt: later }
+        : item,
+    ),
+  };
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  await expect.element(page.getByRole("separator", { name: /^New/ })).toBeVisible();
 });

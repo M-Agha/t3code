@@ -41,7 +41,6 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import {
   Bot,
-  ArchiveIcon,
   CircleDotIcon,
   Smartphone,
   ChevronDown,
@@ -50,10 +49,8 @@ import {
   FileDiff,
   Files,
   Globe2,
-  MessageCircleQuestionIcon,
   MessagesSquare,
   Plus,
-  ShapesIcon,
   TerminalSquare,
   Volume2Icon,
   VolumeOffIcon,
@@ -130,6 +127,12 @@ import { observeResize } from "~/lib/observeResize";
 import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { textDirection } from "~/textDirection";
+import {
+  type ForkRightPanel,
+  forkSurfaceTitle,
+  ForkSurfaceIcon,
+  useForkTabCount,
+} from "./forkRightPanel"; // Fork (Tracker)
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
 export interface RightPanelTabsHandle {
@@ -186,12 +189,6 @@ export interface RightPanelTabsProps {
   onAddSubagents?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
-  /** Absent outside a thread. */
-  onAddDecisions?: (() => void) | undefined;
-  /** Absent outside a thread. */
-  onAddParked?: (() => void) | undefined;
-  /** Absent outside a thread. */
-  onAddArtifacts?: (() => void) | undefined;
   browserAvailable: boolean;
   terminalAvailable: boolean;
   diffAvailable: boolean;
@@ -205,8 +202,7 @@ export interface RightPanelTabsProps {
   /** Overrides the default reason while side chats are available but cannot start. */
   sideChatDisabledReason?: string | null;
   pullRequestStatusSeeds?: Readonly<Record<string, PullRequestTabStatusSeed>>;
-  /** A count beside a tab's title, by surface id; shown and announced when above zero. */
-  surfaceCounts?: Readonly<Record<string, number>>;
+  forkPanel?: ForkRightPanel | undefined; // Fork (Tracker)
   children: ReactNode;
 }
 
@@ -389,12 +385,6 @@ function RightPanelEmptyState(props: {
   onAddSubagents?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
-  /** Absent outside a thread. */
-  onAddDecisions?: (() => void) | undefined;
-  /** Absent outside a thread. */
-  onAddParked?: (() => void) | undefined;
-  /** Absent outside a thread. */
-  onAddArtifacts?: (() => void) | undefined;
   browserAvailable: boolean;
   terminalAvailable: boolean;
   diffAvailable: boolean;
@@ -405,6 +395,7 @@ function RightPanelEmptyState(props: {
   subagentsAvailable: boolean;
   sideChatAvailable: boolean;
   sideChatDisabledReason: string | null;
+  forkPanel: ForkRightPanel | undefined; // Fork (Tracker)
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -497,45 +488,7 @@ function RightPanelEmptyState(props: {
           },
         ]
       : []),
-    ...(props.onAddDecisions
-      ? [
-          {
-            label: msg("Tracker"),
-            description: msg("This thread's questions and decisions."),
-            icon: MessageCircleQuestionIcon,
-            shortcut: "Q",
-            available: true,
-            disabledReason: "",
-            onClick: props.onAddDecisions,
-          },
-        ]
-      : []),
-    ...(props.onAddParked
-      ? [
-          {
-            label: msg("Parked"),
-            description: msg("What this thread set aside for later."),
-            icon: ArchiveIcon,
-            shortcut: "K",
-            available: true,
-            disabledReason: "",
-            onClick: props.onAddParked,
-          },
-        ]
-      : []),
-    ...(props.onAddArtifacts
-      ? [
-          {
-            label: msg("Artifacts"),
-            description: msg("Pages this thread published to claude.ai or linked to."),
-            icon: ShapesIcon,
-            shortcut: "R",
-            available: true,
-            disabledReason: "",
-            onClick: props.onAddArtifacts,
-          },
-        ]
-      : []),
+    ...(props.forkPanel?.addActions ?? []), // Fork (Tracker)
   ] as const;
 
   type SurfaceAction = (typeof actions)[number];
@@ -739,12 +692,6 @@ function surfaceTitle(
     case "issue":
       // A git host numbers its issues; a tracker with keys of its own, such as Linear, names them.
       return /^\d+$/.test(surface.key) ? `#${surface.key}` : surface.key;
-    case "decisions":
-      return resolve(msg("Tracker"));
-    case "parked":
-      return resolve(msg("Parked"));
-    case "artifacts":
-      return resolve(msg("Artifacts"));
     case "device":
       return surface.title ?? surface.target?.name ?? resolve(msg("Device"));
     case "thread":
@@ -764,6 +711,8 @@ function surfaceTitle(
         return resolve(msg("Browser"));
       }
     }
+    default:
+      return forkSurfaceTitle(surface, resolve); // Fork (Tracker)
   }
 }
 
@@ -861,12 +810,6 @@ function SurfaceIcon({
       );
     case "issue":
       return <IssueSurfaceIcon surface={surface} environmentId={environmentId} />;
-    case "decisions":
-      return <MessageCircleQuestionIcon className="size-3 shrink-0" />;
-    case "parked":
-      return <ArchiveIcon className="size-3 shrink-0" />;
-    case "artifacts":
-      return <ShapesIcon className="size-3 shrink-0" />;
     case "thread":
       return <SideChatTabIcon environmentId={environmentId} threadId={surface.threadId} />;
     case "linked-thread":
@@ -881,6 +824,8 @@ function SurfaceIcon({
       ) : (
         <Smartphone className="size-3 shrink-0" />
       );
+    default:
+      return <ForkSurfaceIcon surface={surface} />; // Fork (Tracker)
   }
 }
 
@@ -1140,9 +1085,9 @@ function RightPanelTab(
     previewCapturedUrl: string | null;
     theme: "light" | "dark";
     environmentId: EnvironmentId | null;
+    count: number | undefined; // Fork (Tracker)
     pullRequestStatusSeed: PullRequestTabStatusSeed | undefined;
     subagentsStatus?: "approval" | "user_input" | "running" | null | undefined;
-    count: number | undefined;
     renaming: boolean;
     canRename: boolean;
     ownsDesktopTitleBar: boolean;
@@ -1201,7 +1146,7 @@ function RightPanelTab(
           ? "needs input"
           : "running";
   const tabActivityState = sideChatState ?? subagentsTabState;
-  const count = props.count !== undefined && props.count > 0 ? props.count : undefined;
+  const tabCount = useForkTabCount(title, props.count); // Fork (Tracker)
   const content = (
     <>
       <PanelTabCloseButton label={gt`Close ${{ title }}`} onClick={() => onClose(surface)}>
@@ -1286,11 +1231,9 @@ function RightPanelTab(
               className="cursor-pointer flex min-w-0 items-center before:absolute before:inset-0 before:-z-10 before:rounded-md"
               aria-pressed={props.active || props.selected}
               aria-label={
-                tabActivityState !== null
-                  ? gt`${{ title }}, ${{ state: messages(SIDE_CHAT_STATE_LABELS[tabActivityState]) }}`
-                  : count === undefined
-                    ? undefined
-                    : gt`${{ title }}, ${{ count }}`
+                tabActivityState === null
+                  ? tabCount.label // Fork (Tracker)
+                  : gt`${{ title }}, ${{ state: messages(SIDE_CHAT_STATE_LABELS[tabActivityState]) }}`
               }
               onPointerEnter={
                 props.active ? undefined : () => preloadRightPanelSurface(surface.kind)
@@ -1308,9 +1251,7 @@ function RightPanelTab(
               >
                 {title}
               </span>
-              {count === undefined ? null : (
-                <span className="ms-1.5 shrink-0 tabular-nums opacity-80">{count}</span>
-              )}
+              {tabCount.badge /* Fork (Tracker) */}
             </button>
           }
           label={
@@ -1526,42 +1467,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           },
         ]
       : []),
-    ...(props.onAddDecisions
-      ? [
-          {
-            label: msg("Tracker"),
-            icon: MessageCircleQuestionIcon,
-            shortcut: "Q",
-            available: true,
-            disabledReason: "",
-            onClick: props.onAddDecisions,
-          },
-        ]
-      : []),
-    ...(props.onAddParked
-      ? [
-          {
-            label: msg("Parked"),
-            icon: ArchiveIcon,
-            shortcut: "K",
-            available: true,
-            disabledReason: "",
-            onClick: props.onAddParked,
-          },
-        ]
-      : []),
-    ...(props.onAddArtifacts
-      ? [
-          {
-            label: msg("Artifacts"),
-            icon: ShapesIcon,
-            shortcut: "R",
-            available: true,
-            disabledReason: "",
-            onClick: props.onAddArtifacts,
-          },
-        ]
-      : []),
+    ...(props.forkPanel?.addActions ?? []), // Fork (Tracker)
   ] as const;
   const canAddSurface = addSurfaceActions.some((action) => action.available);
 
@@ -1924,9 +1830,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                       previewCapturedUrl={favicon.capturedUrl}
                       theme={resolvedTheme}
                       environmentId={props.environmentId}
+                      count={props.forkPanel?.counts[surface.id]} // Fork (Tracker)
                       pullRequestStatusSeed={props.pullRequestStatusSeeds?.[surface.id]}
                       subagentsStatus={props.subagentsStatus}
-                      count={props.surfaceCounts?.[surface.id]}
                       renaming={renamingDevice === surface.id}
                       canRename={props.onRenameDevice !== undefined}
                       ownsDesktopTitleBar={ownsDesktopTitleBar}
@@ -2110,9 +2016,6 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddDevice={props.onAddDevice}
             onAddSubagents={props.onAddSubagents}
             onAddSideChat={props.onAddSideChat}
-            onAddDecisions={props.onAddDecisions}
-            onAddParked={props.onAddParked}
-            onAddArtifacts={props.onAddArtifacts}
             browserAvailable={props.browserAvailable}
             terminalAvailable={props.terminalAvailable}
             diffAvailable={props.diffAvailable}
@@ -2123,6 +2026,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             subagentsAvailable={props.subagentsAvailable === true}
             sideChatAvailable={props.sideChatAvailable === true}
             sideChatDisabledReason={props.sideChatDisabledReason ?? null}
+            forkPanel={props.forkPanel} // Fork (Tracker)
           />
         ) : (
           props.children
