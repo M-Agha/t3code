@@ -540,11 +540,18 @@ describe("verify, in a repo of its own", () => {
         const own = verify([]);
         expect(own.status, own.out).toBe(0);
         expect(own.out).toContain("upstream's own, as the target fails it the same way: check");
+        const excused =
+          /1 steps of check:changed that fail at \S+ the same way, upstream's own:\n\s+- \[ \] check\n/;
+        expect(own.out.slice(own.out.indexOf("== The suite, sorted"))).toMatch(excused);
         expect(logged(log).slice(0, 3)).toEqual([
           "check",
           "install at the target",
           "check at the target",
         ]);
+        const resumed = verify(["--resume"]);
+        expect(resumed.status, resumed.out).toBe(0);
+        expect(resumed.out).toMatch(excused);
+        expect(verify([]).out.split("the same way, upstream's own")).toHaveLength(2);
         commit("(fork) one more", {
           // It quotes what a deferred step prints, but for that run's own marker.
           "bad-types.ts":
@@ -554,9 +561,34 @@ describe("verify, in a repo of its own", () => {
         expect(status, out).toBe(1);
         expect(out).toContain("upstream-sync: check:changed failed: check\n");
         expect(out.slice(out.indexOf("verify FAILED:"))).toContain("check:changed failed");
+        // Upstream's own step excuses no other.
+        commit("(fork) another step", {
+          "bad-types.ts": "theirs.ts:3:1 no such name",
+          "apps/web/src/i18n/en.json": "{}",
+        });
+        const two = verify([]);
+        expect(two.status, two.out).toBe(1);
+        expect(two.out).toContain("upstream-sync: check:changed failed: i18n\n");
+        expect(two.out).toMatch(excused);
       },
       { upstream: { "bad-types.ts": "theirs.ts:3:1 no such name" } },
     );
+  });
+  it("defers no step for what it prints: this file's own text, nor the marker of an earlier run", () => {
+    mergedRepo(({ dir, commit, verify }) => {
+      const first = verify([]);
+      expect(first.status, first.out).toBe(0);
+      const marker = /^upstream-sync: deferred to the full suite .*$/m.exec(first.out)?.[0] ?? "";
+      expect(marker).not.toBe("");
+      const checks = read(NodePath.join(dir, "scripts/fork/checks.ts"));
+      for (const said of [checks, marker]) {
+        commit("(fork) a check that prints it", { "bad-types.ts": said });
+        const { status, out } = verify([]);
+        expect(status, out).toBe(1);
+        expect(out).toContain("upstream-sync: check:changed failed: check\n");
+        expect(out.slice(out.indexOf("verify FAILED:"))).toContain("check:changed failed");
+      }
+    });
   });
   it("puts the route tree back on every way out before its check has ended, and tells all it found", () => {
     const tree = "apps/web/src/routeTree.gen.ts";
