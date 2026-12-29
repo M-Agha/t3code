@@ -5,6 +5,7 @@
 //   rebase  pushes the old head as a branch, then rebases the fork's commits onto the target tag
 //   verify  after the rebase, before the push: what it runs and reaches is FORK.md step 5
 //   suite   the full suite wherever it runs (failures, exits, tests run per file): verify's baseline, from a worktree at the target, kept per commit
+//   surface what the fork edits of upstream's files; `--check` fails when that grew past its ceilings
 // `plan` judges nothing safe: it lists files and facts to read.
 // Exit codes: 0 done, 1 a step failed or the rebase stopped on a conflict, 2 refused before acting.
 import * as NodeChildProcess from "node:child_process";
@@ -12,6 +13,19 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
+
+import {
+  DIFF,
+  diffBodies,
+  escapeRegExp,
+  git,
+  gitRun,
+  gitTry,
+  lines,
+  ROOT_DIR,
+  seamLines,
+} from "./git.ts";
+import { surfaceAt, surfaceProblems, surfaceReport } from "./surface.ts";
 
 const UPSTREAM_REPO = "pingdotgg/t3code";
 const MIGRATIONS_FILE = "apps/server/src/persistence/Migrations.ts";
@@ -24,9 +38,6 @@ const LIVE_DB_FILE = "statev2.sqlite";
 const LINT_PLUGIN_DIR = "oxlint-plugin-t3code/";
 const NIGHTLY_TAG = /^v\d+\.\d+\.\d+-nightly\.\d{8}\.(\d+)$/;
 const NIGHTLY_APP = "T3 Code (Nightly).app";
-// Every git call and child runs at the repo root: CI runs this package's tests from scripts/, where
-// `git ls-tree` would list paths relative to it.
-const ROOT_DIR = NodePath.resolve(import.meta.dirname, "..", "..");
 // Words in an upstream commit subject that may mean upstream shipped its own version of a fork
 // feature (FORK.md: "stop and ask the owner"). A subject alone is not enough: the commit must also
 // touch a file the fork changes or a path named for a fork feature.
@@ -39,23 +50,6 @@ const FEATURE_PATH =
 // Upstream's own issue tracker (Linear, GitHub, Jira issues) is not the fork's Tracker panel.
 const ISSUE_TRACKER = /issue[-_ ]?trackers?/gi;
 
-const git = (...args: string[]): string =>
-  NodeChildProcess.execFileSync("git", args, {
-    cwd: ROOT_DIR,
-    encoding: "utf8",
-    maxBuffer: 256 * 1024 * 1024,
-  }).trimEnd();
-const gitRun = (...args: string[]) =>
-  NodeChildProcess.spawnSync("git", args, {
-    cwd: ROOT_DIR,
-    encoding: "utf8",
-    maxBuffer: 256 * 1024 * 1024,
-  });
-const gitTry = (...args: string[]): string | null => {
-  const result = gitRun(...args);
-  return result.status === 0 ? result.stdout.trimEnd() : null;
-};
-const lines = (text: string): string[] => (text === "" ? [] : text.split("\n"));
 // Every `git log` and `git show` of commits this parses passes it: log.showSignature=true writes
 // "No signature" or a key's check above each commit's output.
 const NO_SIGNATURE = "--no-show-signature";
@@ -100,6 +94,8 @@ interface Args {
   readonly base: string | null;
   readonly head: string;
   readonly notes: boolean;
+  /** surface's `--check`: exit 1 when a count is above its ceiling. */
+  readonly check: boolean;
   /** `--nightly <tag|none>`: the Nightly this machine falls back to; null reads the installed app. */
   readonly nightly: string | null;
   /** `--dropped <path>`, repeatable: a fork test file verify no longer expects after the rebase. */
@@ -117,9 +113,12 @@ const FLAGS: Readonly<Record<string, ReadonlyArray<string>>> = {
   rebase: ["--target"],
   verify: ["--target", "--dropped", "--dropped-commit", "--baseline"],
   suite: [],
+  surface: ["--check"],
 };
+/** Flags that stand alone; every other takes a value. */
+const SWITCHES = new Set(["--notes", "--check"]);
 const USAGE =
-  "usage: upstream-sync.ts plan [--target <tag>] [--base <tag>] [--head <ref>] [--nightly <tag|none>] [--notes] | rebase --target <tag> | verify --target <tag> [--dropped <path>]… [--dropped-commit <subject>]… [--baseline <file>] | suite";
+  "usage: upstream-sync.ts plan [--target <tag>] [--base <tag>] [--head <ref>] [--nightly <tag|none>] [--notes] | rebase --target <tag> | verify --target <tag> [--dropped <path>]… [--dropped-commit <subject>]… [--baseline <file>] | suite | surface [--check]";
 /** The command line read, or what is wrong with it: every word must be understood. */
 export const readArgs = (argv: ReadonlyArray<string>): Args | string => {
   const [command = "plan", ...rest] = argv;
@@ -129,7 +128,7 @@ export const readArgs = (argv: ReadonlyArray<string>): Args | string => {
   for (let at = 0; at < rest.length; at += 1) {
     const flag = rest[at] ?? "";
     if (!flags.includes(flag)) return `${command} does not take ${flag}`;
-    const value = flag === "--notes" ? "" : rest[(at += 1)];
+    const value = SWITCHES.has(flag) ? "" : rest[(at += 1)];
     if (value === undefined) return `${flag} needs a value`;
     values.set(flag, [...(values.get(flag) ?? []), value]);
   }
@@ -139,6 +138,7 @@ export const readArgs = (argv: ReadonlyArray<string>): Args | string => {
     base: values.get("--base")?.[0] ?? null,
     head: values.get("--head")?.[0] ?? "HEAD",
     notes: values.has("--notes"),
+    check: values.has("--check"),
     nightly: values.get("--nightly")?.[0] ?? null,
     dropped: values.get("--dropped") ?? [],
     droppedCommits: values.get("--dropped-commit") ?? [],
@@ -839,51 +839,14 @@ export const upstreamFileFates = (
   return { hot, flags };
 };
 
-// Every patch this parses: prefixes, colour, external drivers and hunk merging pinned, whatever the
-// user's git config (diff.noprefix, diff.external, diff.interHunkContext).
-export const DIFF = [
-  "diff",
-  "--no-color",
-  "--no-ext-diff",
-  "--no-renames",
-  "--src-prefix=a/",
-  "--dst-prefix=b/",
-  "--inter-hunk-context=0",
-];
 /**
  * `DIFF` with each hunk widened to its enclosing top-level statement (git's function context: up to
  * the previous line that starts in column 0), so an edited line inside a query brings the query's
  * table names with it.
  */
 export const WIDE = [...DIFF, "-W"];
-/** Each file's hunk lines (with their `+`, `-` or ` ` mark), from `git diff` output run with `DIFF`'s flags. */
-export const diffBodies = (diff: string): Map<string, string[]> => {
-  const byFile = new Map<string, string[]>();
-  let current: string[] | null = null;
-  let header = false;
-  let oldPath = "";
-  for (const line of lines(diff)) {
-    if (line.startsWith("diff --git ")) {
-      header = true;
-      current = null;
-    } else if (header && line.startsWith("@@ ")) header = false;
-    else if (header && line.startsWith("--- ")) oldPath = /^--- a\/(.+)$/.exec(line)?.[1] ?? "";
-    else if (header && line.startsWith("+++ ")) {
-      current = [];
-      byFile.set(/^\+\+\+ b\/(.+)$/.exec(line)?.[1] ?? oldPath, current);
-    } else if (current !== null && !header && /^[-+ ]/.test(line)) current.push(line);
-  }
-  return byFile;
-};
 const added = (body: ReadonlyArray<string>): string[] =>
   body.filter((line) => line.startsWith("+")).map((line) => line.slice(1));
-
-const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-/** The FORK.md lines that name `path` in full: a basename alone names no file once two share it. */
-export const seamLines = (doc: string, path: string): number[] => {
-  const pattern = new RegExp(String.raw`(?<![\w./-])${escapeRegExp(path)}(?![\w-])`);
-  return lines(doc).flatMap((line, at) => (pattern.test(line) ? [at + 1] : []));
-};
 
 // Lint tools whose own rules can change under a version bump: shadcn's (a jsPlugin) and vite-plus's
 // built-in oxlint rules.
@@ -1118,7 +1081,9 @@ export const otherMigrationChanges = (
   );
 };
 
-export const plan = (args: Args): string => {
+export const plan = (
+  args: Pick<Args, "target" | "base" | "head" | "nightly" | "notes" | "db">,
+): string => {
   const head = args.head;
   const base = args.base ?? baseTagOf(head);
   if (!NIGHTLY_TAG.test(base) || gitTry("merge-base", "--is-ancestor", base, head) === null)
@@ -2046,11 +2011,21 @@ const suite = async (): Promise<void> => {
   console.log(`\n${text}\nKept at ${kept}.`);
 };
 
+const surface = (args: Args): void => {
+  const base = baseTagOf("HEAD");
+  const files = surfaceAt(commitOf(base), "HEAD");
+  console.log(surfaceReport(files, base));
+  const problems = surfaceProblems(files);
+  for (const problem of problems) console.log(`\n${problem}`);
+  if (args.check && problems.length > 0) process.exit(1);
+};
+
 const main = async (): Promise<void> => {
   const args = parseArgs(process.argv.slice(2));
   if (args.command === "plan") console.log(plan(args));
   else if (args.command === "rebase") rebase(args);
   else if (args.command === "suite") await suite();
+  else if (args.command === "surface") surface(args);
   else await verify(args);
 };
 
