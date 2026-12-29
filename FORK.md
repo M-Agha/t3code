@@ -3075,7 +3075,7 @@ by hand only from the CLI (`t3 workflow start`); the Workflows page has no start
   hand asks with the press's due time and goes on to install", the build and install questions' due
   time by hand, "two runs started by hand while a run holds the checkout are two runs, each
   skipped", the run titles in those and in "offers the upgrade only once an earlier day's run saw
-  fork/main behind", "is version 10"). The page's own hiding of the menu while a definition is open
+  fork/main behind", "is version …"). The page's own hiding of the menu while a definition is open
   (`editing`) is not tested.
 - **Seams in upstream files:** `apps/server/src/workflows/WorkflowEngine.ts` (`scheduled` on a
   summary); `packages/contracts/src/workflow.ts` (`scheduled`, `WorkflowStartInput`,
