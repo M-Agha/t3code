@@ -58,12 +58,11 @@ describe("a file's copies at the base, the fork, the target and HEAD", () => {
   it("names every change HEAD has nothing of, and no other, whoever moved the file", () => {
     const [copies, silent] = [[NONE, "A", "B", "C"], new Map<string, string>()];
     const needless = new Set<string>();
-    const ALIKE = "both moved it alike";
     const places = [
       { who: "nobody moved it", forkAt: OLD, targetAt: OLD },
       { who: "the fork moved it", forkAt: NEW, targetAt: OLD },
       { who: "upstream moved it", forkAt: OLD, targetAt: NEW },
-      { who: ALIKE, forkAt: NEW, targetAt: NEW },
+      { who: "both moved it alike", forkAt: NEW, targetAt: NEW },
       { who: "each moved it elsewhere", forkAt: NEW, targetAt: OTHER },
     ].flatMap((place) =>
       [...new Set([OLD, place.forkAt, place.targetAt])].map((headAt) => ({ ...place, headAt })),
@@ -110,9 +109,7 @@ describe("a file's copies at the base, the fork, the target and HEAD", () => {
                 ] as const) {
                   if (isLost && named.gone.length + names.length === 0)
                     silent.set(`${four}, ${whose}`, seen);
-                  // Where both moved it alike, each one's old path reads as a file it removed: it asks too often.
-                  if (!isLost && names.length > 0 && who !== ALIKE)
-                    needless.add(`${four}, ${whose}: ${seen}`);
+                  if (!isLost && names.length > 0) needless.add(`${four}, ${whose}: ${seen}`);
                 }
               }
           }
@@ -216,6 +213,12 @@ describe("a test's state at the base, the fork, the target and HEAD", () => {
   const works = (at: States) => test("own", "works", at);
   const rows = test("table", "row %s", RUNS, ["row 1", "row 2", "row 3"]);
   const row = (at: States) => test("table", "row %s", at, ["row 4"]);
+  const [SAME, BLANK, WIDE, NARROW] = [
+    "a table beside a table of its title",
+    "a table beside another, neither with a word of its own",
+    "a table with no word of its own beside a table",
+    "a table beside a table with no word of its own",
+  ];
   const [TWIN, NAMESAKE, NEAR, FAR, UNREAD] = [
     "a test beside one of its title",
     "a test beside a row of its name",
@@ -232,6 +235,14 @@ describe("a test's state at the base, the fork, the target and HEAD", () => {
     "a table with no word of its own beside a test": (at) => [
       [test("own", "%s", at, ["one"]), test("other", "stays", RUNS)],
     ],
+    [SAME]: (at) => [[test("own", "row %s", at, ["row 4"]), rows]],
+    [BLANK]: (at) => [
+      [test("own", "%s", at, ["one"]), test("table", "%s", RUNS, ["two", "three"])],
+    ],
+    [WIDE]: (at) => [[test("own", "%s", at, ["one"]), rows]],
+    [NARROW]: (at) => [
+      [test("own", "row %s", at, ["row 4"]), test("table", "%s", RUNS, ["row 1", "two"])],
+    ],
     [TWIN]: (at) => FOURS.map((twin) => [works(at), test("twin", "works", twin)]),
     [NAMESAKE]: (at) => [[works(at), test("table", "%s", RUNS, ["works", "fails"])]],
     [NEAR]: (at) => [[{ ...row(at), line: "// row 4" }, rows]],
@@ -245,6 +256,8 @@ describe("a test's state at the base, the fork, the target and HEAD", () => {
     readonly at: States;
     /** GitHub's run of the old head names the test, or the file's fork patch changed: verify then asks. */
     readonly asked: boolean;
+    /** GitHub's run of the old head: none, one without the file, or whole. */
+    readonly github: string;
   }
   const SILENT: ReadonlyArray<{ why: string; is: (one: Combination) => boolean }> = [
     { why: REMOVED, is: ({ at, asked }) => isRemoved(at) && !asked },
@@ -257,6 +270,15 @@ describe("a test's state at the base, the fork, the target and HEAD", () => {
     {
       why: "A test that is no longer registered, in a file where a table's row has its very name: the row answers for the title.",
       is: ({ kind, at, asked }) => !asked && kind === NAMESAKE && at.head === "U",
+    },
+    {
+      why: "A row that only the target has, where another table's title fits the rows of its own: GitHub's run of the old head settles by name that the fork's side lost none, and to ask the target about each such file would cost every upgrade about 47 of them (2026-12-29).",
+      is: ({ kind, at, asked, github }) =>
+        !asked &&
+        github === "whole" &&
+        [SAME, BLANK, WIDE, NARROW].includes(kind) &&
+        at.target === "R" &&
+        at.head === "U",
     },
   ];
   /** The reports that can be missing, and GitHub's run of the old head: none, one without the file, or whole. */
@@ -312,7 +334,7 @@ describe("a test's state at the base, the fork, the target and HEAD", () => {
               fails || isStopped || said.mute.length > 0 || said.titles.includes(one.title);
             const asked =
               patched(text).size > 0 || (github === "whole" && "RS".includes(at.before));
-            const mayPass = SILENT.some(({ is }) => is({ kind, at, asked }));
+            const mayPass = SILENT.some(({ is }) => is({ kind, at, asked, github }));
             const note = (what: string) =>
               wrong.add(
                 `${what}: ${shown(at)}${kind === TWIN && other !== undefined ? `, beside ${shown(other.at)}` : ""}; no report of ${missing.join(", ") || "none"}; GitHub's old run: ${github}`,
@@ -531,6 +553,9 @@ describe("a failure's state at the base, the fork, the target and HEAD", () => {
             const isBroken = target === head && isFree(before) && isFree(base);
             if (upstreams.some(({ message }) => message.includes("upstream broke it")) !== isBroken)
               wrong.add(`who broke it is not said, or said wrong: ${shown(at)}`);
+            const isAbsent = target === head && (head === "F" ? "U-" : "-").includes(before);
+            if (upstreams.some(({ message }) => message.includes("has no")) !== isAbsent)
+              wrong.add(`that the old head has none is not said, or said wrong: ${shown(at)}`);
             // HEAD fails as neither the base passed nor the old head failed: the promise read broadly.
             if (isNamed || before === head || isFree(base)) continue;
             silent.add(`${head}${before}`);

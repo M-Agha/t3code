@@ -5453,9 +5453,9 @@ it fails instead. The steps below are what the script encodes and what stays a p
      command the line names, or name it with `--dropped '<job>'` when no runner comes. When gh does
      not answer, no one can say that no job is red: `--resume` once it does, or `--dropped jobs`.
      When a Linux job is red while a Mac's still waits, its log cannot be read yet: `verify` says so
-     and names `gh run cancel <run>`. A test that failed there and passes here alone fails `verify`, since
-     only GitHub can settle it: rerun its failed jobs (`gh run rerun <run> --failed`), then `verify
-     --resume`. One that failed in GitHub's run of the old head too, with the same message, was red
+     and names `gh run cancel <run>`. A test that failed there and passes here alone fails `verify`,
+     since only GitHub can settle it: rerun its failed jobs (`gh run rerun <run> --failed`), then
+     `verify --resume`. One that failed in GitHub's run of the old head too, with the same message, was red
      there before the merge: it passes, on a list of its own. Both hold too for a test this Mac
      skips, here and at the target. Without a readable run of the old head it cannot be told apart
      and fails: `gh run rerun <old head's run>` makes one again.
@@ -5470,13 +5470,15 @@ it fails instead. The steps below are what the script encodes and what stays a p
      alone) do not; compare them with "Known noise" and add what is missing there. Before it calls one
      upstream's own, `verify` asks the old head, and where that passed it, the base: what passed before
      the merge and not at the base is a fix of the fork's that is lost, and fails `verify`, as does a
-     commit that gives no report. What passed at both, upstream broke; its line says so. A failure
-     whose test passes only in company is new. A test that failed with two messages is sorted by each.
+     commit that gives no report. What passed at both, upstream broke; its line says so, as it says
+     where the old head has no test of the name. A failure whose test passes only in company is new. A
+     test that failed with two messages is sorted by each.
    - **Tests that stopped running.** A skip, a gate, a config or a shorter table keeps the suite
      green. A test that ran both before the merge and at the target, and does not run here, fails
      `verify`; so does one that ran on one side alone, unless the base ran it too: the other side then
      took it away. Only a file with a sign of it (a name that ran before, a skip, a changed fork patch,
-     a title with no test of its own, a file that breaks before its first test) is asked about: at the
+     a title with no test of its own, a file that breaks before its first test, and, where GitHub's
+     run of the old head does not name its tests, two titles that one name fits) is asked about: at the
      target, then at the old head, then at the base for a test that one side alone ran, each in a
      worktree of its own. A package runs its files together, `t3` in four shards, and one that fails
      there again alone. Where one of the three has the file and gives no report of it, `verify` says
