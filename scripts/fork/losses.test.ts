@@ -3,7 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
-import { droppedBy, lost, lostNames, takenAway, testTitles } from "./losses.ts";
+import { droppedBy, inBoth, lost, lostNames, takenAway, testTitles } from "./losses.ts";
 import { logged, mergedRepo, NEW } from "./testing.ts";
 
 describe("a test's names", () => {
@@ -46,6 +46,10 @@ describe("a test's names", () => {
     // Both sides kept one, whatever each took away of the base's three.
     const three = ["n", "n", "n"];
     expect(lostNames({ base: three, before: ["n"], target: ["n"], head: [] })).toEqual(["n"]);
+    // Upstream took one of two away, so the one that is left is all there is to keep.
+    const [one, two] = [["n"], ["n", "n"]];
+    expect(lostNames({ base: two, before: two, target: one, head: one })).toEqual([]);
+    expect([inBoth(two, one), inBoth(one, two)]).toEqual([one, one]);
   });
   it("takes a name for dropped by a side only when that side alone names it less often than the base", () => {
     const [name, one, two] = ["api > works", ["works"], ["works", "works"]];
