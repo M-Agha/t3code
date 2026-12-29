@@ -26,6 +26,8 @@ interface Job {
   readonly id: number;
   readonly name: string;
   readonly html_url: string;
+  /** A rerun lists a job it did not run again once more, with its old times. */
+  readonly run_attempt: number;
   readonly conclusion: string | null;
   readonly started_at: string;
   readonly completed_at: string | null;
@@ -39,9 +41,12 @@ interface Artifact {
   readonly expired: boolean;
   readonly created_at: string;
 }
-export interface CiFacts {
+/** A run with the jobs of all its attempts. */
+export interface Tried {
   readonly run: Run;
-  readonly jobs: { readonly total_count: number; readonly jobs: ReadonlyArray<Job> };
+  readonly jobs: ReadonlyArray<Job>;
+}
+export interface CiFacts extends Tried {
   readonly artifacts: { readonly artifacts: ReadonlyArray<Artifact> };
 }
 
@@ -64,30 +69,71 @@ const reportOf = (job: Job, { artifacts }: CiFacts): Artifact | undefined => {
  * runs them. It often gets no runner, and that must not hold up an upgrade.
  */
 const onMac = ({ labels }: Job): boolean => labels.some((label) => label.startsWith("macos"));
-const others = ({ jobs }: CiFacts): Job[] => jobs.jobs.filter((job) => !onMac(job));
-export interface MacJob {
-  /** What became of it, to print. */
+const latest = ({ run, jobs }: Tried): Job[] =>
+  jobs.filter((job) => job.run_attempt === run.attempt);
+const others = (tried: Tried): Job[] => latest(tried).filter((job) => !onMac(job));
+/** A job of GitHub's that no report is read of. */
+export interface LeftJob {
+  readonly name: string;
   readonly said: string;
-  /** What to do, when its steps ran and did not end in success: a clean Mac saw what this one does not. */
+  /** What to do about it; null when it holds nothing up. */
   readonly todo: string | null;
 }
-export const macJobs = (facts: CiFacts, rerun: string): MacJob[] =>
-  facts.jobs.jobs.filter(onMac).map(({ name, conclusion, steps, html_url }) => {
-    if (conclusion === "success") return { said: `${name} passed`, todo: null };
-    if (conclusion === null) return { said: `${name} still waits for a runner`, todo: null };
-    if (steps.length === 0)
-      return { said: `${name} never ran (${conclusion}, no runner took it)`, todo: null };
-    const ended = conclusion === "failure" ? "failed" : `ended ${conclusion}`;
-    return { said: `${name} ${ended}`, todo: `read ${html_url}, then ${rerun}` };
+const became = ({ conclusion, steps }: Job): string => {
+  if (steps.length === 0)
+    return conclusion === null
+      ? "still waits for a runner"
+      : `never ran (${conclusion}, no runner took it)`;
+  if (conclusion === null) return "still runs";
+  if (conclusion === "success") return "passed";
+  return conclusion === "failure" ? "failed" : `ended ${conclusion}`;
+};
+/** Runs a run's failed jobs again; GitHub refuses that while one of its jobs still waits. */
+const rerunOf = (repo: string, { databaseId, status }: Run): string =>
+  `${status === "completed" ? "" : `gh run cancel ${databaseId} -R ${repo} and `}gh run rerun ${databaseId} --failed -R ${repo}`;
+/**
+ * The jobs on a Mac, and any other that is red and not among `read`. One that ran and did not pass is
+ * red until a later one of its name ran and passed, in whatever attempt or run of the commit: one that
+ * got no runner says nothing.
+ */
+export const leftJobs = (
+  repo: string,
+  runs: ReadonlyArray<Tried>,
+  read: ReadonlyArray<Job>,
+): LeftJob[] => {
+  const byName = new Map<string, { last: Job; ran: { run: Run; job: Job } | undefined }>();
+  const inTime = runs
+    .flatMap(({ run, jobs }) => jobs.map((job) => ({ run, job })))
+    .toSorted(
+      ({ job: a }, { job: b }) =>
+        Date.parse(a.started_at) - Date.parse(b.started_at) || a.run_attempt - b.run_attempt,
+    );
+  for (const one of inTime) {
+    const { name, steps, conclusion } = one.job;
+    const hasRun = steps.length > 0 && conclusion !== null;
+    byName.set(name, { last: one.job, ran: hasRun ? one : byName.get(name)?.ran });
+  }
+  return [...byName].flatMap(([name, { last, ran }]): LeftJob[] => {
+    const isRed = ran !== undefined && ran.job.conclusion !== "success";
+    if (isRed && !read.includes(ran.job)) {
+      const later = last === ran.job ? "" : `, and a later one ${became(last)}`;
+      return [
+        {
+          name,
+          said: `${became(ran.job)}${later}`,
+          todo: `read ${ran.job.html_url}, then ${rerunOf(repo, ran.run)}, and verify --resume once it has ended`,
+        },
+      ];
+    }
+    return onMac(last) ? [{ name, said: became(ran?.job ?? last), todo: null }] : [];
   });
+};
 const ENDED = ["success", "failure"];
 /** Why a run cannot stand in for the suite; null when every job but a Mac's ran and left its report. */
 export const ciProblem = (sha: string, facts: CiFacts): string | null => {
-  const { run, jobs } = facts;
+  const { run } = facts;
   if (run.headSha !== sha) return `it is of ${run.headSha}`;
   if (others(facts).length === 0) return "it has no jobs";
-  if (jobs.jobs.length !== jobs.total_count)
-    return `only ${jobs.jobs.length} of its ${jobs.total_count} jobs were read`;
   for (const job of others(facts)) {
     if (!ENDED.includes(job.conclusion ?? ""))
       return `its job ${job.name} ended ${job.conclusion ?? "without a result"}`;
@@ -107,6 +153,16 @@ const gh = (...args: string[]): Buffer => {
       `gh ${args.slice(0, 2).join(" ")} failed: ${run.error?.message ?? run.stderr.toString().trim()}`,
     );
   return run.stdout;
+};
+const jobsOf = (repo: string, run: Run): Tried => {
+  const path = `repos/${repo}/actions/runs/${run.databaseId}/jobs?filter=all&per_page=100`;
+  const pages: ReadonlyArray<{ readonly total_count: number; readonly jobs: ReadonlyArray<Job> }> =
+    JSON.parse(gh("api", path, "--paginate", "--slurp").toString());
+  const jobs = pages.flatMap((page) => page.jobs);
+  const total = Math.max(0, ...pages.map((page) => page.total_count));
+  if (jobs.length !== total)
+    throw new Error(`only ${jobs.length} of the ${total} jobs of ${run.url} were read`);
+  return { run, jobs };
 };
 /** A job's test log by package folder (its `##[group]`), and whole; the workflow escapes what is not ASCII. */
 const testLog = (repo: string, job: Job): ((label: string) => string) => {
@@ -168,30 +224,30 @@ const jobRun = (repo: string, job: Job, artifact: Artifact): UnitRun => {
   }
 };
 
-export type CiRead =
-  | { readonly kind: "running"; readonly why: string }
-  | {
-      readonly kind: "none";
-      readonly why: string;
-      /** The Mac jobs of a run that is there and cannot be read for another reason. */
-      readonly mac: ReadonlyArray<MacJob>;
-    }
+export type CiRead = {
+  /** Its jobs that no report is read of: verify holds up a red one. */
+  readonly left: ReadonlyArray<LeftJob>;
+} & (
+  | { readonly kind: "running" | "none"; readonly why: string }
   | {
       readonly kind: "run";
       readonly what: string;
       readonly url: string;
       /** The command that runs its failed jobs again. */
       readonly rerun: string;
-      /** Its Mac jobs, which are not among `jobs`. */
-      readonly mac: ReadonlyArray<MacJob>;
       readonly jobs: Readonly<Record<string, UnitRun>>;
-    };
+    }
+);
 /** GitHub's newest run of the fork's tests for exactly this commit that ended, or why there is none to read. */
 export const readCi = (sha: string): CiRead => {
   const repo = /github\.com[:/](.+?)(?:\.git)?$/.exec(git("remote", "get-url", "origin"))?.[1];
-  if (repo === undefined) return { kind: "none", why: "origin is not on GitHub", mac: [] };
+  if (repo === undefined) return { kind: "none", why: "origin is not on GitHub", left: [] };
+  // Once the jobs are known, every answer carries the red ones. Without them nobody can say there is none.
+  let left: ReadonlyArray<LeftJob> = [
+    { name: "jobs", said: "cannot be told", todo: "verify --resume once gh answers" },
+  ];
   try {
-    const runs: ReadonlyArray<Run> = JSON.parse(
+    const listed: ReadonlyArray<Run> = JSON.parse(
       gh(
         "run",
         "list",
@@ -201,52 +257,52 @@ export const readCi = (sha: string): CiRead => {
         WORKFLOW,
         "--commit",
         sha,
+        "--limit",
+        "100",
         "--json",
         "databaseId,attempt,url,headSha,status,conclusion",
       ).toString(),
     );
+    const runs = listed.map((run) => jobsOf(repo, run));
+    left = leftJobs(repo, runs, []);
     // A second push of the commit starts a second run: until that one ends, the first still answers.
-    const run = runs.find(({ conclusion }) => ENDED.includes(conclusion)) ?? runs[0];
-    if (run === undefined)
+    const tried = runs.find(({ run }) => ENDED.includes(run.conclusion)) ?? runs[0];
+    if (tried === undefined)
       return {
         kind: "none",
         why: `GitHub has no ${WORKFLOW} run of ${sha} (a push of it to a branch of its own starts one)`,
-        mac: [],
+        left,
       };
-    const of = `repos/${repo}/actions/runs/${run.databaseId}`;
+    const { run } = tried;
     const facts: CiFacts = {
-      run,
-      jobs: JSON.parse(gh("api", `${of}/jobs?per_page=100`).toString()),
-      artifacts: JSON.parse(gh("api", `${of}/artifacts?per_page=100`).toString()),
+      ...tried,
+      artifacts: JSON.parse(
+        gh("api", `repos/${repo}/actions/runs/${run.databaseId}/artifacts?per_page=100`).toString(),
+      ),
     };
-    const rerun = `gh run rerun ${run.databaseId} --failed -R ${repo}`;
+    const linux = others(facts);
     // One that only waits for a Mac's runner is read now. A failed job's log can be read only once the
     // whole run has ended, which can take hours when no runner comes.
-    const left = facts.jobs.jobs.filter(({ conclusion }) => conclusion === null);
-    const waiting = left.filter((job) => onMac(job) && job.steps.length === 0);
-    const red = others(facts).filter(
-      ({ conclusion }) => conclusion !== null && conclusion !== "success",
-    );
-    const isStuck = red.length > 0 && waiting.length > 0 && left.length === waiting.length;
+    const going = latest(facts).filter(({ conclusion }) => conclusion === null);
+    const waiting = going.filter((job) => onMac(job) && job.steps.length === 0);
+    const red = linux.filter(({ conclusion }) => conclusion !== null && conclusion !== "success");
+    const isStuck = red.length > 0 && waiting.length > 0 && going.length === waiting.length;
     if (
       run.status !== "completed" &&
-      (left.length > waiting.length || red.length > 0 || others(facts).length === 0)
+      (going.length > waiting.length || red.length > 0 || linux.length === 0)
     ) {
       const names = (jobs: ReadonlyArray<Job>) => jobs.map(({ name }) => name).join(", ");
       const stuck = `: ${names(red)} did not pass, and all that is left waits for a runner (${names(waiting)}). GitHub gives a job's log once the run has ended: to read it now, gh run cancel ${run.databaseId} -R ${repo}`;
       return {
         kind: "running",
         why: `${run.url} has not ended (${run.status})${isStuck ? stuck : ""}`,
+        left: leftJobs(repo, runs, linux),
       };
     }
     const problem = ciProblem(sha, facts);
     if (problem !== null)
-      return {
-        kind: "none",
-        why: `${run.url} cannot be read: ${problem}`,
-        mac: macJobs(facts, rerun),
-      };
-    const jobs = others(facts).flatMap((job) => {
+      return { kind: "none", why: `${run.url} cannot be read: ${problem}`, left };
+    const jobs = linux.flatMap((job) => {
       const artifact = reportOf(job, facts);
       return artifact === undefined
         ? []
@@ -256,11 +312,11 @@ export const readCi = (sha: string): CiRead => {
       kind: "run",
       what: `${run.url} (attempt ${run.attempt}, ${jobs.length} jobs)`,
       url: run.url,
-      mac: macJobs(facts, rerun),
-      rerun,
+      left: leftJobs(repo, runs, linux),
+      rerun: rerunOf(repo, run),
       jobs: Object.fromEntries(jobs),
     };
   } catch (error) {
-    return { kind: "none", why: error instanceof Error ? error.message : String(error), mac: [] };
+    return { kind: "none", why: error instanceof Error ? error.message : String(error), left };
   }
 };

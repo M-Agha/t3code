@@ -5455,9 +5455,12 @@ it fails instead. The steps below are what the script encodes and what stays a p
      `verify`, to go on with `--resume`. Its jobs on GitHub's Macs (`mac`) are not read: their files
      skip in the other jobs, so they run here, and `verify` prints what became of each job. One that
      got no runner, or still waits for one, holds nothing up. One that ran and did not end in
-     success fails `verify`: read it, then `gh run rerun <run> --failed`. When a Linux job is red
-     while a Mac's still waits, its log cannot be read yet: `verify` says so and names
-     `gh run cancel <run>`. A test that failed there and passes here alone fails `verify`, since
+     success fails `verify` until a later one of its name passes, in any attempt or run of the
+     commit; so does a red Linux job whose report cannot be read. Read it, then run it again with the
+     command the line names, or name it with `--dropped '<job>'` when no runner comes. When gh does
+     not answer, no one can say that no job is red: `--resume` once it does, or `--dropped jobs`.
+     When a Linux job is red while a Mac's still waits, its log cannot be read yet: `verify` says so
+     and names `gh run cancel <run>`. A test that failed there and passes here alone fails `verify`, since
      only GitHub can settle it: rerun its failed jobs (`gh run rerun <run> --failed`), then `verify
      --resume`. One that failed in GitHub's run of the old head too, with the same message, was red
      there before the merge: it passes, on a list of its own. Both hold too for a test this Mac

@@ -342,23 +342,30 @@ export interface FakeJob {
   /** The runner it asks for; Linux's by default. One that `waits` for it has no step yet. */
   readonly runner?: string;
   readonly waits?: true;
+  /** The attempt of the run that ran it: 1 by default. Each starts an hour after the one before. */
+  readonly attempt?: number;
+  /** GitHub lists its report and does not give it. */
+  readonly withheld?: true;
   readonly failedStep?: string;
   readonly log?: string;
 }
 /**
  * A `gh` that answers for one GitHub run of the fork's tests on `ref`, `run`, and the PATH that finds
- * it; a second call with another ref adds that one's run. The repo's origin then names GitHub; each
- * call is a line of `gh.log` in the repo's parent folder.
+ * it; a second call with another ref, or a `run` with a `databaseId` of its own (9), adds that one's.
+ * The repo's origin then names GitHub; each call is a line of `gh.log` in the repo's parent folder.
  */
 export const fakeGitHub = (
   { dir, git }: ForkRepo,
   jobs: ReadonlyArray<FakeJob>,
-  run: Readonly<Record<string, unknown>> = {},
+  run: Readonly<Record<string, unknown>> & { readonly databaseId?: number } = {},
   ref = "HEAD",
 ): Readonly<Record<string, string>> => {
   const github = NodePath.join(dir, "..", "github");
   const sha = git("rev-parse", ref);
-  const runId = ref === "HEAD" ? 7 : 8;
+  const runId = run.databaseId ?? (ref === "HEAD" ? 7 : 8);
+  /** The hour an attempt of the run began. */
+  const hourOf = ({ attempt = 1 }: FakeJob) =>
+    `2026-12-29T${String(runId + attempt).padStart(2, "0")}`;
   const at = NodePath.join(github, String(runId));
   NodeFS.rmSync(at, { recursive: true, force: true });
   NodeFS.mkdirSync(at, { recursive: true });
@@ -375,26 +382,25 @@ export const fakeGitHub = (
     );
   const conclusion = (job: FakeJob) =>
     job.conclusion === undefined ? (failed(job) ? "failure" : "success") : job.conclusion;
-  put("runs", [
-    {
-      databaseId: runId,
-      attempt: 1,
-      url: `https://github.com/someone/fork/actions/runs/${runId}`,
-      headSha: sha,
-      status: "completed",
-      conclusion: jobs.some((job) => conclusion(job) !== "success") ? "failure" : "success",
-      ...run,
-    },
-  ]);
+  put("run", {
+    databaseId: runId,
+    attempt: Math.max(1, ...jobs.map(({ attempt = 1 }) => attempt)),
+    url: `https://github.com/someone/fork/actions/runs/${runId}`,
+    headSha: sha,
+    status: "completed",
+    conclusion: jobs.some((job) => conclusion(job) !== "success") ? "failure" : "success",
+    ...run,
+  });
   put("jobs", {
     total_count: jobs.length,
     jobs: jobs.map((job, index) => ({
       id: runId * 100 + index,
       name: job.name,
       html_url: `https://github.com/someone/fork/actions/runs/${runId}/job/${runId * 100 + index}`,
+      run_attempt: job.attempt ?? 1,
       conclusion: conclusion(job),
-      started_at: "2026-12-29T02:50:00Z",
-      completed_at: "2026-12-29T02:59:00Z",
+      started_at: `${hourOf(job)}:50:00Z`,
+      completed_at: `${hourOf(job)}:59:00Z`,
       labels: [job.runner ?? "ubuntu-24.04"],
       steps: job.waits
         ? []
@@ -413,14 +419,14 @@ export const fakeGitHub = (
   put("sha", sha);
   put("artifacts", {
     total_count: uploaded.length,
-    artifacts: uploaded.map(({ name, id }) => ({
-      id,
-      name: `reports-${name.toLowerCase().replace(" ", "-")}${/\d$/.test(name) ? "" : "-all"}`,
+    artifacts: uploaded.map((job) => ({
+      id: job.id,
+      name: `reports-${job.name.toLowerCase().replace(" ", "-")}${/\d$/.test(job.name) ? "" : "-all"}`,
       expired: false,
-      created_at: "2026-12-29T02:58:00Z",
+      created_at: `${hourOf(job)}:58:00Z`,
     })),
   });
-  for (const { id, files, again, log = "" } of uploaded) {
+  for (const { id, files, again, log = "", withheld } of uploaded) {
     const reports = [files, ...(again === undefined ? [] : [again])].map((of, nth) => {
       const report = NodePath.join(at, `pkgs_${id}_${nth}.json`);
       const testResults = Object.entries(of ?? {}).map(([file, tests]) => ({
@@ -441,7 +447,8 @@ export const fakeGitHub = (
       NodeFS.writeFileSync(report, JSON.stringify({ testResults }));
       return report;
     });
-    NodeChildProcess.execFileSync("zip", ["-qj", NodePath.join(at, `zip-${id}`), ...reports]);
+    if (withheld !== true)
+      NodeChildProcess.execFileSync("zip", ["-qj", NodePath.join(at, `zip-${id}`), ...reports]);
     // As `gh run view --log` prints it: the job, the step and the time before each line.
     put(
       `log-${id}`,
@@ -455,12 +462,13 @@ export const fakeGitHub = (
     NodePath.join(github, "gh"),
     `#!/bin/sh
 at=${JSON.stringify(github)}
+runs=
 echo "$*" >> "$at/../gh.log"
 case "$*" in
-  "run list "*) for run in "$at"/[78]; do case "$*" in *"$(cat "$run/sha")"*) cat "$run/runs"; exit ;; esac; done; echo "[]" ;;
-  "run view --job "*) cat "$at"/[78]/log-$4 ;;
-  *"/zip") id=\${2%/zip}; cat "$at"/[78]/zip-\${id##*/}.zip ;;
-  *"/jobs?"*) run=\${2%/jobs*}; cat "$at/\${run##*/}/jobs" ;;
+  "run list "*) for run in "$at"/9 "$at"/8 "$at"/7; do [ -d "$run" ] || continue; case "$*" in *"$(cat "$run/sha")"*) runs="$runs\${runs:+,}$(cat "$run/run")" ;; esac; done; echo "[$runs]" ;;
+  "run view --job "*) cat "$at"/[789]/log-$4 ;;
+  *"/zip") id=\${2%/zip}; cat "$at"/[789]/zip-\${id##*/}.zip ;;
+  *"/jobs?"*) run=\${2%/jobs*}; echo "["; cat "$at/\${run##*/}/jobs" || exit 1; echo "]" ;;
   *"/artifacts?"*) run=\${2%/artifacts*}; cat "$at/\${run##*/}/artifacts" ;;
   *) echo "no such call: $*" >&2; exit 1 ;;
 esac
@@ -482,7 +490,7 @@ export const mergedRepo = (
       /** A finished GitHub run of `ref` (HEAD), which verify then finds. */
       readonly onGitHub: (
         jobs: ReadonlyArray<FakeJob>,
-        run?: Readonly<Record<string, unknown>>,
+        run?: Parameters<typeof fakeGitHub>[2],
         ref?: string,
       ) => void;
     },
