@@ -116,6 +116,7 @@ reasons are the ones they accepted.
 | `(fork) phone: on Android a picture button takes the Paste button's place`                            | Tundra on the phone           |
 | `(fork) phone: the title keeps its room beside the origin chip`                                       | Tundra on the phone           |
 | `(fork) phone: a long press on Send does the opposite of the default`                                 | Tundra on the phone           |
+| `(fork) phone: the origin chip keeps clear of the header's toggles`                                   | Tundra on the phone           |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
@@ -3594,11 +3595,14 @@ Safari: what only a device can show is in each item.
   left of it, as on a phone held upright. And the title's part of the row is at least 7rem, not
   upstream's 2.5rem, so a long project name is what gets cut. Both go by the row's own width, not the
   pointer or the window, since a right panel narrows a desktop's row the same way; a row with room is
-  as upstream has it. Seams in `ChatHeader.tsx`: the import of `Badge`, which is the fork's chip under
+  as upstream has it. Under 640 px the chip also keeps clear of the header's toggles, out of its own
+  width: at 600 px it stood 3 px from "More actions" on touch, and 9 px under a toggle with a mouse.
+  Seams in `ChatHeader.tsx`: the import of `Badge`, which is the fork's chip under
   upstream's name, and `min-w-28` on the title's breadcrumb item. _Rejected:_ hiding the chip under
   640 px, which leaves the desktop's narrow row broken. Tests: `ChatHeader.fork.browser.test.tsx` (a
   phone's rows, a long project name, beside a right panel, a desktop's) and
-  `ChatView.fork.browser.test.tsx`, "a tap on the title opens its menu in a thread from another machine".
+  `ChatView.fork.browser.test.tsx`, "a tap on the title opens its menu in a thread from another machine"
+  and "… 600 px wide the origin chip keeps clear of the header's toggles".
   Conflict guidance: if upstream uses `Badge` for something else in that file, import its own beside the
   chip; if upstream lets the chip shrink itself, drop ours.
 - **A long press on Send.** The owner's default is Steer: "How can I queue a message instead of steer?

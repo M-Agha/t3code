@@ -19,7 +19,13 @@ export function ThreadLinkOriginChip({
       {...props}
       className="inline-flex max-w-[clamp(0px,(100%-12rem)*999,100%-8rem)] shrink-0 overflow-hidden"
     >
-      <Badge variant={variant} size={size} className="min-w-0 shrink">
+      {/* Under 640 px the header's `pr-24` is all the toggles have: 93 px of it on touch, and 8 more
+          than it with a mouse. So the chip keeps the gap there, out of its own width. */}
+      <Badge
+        variant={variant}
+        size={size}
+        className="min-w-0 shrink max-sm:mr-5 pointer-coarse:max-sm:mr-2"
+      >
         {/* Clipped sideways only: the label's line is as tall as its font, so its descenders hang out. */}
         <span className="min-w-0 overflow-x-clip text-ellipsis">{children}</span>
       </Badge>

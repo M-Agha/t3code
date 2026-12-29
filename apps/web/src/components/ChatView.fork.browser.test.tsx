@@ -2227,6 +2227,40 @@ it("on a phone's touch screen, with no project, the header's menu offers no term
     .toHaveAttribute("aria-disabled", "true");
 });
 
+// The rule for a phone's screens (phoneScreens.tsx) sees only touch; a mouse has one toggle more there.
+it.each([
+  ["on a touch screen", true, "More actions"],
+  ["with a mouse", false, "Toggle thread details panel"],
+] as const)(
+  "%s 600 px wide the origin chip keeps clear of the header's toggles",
+  async (_, touch, first) => {
+    const label = "T3 Code · Studio-Mac-mini-in-the-back-office";
+    await using _header = await openHeader({ width: 600, height: 900 }, touch, {
+      linkOrigin: { sessionId: "s", label, access: "full-access" },
+    });
+    const chip = page.getByText(`From ${label}`);
+    await expect.element(chip).toBeVisible();
+    const badge = chip.element().closest('[data-slot="badge"]')!.getBoundingClientRect();
+    const gap = headerRect(first).left - badge.right;
+    expect(gap).toBeGreaterThanOrEqual(8);
+    expect(gap).toBeLessThan(16);
+  },
+);
+
+it.each([
+  ["on a touch screen", true],
+  ["with a mouse", false],
+] as const)("%s 820 px wide the origin chip keeps no gap of its own", async (_, touch) => {
+  const label = "T3 Code · Studio-Mac-mini";
+  await using _header = await openHeader({ width: 820, height: 900 }, touch, {
+    linkOrigin: { sessionId: "s", label, access: "full-access" },
+  });
+  const chip = page.getByText(`From ${label}`);
+  await expect.element(chip).toBeVisible();
+  const badge = chip.element().closest('[data-slot="badge"]')!;
+  expect(getComputedStyle(badge).marginRight).toBe("0px");
+});
+
 it.each([
   ["with a mouse in the desktop", DESKTOP, false],
   ["with a mouse in a phone-width window", PHONE, false],
