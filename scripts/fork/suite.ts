@@ -457,19 +457,84 @@ export const unreadRuns = (
       : [];
   });
 
+/**
+ * What a GitHub run leaves to this machine, one unit a package: each file of which it skipped a test
+ * (macOS's own, by the test's word and no list kept here), and each it did not report.
+ */
+export const macUnits = (
+  there: Report,
+  expected: ReadonlyArray<string>,
+  packageOf: (file: string) => string | null,
+  root: string,
+): Unit[] => {
+  const left = [
+    ...expected.filter((file) => there[file] === undefined),
+    ...Object.keys(there).filter((file) => (there[file]?.skipped.length ?? 0) > 0),
+  ].toSorted();
+  // A file no package runs is left over below, as in a suite run here.
+  const byPackage = new Map<string, string[]>();
+  for (const file of left) {
+    const pkg = packageOf(file);
+    if (pkg !== null) byPackage.set(pkg, [...(byPackage.get(pkg) ?? []), file]);
+  }
+  return [...byPackage].map(([pkg, files]) => ({
+    id: `${pkg}, what GitHub skipped or left out`,
+    pkg,
+    args: [
+      ...(pkg === WEB ? [`--maxWorkers=${WEB_PAGES}`] : []),
+      ...files.map((file) => NodePath.join(root, file)),
+    ],
+    slots: pkg === SERVER ? 1 : SLOTS_PER_SCRIPT,
+  }));
+};
+/** A file GitHub ran and this machine ran too: here answers for the tests skipped there, and clears no failure. */
+export const fill = (there: FileRun, here: FileRun): FileRun => ({
+  passed: [...new Set([...there.passed, ...here.passed])],
+  skipped: there.skipped.filter(
+    (test) => !here.passed.includes(test) && !here.failed.some((failure) => failure.test === test),
+  ),
+  failed: [...there.failed, ...here.failed],
+  error: there.error ?? here.error,
+});
+/** The workspace package whose `test` script runs a file: the nearest one above it that has the script. */
+const packageAbove = (packages: ReadonlyArray<string>) => {
+  const nameAt = (dir: string): string | null => {
+    const path = NodePath.join(ROOT_DIR, dir, "package.json");
+    if (!NodeFS.existsSync(path)) return null;
+    const { name }: { readonly name?: string } = JSON.parse(NodeFS.readFileSync(path, "utf8"));
+    return name !== undefined && packages.includes(name) ? name : null;
+  };
+  return (file: string): string | null => {
+    for (
+      let dir = NodePath.dirname(file);
+      dir !== NodePath.dirname(dir);
+      dir = NodePath.dirname(dir)
+    ) {
+      const name = nameAt(dir);
+      if (name !== null) return name;
+    }
+    return null;
+  };
+};
+
 export interface SuiteResult {
   readonly sorted: ReturnType<typeof sortFailures>;
+  /** Failed on GitHub and passed alone here: its machine's or its system's, which only GitHub can tell. */
+  readonly onlyGitHub: ReadonlyArray<Sorted>;
   readonly files: ReadonlyMap<string, FileRun>;
   readonly unread: ReadonlyArray<string>;
   /** Test files of `expected` that no run reported. */
   readonly neverRan: ReadonlyArray<string>;
 }
 /**
- * Runs what `progress` lacks: each package's tests, then once from the root the test files no
- * package ran, then each failed file alone, then at the target those that failed again.
+ * Runs what `progress` lacks: each package's tests (or, with GitHub's run, what that left out), then
+ * once from the root the test files no package ran, then each failed file alone, then at the target
+ * those that failed again.
  */
 export const runSuite = async (options: {
   readonly packages: ReadonlyArray<string>;
+  /** GitHub's run of HEAD by job, in place of the packages' own runs; null runs those here. */
+  readonly github: Readonly<Record<string, UnitRun>> | null;
   /** Every test file at HEAD that must run. */
   readonly expected: ReadonlyArray<string>;
   readonly targetSha: string;
@@ -501,10 +566,20 @@ export const runSuite = async (options: {
         if (run.exit !== 0) process.stdout.write(output);
       },
     );
-  const units = suiteUnits(options.packages);
+  const packageOf = packageAbove(options.packages);
+  const jobs = Object.entries(options.github ?? {});
+  const github: Report = Object.fromEntries(
+    jobs.flatMap(([, run]) => Object.entries(run.files ?? {})),
+  );
+  const units =
+    options.github === null
+      ? suiteUnits(options.packages)
+      : macUnits(github, options.expected, packageOf, ROOT_DIR);
   await runUnits(units);
   const ran = filesOf(units, progress.units);
-  const leftOver = options.expected.filter((file) => !ran.has(file));
+  const leftOver = options.expected.filter(
+    (file) => !ran.has(file) && (github[file] === undefined || github[file].skipped.length > 0),
+  );
   // A package that wrote no report has run nothing known: its files are its failure, not left over.
   const silent = units.some(({ id }) => (progress.units[id]?.files ?? null) === null);
   const root: Unit = {
@@ -516,6 +591,13 @@ export const runSuite = async (options: {
   const all = leftOver.length > 0 && !silent ? [...units, root] : units;
   await runUnits(all.slice(units.length));
   const files = filesOf(all, progress.units);
+  for (const [file, run] of Object.entries(github)) {
+    const here = files.get(file);
+    files.set(file, {
+      pkg: here?.pkg ?? packageOf(file),
+      run: here === undefined ? run : fill(run, here.run),
+    });
+  }
   const failing = [...files]
     .filter(([, { run }]) => isFailing(run))
     .map(([file, { pkg, run }]) => ({ pkg, file, run }));
@@ -560,10 +642,22 @@ export const runSuite = async (options: {
         save();
       }
     });
+  const { unsteady, ...sorted } = sortFailures(failing, progress.alone, progress.atTarget);
+  const byGitHub = ({ file, test }: Sorted) =>
+    test === null
+      ? (github[file]?.error ?? null) !== null
+      : (github[file]?.failed.some((failure) => failure.test === test) ?? false);
   return {
-    sorted: sortFailures(failing, progress.alone, progress.atTarget),
+    sorted: { ...sorted, unsteady: unsteady.filter((one) => !byGitHub(one)) },
+    onlyGitHub: unsteady.filter(byGitHub),
     files: new Map([...files].map(([file, { run }]) => [file, run])),
-    unread: unreadRuns(all, progress.units),
+    unread: [
+      ...unreadRuns(all, progress.units),
+      ...unreadRuns(
+        jobs.map(([id]) => ({ id })),
+        options.github ?? {},
+      ),
+    ],
     neverRan: options.expected.filter((file) => !files.has(file)),
   };
 };
