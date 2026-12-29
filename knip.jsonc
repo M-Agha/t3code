@@ -4,6 +4,11 @@
   "rules": { "types": "off", "nsTypes": "off" },
   // These executables are supplied by the OS or installed separately from npm.
   "ignoreBinaries": ["eas", "file", "mkfifo", "pkill", "pkg-config", "plutil", "sips"],
+  // Fork (Shared logic with session-kit): verbatim copies of its parser and judge keep every export of their source.
+  "ignoreIssues": {
+    "packages/shared/src/sessionKit/reply.ts": ["exports", "types"],
+    "packages/shared/src/sessionKit/judge.ts": ["exports", "types"],
+  },
   "workspaces": {
     ".": {
       // Keep vendored reference repositories outside the root project.
@@ -199,11 +204,6 @@
       "entry": [
         "src/htmlRender/{bootstrap,escape,filePreviewScroll,nativeOpenImage,selection}.js!",
       ],
-      // Fork-only: verbatim copies of session-kit's parser and judge keep every export of their source.
-      "ignoreIssues": {
-        "src/sessionKit/reply.ts": ["exports", "types"],
-        "src/sessionKit/judge.ts": ["exports", "types"],
-      },
     },
     "packages/effect-acp": {
       "includeEntryExports": true,
