@@ -225,3 +225,111 @@ if (args[0] === "i") {
   );
   return log;
 };
+
+export interface FakeJob {
+  readonly name: string;
+  /** Test files and how each test ended: `{ "pkgs/a/a.test.ts": { adds: "passed" } }`; null uploads no report. */
+  readonly files: Readonly<Record<string, Readonly<Record<string, string>>>> | null;
+  /** Default: `failure` when a test failed, else `success`. */
+  readonly conclusion?: string;
+  readonly failedStep?: string;
+  readonly log?: string;
+}
+/**
+ * A `gh` that answers for one GitHub run of the fork's tests, `run`, and the PATH that finds it. The
+ * repo's origin then names GitHub; each call is a line of `gh.log` in the repo's parent folder.
+ */
+export const fakeGitHub = (
+  { dir, git }: ForkRepo,
+  jobs: ReadonlyArray<FakeJob>,
+  run: Readonly<Record<string, unknown>> = {},
+): Readonly<Record<string, string>> => {
+  const at = NodePath.join(dir, "..", "github");
+  NodeFS.rmSync(at, { recursive: true, force: true });
+  NodeFS.mkdirSync(at);
+  git("config", "remote.origin.url", "https://github.com/someone/fork.git");
+  const put = (name: string, value: unknown) =>
+    NodeFS.writeFileSync(
+      NodePath.join(at, name),
+      typeof value === "string" ? value : JSON.stringify(value),
+    );
+  const failed = ({ files }: FakeJob) =>
+    Object.values(files ?? {}).some((tests) => Object.values(tests).includes("failed"));
+  const conclusion = (job: FakeJob) => job.conclusion ?? (failed(job) ? "failure" : "success");
+  put("runs", [
+    {
+      databaseId: 7,
+      attempt: 1,
+      url: "https://github.com/someone/fork/actions/runs/7",
+      headSha: git("rev-parse", "HEAD"),
+      status: "completed",
+      conclusion: jobs.some((job) => conclusion(job) !== "success") ? "failure" : "success",
+      ...run,
+    },
+  ]);
+  put("jobs", {
+    total_count: jobs.length,
+    jobs: jobs.map((job, id) => ({
+      id,
+      name: job.name,
+      conclusion: conclusion(job),
+      started_at: "2026-12-29T02:50:00Z",
+      completed_at: "2026-12-29T02:59:00Z",
+      steps: [
+        { name: job.failedStep ?? "Checkout", conclusion: job.failedStep ? "failure" : "success" },
+        { name: "Test", conclusion: conclusion(job) },
+      ],
+    })),
+  });
+  const uploaded = jobs.flatMap((job, id) => (job.files === null ? [] : [{ ...job, id }]));
+  put("artifacts", {
+    total_count: uploaded.length,
+    artifacts: uploaded.map(({ name, id }) => ({
+      id,
+      name: `reports-${name.toLowerCase().replace(" ", "-")}${/\d$/.test(name) ? "" : "-all"}`,
+      expired: false,
+      created_at: "2026-12-29T02:58:00Z",
+    })),
+  });
+  for (const { id, files, log = "" } of uploaded) {
+    const report = NodePath.join(at, `pkgs_${id}.json`);
+    const testResults = Object.entries(files ?? {}).map(([file, tests]) => ({
+      name: `/home/runner/work/fork/fork/${file}`,
+      status: Object.values(tests).includes("failed") ? "failed" : "passed",
+      message: "",
+      assertionResults: Object.entries(tests).map(([name, status]) => ({
+        ancestorTitles: name.split(" > ").slice(0, -1),
+        title: name.split(" > ").at(-1),
+        status,
+        failureMessages: status === "failed" ? [`Error: ${name} on Linux`] : [],
+      })),
+    }));
+    NodeFS.writeFileSync(report, JSON.stringify({ testResults }));
+    NodeChildProcess.execFileSync("zip", ["-qj", NodePath.join(at, `zip-${id}`), report]);
+    // As `gh run view --log` prints it: the job, the step and the time before each line.
+    put(
+      `log-${id}`,
+      log
+        .split("\n")
+        .map((line) => `job\tTest\t2026-12-29T02:51:00.0000000Z ${line}\n`)
+        .join(""),
+    );
+  }
+  NodeFS.writeFileSync(
+    NodePath.join(at, "gh"),
+    `#!/bin/sh
+at=${JSON.stringify(at)}
+echo "$*" >> "$at/../gh.log"
+case "$*" in
+  "run list "*) cat "$at/runs" ;;
+  "run view --job "*) cat "$at/log-$4" ;;
+  *"/zip") id=\${2%/zip}; cat "$at/zip-\${id##*/}.zip" ;;
+  *"/jobs?"*) cat "$at/jobs" ;;
+  *"/artifacts?"*) cat "$at/artifacts" ;;
+  *) echo "no such call: $*" >&2; exit 1 ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+  return { PATH: `${at}${NodePath.delimiter}${process.env.PATH ?? ""}` };
+};

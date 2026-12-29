@@ -5,12 +5,14 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  fakeGitHub,
   fakeMergiraf,
   fakeVp,
   forkRepo,
   NEW,
   verifiable,
   verifiableFork,
+  type FakeJob,
   type ForkRepo,
 } from "./testing.ts";
 import {
@@ -117,19 +119,32 @@ describe("the tests that must run", () => {
 
 /** The fork repo with verify's needs in place and the next Nightly merged in. */
 const mergedRepo = (
-  body: (repo: ForkRepo & { readonly log: string; readonly verify: ForkRepo["sync"] }) => void,
+  body: (
+    repo: ForkRepo & {
+      readonly log: string;
+      readonly verify: ForkRepo["sync"];
+      /** A finished GitHub run of HEAD, which verify then finds. */
+      readonly onGitHub: (
+        jobs: ReadonlyArray<FakeJob>,
+        run?: Readonly<Record<string, unknown>>,
+      ) => void;
+    },
+  ) => void,
   more: Parameters<typeof forkRepo>[1] = {},
 ) =>
   forkRepo(
     (repo) => {
       const log = fakeVp(repo.dir);
-      const env = { MERGIRAF: fakeMergiraf(repo.dir) };
+      let env: Readonly<Record<string, string>> = { MERGIRAF: fakeMergiraf(repo.dir) };
       const merged = repo.sync(["merge", "--target", NEW], env);
       expect(merged.status, merged.out).toBe(0);
       body({
         ...repo,
         log,
         verify: (args) => repo.sync(["verify", "--target", NEW, ...args], env),
+        onGitHub: (jobs, run) => {
+          env = { ...env, ...fakeGitHub(repo, jobs, run) };
+        },
       });
     },
     {
@@ -336,6 +351,110 @@ describe("verify, in a repo of its own", () => {
       const { status, out } = verify(["--resume"]);
       expect(status, out).toBe(0);
       expect(logged(log)).toEqual(["run b"]);
+    });
+  });
+});
+
+describe("verify, with GitHub's run of the commit", () => {
+  const must = { "pkgs/a/must.test.ts": { "guard > holds": "passed" } };
+  const suiteOf = (out: string) => out.slice(out.indexOf("== The suite, sorted"));
+  it("reads it in place of the suite, and runs here only what it skipped or left out", () => {
+    mergedRepo(
+      ({ log, verify, onGitHub }) => {
+        onGitHub([
+          { name: "Server 1", files: { ...must, "pkgs/a/a.test.ts": { adds: "passed" } } },
+          { name: "Packages", files: { "pkgs/b/mac.test.ts": { any: "passed", mac: "skipped" } } },
+        ]);
+        const { status, out } = verify([]);
+        expect(status, out).toBe(0);
+        expect(out).toContain("https://github.com/someone/fork/actions/runs/7");
+        expect(logged(log)).toEqual(["check", "run b pkgs/b/b.test.ts pkgs/b/mac.test.ts"]);
+      },
+      { fork: { "pkgs/b/mac.test.ts": 'it("any", "pass");\nit("mac", "pass");\n' } },
+    );
+  });
+  it("asks this Mac whose each failure is, and lets none pass that it cannot repeat", () => {
+    mergedRepo(
+      ({ commit, log, verify, onGitHub }) => {
+        commit("(fork) a fix", { "pkgs/a/new.test.ts": 'it("breaks", "fail");\n' });
+        onGitHub([
+          {
+            name: "Server 1",
+            files: {
+              ...must,
+              "pkgs/a/a.test.ts": { adds: "failed" },
+              "pkgs/a/new.test.ts": { breaks: "failed" },
+            },
+          },
+          {
+            name: "Packages",
+            files: {
+              "pkgs/b/b.test.ts": { builds: "passed" },
+              "pkgs/b/theirs.test.ts": { "never worked": "failed" },
+            },
+          },
+        ]);
+        const { status, out } = verify([]);
+        expect(status).toBe(1);
+        const sorted = suiteOf(out);
+        expect(sorted).toMatch(/1 new failures:[^\n]*\n[^\n]*new\.test\.ts > breaks/);
+        expect(sorted).toMatch(/1 of upstream's own:[^\n]*\n[^\n]*theirs\.test\.ts > never worked/);
+        expect(sorted).toMatch(
+          /1 that failed on GitHub[^\n]*\n[^\n]*a\.test\.ts > adds: Error: adds on Linux/,
+        );
+        expect(sorted).toContain("- [ ] 1 failures only GitHub saw");
+        expect(sorted).toContain("0 unsteady");
+        expect(logged(log)).not.toContain("run a");
+      },
+      {
+        upstream: {
+          "pkgs/a/new.test.ts": 'it("breaks", "pass");\n',
+          "pkgs/b/theirs.test.ts": 'it("never worked", "fail");\n',
+        },
+      },
+    );
+  });
+  it("does not pass a job that failed beyond its tests: another step, or an error no test caught", () => {
+    mergedRepo(({ verify, onGitHub }) => {
+      const files = {
+        ...must,
+        "pkgs/a/a.test.ts": { adds: "passed" },
+        "pkgs/b/b.test.ts": { builds: "passed" },
+      };
+      onGitHub([
+        { name: "Packages", files, conclusion: "failure", failedStep: "Test release checks" },
+      ]);
+      const step = verify([]);
+      expect(step.status).toBe(1);
+      expect(suiteOf(step.out)).toContain('the step "Test release checks" failed');
+      const log = [
+        "Vitest caught 1 unhandled error during the test run.",
+        "",
+        "\\u23af\\u23af Uncaught Exception \\u23af\\u23af",
+        "Error: loose",
+        "",
+        'This error originated in "a.test.ts" test file. It',
+      ].join("\n");
+      onGitHub([{ name: "Packages", files, conclusion: "failure", log }]);
+      const loose = verify([]);
+      expect(loose.status).toBe(1);
+      expect(suiteOf(loose.out)).toContain("outside every test: Error: loose");
+    });
+  });
+  it("runs the suite here when the run is not whole, and waits for one that has not ended", () => {
+    mergedRepo(({ log, verify, onGitHub }) => {
+      onGitHub([{ name: "Server 1", files: null }]);
+      const partial = verify([]);
+      expect(partial.status, partial.out).toBe(0);
+      expect(partial.out).toContain("its job Server 1 has no report");
+      expect(logged(log).slice(1).toSorted()).toEqual(["run a", "run b"]);
+
+      NodeFS.writeFileSync(log, "");
+      onGitHub([], { status: "in_progress", conclusion: "" });
+      const running = verify([]);
+      expect(running.status).toBe(1);
+      expect(running.out).toContain("has not ended");
+      expect(logged(log)).toEqual(["check"]);
     });
   });
 });

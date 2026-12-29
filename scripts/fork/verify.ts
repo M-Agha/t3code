@@ -7,6 +7,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import { checkChanged } from "./checks.ts";
+import { readCi } from "./ci.ts";
 import { DIFF, diffBodies, fail, git, gitTry, lines, ROOT_DIR } from "./git.ts";
 import { conflictsOf, withMergiraf } from "./merge.ts";
 import {
@@ -347,8 +348,19 @@ export const verifyMerge = async (options: {
   console.log(
     `\n== The full test suite (${options.packages.length} packages, ${now.size} test files)`,
   );
-  const { sorted, files, unread, neverRan } = await runSuite({
+  const ci = readCi(head);
+  if (ci.kind === "running") {
+    console.log(`${ci.why}: verify --resume reads it once it has.`);
+    return false;
+  }
+  console.log(
+    ci.kind === "run"
+      ? `Read from ${ci.what}; what it skipped or left out runs here.`
+      : `It runs here: ${ci.why}.`,
+  );
+  const { sorted, onlyGitHub, files, unread, neverRan } = await runSuite({
     packages: options.packages,
+    github: ci.kind === "run" ? ci.jobs : null,
     expected: [...now],
     targetSha,
     targetDir: `${ROOT_DIR}-verify-${options.build}`,
@@ -366,9 +378,15 @@ export const verifyMerge = async (options: {
   );
   list(`of upstream's own: each fails at HEAD and at ${target}.`, sorted.upstream);
   list("unsteady: each failed once and passed alone.", sorted.unsteady);
+  if (onlyGitHub.length > 0)
+    list(
+      "that failed on GitHub and passed alone here: its runner's or Linux's own, or ours. Rerun its failed jobs there, then verify --resume; one that fails again is fixed in a commit.",
+      onlyGitHub,
+    );
   const broken = [
     ...(progress.checked ? [] : ["check:changed failed (its output is above)"]),
     ...(sorted.fresh.length > 0 ? [`${sorted.fresh.length} new failures`] : []),
+    ...(onlyGitHub.length > 0 ? [`${onlyGitHub.length} failures only GitHub saw`] : []),
     ...unread.map((line) => `${line}: read its output above, then verify --resume`),
     ...(neverRan.length > 0 ? [`${neverRan.length} test files never ran:${todo(neverRan)}`] : []),
     ...notRun.map((line) => `must run, and did not: ${line}`),

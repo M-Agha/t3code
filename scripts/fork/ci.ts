@@ -1,0 +1,203 @@
+// oxlint-disable effecttsgo/node-builtin-import -- A one-shot fork tool; synchronous Node APIs keep it small.
+// The suite as GitHub ran it for one commit (.github/workflows/fork-tests.yml): verify reads its
+// reports in place of running every test here, and runs here only what they leave out. A run that is
+// not whole is refused with its reason, never read as clean.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+import { git } from "./git.ts";
+import { nodeEnv, readReport, type FileRun, type UnitRun } from "./suite.ts";
+
+const WORKFLOW = "fork-tests.yml";
+/** The workflow's step that runs the tests: its reports and its log say why it failed. */
+const TEST_STEP = "Test";
+
+interface Run {
+  readonly databaseId: number;
+  readonly attempt: number;
+  readonly url: string;
+  readonly headSha: string;
+  readonly status: string;
+  readonly conclusion: string;
+}
+interface Job {
+  readonly id: number;
+  readonly name: string;
+  readonly conclusion: string | null;
+  readonly started_at: string;
+  readonly completed_at: string | null;
+  readonly steps: ReadonlyArray<{ readonly name: string; readonly conclusion: string | null }>;
+}
+interface Artifact {
+  readonly id: number;
+  readonly name: string;
+  readonly expired: boolean;
+  readonly created_at: string;
+}
+export interface CiFacts {
+  readonly run: Run;
+  readonly jobs: { readonly total_count: number; readonly jobs: ReadonlyArray<Job> };
+  readonly artifacts: { readonly artifacts: ReadonlyArray<Artifact> };
+}
+
+/**
+ * The report a job's last attempt uploaded: `Server 3` as `reports-server-3`, `Packages` as
+ * `reports-packages-all`. One made outside the job's own time is an earlier attempt's.
+ */
+const reportOf = (job: Job, { artifacts }: CiFacts): Artifact | undefined => {
+  const [, name = "", shard = "all"] = /^(.+?)(?: (\d+))?$/.exec(job.name) ?? [];
+  return artifacts.artifacts.find(
+    (artifact) =>
+      artifact.name === `reports-${name.toLowerCase()}-${shard}` &&
+      !artifact.expired &&
+      artifact.created_at >= job.started_at &&
+      artifact.created_at <= (job.completed_at ?? ""),
+  );
+};
+const ENDED = ["success", "failure"];
+/** Why a finished run cannot stand in for the suite; null when every job ran and left its report. */
+export const ciProblem = (sha: string, facts: CiFacts): string | null => {
+  const { run, jobs } = facts;
+  if (run.headSha !== sha) return `it is of ${run.headSha}`;
+  if (!ENDED.includes(run.conclusion)) return `it ended ${run.conclusion}`;
+  if (jobs.jobs.length === 0) return "it has no jobs";
+  if (jobs.jobs.length !== jobs.total_count)
+    return `only ${jobs.jobs.length} of its ${jobs.total_count} jobs were read`;
+  for (const job of jobs.jobs) {
+    if (!ENDED.includes(job.conclusion ?? ""))
+      return `its job ${job.name} ended ${job.conclusion ?? "without a result"}`;
+    if (reportOf(job, facts) === undefined)
+      return `its job ${job.name} has no report of its last attempt`;
+  }
+  return null;
+};
+
+const gh = (...args: string[]): Buffer => {
+  const run = NodeChildProcess.spawnSync("gh", args, {
+    env: nodeEnv(),
+    maxBuffer: 512 * 1024 * 1024,
+  });
+  if (run.status !== 0)
+    throw new Error(
+      `gh ${args.slice(0, 2).join(" ")} failed: ${run.error?.message ?? run.stderr.toString().trim()}`,
+    );
+  return run.stdout;
+};
+/** A job's test log by package folder (its `##[group]`), and whole; the workflow escapes what is not ASCII. */
+const testLog = (repo: string, job: Job): ((label: string) => string) => {
+  const text = gh("run", "view", "--job", String(job.id), "--log", "-R", repo)
+    .toString()
+    .split("\n")
+    .flatMap((line) => {
+      const [, step = "", said = ""] = /^[^\t]*\t([^\t]*)\t\S+ ?(.*)$/.exec(line) ?? [];
+      return step === TEST_STEP ? [said] : [];
+    })
+    .join("\n")
+    .replace(/\\u([0-9a-f]{4})/g, (_, code: string) => String.fromCodePoint(parseInt(code, 16)));
+  const groups = new Map(
+    text.split(/^##\[group\]/m).map((part) => {
+      const folder = part.slice(0, part.indexOf("\n"));
+      return [folder.replaceAll("/", "_"), part];
+    }),
+  );
+  return (label) => groups.get(label) ?? text;
+};
+const jobRun = (repo: string, job: Job, artifact: Artifact): UnitRun => {
+  const name = NodePath.basename(repo);
+  const root = `/home/runner/work/${name}/${name}`;
+  const passed = job.conclusion === "success";
+  const logOf = passed ? () => "" : testLog(repo, job);
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "upstream-sync-github-"));
+  try {
+    const zip = NodePath.join(dir, "reports.zip");
+    NodeFS.writeFileSync(zip, gh("api", `repos/${repo}/actions/artifacts/${artifact.id}/zip`));
+    NodeChildProcess.execFileSync("unzip", ["-q", zip, "-d", dir], { stdio: "pipe" });
+    const reports = NodeFS.readdirSync(dir).filter((file) => file.endsWith(".json"));
+    const files: Record<string, FileRun> = {};
+    // A step beside the tests that failed is in no report, and a failed test must not hide it.
+    const homeless = job.steps
+      .filter(
+        (step) =>
+          step.name !== TEST_STEP && !["success", "skipped"].includes(step.conclusion ?? ""),
+      )
+      .map(
+        (step) =>
+          `the step "${step.name}" ${step.conclusion === "failure" ? "failed" : "did not end"}`,
+      );
+    for (const file of reports) {
+      const read = readReport(
+        NodeFS.readFileSync(NodePath.join(dir, file), "utf8"),
+        logOf(file.slice(0, -".json".length)),
+        root,
+      );
+      if (read === null) throw new Error(`${job.name}'s ${file} is no Vitest report`);
+      Object.assign(files, read.files);
+      homeless.push(...read.homeless);
+    }
+    if (Object.keys(files).length === 0) throw new Error(`${job.name}'s report names no test file`);
+    const took = Date.parse(job.completed_at ?? "") - Date.parse(job.started_at);
+    return { exit: passed ? 0 : 1, seconds: Math.round(took / 1000), files, homeless };
+  } finally {
+    NodeFS.rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+export type CiRead =
+  | { readonly kind: "none" | "running"; readonly why: string }
+  | {
+      readonly kind: "run";
+      readonly what: string;
+      readonly jobs: Readonly<Record<string, UnitRun>>;
+    };
+/** GitHub's newest run of the fork's tests for exactly this commit, or why there is none to read. */
+export const readCi = (sha: string): CiRead => {
+  const repo = /github\.com[:/](.+?)(?:\.git)?$/.exec(git("remote", "get-url", "origin"))?.[1];
+  if (repo === undefined) return { kind: "none", why: "origin is not on GitHub" };
+  try {
+    const runs: ReadonlyArray<Run> = JSON.parse(
+      gh(
+        "run",
+        "list",
+        "-R",
+        repo,
+        "--workflow",
+        WORKFLOW,
+        "--commit",
+        sha,
+        "--json",
+        "databaseId,attempt,url,headSha,status,conclusion",
+      ).toString(),
+    );
+    const run = runs[0];
+    if (run === undefined)
+      return {
+        kind: "none",
+        why: `GitHub has no ${WORKFLOW} run of ${sha} (a push of it to a branch of its own starts one)`,
+      };
+    if (run.status !== "completed")
+      return { kind: "running", why: `${run.url} has not ended (${run.status})` };
+    const of = `repos/${repo}/actions/runs/${run.databaseId}`;
+    const facts: CiFacts = {
+      run,
+      jobs: JSON.parse(gh("api", `${of}/jobs?per_page=100`).toString()),
+      artifacts: JSON.parse(gh("api", `${of}/artifacts?per_page=100`).toString()),
+    };
+    const problem = ciProblem(sha, facts);
+    if (problem !== null) return { kind: "none", why: `${run.url} cannot be read: ${problem}` };
+    const jobs = facts.jobs.jobs.flatMap((job) => {
+      const artifact = reportOf(job, facts);
+      return artifact === undefined
+        ? []
+        : [[`GitHub's ${job.name}`, jobRun(repo, job, artifact)] as const];
+    });
+    return {
+      kind: "run",
+      what: `${run.url} (attempt ${run.attempt}, ${jobs.length} jobs)`,
+      jobs: Object.fromEntries(jobs),
+    };
+  } catch (error) {
+    return { kind: "none", why: error instanceof Error ? error.message : String(error) };
+  }
+};
