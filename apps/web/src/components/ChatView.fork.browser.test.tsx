@@ -2498,6 +2498,14 @@ it("a setting found from the phone's list has the focus and its highlight; a det
   await expect.element(settingsSection("Maintenance")).toHaveFocus();
 });
 
+it("the Decision judge's model picker says which setting it is", async () => {
+  using _environment = installFakeEnvironment([threadWithHistory("thread-judge", 1)], {
+    settings: { decisionJudgeModelSelection: { instanceId: "codex", model: "gpt-5.5" } },
+  });
+  await using _app = await openApp("/settings/threads");
+  await expect.element(page.getByRole("button", { name: "Decision judge: GPT-5.5" })).toBeVisible();
+});
+
 it("Escape on the phone's settings list closes settings", async () => {
   using _styles = injectAppCss();
   await using view = await openSecondThreadForSettings(PHONE);
