@@ -200,6 +200,8 @@ const machine = (options: {
   }
   if (options.release !== undefined) {
     write(NodePath.join(checkout, "release", `Tundra-${options.release}-arm64.zip`), "");
+    // electron-builder's own files land beside the zip after it, and none is a build to install.
+    write(NodePath.join(checkout, "release", "builder-effective-config.yaml"), "");
   }
   const apps = NodePath.join(root, "Applications");
   if (options.installed !== undefined) {
@@ -814,6 +816,22 @@ upgradeIt(
   }),
 );
 
+upgradeIt(
+  "offers no build over an installed app whose version is not the fork's",
+  () => ({}),
+  Effect.fn(function* (workflows, world) {
+    machine({ newer: false, installed: "0.1.12", release: BASE_BUILD });
+    recordOnly(BASE_BUILD);
+    const runId = yield* start(workflows, "a");
+    const run = Option.getOrUndefined(
+      yield* world.reaches(workflows, runId, "skipped", "waiting", "stopped", "paused"),
+    );
+    return run?.status === "skipped" && run.detail === `the fork is on the newest Nightly, ${BASE}`
+      ? []
+      : [`It ended ${run?.status}: ${run?.detail}`];
+  }),
+);
+
 // Mythos r5 F2, Opus r5 F3: a zip whose stat fails another way stops the run.
 upgradeIt(
   "stops when a zip in release/ cannot be read, rather than skip it",
@@ -955,6 +973,34 @@ upgradeIt(
         problems.push(`A press ended ${run?.status}: ${run?.detail}`);
       }
     }
+    return problems;
+  }),
+);
+
+upgradeIt(
+  "asks with the one migration a Nightly adds, and says when it adds none",
+  () => ({}),
+  Effect.fn(function* (workflows, world) {
+    const m = machine({ newer: false });
+    const nightly = (tag: string, path: string) => {
+      write(NodePath.join(m.upstream, path), "");
+      git(m.upstream, "add", ".");
+      git(m.upstream, "commit", "-q", "-m", tag);
+      git(m.upstream, "tag", tag);
+    };
+    const problems: Array<string> = [];
+    const asksWith = Effect.fn(function* (tag: string, scope: string) {
+      const runId = yield* start(workflows, tag);
+      const title = titleOf(yield* asked(workflows, runId, "approve"))?.title;
+      const expected = `Upgrade the fork from ${BASE} to ${tag}? (${scope})`;
+      if (title !== expected) problems.push(`It asked ${title}, not ${expected}`);
+      yield* answer(workflows, runId, "approve", { choice: "Not now" });
+      yield* world.reaches(workflows, runId, "stopped", "completed", "paused");
+    });
+    nightly(NEWER, "README.md");
+    yield* asksWith(NEWER, "1 upstream commit, no new migrations");
+    nightly(LATER, "apps/server/src/persistence/Migrations/111_A.ts");
+    yield* asksWith(LATER, "2 upstream commits, migration 111");
     return problems;
   }),
 );
@@ -2330,6 +2376,29 @@ upgradeIt(
       problems.push("It offered the upstream upgrade.");
     }
     return problems;
+  }),
+);
+
+upgradeIt(
+  "as an installer, stops when build.sh leaves no build, and launches nothing",
+  () => ({}),
+  Effect.fn(function* (workflows, world) {
+    const m = machine({ newer: false, role: "installer" });
+    write(NodePath.join(m.origin, "scripts/fork/build.sh"), "#!/bin/sh\n");
+    git(m.origin, "commit", "-q", "-am", "(fork) a build that makes nothing");
+    const runId = yield* start(workflows, "a");
+    yield* asked(workflows, runId, "build");
+    yield* answer(workflows, runId, "build", { choice: "Build" });
+    const run = Option.getOrUndefined(
+      yield* world.reaches(workflows, runId, "stopped", "completed", "paused"),
+    );
+    return [
+      ...(run?.status === "stopped" &&
+      run.detail === "not built: build.sh left no build in release/"
+        ? []
+        : [`It ended ${run?.status}: ${run?.detail}`]),
+      ...(m.launches().length === 0 ? [] : ["It launched."]),
+    ];
   }),
 );
 
