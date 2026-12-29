@@ -362,7 +362,10 @@ describe("imports", () => {
         "apps/web/src/a/fork.ts": "",
         "packages/shared/package.json": JSON.stringify({
           name: "@t3tools/shared",
-          exports: { "./*": { types: "./lib/*.ts", import: "./lib/*.ts" } },
+          exports: {
+            "./*": { types: "./lib/*.ts", import: "./lib/*.ts" },
+            "./other/*": "./elsewhere/*.ts",
+          },
         }),
         "packages/shared/lib/x/y.ts": "",
         "packages/contracts/package.json": JSON.stringify({
@@ -404,6 +407,7 @@ describe("imports", () => {
     expect(at("~/gone")).toBe("unresolved");
     expect(at("#internal")).toBe("unresolved");
     expect(at("@t3tools/shared/nope")).toBe("unresolved");
+    expect(at("@t3tools/shared")).toBe("unresolved");
     expect(at("effect/Effect")).toBe("package");
     expect(at("node:fs")).toBe("package");
   });
@@ -430,7 +434,7 @@ describe("the full suite", () => {
     const repo = fakeRepo({
       t: {
         "pnpm-workspace.yaml":
-          'packages:\n  - apps/*\n\n# the scripts package\n  - "scripts" # its own\ncatalog:\n  - infra/*\n',
+          'other:\n  - infra/*\npackages:\n  - apps/*\n\n# the scripts package\n  - "scripts" # its own\ncatalog:\n  - infra/*\n',
         "package.json": JSON.stringify({ name: "root", scripts: { test: "vp run -r test" } }),
         "apps/web/package.json": JSON.stringify({ name: "web", scripts: { test: "vp test run" } }),
         "apps/server/package.json": JSON.stringify({
@@ -561,6 +565,11 @@ describe("lint", () => {
     expect(lintFlags([], catalogOnly, catalogOnly)).toEqual([unfound("vite-plus")]);
     expect(lintFlags([], { pkg: null, workspace: "" }, { pkg: null, workspace: "" })).toEqual([
       unfound("@shadcn/lint"),
+      unfound("vite-plus"),
+    ]);
+    // The tool it finds is still compared.
+    expect(lintFlags([], at(), { pkg: at("0.2.0").pkg, workspace: "" })).toEqual([
+      expect.stringContaining("@shadcn/lint 0.1.5 → 0.2.0 upstream"),
       unfound("vite-plus"),
     ]);
     // Found at the base, not at the target: one item, not also a `1.4.0 → absent` line.
@@ -734,6 +743,8 @@ describe("plan, in a repo of its own", () => {
           [`${SERVER}/helper.ts`]: "export const helper = 2;\n",
         });
         git("tag", LATER);
+        // Newer than the target, so its notes are not this upgrade's.
+        git("tag", "v0.1.19-nightly.20261231.9000");
         git("update-ref", "refs/remotes/upstream/main", "main");
         git("switch", "-q", "fork/main");
 
@@ -810,14 +821,13 @@ describe("plan, in a repo of its own", () => {
         write(`${SERVER}/fork/list.ts`, "export const list = sql`SELECT id FROM somewhere`;\n");
         commit("(fork) a query on no table of upstream's");
         const unsure = (nightly: string) =>
-          items(
-            sync(["plan", "--target", "v0.1.19-nightly.20261230.7001", "--nightly", nightly], {
-              ...env,
-              HOME: bin,
-            }).stdout,
-          );
+          sync(["plan", "--target", "v0.1.19-nightly.20261230.7001", "--nightly", nightly], {
+            ...env,
+            HOME: bin,
+          }).stdout;
         const lost = unsure("no-nightly");
-        expect(lost).toEqual(
+        expect(lost).toContain("(under node >=1.3)");
+        expect(items(lost)).toEqual(
           expect.arrayContaining([
             starts("is `>=1.3`, not one version: merge and verify compare exact versions only"),
             starts("the fork's production code holds SQL, yet names no upstream table"),
@@ -827,7 +837,7 @@ describe("plan, in a repo of its own", () => {
             starts(".t3/userdata/statev2.sqlite` is unreadable ("),
           ]),
         );
-        expect(unsure("v0.1.19-nightly.20261231.7100")).toContainEqual(
+        expect(items(unsure("v0.1.19-nightly.20261231.7100"))).toContainEqual(
           starts(
             "the installed Nightly v0.1.19-nightly.20261231.7100 is not a fetched Nightly tag",
           ),
