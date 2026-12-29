@@ -14,6 +14,7 @@ const OUR_SLOT = /parkedContexts?$/i;
 
 const RECALL = "Recall brings back no parked record (FORK.md, Parked items).";
 const PASTE = "A paste drops parked chips (FORK.md, Parked items).";
+const WRAPPED = "parkedQueuedEdit.ts wraps this module and adds ours; its test holds that.";
 
 /** How many lists of `file#nearest named declaration` leave ours out on purpose, and why. */
 const WITHOUT_OURS: Record<string, readonly [lists: number, why: string]> = {
@@ -32,6 +33,9 @@ const WITHOUT_OURS: Record<string, readonly [lists: number, why: string]> = {
   [`${CHAT}/composerPromptHistory.ts#ComposerPromptHistoryMentions`]: [1, RECALL],
   [`${CHAT}/composerPromptHistory.ts#NO_MENTIONS`]: [1, RECALL],
   [`${CHAT}/composerPromptHistory.ts#recallComposerMessage`]: [1, RECALL],
+  [`${CHAT}/queuedMessageEdit.ts#HydratedQueuedEditContext`]: [1, WRAPPED],
+  [`${CHAT}/queuedMessageEdit.ts#draftContextRecords`]: [2, WRAPPED],
+  [`${CHAT}/queuedMessageEdit.ts#hydrateQueuedEditContext`]: [3, WRAPPED],
   [`${CHAT}/useComposerContextImport.ts#useComposerContextImport`]: [1, PASTE],
   [`${CHAT}/useComposerContextImport.ts#importContextRecords`]: [1, PASTE],
   [`${CHAT}/useComposerSend.ts#onSend`]: [
@@ -41,6 +45,10 @@ const WITHOUT_OURS: Record<string, readonly [lists: number, why: string]> = {
   [`${CHAT}/useComposerStash.ts#stashedRecords`]: [
     1,
     "A stash restore drops parked chips (FORK.md, Parked items).",
+  ],
+  [`${CHAT}/useQueuedRunEdit.ts#openEdit`]: [
+    1,
+    "Ours is in the same body, set apart from the row upstream rewrote, where it conflicts.",
   ],
 };
 
