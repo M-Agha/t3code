@@ -10,20 +10,11 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
-import {
-  BUILD_MIGRATION_HEAD,
-  checkMigrations,
-  checkDatabaseFile,
-  isDatabaseBusy,
-  runMigrations,
-} from "./Migrations.ts";
+import { BUILD_MIGRATION_HEAD, checkDatabaseFile, isDatabaseBusy } from "./Migrations.ts";
 import { missingDatabaseError } from "./databaseMigrationHead.ts";
-import {
-  assertDatabaseNotAheadOfFork,
-  hasPendingForkMigrations,
-  runForkMigrations,
-} from "./ForkMigrations.ts";
 import { initializeV2Database } from "./initializeV2Database.ts";
+// Fork (Tracker): upstream's two, with the fork's own migrations after them.
+import { checkMigrations, runMigrations } from "./ForkMigrations.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 
@@ -69,8 +60,6 @@ const damagedDatabaseError = (dbPath: string, cause: SqlError.SqlError) =>
     }),
   });
 
-const runAllMigrations = runMigrations().pipe(Effect.andThen(runForkMigrations()));
-
 // CLI commands open the server's database from another process; migrating behind its owner changes the schema it runs on.
 const runMigrationsAsOwner = Effect.fn("SqlitePersistence.runMigrationsAsOwner")(function* () {
   const { serverRuntimeStatePath } = yield* ServerConfig.ServerConfig;
@@ -87,7 +76,7 @@ const runMigrationsAsOwner = Effect.fn("SqlitePersistence.runMigrationsAsOwner")
   }>`SELECT COUNT(*) AS count FROM sqlite_schema WHERE type = 'table'`;
   if (tables[0]?.count === 0) yield* sql`PRAGMA auto_vacuum = INCREMENTAL;`;
   yield* sql`PRAGMA journal_mode = WAL;`;
-  yield* runAllMigrations;
+  yield* runMigrations();
 }, Effect.scoped);
 
 /**
@@ -110,14 +99,13 @@ const makeLayerSetup = <E, R>(
       openStartedAtMs = undefined;
       // CLI and server write from separate processes; wait rather than fail with SQLITE_BUSY.
       yield* sql`PRAGMA busy_timeout = 5000;`;
-      yield* assertDatabaseNotAheadOfFork();
       const { latest } = yield* checkMigrations();
       yield* sql`PRAGMA foreign_keys = ON;`;
       // FULL fsyncs every event commit; NORMAL syncs only at WAL checkpoints.
       // App crashes lose nothing; OS crashes or power loss can roll back post-checkpoint commits without corruption.
       yield* sql`PRAGMA synchronous = NORMAL;`;
       if (cli) {
-        if (latest < BUILD_MIGRATION_HEAD || (yield* hasPendingForkMigrations())) {
+        if (latest < BUILD_MIGRATION_HEAD) {
           yield* sql`PRAGMA temp_store = FILE;`;
           yield* migrate;
         } else {
@@ -136,7 +124,7 @@ const makeLayerSetup = <E, R>(
         yield* sql`PRAGMA checkpoint_fullfsync = ON;`;
         // PASSIVE checkpoints retain peak WAL size until the last connection closes.
         yield* sql.unsafe(`PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES};`);
-        if (latest < BUILD_MIGRATION_HEAD || (yield* hasPendingForkMigrations())) {
+        if (latest < BUILD_MIGRATION_HEAD) {
           // Index builds sort the entire history. Let SQLite spill to disk on the writer worker.
           yield* sql`PRAGMA temp_store = FILE;`;
           yield* migrate;
@@ -155,7 +143,7 @@ const makeLayerSetup = <E, R>(
     }).pipe(Effect.withSpan("Sqlite.setup")),
   );
 
-const layerSetup = makeLayerSetup(runAllMigrations);
+const layerSetup = makeLayerSetup(runMigrations());
 
 const makeLayerFromPath = <E, R>(
   makeSetup: (dbPath: string) => Layer.Layer<never, E, R>,

@@ -2,7 +2,12 @@ import * as Effect from "effect/Effect";
 import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { migrationManifest } from "./Migrations.ts";
+import {
+  BUILD_MIGRATION_HEAD,
+  checkMigrations as checkUpstreamMigrations,
+  migrationManifest,
+  runMigrations as runUpstreamMigrations,
+} from "./Migrations.ts";
 import ForkMigration0001 from "./ForkMigrations/001_ThreadDecisions.ts";
 import ForkMigration0002 from "./ForkMigrations/002_ThreadParked.ts";
 import ForkMigration0003 from "./ForkMigrations/003_ThreadArtifacts.ts";
@@ -49,7 +54,7 @@ const UPSTREAM_MIGRATION_HEAD = Math.max(...migrationManifest.map(([id]) => id))
 
 const FORK_MIGRATION_HEAD = Math.max(...forkMigrationEntries.map(([id]) => id));
 
-export const hasPendingForkMigrations = Effect.fn("hasPendingForkMigrations")(function* () {
+const hasPendingForkMigrations = Effect.fn("hasPendingForkMigrations")(function* () {
   const sql = yield* SqlClient.SqlClient;
   const ledger = yield* sql`
     SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ${FORK_MIGRATIONS_TABLE}
@@ -73,7 +78,7 @@ export const runForkMigrations = Effect.fn("runForkMigrations")(function* () {
 });
 
 /** Refuses a database an official build newer than this fork has migrated; its schema is unknown here. */
-export const assertDatabaseNotAheadOfFork = Effect.fn("assertDatabaseNotAheadOfFork")(function* () {
+const assertDatabaseNotAheadOfFork = Effect.fn("assertDatabaseNotAheadOfFork")(function* () {
   const sql = yield* SqlClient.SqlClient;
   const ledger = yield* sql`
     SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
@@ -89,4 +94,20 @@ export const assertDatabaseNotAheadOfFork = Effect.fn("assertDatabaseNotAheadOfF
     kind: "BadState",
     message: `This database was migrated by a newer official T3 Code build (${ahead.map((row) => `${row.migration_id}_${row.name}`).join(", ")}), past this fork's last known migration ${UPSTREAM_MIGRATION_HEAD}. The fork will not run on a schema it does not know. Rebase the fork onto that release, or keep using the official build on this database.`,
   });
+});
+
+/** What Sqlite.ts runs to migrate: upstream's migrations, then the fork's. */
+export const runMigrations = () =>
+  runUpstreamMigrations().pipe(Effect.andThen(runForkMigrations()));
+
+/**
+ * What Sqlite.ts checks before it migrates. It migrates only when `latest` is behind the build, so a
+ * database with only fork migrations left reports one behind; upstream's runner reads the ledger itself.
+ */
+export const checkMigrations = Effect.fn("checkForkMigrations")(function* () {
+  yield* assertDatabaseNotAheadOfFork();
+  const checked = yield* checkUpstreamMigrations();
+  return checked.latest >= BUILD_MIGRATION_HEAD && (yield* hasPendingForkMigrations())
+    ? { ...checked, latest: BUILD_MIGRATION_HEAD - 1 }
+    : checked;
 });
