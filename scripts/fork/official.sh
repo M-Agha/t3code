@@ -251,14 +251,14 @@ start_service() {
   service_loaded || launchctl bootstrap "gui/$(id -u)" "$plist" ||
     fail "could not start the background service; start it with: launchctl bootstrap gui/$(id -u) \"$plist\""
 }
-# sqlite3, asked up to three times: an open that fails is often a moment's.
+# sqlite3, asked up to three times: an open that fails is often a moment's. The last one says why.
 ask() { # <sqlite3's arguments>
-  local try out
-  for try in 1 2 3; do
-    [ "$try" = 1 ] || sleep 1
+  local out
+  for _ in 1 2; do
     if out="$(sqlite3 "$@" 2>/dev/null)"; then echo "$out"; return 0; fi
+    sleep 1
   done
-  return 1
+  out="$(sqlite3 "$@")" && echo "$out"
 }
 # What a migration changes: the schema and the lists of migrations that ran.
 schema_of() { # <database>
@@ -699,8 +699,8 @@ install() { # <version> [--prepared] [--older] [--role <r>]
   [ "$(sqlite3 "file:$work/backups/unchecked?immutable=1" 'pragma integrity_check' 2>&1)" = ok ] ||
     fail "the backup of $db failed its integrity check."
   mv "$work/backups/unchecked" "$work/backups/$backup"
-  schema_of "$db" >"$run.new/schema"
-  some_threads "$db" >"$run.new/threads"
+  schema_of "$db" >"$run.new/schema" || fail "could not read the schema of $db."
+  some_threads "$db" >"$run.new/threads" || fail "could not read the threads of $db."
   keep "$desktop_settings" desktop-settings.json
   keep "$client_settings" client-settings.json
   keep "$shim" t3

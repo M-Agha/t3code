@@ -721,6 +721,21 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
       });
       expect([...aside(box, "failed"), ...aside(box, "unread")]).toEqual([]);
 
+      // The third answer reads as the first would, one with no rows too.
+      const third = made.box();
+      third.sql("delete from effect_sql_migrations");
+      third.file(`mute-${NEW.fork}`);
+      third.file("no-migration");
+      third.on(
+        "sqlite3",
+        `case "$*" in *userdata/statev2.sqlite*) if [ -e "$HOME/.t3/fork-install/run/started" ]; then
+          echo >>"$HOME/tries"; [ $(($(wc -l <"$HOME/tries") % 3)) = 0 ] || exit 14; fi ;; esac`,
+      );
+      expect((await third.official(["install", NEW.fork])).code).toBe(1);
+      expect(third.has("home/tries")).toBe(true);
+      expect(third.state().database.messages).toEqual(messages);
+      expect([...aside(third, "failed"), ...aside(third, "unread")]).toEqual([]);
+
       // Nor is the owner asked for when they wrote nothing, or passed over when they did.
       const quiet = made.box();
       const start = quiet.state();
@@ -1447,6 +1462,27 @@ esac
         expect(result(box).outcome).toBe("FAILED");
         expect(box.state()).toMatchObject({ app: `app ${NEW.app}`, unfinished: [] });
       });
+
+      it.each([
+        ["schema", "SELECT sql FROM sqlite_master"],
+        ["threads", "SELECT project_id"],
+      ])(
+        "says that it could not read the database's %s, and what sqlite said",
+        async (what, query) => {
+          const box = made.box();
+          const before = box.state();
+          box.on(
+            "sqlite3",
+            `case "$*" in *"${query}"*) echo "sqlite says no" >&2; exit 14 ;; esac`,
+          );
+          const run = await job(box);
+          expect(run.code).toBe(1);
+          expect(result(box).reason).toMatch(new RegExp(`^could not read the ${what} of `));
+          // Once, not once a try.
+          expect(run.out.match(/sqlite says no/g)).toHaveLength(1);
+          expect(box.state()).toEqual(before);
+        },
+      );
 
       // In a stand-in, whether `official.sh install` itself is what runs it.
       const byInstall = `case "$(ps -o args= -p $PPID)" in *"official.sh install"*) true ;; *) false ;; esac`;
