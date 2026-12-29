@@ -26,8 +26,10 @@ const MERGIRAF_ATTRIBUTES = [
 export interface Drivers {
   /** `git -c …` options for git's own merge, but for `GENERATED`. */
   readonly plain: ReadonlyArray<string>;
-  /** Null when mergiraf does not start: a driver git cannot run leaves the fork's side as a conflict. */
+  /** Null when mergiraf cannot be used: a driver that fails leaves the fork's side whole, as a conflict. */
   readonly mergiraf: Mergiraf | null;
+  /** Why git's own merge runs in its place; null when mergiraf runs. */
+  readonly without: string | null;
 }
 interface Mergiraf {
   /** `git -c …` options that make it the merge driver of one git call, but for `GENERATED`. */
@@ -35,6 +37,59 @@ interface Mergiraf {
   /** The same for a trial, which leaves none of the attempts `mergiraf review` reads behind. */
   readonly trialOptions: ReadonlyArray<string>;
 }
+/**
+ * What a working mergiraf does with two small files both sides changed: it merges the imports, which
+ * git cannot, and leaves the constant in conflict, with git's marks.
+ */
+const KNOWN_CONFLICT = [
+  {
+    path: "known-left.ts",
+    sides: ["const a = 1;\n", "const a = 2;\n", "const a = 3;\n"],
+    answer: /^<{7} [^]*\nconst a = 2;\n[^]*={7}\nconst a = 3;\n>{7} .*\n$/,
+  },
+  {
+    path: "known-solved.ts",
+    sides: [
+      'import { a } from "m";\n',
+      'import { a, b } from "m";\n',
+      'import { a, c } from "m";\n',
+    ],
+    answer: /^import \{ a, (?:b, c|c, b) \} from "m";\n$/,
+  },
+] as const;
+/**
+ * What is wrong with mergiraf's answers to `KNOWN_CONFLICT`, through the very driver line a merge
+ * uses, in a repository of its own at `dir`; null when they are right. A flag it no longer takes, or
+ * a crash, otherwise reads as a conflict in every file, each left with the fork's side whole.
+ */
+const wrongAnswer = (dir: string, options: ReadonlyArray<string>): string | null => {
+  const run = (args: ReadonlyArray<string>, input = "") =>
+    NodeChildProcess.spawnSync("git", args, { cwd: dir, encoding: "utf8", input });
+  NodeFS.mkdirSync(dir);
+  run(["init", "-q", "--bare"]);
+  const trees = [0, 1, 2].map((side) => {
+    const entries = KNOWN_CONFLICT.map(
+      ({ path, sides }) =>
+        `100644 blob ${run(["hash-object", "-w", "--stdin"], sides[side]).stdout.trim()}\t${path}\n`,
+    );
+    return run(["mktree"], entries.join("")).stdout.trim();
+  });
+  const merged = run([
+    ...options,
+    "merge-tree",
+    "--write-tree",
+    "--no-messages",
+    `--merge-base=${trees[0]}`,
+    ...trees.slice(1),
+  ]);
+  const tree = merged.stdout.split("\n")[0] ?? "";
+  const wrong = KNOWN_CONFLICT.filter(
+    ({ path, answer }) => !answer.test(run(["cat-file", "blob", `${tree}:${path}`]).stdout),
+  );
+  return wrong.length === 0
+    ? null
+    : `gives a wrong answer to a conflict it should know (${merged.stderr.trim().split("\n")[0] || `exit ${merged.status}`})`;
+};
 /**
  * Runs `body` with the merge drivers of the git calls that take their options. No git config changes.
  * `core.attributesFile` names one file, so a user's own is not read in those calls; the repo's
@@ -46,7 +101,8 @@ export const withDrivers = async <A>(body: (drivers: Drivers) => Promise<A>): Pr
   const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "upstream-sync-merge-"));
   try {
     const attributed = (name: string, rules: ReadonlyArray<string>) => {
-      const path = NodePath.join(dir, name);
+      // Not the bare name: a trial's mergiraf makes a folder of its own name here.
+      const path = NodePath.join(dir, `${name}.attributes`);
       // A later line wins, so a generated .ts file is not mergiraf's.
       const generated = GENERATED.map((file) => `${file} merge=generated`);
       NodeFS.writeFileSync(path, [...rules, ...generated, ""].join("\n"));
@@ -54,7 +110,16 @@ export const withDrivers = async <A>(body: (drivers: Drivers) => Promise<A>): Pr
       return ["-c", `core.attributesFile=${path}`, "-c", "merge.generated.driver=true"];
     };
     const plain = attributed("plain", []);
-    if (probe.status !== 0) return await body({ plain, mergiraf: null });
+    const without = (why: string) =>
+      body({
+        plain,
+        mergiraf: null,
+        without: `mergiraf ${why}: git's own merge runs, and leaves more conflicts`,
+      });
+    if (probe.status !== 0)
+      return await without(
+        "does not start (MERGIRAF names its binary, else it is looked up on PATH)",
+      );
     const quote = (path: string) => `'${path.replaceAll("'", String.raw`'\''`)}'`;
     // Past its timeout (10 s by default, which one file passed on a busy Mac) mergiraf leaves a file
     // to git, and the conflicts then depend on the load; a minute is far above the slowest file's 7 s.
@@ -66,20 +131,18 @@ export const withDrivers = async <A>(body: (drivers: Drivers) => Promise<A>): Pr
       "-c",
       `merge.mergiraf.driver=${command}`,
     ];
+    const trialOptions = optionsFor(`XDG_DATA_HOME=${quote(dir)} ${driver}`);
+    const wrong = wrongAnswer(NodePath.join(dir, "known"), trialOptions);
+    if (wrong !== null) return await without(wrong);
     return await body({
       plain,
-      mergiraf: {
-        options: optionsFor(driver),
-        trialOptions: optionsFor(`XDG_DATA_HOME=${quote(dir)} ${driver}`),
-      },
+      mergiraf: { options: optionsFor(driver), trialOptions },
+      without: null,
     });
   } finally {
     NodeFS.rmSync(dir, { recursive: true, force: true });
   }
 };
-export const NO_MERGIRAF =
-  "mergiraf does not start (MERGIRAF names its binary, else it is looked up on PATH): git's own merge runs, and leaves more conflicts.";
-
 interface Trial {
   readonly tree: string;
   readonly conflicted: ReadonlyArray<string>;
@@ -141,6 +204,8 @@ export interface Conflicts {
    * merged but not alike. A person reads each.
    */
   readonly solved: ReadonlyArray<string>;
+  /** The tree of the merge a person would get: mergiraf's when it runs, else git's own. */
+  readonly tree: string;
 }
 export const conflictsOf = async (
   ours: string,
@@ -151,7 +216,8 @@ export const conflictsOf = async (
     trial(ours, theirs, drivers.plain),
     drivers.mergiraf === null ? null : trial(ours, theirs, drivers.mergiraf.trialOptions),
   ]);
-  if (structured === null) return { byGit: plain.conflicted, left: plain.conflicted, solved: [] };
+  if (structured === null)
+    return { byGit: plain.conflicted, left: plain.conflicted, solved: [], tree: plain.tree };
   const differs = git("diff", "--name-only", "--no-renames", "-z", plain.tree, structured.tree)
     .split("\0")
     .filter((path) => path !== "");
@@ -162,6 +228,7 @@ export const conflictsOf = async (
     solved: [...new Set([...plain.conflicted, ...differs])]
       .filter((path) => !left.has(path))
       .toSorted(),
+    tree: structured.tree,
   };
 };
 
@@ -216,17 +283,17 @@ export const previewReport = (
   merge: { readonly ours: string; readonly theirs: string; readonly commits: number },
   { byGit, left, solved }: Conflicts,
   doc: string,
-  mergiraf: boolean,
+  without: string | null,
 ): string => {
   const files = (count: number) => `${count} file${count === 1 ? "" : "s"}`;
-  const by = mergiraf ? `, mergiraf merges ${solved.length} alone` : " (without mergiraf)";
+  const by = without === null ? `, mergiraf merges ${solved.length} alone` : " (without mergiraf)";
   return [
     `Merging ${merge.theirs} into ${merge.ours} (${merge.commits} upstream commit${merge.commits === 1 ? "" : "s"}): ${
       byGit.length === 0 && left.length === 0
         ? "no conflict"
         : `${files(left.length)} to resolve${by}`
     }.`,
-    ...(mergiraf ? [] : ["", NO_MERGIRAF]),
+    ...(without === null ? [] : ["", `${without}.`]),
     ...(left.length > 0
       ? ["", "To resolve:", ...left.map((path) => `- ${withSeam(doc, path)}`)]
       : []),
@@ -278,12 +345,83 @@ export const mergeRefusal = (state: MergeState): string | null => {
 export const COMMIT_MERGE = ["commit", "--no-verify", "--no-edit"];
 const CONCLUDE = `git ${COMMIT_MERGE.join(" ")} (the hook would lint all of upstream's changes)`;
 
+/** Unmerged files, each with what a person must know of it that its conflict marks do not show. */
+export type Unmerged = ReadonlyMap<string, string | null>;
+/** The files `git rerere` filled in from an answer it remembers, by its own lines in English. */
+const remembered = (said: string): string[] =>
+  [...said.matchAll(/^Resolved '(.+)' using previous resolution\.$/gm)].map(
+    (match) => match[1] ?? "",
+  );
+/**
+ * The unmerged files of a merge that stopped, which printed `said`. A driver that failed left the
+ * fork's side whole in a file without a mark, where upstream's change is easily lost: git's own merge
+ * is made of it. `rerere` then runs git's rerere over what that made, and returns what it printed.
+ */
+export const unmergedFiles = (
+  said: string,
+  labels: readonly [ours: string, base: string, theirs: string],
+  rerere: () => string,
+): Unmerged => {
+  const stages = new Map<string, Map<string, string>>();
+  for (const entry of git("ls-files", "-u", "-z").split("\0")) {
+    const [, blob = "", stage = "", path = ""] = /^\d+ (\S+) (\d)\t([^]+)$/.exec(entry) ?? [];
+    if (path !== "") stages.set(path, (stages.get(path) ?? new Map()).set(stage, blob));
+  }
+  const notes = new Map<string, string | null>();
+  const answered = new Set(remembered(said));
+  const redone: string[] = [];
+  for (const [path, blobs] of stages) {
+    const [base = "", ours, theirs] = ["1", "2", "3"].map((stage) => blobs.get(stage));
+    const file = NodePath.join(ROOT_DIR, path);
+    if (ours === undefined || theirs === undefined) {
+      notes.set(
+        path,
+        `${ours === undefined ? "the fork" : "upstream"} deleted it and the other side changed it, which no mark shows: git add or git rm it`,
+      );
+      continue;
+    }
+    notes.set(path, null);
+    if (answered.has(path) || /^<{7} /m.test(NodeFS.readFileSync(file, "utf8"))) continue;
+    const merged = NodeChildProcess.spawnSync(
+      "git",
+      [
+        "merge-file",
+        "-p",
+        "--object-id",
+        ...labels.flatMap((label) => ["-L", label]),
+        ours,
+        // Both sides added it: they have an empty file in common.
+        base === "" ? git("hash-object", "-w", "/dev/null") : base,
+        theirs,
+      ],
+      { cwd: ROOT_DIR, maxBuffer: 256 * 1024 * 1024 },
+    );
+    // The number of conflicts, up to 127; above it git could not merge the file at all.
+    if (merged.status === null || merged.status > 127) {
+      notes.set(
+        path,
+        "git cannot merge its content (a binary?), and it holds the fork's side whole: take one side with git checkout --ours or --theirs",
+      );
+      continue;
+    }
+    NodeFS.writeFileSync(file, merged.stdout);
+    redone.push(path);
+    notes.set(
+      path,
+      `mergiraf failed on it, so this is git's own merge${merged.status === 0 ? ", which has no conflict: read it, then git add" : ""}`,
+    );
+  }
+  for (const path of redone.length > 0 ? remembered(rerere()) : []) answered.add(path);
+  for (const path of answered)
+    if (notes.has(path))
+      notes.set(path, "git rerere filled in an earlier answer; read it, then git add");
+  return notes;
+};
+
 /** What to say when `git merge` exits non-zero: a stop on conflicts, one without any, or no merge at all. */
 export const mergeStopped = (state: {
   readonly merging: boolean;
-  /** Unmerged files, and those of them `git rerere` filled in from an answer it remembers. */
-  readonly conflicted: ReadonlyArray<string>;
-  readonly remembered: ReadonlyArray<string>;
+  readonly unmerged: Unmerged;
   readonly before: string;
   readonly doc: string;
 }): string[] => {
@@ -292,17 +430,15 @@ export const mergeStopped = (state: {
       `git merge failed before it began (no merge is in progress): fork/main is still ${state.before}. Fix what git printed above, then rerun.`,
     ];
   const undo = "To give up: git merge --abort (fork/main has not moved).";
-  if (state.conflicted.length === 0)
+  if (state.unmerged.size === 0)
     return [
       `The merge stopped without a conflict: read git's message above (a failed hook, an identity), act on it, then ${CONCLUDE}.`,
       undo,
     ];
-  const remembered = new Set(state.remembered);
   return [
-    `The merge stopped on ${state.conflicted.length} conflicted file(s):`,
-    ...state.conflicted.map(
-      (path) =>
-        `  ${withSeam(state.doc, path)}${remembered.has(path) ? ": git rerere filled in an earlier answer; read it, then git add" : ""}`,
+    `The merge stopped on ${state.unmerged.size} conflicted file(s):`,
+    ...[...state.unmerged].map(
+      ([path, note]) => `  ${withSeam(state.doc, path)}${note === null ? "" : `: ${note}`}`,
     ),
     `Re-apply the fork's intent, not the old hunk (FORK.md step 4), git add each, then ${CONCLUDE}. Nothing else goes in the merge commit, but for FORK.md's line on the Nightly the fork sits on, which is staged: what the merge breaks elsewhere is fixed in commits after it.`,
     undo,
