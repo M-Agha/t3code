@@ -449,7 +449,7 @@ export const saidOf = (run: FileRun | null | undefined, test: string | null): st
     ? [run?.error ?? null].filter((error) => error !== null)
     : (run?.failed ?? []).filter((one) => one.test === test).map(({ message }) => message);
 /** How many tests of a file have the name. With two, no run says which of them did what. */
-export const countOf = (run: FileRun | null, test: string): number =>
+export const countOf = (run: FileRun | null | undefined, test: string): number =>
   [...ran(run), ...(run?.skipped ?? [])].filter((one) => one === test).length;
 /** A failure the target has too, with the message it has there. */
 export interface Otherwise extends Sorted {
