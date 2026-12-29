@@ -500,6 +500,8 @@ function QuestionPanel(props: {
   const closedOnTouch = collapsed ? "pointer-coarse:hidden max-[479px]:hidden" : undefined;
   const closedOnPhone = collapsed ? "max-[479px]:hidden" : undefined;
   const stale = useQuestionStale(question);
+  // Beside long key words the closed card's question had no room: on touch it has a line of its own.
+  const questionBelow = collapsed && question.keyWords !== "";
   const controlsOnOwnRow = !collapsed || choice !== undefined || stale;
   const dismissName = `Dismiss ${question.label} without answering (tells the agent nothing)`;
   // One collapse control under the whole row: FORK.md, "Questions and decisions", Display.
@@ -530,6 +532,7 @@ function QuestionPanel(props: {
           className={cn(
             "pointer-events-none overflow-hidden",
             controlsOnOwnRow && "max-[479px]:col-span-full",
+            questionBelow && "pointer-coarse:flex-wrap pointer-coarse:gap-y-0",
           )}
         >
           <span className="shrink-0 font-medium text-foreground">{question.label}</span>
@@ -539,6 +542,7 @@ function QuestionPanel(props: {
               <span
                 className={cn(
                   "min-w-0 truncate",
+                  questionBelow && "pointer-coarse:max-w-max pointer-coarse:flex-1",
                   // An asked question's key words are its title.
                   question.origin === "tool"
                     ? "font-medium text-foreground"
@@ -552,9 +556,16 @@ function QuestionPanel(props: {
           {question.oneWay ? <OneWayBadge /> : null}
           {collapsed ? (
             <>
-              <ComposerBanner.Separator />
+              <span className={questionBelow ? "contents pointer-coarse:hidden" : "contents"}>
+                <ComposerBanner.Separator />
+              </span>
               {/* One plain line, so the markdown's code ticks are dropped rather than shown raw. */}
-              <span className="min-w-0 flex-1 truncate text-secondary-label">
+              <span
+                className={cn(
+                  "min-w-0 flex-1 truncate text-secondary-label",
+                  questionBelow && "min-w-1/3 pointer-coarse:basis-full",
+                )}
+              >
                 {question.question.replaceAll("`", "")}
               </span>
             </>

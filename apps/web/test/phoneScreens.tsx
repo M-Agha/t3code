@@ -452,6 +452,10 @@ export const PHONE_SCREENS: ReadonlyArray<PhoneScreen> = [
       ...header(at),
       button("Show Q1"),
       { ...text(at.names.keyWords, 40), under: /^Show Q1$/ },
+      {
+        ...text(`Shall the queue retry a failed upload of ${at.names.file}?`, 120),
+        under: /^Show Q1$/,
+      },
       button("Open Tracker"),
       button(/^Dismiss Q1/),
     ],

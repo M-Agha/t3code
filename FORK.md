@@ -123,6 +123,7 @@ reasons are the ones they accepted.
 | `(fork) phone: a test's thread can name its branch, and its environment its machine`                  | Tundra on the phone           |
 | `(fork) phone: every main screen is measured at phone size, with short and long names`                | Tundra on the phone           |
 | `(fork) phone: a floor holds on Linux too, and a failure names its control`                           | Tundra on the phone           |
+| `(fork) phone: the closed question card shows its question beside long key words`                     | Tundra on the phone           |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
@@ -3665,7 +3666,9 @@ Safari: what only a device can show is in each item.
   to all, so closing it added every pick, and on an upright iPad the middle of the closed card was
   Yes to all. Now no control lies under the label or key words, in any state. The label clips
   (`overflow-hidden`) rather than run under the controls, and the key words truncate only when they
-  do not fit. A closed card drops Yes to all on a touch screen and under 480 px, and the pager
+  do not fit. Long key words left a closed card's question no room (0 px at every width), so on a
+  touch screen the question has a second line in the same 44 px, and with a mouse it keeps a third of
+  the one line. A closed card drops Yes to all on a touch screen and under 480 px, and the pager
   under 480 px (`closedOnTouch`, `closedOnPhone`). Under 480 px, an open card, or a closed one with more than its toggles ("In draft", a stale
   question's Drop and Keep), puts its controls on a row of their own under the label, and that row
   wraps rather than run off the card (`controlsOnOwnRow`). A Tracker question's buttons wrap on a phone,
@@ -3678,7 +3681,8 @@ Safari: what only a device can show is in each item.
   wide), "at a 21 px root font on a 360 px phone, the open card with Drop and Keep keeps its row
   inside", "on a phone a tap on the open card's key words closes it and adds nothing", "on a phone
   the open card's answers are 44 px tall", "on a phone the open card brings back Yes to all and the
-  pager", "on a phone the closed card shows its key words whole" and "on an upright iPad a tap on the
+  pager", "on a phone the closed card shows its key words whole", "%s long key words leave the
+  closed card its question" and "on an upright iPad a tap on the
   middle of the closed card opens it". On a closed stale card the middle is Keep, a visible button
   (the lead's ruling, round 2); the tests open a card on its label.
 - **Settings on a phone.** The owner (2026-12-27), of settings on their phone: "It is very hard to

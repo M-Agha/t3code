@@ -2398,6 +2398,33 @@ it("on a phone the closed card shows its key words whole", async () => {
   expect(element.scrollWidth).toBeLessThanOrEqual(element.clientWidth);
 });
 
+it.each([
+  ["on a phone", PHONE, true],
+  ["on an upright iPad", IPAD_PORTRAIT, true],
+  ["with a mouse", { width: 900, height: 900 }, false],
+] as const)("%s long key words leave the closed card its question", async (where, size, touch) => {
+  await using _device = await emulateDevice(size, { touch });
+  const thread = threadWithHistory(`thread-card-question-${where.replaceAll(" ", "-")}`, 1);
+  await using _app = await openThread(thread, undefined, {
+    questions: [
+      {
+        ...open("Q4", "yes", "it stopped cleanly"),
+        keyWords:
+          "whether failed uploads are retried after a restart, and for how long they are kept",
+      },
+      open("Q5", "no", "nothing reads it"),
+    ],
+  });
+  const question = page.getByText("Settle Q4?", { exact: true });
+  await expect.element(question).toBeVisible();
+
+  const shown = question.element();
+  expect(shown.scrollWidth).toBeLessThanOrEqual(shown.clientWidth);
+  const row = page.getByRole("group", { name: "Question Q4" }).element().getBoundingClientRect();
+  expect(shown.getBoundingClientRect().bottom).toBeLessThanOrEqual(row.bottom);
+  expectLabelClear(page.getByRole("group", { name: "Question Q4" }).element());
+});
+
 // Fork (FORK.md, "A swipe closes a sheet"). The owner: not from an edge, anywhere on the panel.
 it("on a phone a swipe from the middle of the Tracker's list closes it, and up scrolls it", async () => {
   await using _device = await emulateDevice(PHONE);
