@@ -309,8 +309,23 @@ describe("verify, in a repo of its own", () => {
       { next: { "pkgs/a/gone.test.ts": 'it("new upstream", "pass");\n' } },
     );
   });
+  it("refuses a tag this clone lacks, one no merge brought in, and a tree with nothing to test", () => {
+    forkRepo(({ dir, sync }) => {
+      const refused = (target: string) => {
+        const { status, out } = sync(["verify", "--target", target]);
+        expect(status, out).toBe(2);
+        return out;
+      };
+      expect(sync(["verify"]).out).toContain("verify needs --target <tag>");
+      const absent = "v0.1.19-nightly.20261231.9999";
+      expect(refused(absent)).toContain(`tag ${absent} is not fetched here`);
+      expect(refused(NEW)).toContain(`fork/main holds no merge of ${NEW}`);
+      expect(sync(["merge", "--target", NEW], { MERGIRAF: fakeMergiraf(dir) }).status).toBe(0);
+      expect(refused(NEW)).toContain("found no workspace package with a test script");
+    });
+  });
   it("does not ask for a test file the fork had dropped before the merge", () => {
-    mergedRepo(({ dir, git, commit, sync, verify }) => {
+    mergedRepo(({ dir, git, write, commit, sync, verify }) => {
       git("reset", "-q", "--hard", "HEAD^1");
       git("rm", "-q", "pkgs/b/b.test.ts");
       commit("(fork) drop a test");
@@ -318,6 +333,11 @@ describe("verify, in a repo of its own", () => {
       expect(merged.status, merged.out).toBe(0);
       const { status, out } = verify([]);
       expect(status, out).toBe(0);
+      // An untracked file is in no commit the runs would then vouch for.
+      write("stray.txt", "");
+      const stray = verify(["--resume"]);
+      expect(stray.status).toBe(2);
+      expect(stray.out).toContain("untracked files");
     });
   });
   it("counts upstream's stories, which the packages run as tests", () => {
