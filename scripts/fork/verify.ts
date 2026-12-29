@@ -372,7 +372,7 @@ export const verifyMerge = async (options: {
     },
     base: { sha: base, name: "the base", where: "at the base", dir: `${folder}-base` },
   } satisfies Record<string, Elsewhere>;
-  const beside = worktrees(options.resume ? Object.values(elsewhere).map(({ dir }) => dir) : []);
+  const beside = worktrees(options.resume ? Object.values(elsewhere) : []);
 
   console.log("\n== Quick checks");
   const problems: string[] = [];
