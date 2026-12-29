@@ -6,15 +6,14 @@ import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { DIFF, diffBodies, seamLines } from "./git.ts";
 import {
-  DIFF,
   WIDE,
   baselineAt,
   baselineText,
   catalogDriftProblem,
   changedPatches,
   createdTables,
-  diffBodies,
   failedCheckSteps,
   forkTablesIn,
   grepHits,
@@ -39,7 +38,6 @@ import {
   releaseNote,
   readReport,
   resolveSpec,
-  seamLines,
   suiteOwed,
   suiteRun,
   suiteWidth,
@@ -122,6 +120,8 @@ describe("target and Node", () => {
     expect(readArgs(["verify", "--target", "t", "--baseline", "b.txt"])).toMatchObject({
       baseline: "b.txt",
     });
+    expect(readArgs(["surface", "--check"])).toMatchObject({ command: "surface", check: true });
+    expect(readArgs(["surface"])).toMatchObject({ check: false });
     expect(readArgs(["suite"])).toMatchObject({ command: "suite" });
     expect(readArgs(["suite", "--out", "o.txt"])).toBe("suite does not take --out");
     expect(readArgs([])).toMatchObject({ command: "plan" });
@@ -592,7 +592,12 @@ describe("the full suite", () => {
       // A copy of this script makes the scratch repo its own checkout, as a worktree of the fork is.
       const script = NodePath.join(dir, "scripts/fork/upstream-sync.ts");
       NodeFS.mkdirSync(NodePath.dirname(script), { recursive: true });
-      NodeFS.copyFileSync(NodePath.join(import.meta.dirname, "upstream-sync.ts"), script);
+      for (const file of NodeFS.readdirSync(import.meta.dirname))
+        if (file.endsWith(".ts") && !file.endsWith(".test.ts"))
+          NodeFS.copyFileSync(
+            NodePath.join(import.meta.dirname, file),
+            NodePath.join(NodePath.dirname(script), file),
+          );
       NodeFS.mkdirSync(NodePath.join(dir, "pkgs/a"), { recursive: true });
       NodeFS.writeFileSync(NodePath.join(dir, "pnpm-workspace.yaml"), "packages:\n  - pkgs/*\n");
       NodeFS.writeFileSync(
@@ -702,7 +707,12 @@ describe("the full suite", () => {
   const suiteRepo = (dir: string, names: ReadonlyArray<string>, vpRun: ReadonlyArray<string>) => {
     const script = NodePath.join(dir, "scripts/fork/upstream-sync.ts");
     NodeFS.mkdirSync(NodePath.dirname(script), { recursive: true });
-    NodeFS.copyFileSync(NodePath.join(import.meta.dirname, "upstream-sync.ts"), script);
+    for (const file of NodeFS.readdirSync(import.meta.dirname))
+      if (file.endsWith(".ts") && !file.endsWith(".test.ts"))
+        NodeFS.copyFileSync(
+          NodePath.join(import.meta.dirname, file),
+          NodePath.join(NodePath.dirname(script), file),
+        );
     for (const name of names) {
       NodeFS.mkdirSync(NodePath.join(dir, "pkgs", name), { recursive: true });
       NodeFS.writeFileSync(
@@ -1235,16 +1245,11 @@ describe("plan on the 4864 rebase", () => {
       for (const [id, entry] of manifestEntries(manifest).entries) insert.run(id, entry.name);
       db.close();
       const args = {
-        command: "plan",
         target,
         base: null,
         head: before,
         notes: false,
         nightly,
-        dropped: [],
-        droppedCommits: [],
-        baseline: null,
-        out: null,
         db: NodePath.join(dir, "statev2.sqlite"),
       };
       const report = plan(args);
