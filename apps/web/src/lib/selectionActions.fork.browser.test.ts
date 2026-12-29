@@ -326,13 +326,19 @@ it("shows none for a hold on a link or a picture, nor for a finger outside", asy
 
 it("leaves a mouse as it was: a right click ends them, and so does a resize", async () => {
   using _timers = fakeTimers();
-  const { line, select, shown, isShown } = observed();
+  const { line, action, send, select, shown, isShown } = observed();
   const doubleClick = async () => {
     await userEvent.dblClick(line, { position: { x: 20, y: 12 } });
     wait();
     expect(isShown()).toBe(true);
     expect(shown.mock.lastCall?.[1]).toBe(false);
   };
+  await doubleClick();
+  // A press on an action that drops the selection leaves them up for its click.
+  send("pointerdown", action, "mouse");
+  await select(0);
+  expect(isShown()).toBe(true);
+  send("pointerup", action, "mouse");
   await doubleClick();
   await userEvent.click(line, { button: "right", position: { x: 20, y: 12 } });
   await select(8);
