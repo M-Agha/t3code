@@ -161,6 +161,6 @@ Read the matching doc before changing code in that area; code review enforces th
 
 ## This checkout is a personal fork
 
-This branch (`fork/main`) is upstream T3 Code plus fork-only commits tagged `(fork)`. Before rebasing onto upstream, resolving a conflict, building or installing the desktop app, or changing anything the fork added, read [FORK.md](FORK.md): it records each fork change's intent, the owner's decisions, and the rules a rebase must keep (fork migrations use their own `fork_sql_migrations` ledger; `packages/shared/src/sessionKit/reply.ts` is a byte-for-byte copy that is never edited here).
+This branch (`fork/main`) is upstream T3 Code plus fork-only commits tagged `(fork)`. Before merging upstream, resolving a conflict, building or installing the desktop app, or changing anything the fork added, read [FORK.md](FORK.md): it records each fork change's intent, the owner's decisions, and the rules an upgrade must keep (fork migrations use their own `fork_sql_migrations` ledger; `packages/shared/src/sessionKit/reply.ts` is a byte-for-byte copy that is never edited here).
 
 Before a change goes out, a fix for upstream included, hold it to the rules upstream's review bots check: FORK.md, "Before a change goes out".

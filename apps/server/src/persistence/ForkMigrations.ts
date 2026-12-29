@@ -92,7 +92,7 @@ const assertDatabaseNotAheadOfFork = Effect.fn("assertDatabaseNotAheadOfFork")(f
   if (ahead.length === 0) return;
   return yield* new Migrator.MigrationError({
     kind: "BadState",
-    message: `This database was migrated by a newer official T3 Code build (${ahead.map((row) => `${row.migration_id}_${row.name}`).join(", ")}), past this fork's last known migration ${UPSTREAM_MIGRATION_HEAD}. The fork will not run on a schema it does not know. Rebase the fork onto that release, or keep using the official build on this database.`,
+    message: `This database was migrated by a newer official T3 Code build (${ahead.map((row) => `${row.migration_id}_${row.name}`).join(", ")}), past this fork's last known migration ${UPSTREAM_MIGRATION_HEAD}. The fork will not run on a schema it does not know. Merge that release into the fork, or keep using the official build on this database.`,
   });
 });
 

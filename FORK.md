@@ -2,13 +2,14 @@
 
 This is a personal fork of [pingdotgg/t3code](https://github.com/pingdotgg/t3code). It is never
 merged upstream (upstream's CONTRIBUTING.md refuses unsolicited features). `fork/main` is upstream
-`main` plus the fork's commits, in order, every one tagged `(fork)` in its subject. When upstream
-moves, `fork/main` is rebased onto it. This file is what a session needs to do that, including
-redoing a change differently when upstream has moved under it.
+`main` plus the fork's commits, every one tagged `(fork)` in its subject. When upstream moves, the
+new Nightly is merged into it (`(fork) merge upstream <tag>`); up to 6872 the fork's commits were
+rebased instead, so they sit in order on that tag. This file is what a session needs to do that,
+including redoing a change differently when upstream has moved under it.
 
-Read it before rebasing, resolving a conflict, or changing anything the fork added. Commit messages
-carry each change's detail; this file carries the intent, the decisions, and the rules a rebase must
-keep. Where they disagree with the code, the code is what ships; fix this file.
+Read it before merging upstream, resolving a conflict, or changing anything the fork added. Commit
+messages carry each change's detail; this file carries the intent, the decisions, and the rules an
+upgrade must keep. Where they disagree with the code, the code is what ships; fix this file.
 
 ## The goal
 
@@ -36,7 +37,7 @@ reasons are the ones they accepted.
 | `fix: install.sh backs up a quit app's database`                                                      | Installing                    |
 | `fix: the stage-label schema accepts Fork, so the fork app launches`                                  | App identity                  |
 | `feat: Accept and Drop add to the draft; long questions keep their buttons`                           | Questions and decisions       |
-| `fix: fork builds keep T3 Connect, and install.sh refuses one without it`                             | Rebasing, step 7              |
+| `fix: fork builds keep T3 Connect, and install.sh refuses one without it`                             | Merging upstream, step 7      |
 | `(fork) decisions: open questions show one at a time, like T3's own question panel`                   | Questions and decisions       |
 | `(fork) decisions: answers on AskUserQuestion cards close the matching question`                      | Questions and decisions       |
 | `(fork) decisions: a model judge reads your replies, as in the terminal, with its model in settings`  | Questions and decisions       |
@@ -50,7 +51,7 @@ reasons are the ones they accepted.
 | `(fork) artifacts: rows name their type, show what claude.ai no longer finds, and take links by hand` | Artifacts                     |
 | `(fork) parked: items are for the agent or for you, and go in the draft as chips that mark them sent` | Parked items                  |
 | `(fork) service: fork builds seed the t3 runtime that t3 service install pins`                        | Background service            |
-| `(fork) upstream-sync: a rerunnable plan, rebase and verify for moving onto a newer upstream`         | Rebasing onto upstream        |
+| `(fork) upstream-sync: a rerunnable plan, rebase and verify for moving onto a newer upstream`         | Merging upstream              |
 | `(fork) tracker: the startup sweep keeps what the user made, and artifacts are read in time order`    | Artifacts                     |
 | `(fork) decisions: an answer sent mid-run stays answered when that run's reply asks again`            | Questions and decisions       |
 | `(fork) decisions: Dismiss closes a question without a message, and a send hides questions till read` | Questions and decisions       |
@@ -145,8 +146,8 @@ reasons are the ones they accepted.
 | `(fork) phone: a quote's comment box follows a composer that closes under it`                         | Tundra on the phone           |
 | `(fork) phone: the comment box follows a closing composer when its quote is gone`                     | Tundra on the phone           |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
-| `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
-| `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
+| `(fork) ci: the test suites run on GitHub's standard runners`                                         | Merging upstream, step 5      |
+| `(fork) budget: the fork's share of the agent context budget has its own file`                        | Merging upstream, step 3      |
 | `(fork) use: a count of what the owner uses and nothing else records`                                 | The use counter               |
 | `(fork) use: a desktop app with Local environment off sends its counts too`                           | The use counter               |
 | `(fork) catch up: t3code://threads/fork/catch-up opens the page too`                                  | The catch-up page             |
@@ -1882,12 +1883,12 @@ stops before the install".
   `upgrader` and does all of the above. Every other machine (the work Mac) is an `installer`: when
   origin's fork/main is not the commit the installed Fork app was built from, it asks to build and
   install it, and on Build moves its clean checkout there, builds and launches the install. It
-  rebases, reviews and pushes only when the owner answers its upgrade offer (below), under the claim
+  merges, reviews and pushes only when the owner answers its upgrade offer (below), under the claim
   on origin: the checkout's claim is per machine. Each machine's first install names its role
   (`--role`, see "Installing"); later installs keep it. With none recorded, install.sh copies no
   workflow (and moves a copy from before roles to the trash) and the workflow stops rather than
-  guess. The comparison is "differs", not "newer": fork/main is rebased, so its commits are not
-  ancestors of each other. The code: `readRole`, `readForkMain` and `buildForkMain` (with
+  guess. The comparison is "differs", not "newer": upgrades up to 6872 rebased fork/main, so a build
+  from before one is no ancestor of it. The code: `readRole`, `readForkMain` and `buildForkMain` (with
   `moveCheckout` and `buildCheckout`) in the file, the role in install.sh, the build's commit at the
   end of build.sh. _Rejected:_ the upgrader driving the installer's machine through an agent on a
   linked environment (couples the two machines' uptime); recording the commit in `release/` and
@@ -1914,8 +1915,8 @@ stops before the install".
   move (the move left the checkout on it, so the upgrader does not offer it again; an installer
   does). Every upgrade first moves the checkout to origin's fork/main as it is at the answer
   (`moveToOrigin`, which fetches upstream's tags too and stops if its base moved since the morning),
-  since the other machine's rebase is no descendant of the local one; a head that already holds it
-  stays, local commits and all, as upstream-sync.ts's rebase carries them. A build would install
+  since `merge` refuses a fork/main that lacks a commit of origin's; a head that already holds it
+  stays, local commits and all, below the merge upstream-sync.ts makes. A build would install
   such a head's local commits as fork/main's, so an installer skips with that reason rather than
   ask, and a build refuses commits made while it asked. A reset (`moveCheckout`) never drops a
   commit origin's fork/main never held per its reflog; without that reflog (reftable, or entries gc
@@ -1938,10 +1939,9 @@ stops before the install".
   installer's offer until it is `CLAIM_LIVE_MS` (20 hours) old, after which the question says so and
   answering takes it over. Claims come after an 08:00 question, so the other machine's next 08:00
   run asks to take over one made before noon. Nothing deletes a claim: a stopped upgrade holds the
-  other machine back until then. fork/main's own leased push (upstream-sync.ts `verify`) stays the
-  backstop. _Rejected:_ a ref per Nightly (the Macs could claim different Nightlies and upgrade at
-  once); the backup branch `fork/main-pre-<N>` (both push the same commit, so the second push
-  succeeds); a GitHub issue or gist (gh write access, a second system); pushing the claim atomically
+  other machine back until then. fork/main's own push, a plain one that git refuses once origin has
+  moved, stays the backstop. _Rejected:_ a ref per Nightly (the Macs could claim different Nightlies
+  and upgrade at once); a GitHub issue or gist (gh write access, a second system); pushing the claim atomically
   with fork/main (a ref a push leaves unchanged is not checked against its lease, so it would move
   into upstream-sync.ts's push command); taking over by age alone (a run can wait 23 hours on each
   question, so age cannot tell crashed from waiting). GitHub takes `refs/fork/*` pushes and deletes,
@@ -2126,12 +2126,12 @@ copy in `apps/web/src`, `apps/mobile/src` and `packages/client-runtime/src`, min
 - Wrapped fork copy has no catalog entries either, so `vp run i18n:check` (CI runs it, and so does
   `check:changed`) reports the web and mobile catalogs out of date over fork keys and exits 1; they
   render in English. `verify` passes a `check:changed` whose only failed step is i18n when that drift
-  is the fork's alone (`checkChanged` and `catalogDriftProblem` in `upstream-sync.ts`): it regenerates
+  is the fork's alone (`checkChanged` and `catalogDriftProblem` in `scripts/fork/checks.ts`): it regenerates
   each app's `en.json`, restores the catalogs, and fails on a committed catalog the fork changed, a
   key the source lost or changed, or a new entry whose words no fork-added lines hold (wrapped JSX
   copy counts as one line since 6800). Do not run
   `vp run i18n:generate` to silence it: it writes fork keys into every upstream-generated catalog,
-  which then conflicts at each rebase.
+  which then conflicts at each upgrade.
 - The GT compiler runs only in a production build. A value inside `<T>` that no `<Var>` wraps stops that
   build, and no test, lint or typecheck sees it (phone alerts broke `scripts/fork/build.sh` this way on
   2026-12-25). Before a change under `apps/web` reaches `fork/main`, run `vp build` in `apps/web`: 14 s.
@@ -2167,8 +2167,8 @@ upstream files add no tooltip.
   the other cases rerender without it. `ThreadDecisions.question-panel.browser.test.tsx` renders
   `AppRoot`, which mounts it.
 - **One commit on top.** It sits after the commits that own these files rather than folded into
-  each, since folding rewrites `fork/main` (the lead's choice, 2026-11-27). The next upgrade rebase
-  may fold each hunk into its file's owning commit; then drop this commit's row from the table.
+  each, since folding rewrites `fork/main` (the lead's choice, 2026-11-27), which an upgrade no
+  longer does either.
 - **Conflict guidance:** a fork trigger uses what upstream's own triggers use. If upstream renames
   `SharedTooltipTrigger` or its `label` prop, or goes back to a tooltip per trigger, follow it in
   the files above. If it stops mounting the provider at the root, the triggers fall back to Base
@@ -2488,7 +2488,7 @@ instructions, rather than from each tool's description alone.
   the agent context budget (then all in `agentContextBudget.json`): `claudeSystemAppendBytes` 6272 to 6929,
   `codexAdditionalContextBytes` 7862 to 8517, `mcpToolListJsonBytes` 66878 to 67673. No eval was run
   for it (evals call paid models); `evals/mcp-tool-use` has no pin case yet.
-- _Not chosen_ (implementation choices): lines inside upstream's sections (a rebase would
+- _Not chosen_ (implementation choices): lines inside upstream's sections (a merge would
   conflict on each).
 - **Tests:** `packages/provider-core/src/server/orchestrationInstructions.fork.test.ts` "names each fork
   tool in one section under 1,000 bytes, …",
@@ -2928,7 +2928,7 @@ Thread notifications.
   notification when the list fails after it loaded", "holds a question back only while the
   Workflows page lists its environment". `settings.fork.test.ts`: "are on for settings saved before the
   switch, …". `upstream-sync.test.ts`: "flags workflow notifications, in either order, but not a
-  thread's". `upstream-upgrade.test.ts`: "is version 10", "answers a question asked before a
+  thread's". `upstream-upgrade.test.ts`: "is version …", "answers a question asked before a
   restart, after it".
 - **Live check** (on each Mac, after install; not yet run): with T3 in the background, the next
   workflow question gives a banner credited to Tundra (macOS must allow it in System
@@ -3136,7 +3136,7 @@ usage limits, MCP OAuth, speech and devices.
   diff shows one), check that it follows the level; if it does not, give it the fork's default:
   off unless a level or the opt-in variable turns it on, a test that fails without that, a row
   above, and the file in the tripwire's list. A new upstream test that assumes Minimal by default
-  gets the opt-in (a saved level or the variable). On each rebase, read
+  gets the opt-in (a saved level or the variable). On each upgrade, read
   `git diff <old>..<new>` of the inventory's files.
 
 ### Tundra branding
@@ -4592,7 +4592,7 @@ them locally from now on?").
    not test, since it is what notices a merge that broke the feature; a fork feature is for the web
    client alone; `scripts/fork/` uses Node's own modules, not Effect.
 
-## Rules a rebase must keep
+## Rules an upgrade must keep
 
 1. **Storage never touches upstream's migration ids.** Fork tables are created by a second
    `effect/sql/Migrator` run with its own ledger, `fork_sql_migrations`
@@ -4666,8 +4666,9 @@ them locally from now on?").
    the database its read-only pre-check (`checkDatabaseFile`, in `Sqlite.ts`'s
    `makeLayerFromPath`) refuses first with upstream's words, before the fork's guard runs; the
    service preflight refuses the same way. Either refusal holds this rule; the fork's guard only
-   gives its own advice (rebase the fork, or keep the official build) where it runs first.
-3. **Before the owner installs a newer official Nightly, rebase and rebuild the fork.** The newer
+   gives its own advice (merge that release into the fork, or keep the official build) where it runs
+   first.
+3. **Before the owner installs a newer official Nightly, merge it and rebuild the fork.** The newer
    Nightly migrates `~/.t3` past the fork's head, and the fork then refuses to start until rebuilt
    from an upstream that has those migrations.
 4. **The reply.ts and judge.ts copies stay byte-identical** (see Shared logic). If upstream's tooling
@@ -4680,15 +4681,17 @@ them locally from now on?").
    level the owner picks in Settings, `T3CODE_TELEMETRY_ENABLED=true` or `T3CODE_TELEMETRY_TIER`
    is the only way on (`DEFAULT_TELEMETRY_TIER` is `off`).
 
-## Rebasing onto upstream
+## Merging upstream
 
-`scripts/fork/upstream-sync.ts` does the parts of this a script can; run it with node under the
-target's Node. Its `USAGE` line names the commands and flags; `targetProblem`, `rebaseRefusal`
-and `verifyRefusal` say the main refusals, and the others are in `requireNode` and `verify`.
+An upgrade merges the target Nightly's tag into `fork/main`: one merge commit that holds the
+conflict resolutions and nothing else, then a commit for each thing the merge broke. Nothing pushed
+is rewritten, so every push is a plain one. `scripts/fork/upstream-sync.ts` does the parts of this a
+script can; run it with node under the target's Node. Its `USAGE` line names the commands and flags;
+`targetProblem`, `mergeRefusal` and `verifyRefusal` say the main refusals.
 
 - `plan` reads only and judges nothing safe: each `[ ]` line is a file or fact to read. After the
-  rebase, before anything is pushed and while the backup branch exists, `verify` catches only what
-  its checks reach (step 5). What to do with each kind of line:
+  merge, before anything is pushed, `verify` catches only what its checks reach (step 5). What to do
+  with each kind of line:
   - **Node:** install the target's `engines.node` and run every step under it (step 2).
   - **Migrations:** read each migration the target adds, removes or renames, and every other file
     upstream changed under `Migrations/`: does it reshape a table the fork reads (rule 1), and does
@@ -4710,29 +4713,33 @@ and `verifyRefusal` say the main refusals, and the others are in `requireNode` a
     where the target pins it; `verify`'s `check:changed` lints the fork's files against it
     ("Translation" says how the fork answers rules it cannot follow).
   - **Commits:** an upstream commit that may be its own version of a fork feature: read it, and ask
-    the owner before rebasing (step 4).
+    the owner before merging (step 4).
   - **Release notes:** pass `--notes` to print each Nightly's notes in the range. A
     `gh release view … failed` item means they were not read.
-- `rebase` keeps the old head as `fork/main-pre-<n>` and pushes it before rewriting anything, then
-  prints the leased push step 7 uses.
-- `verify` checks the rebased `fork/main` (step 5) and ends by printing that push command.
-- `suite` records the target's own full suite (each package's exit, each test file's tests run,
-  every failure), the baseline `verify` reads (step 5). It keeps it in the git common dir by the
-  target's commit, where `verify` finds it, so start it in the background right after `plan`.
-- `suite` and `verify` run the workspace packages' test scripts side by side (`suiteRun` in the
-  script says how many at once, and why no more), each in full, naming it when it starts and
-  printing its output whole when it ends; their children never see the T3 service's `T3CODE_PORT`
-  and `T3CODE_HOST` ("Known noise"). A package's test script is a package.json `test` script or, since 6683
-  (upstream's Vite+ remote task cache, #63181 and after), a `test` task in its `vite.config.ts`
-  (`run.tasks.test`), which `vp run --filter <name> test` runs alike (`testPackages`). The 6683
-  baseline first ran without the tasks: 26 packages, web, desktop, shared, contracts and
-  client-runtime among the 14 missed.
+- `preview` reads only: the files a merge would stop on now, each with its seam's lines in this file,
+  and those mergiraf merges alone. With no flags it tries `upstream/main` as last fetched.
+- `merge` makes the merge commit, or stops with git's own conflict state (step 2).
+- `verify` checks the merged `fork/main` and ends with the push command (step 5).
+- `surface` lists the upstream files the fork edits, and counts the conflicts its present shape has
+  with ten past Nightlies. `surface --check`, which `verify` runs, fails when that count is above
+  `CEILING` (`scripts/fork/surface.ts`). The count belongs to one base tag, so each upgrade records
+  it anew: `verify` stops with the new base's numbers; write them in `CEILING` in a commit of their
+  own. Any other raise needs its reason in this file.
+- `merge`, `preview`, `verify` and `surface` resolve text with [mergiraf](https://mergiraf.org) where
+  it starts (`MERGIRAF` names it, else PATH), for these commands only, and say so where it does not.
+  It merges by syntax tree, so it settles two lists that grew at one place, and can also settle what
+  a person would not: `merge` and `verify` name each file it merged alone, to be read. It knows no
+  CSS. rerere is on for the merge: an answer given to the same conflict before is filled in, never
+  staged.
+- `verify`'s modules are beside it: `verify.ts` (what to read, the quick checks, the tests that must
+  run), `checks.ts` (check:changed and the catalogs), `suite.ts` (the suite, its width, whose failure
+  it is) and `ci.ts` (GitHub's run of the commit in the suite's place).
 
 Read the plan before every upgrade. Its test, `scripts/fork/upstream-sync.test.ts`, runs from the
 repo root (`vp test run scripts/fork/upstream-sync.test.ts`) or from `scripts/` through the
 package's own command (`vp test run --config ../vite.config.ts --dir . fork/upstream-sync.test.ts`;
 without the root config the replay outlasts Vitest's 5 s default). It holds each check to synthetic
-input and replays the 4825 → 4864 rebase, whose plan must list the two breaks that rebase had
+input and replays the 4825 → 4864 upgrade (a rebase), whose plan must list the two breaks it had
 (`settingsSearch.ts`, which `DecisionJudgeModelRow.tsx` imports, and the new
 `no-untranslated-copy.ts` rule). Without `fork/main-pre-4864`, the tag and `upstream/main` (CI's
 checkout) the replay skips and says why; `verify` sets `UPSTREAM_SYNC_PROOF=required`, under which
@@ -4755,15 +4762,26 @@ it fails instead. The steps below are what the script encodes and what stays a p
      migrated `~/.t3`) stops the fork itself, not upstream's warn-only code: the rebuilt fork
      refuses to start (`assertDatabaseNotAheadOfFork`, `ForkMigrations.ts`; rule 2). Pick a
      target at least as new as that build (rule 3).
-2. Pull in any `fork/main` commits pushed from another machine, then keep the old head:
-   `git branch fork/main-pre-<n> fork/main`, push it. Then
-   `git rebase --no-update-refs --onto <tag> <base tag> fork/main`, where the base tag is
-   `git describe --tags --abbrev=0 --match 'v*-nightly.*' fork/main`. Nightly tags sit on
-   `upstream/main`, so that is `git merge-base fork/main upstream/main` (checked for 4825 and 4864),
-   without needing a fresh `upstream/main`.
+2. **Merge:** `node scripts/fork/upstream-sync.ts merge --target <tag>` on a clean `fork/main` that
+   holds origin's. It runs `git merge --no-ff` with the subject `(fork) merge upstream <tag>` and, on
+   a conflict, stops and lists each file with its seam's lines here. Resolve (steps 3 and 4),
+   `git add`, then `git commit --no-verify --no-edit`.
+   - `--no-verify`, for this commit only: the pre-commit hook lints every file upstream changed and
+     stops on what the next commits fix, and its reset of the tree clears rerere's list, so no
+     answer is remembered (333a8db24ab: 2m45s and none recorded, against all eight without the hook).
+     A merge with no conflict never runs it, and `verify`'s check:changed lints the same files.
+   - Nothing but conflict resolutions goes in the merge commit: `verify` lists any other file in it.
+     What the merge breaks elsewhere is fixed after it, one commit per fix, so
+     `git show --remerge-diff <merge>` shows how each conflict was settled, and `git log -p <merge>..`
+     each fix.
+   - The old head is the merge's first parent. Undo an unpushed merge with the `git reset --hard`
+     line `merge` prints.
+   - The base tag is `git describe --tags --abbrev=0 --match 'v*-nightly.*' fork/main`, which after a
+     merge names the merged Nightly. Never add `--first-parent` to it: that walks past the merge to
+     the tag before.
    - Node comes from the **target's** `package.json` `engines.node` and may change between releases:
-     `mise install node@<v>`, run git through `mise exec node@<v> -- git …` (the pre-commit hook
-     runs `vp staged`), and `node_modules/.bin/vp i` once the rebase is done.
+     `mise install node@<v>`, run git through `mise exec node@<v> -- git …` (the pre-commit hook of
+     the fix commits runs `vp staged`), and `node_modules/.bin/vp i` once the merge is committed.
 3. `git diff --name-status <tag> fork/main` lists every upstream file the fork modifies (`M`) and every
    file it adds (`A`). The modified ones are where conflicts happen.
    - Every upstream file the fork modifies, by its seam. `plan` looks for these full paths: a file
@@ -5208,7 +5226,7 @@ it fails instead. The steps below are what the script encodes and what stays a p
      its own older tests through `oxlint-plugin-t3code/legacy-mock-soup-allowlist.json`. A fork test
      that mocked before the rule carries one file-level
      `oxlint-disable t3code/no-mock-soup-in-tests -- …` instead (a lowered bar: the allowlist is
-     upstream's file, and editing it would conflict at every rebase). This lists them:
+     upstream's file, and editing it would conflict at every upgrade). This lists them:
      `git grep -l 'oxlint-disable t3code/no-mock-soup-in-tests' -- '*.ts' '*.tsx'`. A new fork test follows the rule.
      `t3code/require-suppression-reason` refuses `@effect-diagnostics`, so the fork's directives are
      `oxlint-disable[-next-line] effecttsgo/<rule> -- <reason>`.
@@ -5229,60 +5247,57 @@ it fails instead. The steps below are what the script encodes and what stays a p
      fork's tool inside the other tool's `.annotate(...)` chain still parses (ASI) and silently
      drops that tool's last annotation. `AgentContextBudget.test.ts` caught it in the 5024 rebase.
    - **An upstream commit that rewrites thousands of files by script** (6800's #64051: 4184 files'
-     imports) goes in as three rebases, not one: onto its parent; then each fork commit's tree put
-     through the same rewrite on top of it, merged three ways with upstream's file; then onto the
-     target. Prove the rewrite first: on upstream's files before that commit it must give upstream's
-     files after it. A direct rebase stops only where a changed line conflicts, so fork files the
-     commit never touched keep the old form until the typecheck. `rebase` does not know this: let it
-     push the backup and record the lease, then `git rebase --abort` and go in stages.
-   - Fix-ups go in as `git commit --fixup=<fork commit>`, then
-     `GIT_SEQUENCE_EDITOR=true git rebase -i --autosquash <tag>`, so each fork commit stays whole.
-     A fix to code goes into the commit that wrote that code (`git log -S '<old text>' <tag>..` names
-     it). When that commit is older than later ones touching the same lines, `--fixup` made at HEAD
-     cannot reach it: mark it `edit` in `git rebase -i <tag>`, make the fix there, and resolve each
-     later commit's hunk to its intent on the new code; the tree must end the same as before
-     (`git diff <old head>` empty). Only a one-line lint header or directive a new upstream rule
-     asks for may go into the newest fork commit touching the file.
-5. **Check:** `node scripts/fork/upstream-sync.ts verify --target <tag>` runs,
-   with vp under the validated Node, `vp run check:changed <tag>` (the typecheck, lint, and the
-   test files beside the changed files), then every test file the fork adds or changes, then the
-   full test suite once (each workspace package's own `test` script, as CI runs them, every one
-   even after another fails): upstream's tests of a file the fork modifies sit anywhere, and
-   `ci.yml` never runs on a push to `fork/main`. A commit pushed to the fork, on `fork/main` or a
-   topic branch, is tested on GitHub after the push (`.github/workflows/fork-tests.yml`, through
-   `scripts/fork/ci-tests.sh`): its header says what a green run leaves out, so it does not replace
-   `verify`. Only where the base's tag is fetched, on each Mac and in `verify`, does
-   `scripts/fork/ownDocument.test.ts` find a fork web file without its opening comment. A failed `check:changed` or fork test file fails `verify`; a failure "Known noise"
-   lists also fails upstream. The full suite never fails
-   `verify`, because many of its tests fail on this Mac without the fork (a root `vp test run`, a
-   different set of projects from the package scripts `verify` runs, failed 60 tests in 35 files
-   on 2026-11-20). `verify` lists what the full suite leaves to read under "Still owed by a
-   person", compared with a baseline recorded at the target: `suiteOwed` in the script says what
-   each line means. It compares counts, not names, so an upstream test the rebase replaced
-   one-for-one in a test file the fork changes is not listed; its commit shows in the `range-diff`
-   list below. Record the baseline right after `plan`, in the background while you rebase (its
-   worktree is independent of the rebase), in a worktree of the fork checkout at the tag, under the
-   target's Node (step 2):
-   ```
-   git worktree add --detach /tmp/t3-<n> <tag>
-   cd /tmp/t3-<n> && <fork checkout>/node_modules/.bin/vp i &&
-     node <fork checkout>/scripts/fork/upstream-sync.ts suite
-   ```
-   `suite` keeps the baseline at `<git common dir>/upstream-sync/baseline-<commit>.txt`, which every
-   worktree of the checkout shares, and `verify` reads the target's from there unless
-   `--baseline <file>` names another; while a `suite` still writes it, `verify` refuses and says
-   so. Once it is kept, `git worktree remove /tmp/t3-<n>` from the fork checkout.
-   What `suite` refuses is `suite` in the script; what `verify` refuses in a baseline, kept or
-   given (another commit, a line `suite` does not write), is `baselineAt`. A failure whose message
-   names the checkout's path reads as new. What none of these reach (a live run, the build) is steps 6 and 7.
-   When `verify` names a fork commit or test file the rebase lost, name each one the rebase meant
-   to drop, reword or rename with `--dropped-commit <subject>` or `--dropped <path>`: a
-   `git rebase --skip` while resolving a conflict leaves no failing test behind. It then lists, from `git range-diff`, each fork commit
-   whose patch the rebase changed, with the files that differ, and each commit the rebase dropped
-   or HEAD adds, with its files: read each, since a hunk dropped from a file no test reads
-   (`index.css`, `AGENTS.md`), or undone by a commit added while
-   resolving a conflict, passes every check. `vp run i18n:check` is expected to fail on fork keys
-   only; see "Translation".
+     imports) goes in as three merges, not one: its parent; then the commit itself, taken with
+     `git merge -s ours` and followed by a commit that puts the fork's tree through the same rewrite;
+     then the target with `merge`. _Not tried yet:_ 6800 did the same in three rebases. Prove the
+     rewrite first: on upstream's files before that commit it must give upstream's files after it. A
+     direct merge stops only where a changed line conflicts, so fork files the commit never touched
+     keep the old form until the typecheck.
+   - A fix is a commit of its own after the merge, never folded into the commit that wrote the code.
+     `git log -S '<text>'` does not see a line changed inside a merge commit: add `--remerge-diff`.
+     `git blame` names the merge.
+5. **Check:** with everything committed, push the commit to a branch of its own,
+   `git push origin fork/main:refs/heads/upgrade/<n>`, where the fork's own test run
+   (`.github/workflows/fork-tests.yml`, through `scripts/fork/ci-tests.sh`) takes about 8 minutes;
+   `ci.yml` never runs on a push to `fork/main`. Then run
+   `node scripts/fork/upstream-sync.ts verify --target <tag>`. It must exit 0. Push and run it again
+   after each fix, and delete the branch once `fork/main` is pushed
+   (`git push origin --delete upgrade/<n>`). In order:
+   - **What to read.** Each file in the merge commit, and whether a person or mergiraf resolved it;
+     then each file whose fork patch differs before and after the merge, in the merge or in a commit
+     after it. Read each with the commands it prints: a hunk lost from a file no test reads
+     (`index.css`, `AGENTS.md`) passes every check.
+   - **Quick checks,** which stop it before the slow ones: the replayed conflicts (`surface --check`);
+     a test file of upstream's or the fork's that is gone (`--dropped <path>` for each one meant to
+     go); a test gone from a file the fork does not edit; a must-run test that is gone; a test file no
+     Vite project includes. Tests gone from a file the fork edits are listed to read.
+   - **check:changed** (the typecheck, lint and the rest) without its test steps, which it names and
+     leaves to the suite. A failure on i18n alone passes when only the fork's own copy drifts
+     ("Translation").
+   - **GitHub's run in the suite's place:** a green run does not replace `verify` (the workflow's
+     header says what it leaves out); it shortens it. With a finished `fork-tests.yml` run of exactly
+     this commit, `verify` reads its reports by test name and runs here only the files it skipped a
+     test of (macOS's own, and `scripts/fork/ownDocument.test.ts`, which needs the base's tag to find
+     a fork web file without its opening comment) or did not report. A run with a job missing,
+     cancelled or without its report is named, and the suite runs here; one still going stops
+     `verify`, to go on with
+     `--resume`. A test that failed there and passes here alone fails `verify`, since only GitHub can
+     settle it: rerun its failed jobs (`gh run rerun <run> --failed`), then `verify --resume`.
+   - **The full suite, each test once** (without such a run): every workspace package's own `test`
+     script side by side (`suiteWidth` in `scripts/fork/suite.ts` says how many), `t3` in four shards,
+     and once from the root the test files no package runs.
+   - **Whose failure it is.** Each file that failed runs again alone; what fails twice runs once more
+     at the target, in a worktree beside the checkout that it makes and removes. _New_ failures (fail
+     twice here, pass there or are not there) fail `verify`: fix each in a commit and run it again.
+     _Upstream's own_ (fail there too) and _unsteady_ (passed alone) do not; compare them with "Known
+     noise" and add what is missing there. A failure whose test passes only in company is new.
+   - **Tests that must run:** `MUST_RUN` in `scripts/fork/verify.ts` names the fork tests that guard
+     what breaks in silence, and `verify` fails when one of them did not run or was skipped. Add a
+     test there when nothing else would show the break.
+   - Each result is saved as it ends, in the git common dir. When a run is cut short, `--resume` goes
+     on from there for the same commit; a new commit starts over.
+   - `vp run i18n:check` is expected to fail on fork keys only; see "Translation". What none of these
+     reach (a live run, the build) is steps 6 and 7.
 6. **Live check:** on a dev server on an isolated home, never `~/.t3`. Reseed it first, since the
    schema moved: `node apps/server/scripts/migrate-dev-db.ts --base-dir "$PWD/.t3"` (reads `~/.t3`
    read-only; its fork tables come along). Then `vp run dev --home-dir "$PWD/.t3"`: outside a
@@ -5317,10 +5332,9 @@ it fails instead. The steps below are what the script encodes and what stays a p
    an update to `t3@<fork version>`, which fails. If either is needed, map `-fork.` back to the base tag's
    `-nightly.` at those seams. A killed build can leave the stamped version in tracked `package.json`
    files (the build rewrites and restores them); `git checkout` them. Only after every check passes,
-   push with the line `rebase` and `verify` print,
-   `git push --force-with-lease=refs/heads/fork/main:<sha> origin fork/main`, where `<sha>` is the
-   `origin/fork/main` commit rebase checked: a bare `--force-with-lease` compares with whatever a
-   background fetch last wrote to `origin/fork/main`, so it can overwrite a push from another machine.
+   `git push origin fork/main`. Never force it: git refuses the push when origin holds a commit from
+   another machine, and that commit is then merged in (`git pull --no-rebase origin fork/main`) and
+   `verify` run again.
 
 ## Installing
 
@@ -5370,8 +5384,8 @@ installer also needs what the workflow's `canUpgrade` checks before each offer: 
 the checkout (the upgrade's agents start in it; the upgrader checks this too), push access to
 origin, the t3code-fork skill at `~/.claude/skills/t3code-fork/SKILL.md` (a link into its repo), and
 a checkout whose author and committer emails (`git var`, so `user.email`, `author.email`,
-`committer.email` and the environment) are fork/main's committer's, as a rebase rewrites every fork
-commit with them into a public repository. The upgrade also needs, unchecked: `gh` logged in (`upstream-sync.ts
+`committer.email` and the environment) are fork/main's committer's, as the merge and its fixes are
+committed with them into a public repository. The upgrade also needs, unchecked: `gh` logged in (`upstream-sync.ts
 plan` reads upstream's releases), `~/.claude/rules/` for the simplicity review, and the Fable and
 Opus models in the `claudeAgent` instance.
 
@@ -5396,7 +5410,7 @@ uninstall`, then reopen it.
 - session-kit stands down from what the fork owns (finding and judging questions, `/board` parking
   and the `park` tool) when `T3CODE_OWNS_BOARD=1` is in the agent's environment. The fork's Claude
   adapter sets it (`ClaudeAdapter.ts`, `ClaudeAdapterV2.ts` before 6253, beside `T3CODE_THREAD_ID`); official builds never do. Keep
-  it on every rebase: without it session-kit and the fork both track questions. Keying on
+  it on every upgrade: without it session-kit and the fork both track questions. Keying on
   `T3CODE_THREAD_ID` was wrong, because official builds set that too, and session-kit would go quiet
   inside an official T3 that tracks nothing natively. Dotfiles PR #596.
 - session-kit's reply.ts and judge.ts carry the logic the fork shares (reply.ts's shared parts came
@@ -5407,6 +5421,10 @@ uninstall`, then reopen it.
   ("Shared logic with session-kit" says how to tell).
 
 ## Known noise
+
+`verify` sorts failures by itself (step 5), so this list is for reading its "upstream's own" and
+"unsteady" lists, not for judging a run. Entries up to 6872 speak of a "baseline": the target's own
+suite, which each upgrade then ran whole beside its own.
 
 A test marked "(gone at 6872)" has since been removed or renamed by upstream; its entry is history.
 
@@ -5630,8 +5648,9 @@ A test marked "(gone at 6872)" has since been removed or renamed by upstream; it
   `env -u T3CODE_PORT -u T3CODE_HOST`: with the service's values inherited, every web browser test
   that renders `AppRoot` over the fake environment hangs to its 15 s timeout (checked on the plain
   `v0.1.12-nightly.20261121.5024` tag, 2026-11-20). `upstream-sync.ts` clears them for its children.
-- `verify`'s `check:changed` kills a step after 900 s, and an upgrade's test step (129 files at 6683) can pass that under load: it then reads TIMEOUT, not a failure. Run `verify` again with
-  `CHECK_CHANGED_TIMEOUT=3000` (it took 770 s that time).
+- `check:changed` kills a step after 900 s and reads it as TIMEOUT, which `verify` counts as failed.
+  Its test step, the one that passed that under load (129 files at 6683), is left to the suite now;
+  if another does, run `verify --resume` with `CHECK_CHANGED_TIMEOUT=3000`.
 - The `v0.1.18-nightly.20261223.6683` upgrade's suites ran beside other work on this Mac (load
   averages from 10 to 76), in its baseline and its verifies alike. Each failure outside the plain
   tag's own passed when its file ran alone, so read these as load: `apps/desktop`'s
@@ -5656,16 +5675,16 @@ A test marked "(gone at 6872)" has since been removed or renamed by upstream; it
   not passed 292 of 294 tests, all but two of `FilePreviewPanel.browser.test.tsx`'s. So:
   - Settle a web failure by running its files with `--maxWorkers=1`. A four-page run is no proof
     either way: 30 of its 34 failures were not in the baseline, and passed on one page.
-  - `upstream-sync.ts` gives web browser tests four pages in all three of `verify`'s test steps
-    (`WEB_PAGES`; at the default width a run opens ten). It is a memory limit. That it means fewer
+  - `verify` gives web browser tests four pages (`WEB_PAGES` in `scripts/fork/suite.ts`; at the
+    default width a run opens ten). It is a memory limit. That it means fewer
     failures is _unverified_: no run compared the two widths on an idle Mac.
   - Run one test run, build or dev server at a time on this Mac.
   - `verify` did not end within an agent's 2-hour limit in two tries at the default width. What
     settled those: the changed-files tests in parts, then the packages it had not finished run alone
     and compared with the baseline by name. A third, at four pages and with the Mac quieter (load
     averages from 5 to 15), ended in 66 minutes with no new failure and one in web, the
-    mixed-line-endings case above. Which of the two helped is not known. Waiting for a lease counts
-    toward the limit, so claim it before starting `verify`.
+    mixed-line-endings case above. Which of the two helped is not known. Since then `verify` runs each
+    test once and `--resume` goes on with a run that was cut short.
 - `apps/web/src/components/files/FilePreviewPanel.browser.test.tsx`, under "source file highlight
   quoting", fails two cases now and then, on the plain `v0.1.18-nightly.20261225.6800` tag too:
   "quotes a multi-line highlighted selection into the composer and opens comment form from the
@@ -5680,8 +5699,8 @@ A test marked "(gone at 6872)" has since been removed or renamed by upstream; it
   The cause is _unverified_: a guess is the loss `shown` in that file describes, where Chromium drops
   an alert's record when the alerts are listed as it is displayed.
 - On macOS a cached `vp run` task runs under Vite+'s file tracer, an injected dylib that breaks Apple's
-  own binaries (`/bin/sh` becomes Vite+'s `osh`, `PlistBuddy` aborts), so `suite` and `verify` pass
-  `--no-cache` (`runPackage`). Cached, the plain `v0.1.19-nightly.20261227.6872` tag failed 45 tests; uncached
+  own binaries (`/bin/sh` becomes Vite+'s `osh`, `PlistBuddy` aborts), so `verify` passes
+  `--no-cache` (`runTests` in `scripts/fork/suite.ts`). Cached, the plain `v0.1.19-nightly.20261227.6872` tag failed 45 tests; uncached
   it fails 18: `t3`'s sixteen, `provider-pi`'s `pi update --self` case and web's mixed-line-endings case
   (all above). The other 27 were `packages/ssh/src/tunnel.test.ts`'s and `apps/desktop`'s, and ten of
   `evals/fork/upstream-upgrade.test.ts` failed the same way on the fork. A package's `test` script run by
@@ -5690,7 +5709,8 @@ A test marked "(gone at 6872)" has since been removed or renamed by upstream; it
   timeout, which six of its cases exceed: give it `--testTimeout=120000`.
 - Worktrees under `.claude/worktrees/` break `check:changed` here: its `check` step lints them too
   (56,372 errors at 6872, with six there, the ones outside them all `duplicate-package`), and its
-  test step and the fork test files also run their copies of each file ("Vitest failed to find the
-  current suite"). Read only the failures outside that folder, run `vp run check <paths>` over the
-  workspace's folders, and, since `verify` reads the catalog drift only when i18n alone failed, do
-  that comparison by hand (`forkOnlyCatalogDrift` in `upstream-sync.ts`).
+  test step run by hand also runs their copies of each file ("Vitest failed to find the current
+  suite"). Run `verify` in a checkout without that folder. Otherwise read only the failures outside
+  it, run `vp run check <paths>` over the workspace's folders, and, since `verify` reads the catalog
+  drift only when i18n alone failed, do that comparison by hand (`forkOnlyCatalogDrift` in
+  `scripts/fork/checks.ts`).
