@@ -42,15 +42,11 @@ vi.mock("../hooks/useHandleNewThread", async (original) => {
   const actual = await original<typeof import("../hooks/useHandleNewThread")>();
   return {
     ...actual,
-    useHandleNewThread: () => {
-      const hook = actual.useHandleNewThread();
-      // Unset, the hook's own (null without a routed thread): the palette's thread actions test `!== null`.
-      return {
-        ...hook,
-        activeThread: entities.activeThread ?? hook.activeThread,
-        handleNewThread: entities.handleNewThread,
-      };
-    },
+    useHandleNewThread: () => ({
+      ...actual.useHandleNewThread(),
+      activeThread: entities.activeThread ?? null,
+      handleNewThread: entities.handleNewThread,
+    }),
   };
 });
 vi.mock("../state/entities", async (original) => ({
@@ -190,61 +186,6 @@ describe("CommandPalette open intents", () => {
     await page.getByRole("option", { name: /Acme/ }).first().click();
 
     await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/local/parent"));
-  });
-
-  // MAIN-105, MAIN-114: nor does a subagent or a workflow run's agent step.
-  const parentId = ThreadId.make("palette-parent");
-  it.each([
-    ["the main thread", {}, true],
-    [
-      "a side chat",
-      {
-        lineage: {
-          rootThreadId: parentId,
-          parentThreadId: parentId,
-          relationshipToParent: "fork" as const,
-          sideChat: true,
-        },
-      },
-      false,
-    ],
-    [
-      "a subagent",
-      {
-        lineage: {
-          rootThreadId: parentId,
-          parentThreadId: parentId,
-          relationshipToParent: "subagent" as const,
-        },
-      },
-      false,
-    ],
-    [
-      "a workflow step",
-      {
-        lineage: {
-          rootThreadId: ThreadId.make("palette-step"),
-          parentThreadId: null,
-          relationshipToParent: null,
-          workflowStep: true,
-        },
-      },
-      false,
-    ],
-  ] as const)("offers Show parked items for %s only if it can park", async (name, shape, parks) => {
-    const thread = makeThreadFixture({
-      id: ThreadId.make(`palette-${name.replaceAll(" ", "-")}`),
-      ...shape,
-    });
-    setup({ threads: [thread], activeThread: thread });
-    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
-
-    openCommandPalette({ query: "show" });
-    // The thread's other panel actions are offered either way.
-    await expect.element(page.getByRole("option", { name: /Show artifacts/ })).toBeVisible();
-    const parked = page.getByRole("option", { name: /Show parked items/ });
-    if (parks) await expect.element(parked).toBeVisible();
-    else await expect.element(parked).not.toBeInTheDocument();
   });
 
   it("numbers filtered New thread in... rows from 1 and jumps to them", async () => {

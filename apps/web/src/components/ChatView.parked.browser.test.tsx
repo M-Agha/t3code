@@ -15,7 +15,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import { expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
@@ -26,6 +26,7 @@ import {
   removePreparingComposerImages,
 } from "~/components/chat/preparingComposerImages";
 import { ariaItemText } from "~/components/chat/threadDecisions.logic";
+import { openCommandPalette } from "~/commandPaletteBus";
 import { composerTargetKey, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { usePromptStashStore } from "~/promptStashStore";
@@ -39,7 +40,9 @@ import {
   threadWithHistory,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
+import { openApp } from "../../test/forkApp";
 import { answerStreamRpc } from "../../test/forkEnvironment";
+import type { ForkFakeThread } from "../../test/forkFixtures";
 import { render } from "../../test/render";
 
 // The socket is the only fake layer; see test/appScenarios.renders.tsx.
@@ -512,4 +515,30 @@ it.each([
       .toHaveAttribute("data-surface-launcher-keys", expect.stringContaining("Q"));
     expect(launcher.element().getAttribute("data-surface-launcher-keys")).not.toContain("K");
   }
+});
+
+// MAIN-105, MAIN-114: nor does a subagent or a workflow run's agent step.
+describe("CommandPalette open intents", () => {
+  const parent = threadWithHistory("palette-parent", 1);
+  it.each([
+    ["the main thread", {}, true],
+    ["a side chat", { sideChatOf: parent.id }, false],
+    ["a subagent", { delegateOf: parent.id }, false],
+    ["a workflow step", { workflowStep: true }, false],
+  ] as const)("offers Show parked items for %s only if it can park", async (name, shape, parks) => {
+    const thread: ForkFakeThread = {
+      ...threadWithHistory(`palette-${name.replaceAll(" ", "-")}`, 1),
+      ...shape,
+    };
+    using _environment = installFakeEnvironment([parent, thread]);
+    await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+    await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+
+    openCommandPalette({ query: "show" });
+    // The thread's other panel actions are offered either way.
+    await expect.element(page.getByRole("option", { name: /Show artifacts/ })).toBeVisible();
+    const parked = page.getByRole("option", { name: /Show parked items/ });
+    if (parks) await expect.element(parked).toBeVisible();
+    else await expect.element(parked).not.toBeInTheDocument();
+  });
 });
