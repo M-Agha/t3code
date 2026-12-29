@@ -116,6 +116,7 @@ reasons are the ones they accepted.
 | `(fork) phone: on Android a picture button takes the Paste button's place`                            | Tundra on the phone           |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
+| `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -1779,10 +1780,10 @@ menu item" and answered Q64 "yes, with the divider" (2026-11-21; _rejected:_ the
 - **Seams:** `packages/contracts/src/orchestrationV2.ts` (`from` on `thread.mark-unread`),
   `apps/server/src/orchestration-v2/Orchestrator.ts` (the clamp),
   `packages/client-runtime/src/operations/commands.ts` (`MarkThreadUnreadInput.from`),
-  `packages/client-runtime/src/state/threadShellUpdates.ts` and `threadCommands.ts` (since 6614
-  upstream shows a mark unread before the server answers; `markUnread` takes the input and clamps
-  `from` as the server does, so a thread reopened before the snapshot catches up shows the divider
-  at the chosen message), `apps/web/src/hooks/useThreadActions.ts` (`useMarkThreadUnread` exported,
+  `packages/client-runtime/src/state/threadCommands.ts` (one line: since 6614 upstream shows a mark
+  unread before the server answers, and the line names the fork's `markUnreadFrom` in
+  `threadUnreadFrom.ts`, which wraps upstream's `markUnread` and clamps `from` as the server does,
+  so a thread reopened before the snapshot catches up shows the divider at the chosen message), `apps/web/src/hooks/useThreadActions.ts` (`useMarkThreadUnread` exported,
   with `from`, returning the command's result; since 6614 upstream's hook toasts any failure itself,
   an interrupted command included, so the fork's silence on an interrupt is gone, and it skips a
   read-only client, for which the fork's hook returns "skipped"; the button announces only a
@@ -2225,7 +2226,8 @@ The owner's parked note asked for a "pin messages panel"; they approved this des
   whichever is there. Message ids and turn item ids are generated apart, so no collision is known.
   _Seams in upstream files:_ `apps/server/src/mcp/toolkits/message/tools.ts` (`send_to_user`'s
   `pin`), `apps/server/src/mcp/toolkits/thread/tools.ts` and
-  `apps/server/src/mcp/toolkits/thread/handlers.ts` (`t3_message_pin`),
+  `apps/server/src/mcp/toolkits/thread/handlers.ts` (one spread each: `t3_message_pin` is in the fork's
+  `forkTools.ts` and `forkHandlers.ts` beside them),
   `apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts` (the read-only allow-list entry),
   `packages/shared/src/t3McpToolPresentation.ts`, `packages/shared/src/t3McpToolPresentationCopy.ts`
   and `packages/client-runtime/src/t3ToolSummary.ts` (its work row); tested in
@@ -2455,7 +2457,7 @@ finder lines and Decided without asking), Parked items, Artifacts and pins.
 - **Only to a fork that reads them:** an official build's `/mcp` refuses a call naming an argument
   its schema lacks (`advertisedArgumentsOnly` in `McpHttpServer.ts`), and the move fails on it. So
   every fork advertises `forkThreadRows: THREAD_HANDOFF_ROWS_VERSION` among its environment
-  capabilities (`ServerEnvironment.ts`), and `ThreadHandoff.departOnce` resolves the link (one more
+  capabilities (`ServerEnvironment.ts`), and the fork's `withTrackerRows.ts` resolves the link (one more
   probe per move) and adds `forkThreadRows` to the import only when the peer names that exact
   version. An official peer, or a fork from before this change, gets exactly upstream's call, and the
   rows stay on the source. The capability is an Int, not a literal, so a newer version never fails an
@@ -2525,13 +2527,21 @@ finder lines and Decided without asking), Parked items, Artifacts and pins.
   on #33, round 2; fable, round 3). `sync` itself is unchanged for its
   callers; `syncReporting` is the same sync, also saying whether every part finished. The fence stops
   new messages, not the Tracker: see Known limits.
-- **Where it lands:** `ThreadImportService.importThread` takes an optional `afterHistory`, run inside
-  its import lock after the thread and its history are written and before the continuation is
-  sent, on every import that continues the thread: the one that wrote it, and a retry (sol and fable
-  on #33: a crash or an interrupt between the history and the rows otherwise lost them for good). The
-  project toolkit's `t3_thread_import` handler passes `ThreadDecisions.receiveHandoffRows` there when
-  the call carries rows. It takes the Tracker's per-thread lock and, in one transaction, does nothing
-  when `fork_thread_handoff_rows` says the rows were written (a retry after a finished import) or when
+- **One reading per attempt:** upstream sends an import again when its reply is lost or the peer refuses
+  an argument. The rows are read at the first send and kept by the list of messages it sent, so each
+  send of one attempt carries the same rows. A link or messages that cannot be read for them fail
+  the move (it says why, and the thread stays here); only the Tracker's own sync or read failing moves
+  it without them, logged.
+- **Where it lands:** `importsWithTrackerRows.ts` gives one import what to run before the first run
+  (`BeforeFirstRun` in `beforeFirstRun.ts`): `ThreadDecisions.receiveHandoffRows`, when the call carries
+  rows. `withBeforeFirstRun` wraps upstream's `ThreadImportService` where its layer is built and runs it
+  just before the continuation is dispatched, after the thread and its history are written, on every
+  import that continues the thread: the one that wrote it, and a retry (sol and fable on #33: a crash
+  or an interrupt between the history and the rows otherwise lost them for good). It takes one import
+  of a move at a time: a second one without rows would start the run first, and the first's rows would
+  then be refused. The owner's message or a delete can still land between the history and the rows, as
+  always: the thread then keeps what it holds, or stays deleted. `receiveHandoffRows` takes the
+  Tracker's per-thread lock and, in one transaction, does nothing when `fork_thread_handoff_rows` says the rows were written (a retry after a finished import) or when
   the thread was used since a write that failed: it has a run (its continuation started), or a pin,
   a parked item or a linked Artifact, which only its user makes there and no sync writes (fable on
   #33, round 2: the replace would delete them). Either is logged. Otherwise it replaces the thread's
@@ -2639,20 +2649,15 @@ finder lines and Decided without asking), Parked items, Artifacts and pins.
     descriptor's capabilities.
   - `packages/contracts/src/orchestratorMcp.ts`: the optional `forkThreadRows` (`Schema.Unknown`)
     last in `OrchestratorMcpThreadImportInput`.
-  - `apps/server/src/peer/handoff/ThreadHandoff.ts`: `decisions` in `make`; `conversation()` also
-    returns `messageIds`; in `departOnce`, the conversation read before the call, the link resolved,
-    and `forkThreadRows` spread last into the import input (`importArgs`, which upstream's
-    group retry reuses). Since 5941 `conversation()` also takes the subagent reports upstream adds;
-    since 6253 it splices them in before the last exchange, so `messageIds` splices the same place
-    with one `handoff-report:<n>` id per report, which no row names, and stays index for index with
-    `messages`.
-  - `apps/server/src/orchestration-v2/ThreadImportService.ts`: `afterHistory` in the input type, and
-    its call after the retry's project and link checks and (since 6559) upstream's
-    `workspace.commit`, just before `return landed === null`.
-  - `apps/server/src/mcp/toolkits/project/handlers.ts` (`Clock`, `decisions`, `messages` and `clock`
-    from `handoffClock`, the messages passed to the import, and `afterHistory` passing `clock` in
-    `t3_thread_import`) and
-    `tools.ts` (`ThreadDecisions` in the tool's dependencies).
+  - `apps/server/src/peer/handoff/ThreadHandoff.ts`: its layer line, `withTrackerRows(make)`. The fork's
+    `withTrackerRows.ts` gives it a `PeerForwarding` that adds `forkThreadRows` to `t3_thread_import`.
+    It finds each sent message's id here by role, time and text; a message with none (a subagent
+    report) gets a `handoff-report:<n>` id, which no row names.
+  - `apps/server/src/orchestration-v2/ThreadImportService.ts`: its layer line,
+    `withBeforeFirstRun(make)`.
+  - `apps/server/src/mcp/toolkits/project/handlers.ts` (`startsThreadsWithTrackerRows` in place of
+    `McpToolAccess.startsThreads` on `t3_thread_import`; it also times the history and the rows by
+    `handoffClock`) and `tools.ts` (`ThreadDecisions` in the tool's dependencies).
   - `apps/server/src/server.ts`: the `ThreadDecisions.layer` provide sits below the `ThreadHandoff`
     provide, so both ThreadHandoff and `/mcp` get it (a `Layer.provide` reaches only what is above
     it); one reference, so one instance, one lock map and one change feed.
@@ -2677,7 +2682,12 @@ finder lines and Decided without asking), Parked items, Artifacts and pins.
   without their message when it did not travel; its pins stay", "finder lines, type names and the
   read-back move with a thread", and "rows that cannot be read move without; rows that cannot be
   written leave a sync's, and a retry writes them"; `ThreadImportService.fork.test.ts` "afterHistory runs
-  on the history before the first run, a retry's too after a crash"; `handlers.fork.test.ts` "an import
+  on the history before the first run, a retry's too after a crash", "two imports of one move at once
+  write its rows once and start one first run", "a thread deleted before its rows are written is not
+  made again" and "the owner's message before the rows stays, and the move's prompt is still sent
+  once"; `ThreadHandoff.fork.test.ts` "a move sent twice carries one reading of the rows, and a later
+  pin stays here" and "a move whose rows cannot be read fails and leaves the thread here";
+  `handlers.fork.test.ts` "an import
   writes no message later than now, and takes rows it cannot read"; and the handoff test once more
   for a fork advertising another version (nothing arrives). From review round 2, in
   `ThreadDecisions.test.ts`: "a moved thread's rows from a clock ahead are timed before now there,
@@ -2704,14 +2714,20 @@ finder lines and Decided without asking), Parked items, Artifacts and pins.
   (seen to fail with the `mismatched` return taken out).
 - **Conflict guidance:** if upstream changes how `importedMessageEvents` names an imported message,
   change `importedMessageId` in `handoffRows.ts` to match (the handoff test's pin ids fail when they
-  drift). If upstream changes what `conversation()` keeps or how it caps, keep `messageIds` built in
-  the same loop as `messages`; if it moves the subagent reports ahead of the conversation or among
-  it, keep `messageIds` index for index with `messages`, a report taking a place that names no
-  message (the stopped-subagents case's pin fails until then). If upstream adds an extension field or a post-import hook to
+  drift). If upstream changes what `conversation()` writes of a
+  message (its role, time or text), change `sentMessageIds` in `withTrackerRows.ts` to match (the
+  handoff test's pins fail until then). If upstream adds an extension field or a post-import hook to
   `t3_thread_import`, move the rows onto it, keeping the capability gate unless upstream's peers
-  then accept unknown arguments. If upstream moves the import's write, keep `afterHistory` after the
-  history write and the retry's checks, inside the import lock, before `startContinuation`, on every
-  import that continues the thread. If upstream normalizes imported times itself, keep
+  then accept unknown arguments. If upstream starts the continuation another way than
+  a dispatch of `threadMoveMessageId`, move `withBeforeFirstRun` onto it: the rows go after the history
+  write and the retry's checks, before the run, on every import that continues the thread.
+  **Git will not flag this at the next upgrade:** after 6872 (#67230) upstream's import goes on in
+  the background when its request is cut (`FiberMap` in `ThreadImportService.ts`). The rows must outlive
+  the request too, or a cut move starts its run without them. They do while upstream's import runs with
+  the request's services, which is how `BeforeFirstRun` reaches it: checked on 2026-12-28 by running
+  upstream/main's file with the fork's layer line. At the upgrade add that case to
+  `ThreadImportService.fork.test.ts`: interrupt the request while the rows are held, let them go, and
+  expect the rows and one run. If upstream normalizes imported times itself, keep
   `handoffClock` mapping the rows' times with the history's in one pass, or drop it once upstream's
   rule keeps every imported time before the import's and the rows can take the same mapping. A new fork
   table keyed by thread goes into `ThreadHandoffRows`,
@@ -3969,12 +3985,13 @@ owner's accounts are switched outside T3 within minutes of a limit; the reset is
   - `apps/server/src/orchestration-v2/Orchestrator.ts`: the `usageLimitContinuationOfRunId`
     check in the message decider (no refusal before the reset; an arm's own snooze does not
     count).
-  - `apps/server/src/orchestration-v2/ProjectionStore.ts`: `resumeModel` and
-    `latestRunContinuationOfRunId` on the candidate rows; refused continuations no longer
-    counted in SQL (`refusedSourceOf` is gone) but timed by `usageLimitRecoveryResetAt`. The
-    candidates loop's decode is upstream's #65251 hunk, with `unreadableThreads` checked in its
-    `tapError` so a damaged thread warns once, and that set's clean-up beside the refused runs'
-    (6872 has #65251, so only the set is the fork's now).
+  - `apps/server/src/orchestration-v2/ProjectionStore.ts`: the candidates' row type
+    (`ForkLimitRecoveryRow`: `resumeModel` and `latestRunContinuationOfRunId`) and the service's
+    `getLimitRecoveryCandidates` entry. The query and its loop are the fork's copy in
+    `forkLimitRecoveryCandidates.ts`: refused continuations are timed by `usageLimitRecoveryResetAt`,
+    not counted in SQL, and a damaged thread warns once. Upstream's own stays in place, unused, so git
+    merges an edit to it without a word; `ProjectionStore.fork.test.ts` "upstream's candidates query is
+    the one the fork's copy was made from" fails then: carry the change over, then take the new hash.
   - `packages/shared/src/orchestrationV2ThreadError.ts`: the kept reset and the chain's bound.
   - `apps/server/src/orchestration-v2/DelegateLaunches.ts`: `roomSince`, which reads
     `accountSnapshots`, `launchKey`, `quotaBlocks` and `exhaustedUsageWindow` as they are.
@@ -4113,7 +4130,8 @@ speed up my flow"). One page answers it from stored data; it starts no agent tur
   `KeybindingsSettings.logic.ts`, `ThreadPopoutHost.tsx`, `SidebarChrome.tsx`, `AppRoot.tsx`; `ws.ts`,
   `server.ts`, `RpcAuthorization.ts`, `RpcInstrumentation.ts`, `rpc.ts`, `clientRpcPermissions.ts`,
   `packages/contracts/package.json`, `packages/client-runtime/src/state/server.ts` and `src/rpc/client.ts`;
-  `McpHttpServer.ts` and the pull request toolkit's `tools.ts` and `handlers.ts`;
+  `McpHttpServer.ts` and the pull request toolkit's `tools.ts` and `handlers.ts` (the headline's schema
+  and store are in the fork's `forkHeadline.ts` beside them);
   `SidebarUpdatePill.browser.test.tsx` (the footer's button counts);
   `apps/web/test/openApp.tsx` imports the fork's `forkAfterLaunch.ts`, which ends the launch first, so
   upstream's `ChatView.browser.test.tsx` "a draft opened with a pull request chip …" passes run alone.
@@ -4309,8 +4327,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
      it reports that is missing here gets "keep both sides"; add it with its seam once resolved.
      - Thread decisions over RPC (the fork's methods beside upstream's, each list growing at once):
        `packages/contracts/src/rpc.ts`, `packages/contracts/package.json` (since 6800 its exports
-       replace the deleted `src/index.ts`: one line per fork module, `./threadDecisions` and
-       `./phoneAlerts`), `packages/contracts/src/clientRpcPermissions.ts`, `apps/server/src/auth/RpcAuthorization.ts`,
+       replace the deleted `src/index.ts`: one line per fork module, in one block at the top),
+       `packages/contracts/src/clientRpcPermissions.ts`, `apps/server/src/auth/RpcAuthorization.ts`,
        `apps/server/src/observability/RpcInstrumentation.ts`, `apps/server/src/ws.ts`,
        `apps/server/src/server.ts`, `packages/client-runtime/src/rpc/client.ts`,
        `packages/client-runtime/src/state/server.ts`; and in tests
@@ -4335,7 +4353,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `PeerForwarding.test.ts` and `ThreadHandoff.test.ts`'s box tools need nothing of their own.
      - `t3_park` and `t3_question`, the MCP thread toolkit:
        `apps/server/src/mcp/toolkits/thread/tools.ts`,
-       `apps/server/src/mcp/toolkits/thread/handlers.ts`, and the budget they grow,
+       `apps/server/src/mcp/toolkits/thread/handlers.ts`, each spreading the fork's (`forkTools.ts`,
+       `forkHandlers.ts`) last, so agents see the fork's tools after upstream's; and the budget they grow,
        `apps/server/src/provider/agentContextBudget.fork.json`, added to upstream's by
        `agentContextBudget.fork.ts`, which `apps/server/src/provider/AgentContextBudget.test.ts`
        imports in place of upstream's `agentContextBudget.json` (and whose real graph takes `ThreadDecisions`
@@ -4352,12 +4371,14 @@ it fails instead. The steps below are what the script encodes and what stays a p
        is held by `ForkMigrations.test.ts` "refuses to start on a database a newer official build
        migrated". Since 6145 upstream's setup reads the ledger with `checkMigrations` and migrates
        only while it is behind `BUILD_MIGRATION_HEAD`, and `runMigrationsAsOwner` always takes the
-       ownership lock: the fork's `assertDatabaseNotAheadOfFork` runs just before `checkMigrations`,
-       and the setup also migrates while `hasPendingForkMigrations`. Since 6360 that branch sets
-       `temp_store = FILE` around the migration and `MEMORY` after it; the fork's condition opens it.
+       ownership lock: `Sqlite.ts` takes `checkMigrations` and `runMigrations` from
+       `ForkMigrations.ts`, which wrap upstream's: the first refuses a database ahead of the fork and
+       reports one behind when only fork migrations are left, so upstream's setup migrates (telemetry's
+       `dbMigrated` is true then too); the second runs the fork's after upstream's.
      - The deleted-thread sweep on each compaction pass (Parked items):
-       `apps/server/src/persistence/DatabaseStorage.ts` calls `sweepDeletedThreads` right after
-       upstream's `pruneEventStore` in `compact`, with its case in the fork's
+       `apps/server/src/persistence/DatabaseStorage.ts`'s layer line, `withForkSweep(make)`: the fork's
+       `decisions/withForkSweep.ts` runs `sweepDeletedThreads` right after upstream's `pruneEventStore`,
+       with its case in the fork's
        `apps/server/src/persistence/DatabaseStorage.fork.test.ts`. If upstream moves the pass, follow it.
      - `apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts`: the `T3CODE_OWNS_BOARD` line,
        in the query `env` beside `PortScanner.AGENT_THREAD_ENV`.
@@ -4452,7 +4473,7 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/web/src/components/settings/TextGeneratorsSettings.tsx`,
        `apps/web/src/components/settings/SettingsPanels.tsx`, and since 6559 the policy baseline
        `apps/server/src/policy/fixtures/current.json`.
-     - `packages/shared/package.json`: the `./sessionKit/*` subpath exports.
+     - `packages/shared/package.json`: the fork's subpath exports, in one block at the top of `exports`.
      - Tundra branding (its section, "Seams in upstream files"): `apps/desktop/src/app/DesktopEnvironment.ts`,
        `apps/desktop/src/app/DesktopAppIdentity.ts`, `scripts/build-desktop-artifact.ts`,
        `scripts/lib/brand-assets.ts`, `apps/web/src/components/T3Wordmark.tsx`,
@@ -4472,7 +4493,6 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/server/src/orchestration-v2/Orchestrator.ts`,
        `packages/client-runtime/src/operations/commands.ts`, `apps/web/src/hooks/useThreadActions.ts`,
        `packages/client-runtime/src/state/threadStatus.ts`,
-       `packages/client-runtime/src/state/threadShellUpdates.ts`,
        `packages/client-runtime/src/state/threadCommands.ts`,
        `apps/web/src/components/chat/TimelineAssistantRows.tsx`,
        `apps/web/src/components/chat/MessagesTimeline.tsx`, and `apps/web/src/components/ChatView.tsx`.
@@ -4567,7 +4587,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
      - Early resume on room (its section): `apps/server/src/orchestration-v2/usageLimitRecovery.ts`,
        `apps/server/src/orchestration-v2/UsageLimitRecoveryWorker.test.ts` (`ProviderRegistry.layerEmpty`)
        and `apps/server/src/orchestration-v2/ProjectionStore.test.ts` (two fields a candidate row has).
-     - Tooling: `vite.config.ts` and `knip.jsonc` (rule 4's exemptions; `knip.jsonc` also lists the
+     - Tooling: `vite.config.ts` and `knip.jsonc` (rule 4's exemptions, `knip.jsonc`'s in the root `ignoreIssues`;
+       it also lists the
        upgrade workflow as an entry of `evals`; since 6559 the lint exemptions sit at the end of
        `vite.config.ts`'s exported `lintIgnorePatterns`, which `vite.i18n-audit.config.ts` shares),
        and `AGENTS.md` (the pointer to this file).
@@ -4677,7 +4698,7 @@ it fails instead. The steps below are what the script encodes and what stays a p
      before its unknown-kind branch, and `apps/mobile/vite.config.ts` lists its case,
      `ComposerContextSheet.parked.test.tsx`, among its React tests, beside
      `ComposerEditor.ios.fork.test.tsx` (that paste). `t3_park`'s `kind` in
-     `thread/tools.ts` takes `ThreadParkedKindWord`. In tests: `answerStreamRpc`
+     `thread/forkTools.ts` takes `ThreadParkedKindWord`. In tests: `answerStreamRpc`
      (a subscription the test pushes snapshots into), `runningRun`, `userItem`, `threadWithQuestion`
      and `emitThreadEvent` are in the fork's `apps/web/test/forkEnvironment.ts`, and a thread's
      `delegateOf` (a subagent `delegate_task` started, which has a composer, unlike
@@ -4712,7 +4733,7 @@ it fails instead. The steps below are what the script encodes and what stays a p
    - Since 6800 `@t3tools/contracts` has no root export (upstream #64051) and the lint refuses named
      imports from Effect's barrels (#64050): fork code imports `@t3tools/contracts/<module>` and
      `import * as X from "effect/<area>/X"`. A new fork contracts module needs its line in
-     `packages/contracts/package.json`'s `exports`.
+     `packages/contracts/package.json`'s `exports`, in the fork's block at the top.
 4. **On a conflict, re-apply the intent, not the old hunk.** If upstream rebuilt a seam the fork used
    (for example, the right panel's surfaces or the composer's slash commands), attach the feature to
    the new seam the way upstream's own features now do, and record the change here.
