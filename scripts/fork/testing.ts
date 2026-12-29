@@ -158,7 +158,8 @@ export const verifiableFork = (): Files => {
 };
 /**
  * A vp that starts no Vitest: it reports each test file as its text says. Every run is a line of the
- * log it returns. `hold` in the repo's parent folder makes package b hang, in a child of its own.
+ * log it returns. `hold` in the repo's parent folder makes package b hang, in a child of its own; no
+ * Vitest project includes a file under `unlisted/`.
  */
 export const fakeVp = (dir: string): string => {
   const parent = NodePath.dirname(dir);
@@ -185,7 +186,8 @@ if (args[0] === "i") {
   log("check");
   process.exitCode = fs.existsSync(path.join(root, "bad-types.ts")) ? 1 : 0;
 } else if (args[1] === "list") {
-  for (const file of tests(root)) console.log("[root] " + path.relative(root, file));
+  for (const file of tests(root))
+    if (!file.includes("unlisted")) console.log("[root] " + path.relative(root, file));
 } else {
   const pkg = args.includes("--filter") ? args[args.indexOf("--filter") + 1] : null;
   const named = args.filter((arg) => path.isAbsolute(arg));
