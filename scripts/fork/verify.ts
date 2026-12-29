@@ -8,7 +8,16 @@ import * as NodePath from "node:path";
 import { checkChanged } from "./checks.ts";
 import { readCi } from "./ci.ts";
 import { DIFF, diffBodies, git, gitTry, lines, ROOT_DIR } from "./git.ts";
-import { droppedBy, lost, lostNames, testTitles, type Dropped } from "./losses.ts";
+import {
+  droppedBy,
+  filesLost,
+  lost,
+  nowAt,
+  titlesLost,
+  type Dropped,
+  type Files,
+  type Side,
+} from "./losses.ts";
 import { conflictsOf, GENERATED, withDrivers } from "./merge.ts";
 import { stoppedTests } from "./stopped.ts";
 import {
@@ -150,8 +159,7 @@ const patchOf = (from: string, to: string): Patch => ({
     line.startsWith("-\t-\t") ? [line.slice(4)] : [],
   ),
 });
-/** What a commit or a tree holds at each path: its mode and its object. */
-const treeOf = (ref: string): ReadonlyMap<string, string> =>
+const treeOf = (ref: string): Files =>
   new Map(
     git("ls-tree", "-r", "-z", ref)
       .split("\0")
@@ -161,15 +169,6 @@ const treeOf = (ref: string): ReadonlyMap<string, string> =>
         return [entry.slice(at + 1), entry.slice(0, at)] as const;
       }),
   );
-/** One side of a merge, against the base. */
-interface Side {
-  readonly files: ReadonlyMap<string, string>;
-  /** Every path it added, changed or removed. */
-  readonly changed: ReadonlyArray<string>;
-  /** Files it moved, by their path at the base, and those paths by where it moved them. */
-  readonly moved: ReadonlyMap<string, string>;
-  readonly movedFrom: ReadonlyMap<string, string>;
-}
 const sideOf = (base: string, ref: string): Side => {
   const moved = lines(
     git("-c", "core.quotePath=false", "diff", "-M", "--diff-filter=R", "--name-status", base, ref),
@@ -197,50 +196,29 @@ const lossProblems = (sides: {
 }): string[] => {
   const { base, before, target, fork, upstream, dropped } = sides;
   const now = treeOf("HEAD");
-  const upstreamHad = treeOf(base);
-  const merged = treeOf(sides.merge.tree);
-  const nowAt = (path: string, other: Side) =>
-    now.has(path) ? path : (other.moved.get(path) ?? path);
-  /**
-   * The files whose change by `one` HEAD has nothing of: the other side's stands there, or one that
-   * `one` had removed. git's own merge is the judge of what nobody lost; mergiraf's is not, as
-   * no one has read it.
-   */
-  const changesGone = (one: Side, other: Side) =>
-    one.changed.flatMap((path) => {
-      const file = nowAt(path, other);
-      const here = now.get(file);
-      if (here === undefined || GENERATED.includes(file)) return [];
-      if (here === merged.get(file) && !sides.merge.conflicts.includes(file)) return [];
-      return !one.files.has(path) ||
-        [file, one.movedFrom.get(path) ?? path].some((at) => other.files.get(at) === here)
-        ? [file]
-        : [];
-    });
-  const forkFiles = fork.changed
-    .filter((path) => fork.files.has(path))
-    .map((path) => nowAt(path, upstream));
-  // What the fork had dropped before the merge stays dropped.
-  const theirs = [...upstream.files.keys()].filter(
-    (file) => fork.files.has(file) || !upstreamHad.has(file),
-  );
-  const gone = [...theirs, ...forkFiles].filter((file) => !now.has(file));
+  const { gone, forks, upstreams } = filesLost({
+    base: treeOf(base),
+    fork,
+    upstream,
+    head: now,
+    merged: treeOf(sides.merge.tree),
+    conflicts: sides.merge.conflicts,
+  });
   const paths = (files: ReadonlyArray<string>, what: string) =>
     [...new Set(files)].filter((file) => !dropped.path(file, what)).toSorted();
   const titles = new Set([
     ...lines(git("-c", "core.quotePath=false", ...DIFF, "--name-only", target, "HEAD")),
-    ...forkFiles,
+    ...fork.changed.map((path) => nowAt(path, now, upstream)),
   ])
     .values()
     .filter((file) => isTestFile(file) && now.has(file))
     .flatMap((file) => {
       const old = upstream.movedFrom.get(file) ?? file;
-      const names = (text: string | null) => testTitles(text ?? "");
-      return lostNames({
-        base: names(textAt(base, old)),
-        before: names(textAt(before, old)),
-        target: names(textAt(target, file)),
-        head: names(textAt("HEAD", file)),
+      return titlesLost({
+        base: textAt(base, old),
+        before: textAt(before, old),
+        target: textAt(target, file),
+        head: textAt("HEAD", file),
       })
         .filter((title) => !dropped.title(file, title, "the test is gone"))
         .map((title) => `${file}::${title}`);
@@ -255,11 +233,11 @@ const lossProblems = (sides: {
       `${lostFiles.length} files of upstream's or the fork's are gone; name each one meant to go with --dropped <path>`,
     ),
     ...problem(
-      paths(changesGone(fork, upstream), "the fork's edit is gone"),
+      paths(forks, "the fork's edit is gone"),
       "the fork's edit to these is gone, whole (or a file it had removed is back): put it back, or name the file with --dropped <path>",
     ),
     ...problem(
-      paths(changesGone(upstream, fork), "upstream's change is gone"),
+      paths(upstreams, "upstream's change is gone"),
       "upstream's change to these is gone, whole (or a file it removed is still here): take it in, or name the file with --dropped <path>",
     ),
     ...problem(
@@ -516,6 +494,7 @@ export const verifyMerge = async (options: {
     onGitHub: ci.kind === "run",
     changed: new Set(changed.map((change) => change.path).filter(isTestFile)),
     oldPath,
+    textNow: (file) => NodeFS.readFileSync(NodePath.join(ROOT_DIR, file), "utf8"),
     textAt,
     at: elsewhere,
     askAll: togetherAsker(progress, save, beside, ask),
