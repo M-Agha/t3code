@@ -712,11 +712,12 @@ describe("verify, with GitHub's run of the commit", () => {
             files: { [mac]: { any: "passed", mac: "skipped" }, [stray]: { mac: "skipped" } },
           },
         ]);
-        // A push of the same commit to another branch has a newer run going: the ended one answers.
+        // Newer runs of the same commit, one still going and one cancelled: the one that ended answers.
         const runs = NodePath.join(dir, "../github/7/runs");
         const [ended] = JSON.parse(read(runs));
         const going = { ...ended, databaseId: 9, status: "in_progress", conclusion: "" };
-        NodeFS.writeFileSync(runs, JSON.stringify([going, ended]));
+        const cancelled = { ...ended, databaseId: 10, conclusion: "cancelled" };
+        NodeFS.writeFileSync(runs, JSON.stringify([going, cancelled, ended]));
         const { status, out } = verify([]);
         expect(status, out).toBe(0);
         expect(out).toContain("https://github.com/someone/fork/actions/runs/7");
