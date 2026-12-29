@@ -89,6 +89,9 @@ it.layer(NodeServices.layer)("build-desktop-artifact, the fork's build", (it) =>
             Effect.map(({ mac }) => JSON.stringify(mac)),
           );
         const fork = yield* macOf("0.1.19-fork.20261229.6992.1");
+        // The rest of upstream's Mac config stays, permission texts and links included.
+        assert.include(fork, "NSMicrophoneUsageDescription");
+        assert.include(fork, '"schemes":["http","https"]');
         assert.include(fork, '"icon":"icon.icns"');
         assert.notInclude(fork, "Assets.car");
         assert.notInclude(fork, "CFBundleIconName");
