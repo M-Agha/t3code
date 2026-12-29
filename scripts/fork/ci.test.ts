@@ -104,13 +104,17 @@ describe("what GitHub leaves to the Mac", () => {
         "a/ran.test.ts": { ...none, passed: ["x"] },
         "a/mac.test.ts": { ...none, passed: ["x"], skipped: ["y"] },
       },
-      ["a/ran.test.ts", "a/mac.test.ts", "b/new.test.ts", "stray.test.ts"],
-      (file) => (file.includes("/") ? file.slice(0, 1) : null),
+      ["a/ran.test.ts", "a/mac.test.ts", "b/new.test.ts", "stray.test.ts", "t3/s.ts", "web/w.ts"],
+      (file) =>
+        file.startsWith("web/") ? "@t3tools/web" : file.includes("/") ? file.split("/")[0]! : null,
       "/repo",
     );
-    expect(units.map(({ pkg, args }) => ({ pkg, args }))).toEqual([
-      { pkg: "a", args: ["/repo/a/mac.test.ts"] },
-      { pkg: "b", args: ["/repo/b/new.test.ts"] },
+    // The server runs one file at a time, so it takes one slot; web keeps to its four pages.
+    expect(units.map(({ pkg, args, slots }) => ({ pkg, args, slots }))).toEqual([
+      { pkg: "a", args: ["/repo/a/mac.test.ts"], slots: 4 },
+      { pkg: "b", args: ["/repo/b/new.test.ts"], slots: 4 },
+      { pkg: "t3", args: ["/repo/t3/s.ts"], slots: 1 },
+      { pkg: "@t3tools/web", args: ["--maxWorkers=4", "/repo/web/w.ts"], slots: 4 },
     ]);
   });
   it("answers for the tests GitHub skipped, and clears no failure GitHub saw", () => {
@@ -129,5 +133,6 @@ describe("what GitHub leaves to the Mac", () => {
       error: null,
     });
     expect(fill({ ...none, error: "threw" }, here).error).toBe("threw");
+    expect(fill(there, { ...none, error: "threw here" }).error).toBe("threw here");
   });
 });

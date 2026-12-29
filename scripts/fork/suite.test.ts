@@ -9,6 +9,7 @@ import {
   inSlots,
   nodeEnv,
   readReport,
+  requireVp,
   savedProgress,
   saveProgress,
   sortFailures,
@@ -42,6 +43,7 @@ describe("Vitest's report", () => {
         ],
       },
       { name: at("zz-broken"), status: "failed", message: "boom\nline 2", assertionResults: [] },
+      { name: at("zz-silent"), status: "failed", message: "", assertionResults: [] },
       {
         name: at("zz-unhandled"),
         status: "passed",
@@ -62,6 +64,12 @@ describe("Vitest's report", () => {
           error: null,
         },
         [file("zz-broken")]: { passed: [], skipped: [], failed: [], error: "boom" },
+        [file("zz-silent")]: {
+          passed: [],
+          skipped: [],
+          failed: [],
+          error: "failed with no failed test",
+        },
         [file("zz-unhandled")]: { passed: ["passes"], skipped: [], failed: [], error: null },
       },
     });
@@ -91,6 +99,12 @@ describe("Vitest's report", () => {
     const read = readReport(report, output, root);
     expect(read?.files[file("zz-unhandled")]?.error).toBe("outside every test: Error: boom one");
     expect(read?.homeless).toEqual(["Unknown Error: just text"]);
+    // A run from the root names the file from there.
+    const fromRoot = output.replace(
+      '"src/zz-',
+      `"${file("zz-unhandled").replace("unhandled.test.ts", "")}`,
+    );
+    expect(readReport(report, fromRoot, root)?.homeless).toEqual(["Unknown Error: just text"]);
   });
   it("keeps both runs of a file two Vitest projects include", () => {
     const one = (status: string) => ({
@@ -124,6 +138,32 @@ describe("what every child runs with", () => {
       "/checkout/node_modules/.bin",
       "/usr/bin",
     ]);
+  });
+});
+
+describe("the checkout's vp", () => {
+  it("is refused with its reason when it is missing or does not start", () => {
+    const exit = vi.spyOn(process, "exit").mockImplementation((code) => {
+      throw new Error(`exit ${code}`);
+    });
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "upstream-sync-vp-"));
+    const refused = (script: string | null) => {
+      const vp = NodePath.join(dir, "node_modules/.bin/vp");
+      NodeFS.mkdirSync(NodePath.dirname(vp), { recursive: true });
+      if (script !== null) NodeFS.writeFileSync(vp, `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+      expect(() => requireVp(dir)).toThrow("exit 2");
+      return error.mock.lastCall?.[0];
+    };
+    try {
+      expect(refused(null)).toContain("ENOENT");
+      expect(refused("echo 'no Node 26 here' >&2; exit 3")).toContain("(no Node 26 here)");
+      expect(refused("exit 3")).toContain("(exit 3)");
+    } finally {
+      NodeFS.rmSync(dir, { recursive: true, force: true });
+      exit.mockRestore();
+      error.mockRestore();
+    }
   });
 });
 
@@ -179,8 +219,9 @@ describe("whose failure it is", () => {
     expect(sort(broken, broken, broken).upstream).toEqual([null]);
     expect(sort(broken, broken, run({ error: "another" })).fresh).toEqual([null]);
     expect(sort(broken, run({ passed: ["t"] }), null).unsteady).toEqual([null]);
-    // It reported nothing at all alone: that is no pass.
+    // It reported nothing at all alone, or wrote no report: neither is a pass.
     expect(sort(broken, run({}), null).fresh).toEqual([null]);
+    expect(sort(broken, null, null).fresh).toEqual([null]);
   });
 });
 
