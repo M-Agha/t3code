@@ -29,6 +29,11 @@ const SWAPS: ReadonlyArray<Swap> = [
     names: ["draftContextRecords", "hydrateQueuedEditContext", "recoverQueuedMessageEdit"],
     importers: ["components/chat/parkedQueuedEdit.ts"],
   },
+  {
+    original: "components/RightPanelSheet",
+    use: "components/ForkRightPanelSheet",
+    importers: ["components/ForkRightPanelSheet.tsx"],
+  },
   { original: "components/T3Wordmark", use: "components/TundraMark", importers: [] },
 ];
 

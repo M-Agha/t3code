@@ -1,10 +1,6 @@
-import { useRouter } from "@tanstack/react-router";
 import { T } from "gt-react";
-import { type ReactNode, useEffect, useEffectEvent } from "react";
+import { type ReactNode } from "react";
 
-import { isSheetStep, useBackClosesSheet } from "../hooks/useBackClosesSheet";
-import { useMediaQuery } from "../hooks/useMediaQuery";
-import { usePinnedJumpStore } from "./chat/pinnedJumpStore";
 import { Sheet, SheetHeader, SheetPopup, SheetTitle } from "./ui/sheet";
 
 export function RightPanelSheet(props: {
@@ -12,15 +8,10 @@ export function RightPanelSheet(props: {
   children: ReactNode;
   open: boolean;
   onClose: () => void;
-  /** The panel's thread: a pinned jump into another thread's chat leaves this sheet open. */
-  threadKey: string;
 }) {
-  // Fork (Tundra on the phone): Back closes the Tracker (any right panel shown as a sheet).
-  useBackClosesSheet(props.open, props.onClose);
-  useCloseOnJumpIntoChat(props.open, props.threadKey, props.onClose);
   return (
     <Sheet
-      swipeToClose="right"
+      swipeToClose="right" // Fork (Tundra on the phone)
       open={props.open}
       onOpenChange={(open, eventDetails) => {
         if (open) return;
@@ -47,32 +38,4 @@ export function RightPanelSheet(props: {
       </SheetPopup>
     </Sheet>
   );
-}
-
-/**
- * Fork (Tundra on the phone): on a touch screen, a jump into the chat (a navigation, or a pinned
- * jump into this panel's thread) closes the sheet over it; another sheet's own step is no jump.
- * FORK.md, "Back closes an open sheet".
- */
-function useCloseOnJumpIntoChat(open: boolean, threadKey: string, close: () => void) {
-  const router = useRouter();
-  const coarsePointer = useMediaQuery({ pointer: "coarse" });
-  const onJump = useEffectEvent(close);
-  const active = open && coarsePointer;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens to the router's history and the pinned-jump store while the sheet is open, to close it on a jump
-  useEffect(() => {
-    if (!active) return;
-    const offHistory = router.history.subscribe(({ location, action }) => {
-      if (action.type !== "PUSH" && action.type !== "REPLACE") return;
-      if (!isSheetStep(location.state)) onJump();
-    });
-    const offJump = usePinnedJumpStore.subscribe((state, previous) => {
-      if (state.jump === null || state.jump === previous.jump) return;
-      if (state.jump.threadKey === threadKey) onJump();
-    });
-    return () => {
-      offHistory();
-      offJump();
-    };
-  }, [active, router, threadKey]);
 }
