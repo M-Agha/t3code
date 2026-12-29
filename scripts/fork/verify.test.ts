@@ -836,11 +836,12 @@ describe("verify, in a repo of its own", () => {
 describe("verify, with GitHub's run of the commit", () => {
   const must = { "pkgs/a/must.test.ts": { "guard > holds": "passed" } };
   const suiteOf = (out: string) => out.slice(out.indexOf("== The suite, sorted"));
+  const owed = (out: string) => out.slice(out.indexOf("verify FAILED:"));
   it("reads it in place of the suite, and runs here only what it skipped or left out", () => {
     const mac = "pkgs/b/fixture/deep/mac.test.ts";
     const stray = "stray/mac.test.ts";
     mergedRepo(
-      ({ dir, log, verify, onGitHub }) => {
+      ({ log, verify, onGitHub }) => {
         onGitHub([
           { name: "Server 1", files: { ...must, "pkgs/a/a.test.ts": { adds: "passed" } } },
           {
@@ -849,11 +850,11 @@ describe("verify, with GitHub's run of the commit", () => {
           },
         ]);
         // Newer runs of the same commit, one still going and one cancelled: the one that ended answers.
-        const runs = NodePath.join(dir, "../github/7/runs");
-        const [ended] = JSON.parse(read(runs));
-        const going = { ...ended, databaseId: 9, status: "in_progress", conclusion: "" };
-        const cancelled = { ...ended, databaseId: 10, conclusion: "cancelled" };
-        NodeFS.writeFileSync(runs, JSON.stringify([going, cancelled, ended]));
+        const none = [
+          { name: "Packages", files: null, conclusion: "cancelled", waits: true },
+        ] as const;
+        onGitHub(none, { databaseId: 8, conclusion: "cancelled" });
+        onGitHub(none, { databaseId: 9, status: "in_progress", conclusion: "" });
         const { status, out } = verify([]);
         expect(status, out).toBe(0);
         expect(out).toContain("https://github.com/someone/fork/actions/runs/7");
@@ -913,20 +914,78 @@ GitHub's Mac 3 still waits for a runner: not read, its files run here.
 `);
         expect(logged(log)).toEqual(["check", `run b ${mac}`]);
 
-        // It passes here all the same: what fails there alone is a clean Mac's to say. That a Linux job
-        // has no report, so that the run is not read, does not hide it.
+        // It passes here all the same: what fails there alone is a clean Mac's to say. That no Linux job
+        // can be read, for whatever reason, does not hide it. GitHub reruns no job of a run that still
+        // waits.
         const failed = { name: "Mac 2", files: { [mac]: { mac: "failed" } }, runner };
-        for (const packages of [linux, { ...linux, files: null }]) {
+        for (const [packages, why] of [
+          [linux, "Read from"],
+          [{ ...linux, files: null }, "Packages has no report"],
+          [{ ...linux, withheld: true }, "It runs here: gh api repos/someone/fork/"],
+          [{ ...linux, files: {} }, "Packages's report names no test file"],
+        ] as const) {
           onGitHub([packages, failed, waits], going);
           const { status, out } = verify(["--resume"]);
+          expect(out).toContain(why);
           expect(status, out).toBe(1);
-          expect(out.slice(out.indexOf("verify FAILED:"))).toContain(
-            "- [ ] GitHub's Mac 2 failed: read https://github.com/someone/fork/actions/runs/7/job/701, then gh run rerun 7 --failed -R someone/fork, and verify --resume once it has ended\n",
+          expect(owed(out)).toContain(
+            "- [ ] GitHub's Mac 2 failed: read https://github.com/someone/fork/actions/runs/7/job/701, then gh run cancel 7 -R someone/fork and gh run rerun 7 --failed -R someone/fork, and verify --resume once it has ended, or name it with --dropped 'Mac 2'\n",
           );
         }
+        // No runner may ever come: the agent can take it on itself, by the job's name.
+        const accepted = verify(["--resume", "--dropped", "Mac 2"]);
+        expect(accepted.status, accepted.out).toBe(0);
+        expect(accepted.out).toContain("- [ ] Mac 2: GitHub's job failed\n");
       },
       { fork: { [mac]: 'it("mac", "pass");\n' } },
     );
+  });
+  it("holds a red job of GitHub's until a later one of its name passed, in any attempt or run", () => {
+    mergedRepo(({ dir, verify, onGitHub }) => {
+      const files = {
+        ...must,
+        "pkgs/a/a.test.ts": { adds: "passed" },
+        "pkgs/b/b.test.ts": { builds: "passed" },
+      };
+      const linux = { name: "Packages", files };
+      const mac = { name: "Mac 2", files: null, runner: "macos-26" };
+      const red = { ...mac, conclusion: "failure" };
+      const unrun = { ...mac, conclusion: "cancelled", waits: true } as const;
+      const says = (...args: string[]) => {
+        const { status, out } = verify(["--resume", ...args]);
+        return `${status}\n${out.includes("verify FAILED:") ? owed(out) : out}`;
+      };
+      const rerun = (id: number, job: number) =>
+        `read https://github.com/someone/fork/actions/runs/${id}/job/${job}, then gh run rerun ${id} --failed -R someone/fork, and verify --resume once it has ended`;
+      verify([]);
+
+      // As run 52575102192 had it: a rerun whose job on a Mac got no runner.
+      onGitHub([linux, red, { ...linux, attempt: 2 }, { ...unrun, attempt: 2 }]);
+      expect(says()).toContain(
+        `1\nverify FAILED:\n- [ ] GitHub's Mac 2 failed, and a later one never ran (cancelled, no runner took it): ${rerun(7, 701)}`,
+      );
+      // A red Linux job that cannot be read is no less red: this Mac skips Linux's own tests.
+      onGitHub([{ ...linux, files: null, conclusion: "failure" }]);
+      expect(says()).toContain(
+        `1\nverify FAILED:\n- [ ] GitHub's Packages failed: ${rerun(7, 700)}`,
+      );
+
+      // A landing by fast-forward starts a second run of the commit, which is the one that is read.
+      onGitHub([linux, red]);
+      onGitHub([linux, unrun], { databaseId: 9 });
+      expect(says()).toContain(
+        `1\nverify FAILED:\n- [ ] GitHub's Mac 2 failed, and a later one never ran (cancelled, no runner took it): ${rerun(7, 701)}`,
+      );
+      onGitHub([linux, { ...mac, conclusion: "success" }], { databaseId: 9 });
+      expect(says()).toMatch(/^0\n[^]*GitHub's Mac 2 passed: not read, its files run here\.\n/);
+
+      // Without the list of its jobs, nobody knows whether one is red.
+      NodeFS.rmSync(NodePath.join(dir, "../github/9/jobs"));
+      expect(says()).toMatch(
+        /^1\nverify FAILED:\n- \[ \] GitHub's jobs cannot be told: verify --resume once gh answers, or name it with --dropped 'jobs'\n/,
+      );
+      expect(says("--dropped", "jobs")).toMatch(/^0\n/);
+    });
   });
   it("asks this Mac whose each failure is, and lets none pass that it cannot repeat", () => {
     mergedRepo(
@@ -1175,7 +1234,7 @@ This error originated in "b.test.ts" test file. It`;
       expect(logged(log).slice(1).toSorted()).toEqual(["run a", "run b"]);
 
       NodeFS.rmSync(NodePath.join(dir, "../github/7/jobs"));
-      const unread = verify([]);
+      const unread = verify(["--dropped", "jobs"]);
       expect(unread.status, unread.out).toBe(0);
       expect(unread.out).toMatch(/It runs here: gh api repos\/someone\/fork\/.* failed: cat: /);
 
