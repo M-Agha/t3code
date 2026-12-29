@@ -14,10 +14,11 @@ const spies = () => ({ onClose: vi.fn(), onDrag: vi.fn(), onPointerCancel: vi.fn
 function TestSheet({
   side,
   durationMs,
+  className = "",
   onClose,
   onDrag,
   onPointerCancel,
-}: ReturnType<typeof spies> & { side: "left" | "right"; durationMs?: number }) {
+}: ReturnType<typeof spies> & { side: "left" | "right"; durationMs?: number; className?: string }) {
   const [open, setOpen] = useState(true);
   return (
     <>
@@ -36,7 +37,7 @@ function TestSheet({
           side={side}
           keepMounted
           showCloseButton={false}
-          className="w-80"
+          className={`w-80 ${className}`}
           {...(durationMs === undefined ? {} : { transitionDurationMs: durationMs })}
         >
           <SheetTitle>Panel</SheetTitle>
@@ -81,7 +82,11 @@ function TestSheet({
 
 async function openSheet(
   side: "left" | "right" = "right",
-  options: { readonly touch?: boolean; readonly durationMs?: number } = {},
+  options: {
+    readonly touch?: boolean;
+    readonly durationMs?: number;
+    readonly className?: string;
+  } = {},
 ) {
   const stack = new AsyncDisposableStack();
   const style = document.createElement("style");
@@ -390,6 +395,25 @@ it("with reduced motion a swipe closes and springs back without a slide", async 
   await swipe(sheet.on("plain", -120), sheet.on("plain", 80), { stepMs: 40 });
   await vi.waitFor(() => expect(sheet.onClose.mock.calls).toEqual([["swipe"]]));
   expect(started).not.toHaveBeenCalled();
+});
+
+// The caller's own transition gives way: the swipe's slide is not its to change. With a mouse alone the
+// sheet is upstream's, and the caller's wins.
+it.each([
+  [{ touch: true }, "opacity, translate, transform", "0.2s"],
+  [{ touch: true, durationMs: 0 }, "transform", "0.2s"],
+  [{ touch: false }, "color", "1s"],
+] as const)("a caller's transition classes, on %o", async (options, property, duration) => {
+  await using sheet = await openSheet("right", {
+    ...options,
+    className: "transition-[color] duration-1000",
+  });
+  const { transitionProperty, transitionDuration, width } = getComputedStyle(sheet.popup);
+  expect({ transitionProperty, transitionDuration, width }).toEqual({
+    transitionProperty: property,
+    transitionDuration: duration,
+    width: "320px",
+  });
 });
 
 it("leaves faster after a flick", async () => {

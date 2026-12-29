@@ -1,4 +1,4 @@
-// oxlint-disable t3code/no-mock-soup-in-tests -- cases that stood in ChatView.browser.test.tsx, with the two mocks upstream grandfathers there (legacy-mock-soup-allowlist.json).
+// oxlint-disable t3code/no-mock-soup-in-tests -- cases that stood in ChatView.browser.test.tsx, with the two mocks upstream grandfathers there (legacy-mock-soup-allowlist.json); and one spy that runs the real hook.
 // Fork: the fork's cases of the whole chat view, beside upstream's ChatView.browser.test.tsx.
 import {
   scopeProjectRef,
@@ -14,23 +14,37 @@ import {
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   EnvironmentId,
+  MessageId,
   NodeId,
   ProjectId,
   ProviderThreadId,
   ProviderTurnId,
+  RunId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import { CatchUpError, CatchUpReading, type CatchUpSendInput } from "@t3tools/contracts/catchUp";
-import type { OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV2";
+import type { VcsStatusStreamEvent } from "@t3tools/contracts/git";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import type {
+  ThreadDecisionQuestion,
+  ThreadDecisionsSnapshot,
+} from "@t3tools/contracts/threadDecisions";
 import { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
@@ -43,15 +57,19 @@ import { environmentCatalog } from "~/connection/catalog";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { serverEnvironment } from "~/state/server";
+import { environmentSession, readEnvironmentScope } from "~/state/session";
 import { composerTargetKey, DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { chatThreadOf } from "~/pushAlerts/phoneAlerts.logic";
 import { focusRaisesKeyboardQuery } from "~/lib/focusKeyboard";
 import { isRightPanelOpen, useRightPanelStore } from "~/rightPanelStore";
 import { UNDO_MS, usePressedActions } from "~/components/catchUp/pressedActions";
+import { armFreshSession, disarmFreshSession } from "~/components/chat/freshSessionArms";
+import { useForkChatView } from "~/components/chat/useForkChatView";
 import { pendingDraftWork } from "~/components/chat/pendingDraftWork";
 import { usePinnedJumpStore } from "~/components/chat/pinnedJumpStore";
 import {
   CLAUDE_PROVIDER,
+  CODEX_PROVIDER,
   ENVIRONMENT_ID,
   answerRpc,
   dispatchedCommands,
@@ -62,8 +80,8 @@ import {
 } from "../../test/fakeEnvironment";
 import { __resetLaunchThreadForTests } from "~/lastShownThread";
 import { openApp } from "../../test/forkApp";
-import { answerStreamRpc, emitThreadEvent } from "../../test/forkEnvironment";
-import { serverTakesNoFiles } from "../../test/forkFixtures";
+import { answerStreamRpc, emitThreadEvent, threadWithQuestion } from "../../test/forkEnvironment";
+import { type ForkFakeThread, serverTakesNoFiles } from "../../test/forkFixtures";
 import {
   DESKTOP,
   emulateDevice,
@@ -76,7 +94,7 @@ import {
   swipe,
 } from "../../test/touchDevice";
 import appCss from "../index.css?inline";
-import { act, fakeTimers, render } from "../../test/render";
+import { act, fakeTimers, render, stubGlobal } from "../../test/render";
 import { PanelLayoutControls } from "~/components/chat/PanelLayoutControls";
 
 const PNG = Uint8Array.from(
@@ -136,6 +154,9 @@ vi.mock(import("~/lib/imageCompression"), async (original) => {
     },
   };
 });
+
+// A spy, for the cases of what ChatView gives the hook: it records each call and runs the real hook.
+vi.mock("~/components/chat/useForkChatView", { spy: true });
 
 /** The browser's own clipboard, with the page's leave to read it as given, until disposed. */
 async function clipboardAccess(setting: "granted" | "denied"): Promise<AsyncDisposable> {
@@ -2204,22 +2225,18 @@ it("a thread with a reply since the last visit opens with a New divider above it
   await expect.element(page.getByRole("separator", { name: /^New/ })).toBeVisible();
 });
 
-// Fork (Prompt cache): the chat hands the thread details the cache its newest provider turn reports.
-it("the thread details say that the prompt cache of the thread's last turn is cold", async () => {
-  const claude = {
-    driver: ProviderDriverKind.make("claudeAgent"),
-    instanceId: ProviderInstanceId.make("claudeAgent"),
-  };
-  const history = threadWithHistory("thread-prompt-cache", 1, {
-    instanceId: claude.instanceId,
-    model: "claude-opus-4-6",
-  });
-  const at = DateTime.makeUnsafe("2026-03-17T19:12:28.000Z");
-  const usage = { usedTokens: 50_000, maxTokens: 200_000 };
+const CLAUDE = ProviderInstanceId.make("claudeAgent");
+const CLAUDE_SELECTION = { instanceId: CLAUDE, model: "claude-opus-4-6" };
+const TURN_AT = DateTime.makeUnsafe("2026-03-17T19:12:28.000Z");
+const CONTEXT_USAGE = { usedTokens: 50_000, maxTokens: 200_000 };
+
+/** A one-turn thread on Claude, with the provider's own thread behind it. */
+function claudeThread(name: string) {
+  const history = threadWithHistory(name, 1, CLAUDE_SELECTION);
   const providerThread: OrchestrationV2ProviderThread = {
-    id: ProviderThreadId.make("provider-thread-prompt-cache"),
-    driver: claude.driver,
-    providerInstanceId: claude.instanceId,
+    id: ProviderThreadId.make(`provider-${name}`),
+    driver: ProviderDriverKind.make("claudeAgent"),
+    providerInstanceId: CLAUDE,
     providerSessionId: null,
     appThreadId: history.id,
     ownerNodeId: null,
@@ -2231,17 +2248,21 @@ it("the thread details say that the prompt cache of the thread's last turn is co
     handoffIds: [],
     forkedFrom: null,
     pendingBackgroundTasks: [],
-    contextUsage: usage,
+    contextUsage: CONTEXT_USAGE,
     nativeMetadata: null,
     goal: null,
-    createdAt: at,
-    updatedAt: at,
+    createdAt: TURN_AT,
+    updatedAt: TURN_AT,
   };
-  using _environment = installFakeEnvironment([{ ...history, providerThreads: [providerThread] }], {
-    providers: [CLAUDE_PROVIDER],
-  });
+  return { ...history, providerThreads: [providerThread] };
+}
+
+// Fork (Prompt cache): the chat hands the thread details the cache its newest provider turn reports.
+it("the thread details say that the prompt cache of the thread's last turn is cold", async () => {
+  const thread = claudeThread("thread-prompt-cache");
+  using _environment = installFakeEnvironment([thread], { providers: [CLAUDE_PROVIDER] });
   await using _device = await emulateDevice(DESKTOP, { touch: false });
-  await using _app = await openApp(`/${ENVIRONMENT_ID}/${history.id}`);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
   // The Context block is off by default.
   await act(() =>
     __setClientSettingsForTests({
@@ -2250,21 +2271,21 @@ it("the thread details say that the prompt cache of the thread's last turn is co
       threadDetailsUsageEnabled: true,
     }),
   );
-  await expect.element(page.getByText(`Answer 0 for ${history.id}.`)).toBeVisible();
-  await emitThreadEvent(history.id, {
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  await emitThreadEvent(thread.id, {
     type: "provider-turn.updated",
     payload: {
       id: ProviderTurnId.make("provider-turn-prompt-cache"),
-      providerThreadId: providerThread.id,
+      providerThreadId: thread.providerThreads[0]!.id,
       nodeId: NodeId.make("node-prompt-cache"),
       runAttemptId: null,
       nativeTurnRef: null,
       ordinal: 1,
       status: "completed",
-      startedAt: at,
-      completedAt: at,
+      startedAt: TURN_AT,
+      completedAt: TURN_AT,
       tokenUsage: {
-        ...usage,
+        ...CONTEXT_USAGE,
         inputTokens: 50_000,
         promptCacheTtlMs: 3_600_000,
         updatedAt: "2026-03-17T19:12:28.000Z",
@@ -2273,6 +2294,338 @@ it("the thread details say that the prompt cache of the thread's last turn is co
   });
   await page.getByRole("button", { name: "Toggle thread details panel" }).click();
   await expect.element(page.getByLabelText(/^Context: /)).toBeVisible();
-  // Its own limit, so a missing row fails here and not by the test's.
-  await expect.element(page.getByLabelText(/^Cache: Cold/), { timeout: 3_000 }).toBeVisible();
+  // Its own limit, so a missing row fails here and not by the test's. Cold by its age alone: a next
+  // message elsewhere (another model, a handoff, a fresh session) has words of its own.
+  await expect
+    .element(page.getByLabelText(/^Cache: Cold\. Your next message re-reads the whole thread/), {
+      timeout: 3_000,
+    })
+    .toBeVisible();
+});
+
+/** What this case's chat view gives the fork's hook, read off a spy that still runs it (the mock above). */
+function watchForkHook() {
+  const spy = vi.mocked(useForkChatView);
+  spy.mockClear();
+  const input = () => {
+    const call = spy.mock.lastCall;
+    if (call === undefined) throw new Error("The chat view has not called useForkChatView");
+    return call[0];
+  };
+  return {
+    input,
+    /** Waits, with a limit of its own, for the chat view to give the hook `expected`. */
+    expect: (expected: Partial<Record<keyof ReturnType<typeof input>, unknown>>) =>
+      vi.waitFor(
+        () => {
+          // Field by field: the whole input is too deep to print, and the failure names the field.
+          for (const [field, given] of Object.entries(input())) {
+            if (!Object.hasOwn(expected, field)) continue;
+            const value = Reflect.get(expected, field);
+            expect({ [field]: given }, field).toMatchObject({ [field]: value });
+          }
+        },
+        { timeout: 5_000 },
+      ),
+    [Symbol.dispose]: () => void spy.mockClear(),
+  };
+}
+
+// Fork (what its ChatView adds): useForkChatView.browser.test.tsx holds what the hook makes of its
+// input; these hold that ChatView gives it the open chat's own.
+it("gives the fork's hook the open thread, its folder and draft, and the next send's provider", async () => {
+  using hook = watchForkHook();
+  const history = claudeThread("thread-hook-input");
+  const [user] = history.items;
+  const compaction: OrchestrationV2TurnItem = {
+    id: TurnItemId.make("thread-hook-input-compaction"),
+    threadId: history.id,
+    runId: history.runs[0]!.id,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 2,
+    status: "completed",
+    title: null,
+    startedAt: TURN_AT,
+    completedAt: TURN_AT,
+    updatedAt: TURN_AT,
+    type: "compaction",
+    driver: null,
+  };
+  const thread = { ...history, items: [...history.items, compaction] };
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    providers: [CLAUDE_PROVIDER, CODEX_PROVIDER],
+  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  await hook.expect({
+    routeKind: "server",
+    routeThreadRef: threadRef,
+    activeThread: expect.objectContaining({ id: thread.id }),
+    activeThreadRef: threadRef,
+    serverThread: expect.objectContaining({ id: thread.id }),
+    threadLoaded: true,
+    canOperateThread: true,
+    composerDraftTarget: threadRef,
+    threadDraftTarget: threadRef,
+    editingQueuedRun: false,
+    answeringPendingInput: false,
+    // The project's folder (fakeEnvironment.ts).
+    cwd: "/workspace/render",
+    serverProjection: expect.objectContaining({
+      thread: expect.objectContaining({ id: thread.id }),
+    }),
+    serverConversationRows: [{ sourceItemId: user!.id }],
+    serverCompactionRows: [{ sourceItemId: compaction.id }],
+    optimisticUserMessages: [],
+    activeProviderThread: expect.objectContaining({ id: thread.providerThreads[0]!.id }),
+    pendingHandoff: null,
+    pendingHandoffSelection: CLAUDE_SELECTION,
+    freshSessionPending: false,
+  });
+
+  const { getComposerDraft, setModelSelection, setPrompt } = useComposerDraftStore.getState();
+  const next = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+  await act(() => setModelSelection(threadRef, next, { explicit: true }));
+  await hook.expect({ pendingHandoff: expect.anything(), pendingHandoffSelection: next });
+  await act(() => setModelSelection(threadRef, CLAUDE_SELECTION, { explicit: true }));
+  await hook.expect({ pendingHandoff: null, pendingHandoffSelection: CLAUDE_SELECTION });
+  const threadKey = scopedThreadKey(threadRef);
+  await act(() => armFreshSession(threadKey));
+  await hook.expect({ freshSessionPending: true });
+  await act(() => disarmFreshSession(threadKey));
+  await hook.expect({ freshSessionPending: false });
+
+  await act(() => setPrompt(threadRef, "carry on"));
+  await vi.waitFor(() => {
+    expect(hook.input().composerRef.current?.getSendContext().prompt).toBe("carry on");
+    expect(hook.input().promptRef.current).toBe("carry on");
+  });
+  const editor = page.getByTestId("composer-editor");
+  (document.activeElement as HTMLElement | null)?.blur();
+  await expect.element(editor).not.toHaveFocus();
+  hook.input().focusComposer();
+  await expect.element(editor, { timeout: 3_000 }).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  await hook.expect({ optimisticUserMessages: [{ text: "carry on" }] });
+  expect(getComposerDraft(threadRef)?.prompt ?? "").toBe("");
+});
+
+it("tells the fork's hook that a thread's detail is still loading", async () => {
+  using hook = watchForkHook();
+  const thread = threadWithHistory("thread-hook-loading", 1);
+  using _environment = installFakeEnvironment([thread]);
+  using _detail = answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribeThread, () => Stream.never);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await hook.expect({
+    serverThread: expect.objectContaining({ id: thread.id }),
+    serverProjection: null,
+    threadLoaded: false,
+  });
+});
+
+it("tells the fork's hook that the user may only read the thread", async () => {
+  using hook = watchForkHook();
+  const thread = threadWithHistory("thread-hook-reader", 1);
+  using _environment = installFakeEnvironment([thread]);
+  // The app keeps one session per machine, so the next case waits for its own back.
+  const session = environmentSession.sessionStateAtom(ENVIRONMENT_ID);
+  await using _restored = {
+    [Symbol.asyncDispose]: async () => {
+      appAtomRegistry.refresh(session);
+      await vi.waitFor(() =>
+        expect(readEnvironmentScope(ENVIRONMENT_ID, AuthOrchestrationOperateScope)).toBe(true),
+      );
+    },
+  };
+  const answer = globalThis.fetch;
+  using _reader = stubGlobal("fetch", async (...args: Parameters<typeof fetch>) => {
+    const response = await answer(...args);
+    const [input] = args;
+    if (!(input instanceof Request ? input.url : String(input)).includes("/api/auth/session"))
+      return response;
+    const full: object = await response.json();
+    return Response.json({ ...full, scopes: [AuthOrchestrationReadScope] });
+  });
+  appAtomRegistry.refresh(session);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  await hook.expect({ threadLoaded: true, canOperateThread: false });
+});
+
+it("tells the fork's hook that T3's own question is being answered", async () => {
+  using hook = watchForkHook();
+  const thread = threadWithQuestion("thread-hook-question", "Which file should change?");
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText("Which file should change?")).toBeVisible();
+  await hook.expect({ answeringPendingInput: true, editingQueuedRun: false });
+});
+
+it("gives the fork's hook both drafts while a queued message is edited", async () => {
+  using hook = watchForkHook();
+  const history = threadWithHistory("thread-hook-queued", 1);
+  const queued = {
+    ...history.runs[0]!,
+    id: RunId.make("thread-hook-queued-run"),
+    ordinal: 2,
+    userMessageId: MessageId.make("thread-hook-queued-user"),
+    status: "queued" as const,
+    startedAt: null,
+    completedAt: null,
+  };
+  const thread = { ...history, runs: [...history.runs, queued] };
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await userEvent.click(page.getByLabelText("Edit queued message"));
+  await hook.expect({
+    editingQueuedRun: true,
+    answeringPendingInput: false,
+    composerDraftTarget: expect.stringMatching(/^queued-edit:/),
+    threadDraftTarget: scopeThreadRef(ENVIRONMENT_ID, thread.id),
+  });
+});
+
+it("tells the fork's hook that a draft has no thread of the server", async () => {
+  using hook = watchForkHook();
+  const thread = threadWithHistory("thread-hook-draft", 1);
+  using _environment = installFakeEnvironment([thread]);
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  await act(() => app.router.navigate({ to: "/" }));
+  await atDraft(app);
+  await hook.expect({
+    routeKind: "draft",
+    serverThread: null,
+    serverProjection: null,
+    composerDraftTarget: app.router.state.location.pathname.replace("/draft/", ""),
+  });
+});
+
+const OPEN_QUESTION: ThreadDecisionQuestion = {
+  label: "Q4",
+  keyWords: "cache database",
+  question: "Which database should the cache use?",
+  pick: "SQLite",
+  reason: "nothing else needs a server",
+  sourceMessageId: MessageId.make("reply"),
+  askedAt: "2026-01-01T00:00:00.000Z",
+  state: "open",
+  answerText: null,
+  answerMessageId: null,
+  resolvedAt: null,
+  settledByAgent: false,
+  origin: "reply",
+  options: null,
+  context: null,
+  blocks: null,
+  oneWay: false,
+  matchedOption: null,
+  askedInRun: null,
+  askedInRunReply: null,
+  settledHow: null,
+  staleAfter: null,
+};
+
+/** The server's snapshot of a thread with one open question, one parked item and one artifact. */
+const answerDecisions = (threadId: ThreadId) =>
+  answerStreamRpc<ThreadDecisionsSnapshot>(WS_METHODS.threadDecisionsSubscribe, {
+    threadId,
+    questions: [OPEN_QUESTION],
+    decidedWithoutAsking: [],
+    openCount: 1,
+    parked: [
+      {
+        id: 7,
+        kind: "prompt",
+        text: "Add a doctor check",
+        state: "open",
+        parkedBy: "user",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        resolvedAt: null,
+      },
+    ],
+    parkedOpenCount: 1,
+    artifacts: [
+      {
+        id: "artifact-1",
+        url: "https://claude.ai/artifact/artifact-1",
+        title: "The review page",
+        description: null,
+        mentionedOnly: false,
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        linkedByUser: false,
+        type: null,
+        notFoundAt: null,
+      },
+    ],
+    artifactCount: 1,
+    hiddenArtifacts: [],
+    hiddenArtifactCount: 0,
+    lastTypedMessageRead: null,
+    readBackCount: 0,
+    readBack: null,
+    pinned: [],
+    unreadLines: [],
+  });
+
+// Fork (Tracker): ChatView lists its notices once more where this one shows.
+it("the question card stays beside the notice that the branch changed", async () => {
+  // A folder of its own: the app keeps a folder's git status for a while after its last reader.
+  const project = { id: ProjectId.make("project-branch-changed"), title: "branch-changed" };
+  const thread: ForkFakeThread = {
+    ...threadWithHistory("thread-branch-and-question", 1),
+    inProject: project.id,
+  };
+  using _environment = installFakeEnvironment([thread], { extraProjects: [project] });
+  using _decisions = answerDecisions(thread.id);
+  // The thread ran on "main" (fakeEnvironment.ts).
+  using _status = answerStreamRpc<VcsStatusStreamEvent>(WS_METHODS.subscribeVcsStatus, {
+    _tag: "snapshot",
+    local: {
+      isRepo: true,
+      hasPrimaryRemote: false,
+      isDefaultRef: false,
+      refName: "feature",
+      hasWorkingTreeChanges: false,
+      workingTree: { files: [], insertions: 0, deletions: 0 },
+    },
+    remote: null,
+  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const card = page.getByRole("button", { name: "Show Q4", exact: true });
+  await expect.element(card).toBeVisible();
+  // The notice waits for a draft.
+  await act(() =>
+    useComposerDraftStore.getState().setPrompt(scopeThreadRef(ENVIRONMENT_ID, thread.id), "go on"),
+  );
+  await expect.element(page.getByText("Branch changed from"), { timeout: 5_000 }).toBeVisible();
+  await expect.element(card, { timeout: 3_000 }).toBeVisible();
+});
+
+// Fork (Tracker, Parked, Artifacts): each tab's content, through the panel that holds every tab.
+it("the right panel shows the Tracker, the parked items and the artifacts in their tabs", async () => {
+  const thread = threadWithHistory("thread-fork-tabs", 1);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  using _environment = installFakeEnvironment([thread]);
+  using _decisions = answerDecisions(thread.id);
+  await using _device = await emulateDevice(DESKTOP, { touch: false });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  // The panel's open state is stored per thread and outlives the app.
+  using _panel = { [Symbol.dispose]: () => useRightPanelStore.getState().close(threadRef) };
+  for (const [kind, content] of [
+    ["decisions", page.getByLabelText("Tracker view")],
+    ["parked", page.getByRole("region", { name: "Parked items" })],
+    ["artifacts", page.getByRole("link", { name: /^The review page/ })],
+  ] as const) {
+    await act(() => useRightPanelStore.getState().open(threadRef, kind));
+    await expect.element(content, { timeout: 3_000 }).toBeVisible();
+  }
 });

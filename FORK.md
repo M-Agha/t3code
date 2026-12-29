@@ -4728,7 +4728,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
      the editor lets through. What the chat view runs for the fork is one hook,
      `apps/web/src/components/chat/useForkChatView.ts`: `ChatView.tsx` calls it once and hands each
      result on in a marked line, so few of upstream's lines have the fork's beside them.
-     `useForkChatView.browser.test.tsx` runs the hook alone, on what ChatView gives it. The hook
+     `useForkChatView.browser.test.tsx` runs the hook alone, on an input of its own; the "… the fork's
+     hook …" cases of `ChatView.fork.browser.test.tsx` hold what ChatView gives it. The hook
      calls `useParkedDraft` (`ThreadDecisions.tsx`) and passes its
      `actions` to the Tracker and its `chipRestorable` to the composer as `parkedChipRestorable`.
      It also puts `useReopenWithUndo` and `useDismissWithUndo` in the Tracker's actions (`reopen` and

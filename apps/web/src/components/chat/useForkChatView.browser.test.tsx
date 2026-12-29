@@ -1,10 +1,16 @@
 // Fork: what the chat view hands the fork's hook, and what it hands back, one case per rule that no
 // case of the whole chat view holds. FORK.md, "The Tracker panel", "Parked items", "Mark unread from
-// here" and "Phone alerts".
+// here", "Prompt cache row" and "Phone alerts".
 import { RegistryContext } from "@effect/atom-react";
 import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { MessageId } from "@t3tools/contracts/baseSchemas";
+import {
+  MessageId,
+  NodeId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RunId,
+} from "@t3tools/contracts/baseSchemas";
 import type { ThreadDecisionsSnapshot } from "@t3tools/contracts/threadDecisions";
 import * as DateTime from "effect/DateTime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -16,7 +22,11 @@ import { render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { parkedContextRecord, parkedContextReference } from "../../lib/composerContextRecords";
 import { serverEnvironment } from "../../state/server";
-import { makeThreadFixture, makeThreadProjectionFixture } from "../../test-fixtures";
+import {
+  makeStreamingTimelineFixture,
+  makeThreadFixture,
+  makeThreadProjectionFixture,
+} from "../../test-fixtures";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { useForkChatView } from "./useForkChatView";
 
@@ -174,12 +184,28 @@ it("a draft has no thread to count as seen, no fork tabs, nothing to park and no
   expect(app.view().panel.addActions).toEqual([]);
   expect(app.view().composer.parkAvailable).toBe(false);
   expect(app.view().decisionActions.canOperate).toBe(false);
+  // The server's snapshot for that thread is there to read: a draft reads none.
+  expect(app.view().bannerItems).toEqual([]);
+  expect(app.view().panel.counts).toEqual({ parked: 0, artifacts: 0 });
 });
 
 it("a viewer who may not operate the thread may not act on its decisions", async () => {
   await using app = await openView({ ...serverInput, canOperateThread: false });
   expect(app.view().decisionActions.canOperate).toBe(false);
 });
+
+it.each(["answeringPendingInput", "editingQueuedRun"] as const)(
+  "the decision actions say so while %s",
+  async (flag) => {
+    await using app = await openView({ ...serverInput, [flag]: true });
+    const { answeringPendingInput, editingQueuedRun } = app.view().decisionActions;
+    expect({ answeringPendingInput, editingQueuedRun }).toEqual({
+      answeringPendingInput: false,
+      editingQueuedRun: false,
+      [flag]: true,
+    });
+  },
+);
 
 it("counts the open parked items and the artifacts beside their tabs", async () => {
   await using app = await openView(serverInput);
@@ -251,4 +277,74 @@ it("holds the questions while a sent message is only in the projection, until th
   });
   expect(read.view().decisionActions.questionsHeld).toBe(false);
   expect(read.view().bannerItems).toHaveLength(1);
+});
+
+it("reads the prompt cache for the next send: warm, or cold by a handoff, /clear, a model or a compaction", async () => {
+  const projection = makeThreadProjectionFixture();
+  const at = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
+  const providerThreadId = ProviderThreadId.make("provider-thread");
+  const warm: Input = {
+    ...serverInput,
+    activeProviderThread: { id: providerThreadId },
+    pendingHandoffSelection: projection.thread.modelSelection,
+    serverProjection: {
+      ...projection,
+      providerTurns: [
+        {
+          id: ProviderTurnId.make("provider-turn"),
+          providerThreadId,
+          nodeId: NodeId.make("node"),
+          runAttemptId: null,
+          nativeTurnRef: null,
+          ordinal: 1,
+          status: "completed",
+          startedAt: at,
+          completedAt: at,
+          tokenUsage: {
+            usedTokens: 50_000,
+            inputTokens: 50_000,
+            promptCacheTtlMs: 3_600_000,
+            updatedAt: "2026-01-01T00:00:00.000Z",
+          },
+        },
+      ],
+    },
+  };
+  await using app = await openView(warm);
+  expect(app.view().promptCache).toEqual({
+    expiresAtMs: Date.parse("2026-01-01T01:00:00.000Z"),
+    ttlMs: 3_600_000,
+    coldBecause: null,
+  });
+  const compactedAt = DateTime.makeUnsafe("2026-01-01T00:10:00.000Z");
+  const { base } = makeStreamingTimelineFixture();
+  for (const [change, coldBecause] of [
+    [{ pendingHandoff: {} }, "handoff"],
+    [{ freshSessionPending: true }, "fresh"],
+    [
+      {
+        pendingHandoffSelection: { ...projection.thread.modelSelection, model: "gpt-5.5" },
+      },
+      "selection",
+    ],
+    [
+      {
+        serverCompactionRows: [
+          {
+            item: {
+              ...base("compaction", RunId.make("run"), 0),
+              type: "compaction",
+              driver: null,
+              completedAt: compactedAt,
+              updatedAt: compactedAt,
+            },
+          },
+        ],
+      },
+      "compacted",
+    ],
+  ] satisfies ReadonlyArray<readonly [Partial<Input>, string]>) {
+    await app.show({ ...warm, ...change });
+    expect(app.view().promptCache?.coldBecause).toBe(coldBecause);
+  }
 });
