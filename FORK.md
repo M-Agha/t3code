@@ -2586,7 +2586,10 @@ finder lines and Decided without asking), Parked items, Artifacts and pins.
   send of one attempt carries the same rows, and a peer that does not read them is asked once.
 - **Which message a row names:** `sentMessageIds` finds each sent message among the stored ones by its
   role, time and text, from the newest end back, as the conversation is picked: an older twin that did
-  not fit keeps its own id. Both reads take the same window.
+  not fit keeps its own id. Both reads take the same window: since 6992 (#66680) upstream sends what the
+  timeline shows, timed by each item (`startedAt`), not by its message (`createdAt`), so
+  `withTrackerRows.ts`'s `shownMessages` reads the timeline as upstream's function of that name does. A
+  fork's inherited messages travel too, and name the ids they have in the thread they came from.
 - **When a read fails:** a link or messages that cannot be read for the rows fail
   the move (it says why, and the thread stays here); only the Tracker's own sync or read failing moves
   it without them, logged.
@@ -2785,13 +2788,11 @@ finder lines and Decided without asking), Parked items, Artifacts and pins.
   then accept unknown arguments. If upstream starts the continuation another way than
   the import's one `message.dispatch`, or sends a second message, move `withBeforeFirstRun` onto it: the rows go after the history
   write and the retry's checks, before the run, on every import that continues the thread.
-  **Git will not flag this at the next upgrade:** after 6872 (#67230) upstream's import goes on in
-  the background when its request is cut (`FiberMap` in `ThreadImportService.ts`). The rows must outlive
-  the request too, or a cut move starts its run without them. They do while upstream's import runs with
-  the request's services, which is how `BeforeFirstRun` reaches it: checked on 2026-12-28 by running
-  upstream/main's file with the fork's layer line. At the upgrade add that case to
-  `ThreadImportService.fork.test.ts`: interrupt the request while the rows are held, let them go, and
-  expect the rows and one run. If upstream normalizes imported times itself, keep
+  Since 6992 (#67230) upstream's import goes on in
+  the background when its request is cut (`FiberMap` in `ThreadImportService.ts`). The rows outlive the
+  request too, as upstream's import runs with the request's services, which is how `BeforeFirstRun`
+  reaches it: `ThreadImportService.fork.test.ts` "a request cut while its rows are held still writes them
+  before the one first run". If upstream normalizes imported times itself, keep
   `handoffClock` mapping the rows' times with the history's in one pass, or drop it once upstream's
   rule keeps every imported time before the import's and the rows can take the same mapping. A new fork
   table keyed by thread goes into `ThreadHandoffRows`,

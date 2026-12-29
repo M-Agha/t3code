@@ -501,7 +501,8 @@ it.live.each([
         carried
           ? [
               [`${moved.threadId}:000000`, "user", sent[0]?.text],
-              [`${moved.threadId}:000001`, "user", sent[1]?.text],
+              // Since 6992 a move carries what the timeline shows, so the reply between them too.
+              [`${moved.threadId}:000002`, "user", sent[1]?.text],
             ]
           : [],
       );
@@ -682,10 +683,9 @@ it.live("a pin lands on its own message past ones that share its role, time or t
         // More messages arrive after the conversation is read, before its rows' messages are.
         threads: (real) => ({
           ...real,
-          getThreadRecords: (id, fields, options) =>
-            real.getThreadRecords(id, fields, options).pipe(
+          getTimelinePage: (id, options) =>
+            real.getTimelinePage(id, options).pipe(
               Effect.tap(() => {
-                if (options?.recentMessageLimit === undefined) return Effect.void;
                 reads.push(options);
                 return reads.length === 1 ? arrive : Effect.void;
               }),
@@ -820,15 +820,13 @@ it.live.each([
         // The move reads the conversation first, then the link and the messages its rows point at.
         threads: (real) => ({
           ...real,
-          getThreadRecords: (id, fields, options) => {
-            if (options?.recentMessageLimit !== 2_000)
-              return real.getThreadRecords(id, fields, options);
+          getTimelinePage: (id, options) => {
             reads += 1;
             if (reads === 1)
               return real
-                .getThreadRecords(id, fields, options)
+                .getTimelinePage(id, options)
                 .pipe(Effect.tap(() => (linked ? Effect.void : unlink)));
-            return real.getThreadRecords(ThreadId.make("thread:missing"), fields, options);
+            return real.getTimelinePage(ThreadId.make("thread:missing"), options);
           },
         }),
         forwarding: (real) => ({
@@ -868,10 +866,10 @@ it.live("a move that may have landed stays open when its rows cannot be read on 
       const a = yield* makeLaptop(laptopRepo, turns, undefined, {
         threads: (real) => ({
           ...real,
-          getThreadRecords: (id, fields, options) =>
-            options?.recentMessageLimit === 2_000 && --failingRead === 0
-              ? real.getThreadRecords(ThreadId.make("thread:missing"), fields, options)
-              : real.getThreadRecords(id, fields, options),
+          getTimelinePage: (id, options) =>
+            --failingRead === 0
+              ? real.getTimelinePage(ThreadId.make("thread:missing"), options)
+              : real.getTimelinePage(id, options),
         }),
         forwarding: (real) => ({
           ...real,
