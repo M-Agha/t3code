@@ -95,8 +95,9 @@ export const mergeOf = (target: string): string | null => {
 
 // Test files as every runner here names them. The vendored repos' never run, and .github/scripts' run
 // under `node --test`, in check:changed, when they change.
+/** Upstream's stories (`apps/server/stories/`) are tests too: their package's `test` script runs them. */
 const isTestFile = (path: string): boolean =>
-  /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(path) && !/^(?:\.repos|\.github)\//.test(path);
+  /\.(?:test|spec|story)\.[cm]?[jt]sx?$/.test(path) && !/^(?:\.repos|\.github)\//.test(path);
 const testFilesAt = (ref: string): string[] =>
   lines(git("-c", "core.quotePath=false", "ls-tree", "-r", "--name-only", ref)).filter(isTestFile);
 /** What `before` has that `after` lacks, counted: two tests of one name need two matches. */
