@@ -2,11 +2,12 @@
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   freshProgress,
   inSlots,
+  nodeEnv,
   readReport,
   savedProgress,
   saveProgress,
@@ -107,6 +108,22 @@ describe("Vitest's report", () => {
       passed: ["passed > t"],
       failed: [{ test: "failed > t" }],
     });
+  });
+});
+
+describe("what every child runs with", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  it("drops the T3 service's address and folder, and puts this Node and the checkout's vp first", () => {
+    for (const key of ["T3CODE_PORT", "T3CODE_HOST", "T3CODE_HOME", "KEPT"]) vi.stubEnv(key, "x");
+    vi.stubEnv("PATH", "/usr/bin");
+    const env = nodeEnv("/checkout");
+    expect(Object.keys(env).filter((key) => key.startsWith("T3CODE_"))).toEqual([]);
+    expect(env.KEPT).toBe("x");
+    expect(env.PATH?.split(NodePath.delimiter)).toEqual([
+      NodePath.dirname(process.execPath),
+      "/checkout/node_modules/.bin",
+      "/usr/bin",
+    ]);
   });
 });
 
