@@ -161,14 +161,21 @@ const row = (id: string, role: "user" | "assistant") =>
     assistantCopyStreaming: false,
   }) satisfies MessagesTimelineRow;
 
+/**
+ * Every control, so one that upstream adds is a type error here. 5580's `gaps` was one more place a
+ * message can wait unloaded, and the jump said such a pin was gone: read a new one in ThreadPinned's
+ * `unloaded` when it is another, then name it here.
+ */
 const history = (
   hasMoreHistory: boolean,
   onLoadEarlier: MessagesTimelineHistoryControls["onLoadEarlier"] = () => {},
-): MessagesTimelineHistoryControls => ({
+): Required<MessagesTimelineHistoryControls> => ({
   hasMoreHistory,
   loading: false,
   error: null,
   onLoadEarlier,
+  gaps: [],
+  onLoadGap: async () => {},
 });
 
 const actions: ThreadDecisionActions = {
