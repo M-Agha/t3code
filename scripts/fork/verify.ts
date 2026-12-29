@@ -28,13 +28,13 @@ import {
  */
 export const MUST_RUN: ReadonlyArray<MustRun> = [
   {
-    file: "apps/server/src/orchestration-v2/UsageLimitRecoveryWorker.test.ts",
+    file: "apps/server/src/orchestration-v2/UsageLimitRecoveryWorker.fork.test.ts",
     within: "early resume when the account has room",
     guards:
       "upstream's decider refusing a resume before the reset, silently (FORK.md, early resume)",
   },
   {
-    file: "apps/server/src/orchestration-v2/UsageLimitRecoveryWorker.test.ts",
+    file: "apps/server/src/orchestration-v2/UsageLimitRecoveryWorker.fork.test.ts",
     within: "earlyResumeSince",
     guards: "early resume never finding room (FORK.md, early resume)",
   },
