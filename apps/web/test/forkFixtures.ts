@@ -14,16 +14,26 @@ export interface ForkFakeThread extends FakeThread {
   readonly workflowStep?: true;
   /** Fork (Tracker): puts this in one of `extraProjects`, so in a folder no other case's thread uses. */
   readonly inProject?: ProjectId;
+  /** Fork (Tundra on the phone): its branch, where a picture needs another than upstream's "main". */
+  readonly onBranch?: string;
 }
 
 /** The parts of a thread's shell that a fork fixture sets, over upstream's. */
 export function forkShellOf(
   thread: ForkFakeThread,
 ): Partial<
-  Pick<OrchestrationV2ThreadShell, "lineage" | "createdBy" | "creationSource" | "projectId">
+  Pick<
+    OrchestrationV2ThreadShell,
+    "lineage" | "createdBy" | "creationSource" | "projectId" | "branch"
+  >
 > {
+  const place = {
+    ...(thread.inProject ? { projectId: thread.inProject } : {}),
+    ...(thread.onBranch ? { branch: thread.onBranch } : {}),
+  };
   if (thread.delegateOf) {
     return {
+      ...place,
       lineage: {
         rootThreadId: thread.delegateOf,
         parentThreadId: thread.delegateOf,
@@ -35,6 +45,7 @@ export function forkShellOf(
   }
   if (thread.workflowStep) {
     return {
+      ...place,
       lineage: {
         rootThreadId: thread.id,
         parentThreadId: null,
@@ -43,10 +54,17 @@ export function forkShellOf(
       },
     };
   }
-  return thread.inProject ? { projectId: thread.inProject } : {};
+  return place;
 }
 
 let takesFiles = true;
+let machine: string | null = null;
+
+/** Until disposed, the environments installed are a machine of this name (upstream's is fixed). */
+export function machineNamed(name: string): Disposable {
+  machine = name;
+  return { [Symbol.dispose]: () => void (machine = null) };
+}
 
 /** Until disposed, the environments installed are servers that take no attached files. */
 export function serverTakesNoFiles(): Disposable {
@@ -54,7 +72,11 @@ export function serverTakesNoFiles(): Disposable {
   return { [Symbol.dispose]: () => void (takesFiles = true) };
 }
 
-export function forkServerConfig(config: ServerConfig): ServerConfig {
+export function forkServerConfig(served: ServerConfig): ServerConfig {
+  const config =
+    machine === null
+      ? served
+      : { ...served, environment: { ...served.environment, label: machine } };
   if (takesFiles) return config;
   const { fileAttachments: _, ...capabilities } = config.environment.capabilities;
   return { ...config, environment: { ...config.environment, capabilities } };

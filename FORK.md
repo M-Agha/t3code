@@ -118,6 +118,7 @@ reasons are the ones they accepted.
 | `(fork) phone: a long press on Send does the opposite of the default`                                 | Tundra on the phone           |
 | `(fork) phone: the origin chip keeps clear of the header's toggles`                                   | Tundra on the phone           |
 | `(fork) phone: a Tracker question's second row of buttons keeps a finger's distance`                  | Tundra on the phone           |
+| `(fork) phone: a test's thread can name its branch, and its environment its machine`                  | Tundra on the phone           |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
