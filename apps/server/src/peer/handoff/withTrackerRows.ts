@@ -21,6 +21,45 @@ import * as PeerLinks from "../PeerLinks.ts";
 const { source, messages } = OrchestratorMcpThreadImportInput.fields;
 const isImport = Schema.is(Schema.Struct({ source, messages }));
 
+interface ShownMessage extends Pick<OrchestratorMcpImportedMessage, "role" | "text" | "createdAt"> {
+  readonly id: MessageId;
+}
+
+/**
+ * The conversation as ThreadHandoff's `shownMessages` reads it, oldest first, with each message's id
+ * here. A timeline item's time is not its message's: a steered message's item starts when it is sent on.
+ */
+const shownMessages = Effect.fnUntraced(function* (threadId: ThreadId) {
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  const newestFirst: Array<ShownMessage> = [];
+  let beforePosition = Number.POSITIVE_INFINITY;
+  while (newestFirst.length < 2_000) {
+    const page = yield* threads.getTimelinePage(threadId, {
+      view: "messages",
+      beforePosition,
+      limit: 2_000,
+    });
+    for (const { item } of page.items.toReversed()) {
+      if (
+        (item.type !== "user_message" && item.type !== "assistant_message") ||
+        (item.type === "assistant_message" && item.streaming) ||
+        item.text.trim() === ""
+      )
+        continue;
+      newestFirst.push({
+        id: item.messageId,
+        role: item.type === "user_message" ? "user" : "assistant",
+        text: item.text.slice(0, 200_000),
+        createdAt: DateTime.formatIso(item.startedAt ?? item.updatedAt),
+      });
+    }
+    const [oldest] = page.items;
+    if (!page.hasEarlier || oldest === undefined) break;
+    beforePosition = oldest.position;
+  }
+  return newestFirst.toReversed();
+});
+
 /**
  * The id here of each message `sent`, in its order: the rows point at messages by their place in it.
  * A move sends the newest that fit, so both lists are matched from their newest end: an older twin
@@ -29,12 +68,7 @@ const isImport = Schema.is(Schema.Struct({ source, messages }));
  */
 const sentMessageIds = (
   sent: ReadonlyArray<OrchestratorMcpImportedMessage>,
-  stored: ReadonlyArray<{
-    readonly id: MessageId;
-    readonly role: string;
-    readonly text: string;
-    readonly createdAt: DateTime.Utc;
-  }>,
+  stored: ReadonlyArray<ShownMessage>,
 ): ReadonlyArray<MessageId> => {
   let end = stored.length;
   return sent
@@ -44,8 +78,8 @@ const sentMessageIds = (
         ({ role, text, createdAt }, place) =>
           place < end &&
           role === message.role &&
-          DateTime.formatIso(createdAt) === message.createdAt &&
-          text.slice(0, 200_000) === message.text,
+          createdAt === message.createdAt &&
+          text === message.text,
       );
       const found = stored[at];
       if (found === undefined) return MessageId.make(`handoff-report:${index}`);
@@ -91,21 +125,17 @@ export const withTrackerRows = Effect.provideServiceEffect(
         sentWith.set(sent, { rows: undefined });
         return undefined;
       }
-      const stored = yield* threads
-        .getThreadRecords(threadId, ["messages"], {
-          messageRoles: ["user", "assistant"],
-          recentMessageLimit: 2_000,
-        })
-        .pipe(
-          Effect.tapError((cause) =>
-            Effect.logWarning("A moving thread's messages were not read for its Tracker rows", {
-              threadId,
-              cause,
-            }),
-          ),
-          Effect.mapError(() => notSent("The conversation could not be read.")),
-        );
-      const rows = yield* decisions.handoffRows(threadId, sentMessageIds(sent, stored.messages));
+      const stored = yield* shownMessages(threadId).pipe(
+        Effect.provideService(ThreadManagement.ThreadManagementService, threads),
+        Effect.tapError((cause) =>
+          Effect.logWarning("A moving thread's messages were not read for its Tracker rows", {
+            threadId,
+            cause,
+          }),
+        ),
+        Effect.mapError(() => notSent("The conversation could not be read.")),
+      );
+      const rows = yield* decisions.handoffRows(threadId, sentMessageIds(sent, stored));
       sentWith.set(sent, { rows });
       return rows;
     });
