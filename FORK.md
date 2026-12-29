@@ -135,6 +135,7 @@ reasons are the ones they accepted.
 | `(fork) phone: a quote is marked in the chat behind an open sheet too`                                | Tundra on the phone           |
 | `(fork) message links: a landing's outline starts once its scroll has ended`                          | Message links                 |
 | `(fork) phone: a jump from a maximized right panel shows the chat, and Back closes it`                | Tundra on the phone           |
+| `(fork) phone: tests for a landing's outline and for a quote behind a sheet`                          | Tundra on the phone           |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
@@ -2443,6 +2444,7 @@ scrolled to one message, here or on a linked Mac.
   jump on …", "opens the fold holding a jump's message and lands on its row, …" and "lands a jump
   in a linked machine's read-only timeline, …" and "ends a pending jump when its thread's timeline
   closes, …";
+  `pinnedJumpStore.test.ts` "outlines a landing once its scroll has ended, …";
   `MarkdownThreadLink.fork.browser.test.tsx` "opens a message link at its message, …" and "opens a
   message link to a side chat in its parent's tab, …"; `McpAppFrame.fork.browser.test.tsx` "opens a
   same-environment message link in T3 at that message" (in a fork file beside upstream's);
@@ -3616,6 +3618,8 @@ Safari: what only a device can show is in each item.
   outline (the pins by touch on a phone and an iPad on its side, with a mouse at both widths, and from
   a page of history not loaded yet); another thread's jump or quote and a plain navigation leave it
   maximized; Back on a phone closes it and stays on the page.
+  `assistantTextSelection.fork.browser.test.ts` "reads a reply behind an open sheet, and in it leaves
+  out what is hidden from a screen reader".
   `ThreadDecisions.question-panel.browser.test.tsx`: "Show in the chat" closes the Tracker's sheet each
   time and reveals again, and a pinned row's Show closes it and leaves no step. Device
   only: Android's predictive back gesture and an iPad Home Screen app's edge swipe, which the tests

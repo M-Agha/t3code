@@ -55,7 +55,7 @@ export const usePinnedJumpStore = create<{
       outline(true);
       setTimeout(() => outline(false), LANDED_HIGHLIGHT_MS);
     };
-    void Promise.resolve(arrived).then(pulse, pulse);
+    void Promise.resolve(arrived).then(pulse);
   },
 }));
 
