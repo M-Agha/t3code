@@ -383,8 +383,9 @@ export interface Progress {
   readonly target: string;
   /** Whether check:changed passed; null until it ran. */
   checked: boolean | null;
-  /** Its steps that passed for upstream's own. */
+  /** Its steps that passed for upstream's own, and those that `Checked` leaves in doubt. */
   excused: ReadonlyArray<string>;
+  doubted: ReadonlyArray<string>;
   readonly units: Record<string, UnitRun>;
   /** Each failed file's second run, alone at HEAD, by `keyOf`; null: no report. */
   readonly alone: Record<string, FileRun | null>;
@@ -397,6 +398,7 @@ export const freshProgress = (commit: string, target: string): Progress => ({
   target,
   checked: null,
   excused: [],
+  doubted: [],
   units: {},
   alone: {},
   asked: {},
