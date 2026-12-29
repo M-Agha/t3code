@@ -4,13 +4,10 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
 import { isThreadRunWorking } from "@t3tools/client-runtime/state/thread-inbox";
-import {
-  effectiveSnoozed,
-  hasUnseenPermissionDenial,
-} from "@t3tools/client-runtime/state/thread-settled";
+import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import {
   hasUnseenCompletion,
-  resolveThreadListStatus,
+  resolveThreadListRowStatus,
   resolveThreadRequest,
 } from "@t3tools/client-runtime/state/thread-status";
 import { readWorkflowQuestion } from "@t3tools/client-runtime/workflows";
@@ -363,7 +360,8 @@ export const readCatchUp = (input: {
       snoozed += 1;
       continue;
     }
-    const status = resolveThreadListStatus(thread);
+    // The sidebar row's own rule, so a failed run the owner has opened is quiet here too.
+    const status = resolveThreadListRowStatus(thread);
     if (status === "limited") limited += 1;
     else if (status === "failed") {
       need({
@@ -371,8 +369,8 @@ export const readCatchUp = (input: {
         line: "Stopped on an error and is not trying again.",
         at: thread.latestRun?.completedAt ?? thread.updatedAt,
       });
-    } else if (status === "ready" && hasUnseenPermissionDenial(thread)) {
-      // As the sidebar's row, which reads "Needs you".
+    } else if (status === "action") {
+      // Every request was taken above, so this is the row's other "Needs you".
       need({
         ...row,
         line: "Its last run ended on blocked tool calls.",

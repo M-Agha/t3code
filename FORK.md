@@ -4043,9 +4043,10 @@ speed up my flow"). One page answers it from stored data; it starts no agent tur
   app's and an empty workspace's own screens show as before. _Rejected:_ the page on every `/`.
   Upstream's scenarios that open `/` and wait for the composer (96 files in `scripts/scenarios`) meet
   the page instead; the fork runs none of them.
-- **From what the client holds** (`catchUp.logic.ts`, no request): requests, failed runs, runs that
-  ended on blocked tool calls (as the sidebar's row reads them since 6872), unread replies and running
-  threads from the thread list, workflow questions from `workflowsLive`, which
+- **From what the client holds** (`catchUp.logic.ts`, no request): requests, failed runs and runs
+  that ended on blocked tool calls, both until the owner opens the thread (the sidebar row's own rule,
+  `resolveThreadListRowStatus`), unread replies and running threads from the thread list, workflow
+  questions from `workflowsLive`, which
   "Workflow notifications" already subscribes. A request counts wherever its thread sits, settled or
   delegated from another machine too, since it stops an agent. A reply left unread by a quiet
   scheduled check is dated and compared with the mark by `lastResultAt`, not by the check's end.

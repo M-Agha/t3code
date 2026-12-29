@@ -1,11 +1,10 @@
 // The page and the sidebar must say the same of a thread, and the page places it by rules of its own:
 // 6872 made the sidebar ask for the owner after a blocked tool call, and the page called that thread
 // quiet. So each fact the sidebar's row reads is tried here on both, alone and with each other, in
-// every run status. Two differences are known and named below: `keptFailure` and `rewound`.
+// every run status. They differ in one thing on purpose, named below: `rewound`.
 import {
   hasUnseenCompletion,
   resolveThreadListRowStatus,
-  resolveThreadListStatus,
   type ThreadListRowStatusInput,
   type ThreadListStatus,
 } from "@t3tools/client-runtime/state/thread-status";
@@ -168,13 +167,11 @@ it("the page puts a thread where the sidebar's row says it stands", () => {
           source: { ...plain.source, ...one.source, ...other.source },
         };
         const status = resolveThreadListRowStatus(shell);
-        // Known: opening a failed run settles its row; the page keeps it until it runs again or is old.
-        const keptFailure = status === "ready" && resolveThreadListStatus(shell) === "failed";
-        // Known: a rewind ends the newest run as `rolled_back` at that moment, and the thread shows it until
-        // the next run starts. The sidebar calls it unread; the page wants a completed run.
+        // On purpose: a rewind ends the newest run as `rolled_back` at that moment, and the thread shows
+        // it until the next run starts. The sidebar calls it unread; the page has no reply to show.
         const rewound = state.latestRun.status === "rolled_back";
         const unread = hasUnseenCompletion(shell) && !rewound ? "reply" : "quiet";
-        const sidebar = keptFailure ? PLACE.failed : status === "ready" ? unread : PLACE[status];
+        const sidebar = status === "ready" ? unread : PLACE[status];
         const page = placeOnPage(shell);
         return page === sidebar
           ? []
