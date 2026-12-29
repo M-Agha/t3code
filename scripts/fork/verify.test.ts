@@ -204,6 +204,7 @@ describe("verify, in a repo of its own", () => {
         NodeFS.writeFileSync(log, "");
         const again = verify(["--resume"]);
         expect(again.status).toBe(1);
+        expect(again.out).not.toContain("Nothing to resume");
         expect(again.stdout.slice(again.stdout.indexOf("== The suite, sorted"))).toBe(sorted);
         expect(logged(log)).toEqual([]);
 
