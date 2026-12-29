@@ -1,7 +1,7 @@
 #!/bin/bash
 # Fork-only. Builds the fork's macOS arm64 app into release/, and beside it the t3 runtime archive that
 # `t3 service install` pins, both at one version: the upstream nightly tag's with "nightly" swapped for
-# "fork", plus a build number. FORK.md, "Rebasing onto upstream" step 7 and "Background service", says why.
+# "fork", plus a build number. FORK.md, "Merging upstream" step 7 and "Background service", says why.
 # macOS only. Written for /bin/bash 3.2.
 set -euo pipefail
 
