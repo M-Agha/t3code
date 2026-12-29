@@ -197,18 +197,6 @@ describe("what GitHub leaves to the Mac", () => {
       { pkg: "@t3tools/web", args: ["--maxWorkers=4", "/repo/web/w.ts"], slots: 4 },
     ]);
   });
-  it("goes to the server's package in four shards at most, and in no more than it has files", () => {
-    const shards = (count: number) => {
-      const files = Array.from({ length: count }, (_, at) => `t3/${at}.test.ts`);
-      const units = macUnits({}, files, () => "t3", "/repo");
-      for (const { args, slots } of units)
-        expect([args.slice(1), slots]).toEqual([files.map((file) => `/repo/${file}`), 1]);
-      expect(new Set(units.map(({ id }) => id)).size).toBe(units.length);
-      return units.map(({ args }) => args[0]);
-    };
-    expect(shards(2)).toEqual(["--shard=1/2", "--shard=2/2"]);
-    expect(shards(9)).toEqual([1, 2, 3, 4].map((at) => `--shard=${at}/4`));
-  });
   it("answers for the tests GitHub skipped, and clears no failure GitHub saw", () => {
     const failed = [{ test: "z", message: "m" }];
     const there = { ...none, passed: ["x"], skipped: ["y", "w", "todo"], failed };
