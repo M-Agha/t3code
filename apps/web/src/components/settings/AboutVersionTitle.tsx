@@ -1,11 +1,14 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react";
 
+import { APP_DISPLAY_NAME, APP_VERSION } from "../../branding";
+import { isElectron } from "../../env";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useRunningAppVersion } from "../../state/desktopUpdate";
 import { InlineButton } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { RunningAppNote } from "./RunningAppNote";
 
 export function AboutVersionTitle() {
   const gt = useGT();
@@ -51,6 +54,13 @@ export function AboutVersionTitle() {
           }
         />
       </code>
+      {isElectron ? (
+        <RunningAppNote
+          appName={APP_DISPLAY_NAME}
+          appVersion={version}
+          screensVersion={APP_VERSION}
+        />
+      ) : null}
     </span>
   );
 }

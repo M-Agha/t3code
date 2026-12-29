@@ -51,6 +51,7 @@ import { StandalonePage, StandalonePageHeader } from "../components/ui/standalon
 import { SharedTooltipProvider } from "../components/ui/shared-tooltip";
 import { AnchoredToastProvider, ToastProvider } from "../components/ui/toast";
 import { isElectron } from "../env";
+import { OFFERS_FRONTEND_CHOICE } from "../forkFrontendChoice";
 import { useClientSettings } from "../hooks/useSettings";
 import {
   deriveLogicalProjectKeyFromSettings,
@@ -279,9 +280,10 @@ function RootRouteErrorView({ error }: ErrorComponentProps) {
   // Router pathname rather than window.location: desktop uses hash history, where the window path is always "/".
   const pathname = useLocation({ select: (location) => location.pathname });
   const report = errorReport(error, pathname);
-  const restoreBundledFrontend = window.desktopBridge?.isCustomFrontend?.()
-    ? window.desktopBridge.restoreBundledFrontend
-    : undefined;
+  const restoreBundledFrontend =
+    OFFERS_FRONTEND_CHOICE && window.desktopBridge?.isCustomFrontend?.()
+      ? window.desktopBridge.restoreBundledFrontend
+      : undefined;
 
   return (
     <StandalonePage>
