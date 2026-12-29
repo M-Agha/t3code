@@ -137,6 +137,12 @@ reasons are the ones they accepted.
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
 | `(fork) use: a count of what the owner uses and nothing else records`                                 | The use counter               |
 | `(fork) use: a desktop app with Local environment off sends its counts too`                           | The use counter               |
+| `(fork) catch up: t3code://threads/fork/catch-up opens the page too`                                  | The catch-up page             |
+| `(fork) workflow notifications: the switch lives in the browser's storage`                            | Workflow notifications        |
+| `(fork) web: the version line names the running app, and no screen offers upstream's screens`         | The official app              |
+| `(fork) official app: a guard over every file upstream's app compiles in`                             | The official app              |
+| `(fork) official app: install upstream's app, our screens and our server as one`                      | The official app              |
+| `(fork) upstream-upgrade: builds and installs for the official app`                                   | The official app              |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -1552,7 +1558,8 @@ when an assistant message finishes, so those questions are not held until the ne
 
 - The fork's macOS app is `Tundra` (`T3 Code (Fork)` until 2026-12; "Tundra branding"), bundle ID
   `com.t3tools.t3code.fork`, and the runtime stage label `Fork`. It installs beside the owner's
-  official `T3 Code (Nightly)`, kept as a fallback.
+  official `T3 Code (Nightly)`, kept as a fallback. A Mac switched to "The official app" runs
+  upstream's app instead, and this section is about the other Macs.
 - Both share `~/.t3` and Electron's `t3code-v2` data folder on purpose: same threads, one app
   running at a time. Since 6145 a second launch hands its stage label to the running app
   (`DesktopClerk.ts`, upstream's channel switch), which accepts only Dev, Beta and Nightly: the fork
@@ -1572,7 +1579,7 @@ when an assistant message finishes, so those questions are not held until the ne
   the prompt stays.** A self-signed certificate was tried and does not stop it: macOS's partition
   list keys a non-Apple signature on its cdhash, which changes with every build (securityd: "ACL
   partition mismatch: client cdhash:…"). Only a team ID, from an Apple-issued certificate, would end
-  the one prompt per install.
+  the one prompt per install. Upstream's own app has one, which is the reason for "The official app".
 
 ### Background service
 
@@ -2861,7 +2868,9 @@ Thread notifications.
   them: it drops the id from the connected ones for a while, not from the catalog. Limits: an
   environment still connected with its workflows turned off, and one that never reconnects, keep
   them until removed.
-- **Its setting** (Q609): `workflowNotifications`, a client setting on by default, a "Workflow
+- **Its setting** (Q609): on by default, in the browser's storage (`workflowNotificationSetting.ts`), as
+  upstream's app drops a client setting it does not know ("The official app"). The client setting
+  `workflowNotifications` it was before is read once and never written. A "Workflow
   notifications" row after "Thread notifications" in Settings → General → Notifications. Off: no
   subscription and nothing shown, and turning it off closes what is open. Turning it on asks for
   notification permission while it is undecided (`askWorkflowNotificationPermission`), and so does
@@ -3236,6 +3245,72 @@ icon is "Peak" (Q711); the repository keeps its name until the owner says yes (Q
   edits `SidebarBrandMark` or `StandalonePageHeader`, keep the Tundra wordmark in place of the T3
   mark and "Code". If upstream moves the DMG background's path, point the latest channel at
   `dmg-background-tundra.svg` again.
+
+### The official app
+
+A Mac can run upstream's own signed app instead of Tundra, with the fork's screens and server behind
+it. The owner chose this (2026-12-29) for the personal Mac: Apple's signature ends the Keychain
+prompt each Tundra build brings ("App identity"), and an install can run at night with nobody there.
+The work Mac stays on Tundra, so both ways must keep working.
+
+- **How:** upstream's app shows the folder `customFrontend` names in `desktop-settings.json`.
+  `~/.t3/fork-web` is a copy of the active runtime's `client/`; the background service is the fork's
+  as before. The app is always the Nightly the fork sits on.
+- **Which way a Mac goes** is `~/.t3/workflows/desktop-app.mode`, holding `official` or missing.
+  `scripts/fork/official.sh` writes it at the first good install and removes it on the way back.
+  The scripts take `--official` and refuse when flag and file disagree; none guesses.
+- **Commands:** `build.sh --official` (the guard, upstream's zip checked into `release/upstream`, the
+  runtime, no Tundra); `auto-install.sh --official` (the job, `--until <epoch>` for a night's wait);
+  `install.sh --official` (by hand, every app closed); `install.sh --back`. The first time, with the
+  owner there: `install.sh --switch-check`, the one `brew` command it names, then
+  `auto-install.sh --official --switch`, which replaces the app twice to show that macOS lets the
+  job. Until `~/.t3/fork-install/job-proved` says so, nights are refused.
+- **All or nothing:** `official.sh` checks everything with T3 still running, then swaps app, settings
+  and runtime, and asks the new server for its version and a thread it should know. Before that
+  answer, a failure, signal or `kill -9` puts all of it back (`undo`); after it, the install is only
+  finished (`forward`). Both read only what is on disk, in `~/.t3/fork-install/run`; `repair` picks.
+  The database comes back only when the new server changed its schema, and the changed one moves to
+  `failed-db_<stamp>`, never deleted. After a `kill -9` or a power cut T3 stays closed until the next
+  run, or `scripts/fork/official.sh repair`.
+- **How it went** is `~/.t3/fork-install/result.json`: `outcome` (SUCCESS, FAILED, or RUNNING, which
+  with a dead `pid` means killed), `reason`, `from`, `to` and `notes`. The upgrade workflow puts a
+  failure into its next question.
+- **Local environment must be off**, or upstream's app starts upstream's server on the fork's
+  database. The install refuses unless `localEnvironmentEnabled` is `false`.
+- **Telemetry:** the app's own client settings come with upstream's default, "minimal", so the
+  install writes `telemetryTier: "off"` when none is saved, and leaves a level the owner picked.
+- **What the fork cannot change there:** every file `apps/desktop` compiles in is upstream's.
+  `scripts/fork/desktop-closure.ts` walks those imports and refuses a fork change that has no entry
+  in `ALLOWED`, by the hash of the change, or a client setting upstream's app would drop. It runs in
+  `build.sh --official` and as `desktop-closure.test.ts`, on every Mac: a fix put in such a file
+  works in Tundra only. A new entry needs the reason the official app does without it; else put the
+  change in the web app or the server.
+- **In the web app, on both:** the version line names the running app and its version
+  (`RunningAppNote.tsx`), and no screen of ours offers "Restore bundled frontend"
+  (`forkFrontendChoice.ts`), which would show upstream's screens; the app's menu still does.
+- **The way back:** `install.sh --back` opens Tundra when it is the build the server runs. Otherwise it
+  changes nothing and prints the command: build Tundra, then `install.sh --tundra`. One build back by
+  hand: `~/.t3/fork-install/previous` holds the app and screens before, `backups/` three databases, and
+  `runtime/fork-previous-bin` keeps that runtime from prune.
+- **Homebrew** must not own the app, or it puts its own version in. `--switch-check` reads what its
+  record would remove before it names the command. Never `--zap`: that takes `~/.t3/userdata` too.
+- **Tests:** `official.crash.test.ts` stops an install at every step it takes, by a failure, a
+  `kill -9` or a polite kill in turn (`T3_FORK_CRASH_ALL=1`: all three at each), in a night's
+  install, one whose server never answers, and the switch from Tundra. `official.test.ts` has the
+  refusals, the way back, the build and the job. Both run in `officialSandbox.ts`, whose stand-ins
+  cannot be passed by: with `T3_FORK_TOOLS_DIR` set, the scripts stop at a tool found elsewhere. macOS
+  only, so CI skips them: run them after a change to these scripts.
+- **Not proven until the switch:** that macOS lets the job quit and replace the app, and that no
+  Keychain window shows in real use.
+- **Known limits:** the app's name, icon and menu are upstream's. `upstream-sync.ts plan` with no
+  `--target` takes the installed Nightly app's version, which here is the fork's own base: name the
+  target. The grant holder is not built by this install: a Mac that never had Tundra
+  runs `scripts/fork/install.sh` once first.
+- **Conflict guidance:** if upstream changes `customFrontend` (`DesktopCustomFrontend.ts`), its spans
+  `desktop.startup` and `desktop.customFrontend.activate`, or the signing team, fix `official.sh`
+  before the next build: it fails closed on a new signer, but only reports "not checked" on a
+  renamed span. If upstream stops releasing `T3-Code-<version>-arm64.zip`, `build.sh --official`
+  refuses.
 
 ### Provider updates
 
@@ -4150,7 +4225,8 @@ speed up my flow"). One page answers it from stored data; it starts no agent tur
 
 - **Where:** `/catch-up`, `mod+shift+u` (`catchUp.open`), "Open catch up" in the palette, an icon in the
   sidebar's footer (the phone's way in), and `t3code://catch-up` (`promptLinkAppPath`, the one gate the
-  desktop's link handling asks).
+  desktop's link handling asks). Upstream's app drops that link and passes on
+  `t3code://threads/fork/catch-up`, which opens the page in both apps ("The official app").
 - **One machine's page** (`catchUpMachine.ts`): this machine's (`localEnvironmentIdAtom`: the one that serves
   the app, or with Local environment off the desktop app's own service). The first connected machine stands in
   where there is none (the hosted app), while this one's connection is switched off, and until its threads
@@ -5092,6 +5168,9 @@ it fails instead. The steps below are what the script encodes and what stays a p
    background fetch last wrote to `origin/fork/main`, so it can overwrite a push from another machine.
 
 ## Installing
+
+On a Mac switched to it, "The official app" has the commands; the same scripts without `--official`
+refuse there. The rest of this section is Tundra's.
 
 `scripts/fork/install.sh` installs `Tundra.app` from `release/` beside the official apps and
 moves a background service it stopped to that build; its header says when it refuses, what it puts
