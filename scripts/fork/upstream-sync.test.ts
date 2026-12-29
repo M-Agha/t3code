@@ -352,8 +352,11 @@ describe("imports", () => {
     const repo = fakeRepo({
       t: {
         "apps/web/tsconfig.json":
-          '{\n  // comment\n  "compilerOptions": { "paths": { "~/*": ["./src/*"] } }\n}',
+          '{\n  // comment\n  "compilerOptions": { "paths": { "~/*": ["./src/*"], "#env": ["./src/lib.ts"] } }\n}',
         "apps/web/src/lib.ts": "",
+        // A vendored repo's package may share a name with one of the workspace's.
+        ".repos/theirs/package.json": JSON.stringify({ name: "@t3tools/plain" }),
+        ".repos/theirs/src/index.ts": "",
         "apps/web/src/dir/index.tsx": "",
         "apps/web/src/side.css": "",
         "apps/web/src/a/fork.ts": "",
@@ -373,6 +376,10 @@ describe("imports", () => {
         "packages/contracts/src/settingsSchema.ts": "",
         "packages/plain/package.json": JSON.stringify({ name: "@t3tools/plain" }),
         "packages/plain/src/index.ts": "",
+        "packages/plain/src/deep.ts": "",
+        "packages/one/package.json": JSON.stringify({ name: "one", exports: "./only.ts" }),
+        "packages/one/only.ts": "",
+        "packages/one/src/part.ts": "",
       },
     });
     const at = (spec: string) => resolveSpec(repo, "t", "apps/web/src/a/fork.ts", spec);
@@ -388,6 +395,11 @@ describe("imports", () => {
     });
     // A workspace package with no `exports`: its src/index.ts.
     expect(at("@t3tools/plain")).toEqual({ path: "packages/plain/src/index.ts" });
+    expect(at("@t3tools/plain/deep")).toEqual({ path: "packages/plain/src/deep.ts" });
+    // One whose `exports` is a single file.
+    expect(at("one")).toEqual({ path: "packages/one/only.ts" });
+    expect(at("one/part")).toEqual({ path: "packages/one/src/part.ts" });
+    expect(at("#env")).toEqual({ path: "apps/web/src/lib.ts" });
     expect(at("../gone")).toBe("unresolved");
     expect(at("~/gone")).toBe("unresolved");
     expect(at("#internal")).toBe("unresolved");
