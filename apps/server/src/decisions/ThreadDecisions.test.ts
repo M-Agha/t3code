@@ -18,6 +18,7 @@ import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { expect } from "vite-plus/test";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -7928,6 +7929,10 @@ it.effect(
         yield* askNow([ASKED]);
         for (let i = 0; i < 5; i += 1) yield* Effect.yieldNow;
         yield* TestClock.adjust(PhoneAlerts.QUESTION_SETTLE_MS);
+        // The push key is read from a file here, which no number of yields waits for.
+        yield* Effect.promise(() =>
+          expect.poll(() => service.deliveries.length).toBeGreaterThanOrEqual(1),
+        );
         for (let i = 0; i < 40; i += 1) yield* Effect.yieldNow;
       }).pipe(
         Effect.scoped,

@@ -1,5 +1,3 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { expect } from "vite-plus/test";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
@@ -34,7 +32,6 @@ import * as TestClock from "effect/testing/TestClock";
 import * as RpcAuthorization from "../auth/RpcAuthorization.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { phoneAlertsWsHandlers } from "../ws.ts";
-import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as PhoneAlerts from "./PhoneAlerts.ts";
@@ -45,6 +42,7 @@ import {
   makeSubscriber,
   type Subscriber,
 } from "./testkit/standInPushService.ts";
+import { generateVapidKeys } from "./webPush.ts";
 
 const ENV = EnvironmentId.make("env-a");
 const THREAD = ThreadId.make("thread-a");
@@ -247,14 +245,34 @@ const makeWorld = () => {
 };
 type World = ReturnType<typeof makeWorld>;
 
-// The real secret store, on a folder of its own per test run.
-const layerPlatform = Layer.mergeAll(
-  SqlitePersistence.layerMemory,
-  ServerSecretStore.layer.pipe(
-    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-phone-alerts-" })),
-    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-  ),
-);
+/**
+ * The secret store in memory. The real one reads a file, which `settle` cannot wait for: on a slow
+ * machine the clock moved before a release had read the push key, and the test failed.
+ */
+const layerSecrets = Layer.sync(ServerSecretStore.ServerSecretStore, () => {
+  const secrets = new Map<string, Uint8Array>();
+  return ServerSecretStore.ServerSecretStore.of({
+    get: (name) => Effect.sync(() => Option.fromUndefinedOr(secrets.get(name))),
+    set: (name, value) => Effect.sync(() => void secrets.set(name, value)),
+    create: (name, value) =>
+      Effect.suspend(() => {
+        if (secrets.has(name)) {
+          return Effect.fail(
+            new ServerSecretStore.SecretStorePersistError({
+              resource: name,
+              cause: new Error("the secret exists"),
+            }),
+          );
+        }
+        secrets.set(name, value);
+        return Effect.void;
+      }),
+    getOrCreateRandom: () => Effect.die(new Error("phone alerts make no random secret")),
+    remove: (name) => Effect.sync(() => void secrets.delete(name)),
+  });
+});
+
+const layerPlatform = Layer.merge(SqlitePersistence.layerMemory, layerSecrets);
 
 const seedSession = (sessionId = SESSION, expiresAt = T0 + 86_400_000) =>
   Effect.gen(function* () {
@@ -1679,6 +1697,27 @@ it.effect("drops a subscription whose session row is gone, and refuses a short p
       assert.strictEqual(short.message, "Refused push keys of the wrong size.");
     }),
   ),
+);
+
+// Two devices' first calls at once: the pair stored first is every device's.
+it.effect("answers with the stored push key when another first call stored its pair earlier", () =>
+  Effect.gen(function* () {
+    const secrets = yield* ServerSecretStore.ServerSecretStore;
+    const stored = generateVapidKeys();
+    const raced = ServerSecretStore.ServerSecretStore.of({
+      ...secrets,
+      create: (name, value) =>
+        secrets
+          .create(name, new TextEncoder().encode(JSON.stringify(stored)))
+          .pipe(Effect.andThen(secrets.create(name, value))),
+    });
+    const publicKey = yield* PhoneAlerts.PhoneAlerts.pipe(
+      Effect.flatMap((alerts) => alerts.publicKey),
+      Effect.provide(makeWorld().layer),
+      Effect.provideService(ServerSecretStore.ServerSecretStore, raced),
+    );
+    assert.strictEqual(publicKey, stored.publicKey);
+  }).pipe(Effect.provide(layerPlatform)),
 );
 
 it.effect(
