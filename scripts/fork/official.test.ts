@@ -86,6 +86,25 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
       ],
       ["this Mac is on Tundra", "not on the official app yet", (box) => box.onTundra()],
       ["the disk is full", "GB free", () => {}, "999999999999"],
+      [
+        "the screens' folder is a link",
+        "is a link; the app needs the real folder",
+        (box) => {
+          NodeFS.renameSync(`${box.t3}/fork-web`, `${box.home}/elsewhere`);
+          NodeFS.symlinkSync(`${box.home}/elsewhere`, `${box.t3}/fork-web`);
+        },
+      ],
+      [
+        "the build has no T3 Connect",
+        "built without T3 Connect",
+        (box) => {
+          const runtime = `.t3/runtime/versions/${NEW.fork}`;
+          box.file(`${runtime}/.install-complete`, `${NEW.fork}\n`);
+          box.file(`${runtime}/client/index.html`, "no key");
+          box.file(`${runtime}/t3`);
+          NodeFS.chmodSync(`${box.home}/${runtime}/t3`, 0o755);
+        },
+      ],
     ];
     it.each(refusals)(
       "refuses at night when %s, with nothing stopped",
@@ -113,6 +132,11 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
       expect((await prepare()).out).toContain("is not the file the build checked");
       NodeFS.rmSync(`${zip}.sha256`);
       expect((await prepare()).out).toContain("no checked T3-Code-");
+      NodeFS.rmSync(zip);
+      const pack = `ditto -c -k --keepParent '${box.root}/Applications/${APP}' '${zip}'
+        shasum -a 256 '${zip}' | cut -d' ' -f1 >'${zip}.sha256'`;
+      NodeChildProcess.execFileSync("/bin/sh", ["-ec", pack]);
+      expect((await prepare()).out).toContain(`is version ${OLD.app}, not ${NEW.app}`);
       const other = await box.official(["prepare", OLD.fork, "--job"]);
       expect(other.out).toContain(`no build ${OLD.fork}`);
       expect(stops(box)).toEqual([]);
@@ -202,6 +226,63 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
       expect(box.state().clientSettings).toEqual({ telemetryTier: "minimal" });
     });
 
+    it("prepares anew what an earlier night left prepared for another build", async () => {
+      const box = made.box();
+      const staged = `${box.work}/staged/${APP}`;
+      NodeFS.cpSync(`${box.root}/Applications/${APP}`, staged, { recursive: true });
+      NodeFS.cpSync(`${box.t3}/fork-web`, `${box.t3}/fork-web.new`, { recursive: true });
+      expect(await box.official(["prepare", NEW.fork, "--job"])).toMatchObject({ code: 0 });
+      expect(await box.official(["install", NEW.fork, "--prepared"])).toMatchObject({ code: 0 });
+      expect(box.state()).toMatchObject({ app: `app ${NEW.app}`, screens: [`${NEW.fork}.js`] });
+    });
+
+    it("names the screens' folder by its real path, which is the only one the app takes", async () => {
+      const box = made.box();
+      box.settings({ customFrontend: undefined });
+      const link = `${box.root}/home-link`;
+      NodeFS.symlinkSync(box.home, link);
+      expect(await box.official(["install", NEW.fork], { HOME: link })).toMatchObject({ code: 0 });
+      expect(box.state().desktopSettings.customFrontend).toEqual({
+        directory: "<box>/home/.t3/fork-web",
+      });
+    });
+
+    it("stops nothing while an app runs, and moves nothing when one starts meanwhile", async () => {
+      const box = made.box();
+      const before = box.state();
+      box.file("app-running", "com.t3tools.t3code\n");
+      expect((await box.official(["install", NEW.fork])).out).toContain("quit every T3 Code app");
+      expect(stops(box)).toEqual([]);
+
+      box.remove("home/app-running");
+      box.on("launchctl", '[ "$1" != bootout ] || echo com.t3tools.t3code >"$HOME/app-running"');
+      const run = await box.official(["install", NEW.fork]);
+      expect(run.code).toBe(1);
+      expect(run.out).toContain("a T3 Code app started during the install");
+      expect(box.state()).toEqual(before);
+    });
+
+    it("installs nothing on a backup that is not whole, or with no runtime to go back to", async () => {
+      const box = made.box();
+      const before = box.state();
+      box.on(
+        "sqlite3",
+        `case "$*" in *integrity_check*) printf 'not a page' |
+          dd of="$HOME/.t3/fork-install/backups/unchecked" bs=1 seek=4100 conv=notrunc 2>/dev/null ;; esac`,
+      );
+      const run = await box.official(["install", NEW.fork]);
+      expect(run.code).toBe(1);
+      expect(run.out).toContain("failed its integrity check");
+      expect(box.state()).toEqual(before);
+
+      box.remove("home/on/sqlite3");
+      box.remove(`home/.t3/runtime/versions/${OLD.fork}/t3`);
+      expect((await box.official(["install", NEW.fork])).out).toContain(
+        "would go back to, is gone",
+      );
+      expect(box.state()).toEqual(before);
+    });
+
     it("goes back alone when the new server never answers, and deletes no database", async () => {
       const box = made.box();
       box.file(`mute-${NEW.fork}`);
@@ -213,6 +294,39 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
       NodeFS.renameSync(failed, `${box.t3}/userdata/statev2.sqlite`);
       // What the new server had made of it, whole.
       expect(box.state().database).toMatchObject({ migrations: 2, events: 3, ok: "ok" });
+    });
+
+    it.each(["effect_sql_migrations", "fork_sql_migrations"])(
+      "puts the database back after a migration in %s that changed only rows",
+      async (list) => {
+        const box = made.box();
+        box.file(`mute-${NEW.fork}`);
+        box.file("no-migration");
+        box.file("data-migration", list);
+        const before = box.state();
+        expect((await box.official(["install", NEW.fork])).code).toBe(1);
+        expect(box.state()).toEqual(before);
+      },
+    );
+
+    it("removes again the settings and the t3 command that were not there before", async () => {
+      const box = made.box();
+      box.remove("home/.t3/userdata/client-settings.json");
+      box.remove("home/.t3/bin/t3");
+      box.file(`mute-${NEW.fork}`);
+      const before = box.state();
+      expect((await box.official(["install", NEW.fork])).code).toBe(1);
+      expect(box.state()).toEqual(before);
+      expect(box.has("home/.t3/userdata/client-settings.json")).toBe(false);
+      expect(box.has("home/.t3/bin/t3")).toBe(false);
+    });
+
+    it("does not take an answer for the new server's when another version gives it", async () => {
+      const box = made.box();
+      const before = box.state();
+      box.on("curl", `echo '{"serverVersion":"${OLD.fork}"}'; exit 0`);
+      expect((await box.official(["install", NEW.fork])).out).toContain("did not answer as itself");
+      expect(box.state()).toEqual(before);
     });
 
     it("does not take a server at its word that lists none of the threads", async () => {
@@ -253,6 +367,17 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
       expect(NodeFS.existsSync(`${other.root}/outside/staged`)).toBe(true);
     });
 
+    it.each([
+      ["fails", "exit 1"],
+      ["is told to stop", "kill -TERM $PPID; exit 1"],
+    ])("puts the app back alone when the second swap %s halfway", async (_, how) => {
+      const box = made.box();
+      const before = box.state();
+      box.on("mv", `case "$1" in */staged/*) ${how} ;; esac`);
+      expect((await box.official(["again", NEW.fork])).code).not.toBe(0);
+      expect(box.state()).toEqual(before);
+    });
+
     it("says whose screens the app opened with, and that it could not tell", async () => {
       const box = made.box();
       const trace = "home/.t3/userdata/logs/desktop.trace.ndjson";
@@ -270,6 +395,14 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
       expect((await box.official(["start"])).out).toBe("theirs\n");
       box.remove(trace);
       box.file("no-trace");
+      expect((await box.official(["start"])).out).toBe("unknown\n");
+      // Nor does a whole earlier start, when this one left no trace.
+      const span = (name: string) =>
+        JSON.stringify({ name, traceId: "old", startTimeUnixNano: "1000000000" });
+      box.file(
+        ".t3/userdata/logs/desktop.trace.ndjson",
+        `${span("desktop.customFrontend.activate")}\n${span("desktop.startup")}\n`,
+      );
       expect((await box.official(["start"])).out).toBe("unknown\n");
       box.file("open-fails");
       expect((await box.official(["start"])).code).toBe(1);
@@ -467,6 +600,79 @@ esac
         expect(box.calls().some((call) => call.startsWith("caffeinate -i -w"))).toBe(true);
       });
 
+      // The rows a queued run, or one on the service, adds and ends.
+      const runs = (statement: string) =>
+        `/usr/bin/sqlite3 "$HOME/.t3/userdata/statev2.sqlite" "${statement}"`;
+      const begin = (id: string) =>
+        runs(`insert into orchestration_v2_projection_runs values ('${id}', 't1', 'running')`);
+      const end = runs("update orchestration_v2_projection_runs set status = 'completed'");
+      const seen = runs("select run_id || ' ' || status from orchestration_v2_projection_runs");
+
+      it("waits again when a run starts while the app quits, and cuts none off", async () => {
+        const box = made.box();
+        box.file("app-running", "com.t3tools.t3code\n");
+        box.on("osascript", `case "$2" in *"to quit") ${begin("late")} ;; esac`);
+        box.on("sleep", end);
+        box.on("launchctl", `case "$*" in bootout*code.service) ${seen} >"$HOME/cut-off" ;; esac`);
+        const run = await job(box);
+        expect(box.read("home/cut-off")).toBe("late completed\n");
+        expect(run.out).toContain("A run started while the apps quit; waiting again.");
+        expect(result(box).outcome).toBe("SUCCESS");
+      });
+
+      it("takes two idle reads in a row, as a run that ended may hand over to the next", async () => {
+        const box = made.box();
+        box.file("app-running", "com.t3tools.t3code\n");
+        box.sql("insert into orchestration_v2_projection_runs values ('first', 't1', 'running')");
+        box.on(
+          "sleep",
+          `echo >>"$HOME/pauses"
+           case "$(wc -l <"$HOME/pauses" | tr -d ' ')" in 1 | 3) ${end} ;; 2) ${begin("next")} ;; esac`,
+        );
+        box.on("osascript", `case "$2" in *"to quit") ${seen} >"$HOME/at-quit" ;; esac`);
+        expect(await job(box)).toMatchObject({ code: 0 });
+        expect(box.read("home/at-quit")).toBe("first completed\nnext completed\n");
+      });
+
+      it("checks everything again after the wait, before the app quits", async () => {
+        const box = made.box();
+        box.file("app-running", "com.t3tools.t3code\n");
+        const pending = `{"protocol":4,"activeVersion":"${OLD.fork}","update":{"status":"pending"}}`;
+        box.on("sleep", `echo '${pending}' >"$HOME/.t3/runtime/service-state.json"`);
+        expect((await job(box)).code).toBe(1);
+        expect(result(box).reason).toContain("still pending");
+        expect(box.has("home/app-running")).toBe(true);
+        expect(stops(box)).toEqual([]);
+      });
+
+      it("lets the Mac sleep in every wait, and holds it awake while the app is replaced", async () => {
+        const box = made.box();
+        box.file("app-running", "com.t3tools.t3code\n");
+        box.file("password-window", "1\n");
+        box.file("quit-refusals", "1\n");
+        const awake = (where: string) =>
+          `{ [ -e "$HOME/awake" ] && echo ${where} awake || echo ${where} asleep; } >>"$HOME/sleeps"`;
+        // The second quit is taken, and a run starts in it: the third reason to wait again.
+        box.on(
+          "osascript",
+          `case "$2" in *"to quit") [ -s "$HOME/quit-refusals" ] || ${begin("late")} ;; esac`,
+        );
+        box.on(
+          "sleep",
+          `[ "$(cat "$HOME/.t3/fork-install/result.json" | jq -r .outcome)" = RUNNING ] || echo no result >>"$HOME/sleeps"
+           ${awake("wait")}; ${end}`,
+        );
+        box.on("launchctl", `case "$*" in bootout*code.service) ${awake("swap")} ;; esac`);
+        const run = await job(box);
+        expect(run).toMatchObject({ code: 0 });
+        expect(run.out).toMatch(/password window[^]*did not take the quit[^]*A run started while/);
+        const waits = (box.read("home/sleeps") ?? "").trim().split("\n");
+        expect(waits.pop()).toBe("swap awake");
+        expect(new Set(waits)).toEqual(new Set(["wait asleep"]));
+        // One between two idle reads before each of the four tries, and one for each reason.
+        expect(waits).toHaveLength(7);
+      });
+
       it("installs nothing while a thread works, and says at the deadline which", async () => {
         const box = made.box();
         box.file("app-running", "com.t3tools.t3code\n");
@@ -510,7 +716,7 @@ esac
 
       it("proves at the switch that the job may replace the app, by doing it twice", async () => {
         const box = made.box();
-        box.onTundra();
+        box.onTundra({ nightly: true });
         box.file("app-running", "com.t3tools.t3code.fork\n");
         expect(await job(box, ["--switch"])).toMatchObject({ code: 0 });
         expect(result(box).reason).toBe(
@@ -526,6 +732,23 @@ esac
         expect(box.read(`home/.t3/fork-install/previous/${APP}/Contents/Resources/app.asar`)).toBe(
           `app ${OLD.app}`,
         );
+      });
+
+      it("keeps the new app when only the second swap fails, and leaves the nights refused", async () => {
+        const box = made.box();
+        box.onTundra();
+        // Only what the second swap unpacks is refused.
+        box.on("open", 'touch "$HOME/badly-signed"');
+        expect((await job(box, ["--switch"])).code).toBe(1);
+        expect(result(box).outcome).toBe("FAILED");
+        expect(result(box).reason).toMatch(/so nights stay refused: .*not signed by upstream/);
+        expect(box.has("home/.t3/fork-install/job-proved")).toBe(false);
+        expect(box.state()).toMatchObject({
+          app: `app ${NEW.app}`,
+          server: NEW.fork,
+          running: true,
+          unfinished: [],
+        });
       });
 
       it("puts Tundra back when the switch fails, and leaves the nights refused", async () => {

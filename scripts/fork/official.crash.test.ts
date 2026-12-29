@@ -16,7 +16,12 @@ const scenarios: Record<string, { args: Array<string>; change: (box: Box) => voi
   "a night's install": { args: ["--job"], change: () => {} },
   "an install whose server never answers": {
     args: ["--job"],
-    change: (box) => box.file(`mute-${NEW.fork}`),
+    // And a Mac without two of the files the install writes.
+    change: (box) => {
+      box.file(`mute-${NEW.fork}`);
+      box.remove("home/.t3/userdata/client-settings.json");
+      box.remove("home/.t3/bin/t3");
+    },
   },
   "the switch from Tundra": { args: ["--job", "--switch"], change: (box) => box.onTundra() },
 };
@@ -78,8 +83,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
               STEP_HOW: how,
               STEP_AT: String(step),
             });
-            // The next install does this first, and auto-install.sh does it at once.
-            const repair = await of.official(["repair"]);
+            // A polite kill is the script's own to put right. After a kill -9, or a failure in the
+            // undo itself, the next install does this first, and auto-install.sh does it at once.
+            const repair = how === "TERM" ? { code: 0, out: "" } : await of.official(["repair"]);
             const state = of.state();
             const planted = of.steps().at(step - 1);
             made.drop(of);

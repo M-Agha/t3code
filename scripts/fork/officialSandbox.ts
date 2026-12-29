@@ -41,6 +41,9 @@ if [ -n "\${STEP_HOW:-}" ]; then
     case "$STEP_HOW" in fail) exit 1 ;; *) kill -"$STEP_HOW" 0; /bin/sleep 5 ;; esac
   fi
 fi`;
+// What else happens on this Mac when a command runs: a case's own lines (`Box.on`), read by the
+// stand-in before its work, with its arguments.
+const hook = `[ ! -e "$HOME/on/\${0##*/}" ] || . "$HOME/on/\${0##*/}"`;
 const standIns: Record<string, string> = {
   codesign:
     'echo "codesign $*" >>"$HOME/calls"; for app in "$@"; do :; done\ncase "$*" in *ARK85ZXQ4Z*) ;; *) exit 1 ;; esac\n[ ! -e "$HOME/badly-signed" ]',
@@ -93,7 +96,13 @@ const standIns: Record<string, string> = {
     "esac",
   ].join("\n"),
   brew: '[ "$1" = --prefix ] && echo "$HOME/brew"',
-  caffeinate: 'echo "caffeinate $*" >>"$HOME/calls"',
+  // $HOME/awake is there as long as it holds the Mac awake: until it is killed or its -w pid ends.
+  caffeinate: [
+    'echo "caffeinate $*" >>"$HOME/calls"',
+    `trap 'rm -f "$HOME/awake"; exit' TERM EXIT`,
+    'touch "$HOME/awake"',
+    'while kill -0 "$3" 2>/dev/null; do /bin/sleep 0.05; done',
+  ].join("\n"),
   sleep: ":",
   mise: 'shift 3\nexec "$@"',
 };
@@ -117,6 +126,10 @@ case "$1 \${2:-}" in
     touch "$HOME/service-loaded"
     db="$HOME/.t3/userdata/statev2.sqlite"
     ! ${migrates} || /usr/bin/sqlite3 "$db" "insert into events (x) values (3)"
+    # A migration that changes rows and no table: its list alone says it ran.
+    if ${migrates} && [ -e "$HOME/data-migration" ]; then
+      /usr/bin/sqlite3 "$db" "insert into $(cat "$HOME/data-migration") values (2, 'data')"
+    fi
     if ${migrates} && [ ! -e "$HOME/no-migration" ] && [ "$(/usr/bin/sqlite3 "$db" "select count(*) from effect_sql_migrations where migration_id = 2")" = 0 ]; then
       /usr/bin/sqlite3 "$db" "begin; alter table events add column more text; insert into effect_sql_migrations values (2, 'more'); commit;"
     fi ;;
@@ -153,6 +166,9 @@ export class Box {
   }
   file(name: string, text = "") {
     put(`${this.home}/${name}`, text);
+  }
+  on(command: string, lines: string) {
+    this.file(`on/${command}`, `${lines}\n`);
   }
   has(path: string) {
     return NodeFS.existsSync(`${this.root}/${path}`);
@@ -195,7 +211,9 @@ export class Box {
     return this.repo;
   }
   // Before the first official install: Tundra, and nothing of the official app's but its settings.
-  onTundra() {
+  // Homebrew's uninstall took the Nightly this Mac had, unless one was put there by hand.
+  onTundra({ nightly = false } = {}) {
+    if (!nightly) this.remove(`Applications/${APP}`);
     app(`${this.root}/Applications/Tundra.app`, OLD.fork);
     for (const path of [`${this.t3}/fork-web`, `${this.t3}/workflows/desktop-app.mode`]) {
       NodeFS.rmSync(path, { recursive: true, force: true });
@@ -216,7 +234,8 @@ export class Box {
           killSignal: "SIGKILL",
           env: {
             HOME: this.home,
-            PATH: `${this.repo}/bin:${process.env.PATH}`,
+            // The node this runs under: a version manager's shim finds its own by the real HOME.
+            PATH: `${this.repo}/bin:${NodePath.dirname(process.execPath)}:${process.env.PATH}`,
             T3_FORK_APPLICATIONS_DIR: `${this.root}/Applications`,
             T3_FORK_TOOLS_DIR: `${this.repo}/bin`,
             T3_FORK_ANSWER_WAIT: "0",
@@ -242,6 +261,7 @@ export class Box {
     const database = {
       schema: db.prepare("select group_concat(sql) as text from sqlite_master").get()?.["text"],
       migrations: db.prepare("select count(*) as n from effect_sql_migrations").get()?.["n"],
+      forkMigrations: db.prepare("select count(*) as n from fork_sql_migrations").get()?.["n"],
       events: db.prepare("select count(*) as n from events").get()?.["n"],
       ok: db.prepare("pragma integrity_check").get()?.["integrity_check"],
     };
@@ -280,7 +300,7 @@ export const template = () => {
   put(`${repo}/evals/fork/upstream-upgrade.ts`, "// the new workflow\n");
   put(`${repo}/package.json`, '{"engines":{"node":"26.13.1"}}');
   for (const [name, body] of Object.entries(standIns)) {
-    put(`${repo}/bin/${name}`, `#!/bin/bash\n${step}\n${body}\n`, 0o755);
+    put(`${repo}/bin/${name}`, `#!/bin/bash\n${step}\n${hook}\n${body}\n`, 0o755);
   }
 
   app(`${box.root}/Applications/${APP}`, OLD.app);
@@ -309,6 +329,8 @@ export const template = () => {
   db.exec(`pragma journal_mode = wal;
     create table effect_sql_migrations (migration_id integer, name text);
     insert into effect_sql_migrations values (1, 'first');
+    create table fork_sql_migrations (migration_id integer, name text);
+    insert into fork_sql_migrations values (1, 'first');
     create table events (x integer);
     insert into events values (1), (2);
     create table orchestration_v2_projection_threads (thread_id text, project_id text, title text,
