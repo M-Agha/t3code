@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   freshProgress,
   inSlots,
+  macUnits,
   nodeEnv,
   readReport,
   requireVp,
@@ -342,6 +343,19 @@ describe("running side by side", () => {
       ["a", [], 4],
     ]);
     expect([3, 4, 11, 16].map(suiteWidth)).toEqual([1, 1, 2, 4]);
+  });
+  it("splits what GitHub left of the server's into four shards at most, and no more than it has files", () => {
+    const shards = (count: number) => {
+      const files = Array.from({ length: count }, (_, at) => `t3/${at}.test.ts`);
+      const units = macUnits({}, files, () => "t3", "/repo");
+      for (const { args, slots } of units)
+        expect([args.slice(1), slots]).toEqual([files.map((file) => `/repo/${file}`), 1]);
+      expect(new Set(units.map(({ id }) => id)).size).toBe(units.length);
+      return units.map(({ args }) => args[0]);
+    };
+    // With more shards than files, Vitest refuses every one of them: no run would leave a report.
+    expect(shards(2)).toEqual(["--shard=1/2", "--shard=2/2"]);
+    expect(shards(9)).toEqual([1, 2, 3, 4].map((at) => `--shard=${at}/4`));
   });
   it("never has more at once than its slots, and runs one that wants more than there are alone", async () => {
     const running = new Set<string>();
