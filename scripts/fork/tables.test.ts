@@ -1,10 +1,12 @@
-// Every way a file's copies can stand at the four points of a merge. Each table
+// Every way a file's copies, and a test's state, can stand at the four points of a merge. Each table
 // judges by an oracle of its own, written from FORK.md's promise and not from the code: what one side
 // had and the other did not take away is at HEAD, or is named. What passes in silence all the same
 // stands in a list with its reason, and the list is held to: a combination more or less fails.
 import { describe, expect, it } from "vite-plus/test";
 
-import { filesLost, type Files, type Side } from "./losses.ts";
+import { filesLost, titlesLost, type Files, type Side } from "./losses.ts";
+import { stoppedTests } from "./stopped.ts";
+import { joinRuns, type Elsewhere, type FileRun } from "./suite.ts";
 
 describe("a file's copies at the base, the fork, the target and HEAD", () => {
   /** `base fork target HEAD`: letters are copies that differ, "-" is no file. */
@@ -115,5 +117,308 @@ describe("a file's copies at the base, the fork, the target and HEAD", () => {
     const listed = SILENT.flatMap((one) => one.at);
     expect([...silent].filter(([one]) => !listed.includes(one))).toEqual([]);
     expect(listed.filter((one) => !silent.has(one))).toEqual([]);
+  });
+});
+
+const POINTS = ["base", "before", "target", "head"] as const;
+type Point = (typeof POINTS)[number];
+/** A test's state at each point: ran, skipped, in the text but not registered, or not in the text. */
+type States = Readonly<Record<Point, string>>;
+const lostBy = (runs: (point: Point) => boolean, one: Point, other: Point): boolean =>
+  runs(one) && !(runs("base") && !runs(other));
+/** The promise: what one side ran, and the other did not stop, runs at HEAD. */
+const isLost = (at: States): boolean => {
+  const runs = (point: Point) => at[point] === "R";
+  return !runs("head") && (lostBy(runs, "before", "target") || lostBy(runs, "target", "before"));
+};
+/** It ran nowhere at the base, a side took it out of the text, and HEAD's has it no more. */
+const REMOVED =
+  "A side removed a test that did not run at the base. The removal stands, like a file's.";
+const isRemoved = ({ base, before, target, head }: States): boolean =>
+  !"R-".includes(base) && head === "-" && (before === "-" || target === "-");
+const FILE = "some.test.ts";
+const elsewhere = (sha: Point): Elsewhere => ({ sha, name: sha, where: `at ${sha}`, dir: sha });
+/** The files whose fork patch differs across the merge, by the lines alone. */
+const patched = (text: (point: Point) => string): ReadonlySet<string> => {
+  const lines = (point: Point) => text(point).split("\n");
+  const patch = (from: Point, to: Point) => [
+    lines(from).filter((line) => !lines(to).includes(line)),
+    lines(to).filter((line) => !lines(from).includes(line)),
+  ];
+  const isSame =
+    JSON.stringify(patch("base", "before")) === JSON.stringify(patch("target", "head"));
+  return new Set(isSame ? [] : [FILE]);
+};
+/** What verify's two checks on tests say of the file: the titles HEAD's text lacks, and what stopped. */
+const check = async (options: {
+  readonly text: (point: Point) => string;
+  /** This Mac's run of the file at another commit; null when it gives no report. */
+  readonly run: (point: Point) => FileRun | null;
+  readonly now: FileRun;
+  /** GitHub's run of the old head; null when there is none, undefined when it leaves the file out. */
+  readonly old: FileRun | null | undefined;
+  readonly onGitHub: boolean;
+}) => {
+  const { text, old } = options;
+  const textAt = (point: Point) => (text(point) === "" ? null : text(point));
+  const { stopped, mute } = await stoppedTests({
+    now: new Map([[FILE, options.now]]),
+    packageOf: () => "a",
+    was: old === null ? null : old === undefined ? {} : { [FILE]: old },
+    onGitHub: options.onGitHub,
+    changed: patched(text),
+    oldPath: (file) => file,
+    textNow: () => text("head"),
+    textAt: (sha) => textAt(POINTS.find((point) => point === sha) ?? "head"),
+    at: { base: elsewhere("base"), before: elsewhere("before"), target: elsewhere("target") },
+    askAll: async ({ sha }, files) => {
+      const point = POINTS.find((one) => one === sha) ?? "head";
+      const run = textAt(point) === null ? null : options.run(point);
+      return new Map(files.map(({ file }) => [file, run]));
+    },
+  });
+  const titles = titlesLost({
+    base: textAt("base"),
+    before: textAt("before"),
+    target: textAt("target"),
+    head: text("head"),
+  });
+  return { titles, stopped: stopped.map(({ test }) => test), mute: mute.map(({ where }) => where) };
+};
+const every = (letters: ReadonlyArray<string>): States[] =>
+  letters.flatMap((base) =>
+    letters.flatMap((before) =>
+      letters.flatMap((target) => letters.map((head) => ({ base, before, target, head }))),
+    ),
+  );
+const shown = ({ base, before, target, head }: States): string =>
+  `base ${base}, fork ${before}, target ${target}, HEAD ${head}`;
+
+describe("a test's state at the base, the fork, the target and HEAD", () => {
+  interface Test {
+    readonly title: string;
+    readonly names: ReadonlyArray<string>;
+    /** Its line in the file; tests of one line are rows of one table. */
+    readonly line: string;
+    readonly at: States;
+  }
+  const FOURS = every(["R", "S", "U", "-"]);
+  const RUNS: States = { base: "R", before: "R", target: "R", head: "R" };
+  const test = (within: string, title: string, at: States, names = [title]): Test => ({
+    title,
+    names: names.map((name) => `${within} > ${name}`),
+    line: `describe("${within}", () => { it("${title}", run); });`,
+    at,
+  });
+  const works = (at: States) => test("own", "works", at);
+  const rows = test("table", "row %s", RUNS, ["row 1", "row 2", "row 3"]);
+  const row = (at: States) => test("table", "row %s", at, ["row 4"]);
+  const [TWIN, NAMESAKE, NEAR, FAR, UNREAD] = [
+    "a test beside one of its title",
+    "a test beside a row of its name",
+    "a row whose data stands in the file",
+    "a row whose data stands in another file",
+    "a test whose title the text does not show",
+  ];
+  /** A test, first, and what its file holds beside it. */
+  const files: Readonly<Record<string, (at: States) => ReadonlyArray<ReadonlyArray<Test>>>> = {
+    "a test alone": (at) => [[works(at)]],
+    "a test beside another": (at) => [[works(at), test("other", "stays", RUNS)]],
+    "a test beside a table": (at) => [[works(at), rows]],
+    "a table beside a table": (at) => [[test("own", "case %s", at, ["case 1"]), rows]],
+    "a table with no word of its own beside a test": (at) => [
+      [test("own", "%s", at, ["one"]), test("other", "stays", RUNS)],
+    ],
+    [TWIN]: (at) => FOURS.map((twin) => [works(at), test("twin", "works", twin)]),
+    [NAMESAKE]: (at) => [[works(at), test("table", "%s", RUNS, ["works", "fails"])]],
+    [NEAR]: (at) => [[{ ...row(at), line: "// row 4" }, rows]],
+    [FAR]: (at) => [[row(at), rows]],
+    [UNREAD]: (at) => [
+      [{ ...works(at), title: "", line: 'submit("works");' }, test("other", "stays", RUNS)],
+    ],
+  };
+  interface Combination {
+    readonly kind: string;
+    readonly at: States;
+    /** GitHub's run of the old head names the test, or the file's fork patch changed: verify then asks. */
+    readonly asked: boolean;
+  }
+  const SILENT: ReadonlyArray<{ why: string; is: (one: Combination) => boolean }> = [
+    { why: REMOVED, is: ({ at, asked }) => isRemoved(at) && !asked },
+    {
+      why: "A row that is gone while its table's other rows run, or a test that is no longer registered, where the file's text does not show it: its data stands in another file, a gate leaves it out, or a caller makes it whose titles the tools do not read. Only the target's run and the old head's of every file would tell.",
+      is: ({ kind, at, asked }) =>
+        !asked &&
+        (kind === FAR ? "U-".includes(at.head) : [NEAR, UNREAD].includes(kind) && at.head === "U"),
+    },
+    {
+      why: "A test that is no longer registered, in a file where a table's row has its very name: the row answers for the title.",
+      is: ({ kind, at, asked }) => !asked && kind === NAMESAKE && at.head === "U",
+    },
+  ];
+  /** The reports that can be missing, and GitHub's run of the old head: none, one without the file, or whole. */
+  const EVIDENCE = POINTS.slice(0, 3)
+    .reduce<Point[][]>((sets, point) => sets.flatMap((set) => [set, [...set, point]]), [[]])
+    .flatMap((missing) =>
+      ["none", "without the file", "whole"].flatMap((github) =>
+        [false, true].map((onGitHub) => ({ missing, github, onGitHub })),
+      ),
+    );
+  it.each(Object.keys(files))(
+    "names %s that stopped, or the report that is missing",
+    async (kind) => {
+      const wrong = new Set<string>();
+      const [silent, listed] = [new Set<string>(), new Set<string>()];
+      for (const at of FOURS)
+        for (const tests of files[kind]?.(at) ?? []) {
+          const [one = rows, other] = tests;
+          const text = (point: Point) =>
+            [...new Set(tests.filter((it) => it.at[point] !== "-").map(({ line }) => line))].join(
+              "\n",
+            );
+          // A file with no test left in it is gone: the other table's.
+          if (text("head") === "") continue;
+          const run = (point: Point): FileRun => {
+            const are = (state: string) =>
+              tests.filter((it) => it.at[point] === state).flatMap(({ names }) => names);
+            const [passed, skipped] = [are("R"), are("S")];
+            const error =
+              passed.length + skipped.length === 0 ? "No test suite found in file" : null;
+            return { passed, skipped, failed: [], error };
+          };
+          // Beside each of a twin's own 256 states, only what the base's report changes is tried.
+          const evidence =
+            kind === TWIN
+              ? EVIDENCE.filter(
+                  ({ missing, github, onGitHub }) =>
+                    !missing.some((point) => point !== "base") &&
+                    (github === "whole") === onGitHub &&
+                    github !== "without the file",
+                )
+              : EVIDENCE;
+          for (const { missing, github, onGitHub } of evidence) {
+            const answer = (point: Point) => (missing.includes(point) ? null : run(point));
+            const old = github === "none" ? null : github === "whole" ? run("before") : undefined;
+            const said = await check({ text, run: answer, now: run("head"), old, onGitHub });
+            const isStopped = said.stopped.some((name) => one.names.includes(name));
+            // A file that breaks here fails by itself, unless it breaks at the target in the same words.
+            const fails =
+              run("head").error !== null &&
+              (text("target") === "" || answer("target")?.error !== run("head").error);
+            const named =
+              fails || isStopped || said.mute.length > 0 || said.titles.includes(one.title);
+            const asked =
+              patched(text).size > 0 || (github === "whole" && "RS".includes(at.before));
+            const mayPass = SILENT.some(({ is }) => is({ kind, at, asked }));
+            const note = (what: string) =>
+              wrong.add(
+                `${what}: ${shown(at)}${kind === TWIN && other !== undefined ? `, beside ${shown(other.at)}` : ""}; no report of ${missing.join(", ") || "none"}; GitHub's old run: ${github}`,
+              );
+            if (isLost(at) && !named && !mayPass) note("lost in silence");
+            if (isLost(at) && !named) silent.add(shown(at));
+            if (isLost(at) && mayPass) listed.add(shown(at));
+            if (!isLost(at) && isStopped && missing.length === 0) note("named, but not lost");
+            // A report is called missing only where it is.
+            if (
+              said.mute.some((where) =>
+                POINTS.some((it) => it === where && answer(it)?.error === null),
+              )
+            )
+              note("a report called missing that is there");
+          }
+        }
+      expect([...wrong].slice(0, 20)).toEqual([]);
+      expect(
+        [...listed].filter((one) => !silent.has(one)),
+        "listed, but always named",
+      ).toEqual([]);
+    },
+  );
+});
+
+describe("a test's state on this Mac and on GitHub's Linux", () => {
+  interface Combination {
+    readonly mac: States;
+    readonly linux: States;
+    /** Which of GitHub's runs are there. */
+    readonly oldHead: boolean;
+    readonly head: boolean;
+  }
+  const LOSSES = {
+    mac: [
+      {
+        why: "GitHub's run of HEAD ran it on Linux, so nobody looks whether it runs here.",
+        is: ({ linux, head }: Combination) => head && linux.head === "R",
+      },
+      { why: REMOVED, is: ({ mac }: Combination) => isRemoved(mac) },
+    ],
+    linux: [
+      {
+        why: "It runs here, and what one of the two ran counts as run.",
+        is: ({ mac, head }: Combination) => head && mac.head === "R",
+      },
+      { why: REMOVED, is: ({ linux }: Combination) => isRemoved(linux) },
+      {
+        why: "Nothing runs the base or the target on Linux. So a loss there is named only where GitHub ran both the old head, with the test, and HEAD, and this Mac's runs do not say that upstream stopped it.",
+        is: ({ mac, linux, oldHead, head }: Combination) =>
+          !(oldHead && head && linux.before === "R") || (mac.base === "R" && mac.target !== "R"),
+      },
+    ],
+  };
+  it("names a test that stopped on one of the two, but where only the other is asked", async () => {
+    const pairs = ["--", "RR", "RS", "RU", "SR", "SS", "SU", "UR", "US", "UU"];
+    const on = (at: States, one: 0 | 1): States => ({
+      base: at.base.charAt(one),
+      before: at.before.charAt(one),
+      target: at.target.charAt(one),
+      head: at.head.charAt(one),
+    });
+    const wrong = new Set<string>();
+    const used = new Set<string>();
+    // Beside it, a test that always runs: of another title, or of its own in another `describe`.
+    for (const title of ["stays", "works"])
+      for (const at of every(pairs)) {
+        const [mac, linux] = [on(at, 0), on(at, 1)];
+        const run = (state: string): FileRun => ({
+          passed: [`other > ${title}`, ...(state === "R" ? ["own > works"] : [])],
+          skipped: state === "S" ? ["own > works"] : [],
+          failed: [],
+          error: null,
+        });
+        const line = (within: string, name: string) =>
+          `describe("${within}", () => { it("${name}", run); });`;
+        const text = (point: Point) =>
+          [line("other", title), ...(mac[point] === "-" ? [] : [line("own", "works")])].join("\n");
+        for (const oldHead of [false, true])
+          for (const head of [false, true]) {
+            const [here, there] = [run(mac.head), run(linux.head)];
+            // What GitHub skipped at HEAD runs here too, and the two are read as one.
+            const now = !head ? here : there.skipped.length > 0 ? joinRuns(there, here) : there;
+            const old = oldHead ? run(linux.before) : null;
+            const said = await check({
+              text,
+              run: (point) => run(mac[point]),
+              now,
+              old,
+              onGitHub: head,
+            });
+            const isNamed = said.titles.length + said.stopped.length > 0;
+            for (const where of ["mac", "linux"] as const) {
+              if (isNamed || !isLost(where === "mac" ? mac : linux)) continue;
+              const reasons = LOSSES[where].filter(({ is }) => is({ mac, linux, oldHead, head }));
+              for (const { why } of reasons) used.add(why);
+              if (reasons.length === 0)
+                wrong.add(
+                  `lost in silence on ${where}: ${shown(at)}; GitHub ran the old head: ${oldHead}, HEAD: ${head}`,
+                );
+            }
+            // Skipped here at every point: whether it still runs on Linux only GitHub's run of HEAD says.
+            if (Object.values(mac).every((state) => state === "S") && !head && isNamed)
+              wrong.add(`named, though this Mac never runs it: ${shown(at)}`);
+          }
+      }
+    expect([...wrong].slice(0, 20)).toEqual([]);
+    const reasons = Object.values(LOSSES).flat();
+    expect(reasons.filter(({ why }) => !used.has(why))).toEqual([]);
   });
 });

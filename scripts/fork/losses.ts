@@ -124,27 +124,6 @@ export const ran = (run: FileRun | null | undefined): string[] => [
   ...(run?.passed ?? []),
   ...(run?.failed ?? []).map(({ test }) => test),
 ];
-/** Whether a title in a file is that of the test a run calls `name`. One with a placeholder (`%s`) is no row's. */
-export const isTitleOf = (title: string, name: string): boolean =>
-  name === title || name.endsWith(` > ${title}`);
-/**
- * Whether the text settles that one side took away a test that ran on the other: that side's file
- * names it less often than the base's, and the other side's no more often. A title says nothing of the
- * `describe` around it, so this is read only where the base gives no report.
- */
-export const takenAway = (
-  name: string,
-  titles: {
-    readonly base: ReadonlyArray<string>;
-    /** The side that no longer runs it. */
-    readonly away: ReadonlyArray<string>;
-    readonly other: ReadonlyArray<string>;
-  },
-): boolean => {
-  const count = (list: ReadonlyArray<string>) =>
-    list.filter((title) => isTitleOf(title, name)).length;
-  return count(titles.away) < count(titles.base) && count(titles.other) <= count(titles.base);
-};
 
 export interface Dropped {
   /** Whether `--dropped <path>` was given; `what` is noted as accepted. */
@@ -160,20 +139,45 @@ export interface Dropped {
   readonly accepted: () => ReadonlyArray<string>;
 }
 /**
- * A test's name as given, or its title as the file has it, where `%s`, `$name` and `${…}` stand for any
- * text; null when nothing else is in it, as it would then take every test of the file.
+ * A test's name or title as a pattern, where `%s`, `$name` and `${…}` stand for `any`; null when
+ * nothing else is in it, as it would then take every test of the file.
  */
-const namePattern = (given: string): RegExp | null => {
+const patternOf = (given: string, any: string): string | null => {
   let words = "";
   const pattern = given.replace(
     /\\(.)|%[sdifjo#$]|\$\{[^}]*\}|\$\w[\w.]*|[^]/g,
     (part, escaped?: string) => {
-      if (escaped === undefined && part.length > 1) return ".*";
+      if (escaped === undefined && part.length > 1) return any;
       words += escaped ?? part;
       return escapeRegExp(escaped ?? part);
     },
   );
-  return /[\p{L}\p{N}]/u.test(words) ? new RegExp(`(?:^| > )${pattern}(?: > |$)`, "s") : null;
+  return /[\p{L}\p{N}]/u.test(words) ? pattern : null;
+};
+/** What a row puts in a title's placeholder; one with ` > ` in it reads as no row, which only asks more. */
+const VALUE = "(?:(?! > ).)*";
+/**
+ * Whether a run names every test a file's text does, each title with a test of its own: a table's rows
+ * then answer for no other title, nor does one test for two of its title in two `describe`s. Titles
+ * without a placeholder choose first, as a table's can fit their tests too.
+ */
+export const allThere = (titles: ReadonlyArray<string>, names: ReadonlyArray<string>): boolean => {
+  const left = [...names];
+  const patterns = titles.map((title) => patternOf(title, VALUE));
+  const fits = (table: boolean) =>
+    patterns
+      .filter((pattern) => pattern !== null && pattern.includes(VALUE) === table)
+      .map((pattern) => new RegExp(`(?:^| > )${pattern}$`, "s"));
+  const isFound = (fit: RegExp): boolean => {
+    const at = left.findIndex((name) => fit.test(name));
+    if (at >= 0) left.splice(at, 1);
+    return at >= 0;
+  };
+  return (
+    fits(false).every(isFound) &&
+    fits(true).every(isFound) &&
+    left.length >= patterns.filter((pattern) => pattern === null).length
+  );
 };
 export const droppedBy = (flags: ReadonlyArray<string>): Dropped => {
   const accepted = new Set<string>();
@@ -196,7 +200,13 @@ export const droppedBy = (flags: ReadonlyArray<string>): Dropped => {
       ),
     test: (path, name, what) =>
       accept(
-        given(path, (one) => one === name || namePattern(one)?.test(name) === true),
+        given(path, (one) => {
+          const pattern = patternOf(one, ".*");
+          return (
+            one === name ||
+            (pattern !== null && new RegExp(`(?:^| > )${pattern}(?: > |$)`, "s").test(name))
+          );
+        }),
         `${path}::${name}: ${what}`,
       ),
     accepted: () => [...accepted],

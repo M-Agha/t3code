@@ -482,8 +482,8 @@ export const verifyMerge = async (options: {
   const old = readCi(before);
   console.log(
     old.kind === "run"
-      ? `The old head's tests are read from ${old.what}; what that leaves open is asked here.`
-      : `The old head is asked here, about files with a skipped test, a changed fork patch, or fewer tests than titles alone: ${old.why}.`,
+      ? `The old head's tests are read from ${old.what}; files with a sign of a stopped test are asked here too.`
+      : `The old head is asked here, about files with a skipped test, a changed fork patch or a title without a test alone: ${old.why}.`,
   );
   const was =
     old.kind === "run" ? joinReports(Object.values(old.jobs).map((run) => run.files ?? {})) : null;
