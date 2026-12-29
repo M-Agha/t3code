@@ -353,6 +353,8 @@ restore_database() {
   fi
   aside="$work/failed-db_$(cat "$run/restored")"
   [ -z "$unread" ] || aside="$work/unread-db_$(cat "$run/restored")"
+  # Never over one that an undo cut off here kept: its log may hold words the database no longer has.
+  while [ -e "$aside/statev2.sqlite" ]; do aside="$aside+"; done
   mkdir -p "$aside"
   if [ -e "$db" ]; then
     copy "$db" "$aside/part"

@@ -626,6 +626,17 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
             .filter((file) => NodeFS.existsSync(file));
           const words = [db, ...kept].flatMap((file) => wordsIn(box, file));
           expect(words, `cut at "${line}": what was only in the log`).toContain("in the log");
+
+          // The new server starts and is written to, and the next repair cannot open that one either.
+          box.login();
+          saysInTheLog(box, "after the login");
+          expect(await box.official(["repair"])).toMatchObject({ code: 0 });
+          const all = aside(box, "unread").flatMap((name) =>
+            wordsIn(box, `${box.work}/${name}/statev2.sqlite`),
+          );
+          expect(all, `cut at "${line}", then a second repair`).toEqual(
+            expect.arrayContaining(["in the log", "after the login"]),
+          );
         }),
       );
     });
