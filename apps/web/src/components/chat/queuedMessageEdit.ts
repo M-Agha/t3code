@@ -10,7 +10,6 @@ import type {
   ComposerContextRecord,
   EnvironmentContextRecord,
   OrchestrationMessageContext,
-  ParkedContextRecord,
   PreviewAnnotationContextRecord,
   ResponseContextRecord,
   ThreadContextRecord,
@@ -130,7 +129,6 @@ export interface HydratedQueuedEditContext {
   readonly reply: ResponseContextRecord | null;
   readonly threadContexts: ThreadContextRecord[];
   readonly environmentContexts: EnvironmentContextRecord[];
-  readonly parkedContexts: ParkedContextRecord[];
   readonly terminalContexts: TerminalContextDraft[];
   readonly reviewComments: ReviewCommentContext[];
   readonly previewAnnotations: PreviewAnnotationPayload[];
@@ -149,7 +147,6 @@ export function draftContextRecords(
     | "previewAnnotations"
     | "threadContexts"
     | "environmentContexts"
-    | "parkedContexts"
   >,
 ): ReadonlyArray<ComposerContextRecord> {
   return (
@@ -159,7 +156,6 @@ export function draftContextRecords(
       previewAnnotations: draft.previewAnnotations,
       threadContexts: draft.threadContexts,
       environmentContexts: draft.environmentContexts,
-      parkedContexts: draft.parkedContexts,
     })?.records ?? []
   );
 }
@@ -198,7 +194,6 @@ export function hydrateQueuedEditContext(input: {
   const reply = records.find(isResponseContextRecord) ?? null;
   const threadContexts: ThreadContextRecord[] = [];
   const environmentContexts: EnvironmentContextRecord[] = [];
-  const parkedContexts: ParkedContextRecord[] = [];
   const terminalContexts: TerminalContextDraft[] = [];
   const reviewComments: ReviewCommentContext[] = [];
   const previewAnnotations: PreviewAnnotationPayload[] = [];
@@ -219,9 +214,6 @@ export function hydrateQueuedEditContext(input: {
         break;
       case "environment":
         environmentContexts.push(record);
-        break;
-      case "parked":
-        parkedContexts.push(record);
         break;
       case "terminal": {
         const imported = terminalContextDraftFromRecord(record, input.threadId);
@@ -286,7 +278,6 @@ export function hydrateQueuedEditContext(input: {
     reply,
     threadContexts,
     environmentContexts,
-    parkedContexts,
     terminalContexts,
     reviewComments,
     previewAnnotations,

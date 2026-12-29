@@ -99,6 +99,28 @@ describe("useQueuedRunEdit", () => {
     expect(requireHook(hook).canMoveEditToStash).toBe(false);
   });
 
+  it("saves an edit with the record of the parked chip it kept", async () => {
+    const { hook } = setup();
+    mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
+    const parked = parkedContextRecord({ id: 7, text: "Add a doctor check" }, THREAD_A.threadId);
+    const messageId = MessageId.make("message-kept");
+    const text = `do ${formatInlineContextReference(parkedContextReference(parked))} now`;
+    const messages = [{ id: messageId, text, context: { version: 1, records: [parked] } }];
+    await using _screen = await render(view(THREAD_A, "queued", hook, messages));
+    await act(() => requireHook(hook).beginEdit({ runId: RUN, messageId, text, attachments: [] }));
+    await requireHook(hook).saveEdit(
+      { ...savedContent(`${text} please`), parkedContexts: [parked] },
+      () => {},
+    );
+    expect(mocks.editQueuedRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({
+          edit: expect.objectContaining({ context: { version: 1, records: [parked] } }),
+        }),
+      }),
+    );
+  });
+
   // Fork (Parked): the edit draft owns the message's parked chips, as it owns thread mentions.
   it("opens an edit with its parked chip, and saves without it once the chip is removed", async () => {
     const { hook } = setup();

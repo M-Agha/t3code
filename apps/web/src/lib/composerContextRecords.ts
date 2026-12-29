@@ -674,7 +674,7 @@ export function buildMessageContext(input: {
   return records.length === 0 ? undefined : { version: 1, records };
 }
 
-const isParkedContextRecord = Schema.is(ParkedContextRecord);
+export const isParkedContextRecord = Schema.is(ParkedContextRecord);
 
 export function asKnownContextRecord(
   record: ComposerContextRecord | undefined,

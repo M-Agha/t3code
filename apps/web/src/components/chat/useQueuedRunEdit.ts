@@ -20,7 +20,6 @@ import {
 import type {
   ComposerContextRecord,
   EnvironmentContextRecord,
-  ParkedContextRecord,
   ResponseContextRecord,
   OrchestrationMessageContext,
   ThreadContextRecord,
@@ -87,7 +86,8 @@ import {
   prepareQueuedEditAttachments,
   recoverQueuedMessageEdit,
   type HydratedQueuedEditContext,
-} from "./queuedMessageEdit";
+  withoutParkedRecords,
+} from "./parkedQueuedEdit"; // Fork (Parked): ./queuedMessageEdit with parked chips
 import type { EditQueuedRunRequest } from "./QueuedRunsControl";
 import type { QueuedMessageStashMove } from "./useComposerStash";
 
@@ -123,7 +123,7 @@ interface QueuedRunEditContent {
   readonly previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
   readonly threadContexts: ReadonlyArray<ThreadContextRecord>;
   readonly environmentContexts: ReadonlyArray<EnvironmentContextRecord>;
-  readonly parkedContexts: ReadonlyArray<ParkedContextRecord>;
+  readonly parkedContexts: HydratedQueuedEditContext["parkedContexts"]; // Fork (Parked)
   readonly replyTo?: ResponseContextRecord | null;
 }
 
@@ -135,7 +135,6 @@ const isOwnedByEditDraft = (
   switch (asKnownContextRecord(record)?.kind) {
     case "thread":
     case "environment":
-    case "parked":
     case "terminal":
     case "review-comment":
     case "preview-annotation":
@@ -197,7 +196,7 @@ async function submitQueuedRunEdit(input: {
     });
     if (input.draftChanged())
       return m(msg("Draft changed while preparing this message. Review it and save again."));
-    const keptRecords = (editing.context?.records ?? []).filter(
+    const keptRecords = withoutParkedRecords(editing.context?.records ?? []).filter(
       (record) =>
         !isOwnedByEditDraft(record, editing.originalReplyContextId) &&
         (!("attachmentId" in record) ||
@@ -326,9 +325,7 @@ export function useQueuedRunEdit(input: {
     !holdsLossyAnnotation &&
     (editing.context?.records ?? []).every(
       (record) =>
-        // Fork (Parked): the stash holds no parked record, so a parked chip keeps the edit here.
-        (record.kind !== "parked" && isOwnedByEditDraft(record, editing.originalReplyContextId)) ||
-        "attachmentId" in record,
+        isOwnedByEditDraft(record, editing.originalReplyContextId) || "attachmentId" in record,
     );
   const editingAttachments =
     editing === null
@@ -395,6 +392,7 @@ export function useQueuedRunEdit(input: {
       store.clearComposerContent(target);
       store.clearDraftThread(target);
       store.setPrompt(target, hydrated.text);
+      store.setParkedContexts(target, hydrated.parkedContexts); // Fork (Parked)
       if (run && !followsThreadSelection)
         store.setModelSelection(target, run.modelSelection, {
           explicit: true,
@@ -402,7 +400,6 @@ export function useQueuedRunEdit(input: {
         });
       store.setThreadContexts(target, hydrated.threadContexts);
       store.setEnvironmentContexts(target, hydrated.environmentContexts);
-      store.setParkedContexts(target, hydrated.parkedContexts);
       store.setTerminalContexts(target, hydrated.terminalContexts);
       store.setReviewComments(target, hydrated.reviewComments);
       store.setPreviewAnnotations(target, hydrated.previewAnnotations);
