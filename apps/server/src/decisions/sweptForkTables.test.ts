@@ -1,6 +1,6 @@
 // A deleted thread's text must not outlive it in a fork table: upstream's purge (5258) and any later
-// one names only upstream's tables, so ours are swept beside it. This reads the tables from a migrated
-// database, so a new one cannot be forgotten.
+// one names only upstream's tables, so ours are swept beside it. The tables come from a migrated
+// database, and each has to be in one of the three lists here, so a new one cannot be forgotten.
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -8,13 +8,37 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { sweepDeletedThreads } from "./sweepDeletedThreads.ts";
 
-/** Fork tables with a thread id that the sweep leaves, each with what takes their rows instead. */
-const NOT_SWEPT = [
-  // Keys and times, no text; `pruneAlerts` deletes them by age.
-  "fork_push_alerts",
-  // Keys and times, no text; the next release decides a gone thread's rows and deletes them.
-  "fork_push_held",
+/** `sweepDeletedThreads` deletes a gone thread's rows of these. */
+const SWEPT = [
+  "fork_thread_artifact_sync",
+  "fork_thread_artifacts",
+  "fork_thread_decided_without_asking",
+  "fork_thread_decision_finder_lines",
+  "fork_thread_decision_question_revisions",
+  "fork_thread_decision_questions",
+  "fork_thread_decision_sync",
+  "fork_thread_handoff_rows",
+  "fork_thread_parked_items",
+  "fork_thread_parked_set_aside",
+  "fork_thread_pinned_messages",
 ];
+
+/** It leaves a gone thread's rows of these, each with what takes them instead. */
+const NOT_SWEPT: Record<string, string> = {
+  fork_push_alerts: "Keys and times, no text; `pruneAlerts` deletes them by age.",
+  fork_push_held:
+    "Keys and times, no text; the next release decides a gone thread's rows and deletes them.",
+};
+
+/** These hold nothing of one thread, each with what they hold. */
+const NO_THREAD: Record<string, string> = {
+  fork_artifact_type_names: "A name per artifact type.",
+  fork_catch_up: "One row: when the page was last seen, and the merges it lists.",
+  fork_decision_judge_cutoff: "One row: a time.",
+  fork_pull_request_headlines: "A line per pull request.",
+  fork_push_subscriptions: "A device's push address.",
+  fork_sql_migrations: "The fork's migrations that ran.",
+};
 
 it.effect("the sweep takes a deleted thread's rows from every fork table", () =>
   Effect.gen(function* () {
@@ -35,20 +59,47 @@ it.effect("the sweep takes a deleted thread's rows from every fork table", () =>
       WHERE tables.type = 'table' AND tables.name GLOB 'fork_*'
       ORDER BY tables.name, columns.cid
     `;
-    const tables = [
-      ...new Set(columns.flatMap(({ column, table }) => (column === "thread_id" ? [table] : []))),
-    ];
+    const listed = [...SWEPT, ...Object.keys(NOT_SWEPT), ...Object.keys(NO_THREAD)];
+    assert.deepEqual(
+      [...new Set(columns.map(({ table }) => table))].sort(),
+      listed.sort(),
+      "Each fork table goes in one list of this test, and only once: SWEPT if a deleted thread's rows " +
+        "go from it (name it in sweepDeletedThreads too), NOT_SWEPT if something else takes them, " +
+        "NO_THREAD if it holds nothing of one thread.",
+    );
+    const withThreadId = columns.filter(({ column }) => column === "thread_id");
+    const tables = [...SWEPT, ...Object.keys(NOT_SWEPT)].sort();
+    assert.deepEqual(
+      withThreadId.map(({ table }) => table),
+      tables,
+      "SWEPT and NOT_SWEPT hold the tables with a `thread_id`, by which this test reads what is left; " +
+        "a table with one is not for NO_THREAD.",
+    );
+
+    const unseeded: Array<string> = [];
     for (const table of tables) {
       const own = columns.filter((column) => column.table === table);
       const values = own.map(({ column, type }) =>
         column === "thread_id" ? "deleted" : type === "INTEGER" ? 1 : "x",
       );
-      yield* sql.unsafe(
-        `INSERT INTO ${table} (${own.map(({ column }) => column).join(", ")})
-         VALUES (${own.map(() => "?").join(", ")})`,
-        values,
-      );
+      yield* sql
+        .unsafe(
+          `INSERT INTO ${table} (${own.map(({ column }) => column).join(", ")})
+           VALUES (${own.map(() => "?").join(", ")})`,
+          values,
+        )
+        .pipe(
+          Effect.catch((error) =>
+            Effect.sync(() => unseeded.push(`${table}: ${String(error.cause)}`)),
+          ),
+        );
     }
+    assert.deepEqual(
+      unseeded,
+      [],
+      "A table does not take this test's made-up row, so nothing shows whether it is swept. Give the " +
+        "column that refuses it a value it accepts, in `values` above.",
+    );
 
     yield* sweepDeletedThreads;
 
@@ -59,7 +110,7 @@ it.effect("the sweep takes a deleted thread's rows from every fork table", () =>
     }
     assert.deepEqual(
       left,
-      NOT_SWEPT,
+      Object.keys(NOT_SWEPT).sort(),
       "A fork table keeps a deleted thread's rows. Name it in sweepDeletedThreads: in the first list " +
         "if the user made its rows, else in the second. If something else takes them, name it in " +
         "NOT_SWEPT with what does.",
