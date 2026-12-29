@@ -2529,7 +2529,11 @@ finder lines and Decided without asking), Parked items, Artifacts and pins.
   new messages, not the Tracker: see Known limits.
 - **One reading per attempt:** upstream sends an import again when its reply is lost or the peer refuses
   an argument. The rows are read at the first send and kept by the list of messages it sent, so each
-  send of one attempt carries the same rows. A link or messages that cannot be read for them fail
+  send of one attempt carries the same rows, and a peer that does not read them is asked once.
+- **Which message a row names:** `sentMessageIds` finds each sent message among the stored ones by its
+  role, time and text, from the newest end back, as the conversation is picked: an older twin that did
+  not fit keeps its own id. Both reads take the same window.
+- **When a read fails:** a link or messages that cannot be read for the rows fail
   the move (it says why, and the thread stays here); only the Tracker's own sync or read failing moves
   it without them, logged.
 - **Where it lands:** `importsWithTrackerRows.ts` gives one import what to run before the first run
@@ -2684,11 +2688,14 @@ finder lines and Decided without asking), Parked items, Artifacts and pins.
   written leave a sync's, and a retry writes them"; `ThreadImportService.fork.test.ts` "afterHistory runs
   on the history before the first run, a retry's too after a crash", "two imports of one move at once
   write its rows once and start one first run", "a thread deleted before its rows are written is not
-  made again", "the owner's message before the rows stays, and the move's prompt is still sent once"
-  and "an import without a prompt writes its rows and sends nothing"; `ThreadHandoff.fork.test.ts` "a
+  made again", "the owner's message before the rows stays, and the move's prompt is still sent once",
+  "an import without a prompt writes its rows and sends nothing", "an import held at its rows does not
+  hold up another move's" and "rows from a clock ahead stay after the messages they came after, all
+  before now"; `ThreadHandoff.fork.test.ts` "a
   move sent twice carries one reading of the rows, and a later pin stays here", "a pin lands on its own
-  message past ones that share its role, time or text" (each condition of `sentMessageIds`), "a move
-  whose messages cannot be read for its rows fails and leaves the thread here", the same for one whose
+  message past ones that share its role, time or text" (each condition of `sentMessageIds`), "a
+  move sent twice to an official build asks once whether it reads the rows", "a move whose messages
+  cannot be read for its rows fails and leaves the thread here", the same for one whose
   link is gone, and "a move that may have landed stays open when its rows cannot be read on a retry"
   (another failure code would end it, with the thread live on both machines); `handlers.fork.test.ts`
   "an import writes no message later than now, and takes rows it cannot read"; and the handoff test once more
@@ -4357,7 +4364,9 @@ it fails instead. The steps below are what the script encodes and what stays a p
      - `t3_park` and `t3_question`, the MCP thread toolkit:
        `apps/server/src/mcp/toolkits/thread/tools.ts`,
        `apps/server/src/mcp/toolkits/thread/handlers.ts`, each spreading the fork's (`forkTools.ts`,
-       `forkHandlers.ts`) last, so agents see the fork's tools after upstream's; and the budget they grow,
+       `forkHandlers.ts`) last, so agents see the fork's tools after upstream's (those two carry copies
+       of upstream's private `commandTool` and `required`, which `core.fork.test.ts` compares);
+       and the budget they grow,
        `apps/server/src/provider/agentContextBudget.fork.json`, added to upstream's by
        `agentContextBudget.fork.ts`, which `apps/server/src/provider/AgentContextBudget.test.ts`
        imports in place of upstream's `agentContextBudget.json` (and whose real graph takes `ThreadDecisions`
