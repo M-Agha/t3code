@@ -4565,6 +4565,22 @@ telemetry: the counts stay in one file beside the server's logs, and nothing sen
 - **Seams in upstream files:** `ThreadDetailsUsage.tsx` (one line in the Cache row's tooltip, and its
   import, each marked `Fork (use counter)`).
 
+## Before a change goes out
+
+Upstream's bots hold each pull request to written rules. Check them here first, for a fork change as
+for a fix sent upstream (the owner, 2026-12-29, on CodeRabbit's remarks: "Can you fix them and enforce
+them locally from now on?").
+
+1. **Find the pages.** `.coderabbit.config.ts` names, per path, the page of `docs/internals/` a
+   changed file is held to (`DOC_RULES`); `.macroscope/check-run-agents/` holds one check a file, its
+   paths under `include`. Take every page and check whose paths match a changed file.
+2. **Hold the changed lines to them**, before the review, and name the same pages in each reviewer's
+   brief: a break is a finding that quotes the rule.
+3. **Fix it, or say in the commit why not.** The fork's own standing exceptions: finger sizes sit in
+   `forkTouch.css`, so upstream's components stay untouched; a fork test may guard what upstream would
+   not test, since it is what notices a merge that broke the feature; a fork feature is for the web
+   client alone; `scripts/fork/` uses Node's own modules, not Effect.
+
 ## Rules a rebase must keep
 
 1. **Storage never touches upstream's migration ids.** Fork tables are created by a second
