@@ -1759,7 +1759,8 @@ menu item" and answered Q64 "yes, with the divider" (2026-11-21; _rejected:_ the
   card docks), and the jump wins over it. A command while not following is the reader's, and stops
   the jump: a thread left scrolled up shows "Scroll to end" from its first frame, during the
   restore. Before any row has loaded a command moves nothing and upstream's restore undoes it, so
-  the thread still opens at the divider.
+  the thread still opens at the divider. With find open, a restore to the last user message ends
+  the jump too: find moves to its match next.
   _Rejected:_ feeding the divider into upstream's opening restore itself, which needs the rows when
   the thread changes (they often load later) and touches every reader of the remembered position.
 - _Known limit_ (since 6872): a quiet scheduled run after an unread result leaves the thread unread

@@ -105,10 +105,9 @@ export const useUnreadDivider = ({
     // Keyed on the element: a cold open attaches the list after the empty state, a remount anew.
     const viewport = viewportElement === null ? null : viewportRef.current;
     if (viewport === null || settledOpenRef.current === openId) return;
-    // A command is the user's (scroll to end, the minimap, find, page keys, a citation), but for
-    // two while the list is not positioned yet. While following, a growing composer scrolls to the
-    // end. With no rows, a command moves nothing, and upstream's restore, still to come, starts
-    // with one of its own.
+    // Until the list is positioned, upstream sends commands too: a growing composer scrolls to the
+    // end while following, and with no rows yet its restore is still to come, and undoes any other.
+    // Every other command is the user's: scroll to end, the minimap, page keys, find, a citation.
     return viewport.subscribe((navigation) => {
       const ignored = !listReady && navigation.source === "command" && (following || !hasRows);
       if (!ignored) settledOpenRef.current = openId;
