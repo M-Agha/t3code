@@ -55,6 +55,7 @@ export const forkRepo = (
     write("package.json", JSON.stringify({ engines: { node: process.version.slice(1) } }));
     write("a.ts", "export const a = 1;\n");
     write("clean.ts", "export const one = 1;\n\n\n\n\nexport const two = 2;\n");
+    write("apps/server/src/persistence/Migrations/9_Nine.ts", "");
     commit("upstream one", more.upstream);
     git("tag", OLD);
     git("switch", "-qc", "fork/main");
@@ -64,7 +65,10 @@ export const forkRepo = (
           `scripts/fork/${file}`,
           NodeFS.readFileSync(NodePath.join(import.meta.dirname, file), "utf8"),
         );
-    write("FORK.md", "the fork\nits seam: `a.ts`\n");
+    write(
+      "FORK.md",
+      `the fork\nits seam: \`a.ts\`\nToday that is\n\`${OLD}\`, whose last upstream migration is 9.\n`,
+    );
     write("a.ts", "export const a = 'fork';\n");
     write("clean.ts", "export const one = 'fork';\n\n\n\n\nexport const two = 2;\n");
     commit("(fork) its edits", more.fork);

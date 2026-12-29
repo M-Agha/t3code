@@ -147,6 +147,55 @@ describe("merge, in a repo of its own", () => {
       expect(sync(["merge", "--target", NEW]).out).toContain("tags the same commit");
     });
   });
+  it("moves FORK.md's line on the Nightly the fork sits on, in the merge commit itself", () => {
+    const migrations = "apps/server/src/persistence/Migrations";
+    forkRepo(
+      ({ dir, git, write, commit, sync }) => {
+        const before = git("rev-parse", "HEAD");
+        const refused = (target: string) => {
+          const head = git("rev-parse", "HEAD");
+          const { status, out } = sync(["merge", "--target", target]);
+          expect(status, out).toBe(2);
+          expect(git("rev-parse", "HEAD")).toBe(head);
+          expect(NodeFS.existsSync(NodePath.join(dir, ".git/MERGE_HEAD"))).toBe(false);
+          return out;
+        };
+        const moved = `the fork\nits seam: \`a.ts\`\nToday that is\n\`${NEW}\`, whose last upstream migration is 10.`;
+        expect(sync(["merge", "--target", NEW], { MERGIRAF: fakeMergiraf(dir) }).status).toBe(0);
+        expect(git("show", "HEAD:FORK.md")).toBe(moved);
+        expect(git("rev-parse", "HEAD^1")).toBe(before);
+
+        git("reset", "-q", "--hard", before);
+        const stopped = sync(["merge", "--target", NEW]);
+        expect(stopped.status).toBe(1);
+        expect(stopped.out).toContain("but for FORK.md's line on the Nightly the fork sits on");
+        write("a.ts", "export const a = 'fork 2';\n");
+        git("add", "a.ts");
+        git("commit", "-q", "--no-verify", "--no-edit");
+        expect(git("show", "HEAD:FORK.md")).toBe(moved);
+        expect(git("status", "--porcelain")).toBe("");
+
+        git("reset", "-q", "--hard", before);
+        // git cannot begin: another git holds the index.
+        write(".git/index.lock", "");
+        expect(sync(["merge", "--target", NEW]).out).toContain("failed before it began");
+        NodeFS.rmSync(NodePath.join(dir, ".git/index.lock"));
+        expect(git("status", "--porcelain")).toBe("");
+
+        commit("(fork) a FORK.md without the line", { "FORK.md": "the fork\n" });
+        expect(refused(NEW)).toContain('FORK.md has no line "Today that is `<tag>`');
+        git("switch", "-q", "main");
+        git("rm", "-qr", migrations);
+        commit("upstream three");
+        git("tag", LATER);
+        git("update-ref", "refs/remotes/upstream/main", "main");
+        git("switch", "-q", "fork/main");
+        expect(refused(LATER)).toContain(`${LATER} has no numbered migration under ${migrations}/`);
+      },
+      // 10 comes before 9 by name, and a numbered doc is no migration.
+      { next: { [`${migrations}/10_Ten.ts`]: "", "docs/11_eleven.md": "" } },
+    );
+  });
   it("keeps the fork's copy of a generated file whole, with mergiraf or without", () => {
     forkRepo(
       ({ dir, git, sync }) => {
