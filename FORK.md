@@ -5465,9 +5465,9 @@ it fails instead. The steps below are what the script encodes and what stays a p
      took it away. Only a file with a sign of it (a name that ran before, a skip, a changed fork patch,
      fewer tests than titles) is asked about: at the target, then at the old head where GitHub's run of
      it leaves a test open, then at the base, each in a worktree of its own. A package runs its files
-     together, and one that fails there again alone. A file's text decides only where the base gives
-     no report. GitHub keeps a run's reports for a week; without them the old head is asked here about
-     every file with a sign.
+     together, `t3` in four shards, and one that fails there again alone. A file's text decides only
+     where the base gives no report. GitHub keeps a run's reports for a week; without them the old
+     head is asked here about every file with a sign.
    - **Tests that must run:** `MUST_RUN` in `scripts/fork/verify.ts` names the fork tests that guard
      what breaks in silence, and `verify` fails when one of them did not run or was skipped. Add a
      test there when nothing else would show the break.
