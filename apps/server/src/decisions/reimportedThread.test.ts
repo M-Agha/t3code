@@ -107,6 +107,7 @@ const transcript = (size: number, messages: ReadonlyArray<Said>) =>
       providerSessionId: sessionId,
       title: "Imported thread",
       model: CLAUDE_MODEL_SELECTION.model,
+      contextTokens: null,
       createdAt: messages[0]?.at ?? "",
       updatedAt: messages.at(-1)?.at ?? "",
       omittedMessageCount: 0,
