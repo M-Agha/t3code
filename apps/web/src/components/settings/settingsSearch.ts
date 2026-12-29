@@ -1888,6 +1888,12 @@ const SETTINGS_SUBSECTIONS = {
       "notifications-only-when-needed",
       "in-app-notifications",
       "host-request-notifications",
+      // Fork-only rows under the same heading.
+      "workflow-notifications",
+      "phone-alerts",
+      "phone-alerts-finished",
+      "phone-alerts-others",
+      "phone-alerts-test",
     ],
   },
   sidebar: {
