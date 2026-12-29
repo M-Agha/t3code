@@ -10,6 +10,7 @@ import {
   previewReport,
   type MergeState,
 } from "./merge.ts";
+import { CEILING } from "./surface.ts";
 import { fakeMergiraf, forkRepo, NEW, OLD, verifiableFork } from "./testing.ts";
 
 const LATER = "v0.1.19-nightly.20261229.6999";
@@ -85,6 +86,7 @@ describe("merge, in a repo of its own", () => {
       expect(out).toContain("mergiraf does not start");
       // Nothing is remembered yet, and saying so would have a person add conflict markers.
       expect(out).not.toContain("filled in");
+      expect(out).not.toContain("Merged by mergiraf");
       expect(git("diff", "--name-only", "--diff-filter=U")).toBe("a.ts");
       expect(NodeFS.existsSync(NodePath.join(dir, ".git/MERGE_HEAD"))).toBe(true);
       expect(sync(["merge", "--target", NEW]).out).toContain("a merge is in progress");
@@ -135,6 +137,7 @@ describe("merge, in a repo of its own", () => {
       expect(git("rev-parse", "HEAD^1")).toBe(before);
       expect(git("log", "-1", "--format=%s")).toBe(`(fork) merge upstream ${NEW}`);
       expect(out).toContain("Merged by mergiraf alone");
+      expect(out).not.toContain("does not start");
       expect(out).toContain("  a.ts (FORK.md:2)");
       expect(out).toContain(`git reset --hard ${before}`);
       // Nothing of the driver stays behind, nor does the branch move twice.
@@ -155,6 +158,42 @@ describe("merge, in a repo of its own", () => {
       expect(out).toContain("commits local fork/main lacks");
       expect(git("rev-parse", "HEAD")).toBe(before);
     });
+  });
+  it("refuses to merge during a rebase, over a stray file, or when origin cannot be asked", () => {
+    forkRepo(({ dir, git, write, sync }) => {
+      const before = git("rev-parse", "HEAD");
+      const refused = () => {
+        const { status, out } = sync(["merge", "--target", NEW]);
+        expect(status, out).toBe(2);
+        expect(git("rev-parse", "HEAD")).toBe(before);
+        return out;
+      };
+      write("stray.txt", "");
+      expect(refused()).toContain("the working tree has changes");
+      NodeFS.rmSync(NodePath.join(dir, "stray.txt"));
+      const rebase = NodePath.join(dir, ".git/rebase-merge");
+      NodeFS.mkdirSync(rebase);
+      expect(refused()).toContain("a rebase is in progress");
+      NodeFS.rmSync(rebase, { recursive: true });
+      git("remote", "set-url", "origin", "../gone.git");
+      expect(refused()).toContain("could not fetch origin's fork/main");
+      expect(sync(["merge"]).out).toContain("merge needs --target <tag>");
+    });
+  });
+  it.each([
+    ["1.2.3", "run this under the target's Node: mise install node@1.2.3"],
+    [">=1.2", "engines.node is `>=1.2`, not one version"],
+  ])("refuses to merge under another Node than the target's %s", (node, why) => {
+    forkRepo(
+      ({ git, sync }) => {
+        const before = git("rev-parse", "HEAD");
+        const { status, out } = sync(["merge", "--target", NEW]);
+        expect(status, out).toBe(2);
+        expect(out).toContain(why);
+        expect(git("rev-parse", "HEAD")).toBe(before);
+      },
+      { next: { "package.json": JSON.stringify({ engines: { node } }) } },
+    );
   });
   it("names a file mergiraf leaves in conflict as one to resolve, never as one it merged", () => {
     forkRepo(({ dir, sync }) => {
@@ -186,18 +225,44 @@ describe("merge, in a repo of its own", () => {
   });
   it("replays the merge onto an older Nightly, which the fork already holds, from the fork's own base", () => {
     forkRepo(
-      ({ dir, sync }) => {
+      ({ dir, commit, sync }) => {
         const env = { MERGIRAF: fakeMergiraf(dir) };
         expect(sync(["merge", "--target", NEW], env).status).toBe(0);
-        const plain = sync(["surface"]).out;
+        const checked = sync(["surface", "--check"]);
+        expect(checked.status, checked.out).toBe(0);
+        const plain = checked.out;
+        expect(plain).not.toContain("null");
         expect(plain).toMatch(new RegExp(`^${OLD} +1$`, "m"));
         expect(plain).toMatch(/files that conflict most:\n +1 {2}a\.ts$/m);
         expect(sync(["surface"], env).out).toMatch(new RegExp(`^${OLD} +1 +0$`, "m"));
         const leaves = { MERGIRAF: fakeMergiraf(dir, ["a.ts"]) };
         expect(sync(["surface"], leaves).out).toMatch(new RegExp(`^${OLD} +1 +1$`, "m"));
+
+        // One conflict over the ceiling is always said, and fails only the check.
+        const surface = NodeFS.readFileSync(NodePath.join(dir, "scripts/fork/surface.ts"), "utf8");
+        commit("(fork) a lower ceiling", {
+          "scripts/fork/surface.ts": surface.replace("mergiraf: 9, git: 9", "mergiraf: 0, git: 0"),
+        });
+        for (const [args, status] of [
+          [["surface"], 0],
+          [["surface", "--check"], 1],
+        ] as const) {
+          const over = sync(args);
+          expect(over.status, over.out).toBe(status);
+          expect(over.out).toContain("1 replayed conflicts with git alone, 0 allowed");
+        }
       },
       { fork: verifiableFork() },
     );
+  });
+  it("replays nothing while a tag of the ceiling is not here: fewer would read as fewer conflicts", () => {
+    // The ceiling's own Nightlies are not in this repo.
+    forkRepo(({ sync }) => {
+      const { status, out } = sync(["surface"]);
+      expect(status, out).toBe(2);
+      expect(out).toContain(`git fetch upstream --no-tags tag ${CEILING.against[0]}`);
+      expect(out).not.toContain("replayed");
+    });
   });
   it("previews without touching a ref, the index or the checkout", () => {
     forkRepo(({ dir, git, sync }) => {
