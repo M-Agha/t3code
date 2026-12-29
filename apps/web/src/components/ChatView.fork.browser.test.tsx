@@ -52,10 +52,7 @@ import { serverEnvironment } from "~/state/server";
 import { environmentSession, readEnvironmentScope } from "~/state/session";
 import { composerTargetKey, DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { chatThreadOf } from "~/pushAlerts/phoneAlerts.logic";
-import {
-  assistantCitationNavigation,
-  openAssistantCitation,
-} from "~/lib/assistantCitationNavigation";
+import { openAssistantCitation } from "~/lib/assistantCitationNavigation";
 import { focusRaisesKeyboardQuery } from "~/lib/focusKeyboard";
 import { isRightPanelOpen, useRightPanelStore } from "~/rightPanelStore";
 import { openCommandPalette } from "~/commandPaletteBus";
@@ -1974,11 +1971,7 @@ it("a jump into another thread's chat, or a plain step to this one, leaves a max
   );
   // As a quote of a side chat's, which its tab in this panel shows.
   await act(() =>
-    view.app.router.navigate({
-      to: "/$environmentId/$threadId",
-      params: { environmentId: ENVIRONMENT_ID, threadId },
-      hash: assistantCitationNavigation(quoteOf(first, "m", "a"), null).hash,
-    }),
+    openAssistantCitation(view.app.router.navigate, quoteOf(first, "m", "a"), threadId),
   );
   await vi.waitFor(() => expect(view.index()).toBe(2));
   // Nor does this thread's own page, as its row in the sidebar opens it.

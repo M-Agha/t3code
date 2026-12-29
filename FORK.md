@@ -137,6 +137,7 @@ reasons are the ones they accepted.
 | `(fork) phone: a jump from a maximized right panel shows the chat, and Back closes it`                | Tundra on the phone           |
 | `(fork) phone: tests for a landing's outline and for a quote behind a sheet`                          | Tundra on the phone           |
 | `(fork) phone: a jump from another chat finds room too, and a thread's own window takes one`          | Tundra on the phone           |
+| `(fork) phone: a thread in its own window is judged by that window, and one in a tab keeps its panel` | Tundra on the phone           |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
@@ -3596,12 +3597,13 @@ Safari: what only a device can show is in each item.
   a mouse, where that is the sheet) it gives a maximized panel its normal size and leaves it open.
   It is called where a jump starts, on the panel state of the thread it goes to, which is stored per
   thread: a link or a quote opened from another chat finds its panel maximized before the page is
-  drawn. Two places start every jump: `pinnedJumpStore`'s `start` (a pinned row, a message link) and
-  `openAssistantCitation` (a quote, "Show in the chat"). Any other navigation (a sidebar row, Back)
-  leaves a maximized panel as it is. With a mouse nothing closes: a narrow desktop window's panel,
-  and a pop-out's sharing the main window's history, stay open, as does a panel beside the chat. The
-  hook's own steps back go one at a time (`stepBack`): the step-off and a closed sheet's pop can
-  both see one leftover.
+  drawn. A thread in its own window is judged by that window, and one shown as a tab in another
+  thread's panel keeps its own panel. Two places start every jump: `pinnedJumpStore`'s `start` (a
+  pinned row, a message link) and `openAssistantCitation` (a quote, "Show in the chat"). Any other
+  navigation (a sidebar row, Back) leaves a maximized panel as it is. With a mouse nothing closes: a
+  narrow desktop window's panel, and a pop-out's sharing the main window's history, stay open, as
+  does a panel beside the chat. The hook's own steps back go one at a time (`stepBack`): the
+  step-off and a closed sheet's pop can both see one leftover.
   Tests: `ChatView.fork.browser.test.tsx`, on the page's real history (`test/forkApp.tsx`'s
   `testHistory`; a memory history has no popstate and runs no blocker on Back): Back closes the
   phone's sidebar sheet; closing it without Back or by opening a thread in it leaves no extra step,

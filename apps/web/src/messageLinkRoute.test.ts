@@ -18,7 +18,7 @@ import {
   startMessageJump,
   validateMessageSearch,
 } from "./messageLinkRoute";
-import { selectThreadRightPanelState, useRightPanelStore } from "./rightPanelStore";
+import { hostRightPanel, selectThreadRightPanelState, useRightPanelStore } from "./rightPanelStore";
 import { Route as ThreadRoute } from "./routes/_chat.$environmentId.$threadId";
 
 const params = { environmentId: "env-1", threadId: "thread-1" };
@@ -117,5 +117,16 @@ describe("the thread route's ?message=", () => {
     expect(messageLinkSearch(ref, parent, "m1")).toEqual({});
     expect(takeUses()).toEqual([{ feature: "message-link", count: 1 }]);
     expect(usePinnedJumpStore.getState().jump).toMatchObject({ threadKey: key, messageId: "m1" });
+  });
+
+  it("leaves the own panel of a thread that is a tab in another's", () => {
+    const ref = { environmentId: EnvironmentId.make("env-1"), threadId: ThreadId.make("side") };
+    const parent = { ...ref, threadId: ThreadId.make("parent") };
+    useRightPanelStore.getState().open(ref, "decisions");
+    useRightPanelStore.getState().setMaximized(ref, true);
+    using _tab = { [Symbol.dispose]: hostRightPanel(ref, parent) };
+    messageLinkSearch(ref, parent, "m1");
+    const { byThreadKey } = useRightPanelStore.getState();
+    expect(selectThreadRightPanelState(byThreadKey, ref).maximized).toBe(true);
   });
 });

@@ -75,6 +75,7 @@ import { type ThreadDecisionActions, ThreadDecisionsPanel } from "./ThreadDecisi
 import { LANDED_HIGHLIGHT_MS, usePinnedJumpStore } from "./pinnedJumpStore";
 import { usePinnedJump } from "./ThreadPinned";
 import { linkedThreadTimelineKey } from "../../linkedThreadSurface";
+import { isRightPanelOpen, useRightPanelStore } from "../../rightPanelStore";
 import { useThreadPopoutStore } from "../../threadPopoutStore";
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-local");
@@ -293,8 +294,14 @@ it("shows an agent pin of a thread in its own window in that window", async () =
   reset([A1]);
   useDecisionsPanelTab.setState({ tab: "pinned" });
   const key = scopedThreadKey(threadRef);
-  // Only the key is read: the window is the desktop app's.
-  useThreadPopoutStore.setState({ popouts: [{ key, threadRef } as never], citations: {} });
+  // The desktop app's window, here a small one under a finger.
+  const popout = { document: { hasFocus: () => true }, matchMedia: () => ({ matches: true }) };
+  useThreadPopoutStore.setState({
+    popouts: [{ key, threadRef, window: popout } as never],
+    citations: {},
+  });
+  useRightPanelStore.getState().open(threadRef, "decisions");
+  useRightPanelStore.getState().setMaximized(threadRef, true);
   using _popout = {
     [Symbol.dispose]: () => useThreadPopoutStore.setState({ popouts: [], citations: {} }),
   };
@@ -311,6 +318,8 @@ it("shows an agent pin of a thread in its own window in that window", async () =
     messageId: "a1",
     text: "The plan",
   });
+  // It made room by that window's own size and pointer, not by the main one's.
+  expect(isRightPanelOpen(threadRef)).toBe(false);
   expect(state.navigate).not.toHaveBeenCalled();
 });
 
