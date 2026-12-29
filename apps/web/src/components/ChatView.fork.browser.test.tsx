@@ -2943,18 +2943,18 @@ it("a linked pull request's actions need no hover on a touch screen", async () =
   const base = threadWithHistory("ipad-pull-request", 1);
   const thread = {
     ...base,
-    pullRequests: [
+    pullRequests: [7, 8].map((number) =>
       ThreadPullRequestLink.make({
         host: "github.com",
         repository: "acme/widgets",
-        number: 7,
-        url: "https://github.com/acme/widgets/pull/7",
+        number,
+        url: `https://github.com/acme/widgets/pull/${number}`,
         source: "manual",
         linkedAt: at,
         snapshot: null,
         stack: null,
       }),
-    ],
+    ),
   };
   using _styles = injectAppCss();
   using _environment = installFakeEnvironment([thread]);
@@ -2966,6 +2966,15 @@ it("a linked pull request's actions need no hover on a touch screen", async () =
   const actions = page.getByRole("button", { name: "Actions for #7" });
   await expect.element(actions).toBeInTheDocument();
   await expect.poll(() => isShown(actions)).toBe(true);
+  // A finger has the whole height of the row, and none of the next one's.
+  for (const number of [7, 8]) {
+    const button = page.getByRole("button", { name: `Actions for #${number}` }).element();
+    const row = button.closest("[class~='group/pr-row']")!.getBoundingClientRect();
+    const box = button.getBoundingClientRect();
+    const x = box.left + box.width / 2;
+    expect(document.elementFromPoint(x, row.top + 1), `top of #${number}`).toBe(button);
+    expect(document.elementFromPoint(x, row.bottom - 1), `foot of #${number}`).toBe(button);
+  }
   await actions.click();
   await expect.element(page.getByRole("menuitem", { name: "Copy link" })).toBeVisible();
 });

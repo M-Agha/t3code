@@ -138,6 +138,7 @@ reasons are the ones they accepted.
 | `(fork) phone: tests for a landing's outline and for a quote behind a sheet`                          | Tundra on the phone           |
 | `(fork) phone: a jump from another chat finds room too, and a thread's own window takes one`          | Tundra on the phone           |
 | `(fork) phone: a thread in its own window is judged by that window, and one in a tab keeps its panel` | Tundra on the phone           |
+| `(fork) phone: a linked pull request's menu button takes taps in its own row, all of it`              | Tundra on the phone           |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
@@ -3541,7 +3542,9 @@ Safari: what only a device can show is in each item.
     Apple's touch devices only: some Samsung phones report a mouse they do not have
     (https://www.ctrl.blog/entry/css-media-hover-samsung/). Every other touch device is as upstream has it.
   - Buttons that showed only on `hover:` and had no other way in show always on a touch screen
-    (`pointer-coarse:`, upstream's own pattern): a linked pull request's menu,
+    (`pointer-coarse:`, upstream's own pattern): a linked pull request's menu
+    (`ThreadPullRequestsPanel.tsx` is the file of our pull request upstream, #68784, line for line: once
+    that is merged, take upstream's),
     a project script's edit and the preview's open in browser. A diff comment's delete and a recent
     address's remove are upstream's since 6872 (#66003). Not `any-hover:` for what is left (a draft's discard, which its context
     menu has; a setting's source marker; a tool row's time): a Samsung phone that claims a mouse would let a
