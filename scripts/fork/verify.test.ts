@@ -1003,6 +1003,36 @@ GitHub's Mac 3 still waits for a runner: not read, its files run here.
       { upstream: { [starts]: 'it("starts", "why");\n', "why.txt": "no display" } },
     );
   });
+  it("reads in GitHub's two runs that the fork had mended on Linux what never passes on this Mac", () => {
+    const [was, now] = ["pkgs/a/old.test.ts", "pkgs/a/moved.test.ts"];
+    mergedRepo(
+      ({ verify, onGitHub }) => {
+        const jobs = (file: string, said: string) => [
+          {
+            name: "Packages",
+            files: {
+              ...must,
+              "pkgs/a/a.test.ts": { adds: "passed" },
+              "pkgs/b/b.test.ts": { builds: "passed" },
+              [file]: { starts: said },
+            },
+          },
+        ];
+        onGitHub(jobs(was, "failed: starts"), {}, "HEAD^1");
+        onGitHub(jobs(now, "failed: starts"));
+        const before = verify([]);
+        expect(before.status, before.out).toBe(0);
+        expect(suiteOf(before.out)).toContain("- 1 of upstream's own");
+        onGitHub(jobs(was, "passed"), {}, "HEAD^1");
+        const mended = verify(["--resume"]);
+        expect(mended.status, mended.out).toBe(1);
+        expect(suiteOf(mended.out)).toContain(
+          `- [ ] ${now}::starts: Error: starts (it passed before the merge, and not at the base)\n`,
+        );
+      },
+      { upstream: { [was]: 'it("starts", "fail");\n' }, nextMoves: { [was]: now } },
+    );
+  });
   it("judges a failure of a test this Mac skips by GitHub's run before the merge", () => {
     const linux = "pkgs/a/linux.test.ts";
     mergedRepo(
