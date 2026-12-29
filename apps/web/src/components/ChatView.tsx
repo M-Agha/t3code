@@ -4920,11 +4920,11 @@ export default function ChatView(props: ChatViewProps) {
                   onUpdateProjectScript={updateProjectScriptStable}
                   onDeleteProjectScript={deleteProjectScriptStable}
                   usage={{
+                    cache: fork.promptCache, // Fork (Prompt cache)
                     providerInstanceId: activeProviderInstanceId,
                     model: activeUsageModel,
                     sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,
                     contextWindow: activeContextWindow,
-                    cache: fork.promptCache, // Fork (Prompt cache)
                   }}
                   taskList={detailsTaskList}
                 />
