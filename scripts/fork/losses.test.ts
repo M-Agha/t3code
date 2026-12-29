@@ -81,6 +81,18 @@ describe("--dropped", () => {
       "c.test.ts::table > row 1 of 2: gone",
     ]);
   });
+  it("takes a lost title only as it stands, and no pattern without a word of its own for a test's name", () => {
+    const alone = ["%s", "$name", "${a}: ${b}"];
+    const dropped = droppedBy([...alone, "row %s", "works"].map((given) => `a.test.ts::${given}`));
+    for (const title of [...alone, "row %s", "works"])
+      expect(dropped.title("a.test.ts", title, "gone")).toBe(true);
+    for (const title of ["keeps the user's data", "row 1", "api > works", "it works"])
+      expect(dropped.title("a.test.ts", title, "gone")).toBe(false);
+    expect(dropped.title("b.test.ts", "works", "gone")).toBe(false);
+    expect(dropped.test("a.test.ts", "row 1", "gone")).toBe(true);
+    for (const name of ["keeps the user's data", "api > one: two"])
+      expect(dropped.test("a.test.ts", name, "gone")).toBe(false);
+  });
 });
 
 const EDITED = "pkgs/b/edited.test.ts";
@@ -118,6 +130,37 @@ describe("verify fails on what a merge lost, before the suite", () => {
         expect(end).toContain(`${EDITED}: `);
       },
       { ...bothEdit, leaves: [EDITED] },
+    );
+  });
+  it("takes a table's title for that table alone, and its rows by their full names", () => {
+    const T = "pkgs/a/t.test.ts";
+    mergedRepo(
+      ({ commit, verify, onGitHub }) => {
+        commit("(fork) lose three", { [T]: 'it("stays", "pass");\n' });
+        const others = {
+          "pkgs/a/must.test.ts": { "guard > holds": "passed" },
+          "pkgs/a/a.test.ts": { adds: "passed" },
+          "pkgs/b/b.test.ts": { builds: "passed" },
+        };
+        const tests = { one: "passed", "keeps the user's data": "passed", stays: "passed" };
+        onGitHub([{ name: "Packages", files: { ...others, [T]: tests } }], {}, "HEAD~2");
+        const table = ["--dropped", `${T}::%s`, "--dropped", `${T}::keeps %s`];
+        const { status, out } = verify(table);
+        expect(status, out).toBe(1);
+        expect(out).toContain(`- [ ] ${T}::keeps the user's data\n`);
+        for (const title of ["%s", "keeps %s"]) expect(out).not.toContain(`- [ ] ${T}::${title}\n`);
+        const titles = [...table, "--dropped", `${T}::keeps the user's data`];
+        const rows = verify(titles);
+        expect(rows.status, rows.out).toBe(1);
+        expect(rows.out.slice(rows.out.indexOf("verify FAILED:"))).toContain(`- [ ] ${T}::one: `);
+        const named = verify([...titles, "--dropped", `${T}::one`, "--resume"]);
+        expect(named.status, named.out).toBe(0);
+      },
+      {
+        upstream: {
+          [T]: 'it("%s", "table");\nit("keeps %s", "table");\n// one\nit("keeps the user\'s data", "pass");\nit("stays", "pass");\n',
+        },
+      },
     );
   });
   it("names a test gone from a file the fork edits, one an aliased caller names, and one of a moved file", () => {
@@ -697,6 +740,12 @@ describe("verify fails on a test that stopped running", () => {
         expect(failed).toContain(`${T}: the target gave no report of it`);
         expect(failed).toContain(`${loads}: the target gave no report of it`);
         expect(failed).toContain(`${own}: the old head gave no report of it`);
+        const paths = [T, own, loads].flatMap((file) => ["--dropped", file]);
+        const accepted = verify(["--resume", ...paths]);
+        expect(accepted.status, accepted.out).toBe(0);
+        expect(accepted.out).toMatch(
+          /Accepted with --dropped[^]*own\.test\.ts: the old head gave no report of it/,
+        );
       },
       {
         upstream: {
@@ -732,6 +781,26 @@ describe("verify fails on a failure it cannot lay on upstream", () => {
           "why.txt": "electron is not installed",
           "pkgs/a/broken.test.ts": 'throw 1;\nit("never starts", "pass");\n',
         },
+      },
+    );
+  });
+  it("names a file that loads in neither, but breaks here with other words, and takes it by its path", () => {
+    const file = "pkgs/a/broken.test.ts";
+    mergedRepo(
+      ({ commit, verify }) => {
+        commit("(fork) break it otherwise", { "why.txt": "the fork broke it" });
+        const { status, out } = verify([]);
+        expect(status, out).toBe(1);
+        const line = `${file}: Error: the fork broke it (there: Error: no electron)`;
+        expect(out).toContain(`- [ ] ${line}\n`);
+        expect(out).toContain("- [ ] 1 failures the target has for another reason");
+        const accepted = verify(["--resume", "--dropped", file]);
+        expect(accepted.status, accepted.out).toBe(0);
+        const end = accepted.out.slice(accepted.out.indexOf("Accepted with --dropped"));
+        expect(end).toContain(`- [ ] ${file}: it fails at the target for another reason\n`);
+      },
+      {
+        upstream: { [file]: 'throw why;\nit("never starts", "pass");\n', "why.txt": "no electron" },
       },
     );
   });

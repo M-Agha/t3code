@@ -242,7 +242,7 @@ const lossProblems = (sides: {
         target: names(textAt(target, file)),
         head: names(textAt("HEAD", file)),
       })
-        .filter((title) => !dropped.test(file, title, "the test is gone"))
+        .filter((title) => !dropped.title(file, title, "the test is gone"))
         .map((title) => `${file}::${title}`);
     })
     .toArray();
@@ -573,7 +573,7 @@ export const verifyMerge = async (options: {
       : []),
     ...(notRunning.length > 0
       ? [
-          `${notRunning.length} tests stopped running: put each back, or name it with --dropped '<path>::<test>':${todo(notRunning)}`,
+          `${notRunning.length} tests stopped running: put each back, or name it in full with --dropped '<path>::<test>':${todo(notRunning)}`,
         ]
       : []),
     ...(unanswered.length > 0
