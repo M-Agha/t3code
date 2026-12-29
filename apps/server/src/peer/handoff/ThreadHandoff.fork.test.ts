@@ -30,6 +30,7 @@ import * as McpHttpServer from "../../mcp/McpHttpServer.ts";
 import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as EventStore from "../../orchestration-v2/EventStore.ts";
+import * as ImportedHistory from "../../orchestration-v2/importedHistory.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
@@ -359,6 +360,7 @@ const makeLaptop = (
       links: Context.get(linking, PeerLinks.PeerLinks),
       orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
       threads: Context.get(core, ThreadManagement.ThreadManagementService),
+      sink: Context.get(core, EventSink.EventSinkV2),
       handoff: Context.get(here, ThreadHandoff.ThreadHandoff),
       decisions: Context.get(here, ThreadDecisions.ThreadDecisions),
     };
@@ -653,7 +655,67 @@ it.live("a move sent twice carries one reading of the rows, and a later pin stay
   ).pipe(Effect.provide(layerTestHost)),
 );
 
-it.live("a move whose rows cannot be read fails and leaves the thread here", () =>
+// The rows name a message by its place among the sent ones, found by its role, time and text.
+it.live("a pin lands on its own message past ones that share its role, time or text", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* createThread(a, laptopRepo);
+      // Past the 200,000 characters a message is sent with; six of these fill the 4 MiB budget.
+      const long = "\u8a9e".repeat(200_001);
+      const history = [
+        // Three the budget leaves out, each the pinned one but for one thing: its time, its role, its text.
+        { role: "user", text: long, createdAt: "2026-10-06T10:00:00.000Z" },
+        { role: "assistant", text: long, createdAt: "2026-10-06T10:01:00.000Z" },
+        { role: "user", text: `Not ${long}`, createdAt: "2026-10-06T10:01:00.000Z" },
+        // The pinned one, the first that is sent, and its double.
+        { role: "user", text: long, createdAt: "2026-10-06T10:01:00.000Z" },
+        { role: "user", text: long, createdAt: "2026-10-06T10:01:00.000Z" },
+        { role: "assistant", text: long, createdAt: "2026-10-06T10:02:00.000Z" },
+        { role: "assistant", text: long, createdAt: "2026-10-06T10:03:00.000Z" },
+        { role: "assistant", text: long, createdAt: "2026-10-06T10:04:00.000Z" },
+        { role: "assistant", text: long, createdAt: "2026-10-06T10:05:00.000Z" },
+      ] as const;
+      yield* a.sink.write({
+        events: history.flatMap((message, index) =>
+          ImportedHistory.importedMessageEvents({ prefix: "seed", threadId, index, message }),
+        ),
+      });
+      yield* a.decisions.setPinned({
+        threadId,
+        messageId: MessageId.make(`${threadId}:000003`),
+        pinned: true,
+      });
+
+      const moved = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      if (moved.state !== "departed") return yield* Effect.die("not departed");
+      const there = yield* idle(b.orchestrator, moved.threadId);
+      expect(
+        there.messages.filter((message) => message.id.startsWith(`${moved.threadId}:0`)),
+      ).toHaveLength(6);
+      const { pinned } = yield* b.decisions.snapshot(moved.threadId);
+      expect(pinned.map((pin) => pin.messageId)).toEqual([`${moved.threadId}:000000`]);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live.each([
+  {
+    unread: "messages cannot be read",
+    linked: true,
+    message: "The conversation could not be read.",
+  },
+  {
+    unread: "link is gone",
+    linked: false,
+    message: `This environment is not linked to ${box.environmentId}. t3_environment_links lists the linked ones.`,
+  },
+])("a move whose $unread for its rows fails and leaves the thread here", ({ linked, message }) =>
   Effect.scoped(
     Effect.gen(function* () {
       const path = yield* Path.Path;
@@ -662,14 +724,21 @@ it.live("a move whose rows cannot be read fails and leaves the thread here", () 
       const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
       let reads = 0;
       let imports = 0;
+      let unlink: Effect.Effect<unknown> = Effect.void;
       const a = yield* makeLaptop(laptopRepo, turns, undefined, {
-        // The move reads the conversation first, then the messages its rows point at.
+        // The move reads the conversation first, then the link and the messages its rows point at.
         threads: (real) => ({
           ...real,
-          getThreadRecords: (id, fields, options) =>
-            options?.recentMessageLimit === 2_000 && ++reads === 2
-              ? real.getThreadRecords(ThreadId.make("thread:missing"), fields, options)
-              : real.getThreadRecords(id, fields, options),
+          getThreadRecords: (id, fields, options) => {
+            if (options?.recentMessageLimit !== 2_000)
+              return real.getThreadRecords(id, fields, options);
+            reads += 1;
+            if (reads === 1)
+              return real
+                .getThreadRecords(id, fields, options)
+                .pipe(Effect.tap(() => (linked ? Effect.void : unlink)));
+            return real.getThreadRecords(ThreadId.make("thread:missing"), fields, options);
+          },
         }),
         forwarding: (real) => ({
           ...real,
@@ -679,19 +748,76 @@ it.live("a move whose rows cannot be read fails and leaves the thread here", () 
           },
         }),
       });
+      unlink = a.links.unlink(box.environmentId).pipe(Effect.orDie);
       yield* linkTo(a.links, b, "full-access");
       yield* seedThread(a, laptopRepo);
       const failure = yield* Effect.flip(
         a.handoff.start({ threadId, environmentId: box.environmentId }),
       );
-      expect(failure.message).toBe("The conversation could not be read.");
-      expect(reads).toBe(2);
+      expect(failure.message).toBe(message);
+      expect(reads).toBe(linked ? 2 : 1);
       expect(imports).toBe(0);
       const { thread } = yield* a.orchestrator.getThreadProjection(threadId);
-      expect(thread.handoff).toMatchObject({
-        state: "failed",
-        lastError: "The conversation could not be read.",
+      expect(thread.handoff).toMatchObject({ state: "failed", lastError: message });
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+// Ending it would leave the thread live on both machines.
+it.live("a move that may have landed stays open when its rows cannot be read on a retry", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      let repliesLost = true;
+      let failingRead = 0;
+      const landed = new Set<unknown>();
+      const a = yield* makeLaptop(laptopRepo, turns, undefined, {
+        threads: (real) => ({
+          ...real,
+          getThreadRecords: (id, fields, options) =>
+            options?.recentMessageLimit === 2_000 && --failingRead === 0
+              ? real.getThreadRecords(ThreadId.make("thread:missing"), fields, options)
+              : real.getThreadRecords(id, fields, options),
+        }),
+        forwarding: (real) => ({
+          ...real,
+          call: (scope, tool, environmentId, params) =>
+            real.call(scope, tool, environmentId, params).pipe(
+              Effect.tap((result) => {
+                if (tool.name !== "t3_thread_import") return Effect.void;
+                landed.add(result);
+                return repliesLost
+                  ? new OrchestratorMcpFailure({
+                      code: "orchestration_error",
+                      message: "The linked environment stopped answering.",
+                    })
+                  : Effect.void;
+              }),
+            ),
+        }),
       });
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      const state = a.orchestrator
+        .getThreadProjection(threadId)
+        .pipe(Effect.map(({ thread }) => thread.handoff?.state));
+
+      yield* Effect.flip(a.handoff.start({ threadId, environmentId: box.environmentId }));
+      expect(landed.size).toBeGreaterThan(0);
+      expect(yield* state).toBe("departing");
+
+      // The conversation is read, then not the messages its rows point at.
+      repliesLost = false;
+      failingRead = 2;
+      yield* a.handoff.settle(threadId);
+      expect(failingRead).toBe(0);
+      expect(yield* state).toBe("departing");
+
+      yield* a.handoff.settle(threadId);
+      expect(yield* state).toBe("departed");
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
