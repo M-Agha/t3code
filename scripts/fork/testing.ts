@@ -266,6 +266,11 @@ if (args[0] === "i") {
     const also = path.join(root, "pkgs", pkg ?? "", "also");
     const shared = fs.existsSync(also) ? fs.readFileSync(also, "utf8").trim().split("\\n").map((file) => path.join(root, file)) : [];
     const testResults = (given.length > 0 ? named : [...tests(path.join(root, "pkgs", pkg)), ...shared]).map((name) => {
+      // A file that starts with a throw ends before its first test.
+      if (fs.readFileSync(name, "utf8").startsWith("throw")) {
+        failed = true;
+        return { name, status: "failed", message: "Error: it does not load", assertionResults: [] };
+      }
       const group = [];
       const assertionResults = [];
       const said = [...fs.readFileSync(name, "utf8").matchAll(/describe\\("([^"]+)"|it(?:\\.effect)?\\("([^"]+)", "(\\w+)"\\)/gi)].flatMap(([, open, title, how]) =>
@@ -274,6 +279,8 @@ if (args[0] === "i") {
       );
       for (const [open, title, how] of said) {
         if (open !== undefined) { group.push(open); continue; }
+        // hidden is not even reported where the checkout holds a file \`gate\`.
+        if (how === "hidden" && fs.existsSync(path.join(root, "gate"))) continue;
         // The run ends before it writes a report: always, or when the file runs alone.
         if (how === "dies" || (how === "vanishes" && named.length > 0)) { console.log("Killed: 9"); process.exit(137); }
         const alone = named.length > 0;

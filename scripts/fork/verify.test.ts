@@ -515,7 +515,9 @@ describe("verify, in a repo of its own", () => {
           "check at the target",
         ]);
         commit("(fork) one more", {
-          "bad-types.ts": "theirs.ts:3:1 no such name\nours.ts:1:1 any",
+          // It quotes what a deferred step prints, but for that run's own marker.
+          "bad-types.ts":
+            "theirs.ts:3:1 no such name\nours.ts:1:1 upstream-sync: deferred to the full suite ",
         });
         const { status, out } = verify([]);
         expect(status, out).toBe(1);

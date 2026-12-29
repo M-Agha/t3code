@@ -268,15 +268,18 @@ describe("merge, in a repo of its own", () => {
     );
   });
   it("makes git's own merge of a file mergiraf fails on, and never calls it remembered", () => {
+    const both = { fork: { "both.ts": "the fork's\n" }, next: { "both.ts": "upstream's\n" } };
     forkRepo(({ dir, git, sync }) => {
-      const env = { MERGIRAF: fakeMergiraf(dir, [], ["a.ts", "clean.ts"]) };
+      const env = { MERGIRAF: fakeMergiraf(dir, [], ["a.ts", "both.ts", "clean.ts"]) };
       const { status, out } = sync(["merge", "--target", NEW], env);
       expect(status, out).toBe(1);
-      expect(git("diff", "--name-only", "--diff-filter=U")).toBe("a.ts\nclean.ts");
-      const [conflict, clean] = ["a.ts", "clean.ts"].map((file) =>
+      expect(git("diff", "--name-only", "--diff-filter=U")).toBe("a.ts\nboth.ts\nclean.ts");
+      const [conflict, added, clean] = ["a.ts", "both.ts", "clean.ts"].map((file) =>
         NodeFS.readFileSync(NodePath.join(dir, file), "utf8"),
       );
       expect(conflict).toMatch(/^<{7} fork\/main\n.*'fork'[^]*={7}\n.* 2;\n>{7} v0/);
+      // Each side added it, so there is no common base to merge from.
+      expect(added).toMatch(/^<{7} fork\/main\nthe fork's\n[^]*={7}\nupstream's\n>{7} v0/);
       expect(clean).toBe("export const one = 'fork';\n\n\n\n\nexport const two = 3;\n");
       expect(out).toMatch(
         / a\.ts \(FORK\.md:2\): mergiraf failed on it, so this is git's own merge$/m,
@@ -288,13 +291,13 @@ describe("merge, in a repo of its own", () => {
 
       // The answer to it is remembered as any other's, and filled in though mergiraf fails again.
       NodeFS.writeFileSync(NodePath.join(dir, "a.ts"), "export const a = 'fork 2';\n");
-      git("add", "a.ts", "clean.ts");
+      git("add", "a.ts", "both.ts", "clean.ts");
       git("-c", "rerere.enabled=true", "commit", "-q", "--no-verify", "--no-edit");
       git("reset", "-q", "--hard", "HEAD^1");
       const again = sync(["merge", "--target", NEW], env);
       expect(again.out).toContain("a.ts (FORK.md:2): git rerere filled in an earlier answer");
       expect(NodeFS.readFileSync(NodePath.join(dir, "a.ts"), "utf8")).toContain("'fork 2'");
-    });
+    }, both);
   });
   it("lets git merge when mergiraf cannot settle a conflict it should know, and says why", () => {
     forkRepo(({ dir, git, sync }) => {
