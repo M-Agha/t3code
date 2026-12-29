@@ -565,7 +565,12 @@ upgradeIt(
 const onOfficialApp = (
   m: ReturnType<typeof machine>,
   installed: string,
-  last: { readonly outcome: string; readonly reason: string; readonly pid: number },
+  last: {
+    readonly outcome: string;
+    readonly reason: string;
+    readonly pid: number;
+    readonly began: string;
+  },
 ) => {
   write(NodePath.join(m.home, "workflows", "desktop-app.mode"), "official\n");
   write(
@@ -585,7 +590,12 @@ upgradeIt(
   Effect.fn(function* (workflows, world) {
     const m = machine({ newer: false, installed: BASE_BUILD, release: BASE_BUILD });
     recordOnly(BASE_BUILD);
-    onOfficialApp(m, BASE_OLDER, { outcome: "FAILED", reason: "the disk is full", pid: 1 });
+    onOfficialApp(m, BASE_OLDER, {
+      outcome: "FAILED",
+      reason: "the disk is full",
+      pid: 1,
+      began: "",
+    });
     write(NodePath.join(m.checkout, "release", `t3-${BASE_BUILD}-darwin-arm64.tar.gz`), "");
     NodeFS.rmSync(NodePath.join(m.checkout, "release", `Tundra-${BASE_BUILD}-arm64.zip`));
     const runId = yield* start(workflows, "a");
@@ -606,8 +616,9 @@ upgradeIt(
   () => ({}),
   Effect.fn(function* (workflows, world) {
     const m = machine({ newer: false, role: "installer", forkMainAhead: true });
-    // No process has a pid this high (kern.maxproc is far below).
-    onOfficialApp(m, BASE_OLDER, { outcome: "RUNNING", reason: "waiting", pid: 2 ** 30 });
+    // After a restart the job's number is another process's, here this one's.
+    const began = "Thu Jan 1 00:00:00 1970";
+    onOfficialApp(m, BASE_OLDER, { outcome: "RUNNING", reason: "", pid: process.pid, began });
     const runId = yield* start(workflows, "a");
     const title = titleOf(yield* asked(workflows, runId, "build"))?.title;
     if (title?.includes(`The last install, of ${BASE_BUILD}, was killed.`) !== true) {
@@ -621,6 +632,25 @@ upgradeIt(
     return launched === `launched --version ${INSTALLER_BUILD} --official`
       ? []
       : [`It launched ${launched}, and ended ${ended?.status}: ${ended?.detail}`];
+  }),
+);
+
+upgradeIt(
+  "on the official app says nothing of an install that still runs",
+  () => ({}),
+  Effect.fn(function* (workflows) {
+    const m = machine({ newer: false, role: "installer", forkMainAhead: true });
+    const began = NodeChildProcess.execFileSync(
+      "ps",
+      ["-o", "lstart=", "-p", String(process.pid)],
+      { encoding: "utf8", env: { LC_ALL: "C", TZ: "UTC" } },
+    )
+      .trim()
+      .replaceAll(/ +/g, " ");
+    onOfficialApp(m, BASE_OLDER, { outcome: "RUNNING", reason: "", pid: process.pid, began });
+    const runId = yield* start(workflows, "a");
+    const title = titleOf(yield* asked(workflows, runId, "build"))?.title;
+    return title === undefined || title.includes("The last install") ? [`It asked ${title}`] : [];
   }),
 );
 

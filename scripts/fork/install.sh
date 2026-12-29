@@ -16,15 +16,17 @@
 # the unit on disk again; an app started meanwhile leaves it stopped), opens Tundra, and runs the
 # dotfiles doctor's T3 Code step when ~/.config is a dotfiles checkout.
 #
-# Usage: install.sh [--service-stopped] [--role upgrader|installer] [--version <v>]
+# Usage: install.sh [--service-stopped] [--role upgrader|installer] [--version <v>] [--older]
 #   --version          install exactly release/Tundra-<v>-arm64.zip, the build asked about, and refuse
 #                      when it is gone; without it, release/'s newest zip
+#   --older            go back to a build of an older upstream Nightly, on purpose; else refused, as its
+#                      server may not read the database (install-common.sh, older_than_installed)
 #   --service-stopped  the caller (auto-install.sh) stopped the service, and this run treats it as one
 #                      it stopped
 #   --role             this machine's part in the daily upgrade workflow (FORK.md, "Roles"), recorded
 #                      beside its copy and kept by every later install that does not name one; with
 #                      none ever named the workflow is not copied
-#        install.sh --official [--version <v>] [--role <r>] | --switch-check | --back | --tundra [...]
+#        install.sh --official [--version <v>] [--older] [--role <r>] | --switch-check | --back | --tundra [...]
 #   upstream's own app with the fork's screens (FORK.md, "The official app"), all of it official.sh's:
 #   install it, look at what Homebrew holds before the first time, go back to a Tundra that is this
 #   build, or leave it and install Tundra as below
@@ -33,24 +35,27 @@
 # macOS only. Written for /bin/bash 3.2.
 set -euo pipefail
 official="$(dirname "$0")/official.sh"
+leaving=""
 case "${1:-}" in
   --official) shift; exec "$official" by-hand "$@" ;;
   --switch-check | --back) exec "$official" "${1#--}" ;;
-  --tundra) shift; "$official" leave || exit ;;
+  --tundra) shift; leaving=yes ;;
 esac
 # Tundra put in on such a Mac would be a second app on ~/.t3, and its app would keep the old screens.
-if [ "$(cat "$HOME/.t3/workflows/desktop-app.mode" 2>/dev/null)" = official ]; then
+if [ -z "$leaving" ] && [ "$(cat "$HOME/.t3/workflows/desktop-app.mode" 2>/dev/null)" = official ]; then
   echo "install: this Mac is on the official app: pass --official, or --tundra to leave it." >&2
   exit 1
 fi
-usage="usage: install.sh [--service-stopped] [--role upgrader|installer] [--version <v>]"
+usage="usage: install.sh [--service-stopped] [--role upgrader|installer] [--version <v>] [--older]"
 # A failure starts again only a service this run (or its caller) stopped: one the owner stopped
 # stays stopped.
 stopped=""
 role=""
 version=""
+older=""
 while [ $# -gt 0 ]; do
   case "$1" in
+    --older) older=yes ;;
     --service-stopped) stopped=yes ;;
     --role)
       case "${2:-}" in upgrader | installer) role="$2" ;; *) echo "$usage" >&2; exit 2 ;; esac
@@ -68,7 +73,7 @@ while [ $# -gt 0 ]; do
 done
 
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
-apps_dir="${T3_FORK_APPLICATIONS_DIR:-/Applications}"
+. "$repo/scripts/fork/install-common.sh"
 app_name="Tundra.app"
 dest="$apps_dir/$app_name"
 # The fork app's name before the Tundra rename (2026-12, FORK.md "Tundra branding").
@@ -144,6 +149,8 @@ else
   zip="$(ls -t "$repo"/release/Tundra-*-arm64.zip 2>/dev/null | head -1 || true)"
   [ -n "$zip" ] || fail "no build in $repo/release; run: scripts/fork/build.sh"
 fi
+why="$(older_than_installed "$(basename "${zip#*/Tundra-}" -arm64.zip)")"
+[ -z "$why" ] || [ -n "$older" ] || fail "$why; nothing was installed. To go back on purpose, pass --older."
 
 # Any T3 Code app (official, or the fork, Tundra) holding the database would race the backup and the
 # migration. The pattern avoids `+` and `\(`: macOS pgrep does not read them as an extended regex
@@ -154,6 +161,8 @@ apps_running() {
   pgrep -fl "$running" | cut -c1-120 | sed 's/^/  running: /' >&2
 }
 apps_running && fail "quit every T3 Code app first, then run this again."
+# What a killed official install left, before this one builds on it.
+[ -z "$leaving" ] || "$official" repair || fail "an unfinished install of the official app could not be put right (above)."
 # So does the background service, and the backup must hold what `t3 service install` then migrates.
 # T3 has no `t3 service stop`; this is the stop step of its own install (bootService.ts), and
 # `t3 service install` starts the service again. Loaded is running here: the unit keeps it alive.
@@ -246,6 +255,8 @@ out="$(T3CODE_INSTALL_BIN_DIR="$fork_bin" "$runtime_t3" install 2>&1)" ||
 # `t3 install` only warns when it cannot record its launcher, and an unrecorded one keeps nothing.
 grep -Fqx "$(cd "$fork_bin" && pwd -P)/t3" "$t3_home/runtime/launchers" 2>/dev/null ||
   fail "$runtime_t3 install did not record $fork_bin/t3 in $t3_home/runtime/launchers, so prune could remove that runtime: $out"
+# Only now, with Tundra in place: a refusal or failure above leaves this Mac on the official app whole.
+[ -z "$leaving" ] || "$official" leave || fail "could not take this Mac off the official app (above)."
 # Installed: nothing is put back from here on. A failure of the service step below starts the
 # service it stopped again.
 trap restart_service EXIT
@@ -327,19 +338,16 @@ has_holder=""
 if [ "$active" = "$built_version" ] && [ "$names_holder" = "$has_holder" ]; then
   service_cmd=restart
 # Semver puts "fork" below "nightly", so `service install` refuses to move a service from upstream's
-# Nightly to a fork build of it as a downgrade (the work Mac's first install, 2026-11-25). Allowed
-# only from an upstream nightly whose number is at or below the one this fork build is of.
-elif [[ $active =~ ^[^-+]+-nightly\.[0-9]+\.([0-9]+)$ ]]; then
-  nightly="${BASH_REMATCH[1]}"
-  if [[ $built_version =~ ^[^-+]+-fork\.[0-9]+\.([0-9]+)\.[0-9]+$ ]] &&
-    [ "$((10#$nightly))" -le "$((10#${BASH_REMATCH[1]}))" ]; then
-    allow=--allow-downgrade
-  fi
+# Nightly to a fork build of it as a downgrade (the work Mac's first install, 2026-11-25), as it does one
+# to an earlier build of the same Nightly. older_than_installed above has settled which may go in.
+elif [ -n "$older" ] || [[ $active =~ -nightly\. ]] ||
+  { [[ $active =~ -fork\.[0-9]+\.[0-9]+\.([0-9]+)$ ]] && [ "${BASH_REMATCH[1]}" -gt "${built_version##*.}" ]; }; then
+  allow=--allow-downgrade
 fi
 # A command printed for later carries no flag: the service may have moved by the time it runs.
 start="\"$runtime_t3\" service $service_cmd"
 note=""
-[ -z "$allow" ] || note="If it refuses to replace t3@$active, add --allow-downgrade: this build is of that nightly or a later one."
+[ -z "$allow" ] || note="If it refuses to replace t3@$active, add --allow-downgrade: this install was checked against that version."
 echo
 if [ -n "$stopped" ]; then
   # Not started again here: an app that hosts its own server would share the database with it.
@@ -349,11 +357,6 @@ if [ -n "$stopped" ]; then
   fi
   if ! out="$("$runtime_t3" service "$service_cmd" ${allow:+"$allow"} 2>&1)"; then
     printf '%s\n' "$out" >&2
-    # A real downgrade (BootServiceDowngradeRefusedError): running it again is refused again.
-    case "$out" in
-      *"Refusing to replace t3@"*)
-        fail "the background service runs t3@$active, newer than this build ($built_version): build from a later fork/main, or to move it back knowingly run: $start --allow-downgrade" ;;
-    esac
     fail "$start failed; run it again to move the service to this build.${note:+ $note}"
   fi
   [ -z "$out" ] || printf '%s\n' "$out"

@@ -132,6 +132,14 @@ jobs:
 
       - *setup
 
+      # desktop-closure.test.ts names the Nightly this commit sits on (git describe) and reads that
+      # commit's files. The checkout is one commit deep, and the tags are upstream's: this fetches the
+      # commits alone, no folder or file; git fetches those it then reads.
+      - name: Fetch the commits down to upstream's Nightly
+        run: |
+          git fetch --quiet --no-tags --unshallow --filter=tree:0 origin "$GITHUB_SHA"
+          git fetch --quiet --no-tags --filter=tree:0 https://github.com/pingdotgg/t3code 'refs/tags/v*:refs/tags/v*'
+
       - name: Ensure Electron runtime is installed
         run: vp run --filter @t3tools/desktop ensure:electron
 

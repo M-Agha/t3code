@@ -43,6 +43,8 @@ if [ -n "\${STEP_HOW:-}" ]; then
 fi`;
 // What else happens on this Mac when a command runs: a case's own lines (`Box.on`), read by the
 // stand-in before its work, with its arguments.
+// `cut` in one is a power cut: all of the script's own process group ends at once, and nothing after.
+export const cut = `[ "$(ps -o pgid= -p $$ | tr -d ' ')" = "$(cat "$HOME/pgid")" ] && kill -KILL 0`;
 const hook = `[ ! -e "$HOME/on/\${0##*/}" ] || . "$HOME/on/\${0##*/}"`;
 const standIns: Record<string, string> = {
   codesign:
@@ -116,16 +118,18 @@ for (const tool of ["chmod", "cp", "ditto", "mkdir", "mv", "rm", "sqlite3"]) {
 // real server does first, migrates the database when this version has a migration.
 const runtime = (version: string, migrates: boolean) => `#!/bin/bash
 ${step}
+${hook}
 case "$1 \${2:-}" in
   "service install")
     echo "t3 ${version} $*" >>"$HOME/calls"
     [ ! -e "$HOME/service-fails-${version}" ] || exit 1
+    [ ! -e "$HOME/service-hangs-${version}" ] || exec /bin/sleep 20
     printf '{"protocol":4,"activeVersion":"${version}"}' >"$HOME/.t3/runtime/service-state.json"
     echo '{"origin":"http://127.0.0.1:1"}' >"$HOME/.t3/userdata/server-runtime.json"
     echo "<plist/>" >"$HOME/Library/LaunchAgents/${label}.plist"
     touch "$HOME/service-loaded"
     db="$HOME/.t3/userdata/statev2.sqlite"
-    ! ${migrates} || /usr/bin/sqlite3 "$db" "insert into events (x) values (3)"
+    ! ${migrates} || /usr/bin/sqlite3 "$db" "insert into events (x) values (3); insert into orchestration_v2_projection_messages values ('said-${version}', 't1', 'assistant')"
     # A migration that changes rows and no table: its list alone says it ran.
     if ${migrates} && [ -e "$HOME/data-migration" ]; then
       /usr/bin/sqlite3 "$db" "insert into $(cat "$HOME/data-migration") values (2, 'data')"
@@ -137,7 +141,8 @@ case "$1 \${2:-}" in
   "install ")
     mkdir -p "$T3CODE_INSTALL_BIN_DIR"
     printf '#!/bin/sh\\nexec "%s" "$@"\\n' "$0" >"$T3CODE_INSTALL_BIN_DIR/t3"
-    chmod 755 "$T3CODE_INSTALL_BIN_DIR/t3" ;;
+    chmod 755 "$T3CODE_INSTALL_BIN_DIR/t3"
+    [ -e "$HOME/not-recorded" ] || echo "$(cd "$T3CODE_INSTALL_BIN_DIR" && pwd -P)/t3" >>"$HOME/.t3/runtime/launchers" ;;
 esac
 `;
 const plist = (version: string) =>
@@ -204,6 +209,10 @@ export class Box {
     db.exec(statement);
     db.close();
   }
+  // A message in thread t1, as `role` writes one.
+  says(id: string, role = "user") {
+    this.sql(`insert into orchestration_v2_projection_messages values ('${id}', 't1', '${role}')`);
+  }
   // Scripts, builds and stand-ins of its own, for a case that changes one.
   ownRepo() {
     sh(`cp -Rc '${this.repo}' '${this.root}/repo'`, this.root);
@@ -238,6 +247,8 @@ export class Box {
             PATH: `${this.repo}/bin:${NodePath.dirname(process.execPath)}:${process.env.PATH}`,
             T3_FORK_APPLICATIONS_DIR: `${this.root}/Applications`,
             T3_FORK_TOOLS_DIR: `${this.repo}/bin`,
+            // install.sh's, which would else be the system's own.
+            T3_FORK_LSREGISTER: `${this.repo}/bin/lsregister`,
             T3_FORK_ANSWER_WAIT: "0",
             T3_FORK_LOOK_WAIT: "0",
             T3_FORK_SPARE_KB: "0",
@@ -263,6 +274,10 @@ export class Box {
       migrations: db.prepare("select count(*) as n from effect_sql_migrations").get()?.["n"],
       forkMigrations: db.prepare("select count(*) as n from fork_sql_migrations").get()?.["n"],
       events: db.prepare("select count(*) as n from events").get()?.["n"],
+      messages: db
+        .prepare("select message_id from orchestration_v2_projection_messages order by 1")
+        .all()
+        .map((row) => row["message_id"]),
       ok: db.prepare("pragma integrity_check").get()?.["integrity_check"],
     };
     db.close();
@@ -293,7 +308,13 @@ export const template = () => {
   // time it runs, and copies per box made that most of the test's time.
   const repo = `${root}/repo`;
   const box = new Box(`${root}/template`, repo);
-  for (const file of ["official.sh", "install.sh", "auto-install.sh", "seed-runtime.sh"]) {
+  for (const file of [
+    "official.sh",
+    "install.sh",
+    "auto-install.sh",
+    "seed-runtime.sh",
+    "install-common.sh",
+  ]) {
     const to = `${repo}/scripts/fork/${file}`;
     put(to, NodeFS.readFileSync(`${repoRoot}scripts/fork/${file}`, "utf8"), 0o755);
   }
@@ -322,7 +343,7 @@ export const template = () => {
   put(`${box.work}/job-proved`, "");
   put(
     `${box.t3}/userdata/desktop-settings.json`,
-    '{"localEnvironmentEnabled":false,"updateChannel":"latest"}',
+    '{"localEnvironmentEnabled":false,"updateChannel":"latest","updateChannelConfiguredByUser":true}',
   );
   put(`${box.t3}/userdata/client-settings.json`, '{"wordWrap":true}');
   const db = new NodeSqlite.DatabaseSync(`${box.t3}/userdata/statev2.sqlite`);
@@ -332,6 +353,8 @@ export const template = () => {
     create table fork_sql_migrations (migration_id integer, name text);
     insert into fork_sql_migrations values (1, 'first');
     create table events (x integer);
+    create table orchestration_v2_projection_messages (message_id text primary key, thread_id text, role text);
+    insert into orchestration_v2_projection_messages values ('m1', 't1', 'user');
     insert into events values (1), (2);
     create table orchestration_v2_projection_threads (thread_id text, project_id text, title text,
       updated_at text, archived_at text, deleted_at text, payload_json text);

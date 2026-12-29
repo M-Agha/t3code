@@ -855,6 +855,7 @@ it.layer(NodeServices.layer)("scripts/fork/install.sh", (it) => {
     yield* fs.makeDirectory(path.join(home, "Library", "LaunchAgents"), { recursive: true });
     for (const file of [
       "scripts/fork/install.sh",
+      "scripts/fork/install-common.sh",
       "scripts/fork/seed-runtime.sh",
       "scripts/fork/t3-grant-holder.c",
       "evals/fork/upstream-upgrade.ts",
@@ -1655,13 +1656,16 @@ it.layer(NodeServices.layer)("scripts/fork/install.sh", (it) => {
   // The work Mac's first install from Nightly (2026-11-25): semver puts "fork" below "nightly", so
   // `service install` refused the fork build of a later nightly as a downgrade.
   it.effect.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
-    "allows the downgrade only from an upstream nightly at or below the fork build's own",
+    "goes back to no older upstream nightly unless told to, and to any build of the same one",
     () =>
       Effect.gen(function* () {
         const m = yield* machine();
         // The service runs on `from`, then this build installs over it; `t3 service install`
         // refuses without --allow-downgrade, as it does from a newer version, unless `upgrade`.
-        const moveFrom = (from: string, options: { running?: boolean; upgrade?: boolean } = {}) =>
+        const moveFrom = (
+          from: string,
+          options: { running?: boolean; upgrade?: boolean; older?: boolean } = {},
+        ) =>
           Effect.gen(function* () {
             yield* m.release(versions.current);
             yield* m.service(from);
@@ -1673,6 +1677,7 @@ it.layer(NodeServices.layer)("scripts/fork/install.sh", (it) => {
             return yield* m.install(options.upgrade === true ? {} : { REFUSES: refusal.message }, [
               "--role",
               "installer",
+              ...(options.older === true ? ["--older"] : []),
             ]);
           });
         const install = `${m.runtimeT3(versions.current)} service install`;
@@ -1686,20 +1691,50 @@ it.layer(NodeServices.layer)("scripts/fork/install.sh", (it) => {
         const moved = yield* moveFrom(nightly(tagNightly));
         assert.equal(moved.code, 0, moved.stderr);
         assert.equal((yield* m.serviceLog).at(-1), `${install} --allow-downgrade`);
-        // A later nightly and a later fork build: a real downgrade, still refused, and said so.
-        for (const from of [
-          nightly(tagNightly + 1),
-          `0.1.11-fork.20261119.${tagNightly + 1}.20261119080000`,
-        ]) {
+        // An earlier build of the same nightly: allowed too.
+        const rebuilt = yield* moveFrom(`${versions.tag}.20291231000000`);
+        assert.equal(rebuilt.code, 0, rebuilt.stderr);
+        assert.equal((yield* m.serviceLog).at(-1), `${install} --allow-downgrade`);
+        // A later nightly, a build of one, and a version that names none: refused with nothing
+        // stopped or replaced.
+        const newer = `0.1.11-fork.20261119.${tagNightly + 1}.20261119080000`;
+        for (const [from, why] of [
+          [
+            nightly(tagNightly + 1),
+            "is of an older upstream Nightly than the background service's",
+          ],
+          [newer, "is of an older upstream Nightly than the background service's"],
+          ["0.1.12", "the background service's version (0.1.12) names no upstream Nightly"],
+          ["", "the background service's version (none read in"],
+        ] as const) {
+          const services = (yield* m.serviceLog).length;
+          const stopped = (yield* m.launchctlLog).filter((line) => line.startsWith("bootout"));
           const refused = yield* moveFrom(from);
           assert.notEqual(refused.code, 0, from);
-          assert.equal((yield* m.serviceLog).at(-1), install, from);
+          assert.include(refused.stderr, why);
           assert.include(
             refused.stderr,
-            `the background service runs t3@${from}, newer than this build (${versions.current}): build from a later fork/main`,
+            "nothing was installed. To go back on purpose, pass --older",
           );
-          assert.notInclude(refused.stderr, "run it again to move");
+          assert.lengthOf(yield* m.serviceLog, services);
+          assert.deepEqual(
+            (yield* m.launchctlLog).filter((line) => line.startsWith("bootout")),
+            stopped,
+          );
+          assert.isTrue(yield* m.isLoaded);
         }
+        const back = yield* moveFrom(newer, { older: true });
+        assert.equal(back.code, 0, back.stderr);
+        assert.equal((yield* m.serviceLog).at(-1), `${install} --allow-downgrade`);
+        // With no service, Tundra's own version counts.
+        yield* fs.remove(`${m.t3Home}/runtime/service-state.json`);
+        yield* fs.writeFileString(`${m.apps}/Tundra.app/Contents/Info.plist`, plist(newer));
+        yield* m.loaded(false);
+        const under = yield* m.install();
+        assert.notEqual(under.code, 0);
+        assert.include(under.stderr, `than the ${newer} in ${m.apps}/Tundra.app`);
+        yield* fs.writeFileString(`${m.apps}/Tundra.app/Contents/Info.plist`, "");
+        assert.include((yield* m.install()).stderr, "(none read) names no upstream Nightly");
         // A fork-to-fork upgrade: unchanged.
         const upgraded = yield* moveFrom(versions.earlier, { upgrade: true });
         assert.equal(upgraded.code, 0, upgraded.stderr);
@@ -1940,10 +1975,12 @@ it.layer(NodeServices.layer)("scripts/fork/auto-install.sh", (it) => {
     ]) {
       yield* fs.makeDirectory(dir, { recursive: true });
     }
-    yield* fs.copyFile(
-      `${repoRoot}scripts/fork/auto-install.sh`,
-      path.join(repo, "scripts", "fork", "auto-install.sh"),
-    );
+    for (const file of ["auto-install.sh", "install-common.sh"]) {
+      yield* fs.copyFile(
+        `${repoRoot}scripts/fork/${file}`,
+        path.join(repo, "scripts", "fork", file),
+      );
+    }
     // A machine installed since roles: install.sh recorded one.
     const role = path.join(home, ".t3", "workflows", "upstream-upgrade.role");
     yield* fs.makeDirectory(path.dirname(role), { recursive: true });
@@ -2173,6 +2210,23 @@ it.layer(NodeServices.layer)("scripts/fork/auto-install.sh", (it) => {
       yield* m.running(fork);
       yield* m.serviceLoaded;
       const launchctl = (yield* m.launchctl).length;
+      // Nor for a build of an older nightly than the service's.
+      yield* fs.makeDirectory(`${m.home}/.t3/runtime`, { recursive: true });
+      const state = `${m.home}/.t3/runtime/service-state.json`;
+      yield* fs.writeFileString(
+        state,
+        '{"activeVersion":"0.1.11-fork.20261119.9999.20261119080000"}',
+      );
+      for (const args of [["--version", versions.current], []]) {
+        const older = yield* m.run(["--run", "job.label", ...args]);
+        assert.match(
+          m.lastLine(older.stdout) ?? "",
+          new RegExp(
+            `^auto-install: FAILED: ${versions.current} is of an older upstream Nightly .*; nothing was installed$`,
+          ),
+        );
+      }
+      yield* fs.remove(state);
       const gone = yield* m.run(["--run", "job.label", "--version", later]);
       assert.equal(
         m.lastLine(gone.stdout),
@@ -2263,8 +2317,9 @@ it.layer(NodeServices.layer)("scripts/fork/auto-install.sh", (it) => {
         assert.deepEqual(yield* m.sleeps, ["1", "1"]);
         const holders = yield* m.lockHolders;
         assert.lengthOf(holders, 2);
-        assert.match(holders[0] ?? "", /^\d+$/);
-        assert.notEqual(holders[0], "99999999");
+        // And when that process began, as its number may be another's later.
+        assert.match(holders[0] ?? "", /^\d+ \w{3} \w{3} \d+ \d\d:\d\d:\d\d \d{4}$/);
+        assert.notMatch(holders[0] ?? "", /^99999999 /);
         assert.equal(holders[1], holders[0]);
         assert.deepEqual(yield* m.osascript, [`quit ${official}`, `quit ${fork}`]);
         // No service ran, so none was stopped for it.

@@ -36,18 +36,14 @@
 set -euo pipefail
 
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
-apps_dir="${T3_FORK_APPLICATIONS_DIR:-/Applications}"
+# apps_dir, the lock and the check for an older Nightly.
+. "$repo/scripts/fork/install-common.sh"
 fork_app="$apps_dir/Tundra.app"
 # The fork app from before the Tundra rename: a failed first Tundra install puts it back, and it is
 # the one opened then.
 old_fork_app="$apps_dir/T3 Code (Fork).app"
-# Keeps its name from before the Tundra rename (FORK.md, "Tundra branding"): no one sees it, and the
-# lock lives in it, so a new name would hide an auto-install from before the rename, still waiting,
-# from one started after it.
-logs="$HOME/Library/Logs/T3 Code (Fork)"
-# A symlink naming its holder's pid, made in one step, so it never exists without one. Ceiling: a
-# lock left by a crash whose pid was reused by a live process refuses until removed by hand.
-lock="$logs/auto-install.lock"
+logs="$(dirname "$lock")"
+official_sh="$repo/scripts/fork/official.sh"
 db="$HOME/.t3/userdata/statev2.sqlite"
 settings="$HOME/.t3/userdata/settings.json"
 poll="${T3_FORK_AUTO_INSTALL_POLL:-15}"
@@ -72,9 +68,6 @@ if [ -n "${T3_FORK_TOOLS_DIR:-}" ]; then
     }
   done
 fi
-
-holder() { readlink "$lock" 2>/dev/null || true; }
-alive() { [ -n "$1" ] && kill -0 "$1" 2>/dev/null; }
 
 # Checked here, so a bad role fails before launchd is involved.
 usage="usage: auto-install.sh [--run <label>] [--role upgrader|installer] [--version <v>] [--official [--switch] [--until <epoch>]]"
@@ -144,8 +137,9 @@ if [ -z "$label" ]; then
     echo "auto-install: no build $version in $repo/release; nothing was installed." >&2
     exit 1
   }
-  pid="$(holder)"
-  if alive "$pid"; then
+  held="$(holder)"
+  if alive "$held"; then
+    pid="${held%% *}"
     echo "auto-install: another one runs (pid $pid, holding $lock); its log is in $logs. If pid $pid is not an auto-install, remove $lock." >&2
     exit 1
   fi
@@ -197,13 +191,17 @@ result="FAILED: stopped before it finished; read the lines above"
 # way out. An install.sh that succeeds opens it itself.
 reopen=""
 locked=""
+# The app this Mac opens: a failed --switch left it on Tundra.
+this_app() {
+  if [ -n "$official" ] && [ "$(cat "$mode_file" 2>/dev/null)" = official ]; then echo "$apps_dir/T3 Code (Nightly).app"
+  elif [ -d "$fork_app" ] || [ ! -d "$old_fork_app" ]; then echo "$fork_app"
+  else echo "$old_fork_app"; fi
+}
 # Every way out: the apps this run quit open again, the lock goes, the last line says how it went,
 # and the job removes itself (launchd then stops this process, which has nothing left to do).
 finish() {
-  local apps app="$fork_app"
-  [ -d "$app" ] || [ ! -d "$old_fork_app" ] || app="$old_fork_app"
-  # A failed --switch left this Mac on Tundra.
-  [ -z "$official" ] || [ "$(cat "$mode_file" 2>/dev/null)" != official ] || app="$apps_dir/T3 Code (Nightly).app"
+  local apps app
+  app="$(this_app)"
   if [ -n "$reopen" ]; then
     # A second app beside one that started meanwhile would be two writers of ~/.t3.
     apps="$(apps_running)"
@@ -217,7 +215,7 @@ finish() {
   fi
   # Only the holder of the lock: a job that was refused it must not write over the running one's.
   [ -z "$official" ] || [ -z "$locked" ] || write_result || true
-  [ -z "$locked" ] || rm -f "$lock"
+  drop_lock
   echo "auto-install: $result"
   rm -f "$logs/$label.plist"
   launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
@@ -232,30 +230,24 @@ apps_running() {
   [ -z "$pids" ] || list="$list pids ${pids% }"
   echo "$list"
 }
-# `result` for the ones who were not there: its first word is the outcome, and RUNNING with a pid that
-# is gone means the job was killed.
+# `result` for the ones who were not there: its first word is the outcome. RUNNING means killed unless
+# `pid` runs and began at `began`: after a restart another process may have the number.
 write_result() {
   mkdir -p "$work"
   jq -n --arg result "$result" --arg from "$from" --arg to "$version" --arg log "$logs" \
-    --arg notes "$(cat "$work/notes" 2>/dev/null || true)" --argjson pid $$ --argjson at "$(date +%s)" '
+    --arg notes "$(cat "$work/notes" 2>/dev/null || true)" --argjson pid $$ --arg began "$(began $$)" --argjson at "$(date +%s)" '
     ($result | capture("^(?<outcome>[A-Z]+): (?<reason>.*)$"; "s"))
-    + {from: $from, to: $to, at: $at, pid: $pid, logs: $log, notes: ($notes | split("\n") | map(select(. != "")))}' \
+    + {from: $from, to: $to, at: $at, pid: $pid, began: $began, logs: $log, notes: ($notes | split("\n") | map(select(. != "")))}' \
     >"$work/result.json.new" && mv -f "$work/result.json.new" "$work/result.json"
 }
 from=""
 trap finish EXIT
 
-mkdir -p "$logs"
-if ! ln -s "$$" "$lock" 2>/dev/null; then
-  pid="$(holder)"
-  if alive "$pid"; then
-    result="FAILED: another auto-install runs (pid $pid, holding $lock); this one changed nothing. If pid $pid is not an auto-install, remove $lock"
-    exit 1
-  fi
-  say "Removing a lock left by pid ${pid:-?}, which no longer runs."
-  rm -f "$lock"
-  ln -s "$$" "$lock" 2>/dev/null || { result="FAILED: could not take $lock; this one changed nothing"; exit 1; }
-fi
+take_lock || {
+  held="$(holder)"
+  result="FAILED: another auto-install runs (pid ${held%% *}, holding $lock); this one changed nothing. If pid ${held%% *} is not an auto-install, remove $lock"
+  exit 1
+}
 locked=yes
 
 t3_running() {
@@ -351,6 +343,7 @@ pause() {
       result="FAILED: still waiting at $(date -r "$until" '+%F %T'): ${blocked:-threads/background work active: ${last:-(unread)}}; nothing was installed"
       exit 1
     fi
+    reopen_app
     sleep "$poll"
     return 0
   fi
@@ -373,9 +366,33 @@ let_sleep() {
   awake=""
 }
 official_step() {
-  "$repo/scripts/fork/official.sh" "$@" && return 0
+  "$official_sh" "$@" && return 0
   result="FAILED: $(cat "$work/why" 2>/dev/null || echo "official.sh $1 stopped; read the lines above")"
   exit 1
+}
+# `result` for a repair that failed: what went wrong first, what is down now, and what to run.
+repair_failed() { # <what went wrong first>
+  local undo down=""
+  undo="$(cat "$work/undo-why" 2>/dev/null || echo "it stopped; read the log")"
+  case "$undo" in "T3 needs you"*) result="FAILED: $undo"; return ;; esac
+  launchctl print "$service_target" >/dev/null 2>&1 || down="the background service is stopped"
+  [ -d "$(this_app)" ] || down="${down:+$down and }$(basename "$(this_app)") is missing"
+  result="FAILED: $1. Putting T3 right again failed too: ${undo%.}. ${down:+Now $down. }Run: $official_sh repair"
+}
+# After a failed install: official.sh repairs its own failures, and this is for one that was killed, or
+# whose repair failed.
+put_right() { # <what the result says first>
+  local why
+  why="$1$(cat "$work/why" 2>/dev/null || echo "official.sh stopped; read the log")"
+  if "$official_sh" repair; then result="FAILED: $why"; else repair_failed "${why%.}"; fi
+}
+# An app this run quit opens again for a wait, which may last hours. One that is still closing holds
+# that until the next look.
+reopen_app() {
+  [ -n "$reopen" ] && [ -z "$(apps_running)" ] || return 0
+  say "Opening the app again for the wait."
+  open "$(this_app)" || say "Could not open $(this_app)."
+  reopen=""
 }
 # Asks every app to quit and waits a minute for each to be gone; says in `blocked` why not.
 quit_apps() {
@@ -397,7 +414,7 @@ quit_apps() {
 # Opens the app and puts what it shows into `result`. No trace of a start is said, never taken as fine.
 open_app() { # <what was done>
   local seen
-  if ! seen="$("$repo/scripts/fork/official.sh" start)"; then
+  if ! seen="$("$official_sh" start)"; then
     result="FAILED: $1, but the app did not open"
     exit 1
   fi
@@ -420,7 +437,8 @@ official_job() {
   write_result
   result="FAILED: stopped before it finished; read the log"
   hold_awake
-  official_step repair
+  # Whatever would stop a server that answers waits, as `install` does it then, with no run active.
+  "$official_sh" repair --unless-serving || { repair_failed "an earlier install was not finished"; exit 1; }
   official_step prepare "$version" --job ${switch:+--switch}
   let_sleep
   say "Waiting until no run is active (polling every ${poll}s, until $(date -r "$until" '+%F %T'))."
@@ -461,11 +479,10 @@ official_job() {
 
   # Whatever happens from here, an app opens again: this Mac's, as `finish` finds it.
   reopen=yes
-  if ! "$repo/scripts/fork/official.sh" install "$version" --prepared ${role:+--role "$role"}; then
-    # It repairs its own failures; this is for one that was killed.
-    "$repo/scripts/fork/official.sh" repair || true
-    result="FAILED: $(cat "$work/why" 2>/dev/null || echo "official.sh install stopped; read the log")"
-    exit 1
+  if ! "$official_sh" install "$version" --prepared ${role:+--role "$role"}; then
+    put_right ""
+    # There only when the server answered after all, and the repair finished the install.
+    [ -e "$work/installed" ] || exit 1
   fi
   open_app "installed $version"
   if [ -n "$switch" ]; then
@@ -475,9 +492,8 @@ official_job() {
       [ "$tries" -lt 3 ] || { result="FAILED: installed $version, but the second replacement did not start: $blocked"; exit 1; }
     done
     reopen=yes
-    if ! "$repo/scripts/fork/official.sh" again "$version"; then
-      "$repo/scripts/fork/official.sh" repair || true
-      result="FAILED: installed $version, but the second replacement failed, so nights stay refused: $(cat "$work/why" 2>/dev/null || echo "read the log")"
+    if ! "$official_sh" again "$version"; then
+      put_right "installed $version, but the second replacement failed, so nights stay refused: "
       exit 1
     fi
     open_app "installed $version and replaced the app twice"
@@ -506,6 +522,11 @@ while :; do
     result="FAILED: no build $version in $repo/release; nothing was installed"
     exit 1
   fi
+  # install.sh's check, for the zip it would take.
+  zip="$repo/release/Tundra-$version-arm64.zip"
+  [ -n "$version" ] || zip="$(ls -t "$repo"/release/Tundra-*-arm64.zip 2>/dev/null | head -1 || true)"
+  why="$([ -z "$zip" ] || older_than_installed "$(basename "${zip#*/Tundra-}" -arm64.zip)")"
+  [ -z "$why" ] || { result="FAILED: $why; nothing was installed"; exit 1; }
   for id in $bundles; do
     app_running "$id" || continue
     say "Quitting $id."

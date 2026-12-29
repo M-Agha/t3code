@@ -304,7 +304,8 @@ const official = t3Text("workflows", "desktop-app.mode").pipe(
 const officialFlag = Effect.map(official, (on) => (on ? ["--official"] : []));
 
 // How the owner reads the app in a question, and why its last install failed (auto-install.sh's
-// result.json, official app only), or null. RUNNING under a pid that is gone was killed.
+// result.json, official app only), or null. RUNNING was killed unless its `pid` runs and began when it
+// says: after a restart another process may have the number.
 const DesktopApp = Schema.Struct({
   official: Schema.Boolean,
   failed: Schema.NullOr(Schema.String),
@@ -317,6 +318,7 @@ const InstallResult = Schema.fromJsonString(
     reason: Schema.String,
     to: Schema.String,
     pid: Schema.Number,
+    began: Schema.String,
   }),
 );
 const desktopApp = Effect.gen(function* () {
@@ -325,16 +327,18 @@ const desktopApp = Effect.gen(function* () {
     Effect.flatMap(Schema.decodeUnknownEffect(InstallResult)),
     Effect.orElseSucceed(() => null),
   );
-  const gone = (pid: number) => {
-    try {
-      process.kill(pid, 0);
-      return false;
-    } catch {
-      return true;
-    }
-  };
+  // As install-common.sh's `began` reads it; ps fails for a pid that is gone.
+  const runs =
+    last?.outcome === "RUNNING" &&
+    (yield* exec("ps", ["-o", "lstart=", "-p", String(last.pid)], {
+      cwd: NodeOS.homedir(),
+      env: { LC_ALL: "C", TZ: "UTC" },
+    }).pipe(
+      Effect.map((began) => began.trim().replaceAll(/ +/g, " ") === last.began),
+      Effect.orElseSucceed(() => false),
+    ));
   const failed =
-    last === null || last.outcome === "SUCCESS" || (last.outcome === "RUNNING" && !gone(last.pid))
+    last === null || last.outcome === "SUCCESS" || runs
       ? null
       : `The last install, of ${last.to}, ${last.outcome === "RUNNING" ? "was killed" : `failed: ${last.reason}`}.`;
   return { official: true, failed };

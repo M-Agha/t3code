@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { type Box, NEW, OLD, template } from "./officialSandbox.ts";
 
 // More than the longest scenario has, which the first case of each checks.
-const STEPS = 72;
+const STEPS = 88;
 const CHUNK = 8;
 // Steps take turns at failing, a kill -9 and a polite kill; T3_FORK_CRASH_ALL=1 does all to each.
 const HOW = ["fail", "KILL", "TERM"] as const;
