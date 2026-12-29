@@ -254,6 +254,36 @@ it.effect("two imports of one move at once write its rows once and start one fir
   }),
 );
 
+// Upstream's import goes on when a tunnel cuts its request; its rows must too, or its run starts first.
+it.effect("a request cut while its rows are held still writes them before the one first run", () =>
+  Effect.gen(function* () {
+    const dispatched = yield* Ref.make<ReadonlyArray<CommandId>>([]);
+    yield* Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const atRows = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const cut = yield* importAfter(() =>
+        Deferred.succeed(atRows, undefined).pipe(Effect.andThen(Deferred.await(release))),
+      ).pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(atRows);
+      yield* Fiber.interrupt(cut);
+      assert.isEmpty(yield* Ref.get(dispatched));
+
+      yield* Deferred.succeed(release, undefined);
+      // The source sends it again, here without rows: only the cut import can have written them.
+      const found = yield* importsWithTrackerRows.pipe(
+        Effect.flatMap((imports) =>
+          imports.importThread({ ...request, forkThreadRows: undefined }),
+        ),
+      );
+      assert.isFalse(found.created);
+      assert.deepEqual(yield* parkedIn(found.threadId), ["Check the CI logs."]);
+      const { runs } = yield* projections.getThreadProjection(found.threadId);
+      assert.lengthOf(runs, 1);
+    }).pipe(Effect.provide(layerFor(dispatched)));
+  }),
+);
+
 it.effect("an import without a prompt writes its rows and sends nothing", () =>
   Effect.gen(function* () {
     const dispatched = yield* Ref.make<ReadonlyArray<CommandId>>([]);
