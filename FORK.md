@@ -4254,7 +4254,8 @@ speed up my flow"). One page answers it from stored data; it starts no agent tur
   `SidebarUpdatePill.browser.test.tsx` (the footer's button counts);
   `apps/web/test/openApp.tsx` imports the fork's `forkAfterLaunch.ts`, which ends the launch first, so
   upstream's `ChatView.browser.test.tsx` "a draft opened with a pull request chip …" passes run alone; that file's
-  "the Cite shortcut quotes HTML preview text …" leaves out our shortcut, which off a Mac is the chord it presses.
+  "the Cite shortcut quotes HTML preview text …" presses Ctrl+Shift+I, not U: off a Mac U is our default, and a
+  chart forwards no chord that is another command's, the app's own defaults included.
 - **Tests:** `CatchUp.test.ts` (every open question in one place and the places adding up, settle and
   unsettle with the row unchanged, the mark, the gap, what is learned after the mark shown once, a merge
   counted once, vetoes, each event that is read for, a failed reading told and caught up, nothing read while

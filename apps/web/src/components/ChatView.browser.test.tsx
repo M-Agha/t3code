@@ -1850,7 +1850,7 @@ it("the Cite shortcut quotes HTML preview text when the last input in the chat w
     injectHtmlRenderBootstrap(`<!doctype html><html><body style="margin:0;font:20px sans-serif"><span>Revenue</span><script>
     parent.postMessage({ loaded: true }, "*");
     addEventListener("message", ({ data }) => {
-      if (data.params?.shortcuts?.some(({ key }) => key === "u")) parent.postMessage({ canCite: true }, "*");
+      if (data.params?.shortcuts?.some(({ key }) => key === "i")) parent.postMessage({ canCite: true }, "*");
     });
   </script></body></html>`);
   using _asset = answerRpc(WS_METHODS.assetsCreateUrl, () =>
@@ -1897,12 +1897,12 @@ it("the Cite shortcut quotes HTML preview text when the last input in the chat w
     ],
     {
       keybindings: [
-        // Fork (Catch up): off a Mac its default is the chord this test gives to Cite.
-        ...DEFAULT_RESOLVED_KEYBINDINGS.filter(({ command }) => command !== "catchUp.open"),
+        ...DEFAULT_RESOLVED_KEYBINDINGS,
         {
           command: "chat.citeSelection",
           shortcut: {
-            key: "u",
+            // Fork (Catch up): off a Mac Ctrl+Shift+U is its default, which a chart keeps to itself.
+            key: "i",
             ctrlKey: true,
             shiftKey: true,
             altKey: false,
@@ -1941,7 +1941,7 @@ it("the Cite shortcut quotes HTML preview text when the last input in the chat w
   const windowFocused = new Promise((resolve) =>
     window.addEventListener("focus", resolve, { once: true }),
   );
-  const chord = { modifiers: 10, key: "U", code: "KeyU", windowsVirtualKeyCode: 85 };
+  const chord = { modifiers: 10, key: "I", code: "KeyI", windowsVirtualKeyCode: 73 };
   {
     using _timers = fakeTimers();
     await cdp().send("Input.dispatchKeyEvent", { ...chord, type: "rawKeyDown" });
