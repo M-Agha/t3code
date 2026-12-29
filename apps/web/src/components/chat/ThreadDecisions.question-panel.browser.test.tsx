@@ -2599,10 +2599,22 @@ const sheetOpen = () => document.querySelector('[data-slot="sheet-popup"][data-o
 
 it("on a phone, Show in the chat closes the Tracker's sheet each time, and reveals again", async () => {
   await using _device = await emulateDevice(PHONE);
+  // The reply holds the question: a source that is gone, or without it, warns with a toast that lies
+  // over the sheet's Show button until it leaves.
+  const history = threadWithHistory("thread-show-again", 1);
+  const reply = MessageId.make("thread-show-again-assistant-0");
+  const thread: FakeThread = {
+    ...history,
+    items: history.items.map((item) =>
+      item.type === "assistant_message"
+        ? { ...item, text: "**Questions for you**\n\n- **Q4, Q4 words:** Settle Q4?" }
+        : item,
+    ),
+  };
   await using app = await openThread(
-    threadWithHistory("thread-show-again", 1),
+    thread,
     undefined,
-    undefined,
+    { questions: [{ ...open("Q4", "yes", "it stopped cleanly"), sourceMessageId: reply }] },
     [],
     "browser",
   );
@@ -2632,6 +2644,8 @@ it("on a phone, Show in the chat closes the Tracker's sheet each time, and revea
   expect(activation()).toBeTypeOf("string");
   // The same address again: the sheet's step went and the reply's own entry took the new state.
   await vi.waitFor(() => expect(index()).toBe(1));
+  // Both found the question in the reply.
+  expect(document.querySelector('[role="dialog"][data-type="warning"]')).toBeNull();
 });
 
 it("on a phone, a pinned row's Show closes the Tracker's sheet and leaves no step", async () => {
