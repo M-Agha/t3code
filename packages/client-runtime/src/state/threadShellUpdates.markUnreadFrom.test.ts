@@ -44,6 +44,21 @@ it("clamps `from` to the result before a quiet scheduled run, as the server does
   expect(shownFrom("2026-11-21T10:00:04.000Z", quiet)).toBe("2026-11-21T10:00:03.999Z");
 });
 
+it("leaves a thread this client has never seen as it is", () => {
+  const unseen = { ...shell, lastVisitedAt: undefined };
+  expect(markUnreadFrom({ from: "2026-11-21T10:00:04.000Z" })(unseen, now, false)).toBe(unseen);
+});
+
+it("ends a snooze that is over, and keeps one that is not", () => {
+  const snoozedUntil = (until: string) => {
+    const snoozed = { ...shell, snoozedUntil: DateTime.makeUnsafe(until), snoozedAt: runEnd };
+    const seen = markUnreadFrom({ from: "2026-11-21T10:00:04.000Z" })(snoozed, now, false);
+    return seen.snoozedUntil == null ? null : DateTime.formatIso(seen.snoozedUntil);
+  };
+  expect(snoozedUntil("2026-11-21T10:00:30.000Z")).toBeNull();
+  expect(snoozedUntil("2026-11-21T10:02:00.000Z")).toBe("2026-11-21T10:02:00.000Z");
+});
+
 it.effect("is what the markUnread command shows before the reply", () => {
   let shown: ThreadCommandQueue.ThreadShellUpdate | undefined;
   // Only the queue is asked; it keeps the row's update instead of sending the command.

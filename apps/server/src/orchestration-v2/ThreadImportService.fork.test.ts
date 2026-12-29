@@ -10,12 +10,14 @@ import {
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ThreadHandoffRows } from "@t3tools/contracts/threadDecisions";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
+import * as TestClock from "effect/testing/TestClock";
 
 import { importsWithTrackerRows } from "../decisions/importsWithTrackerRows.ts";
 import * as DecisionJudge from "../decisions/DecisionJudge.ts";
@@ -126,7 +128,10 @@ const importWith = (afterHistory: (threadId: ThreadId) => Effect.Effect<void>) =
 /** The same with real rows, one parked item, once `before` has run between the history and them. */
 const importAfter = (
   before: (threadId: ThreadId) => Effect.Effect<void>,
-  changes: { readonly continuationPrompt?: undefined } = {},
+  changes: {
+    readonly continuationPrompt?: undefined;
+    readonly source?: typeof request.source;
+  } = {},
 ) =>
   importsWithTrackerRows.pipe(
     Effect.flatMap((imports) =>
@@ -257,6 +262,51 @@ it.effect("an import without a prompt writes its rows and sends nothing", () =>
       assert.isNull(moved.runId);
       assert.deepEqual(yield* parkedIn(moved.threadId), ["Check the CI logs."]);
       assert.isEmpty(yield* Ref.get(dispatched));
+    }).pipe(Effect.provide(layerFor(dispatched)));
+  }),
+);
+
+it.effect("an import held at its rows does not hold up another move's", () =>
+  Effect.gen(function* () {
+    const dispatched = yield* Ref.make<ReadonlyArray<CommandId>>([]);
+    yield* Effect.gen(function* () {
+      const atRows = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const held = yield* importAfter(() =>
+        Deferred.succeed(atRows, undefined).pipe(Effect.andThen(Deferred.await(release))),
+      ).pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(atRows);
+      const other = yield* importAfter(() => Effect.void, {
+        source: { ...request.source, handoffId: "handoff-2" },
+      });
+      assert.isNotNull(other.runId);
+      assert.deepEqual(yield* parkedIn(other.threadId), ["Check the CI logs."]);
+      assert.lengthOf(yield* Ref.get(dispatched), 1);
+      yield* Deferred.succeed(release, undefined);
+      assert.notStrictEqual((yield* Fiber.join(held)).threadId, other.threadId);
+    }).pipe(Effect.provide(layerFor(dispatched)));
+  }),
+);
+
+it.effect("rows from a clock ahead stay after the messages they came after, all before now", () =>
+  Effect.gen(function* () {
+    const dispatched = yield* Ref.make<ReadonlyArray<CommandId>>([]);
+    yield* Effect.gen(function* () {
+      // An hour before the first message's own time; the parked item is a minute after the last's.
+      yield* TestClock.setTime(Date.parse("2026-10-06T09:00:00.000Z"));
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const decisions = yield* ThreadDecisions.ThreadDecisions;
+      const { threadId } = yield* importAfter(() => Effect.void);
+      const { messages } = yield* projections.getThreadProjection(threadId);
+      assert.deepEqual(
+        messages.slice(0, history.length).map(({ createdAt }) => DateTime.formatIso(createdAt)),
+        ["2026-10-06T08:59:59.997Z", "2026-10-06T08:59:59.998Z"],
+      );
+      const { parked } = yield* decisions.snapshot(threadId);
+      assert.deepEqual(
+        parked.map((item) => item.createdAt),
+        ["2026-10-06T08:59:59.999Z"],
+      );
     }).pipe(Effect.provide(layerFor(dispatched)));
   }),
 );

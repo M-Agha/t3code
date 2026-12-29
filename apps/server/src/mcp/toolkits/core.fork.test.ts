@@ -1,3 +1,4 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
@@ -5,6 +6,7 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { parkKind } from "@t3tools/shared/sessionKit/parks";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as McpSchema from "effect/ai/McpSchema";
@@ -304,6 +306,10 @@ it.effect(
       ).toMatchObject({ code: "invalid_request", message: "This action needs `words`." });
       // Without `source`, the user's newest message since the question was asked is read.
       const answer = { action: "answer", label: "Q4", askedIn: "reply", words: "resume it" };
+      // A `source` that is not the user's message is refused, not passed over for the newest.
+      expect(declaredFailure(yield* ask(threadId, { ...answer, source: "reply" }))).toMatchObject({
+        code: "invalid_request",
+      });
       expect((yield* ask(threadId, answer)).structuredContent).toEqual({
         message:
           "Q4 is closed in the user's Tracker as settled by you, citing said; they can undo it there.",
@@ -528,4 +534,31 @@ it.effect(
       ),
     );
   },
+);
+
+// Upstream keeps both private to its files, so the fork's tools carry copies that git does not merge.
+it.effect(
+  "the fork tools' copies of upstream's commandTool and required are still upstream's",
+  () =>
+    Effect.gen(function* () {
+      const files = yield* FileSystem.FileSystem;
+      const cut = (file: string, start: string, end: string) =>
+        files.readFileString(`${import.meta.dirname}/thread/${file}`).pipe(
+          Effect.map((text) => {
+            const from = text.indexOf(start);
+            expect(from).toBeGreaterThan(0);
+            return text.slice(from, text.indexOf(end, from) + end.length);
+          }),
+        );
+      // Each fork tool names its own success.
+      const success = "  success: OrchestrationV2DispatchCommandResult,\n";
+      const commandTool = yield* cut("tools.ts", "const commandTool = {", "\n};\n");
+      expect(commandTool).toContain(success);
+      expect(yield* cut("forkTools.ts", "const commandTool = {", "\n};\n")).toBe(
+        commandTool.replace(success, ""),
+      );
+      expect(yield* cut("forkHandlers.ts", "const required = ", ";\n")).toBe(
+        yield* cut("handlers.ts", "const required = ", ";\n"),
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
 );

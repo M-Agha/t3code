@@ -150,11 +150,15 @@ it.effect("an import writes no message later than now, and takes rows it cannot 
           { role: "assistant", text: "Started.", createdAt: "2026-12-01T12:00:00.000Z" },
         ],
         forkThreadRows: { questions: "not rows" },
+        runtimeMode: "approval-required",
+        interactionMode: "plan",
       });
       expect(result.at(-1)?.result).toMatchObject({ projectId, created: true });
       expect(seen.map((input) => input.messages.map((message) => message.createdAt))).toEqual([
         ["2026-11-29T12:00:00.000Z", "2026-11-30T11:59:59.999Z"],
       ]);
+      // The modes the move asks for, not the link's own.
+      expect(seen[0]).toMatchObject({ runtimeMode: "approval-required", interactionMode: "plan" });
       // Rows go to the Tracker, which checks them; the tool's schema lets any through.
       expect(before).toBeTypeOf("function");
     }),

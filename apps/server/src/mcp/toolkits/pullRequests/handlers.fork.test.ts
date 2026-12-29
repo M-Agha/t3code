@@ -146,8 +146,8 @@ const makeHarness = Effect.fn("makeHeadlineHarness")(function* (
       CatchUpStore.CatchUpStore,
       CatchUpStore.CatchUpStore.of({
         ...realCatchUp,
-        setPullRequestHeadline: ({ repository, number, headline }) =>
-          Ref.update(headlines, (all) => [...all, `${repository}#${number}: ${headline}`]),
+        setPullRequestHeadline: ({ host, repository, number, headline }) =>
+          Ref.update(headlines, (all) => [...all, `${host}/${repository}#${number}: ${headline}`]),
       }),
     ),
     Layer.succeed(
@@ -247,7 +247,7 @@ it.layer(layerBaseSupport)("pull request headlines", (it) => {
       yield* harness.call("link_pull_request", { number: 6 });
       yield* harness.call("link_pull_request", { number: 7, headline: " " });
       expect(yield* Ref.get(harness.headlines)).toEqual([
-        "t3tools/t3code#5: It no longer flickers",
+        "github.com/t3tools/t3code#5: It no longer flickers",
       ]);
     }),
   );
@@ -263,7 +263,7 @@ it.layer(layerBaseSupport)("pull request headlines", (it) => {
         private: true,
       });
       expect(yield* Ref.get(harness.headlines)).toEqual([
-        "t3tools/t3code#43: You can merge from the chat",
+        "github.com/t3tools/t3code#43: You can merge from the chat",
       ]);
     }),
   );

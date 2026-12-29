@@ -7,6 +7,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
+import { withForkSweep } from "../decisions/withForkSweep.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DatabaseStorage from "./DatabaseStorage.ts";
@@ -86,4 +87,34 @@ it.effect(
         ),
       );
     }).pipe(Effect.provide(testConfig.pipe(Layer.provideMerge(NodeServices.layer)))),
+);
+
+it.effect("the prune before the fork's sweep gets the pass's pauses and its options", () =>
+  Effect.gen(function* () {
+    const pause = Effect.yieldNow;
+    const options = { offline: true };
+    const calls: Array<ReadonlyArray<unknown>> = [];
+    yield* ProjectionMaintenance.ProjectionMaintenanceV2.pipe(
+      Effect.flatMap((maintenance) => maintenance.pruneEventStore(pause, options)),
+      withForkSweep,
+      Effect.updateService(ProjectionMaintenance.ProjectionMaintenanceV2, (real) => ({
+        ...real,
+        pruneEventStore: (...args) => {
+          calls.push(args);
+          return real.pruneEventStore(...args);
+        },
+      })),
+    );
+    assert.lengthOf(calls, 1);
+    assert.strictEqual(calls[0]?.[0], pause);
+    assert.strictEqual(calls[0]?.[1], options);
+  }).pipe(
+    Effect.provide(
+      ProjectionMaintenance.layer.pipe(
+        Layer.provideMerge(Sqlite.layerMemory),
+        Layer.provide(testConfig),
+        Layer.provide(NodeServices.layer),
+      ),
+    ),
+  ),
 );

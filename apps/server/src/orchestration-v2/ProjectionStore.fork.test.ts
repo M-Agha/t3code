@@ -193,6 +193,70 @@ it.layer(layerTest)("a refused continuation's retry time", (it) => {
     }),
   );
 
+  it.effect(
+    "reads only the history's failed errors, so nothing else there leaves the thread out",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const chain = yield* limitChain("other-items", 60, [30]);
+        for (const [name, type, status] of [
+          ["words", "reasoning", "failed"],
+          ["settled", "error", "completed"],
+        ] as const) {
+          const itemId = TurnItemId.make(`item:other-items:${name}`);
+          yield* store.apply(
+            turnItemUpdatedEvent(
+              `event:other-items:${name}`,
+              makeTurnItem(chain.threadId, itemId, chain.minutes(-50), {
+                type: "reasoning",
+                text: name,
+                streaming: false,
+              }),
+              chain.minutes(-50),
+            ),
+          );
+          // One this build cannot decode.
+          yield* sql`UPDATE orchestration_v2_projection_turn_items
+          SET type = ${type}, status = ${status}, payload_json = '{}'
+          WHERE turn_item_id = ${itemId}`;
+        }
+        assert.isDefined(yield* chain.candidate);
+      }),
+  );
+
+  it.effect("each option of a read counts: the thread, a snooze, a resume still pending", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const armed = yield* limitChain("armed", 60, []);
+      const beside = yield* limitChain("beside-armed", 60, []);
+      const now = yield* DateTime.now;
+      const none = { now, autoResume: false, snooze: false };
+      const read = (options: Parameters<typeof store.getLimitRecoveryCandidates>[0]) =>
+        store
+          .getLimitRecoveryCandidates(options)
+          .pipe(Effect.map((rows) => rows.map((row) => row.id)));
+
+      assert.notInclude(yield* read(none), beside.threadId);
+      assert.include(yield* read({ ...none, snooze: true }), beside.threadId);
+      assert.deepEqual(yield* read({ ...none, snooze: true, threadId: beside.threadId }), [
+        beside.threadId,
+      ]);
+
+      const limitRecovery = {
+        runId: "run:armed:0",
+        resetAt: DateTime.formatIso(armed.minutes(60)),
+        autoResume: true,
+      };
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.limitRecovery', json(${JSON.stringify(limitRecovery)}))
+        WHERE thread_id = ${armed.threadId}`;
+      assert.notInclude(yield* read({ ...none, autoResume: true }), armed.threadId);
+      assert.include(yield* read({ ...none, includePendingResumes: true }), armed.threadId);
+    }),
+  );
+
   it.effect("two sweeps over one unreadable history log one line", () =>
     Effect.gen(function* () {
       const broken = yield* limitChain("logged-once", 60, [30]);
