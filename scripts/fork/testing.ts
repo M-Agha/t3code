@@ -1,0 +1,225 @@
+// oxlint-disable effecttsgo/node-builtin-import -- The tests run real git merges in throwaway repos, as the scripts under test do.
+// What the tests beside this share: a throwaway fork of an upstream, with the scripts copied into it.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+export const OLD = "v0.1.19-nightly.20261227.6872";
+export const NEW = "v0.1.19-nightly.20261228.6952";
+
+type Files = Readonly<Record<string, string>>;
+/**
+ * A fork of an upstream whose next Nightly changes `a.ts` where the fork did, and `clean.ts` away
+ * from the fork's line; the scripts, copied in, run there as they do in the real checkout. `more`
+ * adds files to upstream's first commit, to the fork's, and to upstream's next.
+ */
+export const forkRepo = (
+  body: (repo: ForkRepo) => void,
+  more: { readonly upstream?: Files; readonly fork?: Files; readonly next?: Files } = {},
+) => {
+  const root = NodeFS.realpathSync(
+    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "upstream-sync-fork-")),
+  );
+  const dir = NodePath.join(root, "work");
+  const git = (...args: string[]) =>
+    NodeChildProcess.execFileSync("git", args, {
+      cwd: dir,
+      encoding: "utf8",
+      stdio: "pipe",
+    }).trim();
+  const write = (path: string, text: string) => {
+    NodeFS.mkdirSync(NodePath.dirname(NodePath.join(dir, path)), { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(dir, path), text);
+  };
+  const commit = (message: string, files: Files = {}) => {
+    for (const [path, text] of Object.entries(files)) write(path, text);
+    git("add", "-A");
+    git("commit", "-qm", message);
+  };
+  try {
+    NodeFS.mkdirSync(dir);
+    git("init", "-q", "--bare", "../origin.git");
+    git("init", "-q", "-b", "main");
+    // The user's own config must not decide what these merges do.
+    for (const [key, value] of [
+      ["user.name", "t"],
+      ["user.email", "t@t"],
+      ["core.hooksPath", "/dev/null"],
+      ["rerere.enabled", "false"],
+      ["rerere.autoupdate", "true"],
+      ["commit.gpgsign", "false"],
+    ] as const)
+      git("config", key, value);
+    git("remote", "add", "origin", "../origin.git");
+    write("package.json", JSON.stringify({ engines: { node: process.version.slice(1) } }));
+    write("a.ts", "export const a = 1;\n");
+    write("clean.ts", "export const one = 1;\n\n\n\n\nexport const two = 2;\n");
+    commit("upstream one", more.upstream);
+    git("tag", OLD);
+    git("switch", "-qc", "fork/main");
+    for (const file of NodeFS.readdirSync(import.meta.dirname))
+      if (file.endsWith(".ts") && !file.endsWith(".test.ts"))
+        write(
+          `scripts/fork/${file}`,
+          NodeFS.readFileSync(NodePath.join(import.meta.dirname, file), "utf8"),
+        );
+    write("FORK.md", "the fork\nits seam: `a.ts`\n");
+    write("a.ts", "export const a = 'fork';\n");
+    write("clean.ts", "export const one = 'fork';\n\n\n\n\nexport const two = 2;\n");
+    commit("(fork) its edits", more.fork);
+    git("push", "-q", "origin", "fork/main");
+    git("switch", "-q", "main");
+    write("a.ts", "export const a = 2;\n");
+    write("clean.ts", "export const one = 1;\n\n\n\n\nexport const two = 3;\n");
+    commit("upstream two", more.next);
+    git("tag", NEW);
+    git("update-ref", "refs/remotes/upstream/main", "main");
+    git("switch", "-q", "fork/main");
+    body({
+      dir,
+      git,
+      write,
+      commit,
+      sync: (args, env = {}) => {
+        const run = NodeChildProcess.spawnSync(
+          process.execPath,
+          [NodePath.join(dir, "scripts/fork/upstream-sync.ts"), ...args],
+          {
+            cwd: dir,
+            encoding: "utf8",
+            env: { ...process.env, MERGIRAF: NodePath.join(root, "absent"), ...env },
+          },
+        );
+        return { status: run.status, stdout: run.stdout, out: `${run.stdout}${run.stderr}` };
+      },
+    });
+  } finally {
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  }
+};
+export interface ForkRepo {
+  readonly dir: string;
+  readonly git: (...args: string[]) => string;
+  readonly write: (path: string, text: string) => void;
+  readonly commit: (message: string, files?: Files) => void;
+  readonly sync: (
+    args: ReadonlyArray<string>,
+    env?: Readonly<Record<string, string>>,
+  ) => { readonly status: number | null; readonly stdout: string; readonly out: string };
+}
+/** A stand-in for mergiraf: a merge driver that takes the fork's side whole and calls it solved. */
+export const fakeMergiraf = (dir: string): string => {
+  const path = NodePath.join(dir, "..", "mergiraf");
+  NodeFS.writeFileSync(path, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  return path;
+};
+
+/**
+ * Upstream files for a repo verify can run in: packages `a` and `b`, a check:changed with one test
+ * step, and a must-run test. A test file here says how each test ends, for `fakeVp` to report:
+ * `it("name", "pass")`, `fail`, `crowded` (fails unless its file runs alone), `skip`, or `outside`
+ * (passes, with an error no test caught).
+ */
+export const verifiable: Files = {
+  "pnpm-workspace.yaml": "packages:\n  - pkgs/*\n",
+  ".gitignore": "node_modules/\n",
+  "pkgs/a/package.json": JSON.stringify({ name: "a", scripts: { test: "vp test run" } }),
+  "pkgs/b/package.json": JSON.stringify({ name: "b", scripts: { test: "vp test run" } }),
+  "pkgs/a/a.test.ts": 'it("adds", "pass");\n',
+  "pkgs/b/b.test.ts": 'it("builds", "pass");\n',
+  "scripts/check-changed.ts": `import { spawnSync } from "node:child_process";
+const summary = [];
+for (const [name, ...args] of [["check", "check"], ["test (1 files)", "test", "run", "x"]]) {
+  const { status, stdout } = spawnSync("vp", args, { encoding: "utf8" });
+  const outcome = status === 0 ? "pass" : "FAIL";
+  if (status !== 0) console.log("\\n> vp " + name + "  FAIL  0.1s\\n" + stdout);
+  summary.push("  " + outcome + "  " + name + "  0.1s");
+}
+console.log("\\ncheck:changed summary\\n" + summary.join("\\n"));
+process.exitCode = summary.some((line) => line.includes("FAIL")) ? 1 : 0;
+`,
+};
+/** The fork files that go with it: the ceiling and the must-run list, set to what this repo holds. */
+export const verifiableFork = (): Files => {
+  const read = (file: string) =>
+    NodeFS.readFileSync(NodePath.join(import.meta.dirname, file), "utf8");
+  return {
+    "scripts/fork/surface.ts": read("surface.ts").replace(
+      /(CEILING: Ceiling = )\{[^]*?\n\};/,
+      `$1{ base: "${NEW}", against: ["${OLD}"], mergiraf: 9, git: 9 };`,
+    ),
+    "scripts/fork/verify.ts": read("verify.ts").replace(
+      /(MUST_RUN: ReadonlyArray<MustRun> = )\[[^]*?\n\];/,
+      '$1[{ file: "pkgs/a/must.test.ts", within: "guard", guards: "a silent break" }];',
+    ),
+    "pkgs/a/must.test.ts": 'describe("guard", () => {\n  it("holds", "pass");\n});\n',
+  };
+};
+/**
+ * A vp that starts no Vitest: it reports each test file as its text says. Every run is a line of the
+ * log it returns. `hold` in the repo's parent folder makes package b hang, in a child of its own.
+ */
+export const fakeVp = (dir: string): string => {
+  const parent = NodePath.dirname(dir);
+  const log = NodePath.join(parent, "vp.log");
+  NodeFS.writeFileSync(log, "");
+  const bin = NodePath.join(dir, "node_modules/.bin/vp");
+  NodeFS.mkdirSync(NodePath.dirname(bin), { recursive: true });
+  NodeFS.writeFileSync(
+    bin,
+    `#!/usr/bin/env node
+const fs = require("node:fs");
+const path = require("node:path");
+const args = process.argv.slice(2);
+const root = process.cwd();
+const log = (line) => fs.appendFileSync(${JSON.stringify(log)}, line + "\\n");
+const tests = (dir) =>
+  fs.readdirSync(dir, { recursive: true }).filter((file) => /\\.test\\.tsx?$/.test(file) && !file.includes("node_modules")).map((file) => path.join(dir, file));
+if (args[0] === "--version") process.exit(0);
+if (args[0] === "i") {
+  fs.mkdirSync(path.join(root, "node_modules/.bin"), { recursive: true });
+  fs.copyFileSync(__filename, path.join(root, "node_modules/.bin/vp"));
+  log("install");
+} else if (args[0] === "check") {
+  log("check");
+  process.exitCode = fs.existsSync(path.join(root, "bad-types.ts")) ? 1 : 0;
+} else if (args[1] === "list") {
+  for (const file of tests(root)) console.log("[root] " + path.relative(root, file));
+} else {
+  const pkg = args.includes("--filter") ? args[args.indexOf("--filter") + 1] : null;
+  const named = args.filter((arg) => path.isAbsolute(arg));
+  const at = root === ${JSON.stringify(dir)} ? "" : " at the target";
+  log("run " + (pkg ?? "root") + (named.length > 0 ? " " + named.map((file) => path.relative(root, file)).join(" ") : "") + at);
+  if (pkg === "b" && named.length === 0 && fs.existsSync(${JSON.stringify(NodePath.join(parent, "hold"))})) {
+    const held = require("node:child_process").spawn("sleep", ["60"], { stdio: "inherit" });
+    fs.writeFileSync(${JSON.stringify(NodePath.join(parent, "held"))}, String(held.pid));
+  } else {
+    let failed = false;
+    const outside = [];
+    const testResults = (named.length > 0 ? named : tests(path.join(root, "pkgs", pkg))).map((name) => {
+      const group = [];
+      const assertionResults = [];
+      for (const [, open, title, how] of fs.readFileSync(name, "utf8").matchAll(/describe\\("([^"]+)"|it\\("([^"]+)", "(\\w+)"\\)/g)) {
+        if (open !== undefined) { group.push(open); continue; }
+        const status = how === "fail" || (how === "crowded" && named.length === 0) ? "failed" : how === "skip" ? "skipped" : "passed";
+        if (how === "outside") outside.push(path.relative(pkg === null ? root : path.join(root, "pkgs", pkg), name));
+        failed ||= status === "failed";
+        assertionResults.push({ ancestorTitles: group, title, status, failureMessages: status === "failed" ? ["Error: " + title + "\\n    at x"] : [] });
+      }
+      return { name, status: assertionResults.some((test) => test.status === "failed") ? "failed" : "passed", message: "", assertionResults };
+    });
+    if (outside.length > 0) {
+      console.log("Vitest caught " + outside.length + " unhandled error" + (outside.length > 1 ? "s" : "") + " during the test run.");
+      for (const file of outside) console.log('\\n⎯⎯ Uncaught Exception ⎯⎯\\nError: loose\\n\\nThis error originated in "' + file + '" test file. It');
+    }
+    const report = args.find((arg) => arg.startsWith("--outputFile.json=")).slice("--outputFile.json=".length);
+    fs.writeFileSync(report, JSON.stringify({ testResults }));
+    process.exitCode = failed || outside.length > 0 ? 1 : 0;
+  }
+}
+`,
+    { mode: 0o755 },
+  );
+  return log;
+};
