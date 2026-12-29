@@ -662,7 +662,8 @@ export const worktrees = (all: ReadonlyArray<Elsewhere>): Worktrees => {
       if (opened.has(dir)) return;
       const left = NodeFS.existsSync(dir);
       if (left) refuseOthers(at);
-      if (!left) git("worktree", "add", "--quiet", "--detach", dir, sha);
+      // Forced: git still lists one whose folder someone deleted, and then refuses the place.
+      if (!left) git("worktree", "add", "--force", "--quiet", "--detach", dir, sha);
       console.log(`== installing ${name} in ${dir}`);
       const install = await runChild(
         NodePath.join(ROOT_DIR, "node_modules/.bin/vp"),
@@ -671,7 +672,9 @@ export const worktrees = (all: ReadonlyArray<Elsewhere>): Worktrees => {
       );
       if (install.exit !== 0) {
         process.stdout.write(install.output);
-        fail(`could not install ${name} in ${dir}: fix it there, then verify --resume`);
+        fail(
+          `could not install ${name} in ${dir}: find out why there, then verify --resume, which goes on only where that worktree has no change`,
+        );
       }
       opened.add(dir);
     },
