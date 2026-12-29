@@ -760,6 +760,34 @@ it.effect("refuses to start on a database a newer official build migrated", () =
   );
 });
 
+it.effect("a start with only the fork's migrations left runs them", () => {
+  const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-fork-pending-"));
+  const dbPath = NodePath.join(tempDir, "state.sqlite");
+  const ledger = Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    return (yield* sql.unsafe<{ readonly name: string }>(
+      `SELECT name FROM ${FORK_MIGRATIONS_TABLE} ORDER BY migration_id`,
+    )).map((row) => row.name);
+  });
+  const open = SqlitePersistence.layerFromPath(dbPath).pipe(Layer.provide(NodeServices.layer));
+
+  return Effect.gen(function* () {
+    // Upstream's newest build ran here, so its own check finds nothing to migrate.
+    yield* runMigrations().pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+    const all = yield* ledger.pipe(Effect.provide(open));
+    assert.include(all, "ThreadDecisions");
+
+    // The usual case: a fork release with one more migration of its own.
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql.unsafe(`DELETE FROM ${FORK_MIGRATIONS_TABLE} WHERE name = '${all.at(-1)}'`);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+    assert.deepEqual(yield* ledger.pipe(Effect.provide(open)), all);
+  }).pipe(
+    Effect.ensuring(Effect.sync(() => NodeFS.rmSync(tempDir, { recursive: true, force: true }))),
+  );
+});
+
 it.effect("writes when the decision judge took over once: a restart or a re-run keeps it", () => {
   const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-fork-judge-cutoff-"));
   const dbPath = NodePath.join(tempDir, "state.sqlite");
