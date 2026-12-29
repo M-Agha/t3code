@@ -150,6 +150,15 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
         expect(stops(box)).toEqual([]);
         expect((await box.official(["prepare", NEW.fork, "--older"])).code).toBe(0);
       }
+      // A Tundra newer than the service counts too: it may have migrated the database itself.
+      const beside = made.box();
+      const plist = beside.read(`Applications/${APP}/Contents/Info.plist`) ?? "";
+      beside.file("../Applications/Tundra.app/Contents/Info.plist", plist.replace(OLD.app, later));
+      const run = await beside.official(["prepare", NEW.fork, "--job"]);
+      expect(run.code).toBe(1);
+      expect(run.out).toContain(`older upstream Nightly than the ${later} in `);
+      expect(stops(beside)).toEqual([]);
+
       // A later build of the same Nightly may go back to an earlier one.
       const box = made.box();
       serves(box, NEW.fork.replace(/\d+$/, "20291231000000"));
@@ -522,6 +531,15 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
       // Its number went to another process, as after a restart.
       hold(`${process.pid} Thu Jan 1 00:00:00 1970`);
       expect(await box.official(["install", NEW.fork])).toMatchObject({ code: 0 });
+      expect(NodeFS.readdirSync(logs)).toEqual([]);
+      // Nor does a step go on under the lock of the job that started it, once that job is gone.
+      const gone = `${process.pid} Thu Jan 1 00:00:00 1970`;
+      hold(gone);
+      box.on("lsregister", `readlink '${lock}' >"$HOME/held-by"`);
+      const step = await box.official(["again", NEW.fork], { T3_FORK_LOCK: gone });
+      expect(step).toMatchObject({ code: 0 });
+      expect(box.read("home/held-by")).toMatch(/^\d+ \w{3} .* \d{4}\n$/);
+      expect(box.read("home/held-by")).not.toBe(`${gone}\n`);
       expect(NodeFS.readdirSync(logs)).toEqual([]);
     });
 
@@ -1133,6 +1151,18 @@ esac
         expect(reason).toContain("Putting T3 right again failed too");
         expect(reason).toContain(`the background service is stopped and ${APP} is missing`);
         expect(reason).toMatch(/Run: .*official\.sh repair/);
+      });
+
+      it("holds its lock from the first step to the last, through every script it starts", async () => {
+        const box = made.box();
+        const held = `readlink "$HOME/Library/Logs/T3 Code (Fork)/auto-install.lock" >>"$HOME/held-by" || echo nobody >>"$HOME/held-by"`;
+        // In the wait, as the service stops, and as the app opens: each after a script of its own ended.
+        for (const command of ["sleep", "open"]) box.on(command, held);
+        box.on("launchctl", `case "$*" in bootout*code.service) ${held} ;; esac`);
+        expect(await job(box)).toMatchObject({ code: 0 });
+        const { pid, began } = result(box);
+        expect(box.read("home/held-by")).toBe(`${pid} ${began}\n`.repeat(3));
+        expect(box.has("home/Library/Logs/T3 Code (Fork)/auto-install.lock")).toBe(false);
       });
 
       it("names itself in its result as long as it runs, by more than its number", async () => {
