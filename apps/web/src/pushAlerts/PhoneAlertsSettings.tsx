@@ -1,3 +1,4 @@
+// Fork-only: FORK.md, "Phone alerts".
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { useEffect, useState } from "react";
@@ -16,7 +17,7 @@ import {
 } from "./phoneAlerts";
 import { showsPhoneAlertsRow } from "./phoneAlerts.logic";
 
-/** Fork-only (FORK.md, "Phone alerts"): Web Push on this phone or iPad, shown only there. */
+/** Web Push on this phone or iPad, shown only there. */
 export function PhoneAlertsSettings() {
   const gt = useGT();
   const m = useMessages();

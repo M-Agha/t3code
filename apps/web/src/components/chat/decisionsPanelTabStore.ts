@@ -1,3 +1,4 @@
+// Fork-only: FORK.md, "Questions and decisions".
 import { create } from "zustand";
 
 export type DecisionsPanelTab = "questions" | "decisions" | "pinned";

@@ -1,3 +1,4 @@
+// Fork-only: FORK.md, "Run now".
 import { useAtomValue } from "@effect/atom-react";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -15,7 +16,7 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import { failureText } from "./WorkflowInbox";
 
 /**
- * Fork (FORK.md "Run now"): start a workflow a schedule starts, now, as `t3 workflow start <name>`
+ * Start a workflow a schedule starts, now, as `t3 workflow start <name>`
  * does. Each press is a run of its own, under a key of its own, and opens that run where it is.
  */
 export function WorkflowRunNow(props: { readonly environmentId: EnvironmentId }) {

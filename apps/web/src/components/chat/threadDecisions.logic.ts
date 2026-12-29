@@ -1,3 +1,4 @@
+// Fork-only (FORK.md, "Questions and decisions"): the rules behind the Tracker's panels.
 import type { ParkedContextRecord } from "@t3tools/contracts/composerContext";
 import type { OrchestrationV2UserMessageInputIntent } from "@t3tools/contracts/orchestrationV2";
 import {

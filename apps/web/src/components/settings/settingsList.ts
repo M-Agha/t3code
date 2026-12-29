@@ -1,7 +1,8 @@
+// Fork-only: FORK.md, "Tundra on the phone".
 import { useRouter, type HistoryLocation } from "@tanstack/react-router";
 
 /**
- * Fork (Tundra on the phone): below md the settings nav and a section do not fit side by side, so
+ * Below md the settings nav and a section do not fit side by side, so
  * /settings is a page of its own there, the list of sections, and a section opens over it.
  */
 export const SETTINGS_LIST_QUERY = "(width < 48rem)";

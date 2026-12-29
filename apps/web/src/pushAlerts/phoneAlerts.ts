@@ -1,3 +1,5 @@
+// Fork-only (FORK.md, "Phone alerts"): turns this device's Web Push alerts on and off with every
+// connected server, says when it is in use and what it saw, and closes alerts once seen.
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { AnyRouter } from "@tanstack/react-router";
@@ -31,9 +33,6 @@ import {
   syncSubscription,
   threadAlertTag,
 } from "./phoneAlerts.logic";
-
-// Fork-only (FORK.md, "Phone alerts"): turns this device's Web Push alerts on and off with every
-// connected server, says when it is in use and what it saw, and closes alerts once seen.
 
 const SETTING_KEY = "t3code:fork:phone-alerts";
 const PhoneAlertsSetting = Schema.Struct({ on: Schema.Boolean, finished: Schema.Boolean });

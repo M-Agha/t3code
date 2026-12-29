@@ -1,18 +1,13 @@
-// oxlint-disable effecttsgo/node-builtin-import -- The test reads source files listed by git grep.
 // Since 6145 a chat and its panels can draw in a window of their own, where the global `document` and
 // its `Element` are another page's: the fork's focus moves read them, and did nothing there.
-// Its limits: it reads the web files whose opening comment names the fork, line by line.
-import * as NodeChildProcess from "node:child_process";
-import * as NodeFS from "node:fs";
-import * as NodePath from "node:path";
-import * as NodeURL from "node:url";
+// Its limit: a local variable named `document` counts as the global one, so give it another name.
 import { expect, it } from "vite-plus/test";
 
-const REPO_ROOT = NodePath.resolve(NodeURL.fileURLToPath(import.meta.url), "../../..");
+import { git, isNode, webFiles, webSources } from "./webSources.ts";
 
-const FORK_HEADER = /\bFork \(|FORK\.md|the fork's/i;
-const MAIN_WINDOW_ONLY =
-  /(?<![.\w-])document[.;,)]|\b(?:window|globalThis)\.document\b|\binstanceof \w*(?:Element|Node)\b/;
+const NAMES_FORK = "fork \\(|fork\\.md|the fork's";
+const MAIN_WINDOW = new Set<unknown>(["window", "globalThis", "self"]);
+const DOM_CLASS = /(?:Element|Node|Event|Document|Fragment|ShadowRoot|Window)$/;
 
 /** Files that only ever run in the app's main window, each with why. */
 const RUNS_THERE: Record<string, string> = {
@@ -23,39 +18,69 @@ const RUNS_THERE: Record<string, string> = {
   "apps/web/src/pushAlerts/phoneAlerts.ts": "Started once, by the app.",
 };
 
-it("the fork's web files read the document of the window they are drawn in", () => {
-  const forkFiles = NodeChildProcess.execFileSync(
-    "git",
-    ["grep", "--untracked", "-l", "-i", "-E", "fork \\(|FORK\\.md|the fork's", "--"].concat(
-      ":(glob)apps/web/src/**/*.ts",
-      ":(glob)apps/web/src/**/*.tsx",
-      ":(exclude,glob)**/*.test.*",
-      ":(exclude,glob)**/*.story.*",
-    ),
-    { cwd: REPO_ROOT, encoding: "utf8" },
-  )
-    .trim()
-    .split("\n")
-    .flatMap((path) => {
-      const lines = NodeFS.readFileSync(NodePath.join(REPO_ROOT, path), "utf8").split("\n");
-      return FORK_HEADER.test(lines.slice(0, 12).join("\n")) ? [{ path, lines }] : [];
-    });
-  // Far fewer means the header is written another way now, and this scan reads nothing.
-  expect(forkFiles.length).toBeGreaterThan(15);
+// Upstream's own files name the fork further down, where it changed them.
+const forkFiles = webSources(NAMES_FORK).filter(({ program, text }) =>
+  new RegExp(NAMES_FORK, "i").test(text.slice(0, program.body[0]?.start)),
+);
 
-  const found = forkFiles.flatMap(({ path, lines }) =>
-    path in RUNS_THERE
-      ? []
-      : lines.flatMap((line, index) =>
-          !/^\s*(?:\/\/|\/?\*)/.test(line) && MAIN_WINDOW_ONLY.test(line)
-            ? [`${path}:${index + 1}: ${line.trim()}`]
-            : [],
-        ),
+/** The name `node` reads from the main window, bare or as `window.<name>`. */
+const globalName = (node: unknown) => {
+  if (!isNode(node)) return undefined;
+  if (node.type === "Identifier") return node.name;
+  if (node.type !== "MemberExpression" || !isNode(node.object) || !isNode(node.property)) return;
+  return MAIN_WINDOW.has(node.object.name) ? node.property.name : undefined;
+};
+
+/** Where each read of the main window's page starts. */
+const mainWindowReads = (program: unknown) => {
+  const found: Array<number> = [];
+  const visit = (value: unknown): void => {
+    if (Array.isArray(value)) return value.forEach(visit);
+    if (!isNode(value)) return;
+    const isClass = value.type === "BinaryExpression" && value.operator === "instanceof";
+    const name = isClass ? globalName(value.right) : globalName(value);
+    if (isClass ? DOM_CLASS.test(String(name)) : name === "document") found.push(value.start);
+    for (const [key, child] of Object.entries(value)) {
+      // `view.document` and `{ document: … }` name a member, not the global.
+      const isMember = (key === "property" || key === "key") && value.computed !== true;
+      if (!isMember) visit(child);
+    }
+  };
+  visit(program);
+  return found;
+};
+
+it("the fork's web files read the document of the window they are drawn in", () => {
+  // Fewer means the opening comment is written another way now, and this scan skips files.
+  expect(forkFiles.length).toBeGreaterThan(30);
+
+  const reads = forkFiles.flatMap(({ file, program, text }) =>
+    mainWindowReads(program).map((at) => {
+      const line = text.slice(0, at).split("\n").length;
+      return { file, where: `${file}:${line}: ${text.split("\n")[line - 1]?.trim()}` };
+    }),
   );
   expect(
-    found,
+    reads.flatMap(({ file, where }) => (file in RUNS_THERE ? [] : [where])),
     "These read the main window's page, though a chat or panel can be drawn in another window. Take " +
       "`document` from the element's `ownerDocument` or from the view it is drawn in, as " +
       "ThreadParked.tsx does. A file that only runs in the main window goes in RUNS_THERE with why.",
   ).toEqual([]);
+  const unused = Object.keys(RUNS_THERE).filter((path) => !reads.some(({ file }) => file === path));
+  expect(unused, "These read no page any more: drop them from RUNS_THERE.").toEqual([]);
 });
+
+// Only upstream's tag tells which files are the fork's, and GitHub's shallow checkout has none.
+const [upstream] = git("tag", "--merged", "HEAD", "--sort=-v:refname", "--list", "v*-nightly.*");
+it.skipIf(upstream === undefined)(
+  "every web file the fork added opens with a comment that says so",
+  () => {
+    const theirs = new Set(git("ls-tree", "-r", "--name-only", `${upstream}`, "apps/web/src/"));
+    const named = new Set(forkFiles.map(({ file }) => file));
+    expect(
+      webFiles("").filter((file) => !theirs.has(file) && !named.has(file)),
+      'Open each with a comment that names its section of FORK.md, as `// Fork-only: FORK.md, "…".`, ' +
+        "above the imports: the test before this one finds the fork's files by it.",
+    ).toEqual([]);
+  },
+);

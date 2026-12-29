@@ -1,8 +1,8 @@
-import type { SVGProps } from "react";
-
 // Fork-only (FORK.md, "Tundra branding"): the word "Tundra" as the owner's Peak wordmark draws it,
 // in the current colour. The view box is the strokes' own extent, so it sits on the text's cap
 // height as upstream's T3 mark did.
+import type { SVGProps } from "react";
+
 export const TundraWordmark = (props: SVGProps<SVGSVGElement>) => (
   <svg {...props} viewBox="-8.5 -8.5 497 117" xmlns="http://www.w3.org/2000/svg">
     <path

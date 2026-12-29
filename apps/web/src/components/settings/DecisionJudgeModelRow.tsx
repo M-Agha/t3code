@@ -1,3 +1,4 @@
+// Fork-only: FORK.md, "Questions and decisions".
 import { T, useGT } from "gt-react";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import { resolveDecisionJudgeModelSelection } from "@t3tools/shared/serverSettings";
@@ -20,7 +21,7 @@ import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 
 /**
- * Fork-only. The decision judge's model: off, it follows the text generation model; on, it is pinned
+ * The decision judge's model: off, it follows the text generation model; on, it is pinned
  * with its own effort. Built as Voice's CleanupModelRow is; the server reads it per environment.
  */
 export const DecisionJudgeModelRow = () => {

@@ -1,16 +1,11 @@
-// oxlint-disable effecttsgo/node-builtin-import -- The test reads source files listed by git grep.
 // The composer carries upstream's four context slots and our parked one, listed by name wherever a
 // draft is built, copied, counted or sent. A list without ours loses the chip in silence: upstream
 // sent dictation past it in 5124, and saved a queued edit without it in 6872.
 // Its limit: a list is found by the slots' names, so one that loops over kinds or types is not.
-import * as NodeChildProcess from "node:child_process";
-import * as NodeFS from "node:fs";
-import * as NodePath from "node:path";
-import * as NodeURL from "node:url";
-import { parseSync } from "vite-plus";
 import { expect, it } from "vite-plus/test";
 
-const REPO_ROOT = NodePath.resolve(NodeURL.fileURLToPath(import.meta.url), "../../..");
+import { isNode, type Node, webSources } from "./webSources.ts";
+
 const CHAT = "apps/web/src/components/chat";
 
 const UPSTREAM_SLOT =
@@ -45,16 +40,6 @@ const WITHOUT_OURS: Record<string, readonly [lists: number, why: string]> = {
   ],
 };
 
-interface Node {
-  readonly type: string;
-  readonly start: number;
-  readonly end: number;
-  readonly [key: string]: unknown;
-}
-
-const isNode = (value: unknown): value is Node =>
-  typeof value === "object" && value !== null && "type" in value && typeof value.type === "string";
-
 const nameOf = (node: Node) => {
   if (node.type === "Identifier" || node.type === "JSXIdentifier") return node.name;
   return node.type === "Literal" ? node.value : undefined;
@@ -70,10 +55,7 @@ const DECLARES = new Set([
 const CHAINS = new Set(["LogicalExpression", "BinaryExpression"]);
 
 /** Each smallest construct that names `environmentContexts` beside another upstream slot. */
-const slotLists = (file: string, text: string) => {
-  const { errors, program } = parseSync(file, text, { preserveParens: false });
-  // A file that parses in part would hide its lists.
-  expect(errors, `${file} does not parse`).toEqual([]);
+const slotLists = ({ file, program }: { readonly file: string; readonly program: unknown }) => {
   const hits: Array<{ slot: string; at: number; path: ReadonlyArray<Node> }> = [];
   const ours: Array<ReadonlyArray<Node>> = [];
   const visit = (value: unknown, path: ReadonlyArray<Node>): void => {
@@ -113,22 +95,7 @@ const slotLists = (file: string, text: string) => {
 };
 
 it("every list of the composer's context slots names the parked one", () => {
-  const files = NodeChildProcess.execFileSync(
-    "git",
-    // -i, as a file may only have `addEnvironmentContexts`.
-    ["grep", "--untracked", "-l", "-i", "environmentContexts", "--"].concat(
-      ":(glob)apps/web/src/**/*.ts",
-      ":(glob)apps/web/src/**/*.tsx",
-      ":(exclude,glob)**/*.test.*",
-      ":(exclude,glob)**/*.story.*",
-    ),
-    { cwd: REPO_ROOT, encoding: "utf8" },
-  )
-    .trim()
-    .split("\n");
-  const lists = files.flatMap((file) =>
-    slotLists(file, NodeFS.readFileSync(NodePath.join(REPO_ROOT, file), "utf8")),
-  );
+  const lists = webSources("environmentContexts").flatMap(slotLists);
   // None with ours means the slots were renamed and this scan reads nothing.
   expect(lists.filter(({ hasOurs }) => hasOurs).length).toBeGreaterThan(20);
 
