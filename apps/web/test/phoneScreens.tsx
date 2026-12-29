@@ -219,10 +219,10 @@ export const SMALL: ReadonlyArray<{
     ],
   },
   {
-    because: "beside the chat an iPad's sidebar is 208 px wide, and its foot holds five or six",
+    because: "beside the chat an iPad's sidebar is 208 px wide, and its foot holds five",
     controls: [
       {
-        names: /./,
+        names: /^(Settings|Catch up|Pull requests|Usage|Wrapped \d+)$/,
         inside: `${SIDEBAR_BESIDE_CHAT} [data-slot="sidebar-footer"]`,
         least: [35, 44],
         at: "sidebar",
@@ -475,6 +475,14 @@ export const PHONE_SCREENS: ReadonlyArray<PhoneScreen> = [
     ],
   },
   {
+    // Beside such a page the sidebar's foot is one button. Its own text is not measured here.
+    name: "sidebar-on-a-page",
+    widths: [360, 412],
+    path: "/pull-requests",
+    show: () => press("Toggle main sidebar"),
+    promises: () => [button("Toggle main sidebar"), button("Back")],
+  },
+  {
     name: "title-menu",
     show: () => press(/^Thread actions for /),
     promises: ({ names }) => [
@@ -573,6 +581,22 @@ export const PHONE_SCREENS: ReadonlyArray<PhoneScreen> = [
       }),
       option("New thread in..."),
       option("Link pull request to thread"),
+    ],
+  },
+  {
+    name: "command-palette-submenu",
+    show: async () => {
+      await act(() => openCommandPalette());
+      await option("New thread in...").find.click();
+    },
+    promises: ({ names }) => [
+      byRole("combobox")(/.*/),
+      // Upstream hides what stands in the field from a screen reader, this button too.
+      {
+        control: "Back",
+        find: page.getByRole("button", { name: "Back", exact: true, includeHidden: true }),
+      },
+      option(new RegExp(`^${names.project}`), { name: { of: names.project, least: 90 } }),
     ],
   },
 ];

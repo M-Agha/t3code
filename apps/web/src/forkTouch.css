@@ -7,14 +7,19 @@
     min-height: 44px !important;
   }
 
+  /* The palette's field and its rows. A disabled row has no slot, and only this class in common. */
   [data-slot="command-dialog-popup"]
-    :is([data-slot="command-item"], [data-slot="autocomplete-input"]) {
+    :is([data-slot="autocomplete-input"], [data-slot="command-list"] .min-h-8) {
     min-height: 44px;
   }
-
-  /* Its disabled rows, which are no command item. */
-  [data-slot="command-dialog-popup"] [data-slot="command-list"] .min-h-8 {
-    min-height: 44px;
+  /* A submenu's Back stands in the field, 36 px before its text. It grows over the shell's inset to the
+     palette's edge instead: a tap on the text is no Back. */
+  [data-slot="command-dialog-popup"] [data-slot="autocomplete-start-addon"] > button {
+    --back-inset: calc(var(--command-shell-inset) * 2 + 1px);
+    width: 44px;
+    height: 44px;
+    margin-inline-start: calc(-1 * var(--back-inset));
+    padding-inline-start: var(--back-inset);
   }
 
   /* As wide as tall while the row has the room; its items shrink where the sidebar is narrow. */
@@ -22,10 +27,32 @@
     width: 44px;
     height: 44px;
   }
+  /* Back, the foot's one button beside a page. */
+  [data-slot="sidebar-footer"] [data-sidebar="menu-button"][data-size="default"] {
+    height: 44px;
+  }
   /* A badge hangs from the button's corner; this holds it where the 32 px button has it, on the icon. */
   [data-slot="sidebar-footer"] [data-size="icon"] > span.absolute {
     top: calc(50% - 12px);
     right: calc(50% - 12px);
+  }
+  /* Undo stood in what the icons left of the row, which is nothing now: it has a line above them.
+     Only its item has aria-hidden, "false" while it stands. */
+  [data-slot="sidebar-footer"] [data-slot="sidebar-menu"]:has(> li[aria-hidden]) {
+    position: relative;
+    padding-top: 44px;
+  }
+  [data-slot="sidebar-footer"] [data-slot="sidebar-menu"] > li[aria-hidden] {
+    position: absolute;
+    inset: 0 0 auto;
+  }
+  [data-slot="sidebar-footer"] li[aria-hidden] > div {
+    height: 44px;
+    align-items: center;
+  }
+  [data-slot="sidebar-footer"] li[aria-hidden] [data-slot="inline-button"] {
+    min-width: 44px;
+    height: 44px;
   }
 
   /* A question's Submit, which a phone draws outside the footer that has the class. */

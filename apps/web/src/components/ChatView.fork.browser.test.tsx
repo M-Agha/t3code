@@ -54,6 +54,7 @@ import { chatThreadOf } from "~/pushAlerts/phoneAlerts.logic";
 import { focusRaisesKeyboardQuery } from "~/lib/focusKeyboard";
 import { isRightPanelOpen, useRightPanelStore } from "~/rightPanelStore";
 import { openCommandPalette } from "~/commandPaletteBus";
+import { useThreadUndoNotice } from "~/hooks/showThreadUndoNotice";
 import { UNDO_MS, usePressedActions } from "~/components/catchUp/pressedActions";
 import { armFreshSession, disarmFreshSession } from "~/components/chat/freshSessionArms";
 import { useForkChatView } from "~/components/chat/useForkChatView";
@@ -2244,15 +2245,63 @@ it.each([
   expect((icon.top + icon.bottom) / 2 - dot.top).toBeCloseTo(12, 0);
 });
 
-it("on a phone's touch screen the palette's disabled rows are as tall as the others", async () => {
+/** The palette's row of a command that is off here, which is no option. */
+const disabledPaletteRow = () =>
+  page.getByText("Show subagents", { exact: true }).element().closest(".select-none")!;
+
+it("on a phone's touch screen the palette's disabled rows are 44 px high too", async () => {
   await using _header = await openHeader(PHONE, true);
   await act(() => openCommandPalette());
-  const row = page.getByRole("option", { name: /^New thread in\.\.\./ });
-  await expect.element(row).toBeVisible();
-  const disabled = page.getByText("Show subagents", { exact: true }).element();
-  expect(disabled.closest("[data-slot=command-list] .flex.select-none")!.clientHeight).toBe(
-    row.element().clientHeight,
-  );
+  await expect.element(page.getByRole("option", { name: /^New thread in\.\.\./ })).toBeVisible();
+  expect(disabledPaletteRow().getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+});
+
+it("on a phone's touch screen a palette submenu's Back ends where the field's text starts", async () => {
+  await using _header = await openHeader(PHONE, true);
+  await act(() => openCommandPalette());
+  await page.getByRole("option", { name: /^New thread in\.\.\./ }).click();
+  const back = page.getByRole("button", { name: "Back", exact: true, includeHidden: true });
+  await expect.element(back).toBeVisible();
+  const box = back.element().getBoundingClientRect();
+  expect([box.width, box.height]).toEqual([44, 44]);
+  const field = page.getByPlaceholder("Search...").element();
+  const { left } = field.getBoundingClientRect();
+  expect(box.right).toBeLessThanOrEqual(left + parseFloat(getComputedStyle(field).paddingLeft) + 1);
+});
+
+it.each([
+  ["a 360 px phone", { width: 360, height: 780 }],
+  ["an upright iPad", IPAD_PORTRAIT],
+  ["an iPad on its side", { width: 1180, height: 820 }],
+] as const)("on %s's touch screen Undo stands above the sidebar's foot", async (_, size) => {
+  await using _header = await openHeader(size, true);
+  if (size.width < 640) await page.getByRole("button", { name: "Toggle main sidebar" }).click();
+  const settings = page.getByRole("button", { name: "Settings", exact: true });
+  await expect.element(settings).toBeVisible();
+  const wide = settings.element().getBoundingClientRect().width;
+  const undo = vi.fn(async () => undefined);
+  onTestFinished(() => useThreadUndoNotice.setState({ notice: null }));
+  act(() => useThreadUndoNotice.setState({ notice: { action: "Settled", count: 12, undo } }));
+
+  const button = page.getByRole("button", { name: /undo$/i });
+  await expect.element(button).toBeVisible();
+  const box = button.element().getBoundingClientRect();
+  expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+  // The row hides what is over its height, from a finger too.
+  for (const y of [box.top + 1, box.bottom - 1]) {
+    expect(button.element().contains(document.elementFromPoint(box.right - 8, y))).toBe(true);
+  }
+  const words = document.createRange();
+  words.selectNodeContents(page.getByText("Settled 12,", { exact: true }).element());
+  const said = words.getBoundingClientRect();
+  expect(said.right).toBeLessThanOrEqual(box.left);
+  expect(Math.abs(said.top + said.bottom - box.top - box.bottom)).toBeLessThanOrEqual(2);
+  // The icons keep their width, under it.
+  const below = settings.element().getBoundingClientRect();
+  expect(below.top).toBeGreaterThanOrEqual(box.bottom);
+  expect(below.width).toBe(wide);
+  await userEvent.click(button);
+  expect(undo).toHaveBeenCalledOnce();
 });
 
 it("on a 360 px phone's touch screen a reply's time of yesterday is whole, on one line", async () => {
