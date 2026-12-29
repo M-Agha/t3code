@@ -12,9 +12,19 @@ import {
   BearerConnectionTarget,
 } from "@t3tools/client-runtime/connection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  NodeId,
+  ProjectId,
+  ProviderThreadId,
+  ProviderTurnId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import { CatchUpError, CatchUpReading, type CatchUpSendInput } from "@t3tools/contracts/catchUp";
+import type { OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import type * as Context from "effect/Context";
@@ -41,6 +51,7 @@ import { UNDO_MS, usePressedActions } from "~/components/catchUp/pressedActions"
 import { pendingDraftWork } from "~/components/chat/pendingDraftWork";
 import { usePinnedJumpStore } from "~/components/chat/pinnedJumpStore";
 import {
+  CLAUDE_PROVIDER,
   ENVIRONMENT_ID,
   answerRpc,
   dispatchedCommands,
@@ -51,7 +62,7 @@ import {
 } from "../../test/fakeEnvironment";
 import { __resetLaunchThreadForTests } from "~/lastShownThread";
 import { openApp } from "../../test/forkApp";
-import { answerStreamRpc } from "../../test/forkEnvironment";
+import { answerStreamRpc, emitThreadEvent } from "../../test/forkEnvironment";
 import { serverTakesNoFiles } from "../../test/forkFixtures";
 import {
   DESKTOP,
@@ -2191,4 +2202,77 @@ it("a thread with a reply since the last visit opens with a New divider above it
   await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
   await expect.element(page.getByRole("separator", { name: /^New/ })).toBeVisible();
+});
+
+// Fork (Prompt cache): the chat hands the thread details the cache its newest provider turn reports.
+it("the thread details say that the prompt cache of the thread's last turn is cold", async () => {
+  const claude = {
+    driver: ProviderDriverKind.make("claudeAgent"),
+    instanceId: ProviderInstanceId.make("claudeAgent"),
+  };
+  const history = threadWithHistory("thread-prompt-cache", 1, {
+    instanceId: claude.instanceId,
+    model: "claude-opus-4-6",
+  });
+  const at = DateTime.makeUnsafe("2026-03-17T19:12:28.000Z");
+  const usage = { usedTokens: 50_000, maxTokens: 200_000 };
+  const providerThread: OrchestrationV2ProviderThread = {
+    id: ProviderThreadId.make("provider-thread-prompt-cache"),
+    driver: claude.driver,
+    providerInstanceId: claude.instanceId,
+    providerSessionId: null,
+    appThreadId: history.id,
+    ownerNodeId: null,
+    nativeThreadRef: null,
+    nativeConversationHeadRef: null,
+    status: "idle",
+    firstRunOrdinal: 1,
+    lastRunOrdinal: 1,
+    handoffIds: [],
+    forkedFrom: null,
+    pendingBackgroundTasks: [],
+    contextUsage: usage,
+    nativeMetadata: null,
+    goal: null,
+    createdAt: at,
+    updatedAt: at,
+  };
+  using _environment = installFakeEnvironment([{ ...history, providerThreads: [providerThread] }], {
+    providers: [CLAUDE_PROVIDER],
+  });
+  await using _device = await emulateDevice(DESKTOP, { touch: false });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${history.id}`);
+  // The Context block is off by default.
+  await act(() =>
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+      threadDetailsUsageEnabled: true,
+    }),
+  );
+  await expect.element(page.getByText(`Answer 0 for ${history.id}.`)).toBeVisible();
+  await emitThreadEvent(history.id, {
+    type: "provider-turn.updated",
+    payload: {
+      id: ProviderTurnId.make("provider-turn-prompt-cache"),
+      providerThreadId: providerThread.id,
+      nodeId: NodeId.make("node-prompt-cache"),
+      runAttemptId: null,
+      nativeTurnRef: null,
+      ordinal: 1,
+      status: "completed",
+      startedAt: at,
+      completedAt: at,
+      tokenUsage: {
+        ...usage,
+        inputTokens: 50_000,
+        promptCacheTtlMs: 3_600_000,
+        updatedAt: "2026-03-17T19:12:28.000Z",
+      },
+    },
+  });
+  await page.getByRole("button", { name: "Toggle thread details panel" }).click();
+  await expect.element(page.getByLabelText(/^Context: /)).toBeVisible();
+  // Its own limit, so a missing row fails here and not by the test's.
+  await expect.element(page.getByLabelText(/^Cache: Cold/), { timeout: 3_000 }).toBeVisible();
 });

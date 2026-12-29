@@ -3302,7 +3302,8 @@ the next message re-reads the whole thread, so it is slower and uses more of the
   cache ($coldBecause) says what the next message costs" (one per reason), "turns the Cache row
   Cold at expiry without its parent rendering again" (counts the parent's renders) and "the details
   panel passes the cache through to a row under Context; a lifetime past the bar's scale fills it".
-  No `ChatView` test: the fake environment's threads carry no provider turns.
+  `ChatView.fork.browser.test.tsx` "the thread details say that the prompt cache of the thread's last
+  turn is cold" sends the fake environment's thread a provider turn.
 - **Seams in upstream files:** `ThreadDetailsUsage.tsx` (`ThreadDetailsContext` takes `cache`; and
   `UsageRow` takes `quietValue`, the value in the muted colour), `ThreadDetailsPanel.tsx` (passes
   it), `ChatView.tsx` (passes what `useForkChatView.ts` reads), `contextWindow.ts` (the helper, and
@@ -4726,7 +4727,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
      to the chip's) and `parkedChipRestorable`, and restores the kept record of every returning chip
      the editor lets through. What the chat view runs for the fork is one hook,
      `apps/web/src/components/chat/useForkChatView.ts`: `ChatView.tsx` calls it once and hands each
-     result on in a marked line, so few of upstream's lines have the fork's beside them. The hook
+     result on in a marked line, so few of upstream's lines have the fork's beside them.
+     `useForkChatView.browser.test.tsx` runs the hook alone, on what ChatView gives it. The hook
      calls `useParkedDraft` (`ThreadDecisions.tsx`) and passes its
      `actions` to the Tracker and its `chipRestorable` to the composer as `parkedChipRestorable`.
      It also puts `useReopenWithUndo` and `useDismissWithUndo` in the Tracker's actions (`reopen` and

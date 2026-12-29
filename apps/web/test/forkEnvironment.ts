@@ -50,7 +50,11 @@ export function answerStreamRpc<A>(method: string, first: A) {
 
 type LiveEvent = OrchestrationV2DomainEvent extends infer Event
   ? Event extends {
-      readonly type: "run.updated" | "turn-item.updated" | "runtime-request.updated";
+      readonly type:
+        | "run.updated"
+        | "turn-item.updated"
+        | "runtime-request.updated"
+        | "provider-turn.updated";
       readonly payload: unknown;
     }
     ? Pick<Event, "type" | "payload">

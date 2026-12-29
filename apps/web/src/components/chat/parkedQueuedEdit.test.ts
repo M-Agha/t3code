@@ -48,3 +48,24 @@ it.each([
     result === "kept" ? [held] : undefined,
   );
 });
+
+// An attachment taken out of the edit leaves its text and its chips as they were.
+it("keeps an edit whose only change is an attachment taken out", () => {
+  useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
+  const store = useComposerDraftStore.getState();
+  const record = parked(7, "Add a doctor check");
+  const text = `do ${formatInlineContextReference(parkedContextReference(record))} now`;
+  store.setPrompt(editTarget, text);
+  store.setParkedContexts(editTarget, [record]);
+  expect(
+    recoverQueuedMessageEdit({
+      editTarget,
+      threadTarget,
+      originalText: text,
+      originalReplyTo: null,
+      originalContextRecords: [record],
+      removedExistingAttachment: true,
+    }),
+  ).toBe("kept");
+  expect(store.getComposerDraft(threadTarget)?.parkedContexts).toEqual([record]);
+});
