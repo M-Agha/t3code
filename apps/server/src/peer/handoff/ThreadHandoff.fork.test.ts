@@ -1,7 +1,14 @@
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { CommandId, EventId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  EnvironmentId,
+  EventId,
+  MessageId,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -9,6 +16,7 @@ import { THREAD_HANDOFF_ROWS_VERSION } from "@t3tools/contracts/threadDecisions"
 import { expect, it } from "@effect/vitest";
 import * as Fiber from "effect/Fiber";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Queue from "effect/Queue";
 import * as Effect from "effect/Effect";
@@ -27,6 +35,7 @@ import * as ThreadDecisions from "../../decisions/ThreadDecisions.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ServerHttp from "../../http.ts";
 import * as McpHttpServer from "../../mcp/McpHttpServer.ts";
+import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
 import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as EventStore from "../../orchestration-v2/EventStore.ts";
@@ -54,6 +63,7 @@ import * as PeerMcpClient from "../PeerMcpClient.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 import * as HandoffImport from "./HandoffImport.ts";
 import * as ThreadHandoff from "./ThreadHandoff.ts";
+import { withTrackerRows } from "./withTrackerRows.ts";
 
 // Fork-only (FORK.md, "Tracker rows on a handoff"). The two environments are ThreadHandoff.test.ts's,
 // cut to what these moves need, each with a Tracker of its own.
@@ -680,11 +690,11 @@ it.live("a pin lands on its own message past ones that share its role, time or t
       const reads: Array<unknown> = [];
       let arrive: Effect.Effect<unknown> = Effect.void;
       const a = yield* makeLaptop(laptopRepo, turns, undefined, {
-        // More messages arrive after the conversation is read, before its rows' messages are.
+        // Read in pages of three, and more messages arrive after the first page.
         threads: (real) => ({
           ...real,
           getTimelinePage: (id, options) =>
-            real.getTimelinePage(id, options).pipe(
+            real.getTimelinePage(id, { ...options, limit: 3 }).pipe(
               Effect.tap(() => {
                 reads.push(options);
                 return reads.length === 1 ? arrive : Effect.void;
@@ -728,9 +738,8 @@ it.live("a pin lands on its own message past ones that share its role, time or t
 
       const moved = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
       if (moved.state !== "departed") return yield* Effect.die("not departed");
-      // Both read the same window, so a sent message is among the stored ones.
-      expect(reads).toHaveLength(2);
-      expect(reads[1]).toEqual(reads[0]);
+      // The eight there at first: the rows' messages are the ones the move read, not a second reading.
+      expect(reads).toHaveLength(3);
       expect((yield* a.orchestrator.getThreadProjection(threadId)).messages).toHaveLength(11);
       const there = yield* idle(b.orchestrator, moved.threadId);
       expect(
@@ -744,6 +753,125 @@ it.live("a pin lands on its own message past ones that share its role, time or t
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
+
+// Upstream sends the time an item starts: later than its message's when that was sent on later, and
+// earlier than its last change when a reply took a while.
+it.live("a pin lands on a message sent on later, and on a reply that took a while", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* createThread(a, laptopRepo);
+      const at = (minute: number) => DateTime.makeUnsafe(Date.UTC(2026, 9, 6, 10, minute));
+      const events = [
+        { role: "user", text: "Steered in.", written: 1, started: 4, ended: 5 },
+        { role: "assistant", text: "Took a while.", written: 6, started: 6, ended: 9 },
+      ] as const;
+      yield* a.sink.write({
+        events: events.flatMap(({ role, text, written, started, ended }, index) =>
+          ImportedHistory.importedMessageEvents({
+            prefix: "seed",
+            threadId,
+            index,
+            message: { role, text, createdAt: DateTime.formatIso(at(written)) },
+          }).map((event) =>
+            event.type === "turn-item.updated"
+              ? {
+                  ...event,
+                  payload: {
+                    ...event.payload,
+                    startedAt: at(started),
+                    completedAt: at(ended),
+                    updatedAt: at(ended),
+                  },
+                }
+              : event,
+          ),
+        ),
+      });
+      for (const id of ["000000", "000001"]) {
+        yield* a.decisions.setPinned({
+          threadId,
+          messageId: MessageId.make(`${threadId}:${id}`),
+          pinned: true,
+        });
+      }
+      const moved = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      if (moved.state !== "departed") return yield* Effect.die("not departed");
+      const { pinned } = yield* b.decisions.snapshot(moved.threadId);
+      expect(pinned.map((pin) => [pin.messageId, pin.firstLine]).toSorted()).toEqual([
+        [`${moved.threadId}:000000`, "Steered in."],
+        [`${moved.threadId}:000001`, "Took a while."],
+      ]);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+// Upstream may come to read the conversation another way (6992 did): a move that fails says so.
+it.effect("a move sends rows only for what it last read, and none it did not read", () => {
+  const item = (id: string) => ({
+    position: 0,
+    item: {
+      type: "user_message",
+      messageId: MessageId.make(id),
+      text: id,
+      startedAt: DateTime.makeUnsafe("2026-10-06T10:01:00.000Z"),
+    },
+  });
+  let shown = ["rewound"];
+  const matched: Array<ReadonlyArray<string>> = [];
+  const send = (...texts: ReadonlyArray<string>) =>
+    Effect.flatMap(PeerForwarding.PeerForwarding, (forwarding) =>
+      forwarding.call({} as never, ProjectToolkit.tools.t3_thread_import, box.environmentId, {
+        source: { environmentId: laptop.environmentId, threadId, handoffId: "handoff" },
+        messages: texts.map((text) => ({
+          role: "user",
+          text,
+          createdAt: "2026-10-06T10:01:00.000Z",
+        })),
+      } as never),
+    );
+  const read = Effect.flatMap(ThreadManagement.ThreadManagementService, (threads) =>
+    threads.getTimelinePage(threadId, {
+      view: "messages",
+      beforePosition: Number.POSITIVE_INFINITY,
+      limit: 2_000,
+    }),
+  );
+  return withTrackerRows(
+    Effect.gen(function* () {
+      const unread = yield* Effect.flip(send("kept"));
+      expect(unread.message).toBe("The conversation could not be read.");
+      yield* read;
+      shown = ["kept"];
+      yield* read;
+      yield* send("rewound", "kept");
+      expect(matched).toEqual([["handoff-report:1", "kept"]]);
+      // Landed: nothing of the conversation stays in memory.
+      yield* Effect.flip(send("kept"));
+    }),
+  ).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        Layer.succeed(PeerForwarding.PeerForwarding, { call: () => Effect.succeed({}) } as never),
+        Layer.succeed(PeerLinks.PeerLinks, {
+          resolve: () => Effect.succeed({ capabilities: box.capabilities }),
+        } as never),
+        Layer.succeed(ThreadManagement.ThreadManagementService, {
+          getTimelinePage: () => Effect.sync(() => ({ items: shown.map(item) })),
+        } as never),
+        Layer.succeed(ThreadDecisions.ThreadDecisions, {
+          handoffRows: (_: ThreadId, ids: ReadonlyArray<string>) =>
+            Effect.sync(() => void matched.push(ids)),
+        } as never),
+      ),
+    ),
+  );
+});
 
 it.live("a move sent twice to an official build asks once whether it reads the rows", () =>
   Effect.scoped(
@@ -795,39 +923,21 @@ it.live("a move sent twice to an official build asks once whether it reads the r
   ).pipe(Effect.provide(layerTestHost)),
 );
 
-it.live.each([
-  {
-    unread: "messages cannot be read",
-    linked: true,
-    message: "The conversation could not be read.",
-  },
-  {
-    unread: "link is gone",
-    linked: false,
-    message: `This environment is not linked to ${box.environmentId}. t3_environment_links lists the linked ones.`,
-  },
-])("a move whose $unread for its rows fails and leaves the thread here", ({ linked, message }) =>
+it.live("a move whose link is gone when its rows are read fails and leaves the thread here", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const path = yield* Path.Path;
       const { root, laptopRepo, boxRepo } = yield* makeRepos;
       const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
       const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
-      let reads = 0;
       let imports = 0;
       let unlink: Effect.Effect<unknown> = Effect.void;
       const a = yield* makeLaptop(laptopRepo, turns, undefined, {
-        // The move reads the conversation first, then the link and the messages its rows point at.
+        // The move reads the conversation first, then the link for its rows.
         threads: (real) => ({
           ...real,
-          getTimelinePage: (id, options) => {
-            reads += 1;
-            if (reads === 1)
-              return real
-                .getTimelinePage(id, options)
-                .pipe(Effect.tap(() => (linked ? Effect.void : unlink)));
-            return real.getTimelinePage(ThreadId.make("thread:missing"), options);
-          },
+          getTimelinePage: (id, options) =>
+            real.getTimelinePage(id, options).pipe(Effect.tap(() => unlink)),
         }),
         forwarding: (real) => ({
           ...real,
@@ -843,8 +953,8 @@ it.live.each([
       const failure = yield* Effect.flip(
         a.handoff.start({ threadId, environmentId: box.environmentId }),
       );
+      const message = `This environment is not linked to ${box.environmentId}. t3_environment_links lists the linked ones.`;
       expect(failure.message).toBe(message);
-      expect(reads).toBe(linked ? 2 : 1);
       expect(imports).toBe(0);
       const { thread } = yield* a.orchestrator.getThreadProjection(threadId);
       expect(thread.handoff).toMatchObject({ state: "failed", lastError: message });
@@ -853,7 +963,7 @@ it.live.each([
 );
 
 // Ending it would leave the thread live on both machines.
-it.live("a move that may have landed stays open when its rows cannot be read on a retry", () =>
+it.live("a move that may have landed stays open when its link cannot be read on a retry", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const path = yield* Path.Path;
@@ -861,15 +971,28 @@ it.live("a move that may have landed stays open when its rows cannot be read on 
       const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
       const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
       let repliesLost = true;
-      let failingRead = 0;
+      let linkLost: "after the conversation" | "now" | "no" = "no";
       const landed = new Set<unknown>();
       const a = yield* makeLaptop(laptopRepo, turns, undefined, {
         threads: (real) => ({
           ...real,
           getTimelinePage: (id, options) =>
-            --failingRead === 0
-              ? real.getTimelinePage(ThreadId.make("thread:missing"), options)
-              : real.getTimelinePage(id, options),
+            real.getTimelinePage(id, options).pipe(
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  if (linkLost !== "no") linkLost = "now";
+                }),
+              ),
+            ),
+        }),
+        links: (real) => ({
+          ...real,
+          resolve: (environmentId) =>
+            Effect.suspend(() => {
+              if (linkLost !== "now") return real.resolve(environmentId);
+              linkLost = "no";
+              return real.resolve(EnvironmentId.make("environment-gone"));
+            }),
         }),
         forwarding: (real) => ({
           ...real,
@@ -898,11 +1021,13 @@ it.live("a move that may have landed stays open when its rows cannot be read on 
       expect(landed.size).toBeGreaterThan(0);
       expect(yield* state).toBe("departing");
 
-      // The conversation is read, then not the messages its rows point at.
+      // The conversation is read, then not the link its rows ask about.
       repliesLost = false;
-      failingRead = 2;
+      landed.clear();
+      linkLost = "after the conversation";
       yield* a.handoff.settle(threadId);
-      expect(failingRead).toBe(0);
+      expect(linkLost).toBe("no");
+      expect(landed.size).toBe(0);
       expect(yield* state).toBe("departing");
 
       yield* a.handoff.settle(threadId);
