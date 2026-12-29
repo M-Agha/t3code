@@ -91,6 +91,18 @@ describe("whether GitHub's run can stand in for the suite", () => {
       },
       "its job Server 1 has no report",
     ],
+    [
+      "a report made once the job had ended",
+      {
+        artifacts: {
+          artifacts: [
+            artifact("reports-server-1", { created_at: "2026-12-29T03:10:00Z" }),
+            artifact("reports-packages-all"),
+          ],
+        },
+      },
+      "its job Server 1 has no report",
+    ],
   ])("refuses %s", (_, more, why) => {
     expect(ciProblem("abc", { ...whole, ...more })).toContain(why);
   });
