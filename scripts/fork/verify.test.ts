@@ -439,6 +439,37 @@ describe("verify, in a repo of its own", () => {
       expect(out).toMatch(/1 unsteady:[^\n]*\n[^\n]*must\.test\.ts: Error: it does not load/);
     });
   });
+  it("counts an error that names no file against the one file that ran alone", () => {
+    mergedRepo(({ commit, verify }) => {
+      commit("(fork) one that leaves an error behind", {
+        "pkgs/a/new.test.ts": 'it("starts", "strays");\n',
+      });
+      const { status, out } = verify([]);
+      expect(status, out).toBe(1);
+      expect(out).toMatch(
+        /1 new failures:[^\n]*\n[^\n]*new\.test\.ts: it ran alone: errors outside every test that name no file: Error: loose\n/,
+      );
+    });
+  });
+  it("stops when git does not give a file it has, and never reads it as none", () => {
+    mergedRepo(({ dir, commit, verify, onGitHub }) => {
+      const file = "pkgs/a/a.test.ts";
+      commit("(fork) a note", { [file]: 'it("adds", "pass");\n// The fork\'s.\n' });
+      onGitHub([], {}, "HEAD^1");
+      NodeFS.writeFileSync(
+        NodePath.join(dir, "../github/git"),
+        `#!/bin/sh
+case "$*" in "show "*:${file}) echo "no memory" >&2; exit 128 ;; esac
+PATH='${process.env.PATH}' exec git "$@"
+`,
+        { mode: 0o755 },
+      );
+      const { status, out } = verify([]);
+      expect(status, out).toBe(1);
+      expect(out).toContain("no memory");
+      expect(out).not.toContain("They pass.");
+    });
+  });
   it("fails a must-run test that was skipped, an error outside every test, and a failed check", () => {
     mergedRepo(({ commit, verify }) => {
       commit("(fork) three more", {
@@ -914,6 +945,9 @@ describe("verify, with GitHub's run of the commit", () => {
           "actions/runs/7 has not ended (in_progress): Packages did not pass, and all that is left waits for a runner (Mac 3).",
         );
         expect(red.out).toContain("to read it now, gh run cancel 7 -R someone/fork.");
+        const failed = { name: "Mac 2", files: { [mac]: { mac: "failed" } }, runner };
+        onGitHub([{ ...linux, conclusion: "failure" }, failed, waits], going);
+        expect(verify(["--resume"]).out).toContain("once it has ended.\nGitHub's Mac 2 failed.\n");
 
         const passed = { name: "Mac 1", files: { [mac]: { mac: "passed" } }, runner };
         onGitHub([linux, passed, waits], going);
@@ -927,7 +961,6 @@ GitHub's Mac 3 still waits for a runner: not read, its files run here.
         // It passes here all the same: what fails there alone is a clean Mac's to say. That no Linux job
         // can be read, for whatever reason, does not hide it. GitHub reruns no job of a run that still
         // waits.
-        const failed = { name: "Mac 2", files: { [mac]: { mac: "failed" } }, runner };
         for (const [packages, why] of [
           [linux, "Read from"],
           [{ ...linux, files: null }, "Packages has no report"],
@@ -1103,10 +1136,12 @@ GitHub's Mac 3 still waits for a runner: not read, its files run here.
     );
   });
   it("judges a failure of a test this Mac skips by GitHub's run before the merge", () => {
-    const linux = "pkgs/a/linux.test.ts";
+    const [linux, edited] = ["pkgs/a/linux.test.ts", "pkgs/a/edited.test.ts"];
+    const at = (file: string, line: number) =>
+      `failed: no inotify\n    at /home/runner/work/fork/fork/${file}:${line}:5`;
     mergedRepo(
       ({ verify, onGitHub }) => {
-        const jobs = (said: string) => [
+        const jobs = (said: string, theirs = "passed") => [
           {
             name: "Packages",
             files: {
@@ -1114,6 +1149,7 @@ GitHub's Mac 3 still waits for a runner: not read, its files run here.
               "pkgs/a/a.test.ts": { adds: "passed" },
               "pkgs/b/b.test.ts": { builds: "passed" },
               [linux]: { "is Linux's": said, any: "passed" },
+              [edited]: { "is Linux's too": theirs },
             },
           },
         ];
@@ -1124,6 +1160,16 @@ GitHub's Mac 3 still waits for a runner: not read, its files run here.
         expect(suiteOf(before.out)).toMatch(
           /1 red on GitHub before this merge too:[^\n]*\n[^\n]*is Linux's: Error: no inotify\n/,
         );
+        // The same words of another check are another failure. Where upstream edited the file its lines
+        // have other numbers, and the words alone tell.
+        onGitHub(jobs(at(linux, 1), at(edited, 1)), {}, "HEAD^1");
+        onGitHub(jobs(at(linux, 2), at(edited, 3)));
+        const other = verify([]);
+        expect(other.status, other.out).toBe(1);
+        expect(suiteOf(other.out)).toMatch(
+          /1 red on GitHub before this merge too:[^\n]*\n[^\n]*is Linux's too: Error: no inotify \(line 3\)\n[^\n]*1 that failed on GitHub[^\n]*\n[^\n]*is Linux's: Error: no inotify \(line 2\) \(before the merge: Error: no inotify \(line 1\)\)\n/,
+        );
+        onGitHub(jobs("failed: no inotify"), {}, "HEAD^1");
         onGitHub(jobs("failed: of the merge"));
         const now = verify([]);
         expect(now.status, now.out).toBe(1);
@@ -1133,7 +1179,13 @@ GitHub's Mac 3 still waits for a runner: not read, its files run here.
           /1 that failed on GitHub[^\n]*\n[^\n]*is Linux's: Error: of the merge \(before the merge: Error: no inotify\)\n/,
         );
       },
-      { upstream: { [linux]: 'it("is Linux\'s", "skip");\nit("any", "pass");\n' } },
+      {
+        upstream: {
+          [linux]: 'it("is Linux\'s", "skip");\nit("any", "pass");\n',
+          [edited]: 'it("is Linux\'s too", "skip");\n',
+        },
+        next: { [edited]: '// Two lines\n// more.\nit("is Linux\'s too", "skip");\n' },
+      },
     );
   });
   it("passes a failure only GitHub saw when it was red there before the merge in the same words, and lists it", () => {
@@ -1200,7 +1252,7 @@ This error originated in "b.test.ts" test file. It`;
     );
   });
   it("does not pass a job that failed beyond its tests: another step, or an error no test caught", () => {
-    mergedRepo(({ verify, onGitHub }) => {
+    mergedRepo(({ dir, verify, onGitHub }) => {
       const files = {
         ...must,
         "pkgs/a/a.test.ts": { adds: "passed" },
@@ -1220,10 +1272,11 @@ This error originated in "b.test.ts" test file. It`;
       const log = [
         "Vitest caught 1 unhandled error during the test run.",
         "",
-        "\\u23af\\u23af Uncaught Exception \\u23af\\u23af",
-        "Error: loose",
+        // In Vitest 5.1.2's colours, which it uses there.
+        "\u001b[31m\\u23af\\u23af\u001b[39m\u001b[1m\u001b[41m Uncaught Exception \u001b[49m\u001b[22m\u001b[31m\\u23af\\u23af\u001b[39m",
+        "\u001b[31m\u001b[1mError\u001b[22m: loose\u001b[39m",
         "",
-        'This error originated in "a.test.ts" test file. It',
+        '\u001b[31mThis error originated in "\u001b[1ma.test.ts\u001b[22m" test file. It\u001b[39m',
       ].join("\n");
       onGitHub([{ name: "Packages", files, conclusion: "failure", log }]);
       const loose = verify([]);
@@ -1233,6 +1286,12 @@ This error originated in "b.test.ts" test file. It`;
       const mute = verify([]);
       expect(mute.status).toBe(1);
       expect(suiteOf(mute.out)).toContain("GitHub's Packages exited 1 and named no failure");
+      // A log of which nothing can be read says nothing of such errors.
+      NodeFS.writeFileSync(NodePath.join(dir, "../github/7/log-700"), "no such line\n");
+      const unread = verify([]);
+      expect(unread.status).toBe(1);
+      expect(unread.out).toContain("It runs here: nothing of Packages's log could be read.");
+      expect(owed(unread.out)).toContain("- [ ] GitHub's Packages failed: read ");
     });
   });
   it("runs the suite here when the run is not whole or gh fails, and waits for one that has not ended", () => {
