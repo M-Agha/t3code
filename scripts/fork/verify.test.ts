@@ -10,6 +10,7 @@ import {
   fakeVp,
   forkRepo,
   NEW,
+  OLD,
   verifiable,
   verifiableFork,
   type FakeJob,
@@ -165,6 +166,8 @@ describe("verify, in a repo of its own", () => {
         const { status, stdout, out } = verify([]);
         expect(status, out).toBe(1);
         expect(out).not.toMatch(/Nothing to resume|starts over|run vp i if|does not start here/);
+        expect(out).not.toContain("gone from files the fork edits");
+        expect(out).toContain("It runs here: origin is not on GitHub.");
         const sorted = stdout.slice(stdout.indexOf("== The suite, sorted"));
         expect(sorted).toMatch(
           /1 new failures:[^\n]*\n {2}- \[ \] a: pkgs\/a\/new\.test\.ts > breaks: Error: breaks\n/,
@@ -231,7 +234,12 @@ describe("verify, in a repo of its own", () => {
         git("add", "slipped-in.ts");
         git("commit", "-q", "--amend", "--no-edit");
         const merged = git("rev-parse", "HEAD");
-        commit("(fork) another picture", { "logo.bin": "\0again", "pnpm-lock.yaml": "" });
+        commit("(fork) another picture", {
+          "logo.bin": "\0again",
+          "pnpm-lock.yaml": "",
+          "docs/how.md": "",
+          "pkgs/b/edited.test.ts": 'it("the fork\'s", "pass");\n',
+        });
         // Another machine's work, pulled in after the upgrade: a newer merge, and not the target's.
         git("switch", "-qc", "elsewhere", "HEAD^");
         commit("(fork) from the other machine", { "other.ts": "" });
@@ -250,21 +258,37 @@ describe("verify, in a repo of its own", () => {
           "mergiraf does not start here, so what it solved alone is not marked",
         );
         expect(plain).toContain("- [ ] a.ts: resolved by hand");
+        // In a file the fork edits a lost test is read, not refused: the edit may have replaced it.
+        expect(out).toMatch(
+          /gone from files the fork edits; read each\.\n\s+- \[ \] pkgs\/b\/edited\.test\.ts: "upstream's"/,
+        );
         expect(out).toContain("- [ ] a.ts: the fork's own lines: 1 new, 1 gone");
         expect(out).toContain("- [ ] logo.bin: a binary file whose content differs");
         expect(out.split("a binary file whose content differs")).toHaveLength(2);
       },
       {
-        upstream: { "logo.bin": "\0one", "same.bin": "\0one" },
-        fork: { "logo.bin": "\0fork", "same.bin": "\0fork" },
+        // A doc that shows a test is no test file: rewriting it loses none.
+        upstream: {
+          "logo.bin": "\0one",
+          "same.bin": "\0one",
+          "docs/how.md": 'it("shows one", () => {});\n',
+          "pkgs/b/edited.test.ts": 'it("upstream\'s", "pass");\n',
+        },
+        fork: {
+          "logo.bin": "\0fork",
+          "same.bin": "\0fork",
+          "pkgs/b/edited.test.ts": 'it("upstream\'s", "pass");\nit("the fork\'s", "pass");\n',
+        },
       },
     );
   });
-  it("stops before the suite, naming each: a lost test file, a lost test, a must-run test gone", () => {
+  it("stops before the suite, naming each: a lost test file, a lost test, a must-run test gone, a ceiling", () => {
     mergedRepo(
-      ({ git, commit, log, verify }) => {
+      ({ dir, git, commit, log, verify }) => {
         git("rm", "-q", "pkgs/a/gone.test.ts");
+        const surface = read(NodePath.join(dir, "scripts/fork/surface.ts"));
         commit("(fork) lose three", {
+          "scripts/fork/surface.ts": surface.replace(`{ base: "${NEW}"`, `{ base: "${OLD}"`),
           "pkgs/a/a.test.ts": 'it("other", "pass");\n',
           "pkgs/a/must.test.ts": 'it("holds", "pass");\n',
         });
@@ -276,10 +300,11 @@ describe("verify, in a repo of its own", () => {
           `upstream's tests are gone from a file the fork did not edit: pkgs/a/a.test.ts: "adds"`,
         );
         expect(out).toContain('pkgs/a/must.test.ts has no describe("guard")');
+        expect(out).toContain(`CEILING in scripts/fork/surface.ts was measured on ${OLD}`);
         expect(out).toContain("verify stopped before check:changed and the suite");
         expect(logged(log)).toEqual([]);
         const dropped = verify(["--dropped", "pkgs/a/gone.test.ts"]);
-        expect(dropped.out).not.toContain("are gone; name each one");
+        expect(dropped.out).not.toMatch(/are gone; name each one|gone\.test\.ts: "new upstream"/);
       },
       { next: { "pkgs/a/gone.test.ts": 'it("new upstream", "pass");\n' } },
     );
@@ -391,6 +416,24 @@ describe("verify, in a repo of its own", () => {
       expect(out).toContain("> vp check  FAIL");
       expect(out.split("Vitest caught 1 unhandled error")).toHaveLength(3);
       expect(failed).toContain("1 new failures");
+    });
+  });
+  it("passes check:changed when nothing it checks changed, not when it broke off or failed on two", () => {
+    mergedRepo(({ commit, verify }) => {
+      const script = (text: string) => {
+        commit("(fork) another check:changed", { "scripts/check-changed.ts": text });
+        return verify([]);
+      };
+      const passed = script("");
+      expect(passed.status, passed.out).toBe(0);
+      const broken = script("process.exit(3);\n");
+      expect(broken.status).toBe(1);
+      expect(broken.out).toContain("- [ ] check:changed failed (its output is above)");
+      const two = script(
+        'console.log("  FAIL  i18n  0.1s\\n  FAIL  knip  0.1s");\nprocess.exit(1);\n',
+      );
+      expect(two.status).toBe(1);
+      expect(two.out).toContain("check:changed failed: i18n, knip");
     });
   });
   it("passes a failed i18n check only for the fork's own copy, in catalogs it never edits", () => {
@@ -609,6 +652,8 @@ describe("verify, with GitHub's run of the commit", () => {
           /1 that failed on GitHub[^\n]*\n[^\n]*a\.test\.ts > adds: Error: adds on Linux/,
         );
         expect(sorted).toContain("- [ ] 1 failures only GitHub saw");
+        // Its reports say why the tests' own step failed: no second problem to read.
+        expect(sorted).not.toContain('the step "Test"');
         expect(sorted).toContain("0 unsteady");
         expect(logged(log)).not.toContain("run a");
       },
@@ -645,15 +690,24 @@ describe("verify, with GitHub's run of the commit", () => {
       const loose = verify([]);
       expect(loose.status).toBe(1);
       expect(suiteOf(loose.out)).toContain("outside every test: Error: loose");
+      onGitHub([{ name: "Packages", files, conclusion: "failure" }]);
+      const mute = verify([]);
+      expect(mute.status).toBe(1);
+      expect(suiteOf(mute.out)).toContain("GitHub's Packages exited 1 and named no failure");
     });
   });
-  it("runs the suite here when the run is not whole, and waits for one that has not ended", () => {
-    mergedRepo(({ log, verify, onGitHub }) => {
+  it("runs the suite here when the run is not whole or gh fails, and waits for one that has not ended", () => {
+    mergedRepo(({ dir, log, verify, onGitHub }) => {
       onGitHub([{ name: "Server 1", files: null }]);
       const partial = verify([]);
       expect(partial.status, partial.out).toBe(0);
       expect(partial.out).toContain("its job Server 1 has no report");
       expect(logged(log).slice(1).toSorted()).toEqual(["run a", "run b"]);
+
+      NodeFS.rmSync(NodePath.join(dir, "../github/jobs"));
+      const unread = verify([]);
+      expect(unread.status, unread.out).toBe(0);
+      expect(unread.out).toMatch(/It runs here: gh api repos\/someone\/fork\/.* failed: cat: /);
 
       NodeFS.writeFileSync(log, "");
       onGitHub([], { status: "in_progress", conclusion: "" });

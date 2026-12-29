@@ -345,6 +345,8 @@ describe("imports", () => {
     // A name inside a longer word is not a use.
     expect(touches(lib, ["const keptAlive = 1;"])).toBe(false);
     expect(touches(ns, ["unrelated();"])).toBe(false);
+    expect(touches({ spec: "./effects.ts", names: [] }, ["unrelated();"])).toBe(false);
+    expect(touches({ spec: null, names: [] }, ["const x = null;"])).toBe(false);
   });
   it("resolves relative, tsconfig-path and workspace specifiers to files, and tells packages from misses", () => {
     const repo = fakeRepo({
