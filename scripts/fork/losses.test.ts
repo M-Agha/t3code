@@ -73,6 +73,7 @@ describe("--dropped", () => {
     expect(dropped.test("b.test.ts", "api > works", "gone")).toBe(true);
     expect(dropped.test("b.test.ts", "api > works > twice", "gone")).toBe(true);
     expect(dropped.test("b.test.ts", "api > works too", "gone")).toBe(false);
+    expect(dropped.test("b.test.ts", "table > row 1 of 2", "gone")).toBe(false);
     expect(dropped.test("c.test.ts", "row %s of ${n}", "gone")).toBe(true);
     expect(dropped.test("c.test.ts", "table > row 1 of 2", "gone")).toBe(true);
     expect(dropped.test("c.test.ts", "table > rows", "gone")).toBe(false);
@@ -236,9 +237,10 @@ describe("verify fails on what a merge lost, before the suite", () => {
 describe("verify fails on a test that stopped running", () => {
   const T = "pkgs/a/t.test.ts";
   it.each([
-    ["a skip in the file", { [T]: 'it("runs", "skip");\nit("stays", "pass");\n' }],
-    ["a gate outside it", { gate: "" }],
-  ])("names one that runs at the target and is skipped here by %s", (_, files) => {
+    ["is skipped here in its file", "pass", { [T]: 'it("runs", "skip");\nit("stays", "pass");\n' }],
+    ["is skipped here by a gate outside its file", "gated", { gate: "" }],
+    ["is not even reported here", "hidden", { gate: "" }],
+  ])("names one that runs at the target and %s", (_, how, files) => {
     mergedRepo(
       ({ commit, log, verify }) => {
         commit("(fork) stop one", files);
@@ -251,7 +253,7 @@ describe("verify fails on a test that stopped running", () => {
         expect(accepted.status, accepted.out).toBe(0);
         expect(accepted.out).toMatch(/Accepted with --dropped[^]*t\.test\.ts::runs/);
       },
-      { upstream: { [T]: 'it("runs", "gated");\nit("stays", "pass");\n' } },
+      { upstream: { [T]: `it("runs", "${how}");\nit("stays", "pass");\n` } },
     );
   });
   const rows = (...names: string[]) =>
@@ -269,7 +271,12 @@ describe("verify fails on a test that stopped running", () => {
         conclude(git);
         commit("(fork) a shorter table", { [ROWS]: "one\n" });
         onGitHub(
-          [{ name: "Packages", files: { ...others, [T]: rows("one", "theirs", "ours") } }],
+          [
+            {
+              name: "Packages",
+              files: { ...others, [T]: { ...rows("one", "theirs", "ours"), old: "passed" } },
+            },
+          ],
           {},
           "HEAD^^1",
         );
@@ -280,6 +287,7 @@ describe("verify fails on a test that stopped running", () => {
         // `ours` never ran at the base: the fork's own. `theirs` did, and upstream dropped it.
         expect(failed).toContain(`${T}::row ours`);
         expect(failed).not.toContain("row theirs");
+        expect(failed).not.toContain(`${T}::old`);
         expect(failed).not.toContain("row one");
         expect(logged(log)).toEqual([
           "check",
@@ -290,9 +298,9 @@ describe("verify fails on a test that stopped running", () => {
         ]);
       },
       {
-        upstream: { [T]: 'it("row %s", "rows");\n', [ROWS]: "one\ntheirs\n" },
+        upstream: { [T]: 'it("row %s", "rows");\nit("old", "pass");\n', [ROWS]: "one\ntheirs\n" },
         fork: { [ROWS]: "one\ntheirs\nours\n" },
-        next: { [ROWS]: "one\n" },
+        next: { [T]: 'it("row %s", "rows");\n', [ROWS]: "one\n" },
         leaves: [ROWS],
       },
     );
@@ -323,6 +331,7 @@ describe("verify fails on a test that stopped running", () => {
   });
   it("asks the old head here when GitHub has no run of it, and passes what it skipped too", () => {
     const own = "pkgs/b/own.test.ts";
+    const hidden = "pkgs/b/hidden.test.ts";
     mergedRepo(
       ({ commit, log, verify }) => {
         const same = verify([]);
@@ -331,29 +340,65 @@ describe("verify fails on a test that stopped running", () => {
         commit("(fork) stop its own", { gate: "" });
         const { status, out } = verify([]);
         expect(status, out).toBe(1);
-        expect(out.slice(out.indexOf("verify FAILED:"))).toContain(`${own}::now gated`);
+        const failed = out.slice(out.indexOf("verify FAILED:"));
+        expect(failed).toContain(`${own}::now gated`);
+        expect(failed).toContain(`${hidden}::now hidden`);
         expect(out).not.toContain(`${own}::always skipped`);
       },
-      { fork: { [own]: 'it("now gated", "gated");\nit("always skipped", "skip");\n' } },
+      {
+        fork: {
+          [own]: 'it("now gated", "gated");\nit("always skipped", "skip");\n',
+          [hidden]: 'it("now hidden", "hidden");\nit("stays", "pass");\n',
+        },
+      },
     );
   });
-  it("does not take a target that gives no report for one with nothing to compare", () => {
+  it("asks the old head here about what GitHub skipped, or this Mac does: neither run tells of the other", () => {
+    const own = "pkgs/b/own.test.ts";
     mergedRepo(
-      ({ commit, verify }) => {
-        commit("(fork) stop one", { [T]: 'it("runs", "skip");\n' });
+      ({ commit, log, verify, onGitHub }) => {
+        const old = { ...others, [own]: { mac: "skipped", linux: "passed" } };
+        onGitHub([{ name: "Packages", files: old }], {}, "HEAD^1");
+        const same = verify([]);
+        expect(same.status, same.out).toBe(0);
+        expect(logged(log)).toContain(`run b ${own} before the merge`);
+        commit("(fork) stop the Mac's", { gate: "" });
+        onGitHub([{ name: "Packages", files: old }]);
         const { status, out } = verify([]);
         expect(status, out).toBe(1);
-        expect(out.slice(out.indexOf("verify FAILED:"))).toMatch(
-          new RegExp(`${T}: the target gave no report of it`),
-        );
+        const failed = out.slice(out.indexOf("verify FAILED:"));
+        expect(failed).toContain(`${own}::mac: ran before the merge`);
+        expect(failed).not.toContain(`${own}::linux`);
       },
-      { upstream: { [T]: 'it("runs", "vanishes");\n' } },
+      { fork: { [own]: 'it("mac", "gated");\nit("linux", "skip");\n' } },
+    );
+  });
+  it("does not take a target or an old head that gives no report for one with nothing to compare", () => {
+    const [own, loads] = ["pkgs/b/own.test.ts", "pkgs/b/loads.test.ts"];
+    mergedRepo(
+      ({ commit, verify }) => {
+        const stopped = 'it("runs", "skip");\n';
+        commit("(fork) stop them", { [T]: stopped, [own]: stopped, [loads]: stopped });
+        const { status, out } = verify([]);
+        expect(status, out).toBe(1);
+        const failed = out.slice(out.indexOf("verify FAILED:"));
+        expect(failed).toContain(`${T}: the target gave no report of it`);
+        expect(failed).toContain(`${loads}: the target gave no report of it`);
+        expect(failed).toContain(`${own}: the old head gave no report of it`);
+      },
+      {
+        upstream: {
+          [T]: 'it("runs", "vanishes");\n',
+          [loads]: 'throw 1;\nit("runs", "pass");\n',
+        },
+        fork: { [own]: 'it("runs", "vanishes");\n' },
+      },
     );
   });
 });
 
 describe("verify fails on a failure it cannot lay on upstream", () => {
-  it("names one the target fails for another reason, with both reasons", () => {
+  it("names one the target fails for another reason, with both reasons, but no file that loads in neither", () => {
     const T = "pkgs/a/why.test.ts";
     mergedRepo(
       ({ commit, verify }) => {
@@ -363,11 +408,19 @@ describe("verify fails on a failure it cannot lay on upstream", () => {
         expect(out).toMatch(
           /1 that fail at \S+ too, for another reason[^\n]*\n[^\n]*why\.test\.ts::starts: Error: the fork broke it \(there: Error: electron is not installed\)/,
         );
-        expect(out).toContain("0 of upstream's own");
+        expect(out).toMatch(
+          /1 of upstream's own[^\n]*\n[^\n]*broken\.test\.ts: Error: it does not load/,
+        );
         const accepted = verify(["--resume", "--dropped", `${T}::starts`]);
         expect(accepted.status, accepted.out).toBe(0);
       },
-      { upstream: { [T]: 'it("starts", "why");\n', "why.txt": "electron is not installed" } },
+      {
+        upstream: {
+          [T]: 'it("starts", "why");\n',
+          "why.txt": "electron is not installed",
+          "pkgs/a/broken.test.ts": 'throw 1;\nit("never starts", "pass");\n',
+        },
+      },
     );
   });
   it("keeps the failure of one GitHub job when another passed the same file", () => {
