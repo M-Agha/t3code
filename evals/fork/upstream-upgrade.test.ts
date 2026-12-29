@@ -75,10 +75,17 @@ const write = (path: string, text: string) => {
   NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
   NodeFS.writeFileSync(path, text);
 };
-/** What `left` still lists after up to 10 seconds of waiting for it to list nothing. */
+/**
+ * How long a wait for something that must come may take, and a test. Real git, ssh and a server run
+ * here, on the Mac alone, beside other work: at a load of 20 a step of 2 seconds took over 10.
+ * Every wait ends as soon as it comes, so only a test that fails takes longer.
+ */
+const PATIENCE = "45 seconds";
+const TEST_LIMIT_MS = 300_000;
+/** What `left` still lists after up to 45 seconds of waiting for it to list nothing. */
 const settled = Effect.fn(function* (left: () => ReadonlyArray<string>) {
-  // oxlint-disable-next-line t3code/no-polling-loop-in-tests -- another process group's exit, which no event here marks; bounded at 10 s.
-  for (let waited = 0; left().length > 0 && waited < 10_000; waited += 250) {
+  // oxlint-disable-next-line t3code/no-polling-loop-in-tests -- another process group's exit, which no event here marks; bounded at 45 s.
+  for (let waited = 0; left().length > 0 && waited < 45_000; waited += 250) {
     // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- the workflow's SIGKILL comes KILL_AFTER_MS after a timeout, on the real clock.
     yield* Effect.sleep(Duration.millis(250));
   }
@@ -259,7 +266,8 @@ const machine = (options: {
           : '  echo "ssh: Could not resolve hostname example.invalid" >&2\n  exit 255\n'
       }fi\nexec git upload-pack "${upstream}"\n`,
     );
-    process.env.T3_FORK_FETCH_TIMEOUT_MS = "1000";
+    // Short only for a fetch that hangs: a busy Mac's fetch that works can take seconds.
+    process.env.T3_FORK_FETCH_TIMEOUT_MS = hang === true ? "1000" : "30000";
     process.env.T3_FORK_UPSTREAM_RETRY_AFTER_MS = String(retryAfterMs);
   }
   if (options.answerWithinMs !== undefined) {
@@ -350,7 +358,7 @@ const claimed = Effect.fn(function* (
   git(origin, "update-ref", CLAIM_REF, sha);
 });
 
-/** The question the run asks under `name`, once it asks it, or nothing after ten seconds. */
+/** The question the run asks under `name`, once it asks it, or nothing after `PATIENCE`. */
 const asked = (workflows: Workflows.Workflows["Service"], runId: string, name: string) =>
   workflows.watch.pipe(
     Stream.filterMap((snapshot) => {
@@ -360,7 +368,7 @@ const asked = (workflows: Workflows.Workflows["Service"], runId: string, name: s
       return question === undefined ? Result.failVoid : Result.succeed(question);
     }),
     Stream.runHead,
-    Effect.timeoutOption("10 seconds"),
+    Effect.timeoutOption(PATIENCE),
     Effect.map(Option.flatten),
   );
 const titleOf = (question: Option.Option<{ readonly request: unknown }>) =>
@@ -496,21 +504,33 @@ const upgradeThenInstall = Effect.fn(function* (
 const clean = (turn: AgentTurnInput) =>
   step(turn) === "upgrade" ? { output: built("aaa111") } : { output: { findings: [] } };
 
+/** grade.ts's world, which gives a run 10 seconds to reach a status, with this file's patience. */
+const patient = (world: World): World => ({
+  ...world,
+  reaches: (workflows, runId, ...statuses) =>
+    workflows
+      .waitFor(runId, (run) => statuses.includes(run.status))
+      .pipe(Effect.timeoutOption(PATIENCE)),
+});
 /** One test: the workflow with `agent` for its agents; `check`'s problems. */
 const gradeIt = (
   title: string,
   agent: Case["scenarios"][number]["agent"],
   check: Case["scenarios"][number]["check"],
 ) =>
-  it.skipIf(macOnly)(title, async () => {
-    const problems = await grade(file, {
-      id: "fork-upstream-upgrade",
-      source: "evals/fork/upstream-upgrade.ts",
-      task: "",
-      scenarios: [{ name: title, agent, check }],
-    });
-    expect(problems).toEqual([]);
-  });
+  it.skipIf(macOnly)(
+    title,
+    async () => {
+      const problems = await grade(file, {
+        id: "fork-upstream-upgrade",
+        source: "evals/fork/upstream-upgrade.ts",
+        task: "",
+        scenarios: [{ name: title, agent, check: (world) => check(patient(world)) }],
+      });
+      expect(problems).toEqual([]);
+    },
+    TEST_LIMIT_MS,
+  );
 /** One test: the workflow in one server lifetime, with `agent` for its agents; `body`'s problems. */
 const upgradeIt = (
   title: string,
@@ -1088,7 +1108,7 @@ const asleepAt = Effect.fn(function* (
 ) {
   yield* workflows
     .waitFor(runId, (run) => run.endedAt !== null || run.detail === `sleep ${name}`)
-    .pipe(Effect.timeoutOption("10 seconds"));
+    .pipe(Effect.timeoutOption(PATIENCE));
   return yield* workflows.get(runId);
 });
 
@@ -1119,7 +1139,7 @@ const sleepsThrough = Effect.fn(function* (
     }
     const woke = yield* workflows
       .waitFor(runId, (run) => run.detail !== `sleep ${name}`)
-      .pipe(Effect.timeoutOption("10 seconds"));
+      .pipe(Effect.timeoutOption(PATIENCE));
     if (Option.isNone(woke)) return [...problems, `It never woke from ${name}.`];
   }
   return problems;
@@ -1273,6 +1293,32 @@ upgradeIt(
   }),
 );
 
+/**
+ * A run due so long ago that its question `name`, before the claim, lapses in 12 seconds: over by
+ * the engine's first sweep, 15 seconds on. A Mac too busy to ask it by then gets a minute and a
+ * half in a second run. Undefined when neither asked.
+ */
+const startLapsing = Effect.fn(function* (
+  workflows: Workflows.Workflows["Service"],
+  key: string,
+  name: string,
+) {
+  for (const seconds of [12, 90]) {
+    const dueAgo = Duration.subtract(Duration.hours(23), Duration.seconds(seconds));
+    const runId = yield* start(workflows, `${key}-${seconds}`, dueAgo);
+    const question = yield* Effect.raceFirst(
+      asked(workflows, runId, name),
+      workflows.waitFor(runId, (run) => run.endedAt !== null).pipe(Effect.as(Option.none())),
+    );
+    if (Option.isSome(question)) return runId;
+  }
+  return undefined;
+});
+/** The run once it ended: its question lapses within a minute and a half, and a sweep tells it. */
+const lapsed = (workflows: Workflows.Workflows["Service"], runId: string) =>
+  workflows
+    .waitFor(runId, (run) => run.endedAt !== null)
+    .pipe(Effect.timeoutOption("2 minutes"), Effect.map(Option.getOrUndefined));
 // R1: the reads can end late in the day; a question before the claim still ends before the next
 // morning's run asks it again, and a run already past that asks nothing.
 upgradeIt(
@@ -1280,16 +1326,10 @@ upgradeIt(
   () => ({}),
   Effect.fn(function* (workflows, world) {
     machine({ newer: true, unreachable: { tries: 1 } });
-    // Due 23 hours less 6 seconds ago: its question has 6 seconds, less the retry, to be answered.
-    const late = yield* start(workflows, "late", Duration.millis(23 * 60 * 60 * 1000 - 6_000));
+    const late = yield* startLapsing(workflows, "late", "approve");
     const problems: Array<string> = [];
-    if (Option.isNone(yield* asked(workflows, late, "approve"))) return ["It never asked."];
-    // The engine's sweep, every 15 seconds, delivers the timeout.
-    const ended = Option.getOrUndefined(
-      yield* workflows
-        .waitFor(late, (run) => run.endedAt !== null)
-        .pipe(Effect.timeoutOption("30 seconds")),
-    );
+    if (late === undefined) return ["It never asked."];
+    const ended = yield* lapsed(workflows, late);
     const approve = (yield* workflows.get(late)).steps.find((one) => one.name === "approve");
     if (ended?.detail !== `not upgraded to ${NEWER}` || approve?.detail !== "timed out") {
       problems.push(`It ended ${ended?.status}: ${ended?.detail}; approve: ${approve?.detail}`);
@@ -1314,11 +1354,7 @@ const unanswered = Effect.fn(function* (
 ) {
   const problems: Array<string> = [];
   for (const [runId, question, detail] of open) {
-    const ended = Option.getOrUndefined(
-      yield* workflows
-        .waitFor(runId, (run) => run.endedAt !== null)
-        .pipe(Effect.timeoutOption("30 seconds")),
-    );
+    const ended = yield* lapsed(workflows, runId);
     const asking = (yield* workflows.get(runId)).steps.find((one) => one.name === question);
     if (
       ended?.status !== "stopped" ||
@@ -1332,19 +1368,17 @@ const unanswered = Effect.fn(function* (
   }
   return problems;
 });
-// Due so long ago that a question before the claim has 6 seconds to be answered.
-const NEARLY_NEXT_RUN = Duration.millis(23 * 60 * 60 * 1000 - 6_000);
 upgradeIt(
   "declines no build whose install or build question went unanswered: the next morning asks again",
   () => ({}),
   Effect.fn(function* (workflows) {
     const m = machine({ newer: false, installed: BASE_OLDER, release: BASE_BUILD });
     recordOnly(BASE_BUILD);
-    const install = yield* start(workflows, "install", NEARLY_NEXT_RUN);
-    if (Option.isNone(yield* asked(workflows, install, "install"))) return ["No install question."];
+    const install = yield* startLapsing(workflows, "install", "install");
+    if (install === undefined) return ["No install question."];
     write(m.roleFile, "installer\n");
-    const build = yield* start(workflows, "build", NEARLY_NEXT_RUN);
-    if (Option.isNone(yield* asked(workflows, build, "build"))) return ["No build question."];
+    const build = yield* startLapsing(workflows, "build", "build");
+    if (build === undefined) return ["No build question."];
     return [
       ...(yield* unanswered(workflows, [
         [install, "install", `built ${BASE_BUILD}, not installed: `],
@@ -1363,11 +1397,11 @@ upgradeIt(
       newer: true,
       role: "installer",
       forkMainAhead: true,
-      answerWithinMs: 1_000,
+      answerWithinMs: 5_000,
     });
     yield* workflows.storeSet("upstream-upgrade/behind-since", { base: BASE, day: "2026-11-25" });
-    const offer = yield* start(workflows, "offer", NEARLY_NEXT_RUN);
-    if (Option.isNone(yield* asked(workflows, offer, "upgrade-here"))) return ["It never offered."];
+    const offer = yield* startLapsing(workflows, "offer", "upgrade-here");
+    if (offer === undefined) return ["It never offered."];
     write(m.roleFile, "upgrader\n");
     const agent = yield* start(workflows, "agent");
     yield* asked(workflows, agent, "approve");
@@ -2226,7 +2260,7 @@ upgradeIt(
       newer: true,
       installed: BASE_BUILD,
       release: FIXED_VERSION,
-      answerWithinMs: 1_000,
+      answerWithinMs: 5_000,
     });
     const runId = yield* start(workflows, "a");
     yield* asked(workflows, runId, "approve");
@@ -2236,7 +2270,7 @@ upgradeIt(
     const ended = Option.getOrUndefined(
       yield* workflows
         .waitFor(runId, (run) => run.endedAt !== null)
-        .pipe(Effect.timeoutOption("30 seconds")),
+        .pipe(Effect.timeoutOption(PATIENCE)),
     );
     const blockers = (yield* workflows.get(runId)).steps.find((one) => one.name === "blockers");
     return [
