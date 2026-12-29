@@ -333,8 +333,11 @@ export interface FakeJob {
   readonly files: Readonly<Record<string, Readonly<Record<string, string>> | string>> | null;
   /** The same, in a second report of the job. */
   readonly again?: FakeJob["files"];
-  /** Default: `failure` when a test failed, else `success`. */
-  readonly conclusion?: string;
+  /** Default: `failure` when a test failed, else `success`; null: it has not ended. */
+  readonly conclusion?: string | null;
+  /** The runner it asks for; Linux's by default. One that `waits` for it has no step yet. */
+  readonly runner?: string;
+  readonly waits?: true;
   readonly failedStep?: string;
   readonly log?: string;
 }
@@ -366,7 +369,8 @@ export const fakeGitHub = (
     Object.values(files ?? {}).some(
       (tests) => typeof tests === "string" || Object.values(tests).some(isRed),
     );
-  const conclusion = (job: FakeJob) => job.conclusion ?? (failed(job) ? "failure" : "success");
+  const conclusion = (job: FakeJob) =>
+    job.conclusion === undefined ? (failed(job) ? "failure" : "success") : job.conclusion;
   put("runs", [
     {
       databaseId: runId,
@@ -386,10 +390,16 @@ export const fakeGitHub = (
       conclusion: conclusion(job),
       started_at: "2026-12-29T02:50:00Z",
       completed_at: "2026-12-29T02:59:00Z",
-      steps: [
-        { name: job.failedStep ?? "Checkout", conclusion: job.failedStep ? "failure" : "success" },
-        { name: "Test", conclusion: conclusion(job) },
-      ],
+      labels: [job.runner ?? "ubuntu-24.04"],
+      steps: job.waits
+        ? []
+        : [
+            {
+              name: job.failedStep ?? "Checkout",
+              conclusion: job.failedStep ? "failure" : "success",
+            },
+            { name: "Test", conclusion: conclusion(job) },
+          ],
     })),
   });
   const uploaded = jobs.flatMap((job, index) =>
