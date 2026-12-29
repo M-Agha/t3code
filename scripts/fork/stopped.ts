@@ -59,8 +59,6 @@ export const stoppedTests = async (options: {
       before: textAt(at.before.sha, old),
       target: textAt(at.target.sha, file),
     };
-    // Written since the merge: no side ever ran it.
-    if (texts.before === null && texts.target === null) continue;
     const named = {
       base: testTitles(texts.base ?? ""),
       before: testTitles(texts.before ?? ""),
