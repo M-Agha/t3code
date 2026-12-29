@@ -22,6 +22,7 @@ import {
   runSuite,
   saidOf,
   sameWords,
+  togetherAsker,
   savedProgress,
   saveProgress,
   undoneOnExit,
@@ -496,7 +497,7 @@ export const verifyMerge = async (options: {
   const old = readCi(before);
   console.log(
     old.kind === "run"
-      ? `The old head's tests are read from ${old.what}.`
+      ? `The old head's tests are read from ${old.what}; what that leaves open is asked here.`
       : `The old head is asked here, about files with a skipped test, a changed fork patch, or fewer tests than titles alone: ${old.why}.`,
   );
   const was =
@@ -510,7 +511,7 @@ export const verifyMerge = async (options: {
     oldPath,
     textAt,
     at: elsewhere,
-    ask,
+    askAll: togetherAsker(progress, save, beside, ask),
   });
   beside.close();
   const unanswered = mute
