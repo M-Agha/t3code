@@ -816,21 +816,26 @@ upgradeIt(
   }),
 );
 
-upgradeIt(
-  "offers no build over an installed app whose version is not the fork's",
-  () => ({}),
-  Effect.fn(function* (workflows, world) {
-    machine({ newer: false, installed: "0.1.12", release: BASE_BUILD });
-    recordOnly(BASE_BUILD);
-    const runId = yield* start(workflows, "a");
-    const run = Option.getOrUndefined(
-      yield* world.reaches(workflows, runId, "skipped", "waiting", "stopped", "paused"),
-    );
-    return run?.status === "skipped" && run.detail === `the fork is on the newest Nightly, ${BASE}`
-      ? []
-      : [`It ended ${run?.status}: ${run?.detail}`];
-  }),
-);
+for (const [installed, what] of [
+  ["0.1.12", "whose version is not the fork's"],
+  [BASE_NEWEST, "newer than it"],
+] as const)
+  upgradeIt(
+    `offers no build over an installed app ${what}`,
+    () => ({}),
+    Effect.fn(function* (workflows, world) {
+      machine({ newer: false, installed, release: BASE_BUILD });
+      recordOnly(BASE_BUILD);
+      const runId = yield* start(workflows, "a");
+      const run = Option.getOrUndefined(
+        yield* world.reaches(workflows, runId, "skipped", "waiting", "stopped", "paused"),
+      );
+      return run?.status === "skipped" &&
+        run.detail === `the fork is on the newest Nightly, ${BASE}`
+        ? []
+        : [`It ended ${run?.status}: ${run?.detail}`];
+    }),
+  );
 
 // Mythos r5 F2, Opus r5 F3: a zip whose stat fails another way stops the run.
 upgradeIt(
