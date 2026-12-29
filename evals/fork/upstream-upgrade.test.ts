@@ -401,14 +401,14 @@ const recordBuild = (version: string, commit = originHead()) => {
  * is wrong) of origin's fork/main. `pushedSha` is only the agent's account.
  */
 const built = (pushedSha: string, buildVersion = VERSION, recorded = buildVersion, push = true) => {
-  // The upgrade pushes: origin's fork/main moves off the commit the run started from, as a rebase
+  // The upgrade pushes: origin's fork/main moves off the commit the run started from, as a merge
   // does (Opus r6 F1, r8 F2: a run whose agents pushed nothing stops before any build).
   if (push) pushToOrigin();
   recordBuild(recorded);
   return {
     outcome: "built",
     pushedSha,
-    backupBranch: "fork/main-pre-5150",
+    mergeSha: "bbb222",
     buildVersion,
     verify: { knownNoise: ["DesktopLinuxUrlHandler.test.ts (Known noise: APFS)"], newFailures: [] },
     report: "plan: two migrations, no conflicts",
@@ -1274,14 +1274,15 @@ gradeIt(
   }),
 );
 
-// Lead r1: v7 drops the notify steps, so a v6 run never replays into this body. v10 adds a step.
+// Lead r1: v7 drops the notify steps, so a v6 run never replays into this body. v10 adds a step,
+// and v11 merges the target.
 gradeIt(
-  "is version 10",
+  "is version 11",
   () => ({}),
   (world) => {
     const versions = world.definitions.map((definition) => definition.version);
     return Effect.succeed(
-      JSON.stringify(versions) === "[10]" ? [] : [`Its versions are ${JSON.stringify(versions)}`],
+      JSON.stringify(versions) === "[11]" ? [] : [`Its versions are ${JSON.stringify(versions)}`],
     );
   },
 );
@@ -1387,6 +1388,7 @@ upgradeIt(
       `Run /t3code-fork upgrade ${NEWER} steps 1-5 (${m.skill})`,
       "STOP BEFORE",
       "start no review yourself",
+      "verify must exit 0",
     ]) {
       if (!first.prompt.includes(words)) problems.push(`The upgrade's brief lacks "${words}".`);
     }
@@ -1403,19 +1405,25 @@ upgradeIt(
       if (
         review.thread !== undefined ||
         review.model?.model !== "opus" ||
-        !review.prompt.includes(`range-diff ${BASE}..fork/main-pre-5150 ${NEWER}..aaa111`) ||
+        !review.prompt.includes("show --remerge-diff bbb222") ||
+        !review.prompt.includes("log -p bbb222..aaa111") ||
+        !review.prompt.includes(`git diff ${BASE} bbb222^1 -- <file>`) ||
         !review.prompt.includes("submit your result only when you are done")
       ) {
-        problems.push(`${step(review)} is not a new Opus thread reading the range-diff.`);
+        problems.push(
+          `${step(review)} is not a new Opus thread reading how the merge was resolved.`,
+        );
       }
     }
     const fix = turns[4]!.prompt;
     if (
       !fix.includes("C1 (P1, verified) apps/server/src/a.ts:12") ||
       !fix.includes("S1 (P3") ||
-      !fix.includes("start no review yourself")
+      !fix.includes("start no review yourself") ||
+      !fix.includes("push it to the upgrade's branch and run verify again") ||
+      !fix.includes("push with `git push origin fork/main`")
     ) {
-      problems.push(`The fix brief lacks the findings: ${fix}`);
+      problems.push(`The fix brief lacks the findings, or how to push: ${fix}`);
     }
     // The installed app is the first build, not the fixed one: launched once.
     if (m.launches().length !== 1) {
@@ -2526,7 +2534,7 @@ upgradeIt(
     }
     for (const words of [
       `The personal Mac hasn't upgraded the fork: fork/main has been on ${BASE} since `,
-      `Upgrade here from ${BASE} to ${NEWER}? (2 upstream commits, migrations 111-112) This Mac rebases, verifies, runs the Fable and Opus reviews`,
+      `Upgrade here from ${BASE} to ${NEWER}? (2 upstream commits, migrations 111-112) This Mac merges it, verifies, runs the Fable and Opus reviews`,
     ]) {
       if (!title.includes(words)) problems.push(`The next day it asked "${title}"`);
     }
@@ -2868,8 +2876,8 @@ upgradeIt(
   () => ({}),
   Effect.fn(function* (workflows) {
     const m = machine({ newer: true, installedFromCheckout: true, installed: BASE_BUILD });
-    // The work Mac's upgrade: fork/main rebased onto the newest Nightly.
-    git(m.origin, "rebase", "-q", NEWER);
+    // The work Mac's upgrade: the newest Nightly merged into fork/main.
+    git(m.origin, "merge", "-q", "--no-ff", "--no-edit", NEWER);
     const short = git(m.origin, "rev-parse", "fork/main").slice(0, 10);
     const runId = yield* start(workflows, "a");
     const title = titleOf(yield* asked(workflows, runId, "build"))?.title;
@@ -2881,7 +2889,7 @@ upgradeIt(
   }),
 );
 
-// upstream-sync.ts's rebase carries local commits on top of origin's fork/main, so the move before
+// Local commits on top of origin's fork/main go below upstream-sync.ts's merge, so the move before
 // an upgrade keeps them, built or not.
 upgradeIt(
   "keeps a local commit on top of origin's fork/main through an Upgrade",
@@ -2939,7 +2947,7 @@ upgradeIt(
     git(n.upstream, "commit", "-q", "-m", "c");
     git(n.upstream, "tag", LATER);
     git(n.origin, "fetch", "-q", "origin", "--tags");
-    git(n.origin, "rebase", "-q", LATER);
+    git(n.origin, "merge", "-q", "--no-ff", "--no-edit", LATER);
     yield* answer(workflows, moved, "approve", { choice: "Upgrade" });
     const ended = Option.getOrUndefined(
       yield* world.reaches(workflows, moved, "stopped", "completed", "paused"),
@@ -3022,7 +3030,7 @@ upgradeIt(
         false,
         NEWER,
         (m) => {
-          git(m.origin, "rebase", "-q", NEWER);
+          git(m.origin, "merge", "-q", "--no-ff", "--no-edit", NEWER);
           git(m.checkout, "fetch", "-q", "origin", "fork/main");
           write(
             NodePath.join(m.checkout, ".git", "fork-builds"),
@@ -3165,10 +3173,10 @@ upgradeIt(
   }),
 );
 
-// A commit this clone built but never pushed is not origin's: once origin's fork/main is rebased past
+// A commit this clone built but never pushed is not origin's: once origin's fork/main was rewritten past
 // it, a reset would leave it only in the reflog.
 upgradeIt(
-  "refuses to reset over a built, unpushed commit that origin's rebased fork/main left behind",
+  "refuses to reset over a built, unpushed commit that origin's rewritten fork/main left behind",
   clean,
   Effect.fn(function* (workflows, world) {
     const m = machine({ newer: true });
