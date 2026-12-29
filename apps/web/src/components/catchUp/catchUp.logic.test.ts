@@ -418,6 +418,11 @@ it("reads stored text as plain words", () => {
   expect(
     askingSentence("Q84, codex access: It is off. Will you enable it? My pick is yes: why"),
   ).toBe("Will you enable it?");
+  // A dot inside a word ends no sentence.
+  expect(askingSentence("It is off. Shall the queue retry a failed upload of notes.md?")).toBe(
+    "Shall the queue retry a failed upload of notes.md?",
+  );
+  expect(askingSentence("Move to 5.4? Or keep v1.2.x?")).toBe("Or keep v1.2.x?");
   expect(ago(minutesAgo(125), NOW)).toBe("2 h 05 min ago");
 });
 

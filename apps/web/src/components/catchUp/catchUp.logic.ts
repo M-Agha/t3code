@@ -150,7 +150,8 @@ export const askingSentence = (text: string, limit = 170): string => {
     /^.*? asks: /,
     "",
   );
-  return cutAtWord((line.match(/[^.?!]*\?/g)?.at(-1) ?? line).trim(), limit);
+  const sentences = line.split(/(?<=[.!?])\s+/);
+  return cutAtWord(sentences.findLast((one) => one.endsWith("?")) ?? line, limit);
 };
 
 export const plural = (count: number, one: string, many = `${one}s`) =>

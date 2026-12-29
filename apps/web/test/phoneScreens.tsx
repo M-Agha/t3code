@@ -544,6 +544,7 @@ export const PHONE_SCREENS: ReadonlyArray<PhoneScreen> = [
       button(/need you$/),
       button(/running$/),
       text(names.thread, 90),
+      text(`Shall the queue retry a failed upload of ${names.file}?`, 200),
       button("yes"),
       button("not yet"),
       byRole("link")(/^Read it/),
