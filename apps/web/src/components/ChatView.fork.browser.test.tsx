@@ -29,6 +29,7 @@ import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type {
   ThreadDecisionQuestion,
   ThreadDecisionsSnapshot,
+  ThreadPinnedMessage,
 } from "@t3tools/contracts/threadDecisions";
 import { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
@@ -51,6 +52,7 @@ import { serverEnvironment } from "~/state/server";
 import { environmentSession, readEnvironmentScope } from "~/state/session";
 import { composerTargetKey, DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { chatThreadOf } from "~/pushAlerts/phoneAlerts.logic";
+import { assistantCitationNavigation } from "~/lib/assistantCitationNavigation";
 import { focusRaisesKeyboardQuery } from "~/lib/focusKeyboard";
 import { isRightPanelOpen, useRightPanelStore } from "~/rightPanelStore";
 import { openCommandPalette } from "~/commandPaletteBus";
@@ -59,6 +61,7 @@ import { UNDO_MS, usePressedActions } from "~/components/catchUp/pressedActions"
 import { armFreshSession, disarmFreshSession } from "~/components/chat/freshSessionArms";
 import { useForkChatView } from "~/components/chat/useForkChatView";
 import { pendingDraftWork } from "~/components/chat/pendingDraftWork";
+import { useDecisionsPanelTab } from "~/components/chat/decisionsPanelTabStore";
 import { usePinnedJumpStore } from "~/components/chat/pinnedJumpStore";
 import {
   CLAUDE_PROVIDER,
@@ -73,7 +76,12 @@ import {
 } from "../../test/fakeEnvironment";
 import { __resetLaunchThreadForTests } from "~/lastShownThread";
 import { openApp } from "../../test/forkApp";
-import { answerStreamRpc, emitThreadEvent, threadWithQuestion } from "../../test/forkEnvironment";
+import {
+  answerStreamRpc,
+  emitThreadEvent,
+  servePaged,
+  threadWithQuestion,
+} from "../../test/forkEnvironment";
 import { type ForkFakeThread, serverTakesNoFiles } from "../../test/forkFixtures";
 import { recordUses } from "../../test/forkUses";
 import { saveMachine } from "../../test/savedMachine";
@@ -1277,10 +1285,18 @@ const mobileSidebarOpen = () =>
 /** Two threads, the second opened from the first, so Back has somewhere to go. */
 async function openSecondThread(
   size: { readonly width: number; readonly height: number },
-  options: { readonly touch?: boolean; readonly settings?: Record<string, unknown> } = {},
+  options: {
+    readonly touch?: boolean;
+    readonly settings?: Record<string, unknown>;
+    readonly second?: string;
+    readonly turns?: number;
+    /** The items the server sends at first; the older ones come as a page. */
+    readonly kept?: number;
+  } = {},
 ) {
   const first = threadWithHistory("thread-back-first", 1);
-  const second = threadWithHistory("thread-back-second", 1);
+  const turns = options.turns ?? 1;
+  const second = threadWithHistory(options.second ?? "thread-back-second", turns);
   const stack = new AsyncDisposableStack();
   try {
     stack.use(
@@ -1289,6 +1305,8 @@ async function openSecondThread(
         options.settings ? { settings: options.settings } : undefined,
       ),
     );
+    const served =
+      options.kept === undefined ? null : stack.use(servePaged([first, second], options.kept));
     // The right panel's open state is stored per thread and outlives the app.
     stack.defer(() =>
       useRightPanelStore.getState().close(scopeThreadRef(ENVIRONMENT_ID, second.id)),
@@ -1304,7 +1322,7 @@ async function openSecondThread(
         params: { environmentId: ENVIRONMENT_ID, threadId: second.id },
       }),
     );
-    await expect.element(page.getByText(`Answer 0 for ${second.id}.`)).toBeVisible();
+    await expect.element(page.getByText(`Answer ${turns - 1} for ${second.id}.`)).toBeVisible();
     // The system Back: the page's history steps, and the router hears it as a popstate.
     const step = async (move: "back" | "forward") => {
       await act(async () => {
@@ -1325,6 +1343,7 @@ async function openSecondThread(
       back: () => step("back"),
       forward: () => step("forward"),
       at: () => app.router.state.location.pathname,
+      paged: () => served?.pages ?? [],
       /** The entry's place in the app's history: 1 is the second thread with nothing over it. */
       index: () => app.router.state.location.state.__TSR_index,
       [Symbol.asyncDispose]: () => stack.move().disposeAsync(),
@@ -1696,6 +1715,238 @@ it.each([
   await view.back();
   await vi.waitFor(() => expect(isRightPanelOpen(view.secondRef)).toBe(false));
   expect(view.at()).toBe(view.second);
+});
+
+// Fork (FORK.md, "Back closes an open sheet"): a maximized panel leaves the chat no width, so a jump
+// into it must give the chat its place back first.
+const LONG_TURNS = 40;
+const PINS = [
+  { of: "a reply", item: "assistant-6", role: "assistant" },
+  { of: "a message of yours", item: "user-4", role: "user" },
+] as const;
+type Pin = (typeof PINS)[number];
+
+const pinOf = (threadId: ThreadId, { item, role }: Pin): ThreadPinnedMessage => ({
+  messageId: MessageId.make(`${threadId}-${item}`),
+  role,
+  firstLine: role === "user" ? `${threadId}: question 4` : `Answer 6 for ${threadId}.`,
+  createdAt: "2026-01-01T00:00:00.000Z",
+  pinnedBy: "user",
+  kind: "message",
+});
+// One for each case: a thread opens again where it was left.
+let longThreads = 0;
+
+/** The long thread, its Tracker maximized on the Pinned tab. */
+async function openMaximizedPins(
+  size: { readonly width: number; readonly height: number },
+  options: { readonly touch?: boolean; readonly kept?: number } = {},
+) {
+  const stack = new AsyncDisposableStack();
+  onTestFinished(() => stack.disposeAsync());
+  stack.use(injectAppCss());
+  const threadId = ThreadId.make(`thread-long-${++longThreads}`);
+  const pins = PINS.map((pin) => pinOf(threadId, pin));
+  // Asked in the pinned reply, whose line is the label its button quotes.
+  const { messageId: sourceMessageId, firstLine: label } = pinOf(threadId, PINS[0]);
+  stack.use(
+    answerDecisions(threadId, pins, { ...OPEN_QUESTION, label, keyWords: "", sourceMessageId }),
+  );
+  // Once the app is gone: stored per thread, as the panel's open state is.
+  stack.defer(() => {
+    useDecisionsPanelTab.setState({ tab: "questions" });
+    const ref = scopeThreadRef(ENVIRONMENT_ID, threadId);
+    useRightPanelStore.getState().setMaximized(ref, false);
+  });
+  const view = stack.use(
+    await openSecondThread(size, { second: threadId, turns: LONG_TURNS, ...options }),
+  );
+  await act(() => {
+    useDecisionsPanelTab.setState({ tab: "pinned" });
+    useRightPanelStore.getState().open(view.secondRef, "decisions");
+  });
+  await page.getByRole("button", { name: /^Maximize panel/ }).click();
+  await vi.waitFor(() => expect(maximized()).toBe(true));
+  return {
+    view,
+    threadId,
+    row: (pin: Pin) => pinnedRow(pinOf(threadId, pin)),
+    shown: (pin: Pin) => expectShownInChat(pinOf(threadId, pin)),
+  };
+}
+
+const chatColumn = () => document.querySelector("[data-chat-column]")!.getBoundingClientRect();
+const pinnedRow = ({ firstLine }: ThreadPinnedMessage) =>
+  page.getByRole("button", { name: `Show in the chat: ${firstLine}`, exact: false });
+
+/** The message has its outline, and lies in the chat's open part with nothing over it. */
+const expectShownInChat = async (pin: ThreadPinnedMessage) => {
+  const message = () =>
+    document.querySelector<HTMLElement>(`[data-chat-column] [data-message-id="${pin.messageId}"]`);
+  await vi.waitFor(
+    () => {
+      const row = message();
+      const outlined =
+        row?.dataset.jumpLanded === "highlight" ||
+        row?.querySelector("[data-citation-highlighted]");
+      expect(outlined, "the message has its outline").toBeTruthy();
+    },
+    // A smooth scroll up a long thread takes over a second.
+    { timeout: 5_000 },
+  );
+  const box = message()!.getBoundingClientRect();
+  const list = chatList().getBoundingClientRect();
+  const text = message()!.querySelector("p")!.getBoundingClientRect();
+  const at = document.elementsFromPoint(text.left + 4, text.top + text.height / 2);
+  // In a narrow window with a mouse the panel is a sheet again and stays, over part of the chat.
+  const over = document.querySelector('[data-slot="sheet-popup"]') === null ? at.slice(0, 1) : at;
+  const inView = over.some((element) => message()!.contains(element));
+  expect(inView, "the message is in view").toBe(true);
+  // Near the top, where a jump puts it: aimed with the rows' heights as they are now.
+  expect(box.top - list.top, "the message is at the top of the chat").toBeLessThan(list.height / 2);
+};
+
+const chatList = () => {
+  let node = document.querySelector<HTMLElement>("[data-chat-column] [data-timeline-root]");
+  while (node && !/auto|scroll/.test(getComputedStyle(node).overflowY)) node = node.parentElement;
+  return node!;
+};
+const maximized = () => chatColumn().width === 0;
+
+it.each(PINS)("on a phone a tap on $of pinned shows it from a maximized panel", async (pin) => {
+  const { view, row, shown } = await openMaximizedPins(PHONE);
+  await row(pin).click();
+  await shown(pin);
+  expect(isRightPanelOpen(view.secondRef)).toBe(false);
+});
+
+it("on a phone Show in the chat on a question shows its reply from a maximized panel", async () => {
+  const { view, shown } = await openMaximizedPins(PHONE);
+  await act(() => useDecisionsPanelTab.setState({ tab: "questions" }));
+  await page.getByRole("button", { name: /^Show the .* in the chat$/ }).click();
+  await shown(PINS[0]);
+  expect(isRightPanelOpen(view.secondRef)).toBe(false);
+});
+
+const ROOM = [
+  ["on an iPad on its side", { width: 1180, height: 820 }, true],
+  ["with a mouse on the desktop", DESKTOP, false],
+  ["with a mouse in a narrow window", { width: 900, height: 800 }, false],
+] as const;
+it.each(ROOM.flatMap((device) => PINS.map((pin) => [device[0], pin.of, device, pin] as const)))(
+  "%s a click on %s pinned shows it and leaves the panel open at its normal size",
+  async (_, _of, [, size, touch], pin) => {
+    const { view, row, shown } = await openMaximizedPins(size, { touch });
+    const steps = view.index();
+    await row(pin).click();
+    await shown(pin);
+    expect(isRightPanelOpen(view.secondRef)).toBe(true);
+    // A quote is an address of its own; the panel adds no step.
+    expect(view.index()).toBe(pin.of === "a reply" ? steps + 1 : steps);
+    if (pin.of !== "a reply") return;
+    // The same quote again, from the panel maximized again.
+    await page.getByRole("button", { name: /^Maximize panel/ }).click();
+    await vi.waitFor(() => expect(maximized()).toBe(true));
+    await row(pin).click();
+    await vi.waitFor(() => expect(maximized()).toBe(false));
+    // Back to the first one is no jump.
+    await page.getByRole("button", { name: /^Maximize panel/ }).click();
+    await vi.waitFor(() => expect(maximized()).toBe(true));
+    const last = view.index();
+    await view.back();
+    expect(view.index()).toBe(last - 1);
+    expect(maximized()).toBe(true);
+  },
+);
+
+it.each(PINS)("a tap on $of pinned that is not loaded yet fetches it and shows it", async (pin) => {
+  const { view, threadId, row, shown } = await openMaximizedPins(PHONE, { kept: 12 });
+  expect(view.paged()).toEqual([]);
+  await row(pin).click();
+  await shown(pin);
+  expect(view.paged()).toEqual([threadId]);
+});
+
+it("a message link to the open thread shows the message from a maximized panel", async () => {
+  const { view, threadId, shown } = await openMaximizedPins(DESKTOP, { touch: false });
+  await act(() =>
+    view.app.router.navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId: ENVIRONMENT_ID, threadId },
+      search: { message: pinOf(threadId, PINS[1]).messageId },
+    }),
+  );
+  await shown(PINS[1]);
+  expect(isRightPanelOpen(view.secondRef)).toBe(true);
+});
+
+it("a jump into another thread's chat, or a plain step to this one, leaves a maximized panel as it is", async () => {
+  const { view, threadId } = await openMaximizedPins(DESKTOP, { touch: false });
+  const first = ThreadId.make("thread-back-first");
+  await act(() =>
+    usePinnedJumpStore
+      .getState()
+      .start(scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, first)), "m"),
+  );
+  // As a quote of a side chat's, which its tab in this panel shows.
+  await act(() =>
+    view.app.router.navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId: ENVIRONMENT_ID, threadId },
+      hash: assistantCitationNavigation(
+        {
+          version: 1,
+          environmentId: ENVIRONMENT_ID,
+          threadId: first,
+          messageId: MessageId.make("m"),
+          text: "a",
+          start: 0,
+          end: 1,
+          prefix: "",
+          suffix: "",
+        },
+        null,
+      ).hash,
+    }),
+  );
+  await vi.waitFor(() => expect(view.index()).toBe(2));
+  // Nor does this thread's own page, as its row in the sidebar opens it.
+  await act(() =>
+    view.app.router.navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId: ENVIRONMENT_ID, threadId },
+    }),
+  );
+  await vi.waitFor(() => expect(view.index()).toBe(3));
+  expect(maximized()).toBe(true);
+});
+
+it("on a phone Back closes a maximized panel first, and its step outlasts maximizing and back", async () => {
+  using uses = recordUses();
+  const { view } = await openMaximizedPins(PHONE);
+  expect(view.index()).toBe(2);
+  await page.getByRole("button", { name: /^Restore panel size/ }).click();
+  await vi.waitFor(() => expect(maximized()).toBe(false));
+  await vi.waitFor(() =>
+    expect(document.querySelector('[data-slot="sheet-popup"]')).not.toBeNull(),
+  );
+  await page.getByRole("button", { name: /^Maximize panel/ }).click();
+  await vi.waitFor(() => expect(maximized()).toBe(true));
+  expect(view.index()).toBe(2);
+
+  await view.back();
+  await vi.waitFor(() => expect(isRightPanelOpen(view.secondRef)).toBe(false));
+  expect(view.at()).toBe(view.second);
+  expect(maximized()).toBe(false);
+  expect(view.index()).toBe(1);
+  await vi.waitFor(() => expect(uses.counted()).toMatchObject({ "phone-sheet-back": 1 }));
+  await view.back();
+  await vi.waitFor(() => expect(view.at()).toBe(view.first));
+});
+
+it("on an iPad on its side a maximized panel adds no step for Back", async () => {
+  const { view } = await openMaximizedPins({ width: 1180, height: 820 });
+  expect(view.index()).toBe(1);
 });
 
 // Fork (FORK.md, "A swipe closes a sheet"): with the app's styles, so the sheets have their size.
@@ -3048,10 +3299,14 @@ const OPEN_QUESTION: ThreadDecisionQuestion = {
 };
 
 /** The server's snapshot of a thread with one open question, one parked item and one artifact. */
-const answerDecisions = (threadId: ThreadId) =>
+const answerDecisions = (
+  threadId: ThreadId,
+  pinned: ReadonlyArray<ThreadPinnedMessage> = [],
+  question = OPEN_QUESTION,
+) =>
   answerStreamRpc<ThreadDecisionsSnapshot>(WS_METHODS.threadDecisionsSubscribe, {
     threadId,
-    questions: [OPEN_QUESTION],
+    questions: [question],
     decidedWithoutAsking: [],
     openCount: 1,
     parked: [
@@ -3086,7 +3341,7 @@ const answerDecisions = (threadId: ThreadId) =>
     lastTypedMessageRead: null,
     readBackCount: 0,
     readBack: null,
-    pinned: [],
+    pinned,
     unreadLines: [],
   });
 

@@ -2,7 +2,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { previewRuntimeTabId } from "../../browser/previewRuntimeTabId";
 import { usePreviewPanelInlineSize } from "../../hooks/usePreviewPanelInlineSize";
 import { useThreadPreviewState } from "../../previewStateStore";
-import { ForkRightPanelSheet as RightPanelSheet } from "../ForkRightPanelSheet"; // Fork (Tundra on the phone)
+import { RightPanelSheet } from "../RightPanelSheet";
 import { RightPanelTabs, type RightPanelTabsProps } from "../RightPanelTabs";
 
 type ChatRightPanelProps = Omit<
@@ -66,7 +66,6 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
       animationDurationMs={sheetAnimationDurationMs}
       open={tabs.open === true}
       onClose={onCloseSheet}
-      threadRef={threadRef} // Fork (Tundra on the phone)
     >
       <RightPanelTabs
         {...tabs}

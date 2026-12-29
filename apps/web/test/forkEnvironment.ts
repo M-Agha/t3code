@@ -8,18 +8,28 @@ import {
   TurnItemId,
   type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2DomainEvent,
-  OrchestrationV2Run,
-  OrchestrationV2TurnItem,
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2ThreadHistoryPage,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
+  type OrchestrationV2ThreadStreamItem,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { vi } from "vite-plus/test";
 
-import { answerRpc, pushThreadEvent, threadWithHistory, type FakeThread } from "./fakeEnvironment";
+import {
+  answerRpc,
+  projectionOf,
+  pushThreadEvent,
+  threadWithHistory,
+  type FakeThread,
+} from "./fakeEnvironment";
 
 const AT = DateTime.makeUnsafe("2026-03-17T19:12:28.000Z");
 
@@ -45,6 +55,67 @@ export function answerStreamRpc<A>(method: string, first: A) {
       for (const queue of queues) await Effect.runPromise(Queue.offer(queue, value));
     },
     [Symbol.dispose]: () => answer[Symbol.dispose](),
+  };
+}
+
+/**
+ * Serves `threads` with their last `kept` items only, and what is older as one page once it is asked
+ * for, until disposed. Install the fake environment first.
+ */
+export function servePaged(threads: ReadonlyArray<FakeThread>, kept: number) {
+  const pages: string[] = [];
+  const encode = Schema.encodeSync(OrchestrationV2ThreadHistoryPage);
+  const stack = new DisposableStack();
+  stack.use(
+    answerRpc(
+      ORCHESTRATION_V2_WS_METHODS.subscribeThread,
+      ({ threadId }: { readonly threadId: ThreadId }) => {
+        const thread = threads.find(({ id }) => id === threadId);
+        if (thread === undefined) return Stream.never;
+        const whole = projectionOf(thread);
+        const more = whole.turnItems.length > kept;
+        const first: ReadonlyArray<OrchestrationV2ThreadStreamItem> = [
+          {
+            kind: "snapshot",
+            snapshotSequence: 1,
+            projection: {
+              ...whole,
+              turnItems: whole.turnItems.slice(-kept),
+              visibleTurnItems: whole.visibleTurnItems.slice(-kept),
+            },
+            historyCursor: more ? "older" : null,
+            hasMoreHistory: more,
+          },
+          { kind: "synchronized" },
+        ];
+        return Stream.concat(Stream.fromIterable(first), Stream.never);
+      },
+    ),
+  );
+  const served = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const { pathname } = new URL(
+      input instanceof Request ? input.url : String(input),
+      location.href,
+    );
+    const thread = threads.find(
+      ({ id }) => pathname === `/api/orchestration/threads/${id}/history`,
+    );
+    if (thread === undefined) return served(input, init);
+    pages.push(thread.id);
+    const page = encode({
+      snapshotSequence: 1,
+      items: projectionOf(thread).visibleTurnItems.slice(0, -kept),
+      nextCursor: null,
+      hasMoreHistory: false,
+    });
+    return Response.json(page);
+  };
+  stack.defer(() => void (globalThis.fetch = served));
+  return {
+    /** The thread of each page asked for so far. */
+    pages,
+    [Symbol.dispose]: () => stack.dispose(),
   };
 }
 

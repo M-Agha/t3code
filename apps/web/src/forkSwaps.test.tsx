@@ -30,9 +30,9 @@ const SWAPS: ReadonlyArray<Swap> = [
     importers: ["components/chat/parkedQueuedEdit.ts"],
   },
   {
-    original: "components/RightPanelSheet",
-    use: "components/ForkRightPanelSheet",
-    importers: ["components/ForkRightPanelSheet.tsx"],
+    original: "components/chat/ChatRightPanel",
+    use: "components/chat/ForkChatRightPanel",
+    importers: ["components/chat/ForkChatRightPanel.tsx"],
   },
   { original: "components/T3Wordmark", use: "components/TundraMark", importers: [] },
 ];

@@ -134,6 +134,7 @@ reasons are the ones they accepted.
 | `(fork) phone: a palette submenu's Back keeps off the search text on an iPad`                         | Tundra on the phone           |
 | `(fork) phone: a quote is marked in the chat behind an open sheet too`                                | Tundra on the phone           |
 | `(fork) message links: a landing's outline starts once its scroll has ended`                          | Message links                 |
+| `(fork) phone: a jump from a maximized right panel shows the chat, and Back closes it`                | Tundra on the phone           |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
@@ -3578,15 +3579,21 @@ Safari: what only a device can show is in each item.
   pop-out's sheet would otherwise push on the main window's history). Forward onto, or a reload on,
   an entry no sheet owns steps back off it, since it shows the page under it; a sheet open at a
   reload takes that entry over instead. Used by the phone's sidebar sheet
-  (`ui/sidebar.tsx`), every right panel shown as a sheet, the Tracker among them
-  (`ForkRightPanelSheet.tsx`, which wraps upstream's `RightPanelSheet.tsx`), and the thread details popup (`ThreadDetailsCard.tsx`). A navigation that
-  replaces the entry (rather than pushing) leaves the sidebar sheet or the details popup open with no
-  entry, and Back then leaves the page, as before; a right panel's sheet closes instead (next). On a
-  touch screen, a jump into the chat from a right panel shown as a sheet closes that sheet, which
-  covers most of a phone (`useCloseOnJumpIntoChat` in `ForkRightPanelSheet.tsx`): any navigation (a
-  reply's citation, "Show in the chat", a message link) and a pinned row's in-page jump into the
-  panel's own thread (`pinnedJumpStore`'s `start`); a sheet opening over it (its history step) is no
-  jump. The destination keeps the sheet's entry, so one Back leaves it. With a mouse nothing closes:
+  (`ui/sidebar.tsx`), every right panel shown as a sheet, the Tracker among them, or maximized where it
+  would be one (`chat/ForkChatRightPanel.tsx`, which wraps upstream's `ChatRightPanel.tsx`: maximizing
+  the sheet draws it inline, and its one step stays), and the thread details popup
+  (`ThreadDetailsCard.tsx`). A navigation that replaces the entry (rather than pushing) leaves the
+  sidebar sheet or the details popup open with no entry, and Back then leaves the page, as before; a right panel's sheet closes instead (next). On a
+  touch screen, a jump into the chat from a right panel that covers it, as a sheet or maximized, closes
+  that panel (`useMakeRoomOnJump` in `ForkChatRightPanel.tsx`): any navigation (a reply's citation,
+  "Show in the chat", a message link) and a pinned row's in-page jump into the panel's own thread
+  (`pinnedJumpStore`'s `start`); a sheet opening over it (its history step) is no jump. The
+  destination keeps the sheet's entry, so one Back leaves it. **Anywhere else a jump gives a maximized
+  panel its normal size back and leaves it open** (the owner, 2026-12-29, "I cant go to a pinned
+  message!": a maximized panel leaves the chat's column no width, so the jump ran unseen): a wide
+  layout, touch or not, and a narrow window with a mouse, where that is the sheet. There only a
+  pinned jump and a quote of the panel's own thread count, since any other navigation (a sidebar row,
+  Back) may well change the page beside a panel kept maximized. With a mouse nothing closes:
   a narrow desktop window's panel, and a pop-out's sharing the main window's history, stay open, as
   does a panel beside the chat. The hook's own steps back go one at a time (`stepBack`): the step-off
   and a closed sheet's pop can both see one leftover.
@@ -3604,8 +3611,13 @@ Safari: what only a device can show is in each item.
   navigation leaves it open; Go two steps back closes the sheet; Forward onto a closed sheet's step
   steps off it; a reload on a leftover steps off it; a sheet open at a reload takes it over; the
   right panel's sheet (phone and iPad) and the details close on Back; with a mouse nothing adds a
-  step. `ThreadDecisions.question-panel.browser.test.tsx`: "Show in the chat" closes the Tracker's
-  sheet each time and reveals again, and a pinned row's Show closes it and leaves no step. Device
+  step. From a maximized panel, in a thread of 40 turns with the app's styles: a pinned reply, a pinned
+  message of yours, a question's "Show in the chat" and a message link each show the message with its
+  outline (the pins by touch on a phone and an iPad on its side, with a mouse at both widths, and from
+  a page of history not loaded yet); another thread's jump or quote and a plain navigation leave it
+  maximized; Back on a phone closes it and stays on the page.
+  `ThreadDecisions.question-panel.browser.test.tsx`: "Show in the chat" closes the Tracker's sheet each
+  time and reveals again, and a pinned row's Show closes it and leaves no step. Device
   only: Android's predictive back gesture and an iPad Home Screen app's edge swipe, which the tests
   stand in for with the page's `history.back()`.
   Since 6872 upstream closes any open layer (menus, dialogs, sheets, popups) on Android's Back too,
@@ -4895,11 +4907,10 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/web/src/components/workflows/WorkflowsPage.tsx`,
        `apps/web/src/components/workflows/WorkflowInbox.tsx`, and the RPC files the thread decisions list
        names.
-     - Tundra on the phone (its section): `apps/web/src/components/chat/ChatRightPanel.tsx`
-       (imports the fork's `ForkRightPanelSheet.tsx` as `RightPanelSheet`, and gives it the panel's
-       thread; that file has `useBackClosesSheet` and `useCloseOnJumpIntoChat`),
-       `apps/web/src/lib/assistantTextSelection.ts` (`HIDDEN_SELECTOR`: an open sheet hides the page from
-       screen readers, and a quote behind it is still marked),
+     - Tundra on the phone (its section): `apps/web/src/components/ChatView.tsx` (imports the
+       fork's `chat/ForkChatRightPanel.tsx` as `ChatRightPanel`; that file has `useBackClosesSheet` and
+       `useMakeRoomOnJump`), `apps/web/src/lib/assistantTextSelection.ts` (`HIDDEN_SELECTOR`: an open
+       sheet hides the page from screen readers, and a quote behind it is still marked),
        `apps/web/src/lib/navigationBlockers.ts` (`blockLast`, and
        whether a navigation is still being asked), `apps/web/src/routes/_chat.tsx`
        (`noteFirstLoad`, `rememberShownThread`), `apps/web/src/routes/_chat.index.tsx` (the launch
