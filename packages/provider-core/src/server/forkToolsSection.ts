@@ -1,5 +1,5 @@
 /**
- * Fork (T3 Code (Fork) tools): what the fork's own tools are for, in one section a rebase
+ * Fork (T3 Code (Fork) tools): what the fork's own tools are for, in one section an upgrade
  * keeps whole (FORK.md, "T3 Code (Fork) tools"). Its test holds it under 1,000 bytes.
  */
 export const T3_CODE_FORK_TOOLS_SECTION = `### T3 Code (Fork) tools
