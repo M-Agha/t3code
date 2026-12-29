@@ -105,8 +105,11 @@ export const usePinnedJump = (input: {
    * A link opens a thread not yet loaded, whose empty timeline must not read as "not in the chat".
    */
   readonly ready: boolean;
-  /** The minimap's scroll to a row: releases follow, then brings the row near the top. */
-  readonly scrollToRowIndex: (index: number) => void;
+  /**
+   * The minimap's scroll to a row: releases follow, then brings the row near the top. Settles when it
+   * has ended.
+   */
+  readonly scrollToRowIndex: (index: number) => Promise<void> | void;
   /** Fork (Message links): opens the turn or attempt fold holding a message; false if none did. */
   readonly openFoldHolding: (messageId: string) => boolean;
 }) => {
@@ -141,8 +144,7 @@ export const usePinnedJump = (input: {
         if (openFoldHolding(jump.messageId)) return;
       }
       end(jump.key);
-      scrollToRowIndex(rows.findIndex((row) => row.id === rowId));
-      land(threadKey, rowId);
+      land(threadKey, rowId, scrollToRowIndex(rows.findIndex((row) => row.id === rowId)));
       return;
     }
     if (historyControls?.loading) {

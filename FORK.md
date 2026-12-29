@@ -133,6 +133,7 @@ reasons are the ones they accepted.
 | `(fork) phone: tests for a mouse's sizes and for the closed card's two lines`                         | Tundra on the phone           |
 | `(fork) phone: a palette submenu's Back keeps off the search text on an iPad`                         | Tundra on the phone           |
 | `(fork) phone: a quote is marked in the chat behind an open sheet too`                                | Tundra on the phone           |
+| `(fork) message links: a landing's outline starts once its scroll has ended`                          | Message links                 |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
@@ -2368,9 +2369,11 @@ scrolled to one message, here or on a linked Mac.
   alike), then `land`s it: the row (`useJumpLanding` in `TimelineRowContent`) takes
   `tabIndex=-1` and focus without scrolling, and `data-jump-landed="highlight"` pulses its outline
   for `LANDED_HIGHLIGHT_MS` (`index.css`; with reduced motion the outline holds still), drawn inside
-  the row: its wrappers paint nothing past its box (`contain: content`). A new jump clears the last
-  landing. A message the thread does not hold says "This message is not in the chat", after the
-  jump has paged through the whole thread's history to look for it.
+  the row: its wrappers paint nothing past its box (`contain: content`). The pulse starts once the
+  scroll has ended (`land`'s `arrived`): over a long thread a smooth scroll takes about 1.4 s, nearly
+  the whole pulse. A new jump clears the last landing. A message the thread does not hold says "This
+  message is not in the chat", after the jump has paged through the whole thread's history to look
+  for it.
 - **Sender and recipient (C), on upstream's links since 6683** (the owner's pick at the 6683
   upgrade, 2026-12-23: take upstream's and add only what the fork had beyond it). Upstream's
   2f1300481ed (#62957) names a folded message's sender as a link to its thread
@@ -2410,7 +2413,8 @@ scrolled to one message, here or on a linked Mac.
   `messageLinkSearch`),
   `apps/web/src/components/chat/McpAppFrame.tsx` (`openLink`'s `messageLinkSearch`),
   `apps/web/src/components/chat/LinkedThreadPane.tsx` (its key),
-  `apps/web/src/components/chat/MessagesTimeline.tsx` (`ready`, `useJumpLanding` and
+  `apps/web/src/components/chat/MessagesTimeline.tsx` (`ready`, `useJumpLanding`,
+  `scrollToRowIndex`, which returns the scroll's promise, and
   `openFoldHolding`, which reads `foldsHolding`; it gives `timelineTurnFoldRunIdsByEntryId` every
   display option upstream's own two calls there give it, `foldBackgroundUpdates` since 6872: the
   options are optional, so the fork types its own as `Required`, and a new one fails the typecheck

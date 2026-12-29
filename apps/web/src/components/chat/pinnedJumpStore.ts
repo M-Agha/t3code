@@ -14,7 +14,8 @@ interface PinnedJump {
 
 /**
  * Fork (Message links): the row a jump landed on. It keeps focus (`tabIndex`) until the next jump;
- * `highlight` is its outline pulse, which ends after LANDED_HIGHLIGHT_MS.
+ * `highlight` is its outline pulse, from the scroll's end on for LANDED_HIGHLIGHT_MS: a smooth scroll
+ * over a long thread takes nearly as long as the pulse.
  */
 interface LandedJump {
   readonly threadKey: string;
@@ -33,7 +34,8 @@ export const usePinnedJumpStore = create<{
   readonly landed: LandedJump | null;
   readonly start: (threadKey: string, messageId: string) => void;
   readonly end: (key: number) => void;
-  readonly land: (threadKey: string, rowId: string) => void;
+  /** `arrived` settles once the scroll to the row has ended. */
+  readonly land: (threadKey: string, rowId: string, arrived: Promise<void> | void) => void;
 }>()((set, get) => ({
   jump: null,
   landed: null,
@@ -41,14 +43,19 @@ export const usePinnedJumpStore = create<{
   start: (threadKey, messageId) =>
     set({ jump: { threadKey, messageId, key: ++jumps }, landed: null }),
   end: (key) => set((state) => (state.jump?.key === key ? { jump: null } : state)),
-  land: (threadKey, rowId) => {
+  land: (threadKey, rowId, arrived) => {
     // Never reused, even after `start` clears the landing, so an older timer ends no newer pulse.
     const key = ++landings;
-    set({ landed: { threadKey, rowId, key, highlight: true } });
-    setTimeout(() => {
+    set({ landed: { threadKey, rowId, key, highlight: false } });
+    const outline = (highlight: boolean) => {
       const { landed } = get();
-      if (landed?.key === key) set({ landed: { ...landed, highlight: false } });
-    }, LANDED_HIGHLIGHT_MS);
+      if (landed?.key === key) set({ landed: { ...landed, highlight } });
+    };
+    const pulse = () => {
+      outline(true);
+      setTimeout(() => outline(false), LANDED_HIGHLIGHT_MS);
+    };
+    void Promise.resolve(arrived).then(pulse, pulse);
   },
 }));
 

@@ -1835,7 +1835,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // Fork (Pinned messages): a Pinned row's jump to a message of yours, scrolled as the minimap scrolls.
   const scrollToRowIndex = (index: number) => {
     navigateTimeline();
-    void listRef.current?.scrollToIndex({
+    return listRef.current?.scrollToIndex({
       index,
       animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
       viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
