@@ -2279,6 +2279,9 @@ it.each([
   const settings = page.getByRole("button", { name: "Settings", exact: true });
   await expect.element(settings).toBeVisible();
   const wide = settings.element().getBoundingClientRect().width;
+  // Without a notice the foot holds no empty line for one.
+  const row = settings.element().closest('[data-slot="sidebar-menu"]')!;
+  expect(row.getBoundingClientRect().height).toBe(44);
   const undo = vi.fn(async () => undefined);
   onTestFinished(() => useThreadUndoNotice.setState({ notice: null }));
   act(() => useThreadUndoNotice.setState({ notice: { action: "Settled", count: 12, undo } }));
