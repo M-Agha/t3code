@@ -19,12 +19,12 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { resolveHostCliCommand } from "../cli/invocation.ts";
+import { withForkSweep } from "../decisions/withForkSweep.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DatabaseMaintenance from "./DatabaseMaintenance.ts";
 import { WAL_SIZE_LIMIT_BYTES } from "./Sqlite.ts";
-import { sweepDeletedThreads } from "../decisions/sweepDeletedThreads.ts";
 import { forkParked } from "../serverActivation.ts";
 
 // Without a backlog, new writes soon reuse free pages, so return only a few each minute.
@@ -250,8 +250,6 @@ const make = Effect.gen(function* () {
       sliceStarted = yield* Clock.monotonicTimeNanos;
     });
     const events = yield* maintenance.pruneEventStore(betweenPages);
-    // Fork (Tracker): a deleted thread's Tracker, Parked and Artifacts rows go with its conversation.
-    yield* sweepDeletedThreads;
     const { databaseBytes, reclaimableBytes } = yield* readPages;
     const steps = yield* Effect.scoped(
       Effect.gen(function* () {
@@ -380,4 +378,4 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(DatabaseStorage, make);
+export const layer = Layer.effect(DatabaseStorage, withForkSweep(make)); // Fork (Tracker)
