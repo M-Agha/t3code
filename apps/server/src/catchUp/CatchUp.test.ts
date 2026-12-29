@@ -159,8 +159,10 @@ const layerWorkflows = Layer.effect(
     ({ answers }) =>
       ({
         questions: Effect.succeed([{ ...WAITING, request: {}, thread: null }]),
-        answer: (...answer: ReadonlyArray<unknown>) =>
-          Ref.update(answers, (all) => [...all, answer]),
+        answer: (runId: string, name: string, value: unknown, answeredBy: Effect.Effect<unknown>) =>
+          Effect.flatMap(answeredBy, (by) =>
+            Ref.update(answers, (all) => [...all, [runId, name, value, by]]),
+          ),
       }) as unknown as Workflows.Workflows["Service"],
   ),
 );
@@ -666,7 +668,7 @@ it.effect(
 const PHONE = { label: "Phone", sessionId: "session" };
 const press = (id: string, send: CatchUpSend) =>
   Effect.flatMap(CatchUp.CatchUp, (catchUp) =>
-    catchUp.send({ messageId: MessageId.make(id), send }, PHONE),
+    catchUp.send({ messageId: MessageId.make(id), send }, Effect.succeed(PHONE)),
   );
 const ASKING = {
   threadId: ThreadId.make("owner"),
