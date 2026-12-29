@@ -4252,7 +4252,8 @@ telemetry: the counts stay in one file beside the server's logs, and nothing sen
   or a number that is not whole and from 1 to 1000, is dropped; a file it cannot read is moved aside as
   `fork-use.broken-<ms>.json`. _Rejected:_ a table, whose migration would outlive the counter.
 - **Read it** on either Mac, one line per feature and device. A feature of `FORK_USES` with no line has
-  no counted use, which is not yet "not used": read "Known limits" and "Not counted" before deciding.
+  no counted use, which is not yet "not used": read "Known limits" and "Not counted" before deciding. A
+  Mac that was used for a day has a `desktop` line for that day; with none, its app is not sending.
 
   ```sh
   ssh <mac> cat .t3/userdata/logs/fork-use.json | jq -r '[.[] | to_entries[] | .key as $device
