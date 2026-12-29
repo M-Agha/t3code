@@ -727,13 +727,38 @@ describe("verify, in a repo of its own", () => {
         expect(NodeFS.lstatSync(at("-base")).isSymbolicLink()).toBe(true);
         expect(NodeFS.existsSync(at(""))).toBe(true);
         // Nor where the quick checks stop it.
-        git("worktree", "add", "-q", "--detach", at("-before"), "HEAD");
+        git("worktree", "add", "-q", "--detach", at("-before"), "HEAD~2");
         git("rm", "-q", "clean.ts");
         git("commit", "-q", "-m", "(fork) lose a file");
         expect(verify(["--resume"]).out).toContain("verify stopped before check:changed");
         expect(git("worktree", "list")).not.toContain(at("-before"));
       },
       { fork: { "bad-types.ts": "" } },
+    );
+  });
+  it("removes no worktree that someone works in: at another commit, or with a change", () => {
+    const own = "pkgs/a/own.test.ts";
+    mergedRepo(
+      ({ dir, git, commit, verify }) => {
+        const at = `${dir}-verify-6952-before`;
+        const stops = (args: string[]) => {
+          const { status, out } = verify(args);
+          expect(status, out).toBe(2);
+          expect(out).toContain(`${at} is in the way of the old head's worktree`);
+          expect(git("worktree", "list")).toContain(at);
+          return out;
+        };
+        git("worktree", "add", "-q", "--detach", at, "HEAD");
+        expect(stops(["--resume"])).not.toContain("== Quick checks");
+        git("-C", at, "checkout", "-q", "HEAD^1");
+        NodeFS.writeFileSync(`${at}/a.ts`, "// someone's\n");
+        expect(stops(["--resume"])).not.toContain("== Quick checks");
+        // Without it the folder is only met when the old head is asked.
+        commit("(fork) skip its own", { [own]: 'it("runs", "skip");\n' });
+        stops([]);
+        expect(NodeFS.readFileSync(`${at}/a.ts`, "utf8")).toBe("// someone's\n");
+      },
+      { fork: { [own]: 'it("runs", "pass");\n' } },
     );
   });
   it("stopped by a signal, ends its test scripts whole and keeps what had ended for --resume", () => {
