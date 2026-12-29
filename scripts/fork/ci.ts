@@ -150,6 +150,9 @@ export type CiRead =
   | {
       readonly kind: "run";
       readonly what: string;
+      readonly url: string;
+      /** The command that runs its failed jobs again. */
+      readonly rerun: string;
       readonly jobs: Readonly<Record<string, UnitRun>>;
     };
 /** GitHub's newest run of the fork's tests for exactly this commit that ended, or why there is none to read. */
@@ -197,6 +200,8 @@ export const readCi = (sha: string): CiRead => {
     return {
       kind: "run",
       what: `${run.url} (attempt ${run.attempt}, ${jobs.length} jobs)`,
+      url: run.url,
+      rerun: `gh run rerun ${run.databaseId} --failed -R ${repo}`,
       jobs: Object.fromEntries(jobs),
     };
   } catch (error) {

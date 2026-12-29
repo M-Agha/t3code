@@ -383,6 +383,19 @@ export const verifyMerge = async (options: {
       : `- ${changes.length} files whose fork patch the merge or a commit after it changed (git diff ${base.slice(0, 11)} ${before.slice(0, 11)} -- <file>, then git diff ${targetSha.slice(0, 11)} HEAD -- <file>).${todo(changes)}`,
   );
 
+  const folder = `${ROOT_DIR}-verify-${options.build}`;
+  const elsewhere = {
+    target: { sha: targetSha, name: "the target", where: "at the target", dir: folder },
+    before: {
+      sha: before,
+      name: "the old head",
+      where: "before the merge",
+      dir: `${folder}-before`,
+    },
+    base: { sha: base, name: "the base", where: "at the base", dir: `${folder}-base` },
+  } satisfies Record<string, Elsewhere>;
+  const beside = worktrees(options.resume ? Object.values(elsewhere).map(({ dir }) => dir) : []);
+
   console.log("\n== Quick checks");
   const problems: string[] = [];
   const replayed = await options.replayProblem();
@@ -442,24 +455,13 @@ export const verifyMerge = async (options: {
     console.log(
       `${problems.map((problem) => `- [ ] ${problem}`).join("\n")}\n\nverify stopped before check:changed and the suite: each of these takes a commit (or --dropped), and a new commit runs them anew.${acceptedReport(dropped)}`,
     );
+    beside.close();
     return false;
   }
   console.log("They pass.");
 
   const save = () => saveProgress(path, progress);
-  const beside = worktrees();
   const ask = asker(progress, save, beside);
-  const folder = `${ROOT_DIR}-verify-${options.build}`;
-  const elsewhere = {
-    target: { sha: targetSha, name: "the target", where: "at the target", dir: folder },
-    before: {
-      sha: before,
-      name: "the old head",
-      where: "before the merge",
-      dir: `${folder}-before`,
-    },
-    base: { sha: base, name: "the base", where: "at the base", dir: `${folder}-base` },
-  } satisfies Record<string, Elsewhere>;
   if (progress.checked !== true) {
     console.log("\n== check:changed");
     const { passed, excused } = await checkChanged(target, base, async () => {
@@ -477,6 +479,7 @@ export const verifyMerge = async (options: {
   const ci = readCi(head);
   if (ci.kind === "running") {
     console.log(`${ci.why}: verify --resume reads it once it has.`);
+    beside.close();
     return false;
   }
   console.log(
@@ -484,7 +487,7 @@ export const verifyMerge = async (options: {
       ? `Read from ${ci.what}; what it skipped or left out runs here.`
       : `It runs here: ${ci.why}.`,
   );
-  const { sorted, files, packageOf, unread, neverRan } = await runSuite({
+  const { sorted, files, packageOf, unread, unreadThere, neverRan } = await runSuite({
     packages: options.packages,
     github: ci.kind === "run" ? ci.jobs : null,
     expected: now,
@@ -572,6 +575,12 @@ export const verifyMerge = async (options: {
     ...(sorted.fresh.length > 0 ? [`${sorted.fresh.length} new failures`] : []),
     ...(redNow.length > 0 ? [`${redNow.length} failures only GitHub saw`] : []),
     ...unread.map((line) => `${line}: read its output above, then verify --resume`),
+    ...(ci.kind === "run"
+      ? unreadThere.map(
+          (line) =>
+            `${line}: read ${ci.url}, then ${ci.rerun}, and verify --resume once it has ended`,
+        )
+      : []),
     ...(neverRan.length > 0 ? [`${neverRan.length} test files never ran:${todo(neverRan)}`] : []),
     ...notRun.map((line) => `must run, and did not: ${line}`),
     ...(otherwise.length > 0

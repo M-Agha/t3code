@@ -608,10 +608,24 @@ export interface Elsewhere {
 export interface Worktrees {
   /** Checks it out and installs it, once. */
   readonly open: (at: Elsewhere) => Promise<void>;
-  /** Removes those that were opened. A run that ends before this leaves them to `verify --resume`. */
+  /** Removes those that were opened, and what a killed run left at `leftovers`. */
   readonly close: () => void;
 }
-export const worktrees = (): Worktrees => {
+/**
+ * Whether git has a worktree at exactly `dir`, a folder beside this checkout. One that only a link
+ * leads to, or a folder git knows nothing of, is not this tool's to remove.
+ */
+const isBeside = (dir: string): boolean => {
+  const name = NodePath.basename(dir);
+  const parent = NodePath.dirname(NodeFS.realpathSync(ROOT_DIR));
+  return (
+    !["", ".", ".."].includes(name) &&
+    NodePath.join(parent, name) === dir &&
+    lines(git("worktree", "list", "--porcelain")).includes(`worktree ${dir}`)
+  );
+};
+/** A run that ends before `close` leaves its worktrees to `verify --resume`, which names them as `leftovers`. */
+export const worktrees = (leftovers: ReadonlyArray<string>): Worktrees => {
   const opened = new Set<string>();
   return {
     open: async ({ sha, name, dir }) => {
@@ -639,7 +653,8 @@ export const worktrees = (): Worktrees => {
       opened.add(dir);
     },
     close: () => {
-      for (const dir of opened) git("worktree", "remove", "--force", dir);
+      for (const dir of new Set([...opened, ...leftovers.filter(isBeside)]))
+        git("worktree", "remove", "--force", dir);
       opened.clear();
     },
   };
@@ -715,7 +730,9 @@ export interface SuiteResult {
   readonly files: ReadonlyMap<string, FileRun>;
   /** The package that ran a file. */
   readonly packageOf: (file: string) => string | null;
+  /** This Mac's runs that no sorting answers for, and GitHub's jobs. */
   readonly unread: ReadonlyArray<string>;
+  readonly unreadThere: ReadonlyArray<string>;
   /** Test files of `expected` that no run reported. */
   readonly neverRan: ReadonlyArray<string>;
 }
@@ -803,13 +820,11 @@ export const runSuite = async (options: {
     sorted: sortFailures(failing, progress.alone, progress.asked[target.sha] ?? {}, github),
     files,
     packageOf: (file) => runs.find((one) => one.file === file)?.pkg ?? null,
-    unread: [
-      ...unreadRuns(all, progress.units),
-      ...unreadRuns(
-        jobs.map(([id]) => ({ id })),
-        options.github ?? {},
-      ),
-    ],
+    unread: unreadRuns(all, progress.units),
+    unreadThere: unreadRuns(
+      jobs.map(([id]) => ({ id })),
+      options.github ?? {},
+    ),
     neverRan: options.expected.filter((file) => !files.has(file)),
   };
 };
