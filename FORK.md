@@ -5458,10 +5458,13 @@ it fails instead. The steps below are what the script encodes and what stays a p
    - **Whose failure it is.** Each file that failed runs again alone; what fails twice runs once more
      at the target, in a worktree beside the checkout that it makes and removes. _New_ failures (fail
      twice here, pass there or are not there) fail `verify`: fix each in a commit and run it again. So
-     do those that _fail there for another reason_, which can hide what the fork broke. _Upstream's
-     own_ (fail there with the same message) and _unsteady_ (passed alone) do not; compare them with
-     "Known noise" and add what is missing there. A failure whose test passes only in company is new.
-     A test that failed with two messages is sorted by each.
+     do those that _fail there for another reason_, or by a name that two tests share, which can hide
+     what the fork broke. _Upstream's own_ (fail there with the same message) and _unsteady_ (passed
+     alone) do not; compare them with "Known noise" and add what is missing there. Before it calls one
+     upstream's own, `verify` asks the old head, and where that passed it, the base: what passed before
+     the merge and not at the base is a fix of the fork's that is lost, and fails `verify`, as does a
+     commit that gives no report. What passed at both, upstream broke; its line says so. A failure
+     whose test passes only in company is new. A test that failed with two messages is sorted by each.
    - **Tests that stopped running.** A skip, a gate, a config or a shorter table keeps the suite
      green. A test that ran both before the merge and at the target, and does not run here, fails
      `verify`; so does one that ran on one side alone, unless the base ran it too: the other side then

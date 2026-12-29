@@ -446,6 +446,9 @@ export const saidOf = (run: FileRun | null | undefined, test: string | null): st
   test === null
     ? [run?.error ?? null].filter((error) => error !== null)
     : (run?.failed ?? []).filter((one) => one.test === test).map(({ message }) => message);
+/** How many tests of a file have the name. With two, no run says which of them did what. */
+export const countOf = (run: FileRun | null, test: string): number =>
+  [...ran(run), ...(run?.skipped ?? [])].filter((one) => one === test).length;
 /** A failure the target has too, with the message it has there. */
 export interface Otherwise extends Sorted {
   readonly there: string;
@@ -453,7 +456,8 @@ export interface Otherwise extends Sorted {
 /**
  * Whose each failure is, by evidence alone and for each message a test failed with: unsteady only when
  * that very test ran and passed by itself, upstream's own only when it fails at the target too and
- * says the same; what has no such evidence is new.
+ * says the same; what has no such evidence is new. Whether the fork had mended one of upstream's own is
+ * for `lostFixes` to say.
  */
 export const sortFailures = (
   failing: ReadonlyArray<TestFile & { readonly run: FileRun }>,
@@ -465,7 +469,7 @@ export const sortFailures = (
   readonly fresh: Sorted[];
   readonly upstream: Sorted[];
   readonly unsteady: Sorted[];
-  /** It says something else at the target, which may hide what the fork broke. */
+  /** It says something else at the target, or two tests have its name: that may hide what the fork broke. */
   readonly otherwise: Otherwise[];
   /** GitHub said it, of a test that passes alone here or that neither HEAD nor the target runs here. */
   readonly onlyGitHub: Sorted[];
@@ -491,6 +495,7 @@ export const sortFailures = (
           : again !== null && passesIn(again, test);
       const notHere =
         test !== null && again?.skipped.includes(test) === true && !ran(target).includes(test);
+      const isShared = test !== null && [again, target].some((one) => countOf(one, test) > 1);
       const there = saidOf(target, test);
       const byGitHub = saidOf(github[file], test);
       const messages: string[] = [];
@@ -502,6 +507,8 @@ export const sortFailures = (
           onlyGitHub.push(failure);
         else if (steady) unsteady.push(failure);
         else if (there[0] === undefined) fresh.push(failure);
+        else if (isShared)
+          otherwise.push({ ...failure, there: `${there[0]}, by a name that two tests share` });
         else if (there.some((said) => sameWords(said, message))) upstream.push(failure);
         else otherwise.push({ ...failure, there: there[0] });
       }
