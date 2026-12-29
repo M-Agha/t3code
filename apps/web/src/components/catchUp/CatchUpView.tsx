@@ -296,7 +296,7 @@ function Buttons(props: { readonly rowKey: string; readonly children: ReactNode 
   );
 }
 
-const ANSWER = "max-w-full shrink justify-start";
+const ANSWER = "max-w-full shrink";
 
 function NeedRow(props: {
   readonly environmentId: EnvironmentId;

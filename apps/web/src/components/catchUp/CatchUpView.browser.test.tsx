@@ -173,6 +173,30 @@ it("is one column at 390 px, its counts on top and every button 44 px", async ()
     .toBeInTheDocument();
 });
 
+it("an answer shorter than a finger stands in the middle of its button, and a long one keeps its start", async () => {
+  await using _device = await emulateDevice({ width: 390, height: 844 });
+  const row = FULL.needs[0]!;
+  const answers = ["yes", LONG].map((label) => ({ label, press: says(row, label, label) }));
+  await using _screen = await setup(
+    { width: 390, height: 844 },
+    {
+      ...FULL,
+      needs: [{ ...row, answers }],
+    },
+  );
+
+  const box = (label: string) => {
+    const button = page.getByRole("button", { name: label, exact: true }).element();
+    const inner = button.querySelector("span[dir]")!.getBoundingClientRect();
+    const outer = button.getBoundingClientRect();
+    return { left: inner.left - outer.left, right: outer.right - inner.right };
+  };
+  await expect.element(page.getByRole("button", { name: "yes", exact: true })).toBeVisible();
+  const short = box("yes");
+  expect(Math.abs(short.left - short.right)).toBeLessThanOrEqual(1);
+  expect(box(LONG).left).toBeGreaterThan(0);
+});
+
 it("says that one thing needs you, not need you", async () => {
   await using screen = await setup(DESKTOP, { ...FULL, needs: FULL.needs.slice(0, 1) });
   await expect.element(page.getByRole("region", { name: "1 needs you" })).toBeVisible();
