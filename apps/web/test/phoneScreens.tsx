@@ -263,7 +263,8 @@ export const SMALL: ReadonlyArray<{
       { names: /^Search settings$/, from: 640, least: [44, 22], at: "settings-page" },
       { names: /./, inside: SETTINGS_SECTIONS, from: 640, least: [44, 32], at: "settings-page" },
       {
-        names: /notifications$|needs you$|^Alerts on this device$/,
+        // Where the fold cuts the last of them goes by the machine.
+        names: /notifications$|needs you$|^(Alerts on this device|Project grouping)$/,
         from: 640,
         least: [30, 18],
         at: "settings-list",
@@ -301,7 +302,7 @@ export const SMALL: ReadonlyArray<{
     because: "in the Tracker a neighbour's target takes its edge",
     controls: [
       { names: /^Select$/, least: [44, 41], at: "tracker" },
-      { names: /^Show the latest reply in the chat$/, least: [42, 44], at: "tracker" },
+      { names: /^Show the latest reply in the chat$/, least: [41, 44], at: "tracker" },
     ],
   },
   {
@@ -309,7 +310,7 @@ export const SMALL: ReadonlyArray<{
     controls: [
       { names: /^Current checkout$/, least: [33, 42], at: "new-thread" },
       { names: /^(Branch|Permissions): /, least: [44, 42], at: "new-thread" },
-      { names: /^(atlas|design-system-playground-and-docs)$/, least: [38, 24], at: "new-thread" },
+      { names: /^(atlas|design-system-playground-and-docs)$/, least: [36, 24], at: "new-thread" },
     ],
   },
 ];
@@ -600,8 +601,9 @@ export const PHONE_SCREENS: ReadonlyArray<PhoneScreen> = [
 ];
 
 /**
- * What the owner's Android phone draws the app in, and the same on every machine that measures: the
- * app's own stack asks for Apple's font first, which a Mac has and GitHub's Linux does not.
+ * What the owner's Android phone draws the app in, on every machine that measures: the app's own
+ * stack asks for Apple's font first, which a Mac has and GitHub's Linux does not. Linux still rounds
+ * a text up to 2 px narrower.
  */
 const FONT = '"Inter Variable"';
 /** Fails where another font would be measured in its place, which nothing else would show. */

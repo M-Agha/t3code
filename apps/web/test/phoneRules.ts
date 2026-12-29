@@ -237,12 +237,40 @@ function smallFault(
   ];
 }
 
+/** From top to bottom, the element and what a finger should have of it, drawn or not. */
+const targetOf = (element: Element) => {
+  const box = element.getBoundingClientRect();
+  const middle = (box.top + box.bottom) / 2;
+  return {
+    top: Math.min(box.top, middle - TOUCH_SIZE / 2),
+    bottom: Math.max(box.bottom, middle + TOUCH_SIZE / 2),
+  };
+};
+/** Every box around it that scrolls, the nearest first. */
+function scrollersOf(element: Element) {
+  const scrollers: Element[] = [];
+  for (let node = element.parentElement; node; node = node.parentElement) {
+    if (/auto|scroll/.test(getComputedStyle(node).overflowY)) scrollers.push(node);
+  }
+  return scrollers;
+}
+/** Whether the fold cuts what a finger should have of it, which scrolling further would show. */
+function isCutByFold(element: Element) {
+  const target = targetOf(element);
+  return scrollersOf(element).some((node) => {
+    const port = node.getBoundingClientRect();
+    return (
+      (target.top < port.top && node.scrollTop > 0) ||
+      (target.bottom > port.bottom && node.scrollTop + node.clientHeight < node.scrollHeight - 1)
+    );
+  });
+}
+
 /** Scrolls as a finger could: only what scrolls. (`scrollIntoView` also moves what is cut off.) */
 function scrollTo(element: Element) {
-  for (let node = element.parentElement; node; node = node.parentElement) {
-    if (!/auto|scroll/.test(getComputedStyle(node).overflowY)) continue;
+  for (const node of scrollersOf(element)) {
     const port = node.getBoundingClientRect();
-    const box = element.getBoundingClientRect();
+    const box = targetOf(element);
     if (box.bottom > port.bottom) node.scrollTop += box.bottom - port.bottom;
     if (box.top < port.top) node.scrollTop -= port.top - box.top;
   }
@@ -392,7 +420,7 @@ export function phoneFaults(
       const box = element.getBoundingClientRect();
       const seen = seenOf(element);
       // What the fold cuts, by half a pixel too, is judged when it is promised, scrolled to.
-      return element.matches(CONTROLS) && height(box) - height(seen) < 0.1;
+      return element.matches(CONTROLS) && height(box) - height(seen) < 0.1 && !isCutByFold(element);
     })
     .flatMap(({ element }) => smallFault(element, exceptions, smallest));
   const faults = [

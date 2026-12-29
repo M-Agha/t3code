@@ -120,6 +120,7 @@ reasons are the ones they accepted.
 | `(fork) phone: a Tracker question's second row of buttons keeps a finger's distance`                  | Tundra on the phone           |
 | `(fork) phone: a test's thread can name its branch, and its environment its machine`                  | Tundra on the phone           |
 | `(fork) phone: every main screen is measured at phone size, with short and long names`                | Tundra on the phone           |
+| `(fork) phone: a floor holds on Linux too, and a failure names its control`                           | Tundra on the phone           |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
@@ -3737,10 +3738,12 @@ Safari: what only a device can show is in each item.
   each is drawn 360, 412 and 820 px wide (the linked thread's chip also at 600, and at 1180 beside the
   open panel), with a touch pointer, with ordinary names and with long ones. They are always drawn in
   Inter, on every machine: the owner's Android phone shows the app in it (`appearanceFonts.ts`'s stack
-  has Apple's font first, and that phone has none), and a Mac and GitHub's Linux then measure the same.
+  has Apple's font first, and that phone has none), and a Mac and GitHub's Linux then differ by 2 px at
+  most: Linux rounds each text down, so a floor is what it measures.
   An iPad shows Apple's font, and is measured in Inter too.
   - _The rules_ (`phoneRules.ts`) need no old picture. Each control a screen promises is there, whole
-    inside what scrolls it, and not covered at its middle; a finger has 44 px of it; the name in it that
+    inside what scrolls it, and not covered at its middle; a finger has 44 px of it (not asked while the
+    fold cuts what the finger should have, and scrolling would show it); the name in it that
     a screen promises keeps its least width, over all its lines; controls and chips side by side keep 4
     px between them, and no chip lies under a button; nothing scrolls sideways. 4 px is the least the
     screens had when this was written. What is drawn counts, not the box: a chip or a text from its edge,

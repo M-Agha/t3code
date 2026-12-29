@@ -54,6 +54,13 @@ const rowToggle = (inside = "", style = "background: none") =>
 const chipUnder = (left: number, over: string) =>
   `<span style="position: absolute; top: 12px; left: 0; width: 80px; height: 20px; background: rgb(200 220 255)">From</span>
   <div style="position: absolute; top: 0; left: ${left}px">${over}</div>`;
+/** A 28 px button that takes 44 of a finger, `top` px down a 100 px list that is cut off `after` px under it. */
+const lowInList = (after: number, top = 68) =>
+  `<div style="height: 100px; overflow: hidden auto"><div style="overflow: hidden; padding: ${top}px 0 ${after}px">
+    <button style="position: relative; display: block; width: 80px; height: 28px; padding: 0; border: 0">Send
+      <span style="position: absolute; inset: -8px 0"></span>
+    </button>
+  </div></div>`;
 // A list's rows, one under the other from a fraction of a pixel on, and a footer, as the command
 // palette draws them.
 const rows = (middle: number, list = "") =>
@@ -170,6 +177,21 @@ const CASES: ReadonlyArray<RuleCase> = [
     broken: rows(42),
     // From .6875 px on, 43.5 px are 44 pixels of the screen. The fold takes half a pixel of the last row.
     sound: rows(43.5, "height: 131px; overflow: hidden auto"),
+  },
+  {
+    what: "a target cut where the scroll ends, but not one the fold cuts",
+    rule: "small",
+    control: "Send",
+    broken: lowInList(4),
+    sound: lowInList(40),
+  },
+  {
+    what: "a promised target below the fold, with too little under it",
+    rule: "small",
+    control: "Send",
+    promises: [send()],
+    broken: lowInList(7, 120),
+    sound: lowInList(8, 120),
   },
   {
     what: "49 px of a name beside other words",
@@ -323,6 +345,15 @@ it.each(CASES)("$rule: $what", async (one) => {
 
   open.main.innerHTML = one.sound;
   expect(faults(), "the page at the limit").toEqual([]);
+});
+
+it("small: a target that the fold cuts above is judged when it is scrolled to", async () => {
+  using open = await openPage();
+  open.main.innerHTML = lowInList(100, 4);
+  const faults = () => phoneFaults([], NONE).map(({ rule, control }) => `${rule}: ${control}`);
+  expect(faults(), "at the list's start, 4 px under its edge").toEqual(["small: Send"]);
+  open.main.firstElementChild!.scrollTop = 1;
+  expect(faults(), "1 px on, where scrolling back shows more of it").toEqual([]);
 });
 
 it("small: SMALL's `from` starts at its width", async () => {

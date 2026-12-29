@@ -67,11 +67,13 @@ export function checkPhoneScreens(half: 0 | 1) {
       const sizes: Smallest = smallest.get(screen.name) ?? new Map();
       smallest.set(screen.name, sizes);
       opened.set(screen.name, (opened.get(screen.name) ?? 0) + 1);
+      const faults = phoneFaults(open.promises, SCREEN_EXCEPTIONS, sizes).map(
+        ({ rule, control, measured }) => `${rule}: ${control}: ${measured}`,
+      );
+      // In the message too: a test report keeps no more, and `verify` tells two faults apart by it.
       expect(
-        phoneFaults(open.promises, SCREEN_EXCEPTIONS, sizes).map(
-          ({ rule, control, measured }) => `${rule}: ${control}: ${measured}`,
-        ),
-        `${screen.name}, ${width} px wide, ${length} names`,
+        faults,
+        `${screen.name}, ${width} px wide, ${length} names: ${faults.join("; ")}`,
       ).toEqual([]);
     },
   );
@@ -81,9 +83,10 @@ export function checkPhoneScreens(half: 0 | 1) {
       ([name, count]) => count === cases.filter(({ screen }) => screen.name === name).length,
     );
     expect(whole.length).toBeGreaterThan(0);
-    expect(looseFloors(SCREEN_EXCEPTIONS, null, new Map())).toEqual([]);
-    expect(
-      whole.flatMap(([name]) => looseFloors(SCREEN_EXCEPTIONS, name, smallest.get(name)!)),
-    ).toEqual([]);
+    const loose = [
+      ...looseFloors(SCREEN_EXCEPTIONS, null, new Map()),
+      ...whole.flatMap(([name]) => looseFloors(SCREEN_EXCEPTIONS, name, smallest.get(name)!)),
+    ];
+    expect(loose, loose.join("; ")).toEqual([]);
   });
 }
