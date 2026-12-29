@@ -2,7 +2,17 @@
 // shorter table, though it ran before the merge or runs at the target; and a failure the target has too,
 // which the fork may have mended. Their runs decide, not the text; what they cannot tell apart is named.
 // tables.test.ts lists what still passes in silence.
-import { allThere, inBoth, lost, lostNames, ran, testTitles, union, type Sides } from "./losses.ts";
+import {
+  allThere,
+  hasTwins,
+  inBoth,
+  lost,
+  lostNames,
+  ran,
+  testTitles,
+  union,
+  type Sides,
+} from "./losses.ts";
 import {
   countOf,
   keyOf,
@@ -52,9 +62,12 @@ export const stoppedTests = async (options: {
     const head = ran(run);
     const old = options.oldPath(file);
     const seen = was?.[old] ?? null;
+    const titles = testTitles(options.textNow(file));
     if (
       !broke(run) &&
-      allThere(testTitles(options.textNow(file)), known(run)) &&
+      allThere(titles, known(run)) &&
+      // Where GitHub's run names the tests of before, `lost` below settles it by name.
+      (known(seen).length > 0 || !hasTwins(titles, known(run))) &&
       run.skipped.length === 0 &&
       !options.changed.has(file) &&
       lost(known(seen), head).length === 0
@@ -132,7 +145,7 @@ const passed = (run: FileRun | null | undefined, test: string | null): boolean =
   test === null ? run?.error === null : run?.passed.includes(test) === true;
 /** The same, by a name that no other test of the file has. */
 const passedAlone = (run: FileRun | null | undefined, test: string | null): boolean =>
-  passed(run, test) && (test === null || countOf(run ?? null, test) === 1);
+  passed(run, test) && (test === null || countOf(run, test) === 1);
 /**
  * What of the failures that the target has in the same words is upstream's own. The target never had
  * the fork's fixes, so a merge that lost one fails as the target does. One that passed at the old head
@@ -175,8 +188,15 @@ export const lostFixes = async (options: {
       const isMute =
         here === null ||
         (here !== undefined && test !== null && broke(here) && countOf(here, test) === 0);
+      const isNamed = test === null || countOf(here, test) + countOf(there, test) > 0;
+      const missing = here === undefined ? "file" : isNamed ? null : "test";
       if (isMute) doubted.push({ ...failure, why: `${at.before.name} gave no report of it` });
-      else upstreams.push(failure);
+      else if (missing === null) upstreams.push(failure);
+      else
+        upstreams.push({
+          ...failure,
+          message: `${failure.message} (${at.before.name} has no ${missing} of this name, so no run says whether the fork had mended it)`,
+        });
       continue;
     }
     const base = await runAt(at.base, old);
