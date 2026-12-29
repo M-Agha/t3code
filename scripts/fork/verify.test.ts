@@ -772,7 +772,7 @@ describe("verify, with GitHub's run of the commit", () => {
         expect(status).toBe(1);
         const sorted = suiteOf(out);
         expect(sorted).toMatch(
-          /2 new failures:[^\n]*\n[^\n]*b: pkgs\/b\/mac\.test\.ts > mac[^\n]*\n[^\n]*a: pkgs\/a\/new\.test\.ts > breaks/,
+          /3 new failures:[^\n]*\n[^\n]*b: pkgs\/b\/mac\.test\.ts > mac[^\n]*\n[^\n]*a: pkgs\/a\/new\.test\.ts > breaks: Error: breaks on Linux\n[^\n]*> breaks: Error: breaks\n/,
         );
         expect(sorted).toMatch(/1 of upstream's own:[^\n]*\n[^\n]*theirs\.test\.ts > never worked/);
         expect(sorted).toMatch(
@@ -792,6 +792,62 @@ describe("verify, with GitHub's run of the commit", () => {
           "pkgs/b/theirs.test.ts": 'it("never worked", "fail");\n',
         },
       },
+    );
+  });
+  it("does not take a failure for upstream's own when GitHub has words for it the target has not", () => {
+    const starts = "pkgs/a/why.test.ts";
+    mergedRepo(
+      ({ verify, onGitHub }) => {
+        const files = {
+          ...must,
+          "pkgs/a/a.test.ts": { adds: "passed" },
+          "pkgs/b/b.test.ts": { builds: "passed" },
+          [starts]: { starts: "failed: the fork broke it" },
+        };
+        onGitHub([{ name: "Packages", files }]);
+        const { status, out } = verify([]);
+        expect(status, out).toBe(1);
+        const sorted = suiteOf(out);
+        expect(sorted).toMatch(/1 of upstream's own:[^\n]*\n[^\n]*starts: Error: no display\n/);
+        expect(sorted).toContain(
+          `- [ ] ${starts}::starts: Error: the fork broke it (there: Error: no display)\n`,
+        );
+      },
+      { upstream: { [starts]: 'it("starts", "why");\n', "why.txt": "no display" } },
+    );
+  });
+  it("judges a failure of a test this Mac skips by GitHub's run before the merge", () => {
+    const linux = "pkgs/a/linux.test.ts";
+    mergedRepo(
+      ({ verify, onGitHub }) => {
+        const jobs = (said: string) => [
+          {
+            name: "Packages",
+            files: {
+              ...must,
+              "pkgs/a/a.test.ts": { adds: "passed" },
+              "pkgs/b/b.test.ts": { builds: "passed" },
+              [linux]: { "is Linux's": said, any: "passed" },
+            },
+          },
+        ];
+        onGitHub(jobs("failed: no inotify"), {}, "HEAD^1");
+        onGitHub(jobs("failed: no inotify"));
+        const before = verify([]);
+        expect(before.status, before.out).toBe(0);
+        expect(suiteOf(before.out)).toMatch(
+          /1 red on GitHub before this merge too:[^\n]*\n[^\n]*is Linux's: Error: no inotify\n/,
+        );
+        onGitHub(jobs("failed: of the merge"));
+        const now = verify([]);
+        expect(now.status, now.out).toBe(1);
+        const sorted = suiteOf(now.out);
+        expect(sorted).toContain("- 0 new failures");
+        expect(sorted).toMatch(
+          /1 that failed on GitHub[^\n]*\n[^\n]*is Linux's: Error: of the merge \(before the merge: Error: no inotify\)\n/,
+        );
+      },
+      { upstream: { [linux]: 'it("is Linux\'s", "skip");\nit("any", "pass");\n' } },
     );
   });
   it("passes a failure only GitHub saw when it was red there before the merge in the same words, and lists it", () => {
