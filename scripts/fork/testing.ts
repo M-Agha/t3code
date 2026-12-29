@@ -306,6 +306,8 @@ if (args[0] === "i") {
         if (how === "outside") outside.push(path.relative(pkg === null ? root : path.join(root, "pkgs", pkg), name));
         // Alone it passes, with an error that names no file.
         if (how === "strays" && alone) outside.push(null);
+        // The same, but only where another file is named beside it.
+        if (how === "litters" && named.length > 1) outside.push(null);
         failed ||= status === "failed";
         assertionResults.push({ ancestorTitles: [...group], title, status, failureMessages: status === "failed" ? ["Error: " + why + "\\n    at x"] : [] });
       }
