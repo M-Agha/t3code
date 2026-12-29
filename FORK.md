@@ -5291,8 +5291,11 @@ it fails instead. The steps below are what the script encodes and what stays a p
      a test file no Vite project includes. A fork edit that is gone in part is only listed to read.
    - **check:changed** (the typecheck, lint and the rest) without its test steps, which it names and
      leaves to the suite. A failure on i18n passes when only the fork's own copy drifts
-     ("Translation"). Any other failed step is asked of the target, in the worktree below: one that
-     prints there all it prints here is upstream's own, and passes. The suite's list names it again.
+     ("Translation"). Any other failed step is asked of the target, then of the old head, in the
+     worktrees below: one that prints at both all it prints here is upstream's own, and passes. The
+     suite's list names it again. One the old head did not fail so is either broken by upstream or a
+     fix of the fork's that is lost, and no run can say which: it fails `verify` until it is fixed or
+     named with `--dropped '<step>'`.
    - **GitHub's run in the suite's place:** a green run does not replace `verify` (the workflow's
      header says what it leaves out); it shortens it. With a finished `fork-tests.yml` run of exactly
      this commit, `verify` reads its reports by test name and runs here only the files it skipped a
