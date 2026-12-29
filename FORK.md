@@ -5453,13 +5453,13 @@ it fails instead. The steps below are what the script encodes and what stays a p
      skip in the other jobs, so they run here, and `verify` prints what became of each job. One that
      got no runner, or still waits for one, holds nothing up. One that ran and did not end in
      success fails `verify`: read it, then `gh run rerun <run> --failed`. When a Linux job is red
-     while a Mac's still waits, its log cannot be read yet: `verify` says so and names `gh run
-     cancel <run>`. A test that failed there and passes here alone fails `verify`, since only GitHub
-     can settle it: rerun its failed jobs (`gh run rerun <run> --failed`), then `verify --resume`.
-     One that failed in GitHub's run of the old head too, with the same message, was red there
-     before the merge: it passes, on a list of its own. Both hold too for a test this Mac skips,
-     here and at the target. Without a readable run of the old head it cannot be told apart and
-     fails: `gh run rerun <old head's run>` makes one again.
+     while a Mac's still waits, its log cannot be read yet: `verify` says so and names
+     `gh run cancel <run>`. A test that failed there and passes here alone fails `verify`, since
+     only GitHub can settle it: rerun its failed jobs (`gh run rerun <run> --failed`), then `verify
+     --resume`. One that failed in GitHub's run of the old head too, with the same message, was red
+     there before the merge: it passes, on a list of its own. Both hold too for a test this Mac
+     skips, here and at the target. Without a readable run of the old head it cannot be told apart
+     and fails: `gh run rerun <old head's run>` makes one again.
    - **The full suite, each test once** (without such a run): every workspace package's own `test`
      script side by side (`suiteWidth` in `scripts/fork/suite.ts` says how many), `t3` in four shards,
      and once from the root the test files no package runs.
@@ -5486,7 +5486,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
      test there when nothing else would show the break.
    - Each result is saved as it ends, in the git common dir. When a run is cut short, `--resume` goes
      on from there for the same commit, and runs again what ended red with no failure to name; a new
-     commit starts over. It also removes the worktrees that run left.
+     commit starts over. It also removes the worktrees that run left, and stops at one that is at
+     another commit or has changes: someone may work in it.
    - `vp run i18n:check` is expected to fail on fork keys only; see "Translation". What none of these
      reach (a live run, the build) is steps 6 and 7.
 6. **Live check:** on a dev server on an isolated home, never `~/.t3`. Reseed it first, since the
