@@ -2893,7 +2893,7 @@ finder lines and Decided without asking), Parked items, Artifacts and pins.
   message (its role, time or text), change `sentMessageIds` in `withTrackerRows.ts` to match (the
   handoff test's pins fail until then); if it reads the conversation by another call than
   `getTimelinePage`, keep what that call reads instead (every move to a fork then fails with "The
-  conversation could not be read."). If upstream adds an extension field or a post-import hook to
+  conversation could not be read. Move it again."). If upstream adds an extension field or a post-import hook to
   `t3_thread_import`, move the rows onto it, keeping the capability gate unless upstream's peers
   then accept unknown arguments. If upstream starts the continuation another way than
   the import's one `message.dispatch`, or sends a second message, move `withBeforeFirstRun` onto it: the rows go after the history

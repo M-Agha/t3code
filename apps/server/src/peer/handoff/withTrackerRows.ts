@@ -26,7 +26,8 @@ const isImport = Schema.is(Schema.Struct({ source, messages }));
 
 /**
  * How many threads' readings are kept: a failed move's stays for its retry, and no failure says it was
- * the last. Ceiling: of more moves than this between reading and sending, the earliest fail unsent.
+ * the last. Ceiling: of more moves than this between reading and sending, the earliest fail unsent;
+ * should that happen, drop the reading of a move whose send failed before any other.
  */
 const READINGS_KEPT = 10;
 
@@ -132,7 +133,8 @@ export const withTrackerRows = Effect.provide(
         }
         const read = lastRead.get(threadId);
         // Upstream reads the conversation another way: a move that fails says so, lost pins would not.
-        if (read === undefined) return yield* notSent("The conversation could not be read.");
+        if (read === undefined)
+          return yield* notSent("The conversation could not be read. Move it again.");
         const rows = yield* decisions.handoffRows(threadId, sentMessageIds(sent, read));
         sentWith.set(sent, { rows });
         return rows;
