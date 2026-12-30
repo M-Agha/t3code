@@ -197,7 +197,7 @@ export const verdictOf = async (options: {
       unsettled.map(nameOf),
       unsettled.map((one) => {
         const [said] = thereBefore(one);
-        return `${failureLine(one)}${said === undefined ? "" : ` (before the merge: ${said})`}`;
+        return `${nameOf(one)}: ${one.message}${said === undefined ? "" : ` (before the merge: ${said})`}`;
       }),
     ),
     ...say(

@@ -519,7 +519,14 @@ export const verifyMerge = async (options: {
   console.log("\n== The suite, sorted");
   for (const { line } of sorted) console.log(`- ${line}`);
   console.log(
-    `${acceptedReport(dropped)}\n== Still owed by a person (FORK.md)
+    `${acceptedReport(dropped)}${
+      dropped.idle().length === 0
+        ? ""
+        : `\n--dropped took nothing by these names: ${dropped
+            .idle()
+            .map((name) => `'${name}'`)
+            .join(", ")}. A name is taken as its line prints it.\n`
+    }\n== Still owed by a person (FORK.md)
 - Read what the merge left to read, listed at the top.
 - FORK.md: correct every note the merge made wrong, and add the seams you re-applied.
 - Live check on an isolated .t3, after migrate-dev-db.
