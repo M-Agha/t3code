@@ -33,6 +33,19 @@ const runOf = (state: string, isAlone: boolean): FileRun => ({
   failed: "AB".includes(state.charAt(0)) ? [{ test: TEST, message: state.charAt(0) }] : [],
   errors: state.endsWith("!") ? ["loose"] : state.endsWith("?") ? ["other"] : [],
 });
+const ciOf = (files: Report | null): CiRead =>
+  files === null
+    ? { kind: "none", why: "GitHub has no run of it", left: [] }
+    : { kind: "run", what: "its run", files, left: [] };
+const elsewhere = (sha: Place): Elsewhere => ({ sha, name: sha, where: `at ${sha}`, dir: sha });
+/** What every case here gives the verdict alike. */
+const GIVEN = {
+  target: "the target",
+  mustRun: [],
+  steps: { checked: true, excused: [], doubted: [] },
+  changed: new Set<string>(),
+  at: { target: elsewhere("target"), before: elsewhere("old"), base: elsewhere("base") },
+};
 /** The verdict on one state, by the code verify runs. It asks `read` only for what it looks at. */
 const judge = async (
   read: (place: Place) => string,
@@ -50,12 +63,7 @@ const judge = async (
     const run = ranAt(place);
     return run === null ? {} : { [FILE]: run };
   };
-  const ciOf = (files: Report | null): CiRead =>
-    files === null
-      ? { kind: "none", why: "GitHub has no run of it", left: [] }
-      : { kind: "run", what: "its run", files, left: [] };
   const placeOf = (sha: string): Place => PLACES.find((place) => place === sha) ?? "here";
-  const elsewhere = (sha: Place): Elsewhere => ({ sha, name: sha, where: `at ${sha}`, dir: sha });
 
   const github = onGitHub("github");
   const units =
@@ -74,17 +82,13 @@ const judge = async (
     atTarget: async () => ranAt("target"),
   });
   return verdictOf({
+    ...GIVEN,
     suite,
-    target: "the target",
-    mustRun: [],
-    steps: { checked: true, excused: [], doubted: [] },
     ci: ciOf(github),
     old: ciOf(onGitHub("oldGithub")),
-    changed: new Set(),
     oldPath: (file) => file,
     textNow: () => text,
     textAt: (sha) => (isAlone && read(placeOf(sha)) === "-" ? null : text),
-    at: { target: elsewhere("target"), before: elsewhere("old"), base: elsewhere("base") },
     ask: async ({ sha }) => ranAt(placeOf(sha)),
     askAll: async ({ sha }, some) => new Map(some.map(({ file }) => [file, ranAt(placeOf(sha))])),
     dropped: droppedBy(flags),
@@ -412,5 +416,83 @@ describe("the verdict on every state of a test and of an error outside the tests
           ]
         : [],
     );
+  });
+});
+
+// The table has one file, under one path, in one text, and one test of it.
+describe("the verdict on two files, one of which the merge renamed", () => {
+  const [was, now, other] = ["was.test.ts", "now.test.ts", "other.test.ts"];
+  const run = (some: Partial<FileRun>): FileRun => ({
+    passed: [],
+    skipped: [],
+    failed: [],
+    errors: [],
+    ...some,
+  });
+  const none = { fresh: [], upstream: [], otherwise: [], unsteady: [], onlyGitHub: [] };
+  const suite = { sorted: none, packageOf: () => "a", unread: [], neverRan: [] };
+  const oldPath = (file: string) => (file === now ? was : file);
+  it("tells what only Linux ran from a test that stopped beside it, by test and by file", async () => {
+    const onLinux = run({ passed: ["stops", "on Linux"] });
+    const onMac = new Map([
+      ...[was, now].map(
+        (file) => [file, run({ passed: ["stops"], skipped: ["on Linux"] })] as const,
+      ),
+      [other, run({ skipped: ["stops"] })] as const,
+    ]);
+    const { sorted, broken } = await verdictOf({
+      ...GIVEN,
+      suite: {
+        ...suite,
+        files: new Map([
+          [now, run({ skipped: ["stops", "on Linux"] })],
+          [other, run({ skipped: ["stops"] })],
+        ]),
+      },
+      ci: ciOf(null),
+      old: ciOf({ [was]: onLinux, [other]: run({ passed: ["stops"] }) }),
+      oldPath,
+      textNow: () => "",
+      textAt: () => "",
+      ask: async (_, { file }) => onMac.get(file) ?? null,
+      askAll: async (_, some) => new Map(some.map(({ file }) => [file, onMac.get(file) ?? null])),
+      dropped: droppedBy([]),
+    });
+    expect(broken.map(({ names }) => names)).toEqual([[`${now}::stops`]]);
+    expect(sorted.flatMap(({ names }) => names)).toEqual([`${now}::on Linux`, `${other}::stops`]);
+  });
+  it("takes a failure on another line for the one of before only where the file was edited", async () => {
+    const at = (line: number) => ({ test: "fails", message: `Error: no (line ${line})` });
+    const red = run({ failed: [at(9)] });
+    const { sorted, broken } = await verdictOf({
+      ...GIVEN,
+      suite: {
+        ...suite,
+        sorted: { ...none, onlyGitHub: [now, other].map((file) => ({ pkg: "a", file, ...at(9) })) },
+        files: new Map([now, other].map((file) => [file, red])),
+      },
+      ci: ciOf({ [now]: red, [other]: red }),
+      old: ciOf({ [was]: run({ failed: [at(3)] }), [other]: run({ failed: [at(3)] }) }),
+      oldPath,
+      textNow: () => "",
+      // Renamed as it was, and edited where it was.
+      textAt: (sha, file) => {
+        if (file === other) return sha === "old" ? "" : "edited";
+        return file === (sha === "old" ? was : now) ? "" : null;
+      },
+      ask: async () => null,
+      askAll: async (_, some) =>
+        new Map(some.map(({ file }) => [file, run({ passed: ["fails"] })])),
+      dropped: droppedBy([]),
+    });
+    expect(broken.map(({ way, names }) => [way, ...names])).toEqual([["dropped", `${now}::fails`]]);
+    expect(sorted.filter(({ names }) => names.length > 0).map(({ line }) => line)).toEqual([
+      expect.stringMatching(
+        /^1 red on GitHub before this merge too:[^\n]*\n[^\n]* other\.test\.ts > /,
+      ),
+      expect.stringMatching(
+        / now\.test\.ts > fails: Error: no \(line 9\) \(before the merge: Error: no \(line 3\)\)$/,
+      ),
+    ]);
   });
 });
