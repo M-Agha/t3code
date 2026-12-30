@@ -4617,10 +4617,10 @@ them locally from now on?").
    everywhere else a colour of ours comes from a role a theme sets (`APP_THEME_VARIABLES`,
    `packages/shared/src/themePalettes.ts`). So look at the change with a theme set, light and dark,
    beside the T3 Code control next to it. `scripts/fork/themeColours.test.ts` fails on a line of ours
-   with a fixed colour: hex, `rgb()` and its like, a CSS colour name in a class's brackets, and every
-   variable of upstream's `index.css` that leads to a colour and that no theme sets, worked out from that
-   file. What stays fixed is counted there with why. It cannot see a role used where T3 Code uses another.
-   It needs the upstream tag this file names ("Today that is"): on GitHub a missing one fails.
+   with a fixed colour: hex, `rgb()` and its like, a CSS colour name in a class's brackets (`bg-[…]`,
+   `[fill:…]`; not a mask's), and every variable of upstream's `index.css` that leads to a colour and that
+   no theme sets, worked out from that file. What stays fixed is counted there with why. It cannot see a
+   role used where T3 Code uses another. It needs the upstream tag this file names ("Today that is"): on GitHub a missing one fails.
 
 ## Rules a rebase must keep
 

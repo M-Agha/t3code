@@ -73,11 +73,20 @@ const fixedVariables = (css: string): ReadonlyArray<string> => {
   const isFixed = (value: string) =>
     new RegExp(`${HEX}|${COLOUR_FUNCTION}`).test(value) ||
     [...value.matchAll(/var\((--[\w-]+)/g)].some(([, name = ""]) => fixed.has(name));
-  for (let before = -1; before !== fixed.size;) {
-    before = fixed.size;
-    for (const { name, value } of open) if (isFixed(value)) fixed.add(name);
+  // Black or white by its name, `--appearance-contrast-target`: what is made of a role and a share of
+  // it is still the role, so only another name for it counts too.
+  const named = new Set<string>();
+  const isNamed = (value: string) =>
+    new RegExp(`^\\s*(?i:${NAMED})\\s*$`).test(value) ||
+    named.has(/^\s*var\((--[\w-]+)\)\s*$/.exec(value)?.[1] ?? "");
+  for (let before = -1; before !== fixed.size + named.size;) {
+    before = fixed.size + named.size;
+    for (const { name, value } of open) {
+      if (isFixed(value)) fixed.add(name);
+      if (isNamed(value)) named.add(name);
+    }
   }
-  return [...fixed];
+  return [...new Set([...fixed, ...named])];
 };
 
 const UTILITY =
@@ -91,9 +100,10 @@ const finderOf = (variables: ReadonlyArray<string>) => {
     COLOUR_FUNCTION,
     `(?<![\\w-])${UTILITY}-(?:${classes.join("|")})(?![\\w-])`,
     `(?<![\\w-])(?:${variables.join("|")})(?![\\w-])`,
-    // Within a colour class's own value: `text-[red]`, `text-[color:red]`, `shadow-[0_0_2px_red]`.
-    `(?<=(?<![\\w-])(?:${UTILITY}-\\[|\\[[a-z-]*color:)[^\\]\\s"'\`]*)` +
-      `(?<![a-zA-Z\\d-])(?i:${NAMED})(?![a-zA-Z\\d(-])`,
+    // Within a class's own value, `shadow-[0_0_2px_red]` or `[fill:red]`, but not a variant's
+    // (`data-[tone=red]:`) or a mask's, where a colour is only how much shows.
+    "(?<=(?<![\\w-])(?:(?!mask)[a-z][\\w-]*-\\[|\\[(?!(?:-webkit-)?mask)[\\w-]+:)[^\\]\\s\"'`]*)" +
+      `(?<![a-zA-Z\\d-])(?i:${NAMED})(?![a-zA-Z\\d(-])(?![^\\]\\s"'\`]*\\]:)`,
   ];
   const finder = new RegExp(fixed.join("|"), "g");
   return (line: string) => [...line.matchAll(finder)].map(([colour]) => colour);
@@ -157,11 +167,21 @@ it("works out which variables no theme sets", () => {
     @theme inline { --color-info: var(--info); --color-accent: var(--accent); }
     :root { --accent: var(--color-red-500); --info: var(--color-red-500); /* --not: #fff; */
       --wash: color-mix(in srgb, var(--info) 9%, var(--accent)); --pick: var(--accent);
+      --target: black; --aim: var(--target); --pushed: color-mix(in srgb, var(--pick), var(--target));
       --mark: var(--app-theme-mark, #fff); --edge: var(--wash); --edge-width: 2px;
       @variant dark { --late: #000; } }
     html[data-theme-id="ember"] { --info: #111; --art: #222; }
     html[data-theme-id]:not([data-theme-id=""]) { --accent: var(--app-theme-accent); }`);
-  const names = ["--color-red-500", "--color-info", "--info", "--wash", "--edge", "--late"];
+  const names = [
+    "--color-red-500",
+    "--color-info",
+    "--info",
+    "--wash",
+    "--edge",
+    "--late",
+    "--target",
+    "--aim",
+  ];
   expect(fixed.toSorted()).toEqual(names.toSorted());
 });
 
@@ -189,13 +209,20 @@ it("knows a fixed colour from a theme's", () => {
     "text-[color:red]",
     "[color:red]",
     "bg-[color-mix(in_oklab,red)]",
+    "[background:red]",
   ])
     expect(coloursIn(line), line).toEqual(["red"]);
+  for (const line of ["[fill:black]", "[box-shadow:0_0_0_1px_black]"])
+    expect(coloursIn(line), line).toEqual(["black"]);
+  expect(coloursIn("bg-linear-[45deg,red,blue]")).toEqual(["red", "blue"]);
+  expect(coloursIn("var(--appearance-contrast-target)")).toEqual(["--appearance-contrast-target"]);
   const themed = [
     "text-foreground bg-update-foreground/60 border-border bg-tracker-draft/10 var(--ring)",
     "server-info #chat toRgb( chart.color( color-mix(in srgb oklch(from var(--ring) l c h)",
     "text-[HighlightText] bg-[transparent] text-[12px] bg-[oklch(from_var(--ring)_l_c_h)]",
     "[mask-image:linear-gradient(to_right,transparent,black_1rem)] shadow-composer",
+    "mask-[linear-gradient(black,transparent)] [-webkit-mask-image:linear-gradient(red,transparent)]",
+    "data-[tone=red]:bg-accent [grid-area:main] bg-accent text-ring",
   ];
   for (const line of themed) expect(coloursIn(line), line).toEqual([]);
 });

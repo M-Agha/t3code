@@ -87,8 +87,8 @@ const underFooter = (after: number) =>
   `<div style="position: relative; width: 200px"><div style="height: 100px; overflow: hidden auto"><div style="padding: 57px 0 ${after}px">
     ${button("width: 80px; height: 44px; display: block")}
   </div></div><div style="position: absolute; inset: 40px 0 0"></div></div>`;
-const formField = (width: number) =>
-  `<input aria-hidden="true" style="position: absolute; width: ${width}px; height: 1px; padding: 0; border: 0; clip-path: inset(50%)">`;
+const formField = (width: number, hidden = 'aria-hidden="true"') =>
+  `<input ${hidden} style="position: absolute; width: ${width}px; height: 1px; padding: 0; border: 0; clip-path: inset(50%)">`;
 const label = (rest: Partial<Promised> = {}): Promised => ({
   control: "label",
   find: page.getByText("Retry cap"),
@@ -165,6 +165,13 @@ const CASES: ReadonlyArray<RuleCase> = [
     rule: "covered",
     control: "INPUT",
     broken: formField(2),
+    sound: formField(1),
+  },
+  {
+    what: "a field as small that is no form's hidden one",
+    rule: "covered",
+    control: "INPUT",
+    broken: formField(1, ""),
     sound: formField(1),
   },
   {
