@@ -1487,6 +1487,24 @@ GitHub's Mac 3 still waits for a runner: not read, its files run here.
       }
     });
   });
+  it("takes by its name a failure of GitHub's in a package the old run has no report of, and says how to get it", () => {
+    mergedRepo(({ verify, onGitHub }) => {
+      const files = { ...must, "pkgs/a/a.test.ts": { adds: "passed" } };
+      const b = "pkgs/b/b.test.ts";
+      onGitHub([{ name: "Packages", files, again: null }], {}, "HEAD^1");
+      onGitHub([{ name: "Packages", files, again: { [b]: { builds: "failed: no inotify" } } }]);
+      const red = verify([]);
+      expect(red.status, red.out).toBe(1);
+      expect(red.out).toContain(
+        "\nIt lacks something: GitHub's Packages (pkgs_b) wrote no report. A rerun can bring it back: read https://github.com/someone/fork/actions/runs/8/job/800, then gh run rerun 8 --failed -R someone/fork, and verify --resume once it has ended.\n",
+      );
+      expect(owed(red.out)).toContain("- [ ] 1 failures only GitHub saw, listed above");
+      const line = `\n  - [ ] ${b}::builds: Error: no inotify\n`;
+      expect(suiteOf(red.out)).toContain(line);
+      const named = verify(["--resume", "--dropped", `${b}::builds`]);
+      expect(named.status, named.out).toBe(0);
+    });
+  });
   it("reads no run whose reports another version wrote, and asks here in its place", () => {
     mergedRepo(({ log, verify, onGitHub }) => {
       const files = { ...must, "pkgs/a/a.test.ts": { adds: "passed" } };
