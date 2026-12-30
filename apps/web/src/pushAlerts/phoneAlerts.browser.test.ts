@@ -16,6 +16,7 @@ import {
   otherDevicesAlerts,
   type PhoneAlertsPresenceServer,
   phoneAlertsStatusAtom,
+  registerWorker,
   sendTestAlert,
   startPhoneAlerts,
   turnPhoneAlertsOff,
@@ -617,6 +618,29 @@ it("ends the wait for a worker that turns redundant", async () => {
   worker.state = "redundant";
   worker.dispatchEvent(new Event("statechange"));
   await expect(waiting).rejects.toThrow("redundant");
+});
+
+// register() alone keeps the worker a device holds: an upgrade's reached a phone a day late, or later.
+it("looks for a newer worker each time it registers, and stands without one", async () => {
+  // Not a spy: that one handles a promise it returns, and an unhandled rejection would pass here.
+  const { update } = ServiceWorkerRegistration.prototype;
+  const looked: Array<ServiceWorkerRegistration> = [];
+  let reachable = true;
+  ServiceWorkerRegistration.prototype.update = function () {
+    looked.push(this);
+    return reachable ? update.call(this) : Promise.reject(new TypeError("out of reach"));
+  };
+  try {
+    const first = await registerWorker("/push/env-a/");
+    expect(first.active?.state).toBe("activated");
+    expect(looked).toEqual([first]);
+    reachable = false;
+    expect(await registerWorker("/push/env-a/")).toBe(first);
+    expect(looked).toEqual([first, first]);
+  } finally {
+    ServiceWorkerRegistration.prototype.update = update;
+    await (await navigator.serviceWorker.getRegistration("/push/env-a/"))?.unregister();
+  }
 });
 
 it("turns alerts on once the browser allows it, and off again, removing this device's worker", async () => {

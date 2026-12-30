@@ -138,6 +138,16 @@ export const activated = (registration: ServiceWorkerRegistration) =>
     worker.addEventListener("statechange", onChange);
   });
 
+/** One server's registration, its worker active, and a look for a newer one. */
+export const registerWorker = async (scope: string) => {
+  const registration = await navigator.serviceWorker.register("/sw.js", { scope });
+  await activated(registration);
+  // register() keeps the worker it finds, and no page opens inside this scope: without this, the
+  // browser looks for a new worker only after a push, once a day. Out of reach, the old one stays.
+  void registration.update().catch(() => undefined);
+  return registration;
+};
+
 const isPhoneAlertsError = Schema.is(PhoneAlertsError);
 
 const command = <A, E, W>(
@@ -160,11 +170,7 @@ const subscribeWith = (
         });
         return key._tag === "Success" ? key.value.publicKey : null;
       },
-      register: async (scope) => {
-        const registration = await navigator.serviceWorker.register("/sw.js", { scope });
-        await activated(registration);
-        return registration;
-      },
+      register: registerWorker,
       save: async (input) => {
         const saved = await command(registry, serverEnvironment.phoneAlertsSubscribe, {
           environmentId,

@@ -239,6 +239,7 @@ reasons are the ones they accepted.
 | `(fork) sidebar: Catch up and Workflows are entries of the Navigation entries setting`                | Navigation entries            |
 | `(fork) sidebar: hiding an entry writes only the list it changes, judged by what is stored now`       | Navigation entries            |
 | `(fork) alerts: each kind of alert has its own mark in Android's status bar`                          | Phone alerts                  |
+| `(fork) alerts: a device looks for a new alerts worker each time Tundra opens`                        | Phone alerts                  |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -4367,12 +4368,15 @@ needless one the second.
   registered once per server, scope `/push/<environmentId>/`, each registration subscribed with
   that server's key (a subscription belongs to a registration, not to an address: two
   registrations with two keys on one origin gave two endpoints in Chromium, 2026-12-24). No fetch
-  handler. A push always shows an alert (WebKit revokes a subscription whose pushes show nothing),
-  titled with the thread (cut at 120 characters) and worded from `kind` in the app's language (the
-  page stores its words in Cache Storage, `/push/copy.json`; English otherwise), a question by its
-  own words (below), tag per thread with `renotify`, its kind's own mark as `badge` (next item). A tap
-  posts the thread to an open Tundra window (`matchAll` with `includeUncontrolled`), which navigates
-  and is focused; with none open it opens the route.
+  handler. Each opening also calls `update()` (`registerWorker`): `register()` keeps the worker it
+  finds, and no page opens inside that scope, so a new `sw.js` otherwise reached a device only after
+  a push more than a day after its last look. A push always shows an alert (WebKit revokes a
+  subscription whose pushes show nothing), titled with the thread (cut at 120 characters) and worded
+  from `kind` in the app's language (the page stores its words in Cache Storage, `/push/copy.json`;
+  English otherwise), a question by its own words (below), tag per thread with `renotify`, its
+  kind's own mark as `badge` (next item). A tap posts the thread to an open Tundra window
+  (`matchAll` with `includeUncontrolled`), which navigates and is focused; with none open it opens
+  the route.
 - **Its own marks** (the owner, 2026-12-30: Chrome's bell in Android's status bar "kind of can mean a
   reminder"): `BADGE_OF_KIND` in `sw.js` gives a question and an answer, an approval, a failed and a
   finished run a mark each, and anything else Tundra's peak. They are `data:` in the worker, as Chrome
@@ -4468,7 +4472,7 @@ needless one the second.
   as seen in the server's clock and a sidebar one not, another thread's chat for itself, a modifier,
   a shortcut and a hover not seen, the pending seen on a thread change, a server that connects in
   and after use, hidden sends a last seen; the listener's pointer guard on trusted moves;
-  `closeStaleAlerts`; the endpoint "my other devices" sends; a redundant worker; on and off);
+  `closeStaleAlerts`; a look for a newer worker at each registration; the endpoint "my other devices" sends; a redundant worker; on and off);
   `PhoneAlertsSettings.browser.test.tsx` (no number, counted again, the three toast titles);
   `ChatView.fork.browser.test.tsx` "tells the server a press in the chat is a seen of the thread it
   shows" (the real chat and the app's own presence); `serviceWorker.test.ts` (the real
