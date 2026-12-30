@@ -161,10 +161,17 @@ export const joinReports = (reports: Iterable<Report>): Record<string, FileRun> 
   return files;
 };
 
-/** The fork's reporter, by its path here: a worktree of another commit may not have it, or another one. */
-const REPORTER = NodePath.join(import.meta.dirname, "report.ts");
 /**
- * What `REPORTER` wrote to `path`, or null when that is no report of this version. Names and messages
+ * The fork's reporter, by its path here: a worktree of another commit may not have it, or another one. It
+ * goes first: Vitest's own renames an error's cause as it prints it, and one that causes itself breaks
+ * it, and then no reporter after it is called.
+ */
+export const REPORTERS = [
+  `--reporter=${NodePath.join(import.meta.dirname, "report.ts")}`,
+  "--reporter=default",
+];
+/**
+ * What the reporter wrote to `path`, or null when that is no report of this version. Names and messages
  * lose `root`, so one worktree's compare with another's.
  */
 export const readReport = (
@@ -278,8 +285,7 @@ const runTests = async (
       [
         // A cached task runs under Vite+'s file tracer, a dylib that breaks Apple's own binaries on macOS.
         ...(pkg === null ? ["test", "run"] : ["run", "--no-cache", "--filter", pkg, "test"]),
-        "--reporter=default",
-        `--reporter=${REPORTER}`,
+        ...REPORTERS,
         ...args,
       ],
       { cwd: root, env: { ...nodeEnv(root), FORK_REPORT: report } },
