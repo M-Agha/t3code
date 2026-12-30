@@ -1340,6 +1340,15 @@ GitHub's Mac 3 still waits for a runner: not read, its files run here.
       onGitHub([{ ...both, name: "Server 1" }], {}, "HEAD^1");
       expect(says()).toMatch(/^1\n/);
 
+      // A step that never ended says so beside an error that was there before.
+      onGitHub([{ ...green, homeless: "Error: loose after 9 ms" }], {}, "HEAD^1");
+      onGitHub([{ ...green, homeless: both.homeless, openStep: "Upload" }]);
+      const open = says();
+      expect(open).toMatch(/^1\n/);
+      expect(open).toContain(
+        `- [ ] GitHub's Packages has a step "Upload" that did not end: ${rerun}\n`,
+      );
+
       // One that nothing explains has no words to compare.
       const mute = { ...green, conclusion: "failure" };
       onGitHub([mute], {}, "HEAD^1");
@@ -1361,6 +1370,7 @@ GitHub's Mac 3 still waits for a runner: not read, its files run here.
         [{ again: null }, "wrote no report"],
         [{ again: {} }, "reported no test file"],
         [{ again, exit: 1 }, "exited 1 and named no failure"],
+        [{ again, exit: null }, "exited on a signal and named no failure"],
       ] as const) {
         onGitHub([{ name: "Packages", files, ...other }]);
         const { status, out } = verify(["--resume"]);
