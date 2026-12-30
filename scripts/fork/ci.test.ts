@@ -90,7 +90,7 @@ describe("whether GitHub's run can stand in for the suite", () => {
           ],
         },
       },
-      "its job Server 1 has no report",
+      "its job Server 1 has no report of its last attempt: where that expired, gh run rerun 7 makes it again",
     ],
     [
       "a report an earlier attempt of the job left",

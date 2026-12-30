@@ -773,18 +773,24 @@ PATH='${process.env.PATH}' exec git "$@"
       });
       const line =
         "- [ ] b: an error outside every test that names no file: Error: loose: read its output above, then verify --resume, or name it with --dropped 'b'.\n";
-      for (const args of [[], ["--resume"], ["--resume", "--dropped", "a"]]) {
+      const accepted =
+        /== Accepted with --dropped[^\n]*\n {2}- \[ \] b: an error outside every test that names no file: Error: loose\n/;
+      // The name accepts what was read: it leaves out no first run, and no other package's again.
+      const first = verify(["--dropped", "b"]);
+      expect(first.status, first.out).toBe(0);
+      expect(first.out).toMatch(accepted);
+      for (const args of [["--resume"], ["--resume", "--dropped", "a"]]) {
+        NodeFS.writeFileSync(log, "");
         const { status, out } = verify(args);
         expect(status, out).toBe(1);
         expect(out).toContain(line);
+        expect(logged(log)).toEqual(["run b"]);
       }
       NodeFS.writeFileSync(log, "");
       const { status, out } = verify(["--resume", "--dropped", "b"]);
       expect(status, out).toBe(0);
       expect(logged(log)).toEqual([]);
-      expect(out).toMatch(
-        /== Accepted with --dropped[^\n]*\n {2}- \[ \] b: an error outside every test that names no file: Error: loose\n/,
-      );
+      expect(out).toMatch(accepted);
     });
   });
   it("runs a test file no package runs once from the root, but none of a vendored repo's", () => {
