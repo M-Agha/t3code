@@ -3807,7 +3807,7 @@ it("gives the fork's hook the open thread, its folder and draft, and the next se
     serverCompactionRows: [{ sourceItemId: compaction.id }],
     optimisticUserMessages: [],
     activeProviderThread: expect.objectContaining({ id: thread.providerThreads[0]!.id }),
-    pendingHandoff: null,
+    hasPendingHandoff: false,
     pendingHandoffSelection: CLAUDE_SELECTION,
     freshSessionPending: false,
   });
@@ -3815,9 +3815,9 @@ it("gives the fork's hook the open thread, its folder and draft, and the next se
   const { getComposerDraft, setModelSelection, setPrompt } = useComposerDraftStore.getState();
   const next = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
   await act(() => setModelSelection(threadRef, next, { explicit: true }));
-  await hook.expect({ pendingHandoff: expect.anything(), pendingHandoffSelection: next });
+  await hook.expect({ hasPendingHandoff: true, pendingHandoffSelection: next });
   await act(() => setModelSelection(threadRef, CLAUDE_SELECTION, { explicit: true }));
-  await hook.expect({ pendingHandoff: null, pendingHandoffSelection: CLAUDE_SELECTION });
+  await hook.expect({ hasPendingHandoff: false, pendingHandoffSelection: CLAUDE_SELECTION });
   const threadKey = scopedThreadKey(threadRef);
   await act(() => armFreshSession(threadKey));
   await hook.expect({ freshSessionPending: true });

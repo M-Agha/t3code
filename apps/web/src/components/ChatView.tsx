@@ -3133,7 +3133,7 @@ export default function ChatView(props: ChatViewProps) {
     serverCompactionRows,
     optimisticUserMessages,
     activeProviderThread,
-    pendingHandoff,
+    hasPendingHandoff,
     pendingHandoffSelection: pendingHandoffSelection ?? null,
     freshSessionPending,
     workspaceLayoutElement,

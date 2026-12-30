@@ -102,7 +102,7 @@ const serverInput: Input = {
   serverCompactionRows: [],
   optimisticUserMessages: [],
   activeProviderThread: null,
-  pendingHandoff: null,
+  hasPendingHandoff: false,
   pendingHandoffSelection: null,
   freshSessionPending: false,
   workspaceLayoutElement: null,
@@ -320,7 +320,7 @@ it("reads the prompt cache for the next send: warm, or cold by a handoff, /clear
   const compactedAt = DateTime.makeUnsafe("2026-01-01T00:10:00.000Z");
   const { base } = makeStreamingTimelineFixture();
   for (const [change, coldBecause] of [
-    [{ pendingHandoff: {} }, "handoff"],
+    [{ hasPendingHandoff: true }, "handoff"],
     [{ freshSessionPending: true }, "fresh"],
     [
       {
