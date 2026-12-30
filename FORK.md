@@ -4889,8 +4889,9 @@ script can; run it with node under the target's Node. Its `USAGE` line names the
   the commit's copy differs or the plugin wrote none.
 - `verify`'s modules are beside it: `verify.ts` (what to read, the quick checks, the tests that must
   run), `losses.ts` and `stopped.ts` (what an upgrade lost, and what `--dropped` accepts), `checks.ts`
-  (check:changed and the catalogs), `suite.ts` (the suite, its width, whose failure it is) and `ci.ts`
-  (GitHub's run of the commit in the suite's place).
+  (check:changed and the catalogs), `suite.ts` (the suite, its width, whose failure it is), `report.ts`
+  (the Vitest reporter both that and GitHub's run use) and `ci.ts` (GitHub's run of the commit in the
+  suite's place).
 
 Read the plan before every upgrade. Its test, `scripts/fork/upstream-sync.test.ts`, runs from the
 repo root (`vp test run scripts/fork/upstream-sync.test.ts`) or from `scripts/` through the
@@ -5449,20 +5450,22 @@ it fails instead. The steps below are what the script encodes and what stays a p
    - **GitHub's run in the suite's place:** a green run does not replace `verify` (the workflow's
      header says what it leaves out); it shortens it. With a finished `fork-tests.yml` run of exactly
      this commit, `verify` reads its reports by test name and runs here only the files it skipped a
-     test of (macOS's own, and `scripts/fork/ownDocument.test.ts`, which needs the base's tag to find
-     a fork web file without its opening comment) or did not report. A run with a job missing,
-     cancelled or without its report is named, and the suite runs here; one still going stops
-     `verify`, to go on with `--resume`. Its jobs on GitHub's Macs (`mac`) are not read: their files
-     skip in the other jobs, so they run here, and `verify` prints what became of each job. One that
-     got no runner, or still waits for one, holds nothing up. One that ran and did not end in
-     success fails `verify` until a later one of its name passes, in any attempt or run of the
-     commit; so does a red Linux job whose report cannot be read. Read it, then run it again with the
-     command the line names, or name it with `--dropped '<job>'` when no runner comes. When gh does
-     not answer, no one can say that no job is red: `--resume` once it does, or `--dropped jobs`.
-     When a Linux job is red while a Mac's still waits, its log cannot be read yet: `verify` says so
-     and names `gh run cancel <run>`. A test that failed there and passes here alone fails `verify`,
-     since only GitHub can settle it: rerun its failed jobs (`gh run rerun <run> --failed`), then
-     `verify --resume`. One that failed in GitHub's run of the old head too, with the same message
+     test of (macOS's own, and `scripts/fork/ownDocument.test.ts`, which needs the base's tag to find a
+     fork web file without its opening comment) or did not report. A run with a job missing, cancelled
+     or without its report is named, and the suite runs here, as it does when the reports are another
+     version's; one still going stops `verify`, to go on with `--resume`. Its jobs on GitHub's Macs
+     (`mac`) are not read: their files skip in the other jobs, so they run here, and `verify` prints
+     what became of each job. One that got no runner, or still waits for one, holds nothing up. One
+     that ran and did not end in success fails `verify` until a later one of its name passes, in any
+     attempt or run of the commit; so does a red Linux job whose report cannot be read. Read it, then
+     run it again with the command the line names, or name it with `--dropped '<job>'` when no runner
+     comes. When gh does not answer, no one can say that no job is red: `--resume` once it does, or
+     `--dropped jobs`. Each package of a job is judged by itself, by its exit code and its report,
+     whatever another one failed on. One that wrote no report, or failed and names no failure, fails
+     `verify`; so do an error that names no test file and a failed step beside the tests. Run the job
+     again, or name it with `--dropped '<job>'`. A test that failed there and passes here alone fails
+     `verify`, since only GitHub can settle it: rerun its failed jobs (`gh run rerun <run> --failed`),
+     then `verify --resume`. One that failed in GitHub's run of the old head too, with the same message
      (at the same line of a test file nobody edited in between), was red there before the merge: it
      passes, on a list of its own. Both hold too for a test this Mac skips, here and at the target.
      Without a readable run of the old head it cannot be told apart and fails: `gh run rerun <old
@@ -5481,7 +5484,11 @@ it fails instead. The steps below are what the script encodes and what stays a p
      that is lost, and fails `verify`, as does a commit that gives no report. What passed at both,
      upstream broke; its line says so, as it says where the old head has no test of the name. A
      failure whose test passes only in company is new. A test that failed with two messages is
-     sorted by each.
+     sorted by each, and so is each error outside a file's tests: one that the old head did not have in
+     the same words, at the same line, is a fix that may be lost, unless the base's file had no error.
+   - **What a run said** comes from the fork's own Vitest reporter, `scripts/fork/report.ts`, in the
+     other commits' worktrees and on GitHub too; no text output of a test run is read. Vitest's own JSON
+     report keeps one error of a file, none of a `describe`'s hook and none that no test caught.
    - **Tests that stopped running.** A skip, a gate, a config or a shorter table keeps the suite
      green. A test that ran both before the merge and at the target, and does not run here, fails
      `verify`; so does one that ran on one side alone, unless the base ran it too: the other side then

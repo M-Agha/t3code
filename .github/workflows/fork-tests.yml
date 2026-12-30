@@ -58,14 +58,16 @@ jobs:
       - name: Test
         run: scripts/fork/ci-tests.sh "$RUNNER_TEMP/reports" t3 --shard ${{ matrix.shard }}/${{ strategy.job-total }}
 
-      # Test names and failures as JSON, to compare with the Mac's run by name.
+      # What verify reads in place of the Mac's own run: each package's report and exit code.
       - &reports
         name: Upload test reports
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: reports-${{ github.job }}-${{ matrix.shard || 'all' }}
-          path: ${{ runner.temp }}/reports/*.json
+          path: |
+            ${{ runner.temp }}/reports/*.json
+            ${{ runner.temp }}/reports/*.exit
           if-no-files-found: ignore
           retention-days: 7
 

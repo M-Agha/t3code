@@ -9,17 +9,16 @@ import { afterEach, assert, beforeEach, describe, it } from "vite-plus/test";
 const SCRIPT = NodePath.join(import.meta.dirname, "ci-tests.sh");
 
 // Stands in for vp, and writes each call to `calls`. `--dry-run` names the packages; a package's line in
-// PACKAGES says how many test files it reports ("-": it writes no report) and its exit code. A filter it
-// does not know matches nothing, as in vp. `peak` gets how many packages ran as each one started.
+// PACKAGES says how many test files it reports ("-": it writes no report) and its exit code ("-": its
+// shell is killed with it). A filter it does not know matches nothing, as in vp. `peak` gets how many packages ran as each one started.
 const FAKE_VP = `#!/usr/bin/env bash
 here=$(dirname "$0")
 echo "$*" >> "$here/calls"
 if [[ " $* " == *" --dry-run "* ]]; then echo "$PLAN"; exit 0; fi
-strict=0 filter= out=
+strict=0 filter=
 for arg in "$@"; do
   [ "$previous" = --filter ] && filter=$arg
   [ "$arg" = --fail-if-no-match ] && strict=1
-  case $arg in --outputFile.json=*) out=\${arg#*=} ;; esac
   previous=$arg
 done
 while read -r name files code; do
@@ -29,7 +28,8 @@ while read -r name files code; do
   sleep 0.3
   rmdir "$here/running/$$"
   echo "ran $name é"
-  [ "$files" = - ] || jq -n --argjson n "$files" '{testResults: [range($n) | {name: "x"}]}' > "$out"
+  [ "$files" = - ] || jq -n --argjson n "$files" '{files: [range($n) | {file: "x"}]}' > "$FORK_REPORT"
+  [ "$code" = - ] && kill -9 $PPID
   exit "$code"
 done <<< "$PACKAGES"
 exit "$strict"
@@ -44,6 +44,10 @@ afterEach(() => NodeFS.rmSync(folder, { recursive: true, force: true }));
 
 const lines = (name: string) =>
   NodeFS.readFileSync(NodePath.join(folder, name), "utf8").trim().split("\n");
+const exitOf = (label: string) => {
+  const path = NodePath.join(folder, `reports/${label}.exit`);
+  return NodeFS.existsSync(path) ? NodeFS.readFileSync(path, "utf8") : null;
+};
 
 // The one way in: without the fake first on PATH the script would run the real suites.
 const runAgain = (packages: ReadonlyArray<string>, ...args: ReadonlyArray<string>) => {
@@ -60,7 +64,7 @@ const runAgain = (packages: ReadonlyArray<string>, ...args: ReadonlyArray<string
       PACKAGES: packages.join("\n"),
     },
   });
-  return { exit: done.status, out: done.stdout + done.stderr };
+  return { exit: done.status, out: done.stdout + done.stderr, stdout: done.stdout };
 };
 
 const run: typeof runAgain = (packages, ...args) => {
@@ -74,8 +78,9 @@ describe("ci-tests.sh", () => {
     assert.equal(exit, 0, out);
     assert.deepEqual(lines("calls"), [
       "run --no-cache --fail-if-no-match --filter t3 test --shard 1/8 --reporter=default " +
-        `--reporter=json --outputFile.json=${NodeFS.realpathSync(folder)}/reports/t3.json`,
+        `--reporter=${NodePath.join(import.meta.dirname, "report.ts")}`,
     ]);
+    assert.equal(exitOf("t3"), "0\n");
     assert.include(out, "ran t3 \\xe9\n");
   });
 
@@ -121,16 +126,26 @@ describe("ci-tests.sh", () => {
   });
 
   it("runs every package even after one fails, and names each that did", () => {
-    const packages = ["./a 1 1", "./b 1 0", "./c 0 0", "./d 1 0", "./e/f 1 0", "./g 1 7"];
-    const { exit, out } = run(packages);
+    const packages = ["./a 1 1", "./b 1 0", "./c 0 0", "./d 1 -", "./e/f 1 0", "./g 1 7"];
+    const { exit, out, stdout } = run(packages);
     assert.equal(exit, 1);
     for (const name of ["./a", "./b", "./c", "./d", "./e/f", "./g"])
       assert.include(out, `ran ${name} `);
-    const failed = out.slice(out.indexOf("Failed:")).trim().split("\n").slice(1).sort();
+    const failed = stdout.slice(stdout.indexOf("Failed:")).trim().split("\n").slice(1).sort();
     assert.deepEqual(failed, [
       "a: its test script exited 1",
       "c: it reported no test file",
+      "d: its test script exited without a code",
       "g: its test script exited 7",
+    ]);
+    // What verify judges each package by, beside its report.
+    assert.deepEqual(["a", "b", "c", "d", "e_f", "g"].map(exitOf), [
+      "1\n",
+      "0\n",
+      "0\n",
+      "",
+      "0\n",
+      "7\n",
     ]);
   });
 
