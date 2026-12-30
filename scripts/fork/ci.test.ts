@@ -331,6 +331,8 @@ describe("what GitHub leaves to the Mac", () => {
       skipped: ["todo"],
       failed: [...failed, { test: "w", message: "n" }],
       errors: [],
+      // Once each, though `z` passed in one run and failed in the other.
+      ran: ["x", "z", "y", "w"],
     });
     expect(
       joinRuns({ ...none, errors: ["one", "two"] }, { ...none, errors: ["two", "three"] }).errors,
