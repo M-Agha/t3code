@@ -928,7 +928,7 @@ describe("verify fails on a failure it cannot lay on upstream", () => {
       ]);
       const { status, out } = verify([]);
       expect(status, out).toBe(1);
-      expect(out).toMatch(/1 that failed on GitHub[^\n]*\n[^\n]*a\.test\.ts > adds/);
+      expect(out).toMatch(/1 that failed on GitHub[^\n]*\n[^\n]*a\.test\.ts::adds: /);
     });
   });
 });
