@@ -42,7 +42,7 @@ const actions = {
   focusLine: () => {},
   removeLine: () => {},
   replaceLine: () => false,
-  draft: "",
+  draftTarget: threadRef,
   answeringPendingInput: false,
   editingQueuedRun: false,
   inDraft: {},

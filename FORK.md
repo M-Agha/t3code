@@ -2340,7 +2340,7 @@ The owner's parked note asked for a "pin messages panel"; they approved this des
   `threadDecisions.logic.test.ts`), so `<key>` stays. The row is one button that names the line,
   author and age, with Unpin beside it. Unpin moves focus to
   the next row, else the one before, else the Pinned tab (the
-  Tracker's `useFocusAfter`, cancelled when the Unpin fails; the tab bar is
+  Tracker's `useFocusAfter`, asked once the Unpin succeeds; the tab bar is
   `data-tracker-row="tabs"`). With no pins it says how to pin. The draft bar stays under it, as under
   Decisions.
 - **The jump:** an agent message goes through the Tracker's Show in the chat (`useShowReply`, T3's

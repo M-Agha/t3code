@@ -1177,7 +1177,7 @@ function DraftLineCode(props: { readonly line: string }) {
   );
 }
 
-/** Where focus goes once an action re-renders the panel: a row, and its controls in order of preference. */
+/** Where focus goes after an action: a row, and its controls in order of preference. */
 interface FocusTarget {
   readonly row: string;
   readonly controls: ReadonlyArray<string>;
@@ -1188,39 +1188,27 @@ interface FocusTarget {
  * brings Accept back), so a keyboard user can go on to the next row. Rows carry `data-tracker-row`,
  * controls `data-tracker-control`.
  */
-const FocusAfterContext = createContext<(target: FocusTarget) => () => void>(() => () => {});
+const FocusAfterContext = createContext<(target: FocusTarget) => void>(() => {});
 
 function useFocusAfter(panelRef: RefObject<HTMLElement | null>) {
-  const pending = useRef<FocusTarget | null>(null);
+  // State, so that asking renders the panel: what the action changed can be the row's alone. Each request
+  // is settled in that render, so one that finds no control moves no focus later.
+  const [target, focusAfter] = useState<FocusTarget | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves DOM focus to a control the last action's re-render brought in
   useLayoutEffect(() => {
-    const target = pending.current;
     const panel = panelRef.current;
     if (target === null || panel === null) return;
     // Focus that fell to the body with the clicked control is the panel's to move; anywhere else,
     // the user moved it.
     const active = panel.ownerDocument.activeElement;
-    if (active !== null && active !== panel.ownerDocument.body && !panel.contains(active)) {
-      pending.current = null;
-      return;
-    }
+    if (active !== null && active !== panel.ownerDocument.body && !panel.contains(active)) return;
     const row = panel.querySelector(`[data-tracker-row="${CSS.escape(target.row)}"]`);
     const named = target.controls.flatMap((control) => [
       ...(row?.querySelectorAll<HTMLElement>(`[data-tracker-control="${control}"]`) ?? []),
     ]);
-    if (named.length === 0) return;
-    // Once the row shows its controls the target is spent, even when every one is disabled (an answer
-    // a "Go with your picks" line holds, or T3's own question waiting): focus must not jump there later.
-    pending.current = null;
     named.find((element) => !element.matches(":disabled"))?.focus();
-  });
-  // Returns its cancel, for an action that fails and so leaves the control in place.
-  return (target: FocusTarget) => {
-    pending.current = target;
-    return () => {
-      if (pending.current === target) pending.current = null;
-    };
-  };
+  }, [panelRef, target]);
+  return focusAfter;
 }
 
 /** The bar under the tabs: a tab's counts, and its mode's control. */
@@ -1855,14 +1843,7 @@ function UnreadLinesBar(props: {
   const shown = [...unreadable, ...otherPick];
   const dismiss = (line: ThreadDecisionUnreadLine) => {
     const key = keyOf(line);
-    // The row leaves with the snapshot: the next row's Dismiss (else the one before's) takes focus, or
-    // the Questions tab.
     const next = neighbourOf(shown.map(keyOf), key);
-    const cancelFocus = focusAfter(
-      next === null
-        ? { row: "tabs", controls: ["questions"] }
-        : { row: next, controls: ["dismiss"] },
-    );
     setPending((current) => new Set(current).add(key));
     void dismissLine({
       environmentId: props.threadRef.environmentId,
@@ -1877,8 +1858,14 @@ function UnreadLinesBar(props: {
         rest.delete(key);
         return rest;
       });
-      // A failed dismiss was reported, and the row stays: focus must not move on some later render.
-      if (result._tag !== "Success") cancelFocus();
+      // A failed dismiss was reported, and the row stays with its focus.
+      if (result._tag !== "Success") return;
+      // The next row's Dismiss (else the one before's) takes focus, or the Questions tab.
+      focusAfter(
+        next === null
+          ? { row: "tabs", controls: ["questions"] }
+          : { row: next, controls: ["dismiss"] },
+      );
     });
   };
   const unreadableHeading = `Could not read ${plural(unreadable.length, "label line")}`;
@@ -2538,13 +2525,14 @@ function DecisionsTab(props: {
   readonly snapshot: ThreadDecisionsSnapshot | null;
   readonly actions: ThreadDecisionActions;
   readonly reopen: ReopenWithUndo;
+  /** The count on the tab. */
+  readonly toReview: number;
 }) {
-  const { threadRef, snapshot, actions, reopen } = props;
+  const { threadRef, snapshot, actions, reopen, toReview } = props;
   const canReopen = useAtomValue(
     serverEnvironment.reopenThreadDecision.permissionAtom(threadRef.environmentId),
   );
   const showReply = useShowReply(threadRef);
-  const toReview = useOfDraft(actions.draftTarget, (draft) => choicesToReview(snapshot, draft));
   const vetoesInDraft = useOfDraft(
     actions.draftTarget,
     (draft) =>
@@ -2762,17 +2750,17 @@ function PinnedTab(props: {
     startJump(scopedThreadKey(threadRef), pin.messageId);
   };
   const unpin = (pin: ThreadPinnedMessage) => {
-    // The row leaves with the snapshot: the next row (else the one before) takes focus, or the tab.
     const next = neighbourOf(
       pinned.map((row) => row.messageId),
       pin.messageId,
     );
-    const cancelFocus = focusAfter(
-      next === null ? { row: "tabs", controls: ["pinned"] } : { row: next, controls: ["show"] },
-    );
     void setPinned(threadRef, pin.messageId, false, pin.kind).then((done) => {
-      // The row stays, so focus must not move on some later render.
-      if (!done) cancelFocus();
+      // A failed Unpin keeps its row, and focus on it.
+      if (!done) return;
+      // The next row (else the one before) takes focus, or the tab.
+      focusAfter(
+        next === null ? { row: "tabs", controls: ["pinned"] } : { row: next, controls: ["show"] },
+      );
     });
   };
   if (pinned.length === 0) {
@@ -2950,6 +2938,7 @@ export function ThreadDecisionsPanel(props: {
             snapshot={snapshot}
             actions={actions}
             reopen={reopen}
+            toReview={counts.decisions}
           />
         ) : (
           <>

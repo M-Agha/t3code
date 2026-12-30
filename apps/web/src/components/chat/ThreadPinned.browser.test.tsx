@@ -693,6 +693,28 @@ it("unpins from the tab, moving focus to the next row, and to the tab once none 
   await expect.element(screen.getByRole("button", { name: "Pinned", exact: true })).toHaveFocus();
 });
 
+it("leaves focus where the owner went before the server took the Unpin", async () => {
+  reset([U1, A1]);
+  const accepted = Promise.withResolvers<{ _tag: "Success"; value: undefined }>();
+  state.setPinned.mockReturnValue(accepted.promise);
+  useDecisionsPanelTab.setState({ tab: "pinned" });
+  await using screen = await render(
+    <>
+      <textarea aria-label="Message" />
+      <Tracker entries={[]} rows={[]} history={history(false)} onScroll={() => {}} />
+    </>,
+  );
+  await screen.getByRole("button", { name: "Unpin: Ship it now" }).click();
+  const message = screen.getByRole("textbox", { name: "Message" });
+  await message.click();
+  await act(async () => accepted.resolve({ _tag: "Success", value: undefined }));
+  await pinsAre([A1]);
+  await expect
+    .element(screen.getByRole("button", { name: "Unpin: Ship it now" }))
+    .not.toBeInTheDocument();
+  await expect.element(message).toHaveFocus();
+});
+
 it("says so when Unpin fails, and moves no focus later", async () => {
   reset([U1, A1]);
   state.setPinned.mockResolvedValue(refused("Server unreachable"));

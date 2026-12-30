@@ -349,6 +349,15 @@ it("another answer on the card rewrites its question's line in place, by click o
   app.setDraft("Go with your picks");
   await expect.element(pick).toHaveAttribute("aria-pressed", "true");
   await expect.element(other).toBeDisabled();
+
+  // Typed on, the line itself is all that changes: another answer takes the place of what it reads now.
+  app.setDraft("Q7: whichever");
+  await page.viewport(1400, 900);
+  await userEvent.click(editor());
+  await userEvent.keyboard("{Control>}{End}{/Control}s");
+  await vi.waitFor(() => expect(app.draft()).toBe("Q7: whichevers"));
+  await other.click();
+  await vi.waitFor(() => expect(app.draft()).toBe("Q7: Postgres"));
 });
 
 it("a first answer on the card moves it on; changing a drafted one keeps it on that question", async () => {
@@ -886,9 +895,14 @@ it("Select mode's preview shows the lines it adds, below a long draft, and takes
 });
 
 it("answering in the Tracker keeps focus there, on the row's next control", async () => {
-  await using app = await openThread(threadWithHistory("thread-decision-focus", 1), undefined, {
-    decidedWithoutAsking: [decided("Kept the old index.", 0)],
-  });
+  const thread = threadWithHistory("thread-decision-focus", 1);
+  const older = MessageId.make("older-reply");
+  const decidedWithoutAsking = [
+    decided("Kept the old index.", 0),
+    // The panel counts the newest reply's choices alone, so nothing it shows changes for this one.
+    { ...decided("Named it cache.", 0), messageId: older },
+  ];
+  await using app = await openThread(thread, undefined, { decidedWithoutAsking });
   await openTracker();
   await tracker.accept("Q4", "yes").click();
   await vi.waitFor(() => expect(app.draft()).toBe("Q4: yes"));
@@ -904,11 +918,48 @@ it("answering in the Tracker keeps focus there, on the row's next control", asyn
   await expect.element(option("Select")).toHaveFocus();
 
   await page.getByRole("button", { name: /^Decisions/ }).click();
-  await option("Veto: Kept the old index. (adds to your draft)").click();
-  const remove = option("Remove the veto from your draft: Kept the old index.");
-  await expect.element(remove).toHaveFocus();
-  await remove.click();
-  await expect.element(option("Veto: Kept the old index. (adds to your draft)")).toHaveFocus();
+  const veto = (choice: string) => option(`Veto: ${choice} (adds to your draft)`);
+  const remove = (choice: string) => option(`Remove the veto from your draft: ${choice}`);
+  app.setDraft("");
+  for (const choice of ["Kept the old index.", "Named it cache."]) {
+    await veto(choice).click();
+    await expect.element(remove(choice)).toHaveFocus();
+    await remove(choice).click();
+    await expect.element(veto(choice)).toHaveFocus();
+  }
+
+  // The next snapshot moves no focus.
+  await veto("Named it cache.").click();
+  const elsewhere = veto("Kept the old index.");
+  (elsewhere.element() as HTMLElement).focus();
+  app.push(
+    snapshotFor(thread, {
+      decidedWithoutAsking: [
+        ...decidedWithoutAsking,
+        { ...decided("Left the flag on.", 1), messageId: older },
+      ],
+    }),
+  );
+  await expect.element(veto("Left the flag on.")).toBeInTheDocument();
+  await expect.element(elsewhere).toHaveFocus();
+});
+
+it("focus after a Dismiss passes over a row's disabled control to the next one", async () => {
+  using _dismiss = answerRpc(WS_METHODS.threadDecisionsDismiss, () => Effect.void);
+  await using app = await openThread(
+    threadWithHistory("thread-decision-focus-next", 1),
+    undefined,
+    {
+      questions: [open("Q4", "yes", "a"), asked("Q7"), asked("Q8")],
+    },
+  );
+  await openTracker();
+  // One line answers both, so Q7's own answers wait and only Edit in composer is left.
+  app.setDraft("Q7 and Q8: Postgres");
+  await expect.element(page.getByRole("button", { name: /^Q7: Postgres/ })).toBeDisabled();
+  // The Tracker's: the card has one of the same name, and comes first.
+  await dismissCard("Q4").last().click();
+  await expect.element(option("Edit the line that answers Q7 in the composer")).toHaveFocus();
 });
 
 it("Select mode ends once nothing is left to select", async () => {
@@ -982,6 +1033,7 @@ it("typing on in a line the draft already holds changes what each part of the Tr
     questions: [open("Q4", "yes", "a"), open("Q5", "no", "b"), asked("Q7")],
     decidedWithoutAsking: [
       decided("Kept the old index.", 0),
+      decided("Left the flag on.", 1),
       { ...decided("Named it cache.", 0), messageId: MessageId.make("older-reply") },
     ],
   });
@@ -1007,6 +1059,11 @@ it("typing on in a line the draft already holds changes what each part of the Tr
   await expect.element(typed).toHaveAttribute("aria-pressed", "false");
   await page.getByRole("button", { name: /^Q7: SQLite/ }).click();
   await vi.waitFor(() => expect(app.draft()).toBe("Q7: SQLite"));
+  // Only the option changes here: the first line closes the question before and after.
+  app.setDraft("go with your picks\nQ4 and Q7: Post");
+  await expect.element(typed).toHaveAttribute("aria-pressed", "false");
+  app.setDraft("go with your picks\nQ4 and Q7: Postgres");
+  await expect.element(typed).toHaveAttribute("aria-pressed", "true");
 
   app.setDraft("Keep");
   await option("Select").click();
@@ -1015,12 +1072,26 @@ it("typing on in a line the draft already holds changes what each part of the Tr
   app.setDraft("Keep this");
   await shows("Keep this");
 
-  await page.getByRole("button", { name: "Decisions, 1 choice to review" }).click();
-  app.setDraft("Keep this\nVeto: Named it cache.");
-  await expect
-    .element(option("Remove the veto from your draft: Named it cache."))
-    .toBeInTheDocument();
-  await shows("1 veto in draft");
+  await page.getByRole("button", { name: "Decisions, 2 choices to review" }).click();
+  // One veto in the draft at every step, so after the first the vetoes' count draws nothing again.
+  const holdsVetoOf = async (vetoed: string, others: ReadonlyArray<string>, toReview: string) => {
+    app.setDraft(`Keep this\nVeto: ${vetoed}`);
+    const remove = (choice: string) => option(`Remove the veto from your draft: ${choice}`);
+    await expect.element(remove(vetoed)).toBeInTheDocument();
+    for (const other of others) await expect.element(remove(other)).not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole("button", { name: `Decisions, ${toReview}`, exact: true }))
+      .toBeInTheDocument();
+    await shows(toReview);
+    await shows("1 veto in draft");
+    await shows("1 veto + other text");
+  };
+  const [kept, left, named] = ["Kept the old index.", "Left the flag on.", "Named it cache."];
+  // An older reply's: the count on the tab stays.
+  await holdsVetoOf(named, [kept, left], "2 choices to review");
+  await holdsVetoOf(kept, [left, named], "1 choice to review");
+  // Both in the newest reply: only the two rows change.
+  await holdsVetoOf(left, [kept, named], "1 choice to review");
 });
 
 /** Q3 answered, on the Tracker's Decisions tab, with the page's clock faked from here on. */
