@@ -236,6 +236,14 @@ describe("whose failure it is", () => {
       [one, run({ skipped: ["t"], failed: failed("t") })],
     ] as const)
       expect(sort(here, here, there)).toEqual({ ...none, otherwise: ["t"] });
+    // Nor by that of one test, of a file that two projects run, which passes in one and fails in the other.
+    const joined = joinRuns(run({ passed: ["t"] }), one);
+    const [runs, at] = [[{ pkg: "a", file: "f", run: one }], { "a: f": one }];
+    const { upstream, otherwise } = sortFailures(runs, at, { "a: f": joined }, {}, { f: one });
+    expect(upstream).toEqual([]);
+    expect(otherwise.map(({ there }) => there)).toEqual([
+      "m, by a name that two tests share, or one that two runs differ on",
+    ]);
   });
   it("leaves to GitHub what only it said, of a test that passes here or that nothing here runs", () => {
     const linux = run({ failed: [{ test: "t", message: "on Linux" }] });

@@ -212,7 +212,7 @@ export const stoppedTests = async (options: {
 export interface Doubted extends Sorted {
   readonly why: string;
 }
-/** Whether a test passed, by a name that no other test of the file has. */
+/** Whether a test passed, and no other of its name did anything, nor the same one in another run. */
 const passedAlone = (run: FileRun, test: string): boolean =>
   run.passed.includes(test) && countOf(run, test) === 1;
 /**
@@ -300,7 +300,7 @@ export const lostFixes = async (options: {
           test === null
             ? "the file had none in these words, lines included, before the merge, and the base has one"
             : base?.passed.includes(test)
-              ? "two tests had its name before the merge, and one may have been mended"
+              ? "two tests had its name before the merge, or two runs of one differed, and one may have been mended"
               : "it passed before the merge, and not at the base",
       });
   }
