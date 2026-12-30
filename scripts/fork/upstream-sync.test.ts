@@ -931,6 +931,10 @@ describe("plan, in a repo of its own", () => {
         "not on upstream/main's history",
       );
       expect(refused("--tagret", NEW)).toMatch(/plan does not take --tagret\nusage: /);
+      // Every kind of name that a line of verify's can ask for.
+      expect(refused("--tagret", NEW)).toContain(
+        "--dropped <path>[::<test>]|<step>|<job>|<package>",
+      );
     });
   });
 });
