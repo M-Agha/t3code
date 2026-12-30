@@ -12,6 +12,7 @@ import {
   ChevronDownIcon,
   CircleSlashIcon,
   ClapperboardIcon,
+  ExternalLinkIcon,
   EyeIcon,
   EyeOffIcon,
   FileTextIcon,
@@ -206,6 +207,8 @@ function ArtifactRow(props: {
       <a
         href={artifact.url}
         className={cn(
+          // Over the row's own padding on touch, where a finger has 44 px of it.
+          "pointer-coarse:-my-1 pointer-coarse:py-1",
           "flex min-w-0 flex-1 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
           muted && "text-muted-foreground",
         )}
@@ -234,7 +237,7 @@ function ArtifactRow(props: {
             <Button
               variant="ghost"
               size="icon-micro"
-              className="relative"
+              className="relative pointer-coarse:hidden"
               aria-label={`Open in browser: ${title}`}
               onClick={() => actions.openInBrowser(artifact)}
             />
@@ -248,7 +251,7 @@ function ArtifactRow(props: {
             <Button
               variant="ghost"
               size="icon-micro"
-              className="relative"
+              className="relative pointer-coarse:hidden"
               aria-label={`Copy link: ${title}`}
               onClick={() => actions.copyLink(artifact)}
             />
@@ -285,6 +288,10 @@ function ArtifactRow(props: {
             <MenuItem onClick={(event) => actions.open(artifact, event)}>
               <ArrowUpRightIcon className="size-3.5" />
               Open
+            </MenuItem>
+            <MenuItem onClick={() => actions.openInBrowser(artifact)}>
+              <ExternalLinkIcon className="size-3.5" />
+              Open in browser
             </MenuItem>
             <MenuItem onClick={() => actions.copyLink(artifact)}>
               <LinkIcon className="size-3.5" />
@@ -663,7 +670,7 @@ export function ThreadArtifactsPanel(props: { readonly threadRef: ScopedThreadRe
           />
         </div>
       </ScrollArea>
-      <footer className="flex items-center justify-between border-t border-border/60 px-2 py-1.5 text-2xs text-muted-foreground">
+      <footer className="flex items-center justify-between border-t border-border/60 px-2 py-1.5 text-2xs text-muted-foreground pointer-coarse:py-2.5">
         <span>{artifactCounts(groups)}</span>
         {canLink ? (
           <Button ref={linkButtonRef} size="xs" variant="ghost" onClick={() => setLinking(true)}>

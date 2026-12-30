@@ -7,8 +7,10 @@ import { MessageId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { CatchUpReading } from "@t3tools/contracts/catchUp";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type {
+  ThreadArtifact,
   ThreadDecisionQuestion,
   ThreadDecisionsSnapshot,
+  ThreadParkedItem,
 } from "@t3tools/contracts/threadDecisions";
 import * as Schema from "effect/Schema";
 import { expect } from "vite-plus/test";
@@ -88,9 +90,45 @@ const question = (names: Names, label: string, oneWay = false): ThreadDecisionQu
   staleAfter: null,
 });
 
+const artifact = (id: string, rest: Partial<ThreadArtifact>): ThreadArtifact => ({
+  id,
+  url: `https://claude.ai/artifact/${id}`,
+  title: null,
+  description: null,
+  mentionedOnly: false,
+  updatedAt: AT,
+  linkedByUser: false,
+  type: { kind: "page", format: "markdown" },
+  notFoundAt: null,
+  ...rest,
+});
+const artifactsOf = (names: Names) => [
+  artifact("plan", { title: names.thread, description: names.keyWords }),
+  artifact("notes", { title: names.file }),
+  artifact("linked", { title: names.keyWords, linkedByUser: true, type: null }),
+  artifact("gone", { title: "Limits", notFoundAt: AT }),
+];
+const parkedItem = (id: number, rest: Partial<ThreadParkedItem>): ThreadParkedItem => ({
+  id,
+  kind: "agent",
+  text: "Rename it",
+  state: "open",
+  parkedBy: "user",
+  createdAt: AT,
+  updatedAt: AT,
+  resolvedAt: null,
+  ...rest,
+});
+const parkedOf = (names: Names) => [
+  parkedItem(1, { text: `Find out ${names.keyWords}` }),
+  parkedItem(2, { text: names.file }),
+  parkedItem(3, { kind: "me", text: names.thread, parkedBy: "agent" }),
+];
+
 const decisionsOf = (
   thread: FakeThread,
   questions: ThreadDecisionQuestion[],
+  rest: Partial<ThreadDecisionsSnapshot> = {},
 ): ThreadDecisionsSnapshot => ({
   threadId: thread.id,
   questions,
@@ -107,6 +145,7 @@ const decisionsOf = (
   readBack: null,
   pinned: [],
   unreadLines: [],
+  ...rest,
 });
 
 const readCatchUp = Schema.decodeUnknownSync(CatchUpReading);
@@ -159,7 +198,7 @@ export interface Closer {
 /** `<left> | <right>` that may stand closer. */
 export const CLOSER: ReadonlyArray<Closer> = [
   // A tab and the cross in it are one thing to the eye.
-  { pair: /^Close Tracker \| Tracker$/, least: 2, at: "tracker" },
+  { pair: /^Close (Tracker|Artifacts|Parked) \| \1(, \d+)?$/, least: 2, at: "tracker" },
 ];
 /** Drawn as a line at an edge at most, so what stands beside it has nothing to touch. */
 export const NOT_BESIDE = /^Resize Sidebar$/;
@@ -265,8 +304,20 @@ export const SMALL: ReadonlyArray<{
   {
     because: "the panel's tab and the cross in it are upstream's",
     controls: [
-      { names: /^Close Tracker$/, least: [16, 16], at: "tracker" },
-      { names: /^Tracker$/, least: [44, 24], at: "tracker" },
+      { names: /^Close (Tracker|Artifacts|Parked)$/, least: [16, 16], at: "tracker" },
+      { names: /^(Tracker|Artifacts|Parked)(, \d+)?$/, least: [44, 24], at: "tracker" },
+    ],
+  },
+  {
+    because:
+      "it stands on its row's last line, and its 44 px are the row's: from the foot up, not round its middle",
+    controls: [
+      {
+        names: /^Actions for/,
+        inside: "[data-thread-artifact], [data-thread-parked]",
+        least: [44, 35],
+        at: "artifacts",
+      },
     ],
   },
   {
@@ -321,6 +372,8 @@ export interface PhoneScreen {
   readonly thread?: (names: Names, id: string) => Partial<ForkFakeThread>;
   /** Labels of the thread's open questions. */
   readonly questions?: ReadonlyArray<string>;
+  /** What else the Tracker's stream says of the thread. */
+  readonly decisions?: (names: Names) => Partial<ThreadDecisionsSnapshot>;
   /** Default: the thread. */
   readonly path?: string;
   readonly draft?: (names: Names) => string;
@@ -369,8 +422,11 @@ const openComposer = async (at: At) => {
   if (isPhone(at)) await press("Expand composer");
 };
 
-const openTracker = ({ id }: ForkFakeThread) =>
-  act(() => useRightPanelStore.getState().open(scopeThreadRef(ENVIRONMENT_ID, id), "decisions"));
+const openPanel =
+  (kind: "decisions" | "artifacts" | "parked") => (at: { thread: ForkFakeThread }) =>
+    act(() =>
+      useRightPanelStore.getState().open(scopeThreadRef(ENVIRONMENT_ID, at.thread.id), kind),
+    );
 
 export const PHONE_SCREENS: ReadonlyArray<PhoneScreen> = [
   {
@@ -448,7 +504,7 @@ export const PHONE_SCREENS: ReadonlyArray<PhoneScreen> = [
     name: "chat-linked-beside-panel",
     widths: [1180],
     thread: () => ({ linkOrigin: { sessionId: "s", label: LINKED, access: "full-access" } }),
-    show: ({ thread }) => openTracker(thread),
+    show: openPanel("decisions"),
     promises: (at) => [
       button(/^New thread in /, { name: { of: at.names.project, least: 28 } }),
       button(/^Thread actions for /, { name: { of: at.names.thread, least: 80 } }),
@@ -501,7 +557,7 @@ export const PHONE_SCREENS: ReadonlyArray<PhoneScreen> = [
   {
     name: "tracker",
     questions: ["Q1", "Q2", "Q3"],
-    show: ({ thread }) => openTracker(thread),
+    show: openPanel("decisions"),
     promises: () => [
       button("Close Tracker"),
       button("Add panel surface"),
@@ -517,6 +573,30 @@ export const PHONE_SCREENS: ReadonlyArray<PhoneScreen> = [
       button(/^Q1 is not a decision/),
       button(/^Dismiss Q1/),
       button(/^Dismiss Q3/),
+    ],
+  },
+  {
+    name: "artifacts",
+    decisions: (names) => ({ artifacts: artifactsOf(names), artifactCount: 4 }),
+    show: openPanel("artifacts"),
+    promises: ({ names }) => [
+      byRole("link")(new RegExp(`^${names.thread}`), { name: { of: names.thread, least: 112 } }),
+      button(`Actions for ${names.thread}`),
+      button(`Actions for ${names.file}`),
+      button("Actions for Limits"),
+      button("Link"),
+    ],
+  },
+  {
+    name: "parked",
+    decisions: (names) => ({ parked: parkedOf(names), parkedOpenCount: 3 }),
+    show: openPanel("parked"),
+    promises: ({ names }) => [
+      text(`Find out ${names.keyWords}`, 160),
+      button(`Actions for: Find out ${names.keyWords}`),
+      button(`Actions for: ${names.file}`),
+      // The row's name for a screen reader is cut short.
+      button(new RegExp(`^Actions for: ${names.thread.slice(0, 18)}`)),
     ],
   },
   {
@@ -654,7 +734,12 @@ export async function openScreen(screen: PhoneScreen, width: Width, length: Leng
     }),
   );
   const questions = (screen.questions ?? []).map((label) => question(names, label));
-  stack.use(answerStreamRpc(WS_METHODS.threadDecisionsSubscribe, decisionsOf(thread, questions)));
+  stack.use(
+    answerStreamRpc(
+      WS_METHODS.threadDecisionsSubscribe,
+      decisionsOf(thread, questions, screen.decisions?.(names)),
+    ),
+  );
   stack.use(answerStreamRpc(WS_METHODS.catchUpSubscribe, catchUpOf(thread, names)));
   appAtomRegistry.refresh(
     serverEnvironment.catchUpLive({ environmentId: ENVIRONMENT_ID, input: {} }),

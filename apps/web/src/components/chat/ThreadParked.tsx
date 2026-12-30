@@ -378,7 +378,7 @@ function ParkedRow(props: {
                 <Button
                   variant="ghost"
                   size="icon-micro"
-                  className="relative"
+                  className="relative pointer-coarse:hidden"
                   aria-disabled={props.busy || actions.draftBlocked !== null || undefined}
                   aria-label={`Add to draft: ${label}`}
                   aria-describedby={draftBlocked?.id}
@@ -699,10 +699,13 @@ export function ThreadParkedPanel(props: {
   const activeIds = groups.open.map((item) => item.id);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves DOM focus off a control the snapshot or the draft removed
   useLayoutEffect(() => {
+    // The first drawn: a touch screen leaves out Add to draft, and focus on it would do nothing.
     const firstControl = (id: number) =>
-      listRef.current?.querySelector<HTMLElement>(
-        `[data-thread-parked="${id}"] button:not([disabled])`,
-      ) ?? null;
+      [
+        ...(listRef.current?.querySelectorAll<HTMLElement>(
+          `[data-thread-parked="${id}"] button:not([disabled])`,
+        ) ?? []),
+      ].find((control) => control.checkVisibility());
     // Focus fell to the body with the removed control; anywhere else, the user moved it.
     const { activeElement, body } = view.document;
     const fell = activeElement === null || activeElement === body;

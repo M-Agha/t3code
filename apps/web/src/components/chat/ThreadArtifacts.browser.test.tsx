@@ -41,6 +41,7 @@ vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
 
 import { serverEnvironment } from "~/state/server";
 import { act, render, type Screen } from "../../../test/render";
+import { expectOwnTarget } from "../../../test/rowActions";
 import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { ThreadArtifactsPanel } from "./ThreadArtifacts";
 
@@ -377,12 +378,18 @@ it("notes rows past the snapshot's limit under the list, and hidden ones inside 
 
 // As Parked's row does: the actions always show there, so a strip over the row would hide its time.
 it("keeps a touch screen's always-shown actions plain, and off the row's time", async () => {
-  setup([artifact("plan", { title: "Plan", type: { kind: "page", format: "html" } })]);
+  const html = { type: { kind: "page", format: "html" } } as const;
+  setup([artifact("plan", { title: "Plan", ...html }), artifact("next", html)]);
   await using screen = await render(panel());
+  const shown = () =>
+    [...strip.querySelectorAll("button")]
+      .filter((button) => button.checkVisibility())
+      .map((button) => button.getAttribute("aria-label"));
   const strip = screen.getByRole("button", { name: "Actions for Plan" }).element().parentElement!;
   const link = screen.getByRole("link", { name: /Plan/ }).element();
   // With a mouse it lies over the row, which keeps its whole width.
   expect(link.getBoundingClientRect().right).toBeGreaterThan(strip.getBoundingClientRect().left);
+  expect(shown()).toEqual(["Open in browser: Plan", "Copy link: Plan", "Actions for Plan"]);
   const session = cdp();
   await session.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
   try {
@@ -403,6 +410,18 @@ it("keeps a touch screen's always-shown actions plain, and off the row's time", 
     const middle = (timeBox!.top + timeBox!.bottom) / 2;
     expect(Math.abs((stripBox!.top + stripBox!.bottom) / 2 - middle)).toBeLessThanOrEqual(3);
     expect(getComputedStyle(strip).paddingLeft).toBe("0px");
+    // Three stood 22 px apart, so a tap on one's middle hit the next: the "…" alone, which has them all.
+    expect(shown()).toEqual(["Actions for Plan"]);
+    const more = screen.getByRole("button", { name: "Actions for Plan" });
+    expectOwnTarget(more.element());
+    await more.click();
+    await expect.element(page.getByRole("menuitem", { name: "Hide from thread" })).toBeVisible();
+    expect(
+      page
+        .getByRole("menuitem")
+        .elements()
+        .map((item) => item.textContent),
+    ).toEqual(["Open", "Open in browser", "Copy link", "Hide from thread"]);
   } finally {
     await session.send("Emulation.setTouchEmulationEnabled", { enabled: false });
   }

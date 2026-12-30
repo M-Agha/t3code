@@ -4,7 +4,10 @@ import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 
-/** A row's actions: over its end on hover and keyboard focus, always there on a touch screen. */
+/**
+ * A row's actions: over its end on hover and keyboard focus, always there on a touch screen, which has
+ * the room for one: there all but the "…" are hidden, and its menu holds what they do.
+ */
 export const RowActionStrip = (props: { readonly children: ReactNode }) => (
   <span
     className={cn(
@@ -18,6 +21,9 @@ export const RowActionStrip = (props: { readonly children: ReactNode }) => (
       // and in the row's flow, so they never cover the row's time.
       "pointer-coarse:pointer-events-auto pointer-coarse:opacity-100",
       "pointer-coarse:static pointer-coarse:self-end pointer-coarse:bg-transparent pointer-coarse:pl-0 pointer-coarse:[mask-image:none]",
+      // "…" alone there, its 44 px from the time's end and from its own row's foot up: the row's 4 px
+      // under the button, and the button's border.
+      "pointer-coarse:ml-1 pointer-coarse:[&>button]:after:-bottom-[5px]",
     )}
   >
     <span aria-hidden className="absolute inset-0 bg-accent/60 pointer-coarse:hidden" />

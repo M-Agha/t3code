@@ -2,9 +2,9 @@
 // Fork (Parked): the row's layout on a touch screen, with the app's stylesheet (ThreadParked.browser.
 // test.tsx renders unstyled, so its hover-revealed actions stay clickable there).
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ThreadDecisionsSnapshot } from "@t3tools/contracts/threadDecisions";
+import type { ThreadDecisionsSnapshot, ThreadParkedItem } from "@t3tools/contracts/threadDecisions";
 import { expect, it, vi } from "vite-plus/test";
-import { cdp } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 const state = vi.hoisted(() => ({ snapshot: null as ThreadDecisionsSnapshot | null }));
 vi.mock(import("../../state/query"), async (importOriginal) => ({
@@ -25,12 +25,13 @@ vi.mock(import("../ChatMarkdown"), () => ({
 }));
 vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useAtomCommand: (() => vi.fn()) as never,
+  useAtomCommand: (() => async () => ({ _tag: "Success" })) as never,
 }));
 
 import "~/index.css";
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
+import { expectOwnTarget } from "../../../test/rowActions";
 import { ThreadParkedPanel } from "./ThreadParked";
 
 const threadRef = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
@@ -51,44 +52,44 @@ const actions = {
   questionsHeld: false,
 };
 
+const item = (id: number, text: string): ThreadParkedItem => ({
+  id,
+  kind: "agent",
+  text,
+  state: "open",
+  parkedBy: "user",
+  createdAt: "2026-01-01T00:00:00.000Z",
+  updatedAt: "2026-01-01T00:00:00.000Z",
+  resolvedAt: null,
+});
+const snapshotOf = (parked: ReadonlyArray<ThreadParkedItem>): ThreadDecisionsSnapshot => ({
+  threadId: threadRef.threadId,
+  questions: [],
+  decidedWithoutAsking: [],
+  openCount: 0,
+  parked,
+  parkedOpenCount: parked.length,
+  artifacts: [],
+  artifactCount: 0,
+  hiddenArtifacts: [],
+  hiddenArtifactCount: 0,
+  lastTypedMessageRead: null,
+  readBackCount: 0,
+  readBack: null,
+  pinned: [],
+  unreadLines: [],
+});
+const panel = () => <ThreadParkedPanel threadRef={threadRef} actions={actions} />;
+
 // On a touch screen the actions always show (Sol round 1, S7): beside the row's time, never over it.
 it("keeps a touch screen's always-shown actions off the row's time", async () => {
-  state.snapshot = {
-    threadId: threadRef.threadId,
-    questions: [],
-    decidedWithoutAsking: [],
-    openCount: 0,
-    parked: [
-      {
-        id: 1,
-        kind: "agent",
-        text: "a short one",
-        state: "open",
-        parkedBy: "user",
-        createdAt: "2026-01-01T00:00:00.000Z",
-        updatedAt: "2026-01-01T00:00:00.000Z",
-        resolvedAt: null,
-      },
-    ],
-    parkedOpenCount: 1,
-    artifacts: [],
-    artifactCount: 0,
-    hiddenArtifacts: [],
-    hiddenArtifactCount: 0,
-    lastTypedMessageRead: null,
-    readBackCount: 0,
-    readBack: null,
-    pinned: [],
-    unreadLines: [],
-  };
+  state.snapshot = snapshotOf([item(1, "a short one"), item(2, "the next")]);
   const session = cdp();
   await session.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
   try {
     // Proves the emulation reaches CSS's pointer media query, which the strip's classes read.
     expect(window.matchMedia("(pointer: coarse)").matches).toBe(true);
-    await using screen = await render(
-      <ThreadParkedPanel threadRef={threadRef} actions={actions} />,
-    );
+    await using screen = await render(panel());
     const row = screen.container.querySelector<HTMLElement>('[data-thread-parked="1"]')!;
     const time = row.querySelector<HTMLElement>("span.tabular-nums")!;
     const menu = screen.getByRole("button", { name: "Actions for: a short one" }).element();
@@ -104,6 +105,31 @@ it("keeps a touch screen's always-shown actions off the row's time", async () =>
       timeBox.top < stripBox.bottom &&
       stripBox.top < timeBox.bottom;
     expect(overlaps, JSON.stringify({ timeBox, stripBox })).toBe(false);
+    // Add to draft stood 22 px beside it, so a tap on its middle hit the "…": now the menu's first item.
+    expect(
+      [...strip.querySelectorAll("button")].filter((button) => button.checkVisibility()),
+    ).toEqual([menu]);
+    expectOwnTarget(menu);
+    await userEvent.click(menu);
+    const items = page.getByRole("menuitem");
+    await expect.element(items.first()).toHaveTextContent("Add to draft");
+  } finally {
+    await session.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  }
+});
+
+it("on a touch screen a finished item's focus goes to the next row's one button", async () => {
+  state.snapshot = snapshotOf([item(1, "a short one"), item(2, "the next")]);
+  const session = cdp();
+  await session.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+  try {
+    await using screen = await render(panel());
+    await userEvent.click(screen.getByRole("button", { name: "Actions for: a short one" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "Mark done" }));
+    await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+    state.snapshot = snapshotOf([item(2, "the next")]);
+    await act(() => screen.rerender(panel()));
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Actions for: the next");
   } finally {
     await session.send("Emulation.setTouchEmulationEnabled", { enabled: false });
   }

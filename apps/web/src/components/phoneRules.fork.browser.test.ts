@@ -73,6 +73,22 @@ const wide = (width: string) => `<div style="width: ${width}; height: 20px"></di
 const labelUnder = (name: string) =>
   `<span id="label" style="position: absolute; top: 12px; left: 8px">Retry cap</span>
   <button aria-label="${name}" style="position: absolute; inset: 0 auto auto 0; width: 200px; height: 44px; opacity: 0.01; background: none; border: 0"></button>`;
+/** Two 18 px buttons, each with 44 px for a finger; the second one's reach the first one's middle from 35 on. */
+const besideAt = (left: number) =>
+  [`left: 13px`, `left: ${left}px`]
+    .map(
+      (at, index) =>
+        `<nav><button style="position: absolute; top: 20px; ${at}; width: 18px; height: 18px; padding: 0; border: 0">${index === 0 ? "Send" : "Copy"}
+          <span style="position: absolute; inset: -13px"></span></button></nav>`,
+    )
+    .join("");
+/** A button across the end of a 100 px list, whose last 60 px lie under a pane; `after` px follow it. */
+const underFooter = (after: number) =>
+  `<div style="position: relative; width: 200px"><div style="height: 100px; overflow: hidden auto"><div style="padding: 57px 0 ${after}px">
+    ${button("width: 80px; height: 44px; display: block")}
+  </div></div><div style="position: absolute; inset: 40px 0 0"></div></div>`;
+const formField = (width: number) =>
+  `<input aria-hidden="true" style="position: absolute; width: ${width}px; height: 1px; padding: 0; border: 0; clip-path: inset(50%)">`;
 const label = (rest: Partial<Promised> = {}): Promised => ({
   control: "label",
   find: page.getByText("Retry cap"),
@@ -120,6 +136,36 @@ const CASES: ReadonlyArray<RuleCase> = [
     promises: [send()],
     broken: underPane(0),
     sound: underPane(60),
+  },
+  {
+    what: "a neighbour's target over its middle, though no screen promises it",
+    rule: "covered",
+    control: "Send",
+    // At the limit half of its own 44 px are left.
+    exceptions: small([22, 44]),
+    broken: besideAt(35),
+    sound: besideAt(36),
+  },
+  {
+    what: "a pane over a control that takes no press for now",
+    rule: "covered",
+    control: "Send",
+    broken: underPane(0).replace("padding", "pointer-events: none; padding"),
+    sound: underPane(60).replace("padding", "pointer-events: none; padding"),
+  },
+  {
+    what: "a pane over a control at the list's end, but not over one that can be scrolled out",
+    rule: "covered",
+    control: "Send",
+    broken: underFooter(0),
+    sound: underFooter(40),
+  },
+  {
+    what: "a field that cannot be tapped, but not a form's hidden one",
+    rule: "covered",
+    control: "INPUT",
+    broken: formField(2),
+    sound: formField(1),
   },
   {
     what: "a chip mostly under a button",

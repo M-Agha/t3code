@@ -115,6 +115,17 @@ function inkOf(element: Element): Box {
   return boxes.length === 0 ? seenOf(element) : around(boxes);
 }
 
+/** A control that is off for now takes no press, so the browser looks through it: not while `look` runs. */
+function pressable<Seen>(element: Element, look: () => Seen) {
+  const off = element instanceof HTMLElement && getComputedStyle(element).pointerEvents === "none";
+  if (off) element.style.pointerEvents = "auto";
+  try {
+    return look();
+  } finally {
+    if (off) element.style.removeProperty("pointer-events");
+  }
+}
+
 const nameOf = (element: Element) =>
   (element.getAttribute("aria-label") || element.textContent?.trim() || element.tagName).slice(
     0,
@@ -166,6 +177,22 @@ const coveredChips = (): ReadonlyArray<Fault> =>
     const over = atMiddle(ink)?.closest(CONTROLS);
     if (!over || isSeeThrough(over)) return [];
     return [{ rule: "covered", control: nameOf(element), measured: `under "${nameOf(over)}"` }];
+  });
+
+/** The 1 px field that Base UI keeps for a form beside its own control: nothing there to tap. */
+const isFormField = (element: Element) =>
+  element.matches('input[aria-hidden="true"]') && element.getBoundingClientRect().width <= 1;
+/** What a tap on a control's own middle hits in its place; what the fold cuts can be scrolled to. */
+const coveredControls = (): ReadonlyArray<Fault> =>
+  drawn().flatMap(({ element }): ReadonlyArray<Fault> => {
+    if (!element.matches(CONTROLS) || isFormField(element) || isCutByFold(element)) return [];
+    const over = pressable(element, () => {
+      const seen = seenOf(element);
+      return isHit(element, seen) ? null : (atMiddle(seen) ?? document.body);
+    });
+    if (!over) return [];
+    const taker = over.closest(CONTROLS) ?? over;
+    return [{ rule: "covered", control: nameOf(element), measured: `under "${nameOf(taker)}"` }];
   });
 
 /** Everything that has a place, as one string: the same twice over means nothing is moving. */
@@ -327,10 +354,7 @@ function promisedFaults(
   if (isEmpty(seen) || (cut > 1 && !promised.mayBeCut)) {
     return [{ rule: "outside", control, measured: `${px(cut)} px of it are cut off` }];
   }
-  // A control that is off for now takes no press, so the browser looks through it.
-  const off = element instanceof HTMLElement && getComputedStyle(element).pointerEvents === "none";
-  if (off) element.style.pointerEvents = "auto";
-  try {
+  return pressable(element, () => {
     if (!isHit(element, seen)) {
       const over = atMiddle(seen);
       if (!over || !promised.under?.test(nameOf(over))) {
@@ -350,9 +374,7 @@ function promisedFaults(
       if (measured) faults.push({ rule: "name", control, measured });
     }
     return faults;
-  } finally {
-    if (off) element.style.removeProperty("pointer-events");
-  }
+  });
 }
 
 /**
@@ -427,6 +449,7 @@ export function phoneFaults(
     ...sidewaysFaults(),
     ...gapFaults(exceptions, smallest),
     ...coveredChips(),
+    ...coveredControls(),
     ...small,
     ...promises.flatMap((promised) => promisedFaults(promised, exceptions, smallest)),
   ];

@@ -151,6 +151,7 @@ reasons are the ones they accepted.
 | `(fork) checks: the fixed colours are read from index.css, and a missing tag fails on GitHub`         | Before a change goes out      |
 | `(fork) unread: the tests hold the divider and the menu button to the exact role`                     | Mark unread from here         |
 | `(fork) artifacts, parked: one strip draws the actions of both panels' rows`                          | Artifacts                     |
+| `(fork) phone: in Artifacts and Parked a tap on a row's action no longer hits its neighbour`          | Tundra on the phone           |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
@@ -1305,7 +1306,8 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   words below say the same, then the full text as markdown, then "for the agent · by you", In draft
   in `--tracker-draft` while the composer holds its chip, and the time at the right (parked, or
   resolved: Sent at its message's time). Actions show on hover, on keyboard focus and while the menu
-  is open, always on a touch screen; right-click opens the same menu. An open item for the agent has
+  is open; a touch screen always shows the "…", alone, since its menu starts with Add to draft; right-click
+  opens the same menu. An open item for the agent has
   an Add to draft button (gone once In draft) and "…" (Add to draft, Edit, Mark done, Move to For me,
   Copy text, Drop); one for me "…" without the draft; a resolved one (Done, Dropped, Sent) Reopen and
   Copy text. Drop is not styled destructive: Reopen undoes it. Edit is inline; Escape or Save
@@ -1315,8 +1317,8 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   place in the list but loses the focused control (its chip goes in the draft and Add to draft goes;
   a row moves to another group and remounts: Reopen, Sent), focus goes to that row's first control,
   the "…" once In draft; only while focus fell to the page, and not once the user moved it out of
-  the list. On a touch screen the always-shown actions sit in the row's flow, beside the time, not
-  over it (Sol S7). Rows carry whether they are In draft (`ParkedRowItem`), so a chip added or
+  the list. On a touch screen the "…" sits in the row's flow, beside the time, not
+  over it (Sol S7; `RowActionStrip.tsx`). Rows carry whether they are In draft (`ParkedRowItem`), so a chip added or
   deleted in the composer re-runs that focus fix (a first build read it beside the rows and focus
   fell to the page).
   A row being edited stays in the group it was in, in its place (`parkedGroups`' pin), so a send
@@ -1490,13 +1492,15 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   accessible name is the type, the title, then "<Type> · description" and the time at the right (the
   not-found time on a Not found row, whose title is muted, never struck through; since 6145
   `PullRequestRowLines` takes the title as a string, so the muted colour sits on the row's link). The row opens the
-  artifact (`useOpenLink`); Open in browser, Copy link and "…" (Open, Copy link, then Unlink from
+  artifact (`useOpenLink`); Open in browser, Copy link and "…" (Open, Open in browser, Copy link, then Unlink from
   thread on a row the user linked or Hide from thread on any other; right-click opens it too) show
-  on hover and on keyboard focus, and always on a touch screen, there unfilled and beside the time
-  (`RowActionStrip.tsx`, which Parked's rows use too).
+  on hover and on keyboard focus (`RowActionStrip.tsx`, which Parked's rows use too). A touch screen
+  always shows the "…", as the pull-request panel's rows do, and it alone: the three stood 22 px apart, so a
+  finger on the middle of one hit the next. It is unfilled, beside the time, and its 44 px end where the
+  time and the next row begin.
   Below the groups, a Hidden group
   whose heading is a disclosure button (`aria-expanded`, collapsed on open, absent with none
-  hidden) lists hidden rows muted, their "…" offering Open, Copy link and Unhide; with every row
+  hidden) lists hidden rows muted, their "…" offering Open, Open in browser, Copy link and Unhide; with every row
   hidden the panel still shows it, not the empty state. "Older artifacts are not shown." sits under
   the groups it belongs to, above Hidden, and Hidden has its own note past the snapshot's limit. The
   group headings' accessible names have a space before the count ("Published here 1"; before hiding
@@ -3993,7 +3997,8 @@ Safari: what only a device can show is in each item.
   most: Linux rounds each text down, so a floor is what it measures.
   An iPad shows Apple's font, and is measured in Inter too.
   - _The rules_ (`phoneRules.ts`) need no old picture. Each control a screen promises is there, whole
-    inside what scrolls it, and not covered at its middle; a finger has 44 px of it (not asked while the
+    inside what scrolls it, and not covered at its middle, and a tap on the middle of any other control hits that
+    control; a finger has 44 px of it (not asked while the
     fold cuts what the finger should have, and scrolling would show it); the name in it that
     a screen promises keeps its least width, over all its lines; controls and chips side by side keep 4
     px between them, and no chip lies under a button; nothing scrolls sideways. 4 px is the least the
