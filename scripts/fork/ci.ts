@@ -126,7 +126,11 @@ export const leftJobs = (
     const isRed = ran !== undefined && ran.job.conclusion !== "success";
     if (isRed && !read.includes(ran.job)) {
       const later = last === ran.job ? "" : `, and a later one ${became(last)}`;
-      const todo = readAndRerun(repo, ran.run, ran.job);
+      const replaced =
+        ran.job.conclusion === "cancelled"
+          ? `a later run of the commit cancels the one before it (${WORKFLOW}'s concurrency), and where that was the reason --dropped is the answer; else `
+          : "";
+      const todo = `${replaced}${readAndRerun(repo, ran.run, ran.job)}`;
       return [{ name, said: `${became(ran.job)}${later}`, todo }];
     }
     return onMac(last) ? [{ name, said: became(ran?.job ?? last), todo: null }] : [];
