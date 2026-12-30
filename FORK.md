@@ -169,6 +169,7 @@ reasons are the ones they accepted.
 | `(fork) verify: the tests of a file that breaks here as before are compared like any other's`         | Merging upstream, step 5      |
 | `(fork) verify: a failure only GitHub saw is one also where this Mac does not have the test`          | Merging upstream, step 5      |
 | `(fork) tests: every state of a test goes through the whole verdict`                                  | Merging upstream, step 5      |
+| `(fork) verify: tests only Linux ran before are listed where GitHub has no run of HEAD`               | Merging upstream, step 5      |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -5354,7 +5355,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
      at the target, in a worktree beside the checkout that it makes and removes. _New_ failures (fail
      twice here, pass there or are not there) fail `verify`: fix each in a commit and run it again. So
      do those that _fail there for another reason_, or by a name that two tests share, which can hide
-     what the fork broke. _Upstream's own_ (fail there with the same message, at the same line of
+     what the fork broke. One that was red here before the merge too is no exception, as the fork broke
+     it then. _Upstream's own_ (fail there with the same message, at the same line of
      the test) and _unsteady_ (passed alone) do not; compare them with "Known noise" and add what is
      missing there. Before it calls one upstream's own, `verify` asks the old head, and where that
      passed it, the base: what passed before the merge and not at the base is a fix of the fork's
@@ -5383,7 +5385,9 @@ it fails instead. The steps below are what the script encodes and what stays a p
      worktree of its own. A package runs its files together, `t3` in four shards, and one that fails
      there again alone. Where one of the three has the file and gives no report of it, `verify` says
      so and fails. GitHub keeps a run's reports for a week: without the old head's, a row that is gone
-     from a table shows only in a file with another sign. What can still pass in silence, each with its
+     from a table shows only in a file with another sign. Without GitHub's run of HEAD, the tests it
+     ran before the merge and this Mac skips are counted by file, which fails nothing: only a push to
+     `upgrade/<n>` says whether they still run. What can still pass in silence, each with its
      reason, is listed in `scripts/fork/tables.test.ts`, which tries every combination.
      `scripts/fork/verdict.test.ts` holds the whole verdict to what this step promises, for every state
      of a test and of an error beside it, and lists where a choice breaks a promise.

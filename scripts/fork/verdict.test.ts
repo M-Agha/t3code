@@ -189,14 +189,25 @@ const redBefore = (at: At): ReadonlyArray<Item> => {
     : [];
 };
 
+/**
+ * This Mac skips it as at the old head, and where the target runs it here, so did the base: the fork's own
+ * skip. Whether Linux still runs it only a run of HEAD on GitHub can say, and there is none.
+ */
+const isUntold = ({ here, github, old, target, base }: At): boolean =>
+  github === NONE && here.startsWith("S") && !ran(old) && (!ran(target) || ran(base));
+/** The test itself is on the list, and not its file for an error. */
+const isListed = ({ sorted }: Verdict): boolean => sorted.some(({ names }) => names.includes(NAME));
+
 /** What breaks a promise of FORK.md's, a word for each way; none where it is kept. */
 type Rule = (at: At, leaf: Leaf, isAlone: boolean) => ReadonlyArray<string>;
 const RULES = {
   "a test that ran before the merge or runs at the target runs at HEAD, or is named, unless one side took it away":
     (at, { verdict }) =>
-      isWanted(at) && !ran(at.here) && !ran(at.github) && !isNamed(verdict.broken, "test")
-        ? ["it is not"]
-        : [],
+      !isWanted(at) || ran(at.here) || ran(at.github) || isNamed(verdict.broken, "test")
+        ? []
+        : isUntold(at) && isListed(verdict)
+          ? []
+          : ["it is not"],
   "what passed before the merge and passes at the target, and fails at HEAD, is named": (
     at,
     { verdict },
@@ -281,14 +292,6 @@ const CHOICES: ReadonlyArray<{
     is: isGitHubs,
   },
   {
-    why: "This Mac skips it as at the old head, and where the target runs it here, so did the base: the fork's own skip. Whether Linux still runs it only a run of HEAD on GitHub can say, and there is none.",
-    breaks: [
-      "a test that ran before the merge or runs at the target runs at HEAD, or is named, unless one side took it away",
-    ],
-    is: ({ here, github, old, target, base }) =>
-      github === NONE && here.startsWith("S") && !ran(old) && (!ran(target) || ran(base)),
-  },
-  {
     why: "It fails on this Mac as before the merge, and at the target not so: the fork broke it, whenever that was. It is new, or fails for another reason, and asks for a commit or its name.",
     breaks: ["what was red before the merge in the same words, with nothing lost, passes"],
     is: ({ here, target }) =>
@@ -338,5 +341,27 @@ describe("the verdict on every state of a test and of an error outside the tests
   });
   it("has no choice in its list that no state needs", () => {
     expect(CHOICES.filter(({ why }) => !used.has(why))).toEqual([]);
+  });
+  it.each([
+    [
+      "lists a test that only Linux ran, and passes, where GitHub has no run of HEAD",
+      NONE,
+      0,
+      true,
+    ],
+    ["fails for it where GitHub's run of HEAD skips it too", "S", 1, false],
+  ])("%s", async (_, github, broken, isTold) => {
+    const at: At = { here: "S", github, old: "S", oldGithub: "P", target: "S", base: "S" };
+    const verdict = await judge((place) => at[place], false);
+    expect(verdict.broken).toHaveLength(broken);
+    expect(
+      verdict.sorted.map(({ line }) => line).filter((line) => line.includes("upgrade/<n>")),
+    ).toEqual(
+      isTold
+        ? [
+            `1 tests that this Mac skips ran on GitHub before the merge, and no run of this commit there says whether they still do. This does not fail verify; to settle it, push the commit to upgrade/<n>, then verify --resume:\n  - [ ] ${FILE}: 1`,
+          ]
+        : [],
+    );
   });
 });
