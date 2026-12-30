@@ -125,10 +125,11 @@ export function AssistantSelectionToolbar({
     toolbar.style.left = "0px";
     toolbar.style.maxWidth = `${resolveSelectionToolbarMaxWidth({ bounds: selection.placement.bounds, viewport })}px`;
     const { bounds, touch } = selection.placement;
-    const { left, top, right, bottom } = bounds;
+    // Fork: a finger's stays over the composer, which `composerInset` measures from the chat's end.
+    const { bottom } = selection.sourceAnchor.viewport.getBoundingClientRect();
     const position = resolveSelectionToolbarPosition({
       ...selection.placement,
-      bounds: touch ? { left, top, right, bottom: bottom - composerInset } : bounds,
+      bounds: touch ? { ...bounds, bottom: bottom - composerInset } : bounds,
       size: { width: toolbar.offsetWidth, height: toolbar.offsetHeight },
       viewport,
     });
