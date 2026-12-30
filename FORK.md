@@ -4759,9 +4759,8 @@ and shows and hides them the same way (the owner, 2026-12-30: "Let's put the opt
 - **Seams in upstream files:** `SidebarNavigationSettings.tsx` (three places, +3 −6: the import, the icons, the hook),
   `SettingsPanels.tsx` (one import: the hook that Restore device defaults reads), `settingsSearch.ts` (one
   search term). Mounted outside Settings (`useOptionalSettingsScope`), upstream's row lists upstream's entries
-  alone, so its own `SidebarNavigationSettings.browser.test.tsx` stays as upstream wrote it: that file is new,
-  and an edit to it alone took the replayed conflicts from 336 to 345. As it is they stay 336 with mergiraf;
-  with git alone the row's import and hook lines take them from 615 to 624, and `CEILING`
+  alone, so its own `SidebarNavigationSettings.browser.test.tsx` stays as upstream wrote it: upstream
+  changed that file between 6800 and 6952, and an edit to it alone took the replayed conflicts from 336 to 345. As it is they stay 336 with mergiraf; with git alone the row's import and hook lines take them from 615 to 624, and `CEILING`
   (`scripts/fork/surface.ts`) allows that. _Rejected:_ a copy of the row, which would avoid those nine but
   miss upstream's changes to it (its summary changed between 6800 and 7032).
 - **Conflict guidance:** if upstream renames or splits the list, the labels or the hook, wrap the new ones in
