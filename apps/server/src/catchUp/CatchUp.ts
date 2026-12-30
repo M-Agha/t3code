@@ -28,6 +28,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
+import * as Fiber from "effect/Fiber";
 import * as FiberHandle from "effect/FiberHandle";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
@@ -103,7 +104,7 @@ export class CatchUp extends Context.Service<
     readonly setMark: (input: CatchUpSetMarkInput) => Effect.Effect<void, CatchUpError>;
     /**
      * Sends a press if what it answers still stands. `answeredBy`: who a workflow's answer is from,
-     * looked up as part of answering, so a page that closes meanwhile does not take the answer with it.
+     * looked up as part of answering. A page that closes meanwhile does not take its press with it.
      */
     readonly send: (
       input: CatchUpSendInput,
@@ -137,6 +138,7 @@ export const layer = Layer.effect(
     const events = yield* EventSink.EventSinkV2;
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const workflows = yield* Workflows.Workflows;
+    const scope = yield* Effect.scope;
     const sends = yield* KeyedLock.make<string>();
     const actedOn = yield* Ref.make<ReadonlyArray<MessageId>>([]);
     /** The mark moved: every page reads at once. */
@@ -455,7 +457,13 @@ export const layer = Layer.effect(
             input.send.kind === "workflow" ? input.send.runId : input.send.threadId,
             sendIfStands(input, answeredBy),
           )
-          .pipe(Effect.catch(failWith("Could not send this. Try again, or answer in its thread.")));
+          .pipe(
+            // A page that closes leaves its press at work, under the lock until it is remembered: its
+            // answer arrives without the page too, and the page presses again when it is back.
+            Effect.forkIn(scope),
+            Effect.flatMap(Fiber.join),
+            Effect.catch(failWith("Could not send this. Try again, or answer in its thread.")),
+          );
       }),
       setMark: Effect.fn("CatchUp.setMark")(function* (input) {
         const moved = yield* store

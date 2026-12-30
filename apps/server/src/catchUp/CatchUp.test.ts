@@ -156,20 +156,30 @@ const layerThreads = Layer.effect(
 const WAITING = { runId: "run", name: "go-on", askedAt: "2026-12-25T19:00:00.000Z" };
 const layerWorkflows = Layer.effect(
   Workflows.Workflows,
-  Effect.map(
-    Outbox,
-    ({ answers }) =>
-      ({
-        questions: Effect.succeed([{ ...WAITING, request: {}, thread: null }]),
-        answer: (runId: string, name: string, value: unknown, answeredBy: Effect.Effect<unknown>) =>
-          Effect.flatMap(answeredBy, (by) =>
-            Ref.update(answers, (all) => [...all, [runId, name, value, by]]),
-          ).pipe(
-            // As the real one, which finishes an answer whose caller has left.
-            Effect.uninterruptible,
-          ),
-      }) as unknown as Workflows.Workflows["Service"],
-  ),
+  Effect.gen(function* () {
+    const { answers } = yield* Outbox;
+    const scope = yield* Effect.scope;
+    return {
+      questions: Effect.map(Ref.get(answers), (all) =>
+        all.length > 0 ? [] : [{ ...WAITING, request: {}, thread: null }],
+      ),
+      answer: (
+        runId: string,
+        name: string,
+        value: { readonly choice: string },
+        answeredBy: Effect.Effect<unknown>,
+      ) =>
+        Effect.gen(function* () {
+          const by = yield* answeredBy;
+          if (value.choice !== "Go on") return yield* Effect.fail("not one of its choices");
+          yield* Ref.update(answers, (all) => [...all, [runId, name, value, by]]);
+        }).pipe(
+          // As the real one, which finishes an answer whose caller has left.
+          Effect.forkIn(scope),
+          Effect.flatMap(Fiber.join),
+        ),
+    } as unknown as Workflows.Workflows["Service"];
+  }),
 );
 
 const layerWith = (judge: Layer.Layer<DecisionJudge.DecisionJudge>) =>
@@ -675,6 +685,8 @@ const press = (id: string, send: CatchUpSend) =>
   Effect.flatMap(CatchUp.CatchUp, (catchUp) =>
     catchUp.send({ messageId: MessageId.make(id), send }, Effect.succeed(PHONE)),
   );
+/** Everyone else's turn, some times over. */
+const turns = Effect.repeat(Effect.yieldNow, { times: 20 });
 const ASKING = {
   threadId: ThreadId.make("owner"),
   label: "Q1" as CatchUpQuestion["question"]["label"],
@@ -1062,6 +1074,10 @@ it.effect("brings back only what the agent answered, and answers only the wait t
     assert.deepEqual(yield* press("three", before), { sent: false });
     assert.deepEqual(yield* press("other-run", { ...waiting, runId: "2" }), { sent: false });
     assert.deepEqual(yield* press("other-wait", { ...waiting, name: "2" }), { sent: false });
+    // Refused, and refused again: a press that failed is not one that went out.
+    const refused = Effect.flip(press("refused", { ...waiting, choice: "No such choice" }));
+    assert.match((yield* refused).message, /^Could not send this/);
+    assert.match((yield* refused).message, /^Could not send this/);
     assert.deepEqual(yield* press("four", waiting), { sent: true });
     assert.deepEqual(yield* press("four", waiting), { sent: true });
     const { answers, commands } = yield* Outbox;
@@ -1088,8 +1104,12 @@ it.effect("signs a workflow's answer with the device that pressed", () =>
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("a workflow's answer arrives though the page that pressed closes during the lookup", () =>
+it.effect.each([
+  { again: "while its answer is still on the way", landed: false },
+  { again: "once its answer has landed", landed: true },
+])("a page that closed on a workflow's answer presses again $again: sent, once", ({ landed }) =>
   Effect.gen(function* () {
+    const { answers } = yield* Outbox;
     const lookingUp = yield* Deferred.make<void>();
     const found = yield* Deferred.make<ReadonlyArray<AuthClientSession>>();
     const handlers = CatchUp.catchUpWsHandlers(yield* CatchUp.CatchUp, {
@@ -1097,22 +1117,22 @@ it.effect("a workflow's answer arrives though the page that pressed closes durin
       sessionId: "session" as AuthSessionId,
       sessions: Deferred.succeed(lookingUp, undefined).pipe(Effect.andThen(Deferred.await(found))),
     });
-    const request = yield* handlers[WS_METHODS.catchUpSend]({
+    const pressed = handlers[WS_METHODS.catchUpSend]({
       messageId: MessageId.make("closed"),
       send: { kind: "workflow", ...WAITING, choice: "Go on" },
-    }).pipe(Effect.forkChild);
+    }).pipe(Effect.forkChild({ startImmediately: true }));
+    const closed = yield* pressed;
     yield* Deferred.await(lookingUp);
-    const closing = yield* Fiber.interrupt(request).pipe(
-      Effect.forkChild({ startImmediately: true }),
-    );
-    yield* Effect.yieldNow;
-    yield* Deferred.succeed(found, [
+    yield* Fiber.interrupt(closed);
+    const answerLands = Deferred.succeed(found, [
       { current: true, client: { label: "Phone" } },
-    ] as unknown as ReadonlyArray<AuthClientSession>);
-    yield* Fiber.join(closing);
-    assert.deepEqual(yield* Ref.get((yield* Outbox).answers), [
-      ["run", "go-on", { choice: "Go on" }, PHONE],
-    ]);
+    ] as unknown as ReadonlyArray<AuthClientSession>).pipe(Effect.andThen(turns));
+    if (landed) yield* answerLands;
+    const again = yield* pressed;
+    yield* turns;
+    if (!landed) yield* answerLands;
+    assert.deepEqual(yield* Fiber.join(again), { sent: true });
+    assert.deepEqual(yield* Ref.get(answers), [["run", "go-on", { choice: "Go on" }, PHONE]]);
   }).pipe(Effect.provide(layerTest)),
 );
 
