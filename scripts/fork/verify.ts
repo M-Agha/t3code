@@ -24,6 +24,7 @@ import {
   asker,
   cleanUpOnExit,
   freshProgress,
+  idle,
   nodeEnv,
   requireVp,
   runChild,
@@ -60,7 +61,7 @@ export interface MustRun {
   readonly within: string;
   readonly guards: string;
 }
-/** The must-run tests that a suite did not run: none passed or failed there, or one was skipped. */
+/** The must-run tests that a suite did not run: none passed or failed there, or one did not run. */
 export const mustRunProblems = (
   ran: ReadonlyMap<string, FileRun>,
   wanted: ReadonlyArray<MustRun> = MUST_RUN,
@@ -71,11 +72,11 @@ export const mustRunProblems = (
     const count = [...(run?.passed ?? []), ...(run?.failed ?? []).map(({ test }) => test)].filter(
       inside,
     ).length;
-    const skipped = (run?.skipped ?? []).filter(inside);
-    return count > 0 && skipped.length === 0
+    const notRun = run === undefined ? [] : idle(run).filter(inside);
+    return count > 0 && notRun.length === 0
       ? []
       : [
-          `${file} > ${within}: ${skipped.length > 0 ? `${skipped.length} skipped (${skipped[0]})` : "no test ran"}; it guards against ${guards}`,
+          `${file} > ${within}: ${notRun.length > 0 ? `${notRun.length} did not run (${notRun[0]})` : "no test ran"}; it guards against ${guards}`,
         ];
   });
 

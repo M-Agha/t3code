@@ -48,17 +48,20 @@ describe("what verify reads before it runs anything", () => {
 
 describe("the tests that must run", () => {
   const wanted = [{ file: "a.test.ts", within: "guard", guards: "a silent break" }];
-  const ran = (run: { passed?: string[]; skipped?: string[] }) =>
-    new Map([["a.test.ts", { passed: [], skipped: [], failed: [], errors: [], ...run }]]);
-  it("stops when none ran, or one was skipped", () => {
+  const ran = (run: { passed?: string[]; skipped?: string[]; unrun?: string[] }) =>
+    new Map([
+      ["a.test.ts", { passed: [], skipped: [], unrun: [], failed: [], errors: [], ...run }],
+    ]);
+  it("stops when none ran, or one was skipped or kept from running", () => {
     expect(mustRunProblems(ran({ passed: ["guard > holds"] }), wanted)).toEqual([]);
     expect(mustRunProblems(new Map(), wanted)).toEqual([
       "a.test.ts > guard: no test ran; it guards against a silent break",
     ]);
     expect(mustRunProblems(ran({ passed: ["guards > other"] }), wanted)).toHaveLength(1);
-    expect(
-      mustRunProblems(ran({ passed: ["guard > holds"], skipped: ["guard > late"] }), wanted),
-    ).toEqual([expect.stringContaining("1 skipped (guard > late)")]);
+    for (const how of ["skipped", "unrun"])
+      expect(
+        mustRunProblems(ran({ passed: ["guard > holds"], [how]: ["guard > late"] }), wanted),
+      ).toEqual([expect.stringContaining("1 did not run (guard > late)")]);
   });
   // At the start of a line: a run's test names begin with the outermost describe.
   it("names only describes this tree has, each at the top of its file", () => {
@@ -533,7 +536,7 @@ PATH='${process.env.PATH}' exec git "$@"
       expect(status).toBe(1);
       const failed = out.slice(out.indexOf("verify FAILED:"));
       expect(failed).toContain("check:changed failed");
-      expect(failed).toContain("must run, and did not: pkgs/a/must.test.ts > guard: 1 skipped");
+      expect(failed).toContain("must run, and did not: pkgs/a/must.test.ts > guard: 1 did not run");
       expect(out).toContain("b: pkgs/b/b.test.ts: outside every test: Error: builds");
       // "Its output is above": check:changed's as it came, a failed run's once at its end.
       expect(out).toContain("> vp check  FAIL");

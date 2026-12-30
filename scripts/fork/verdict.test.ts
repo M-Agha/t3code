@@ -52,6 +52,7 @@ const newRun = (state: string, { hasStays, isTwin }: Layout): FileRun => {
   return {
     passed: [...(hasStays && state !== "X" ? [STAYS] : []), ...are("P").map(([, test]) => test)],
     skipped: are("S").map(([, test]) => test),
+    unrun: [],
     failed: are("AB").map(([message, test]) => ({ test, message })),
     errors: own.endsWith("!") ? ["loose"] : own.endsWith("?") ? ["other"] : [],
   };
@@ -1129,6 +1130,7 @@ describe("the verdict on what the table leaves out", () => {
   const run = (some: Partial<FileRun>): FileRun => ({
     passed: [],
     skipped: [],
+    unrun: [],
     failed: [],
     errors: [],
     ...some,
