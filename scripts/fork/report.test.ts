@@ -214,6 +214,8 @@ it.todo("todo");
 it.skipIf(true)("gated", () => {});
 describe.skip("none", () => { it("of it", () => {}); });`;
     const { files } = report({
+      // Vitest refuses an `only` where CI is set.
+      "vite.config.ts": "export default { test: { allowOnly: true } };",
       "file.test.ts": `${imports}\nbeforeAll(breaks);\nit("meant", () => {});\n${skips}`,
       "around.test.ts": `${imports}\naroundAll(breaks);\nit("meant", () => {});\n${skips}`,
       "group.test.ts": `${imports}
