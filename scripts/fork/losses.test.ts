@@ -673,7 +673,7 @@ describe("verify fails on a test that stopped running", () => {
         expect(status, out).toBe(1);
         expect(out).toMatch(/1 of upstream's own:[^\n]*\n[^\n]*theirs\.test\.ts: /);
         expect(out).toContain(
-          `- [ ] ${mended}: Error: it does not load (it passed before the merge, and not at the base)\n`,
+          `- [ ] ${mended}: Error: it does not load (the file had none in these words, lines included, before the merge, and the base has one)\n`,
         );
         const failed = out.slice(out.indexOf("verify FAILED:"));
         expect(failed).toContain(`- [ ] ${mended}: the base gave no report of it to compare\n`);
@@ -853,10 +853,10 @@ describe("verify fails on a failure it cannot lay on upstream", () => {
         const sorted = out.slice(out.indexOf("== The suite, sorted"));
         expect(sorted).toContain("- 0 new failures");
         expect(sorted).toMatch(
-          /2 of upstream's own:[^\n]*\n[^\n]*broke\.test\.ts > starts: Error: starts \(passed at the base and before the merge: upstream broke it\)\n[^\n]*never\.test\.ts > starts: Error: starts\n/,
+          /2 of upstream's own:[^\n]*\n[^\n]*broke\.test\.ts > starts: Error: starts \(not so at the base or before the merge: upstream broke it\)\n[^\n]*never\.test\.ts > starts: Error: starts\n/,
         );
         for (const line of [
-          `${loads}: Error: it does not load (it passed before the merge, and not at the base)`,
+          `${loads}: Error: it does not load (the file had none in these words, lines included, before the merge, and the base has one)`,
           `${moved}::starts: Error: starts (it passed before the merge, and not at the base)`,
           `${noBase}::starts: Error: starts (the base gave no report of it)`,
           `${noOld}::starts: Error: starts (the old head gave no report of it)`,
