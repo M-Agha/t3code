@@ -10,6 +10,7 @@ import "~/index.css";
 
 import { act, fakeTimers, render, type Screen } from "../../../test/render";
 import { takeUses } from "~/forkUse";
+import { applyThemePalette } from "~/themePalette";
 import { useUiStateStore } from "../../uiStateStore";
 import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { toastManager } from "../ui/toast";
@@ -17,6 +18,7 @@ import { MessagesTimeline } from "./MessagesTimeline";
 import { CHAT_TIMELINE_ANCHOR_OFFSET, rememberTimelinePosition } from "./timelineScrollAnchoring";
 import type { TimelineViewport } from "./timelineViewport";
 import type { UnreadMarker } from "./unreadFromHere.logic";
+import { NewMessagesDivider } from "./UnreadFromHere";
 import { useTimelineFollow } from "./useTimelineFollow";
 
 // The latest run as the thread's shell reads it; null leaves the shell unloaded, as without an environment.
@@ -167,6 +169,21 @@ describe("Mark unread from here: the New divider", () => {
     expect(
       screen.container.querySelectorAll('[role="separator"][aria-label="New messages"]'),
     ).toHaveLength(1);
+  });
+
+  it("takes its colour from the theme", async () => {
+    onTestFinished(() => applyThemePalette("system"));
+    await using screen = await render(<NewMessagesDivider />);
+    const colours = (theme: string) => {
+      applyThemePalette(theme, "dark");
+      const line = divider(screen.container)!;
+      const [rule, word] = [...line.children].map((part) => getComputedStyle(part));
+      return [rule!.backgroundColor, word!.color];
+    };
+    const [rule, word] = colours("ember");
+    const others = colours("ocean");
+    expect(others[0]).not.toBe(rule);
+    expect(others[1]).not.toBe(word);
   });
 });
 

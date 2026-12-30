@@ -145,6 +145,7 @@ reasons are the ones they accepted.
 | `(fork) phone: a quote's comment box follows a composer that closes under it`                         | Tundra on the phone           |
 | `(fork) phone: the comment box follows a closing composer when its quote is gone`                     | Tundra on the phone           |
 | `(fork) phone: with a theme the header's menu button is as plain as its neighbours`                   | Tundra on the phone           |
+| `(fork) unread: the New divider takes its colour from the theme`                                      | Mark unread from here         |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
@@ -1793,7 +1794,9 @@ menu item" and answered Q64 "yes, with the divider" (2026-11-21; _rejected:_ the
   that has a row. Only an agent message a row holds counts: since 5706 upstream draws none for a
   blank reply once its run has a real one (`withoutSupersededBlankReplies`), so a trailing blank
   Codex reply is passed over. A watermark older than the loaded history shows no divider until the
-  user pages back to it.
+  user pages back to it. T3 Code draws no such separator, so its colour is a theme's action colour
+  as small text, the Tracker's `--tracker-draft` (_rejected:_ the update role's text, which is plain
+  black or white in the owner's Catppuccin).
 - **The jump:** on the opening whose first decision found a divider, upstream's
   `startTimelinePositionRestore` scrolls its row below the top fade, once, after upstream's own
   opening restore; not while the latest run is under way, nor after the user's own navigation.

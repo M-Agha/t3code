@@ -158,19 +158,22 @@ export const useUnreadDivider = ({
   return rowId;
 };
 
-/** The "New" divider, above the row that holds (or folds) the first unread entry. */
+/**
+ * The "New" divider, above the row that holds (or folds) the first unread entry. Its colour is the
+ * theme's action colour, made to read as small text (index.css).
+ */
 export const NewMessagesDivider = () => (
   <div
     role="separator"
     aria-label="New messages"
     data-unread-divider="true"
-    className="flex items-center gap-3 pb-2 text-info text-xs"
+    className="flex items-center gap-3 pb-2 text-tracker-draft text-xs"
   >
-    <span aria-hidden="true" className="h-px flex-1 bg-info/60" />
+    <span aria-hidden="true" className="h-px flex-1 bg-tracker-draft/60" />
     <span aria-hidden="true" className="shrink-0 font-medium">
       New
     </span>
-    <span aria-hidden="true" className="h-px flex-1 bg-info/60" />
+    <span aria-hidden="true" className="h-px flex-1 bg-tracker-draft/60" />
   </div>
 );
 
