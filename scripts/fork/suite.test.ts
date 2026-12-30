@@ -360,9 +360,10 @@ describe("this Mac's runs of HEAD", () => {
     ]);
     expect(here.f?.failed).toEqual([red]);
   });
-  it("count no test for run that the lone run alone passed, in a file two Vitest projects include", async () => {
+  it("count no test for run that the lone run alone passed, and one that fails in both of two Vitest projects once", async () => {
     const red = { test: "fails", message: "m" };
-    const lone = joinRuns(run({ passed: ["alone"], failed: [red] }), run({ passed: ["alone"] }));
+    const other = run({ passed: ["alone"], failed: [{ ...red, message: "n" }] });
+    const lone = joinRuns(run({ passed: ["alone"], failed: [red] }), other);
     const files = { f: run({ failed: [red] }) };
     const { files: found } = await suiteOf({
       units: [{ id: "a", pkg: "a", run: { exit: 1, seconds: 1, files, homeless: [] } }],
