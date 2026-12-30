@@ -5,167 +5,63 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { FORMAT, type FileRun } from "./report.ts";
 import {
   freshProgress,
   inSlots,
+  looseEnds,
   macUnits,
   nodeEnv,
   readReport,
-  sameWords,
   requireVp,
   savedProgress,
   saveProgress,
   sortFailures,
   suiteUnits,
   suiteWidth,
-  unreadRuns,
-  type FileRun,
 } from "./suite.ts";
 
-describe("Vitest's report", () => {
-  // `vp run --filter @t3tools/tailscale test --reporter=json` with zz-probe (failing, passing,
-  // skipped, todo) and zz-broken (throws on import) added, kept to the fields read.
-  const root = "/home/dev/t3code";
-  const at = (name: string) => `${root}/packages/tailscale/src/${name}.test.ts`;
-  const report = JSON.stringify({
-    testResults: [
-      {
-        name: at("zz-probe"),
-        status: "failed",
-        message: "",
-        assertionResults: [
-          {
-            ancestorTitles: ["probe group"],
-            status: "failed",
-            title: "fails on purpose",
-            failureMessages: [`Error: no ${root}/a.txt\n    at x`],
-          },
-          { ancestorTitles: ["probe group"], status: "passed", title: "passes" },
-          { ancestorTitles: ["probe group"], status: "skipped", title: "is skipped" },
-          { ancestorTitles: ["probe group"], status: "todo", title: "is todo" },
-        ],
-      },
-      { name: at("zz-broken"), status: "failed", message: "boom\nline 2", assertionResults: [] },
-      { name: at("zz-silent"), status: "failed", message: "", assertionResults: [] },
-      {
-        name: at("zz-unhandled"),
-        status: "passed",
-        message: "",
-        assertionResults: [{ ancestorTitles: [], status: "passed", title: "passes" }],
-      },
-    ],
-  });
-  const file = (name: string) => `packages/tailscale/src/${name}.test.ts`;
-  it("names each test by its end, a file that failed with none, and drops the checkout's path", () => {
-    expect(readReport(report, "", root)).toEqual({
-      homeless: [],
+describe("the reporter's report", () => {
+  const none = { passed: [], skipped: [], failed: [], errors: [] };
+  const read = (text: string | null) => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "upstream-sync-report-"));
+    try {
+      const path = NodePath.join(dir, "report.json");
+      if (text !== null) NodeFS.writeFileSync(path, text);
+      return readReport(path, "/home/dev/t3code");
+    } finally {
+      NodeFS.rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  it("loses the checkout's path, and keeps both runs of a file two Vitest projects include", () => {
+    const file = "/home/dev/t3code/a.test.ts";
+    const failed = [{ test: "t", message: "Error: no /home/dev/t3code/a.txt" }];
+    const files = [
+      { ...none, file, failed },
+      { ...none, file, passed: ["t"], errors: ["loose"] },
+    ];
+    expect(read(JSON.stringify({ format: FORMAT, files, homeless: ["just text"] }))).toEqual({
       files: {
-        [file("zz-probe")]: {
-          passed: ["probe group > passes"],
-          skipped: ["probe group > is skipped", "probe group > is todo"],
-          failed: [{ test: "probe group > fails on purpose", message: "Error: no a.txt" }],
-          error: null,
-        },
-        [file("zz-broken")]: { passed: [], skipped: [], failed: [], error: "boom" },
-        [file("zz-silent")]: {
-          passed: [],
+        "a.test.ts": {
+          passed: ["t"],
           skipped: [],
-          failed: [],
-          error: "failed with no failed test",
+          failed: [{ test: "t", message: "Error: no a.txt" }],
+          errors: ["loose"],
         },
-        [file("zz-unhandled")]: { passed: ["passes"], skipped: [], failed: [], error: null },
       },
+      homeless: ["just text"],
     });
-    for (const text of ["JSON report written to x", "", "{}"])
-      expect(readReport(text, "", "/")).toBeNull();
   });
-  it("tells a file's own error from its tests' and one failed check of a test from another", () => {
-    // Vitest 5.1.2's own messages for two soft checks, a check in a helper and a message of three lines.
-    const path = `${root}/pkgs/a/x.test.ts`;
-    const same = "AssertionError: expected false to be true // Object.is equality";
-    const failed = (title: string, ...failureMessages: string[]) => ({
-      ancestorTitles: [],
-      status: "failed",
-      title,
-      failureMessages,
-    });
-    const vitest = "at file:///r/node_modules/@vitest/runner/dist/index.js:145:11";
-    const text = JSON.stringify({
-      testResults: [
-        {
-          name: path,
-          status: "failed",
-          message: "file hook",
-          assertionResults: [
-            failed("one", `${same}\n    at ${path}:5:37\n    ${vitest}`),
-            failed("two", `${same}\n    at ${path}:1206:7\n    ${vitest}`),
-            failed("soft", `${same}\n    at ${path}:5:37`, `Error: b\n    at ${path}:6:1`),
-            failed("helper", `${same}\n    at check (${path}:2:49)\n    at ${path}:7:5`),
-            failed("browser", `${same}\n    at http://localhost:1/${path}?import&browserv=1:9:3`),
-            failed("long", `AssertionError: one\ntwo\nthree: expected 1 to be 2\n    ${vitest}`),
-          ],
-        },
-      ],
-    });
-    const file = readReport(text, "", root)?.files["pkgs/a/x.test.ts"];
-    expect(file?.error).toBe("file hook");
-    const said = file?.failed.map(({ message }) => message) ?? [];
-    expect(said).toEqual([
-      `${same} (line 5)`,
-      `${same} (line 1206)`,
-      `${same} (line 5); Error: b (line 6)`,
-      `${same} (line 2, 7)`,
-      `${same} (line 9)`,
-      "AssertionError: one … three: expected 1 to be 2",
-    ]);
-    expect(sameWords(said[0] ?? "", said[1] ?? "")).toBe(false);
-  });
-  it("finds the errors no test caught in the text output, the only place that has them", () => {
-    // Vitest 5.1.2's own output for a thrown timer callback and a rejected string, stacks cut. The
-    // second names no file, and each heading says what kind it was.
-    const output = [
-      "⎯⎯⎯⎯⎯⎯ Unhandled Errors ⎯⎯⎯⎯⎯⎯",
+  it("is none where it is missing, cut short, Vitest's own or another version's", () => {
+    const [vitests, other] = [{ testResults: [] }, { format: "fork 0", files: [], homeless: [] }];
+    for (const text of [
+      null,
       "",
-      "Vitest caught 2 unhandled errors during the test run.",
-      "This might cause false positive tests. Resolve unhandled errors to make sure your tests are not affected.",
-      "",
-      "⎯⎯⎯⎯⎯ \u001b[31mUncaught Exception\u001b[39m ⎯⎯⎯⎯⎯",
-      "Error: boom one",
-      " ❯ Timeout._onTimeout src/zz-unhandled.test.ts:2:77",
-      "",
-      `This error originated in "src/zz-unhandled.test.ts" test file. It doesn't mean the error was thrown inside the file itself, but while it was running.`,
-      "",
-      "⎯⎯⎯⎯ Unhandled Rejection ⎯⎯⎯⎯⎯",
-      "Unknown Error: just text",
-      "⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯",
-      "",
-    ].join("\n");
-    const read = readReport(report, output, root);
-    expect(read?.files[file("zz-unhandled")]?.error).toBe("outside every test: Error: boom one");
-    expect(read?.homeless).toEqual(["Unknown Error: just text"]);
-    // A run from the root names the file from there.
-    const fromRoot = output.replace(
-      '"src/zz-',
-      `"${file("zz-unhandled").replace("unhandled.test.ts", "")}`,
-    );
-    expect(readReport(report, fromRoot, root)?.homeless).toEqual(["Unknown Error: just text"]);
-  });
-  it("keeps both runs of a file two Vitest projects include", () => {
-    const one = (status: string) => ({
-      name: `${root}/a.test.ts`,
-      status,
-      message: "",
-      assertionResults: [{ ancestorTitles: [status], status, title: "t" }],
-    });
-    const read = readReport(
-      JSON.stringify({ testResults: [one("failed"), one("passed")] }),
-      "",
-      root,
-    );
-    expect(read?.files["a.test.ts"]).toMatchObject({
-      passed: ["passed > t"],
-      failed: [{ test: "failed > t" }],
-    });
+      '{"format":"fo',
+      "null",
+      ...[vitests, other].map((it) => JSON.stringify(it)),
+    ])
+      expect(read(text), String(text)).toBeNull();
   });
 });
 
@@ -234,7 +130,7 @@ describe("whose failure it is", () => {
     passed: [],
     skipped: [],
     failed: [],
-    error: null,
+    errors: [],
     ...more,
   });
   const failed = (...tests: string[]) => tests.map((test) => ({ test, message: "m" }));
@@ -311,11 +207,16 @@ describe("whose failure it is", () => {
       [says("no display after 9 ms", "the fork broke it"), display],
     ] as const)
       expect(sort(first, again, display)).toEqual({ ...none, upstream: ["t"], otherwise: ["t"] });
-    expect(sort(run({ error: "boom" }), run({ error: "loose" }), run({ error: "loose" }))).toEqual({
-      ...none,
-      upstream: [null],
-      otherwise: [null],
-    });
+    // So is every error outside the tests: two in one run, or one in the suite and one alone.
+    const [boom, loose] = [run({ errors: ["boom"] }), run({ errors: ["loose"] })];
+    const both = run({ errors: ["loose", "boom"] });
+    for (const [first, again] of [
+      [both, both],
+      [boom, loose],
+      [loose, boom],
+    ] as const)
+      expect(sort(first, again, loose)).toEqual({ ...none, upstream: [null], otherwise: [null] });
+    expect(sort(both, both, both)).toEqual({ ...none, upstream: [null, null] });
   });
   it("lays nothing on upstream by a name two tests share, as it does not say which of them failed", () => {
     const [one, two] = [run({ failed: failed("t") }), run({ failed: failed("t", "t") })];
@@ -350,9 +251,9 @@ describe("whose failure it is", () => {
     });
   });
   it("compares a file that failed outside every test by its message", () => {
-    const broken = run({ error: "boom" });
+    const broken = run({ errors: ["boom"] });
     expect(sort(broken, broken, broken).upstream).toEqual([null]);
-    expect(sort(broken, broken, run({ error: "another" })).otherwise).toEqual([null]);
+    expect(sort(broken, broken, run({ errors: ["another"] })).otherwise).toEqual([null]);
     expect(sort(broken, run({ passed: ["t"] }), null).unsteady).toEqual([null]);
     // It reported nothing at all alone, or wrote no report: neither is a pass.
     expect(sort(broken, run({}), null).fresh).toEqual([null]);
@@ -360,29 +261,28 @@ describe("whose failure it is", () => {
   });
 });
 
-describe("a run nothing can sort", () => {
-  it("is one with no report, a loose error beside other failures, or an exit nothing explains", () => {
-    const fails: FileRun = { passed: [], skipped: [], failed: [], error: "boom" };
-    const passes: FileRun = { ...fails, error: null, passed: ["t"] };
-    const run = { exit: 1, seconds: 1, files: { f: fails }, homeless: [] };
-    const runs = {
-      sorted: run,
-      silent: { ...run, files: null },
-      loose: { ...run, homeless: ["just text"] },
-      odd: { ...run, files: { f: passes } },
-      fine: { ...run, exit: 0, files: { f: passes } },
-    };
-    expect(
-      unreadRuns(
-        [...Object.keys(runs), "never"].map((id) => ({ id })),
-        runs,
-      ),
-    ).toEqual([
-      "silent wrote no report",
-      "loose: errors outside every test that name no file: just text",
-      "odd exited 1 and named no failure",
-      "never wrote no report",
+describe("what no file of a run carries", () => {
+  it("is a missing report, an error that names no file, and an exit nothing explains", () => {
+    const passes: FileRun = { passed: ["t"], skipped: [], failed: [], errors: [] };
+    const fails: FileRun = { ...passes, errors: ["boom"] };
+    const run = { exit: 1, files: { f: fails }, homeless: [] };
+    expect(looseEnds(run)).toEqual([]);
+    expect(looseEnds({ ...run, exit: 0, files: { f: passes } })).toEqual([]);
+    expect(looseEnds(undefined)).toEqual(["did not run"]);
+    expect(looseEnds({ ...run, files: null })).toEqual(["wrote no report"]);
+    expect(looseEnds({ ...run, files: {} })).toEqual(["exited 1 and named no failure"]);
+    expect(looseEnds({ ...run, files: { f: passes } })).toEqual(["exited 1 and named no failure"]);
+    expect(looseEnds({ ...run, exit: null, files: { f: passes } })).toEqual([
+      "exited on a signal and named no failure",
     ]);
+    // Each is said whatever else failed, but the exit code, which it explains.
+    const homeless = ["one", "two"];
+    const said = homeless.map(
+      (error) => `an error outside every test that names no file: ${error}`,
+    );
+    expect(looseEnds({ ...run, homeless })).toEqual(said);
+    expect(looseEnds({ ...run, homeless, files: { f: passes } })).toEqual(said);
+    expect(looseEnds({ ...run, homeless, files: null })).toEqual([...said, "wrote no report"]);
   });
 });
 

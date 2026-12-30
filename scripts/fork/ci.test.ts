@@ -150,18 +150,24 @@ describe("a run that still goes on", () => {
         why: "https://github.com/someone/fork/actions/runs/7 has not ended (in_progress)",
         left: [],
       });
-      // Nor is a red one's log worth ending the run for, while another still runs.
+      // A Mac's that is red already is said at once; Linux's are read once none of them goes on.
       const waits = { ...going, name: "Mac service", runner: "macos-26" };
-      const red = { name: "Server 3", files: null, conclusion: "failure" };
-      expect(reads(going, red, waits).why).toMatch(/has not ended \(in_progress\)$/);
-      expect(reads(red, waits).why).toContain("gh run cancel 7");
-      // A Mac's that is red already is said at once; Linux's are read when the run has ended.
-      const redMac = { ...red, name: "Mac 2", runner: "macos-26" };
-      expect(reads(going, red, redMac).left).toMatchObject([{ name: "Mac 2", said: "failed" }]);
-      // The control: the same run can be read once a Mac's job is all it waits for, and has no runner.
-      expect(reads(waits)).toMatchObject({
+      const red = { name: "Server 3", files: { "c.test.ts": "it does not load" } };
+      const redMac = { name: "Mac 2", files: null, conclusion: "failure", runner: "macos-26" };
+      expect(reads(going, red, redMac)).toMatchObject({
+        kind: "running",
+        left: [{ name: "Mac 2", said: "failed" }],
+      });
+      // The control: a red one is read once a Mac's job is all the run waits for, and has no runner.
+      expect(reads(red, waits)).toMatchObject({
         kind: "run",
+        files: { "c.test.ts": { errors: ["it does not load"] } },
         left: [{ name: "Mac service", said: "still waits for a runner", todo: null }],
+      });
+      expect(reads({ ...red, files: null, conclusion: "failure" }, waits)).toMatchObject({
+        kind: "none",
+        why: expect.stringContaining("its job Server 3 has no report"),
+        left: [{ name: "Server 3", said: "failed" }, { name: "Mac service" }],
       });
       const runs = { name: "Mac service", files: null, conclusion: null, runner: "macos-26" };
       expect(reads(runs).kind).toBe("running");
@@ -271,7 +277,7 @@ describe("GitHub's jobs that no report is read of", () => {
 });
 
 describe("what GitHub leaves to the Mac", () => {
-  const none = { passed: [], skipped: [], failed: [], error: null };
+  const none = { passed: [], skipped: [], failed: [], errors: [] };
   it("is each file it skipped a test of, or never reported, by package", () => {
     const units = macUnits(
       {
@@ -304,13 +310,11 @@ describe("what GitHub leaves to the Mac", () => {
       passed: ["x", "y", "z"],
       skipped: ["todo"],
       failed: [...failed, { test: "w", message: "n" }],
-      error: null,
+      errors: [],
     });
-    expect(joinRuns({ ...none, error: "threw" }, here).error).toBe("threw");
-    expect(joinRuns(there, { ...none, error: "threw here" }).error).toBe("threw here");
-    expect(joinRuns({ ...none, error: "threw" }, { ...none, error: "again" }).error).toBe(
-      "threw; again",
-    );
+    expect(
+      joinRuns({ ...none, errors: ["one", "two"] }, { ...none, errors: ["two", "three"] }).errors,
+    ).toEqual(["one", "two", "three"]);
     // Two runs that fail on different tests, or on one for two reasons, keep each.
     expect(
       joinRuns(there, {
