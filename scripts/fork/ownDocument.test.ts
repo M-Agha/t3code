@@ -57,8 +57,6 @@ const mainWindowReads = (program: unknown) => {
 it("the fork's web files read the document of the window they are drawn in", () => {
   // 33 today. Fewer means the opening comment is written another way now, and this scan skips files.
   expect(forkFiles.length).toBeGreaterThanOrEqual(32);
-  expect(upstream, 'FORK.md\'s "Today that is" line has to name the tag.').toMatch(/^v/);
-
   const reads = forkFiles.flatMap(({ file, program, text }) =>
     mainWindowReads(program).map((at) => {
       const line = text.slice(0, at).split("\n").length;

@@ -148,6 +148,7 @@ reasons are the ones they accepted.
 | `(fork) unread: the New divider takes its colour from the theme`                                      | Mark unread from here         |
 | `(fork) checks: a line of ours with a colour no theme sets fails by name`                             | Before a change goes out      |
 | `(fork) artifacts: on a touch screen a row's actions are plain and leave its time in view`            | Artifacts                     |
+| `(fork) checks: the fixed colours are read from index.css, and a missing tag fails on GitHub`         | Before a change goes out      |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
@@ -4608,8 +4609,10 @@ them locally from now on?").
    everywhere else a colour of ours comes from a role a theme sets (`APP_THEME_VARIABLES`,
    `packages/shared/src/themePalettes.ts`). So look at the change with a theme set, light and dark,
    beside the T3 Code control next to it. `scripts/fork/themeColours.test.ts` fails on a line of ours
-   with a fixed colour (hex, `rgb()` and its like, a Tailwind palette colour, `info`, `success`, `guest`); what
-   stays fixed is counted there with why. It cannot see a role used where T3 Code uses another.
+   with a fixed colour: hex, `rgb()` and its like, a CSS colour name in a class's brackets, and every
+   variable of upstream's `index.css` that leads to a colour and that no theme sets, worked out from that
+   file. What stays fixed is counted there with why. It cannot see a role used where T3 Code uses another.
+   It needs the upstream tag this file names ("Today that is"): on GitHub a missing one fails.
 
 ## Rules a rebase must keep
 
