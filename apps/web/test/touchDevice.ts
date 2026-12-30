@@ -133,6 +133,43 @@ export async function swipe(
   }
 }
 
+interface Finger extends Point {
+  readonly id: number;
+}
+
+/** Several fingers, or one that turns: a step every 16 ms. All are off the screen again at the end. */
+export function fingersDown() {
+  let timestamp = Date.now() / 1000;
+  const down = new Set<number>();
+  const send = async (
+    type: "touchStart" | "touchMove" | "touchEnd",
+    fingers: readonly Finger[],
+  ) => {
+    timestamp += 0.016;
+    await cdp().send("Input.dispatchTouchEvent", {
+      type,
+      timestamp,
+      touchPoints: fingers.map(({ id, ...at }) => ({ id, ...onBrowserPage(at) })),
+    });
+  };
+  return {
+    put: async (finger: Finger) => {
+      down.add(finger.id);
+      await send("touchStart", [finger]);
+    },
+    move: (...fingers: readonly Finger[]) => send("touchMove", fingers),
+    lift: async (finger: Finger) => {
+      await send("touchEnd", [finger]);
+      down.delete(finger.id);
+    },
+    [Symbol.asyncDispose]: async () => {
+      if (down.size > 0) await send("touchEnd", []);
+      // Two fingers may have zoomed the page.
+      await cdp().send("Emulation.resetPageScaleFactor");
+    },
+  };
+}
+
 /** A finger's tap, which the browser makes a click of. */
 export const tap = (point: Point): Promise<void> => swipe(point, point, { steps: 0 });
 

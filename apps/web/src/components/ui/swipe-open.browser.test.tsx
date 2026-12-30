@@ -5,7 +5,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { cdp, page } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
-import { DESKTOP, emulateDevice, PHONE, swipe } from "../../../test/touchDevice";
+import { DESKTOP, emulateDevice, fingersDown, PHONE, swipe } from "../../../test/touchDevice";
 import appCss from "../../index.css?inline";
 import { Sheet, SheetPopup, SheetTitle } from "./sheet";
 import { type SwipeSide, useSwipeOpensSheet } from "./swipe-open";
@@ -16,11 +16,13 @@ function TestSheet({
   side,
   heard,
   keepMounted,
+  isDrawn,
   durationMs,
 }: {
   side: SwipeSide;
   heard: Heard;
   keepMounted: boolean;
+  isDrawn: boolean;
   durationMs: number | undefined;
 }) {
   const [open, setOpen] = useState(false);
@@ -38,34 +40,42 @@ function TestSheet({
     { enabled: !open },
   );
   return (
-    <Sheet open={open} swipeToClose={side} onOpenChange={change}>
-      {(open || keepMounted) && (
-        <SheetPopup
-          side={side}
-          keepMounted
-          showCloseButton={false}
-          className="w-80"
-          {...(durationMs === undefined ? {} : { transitionDurationMs: durationMs })}
-        >
-          <SheetTitle>{side}</SheetTitle>
-          <div className="h-40" />
-        </SheetPopup>
-      )}
-    </Sheet>
+    <>
+      <button type="button" data-testid={`open-${side}`} onClick={() => change(true)}>
+        Open
+      </button>
+      <Sheet open={open} swipeToClose={side} onOpenChange={change}>
+        {(open || keepMounted) && isDrawn && (
+          <SheetPopup
+            side={side}
+            keepMounted
+            showCloseButton={false}
+            className="w-80"
+            {...(durationMs === undefined ? {} : { transitionDurationMs: durationMs })}
+          >
+            <SheetTitle>{side}</SheetTitle>
+            <div className="h-40" />
+          </SheetPopup>
+        )}
+      </Sheet>
+    </>
   );
 }
 
 function TestPage({
   onPress,
   onCancel,
+  drawsLate,
   ...props
 }: {
   heard: Heard;
   onPress: () => void;
   onCancel: () => void;
   keepMounted: boolean;
+  drawsLate: boolean;
   durationMs: number | undefined;
 }) {
+  const [isDrawn, setDrawn] = useState(!drawsLate);
   return (
     <div data-slot="sidebar-wrapper" className="flex h-dvh flex-col gap-2">
       <div data-testid="chat" className="min-h-0 flex-1 overflow-y-auto">
@@ -84,6 +94,9 @@ function TestPage({
         <pre data-testid="short" className="h-16 overflow-x-auto">
           short
         </pre>
+        <p data-testid="title" className="h-16 truncate">
+          {"A title that is cut off where the screen ends ".repeat(4)}
+        </p>
         <pre data-testid="wide" className="h-16 overflow-x-auto">
           <div className="h-10 w-[900px]">wide</div>
         </pre>
@@ -95,8 +108,11 @@ function TestPage({
       <div data-testid="message" contentEditable suppressContentEditableWarning className="h-16">
         Message
       </div>
+      <button type="button" data-testid="draw" onClick={() => setDrawn(true)}>
+        Draw
+      </button>
       {(["left", "right"] as const).map((side) => (
-        <TestSheet key={side} side={side} {...props} />
+        <TestSheet key={side} side={side} isDrawn={isDrawn} {...props} />
       ))}
     </div>
   );
@@ -106,6 +122,8 @@ async function openPage(
   options: {
     readonly touch?: boolean;
     readonly keepMounted?: boolean;
+    /** The sheets are drawn only once "Draw" is pressed, as a panel still being loaded. */
+    readonly drawsLate?: boolean;
     readonly durationMs?: number;
   } = {},
 ) {
@@ -123,6 +141,7 @@ async function openPage(
         heard={heard}
         {...presses}
         keepMounted={options.keepMounted ?? false}
+        drawsLate={options.drawsLate ?? false}
         durationMs={options.durationMs}
       />,
     ),
@@ -131,7 +150,8 @@ async function openPage(
   /** From the middle of a part, `dx` to the right and `dy` down. */
   const move = (id: string, dx: number, dy = 0, how: Parameters<typeof swipe>[2] = {}) => {
     const box = part(id).getBoundingClientRect();
-    const y = box.top + Math.min(box.height / 2, 500);
+    // The chat's own ground is under its parts.
+    const y = id === "chat" ? box.bottom - 60 : box.top + box.height / 2;
     const middle = PHONE.width / 2;
     return swipe({ x: middle - dx / 2, y }, { x: middle + dx / 2, y: y + dy }, how);
   };
@@ -149,6 +169,13 @@ async function openPage(
     part,
     move,
     popup,
+    press: (id: string) =>
+      act(() =>
+        page
+          .getByTestId(id)
+          .element()
+          .dispatchEvent(new MouseEvent("click", { bubbles: true })),
+      ),
     /** Each thing a sheet's owner heard, since `forget`. */
     said: () => heard.mock.calls.map((call) => call.join(" ")),
     forget: () => heard.mockClear(),
@@ -156,6 +183,12 @@ async function openPage(
       const { left, right } = popup()!.getBoundingClientRect();
       return { left, right };
     },
+    /** The left sheet is open, and at its place. */
+    expectOpen: () =>
+      vi.waitFor(() => {
+        expect(popup()).toBeDefined();
+        expect(popup()!.getBoundingClientRect().left).toBe(0);
+      }),
     /** Nothing was opened, not even for a moment. */
     expectUntouched: () => expect(heard).not.toHaveBeenCalled(),
     [Symbol.asyncDispose]: () => stack.disposeAsync(),
@@ -174,6 +207,8 @@ it.each([
       const { left, right } = view.drawn();
       // All but the first step, which told where the finger goes: the sheet starts out without a jump.
       expect(side === "left" ? right : PHONE.width - left).toBeCloseTo(220, 0);
+      const backdrop = document.querySelector('[data-slot="sheet-backdrop"][data-open]')!;
+      expect(Number(getComputedStyle(backdrop).opacity)).toBeCloseTo(220 / 320, 1);
       expect(view.said()).toEqual([`open ${side}`]);
     },
   });
@@ -182,16 +217,112 @@ it.each([
   expect(view.said()).toEqual([`open ${side}`, `opened ${side}`]);
 });
 
-it("a short slow swipe springs back, a quick flick as short opens", async () => {
+it("a sheet pulled further than it is wide stops at the screen's edge", async () => {
   await using view = await openPage();
-  await view.move("chat", 90, 0, { stepMs: 40 });
+  await view.move("chat", 360, 0, {
+    during: () => vi.waitFor(() => expect(view.drawn().left).toBe(0)),
+  });
+});
+
+it("a slow swipe short of the middle springs back, a shorter flick opens", async () => {
+  await using view = await openPage();
+  await view.move("chat", 150, 0, { stepMs: 40 });
   await vi.waitFor(() => expect(view.said()).toEqual(["open left", "close left"]));
   await vi.waitFor(() => expect(view.popup()).toBeUndefined());
   view.forget();
   await view.move("chat", 90, 0, { steps: 4, stepMs: 8 });
   expect(view.said()).toEqual(["open left", "opened left"]);
-  await vi.waitFor(() => expect(view.popup()!.getAnimations()).toHaveLength(0));
-  expect(view.drawn().left).toBe(0);
+  await view.expectOpen();
+});
+
+it("a slow swipe just past the middle opens", async () => {
+  await using view = await openPage();
+  await view.move("chat", 200, 0, { stepMs: 40 });
+  expect(view.said()).toEqual(["open left", "opened left"]);
+});
+
+it("a finger that twitches opens nothing, however fast", async () => {
+  await using view = await openPage();
+  // 20 px in 4 ms, once the first 20 have told the direction.
+  await view.move("chat", 40, 0, { steps: 2, stepMs: 4 });
+  await vi.waitFor(() => expect(view.said()).toEqual(["open left", "close left"]));
+});
+
+it.each([
+  ["open, in the time that is left", 280, 2000 * (1 - 257 / 320)],
+  ["back out, and does not vanish", 140, 2000],
+])("let go of, the sheet slides %s", async (_, dx, expected) => {
+  await using view = await openPage({ durationMs: 2000 });
+  const slides: number[] = [];
+  using listening = new DisposableStack();
+  const onSlide = ({ target, propertyName }: TransitionEvent) => {
+    if (target !== view.popup() || propertyName !== "transform") return;
+    for (const slide of view.popup()!.getAnimations()) {
+      slides.push(Number(slide.effect!.getTiming().duration));
+      slide.finish();
+    }
+  };
+  document.addEventListener("transitionrun", onSlide);
+  listening.defer(() => document.removeEventListener("transitionrun", onSlide));
+  await view.move("chat", dx, 0, { stepMs: 40 });
+  await vi.waitFor(() => expect(slides).not.toEqual([]));
+  expect(Math.abs(slides[0]! - expected)).toBeLessThan(40);
+});
+
+it.each([true, false])(
+  "a sheet that sprang back opens by its button as ever (kept mounted: %s)",
+  async (keepMounted) => {
+    await using view = await openPage({ keepMounted });
+    await view.move("chat", 90, 0, { stepMs: 40 });
+    await vi.waitFor(() => expect(view.said()).toEqual(["open left", "close left"]));
+    await vi.waitFor(() => expect(view.shown()).toEqual([]));
+    await view.press("open-left");
+    await view.expectOpen();
+    expect(view.said()).toEqual(["open left", "close left", "open left"]);
+  },
+);
+
+it("let go short before the sheet is drawn, it is closed, and opens by its button as ever", async () => {
+  await using view = await openPage({ drawsLate: true });
+  await view.move("chat", 90, 0, { stepMs: 40 });
+  await vi.waitFor(() => expect(view.said()).toEqual(["open left", "close left"]));
+  await view.press("draw");
+  await view.press("open-left");
+  await view.expectOpen();
+  expect(view.said()).toEqual(["open left", "close left", "open left"]);
+});
+
+it.each([
+  ["side by side", 100],
+  ["apart", -80],
+])("two fingers open nothing (%s)", async (_, dx) => {
+  await using view = await openPage();
+  await using fingers = fingersDown();
+  const first = (part: number) => ({ id: 0, x: 250 + 100 * part, y: 500 });
+  const second = (part: number) => ({ id: 1, x: 120 + dx * part, y: 510 });
+  await fingers.put(first(0));
+  await fingers.put(second(0));
+  for (let part = 0.1; part <= 1; part += 0.1) await fingers.move(first(part), second(part));
+  await fingers.lift(first(1));
+  await fingers.lift(second(1));
+  view.expectUntouched();
+});
+
+it("the sheet stays with the finger that pulls it, whatever a second one does", async () => {
+  // Not drawn yet, so the second finger lands on the page too and not on the sheet's backdrop.
+  await using view = await openPage({ drawsLate: true });
+  await using fingers = fingersDown();
+  const first = (x: number) => ({ id: 0, x, y: 500 });
+  const second = (x: number) => ({ id: 1, x, y: 620 });
+  await fingers.put(first(60));
+  for (let x = 80; x <= 160; x += 20) await fingers.move(first(x));
+  await fingers.put(second(300));
+  for (let x = 280; x >= 200; x -= 20) await fingers.move(first(160), second(x));
+  await fingers.lift(second(200));
+  expect(view.said()).toEqual(["open left"]);
+  for (let x = 180; x <= 380; x += 20) await fingers.move(first(x));
+  await fingers.lift(first(380));
+  expect(view.said()).toEqual(["open left", "opened left"]);
 });
 
 it("springs back when the system takes the finger over", async () => {
@@ -239,18 +370,22 @@ it("a finger that rested first is a long press, not a swipe", async () => {
   view.expectUntouched();
 });
 
-it("a scroll that turns sideways stays a scroll", async () => {
+it.each([
+  ["a scroll", false],
+  // Chrome lets no page have the later moves of a finger whose first ones nobody stopped.
+  ["a drag of its own", true],
+])("%s that turns sideways opens nothing", async (_, isDrag) => {
   await using view = await openPage();
-  const send = (type: "touchStart" | "touchMove" | "touchEnd", x: number, y: number) =>
-    cdp().send("Input.dispatchTouchEvent", {
-      type,
-      touchPoints: type === "touchEnd" ? [] : [{ x, y }],
-    });
-  await send("touchStart", 60, 700);
-  for (let y = 680; y >= 600; y -= 20) await send("touchMove", 60, y);
-  for (let x = 80; x <= 360; x += 20) await send("touchMove", x, 600);
-  await send("touchEnd", 0, 0);
-  await vi.waitFor(() => expect(view.part("chat").scrollTop).toBeGreaterThan(40));
+  await using fingers = fingersDown();
+  const chat = view.part("chat");
+  if (isDrag) chat.addEventListener("touchmove", (move) => move.preventDefault());
+  const from = chat.getBoundingClientRect().bottom - 20;
+  const at = (x: number, y: number) => ({ id: 0, x, y });
+  await fingers.put(at(60, from));
+  for (let up = 20; up <= 80; up += 20) await fingers.move(at(60, from - up));
+  for (let x = 80; x <= 360; x += 20) await fingers.move(at(x, from - 80));
+  await fingers.lift(at(360, from - 80));
+  if (!isDrag) await vi.waitFor(() => expect(chat.scrollTop).toBeGreaterThan(40));
   view.expectUntouched();
 });
 
@@ -262,9 +397,12 @@ it("a swipe may start on a button, which is then not pressed", async () => {
   expect(view.presses.onPress).not.toHaveBeenCalled();
 });
 
-it("a short code block lets the swipe through", async () => {
+it.each([
+  ["a short code block", "short"],
+  ["a title cut off at the screen's end", "title"],
+])("%s lets the swipe through", async (_, id) => {
   await using view = await openPage();
-  await view.move("short", -200, 0, { stepMs: 40 });
+  await view.move(id, -200, 0, { stepMs: 40 });
   expect(view.said()).toEqual(["open right", "opened right"]);
 });
 
@@ -327,6 +465,18 @@ it.each(["menu", "dialog", "listbox"])("nothing opens under an open %s", async (
   expect(view.said()).toEqual(["open left", "opened left"]);
 });
 
+it("the touch that closes a menu opens nothing", async () => {
+  await using view = await openPage();
+  const menu = document.createElement("div");
+  menu.role = "menu";
+  menu.textContent = "Open";
+  document.body.append(menu);
+  view.part("chat").addEventListener("pointerdown", () => menu.remove(), { once: true });
+  await view.move("chat", 200, 0, { stepMs: 8 });
+  expect(menu.isConnected).toBe(false);
+  view.expectUntouched();
+});
+
 it("a finger from the screen's edge is the system's", async () => {
   await using view = await openPage();
   await swipe({ x: 12, y: 500 }, { x: 300, y: 500 }, { stepMs: 8 });
@@ -340,11 +490,16 @@ it("a mouse opens nothing", async () => {
   view.expectUntouched();
 });
 
-// CDP has no pen on a touch screen. Chrome sends a pen's touch events beside its pointer events.
-it.each(["touch", "pen"])("a finger opens it and a pen does not (%s)", async (pointerType) => {
+// By hand: CDP has no pen on a touch screen (Chrome sends its touch events beside its pointer events),
+// and when a scroll that runs already takes the moves is the browser's to say.
+it.each([
+  ["a finger opens it", "touch", true, ["open left", "opened left"]],
+  ["a pen does not", "pen", true, []],
+  ["nor does a finger that scrolls already", "touch", false, []],
+] as const)("%s", async (_, pointerType, cancelable, said) => {
   await using view = await openPage();
   const target = view.part("words");
-  const common = { bubbles: true, cancelable: true, composed: true };
+  const common = { bubbles: true, cancelable, composed: true };
   const send = (type: string, x: number) => {
     const touch = new Touch({ identifier: 7, target, clientX: x, clientY: 40 });
     const touches = type === "touchend" ? [] : [touch];
@@ -357,7 +512,7 @@ it.each(["touch", "pen"])("a finger opens it and a pen does not (%s)", async (po
   });
   for (let x = 120; x <= 340; x += 20) await act(() => send("touchmove", x));
   await act(() => send("touchend", 340));
-  expect(view.said()).toEqual(pointerType === "touch" ? ["open left", "opened left"] : []);
+  expect(view.said()).toEqual(said);
 });
 
 it.each([true, false])(

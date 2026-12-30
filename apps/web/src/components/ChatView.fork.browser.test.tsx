@@ -75,6 +75,9 @@ import {
   type FakeThread,
 } from "../../test/fakeEnvironment";
 import { applyThemePalette } from "~/themePalette";
+import { getTerminalFocusOwner } from "~/lib/terminalFocus";
+import { browserMiniPlayerSource, usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
+import { applyPreviewServerSnapshot, clearThreadPreviewState } from "~/previewStateStore";
 import { __resetLaunchThreadForTests } from "~/lastShownThread";
 import { openApp } from "../../test/forkApp";
 import {
@@ -1292,6 +1295,8 @@ async function openSecondThread(
     readonly touch?: boolean;
     readonly settings?: Record<string, unknown>;
     readonly second?: string;
+    /** The second thread's project is gone. */
+    readonly noProject?: boolean;
     readonly turns?: number;
     /** The items the server sends at first; the older ones come as a page. */
     readonly kept?: number;
@@ -1299,7 +1304,10 @@ async function openSecondThread(
 ) {
   const first = threadWithHistory("thread-back-first", 1);
   const turns = options.turns ?? 1;
-  const second = threadWithHistory(options.second ?? "thread-back-second", turns);
+  const second: ForkFakeThread = {
+    ...threadWithHistory(options.second ?? "thread-back-second", turns),
+    ...(options.noProject ? { inProject: ProjectId.make("project-gone") } : {}),
+  };
   const stack = new AsyncDisposableStack();
   try {
     stack.use(
@@ -2301,6 +2309,104 @@ it.each([
     await vi.waitFor(() => expect(view.at()).toBe(view.first));
   },
 );
+
+it.each([
+  ["threads", 50, 362],
+  ["panel", 362, 50],
+] as const)(
+  "one Back while the swiped %s still slides open closes it and stays on the thread",
+  async (which, from, to) => {
+    using _styles = injectAppCss();
+    await using view = await openSecondThread(PHONE);
+    await chatAtRest();
+    // The slide is over within 0.4 s at most, so it is held until Back has come.
+    const slides: Animation[] = [];
+    using held = new DisposableStack();
+    const hold = ({ target }: TransitionEvent) => {
+      for (const slide of (target as Element).getAnimations()) {
+        slide.pause();
+        slides.push(slide);
+      }
+    };
+    document.addEventListener("transitionrun", hold);
+    held.defer(() => document.removeEventListener("transitionrun", hold));
+    await swipe({ x: from, y: 457 }, { x: to, y: 457 }, { stepMs: 8 });
+    await vi.waitFor(() => expect(view.index()).toBe(2));
+    expect(openedSheet()!.getAnimations()).not.toHaveLength(0);
+    held.dispose();
+    await view.back();
+    await vi.waitFor(() => expect(sheetOpen[which](view)).toBe(false));
+    expect(view.at()).toBe(view.second);
+    for (const slide of slides) slide.finish();
+    await view.back();
+    await vi.waitFor(() => expect(view.at()).toBe(view.first));
+  },
+);
+
+it("a swipe opens no panel for a thread with no project, whose button is dead", async () => {
+  using _styles = injectAppCss();
+  await using view = await openSecondThread(PHONE, { noProject: true });
+  await chatAtRest();
+  await expect.element(page.getByRole("button", { name: "Toggle right panel" })).toBeDisabled();
+  await swipe({ x: 362, y: 457 }, { x: 50, y: 457 }, { stepMs: 8 });
+  expect(isRightPanelOpen(view.secondRef)).toBe(false);
+  expect(openedSheet()).toBeNull();
+});
+
+it("a floating browser goes into the swiped panel, and a panel that springs back floats none", async () => {
+  using _styles = injectAppCss();
+  await using view = await openSecondThread(PHONE);
+  await chatAtRest();
+  const { secondRef } = view;
+  using left = new DisposableStack();
+  left.defer(() => {
+    clearThreadPreviewState(secondRef);
+    usePreviewMiniPlayerStore.getState().close(secondRef);
+    useRightPanelStore.getState().removeThread(secondRef);
+  });
+  await act(() => {
+    applyPreviewServerSnapshot(secondRef, {
+      threadId: secondRef.threadId,
+      tabId: "tab-swipe",
+      navStatus: { _tag: "Loading", url: "http://localhost:5173/", title: "" },
+      canGoBack: false,
+      canGoForward: false,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    });
+    useRightPanelStore.getState().openBrowser(secondRef, "tab-swipe");
+    useRightPanelStore.getState().close(secondRef);
+  });
+  const floating = () =>
+    usePreviewMiniPlayerStore.getState().byThreadKey[scopedThreadKey(secondRef)] !== undefined;
+  await swipe({ x: 362, y: 457 }, { x: 262, y: 457 }, { stepMs: 60 });
+  await vi.waitFor(() => expect(openedSheet()).toBeNull());
+  expect(isRightPanelOpen(secondRef)).toBe(false);
+  expect(floating()).toBe(false);
+
+  await act(() =>
+    usePreviewMiniPlayerStore.getState().open(secondRef, browserMiniPlayerSource("tab-swipe")),
+  );
+  // Above the floating browser, which keeps its own finger.
+  await swipe({ x: 362, y: 200 }, { x: 50, y: 200 }, { stepMs: 8 });
+  await vi.waitFor(() => expect(isRightPanelOpen(secondRef)).toBe(true));
+  await vi.waitFor(() => expect(floating()).toBe(false));
+});
+
+it("a swipe that opens the panel on a terminal gives it the focus, as the button does", async () => {
+  using _styles = injectAppCss();
+  await using view = await openSecondThread(PHONE);
+  await chatAtRest();
+  const { secondRef } = view;
+  using left = new DisposableStack();
+  left.defer(() => useRightPanelStore.getState().removeThread(secondRef));
+  await act(() => {
+    useRightPanelStore.getState().openTerminal(secondRef, "terminal-swipe");
+    useRightPanelStore.getState().close(secondRef);
+  });
+  await swipe({ x: 362, y: 457 }, { x: 50, y: 457 }, { stepMs: 8 });
+  await restingSheet();
+  await vi.waitFor(() => expect(getTerminalFocusOwner()).toBe("right-panel"));
+});
 
 it.each([
   ["/catch-up", true],
