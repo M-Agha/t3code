@@ -65,7 +65,7 @@ export const useForkChatView = (input: {
   readonly serverCompactionRows: CacheInput["entries"];
   readonly optimisticUserMessages: HoldInput["optimistic"];
   readonly activeProviderThread: CacheInput["providerThread"];
-  readonly pendingHandoff: object | null;
+  readonly hasPendingHandoff: boolean;
   readonly pendingHandoffSelection: CacheInput["selection"];
   readonly freshSessionPending: boolean;
   /** The chat with its panel and that one's button, which a side chat has none of. */
@@ -222,7 +222,7 @@ export const useForkChatView = (input: {
           providerThread: input.activeProviderThread,
           selection: input.pendingHandoffSelection,
           freshSession: input.freshSessionPending,
-          handoff: input.pendingHandoff !== null,
+          handoff: input.hasPendingHandoff,
         })
       : null,
   };
