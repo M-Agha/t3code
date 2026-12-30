@@ -17,6 +17,7 @@ import type { FileRun } from "./report.ts";
 import {
   countOf,
   keyOf,
+  known,
   passesIn,
   saidOf,
   sameWords,
@@ -34,13 +35,16 @@ export interface Stopped {
   /** Where it runs or ran. */
   readonly where: string;
 }
-/** Every test a run names: those that ran and those it skipped. */
-const known = (run: FileRun | null): string[] => [...ran(run), ...(run?.skipped ?? [])];
 const answers = (run: FileRun | null): run is FileRun =>
   run !== null && (run.errors.length === 0 || known(run).length > 0);
 /** It broke before its first test. */
 export const broke = (run: FileRun): boolean => run.errors.length > 0 && ran(run).length === 0;
 
+/** A file, and the commits that do not say which tests it has. */
+interface Unsaid {
+  readonly file: string;
+  readonly where: ReadonlyArray<string>;
+}
 /** The tests that stopped running. Only a file with a sign of it has other commits asked. */
 export const stoppedTests = async (options: {
   readonly now: ReadonlyMap<string, FileRun>;
@@ -61,24 +65,32 @@ export const stoppedTests = async (options: {
   readonly textAt: (sha: string, file: string) => string | null;
   readonly at: Omit<Sides<Elsewhere>, "head">;
   readonly askAll: AskAll;
-}): Promise<{ readonly stopped: Stopped[]; readonly mute: Array<Omit<Stopped, "test">> }> => {
+}): Promise<{
+  readonly stopped: Stopped[];
+  /** No report of it came from there, or none that names a test. */
+  readonly mute: Unsaid[];
+  /** It broke there before its first test, and that does not fail `verify`. */
+  readonly notCompared: Unsaid[];
+}> => {
   const { was, at, textAt, askAll } = options;
-  const lacks = (now: Report | null, file: string, test: string): boolean =>
-    now !== null && !ran(now[file]).includes(test);
+  const times = (run: FileRun | null | undefined, test: string): number =>
+    ran(run).filter((one) => one === test).length;
   const suspects = [...options.now].flatMap(([file, run]) => {
     const head = ran(run);
     const old = options.oldPath(file);
     const seen = was?.[old] ?? null;
     const titles = testTitles(options.textNow(file));
     // They fail on this Mac or on GitHub, and do not run on the other, which may have had their green run.
-    // One that passed alone here has a green run.
+    // One that passed alone here has a green run, as often as it ran beside the others.
     const lone = options.alone[file];
     const halves = run.failed
       .map(({ test }) => test)
       .filter(
         (test) =>
-          !(lone !== undefined && passesIn(lone, test)) &&
-          [options.here, options.github].some((now) => lacks(now, file, test)),
+          !(lone !== undefined && passesIn(lone, test) && times(lone, test) >= times(run, test)) &&
+          [options.here, options.github].some(
+            (now) => now !== null && times(now[file], test) < times(run, test),
+          ),
       );
     // No other sign of a test that stopped.
     const isWhole =
@@ -97,51 +109,53 @@ export const stoppedTests = async (options: {
     };
     return [{ file, old, pkg: options.packageOf(file), run, head, halves, isWhole, seen, texts }];
   });
-  const mute: Array<Omit<Stopped, "test">> = [];
-
   const atOld = ({ pkg, old }: { readonly pkg: string | null; readonly old: string }) => ({
     pkg,
     file: old,
   });
   const atTarget = await askAll(at.target, suspects);
   const atBefore = await askAll(at.before, suspects.map(atOld));
-  const compared = suspects.flatMap((one) => {
+  const compared = suspects.map((one) => {
     const { file, run, seen, texts } = one;
     const [there, here] = [atTarget.get(file) ?? null, atBefore.get(one.old) ?? null];
     // A failure on one of the two does not stand for the other's run.
     const lostHalf = one.halves.filter((test) =>
       [[here, options.here] as const, [seen, options.github] as const].some(
-        ([was, now]) => ran(was).includes(test) && lacks(now, file, test),
+        ([was, now]) => now !== null && times(was, test) > times(now[file], test),
       ),
     );
-    // A file that broke before its first test ran none of them. One without a report may have.
-    const isTold =
-      (there !== null || texts.target === null) && (here !== null || texts.before === null);
-    if (one.isWhole && lostHalf.length === 0 && isTold) return [];
-    // What a file broke with can be upstream's own, or GitHub's before the merge too, and then passes:
-    // its tests are compared all the same, but not with a commit that gave no report of them.
-    const isMute = (that: FileRun | null, text: string | null): boolean =>
-      text !== null && !answers(that) && (that === null || !broke(run));
-    const silent = isMute(there, texts.target)
-      ? at.target
-      : isMute(here, texts.before)
-        ? at.before
-        : null;
-    if (silent !== null) {
-      mute.push({ file, where: silent.name });
-      return [];
-    }
-    const head = lost(one.head, lostHalf);
+    const silent = [
+      { where: at.target, that: there, text: texts.target },
+      { where: at.before, that: here, text: texts.before },
+    ].filter(({ that, text }) => text !== null && !answers(that));
+    // It broke there before its first test. Where HEAD's broke too, that can be upstream's own; where a
+    // failure was the only sign, and no run of it is lost, nothing asks for more.
+    const isSpared = broke(run) || (one.isWhole && lostHalf.length === 0);
+    const isListed = ({ that }: { readonly that: FileRun | null }) => that !== null && isSpared;
+    // It does not say that it took a test away, unless the file breaks here as it did.
+    const now = options.here[file];
+    const isSame = now !== undefined && !answers(now);
+    const unheard = silent.filter(({ that }) => that === null || !isSame).map(({ where }) => where);
+    // By name: no run tells which of two tests of one name it was.
+    const head = one.head.filter((test) => !lostHalf.includes(test));
     const target = ran(there);
     // When GitHub has no run of HEAD, a skip here does not say that a test which ran there has stopped.
     const onLinux = ran(seen).filter(
       (test) => options.github !== null || !run.skipped.includes(test),
     );
     const before = union(onLinux, ran(here));
-    const both = inBoth(before, target);
     // One side alone has it: whether the other took it away is for the base to say.
-    const oneSided = lost(union(before, target), union(both, head)).length > 0;
-    return [{ ...one, head, target, before, both, oneSided }];
+    const oneSided = lost(union(before, target), union(inBoth(before, target), head)).length > 0;
+    return {
+      ...one,
+      head,
+      target,
+      before,
+      oneSided,
+      unheard,
+      mute: silent.filter((one) => !isListed(one)).map(({ where }) => where.name),
+      notCompared: silent.filter(isListed).map(({ where }) => where.name),
+    };
   });
 
   const atBase = await askAll(at.base, compared.filter(({ oneSided }) => oneSided).map(atOld));
@@ -159,15 +173,21 @@ export const stoppedTests = async (options: {
           : `its file breaks before its first test ${there}`;
     return `at HEAD fails on ${by} and ${why}`;
   };
-  const stopped = compared.flatMap(
-    ({ file, old, head, halves, texts, before, target, both, oneSided }) => {
-      const base = atBase.get(old) ?? null;
-      const baseIsKnown = texts.base === null || answers(base);
-      if (oneSided && !baseIsKnown) mute.push({ file, where: at.base.name });
-      const gone = baseIsKnown
-        ? lostNames({ base: ran(base), before, target, head })
-        : lost(both, head);
-      return [...new Set(gone)].map((test) => ({
+  const said = compared.map(({ file, head, halves, before, target, unheard, ...one }) => {
+    const base = atBase.get(one.old) ?? null;
+    const isMute = one.oneSided && one.texts.base !== null && !answers(base);
+    // Where one gave no answer, what the base has counts as there: only the other's tests can be lost.
+    const orBase = (tests: ReadonlyArray<string>, where: Elsewhere) =>
+      unheard.includes(where) ? union(tests, ran(base)) : tests;
+    const gone = lostNames({
+      base: ran(base),
+      before: orBase(before, at.before),
+      target: orBase(target, at.target),
+      head,
+    });
+    const stopped = [...new Set(gone)]
+      .filter((test) => before.includes(test) || target.includes(test))
+      .map((test) => ({
         file,
         test,
         where: [
@@ -176,9 +196,16 @@ export const stoppedTests = async (options: {
           ...(halves.includes(test) ? [halfSaid(file, test)] : []),
         ].join(" and "),
       }));
-    },
-  );
-  return { stopped, mute };
+    const mute = [...one.mute, ...(isMute ? [at.base.name] : [])];
+    return { file, stopped, mute, notCompared: one.notCompared };
+  });
+  const unsaid = (which: "mute" | "notCompared"): Unsaid[] =>
+    said.flatMap(({ file, [which]: where }) => (where.length === 0 ? [] : [{ file, where }]));
+  return {
+    stopped: said.flatMap(({ stopped }) => stopped),
+    mute: unsaid("mute"),
+    notCompared: unsaid("notCompared"),
+  };
 };
 
 /** A failure the target has too, and why it may be the fork's fix gone. */

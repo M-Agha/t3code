@@ -210,7 +210,11 @@ const check = async (options: {
     target: textAt("target"),
     head: text("head"),
   });
-  return { titles, stopped: stopped.map(({ test }) => test), mute: mute.map(({ where }) => where) };
+  return {
+    titles,
+    stopped: stopped.map(({ test }) => test),
+    mute: mute.flatMap(({ where }) => where),
+  };
 };
 const every = (letters: ReadonlyArray<string>): States[] =>
   letters.flatMap((base) =>
@@ -377,7 +381,12 @@ describe("a test's state at the base, the fork, the target and HEAD", () => {
             if (isLost(at) && !named && !mayPass) note("lost in silence");
             if (isLost(at) && !named) silent.add(shown(at));
             if (isLost(at) && mayPass) listed.add(shown(at));
-            if (!isLost(at) && isStopped && missing.length === 0) note("named, but not lost");
+            // A side whose file breaks before its first test does not say that it took this one away.
+            const isBroken = (["before", "target"] as const).some(
+              (point) => text(point) !== "" && run(point).errors.length > 0,
+            );
+            if (!isLost(at) && isStopped && missing.length === 0 && !isBroken)
+              note("named, but not lost");
             // A report is called missing only where it is.
             if (
               said.mute.some((where) =>

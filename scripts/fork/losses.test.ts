@@ -654,7 +654,7 @@ describe("verify fails on a test that stopped running", () => {
       { fork: { [own]: 'it("%s", "rows");\nit("stays", "pass");\n', [OWN_ROWS]: "one\ntwo\n" } },
     );
   });
-  it("says when the base gives no report of a file, whatever its titles say, and names what ran on both sides", () => {
+  it("says when the base gives no report of a file, whatever its titles say, and names all that ran on either side", () => {
     // Upstream put its own `works` in the place of the base's, which the fork had removed.
     const file = (...within: string[]) =>
       `it("both", "gated");\nit("stays", "vanishes");\n${within.map((name) => `describe("${name}", () => {\n  it("works", "gated");\n});\n`).join("")}`;
@@ -669,9 +669,12 @@ describe("verify fails on a test that stopped running", () => {
         expect(logged(log)).toContain(`run a ${T} at the base`);
         const failed = out.slice(out.indexOf("verify FAILED:"));
         expect(failed).toContain(`- [ ] ${T}: the base gave no report of it to compare\n`);
-        expect(failed).toContain("1 tests stopped running");
+        // The base's silence hides no name: `--dropped` with the file alone accepts none of these.
+        expect(failed).toContain("2 tests stopped running");
         expect(failed).toContain(`${T}::both: ran before the merge and runs at the target\n`);
-        const accepted = verify(["--resume", "--dropped", T, "--dropped", `${T}::both`]);
+        expect(failed).toContain(`${T}::upstream's > works: runs at the target\n`);
+        const names = [T, `${T}::both`, `${T}::upstream's > works`];
+        const accepted = verify(["--resume", ...names.flatMap((name) => ["--dropped", name])]);
         expect(accepted.status, accepted.out).toBe(0);
       },
       {
@@ -789,8 +792,8 @@ describe("verify fails on a test that stopped running", () => {
         const { status, out } = verify([]);
         expect(status, out).toBe(1);
         const failed = out.slice(out.indexOf("verify FAILED:"));
-        expect(failed).toContain(`${T}: the target gave no report of it`);
-        expect(failed).toContain(`${loads}: the target gave no report of it`);
+        for (const file of [T, loads])
+          expect(failed).toContain(`${file}: the target and the old head gave no report of it`);
         expect(failed).toContain(`${own}: the old head gave no report of it`);
         const paths = [T, own, loads].flatMap((file) => ["--dropped", file]);
         const accepted = verify(["--resume", ...paths]);
@@ -889,7 +892,8 @@ describe("verify fails on a failure it cannot lay on upstream", () => {
         expect(asked).not.toContain(`run a ${never} at the base`);
         expect(asked).not.toContain("run a pkgs/a/a.test.ts before the merge");
 
-        const names = [moved, noBase, noOld].map((file) => `${file}::starts`);
+        // The test the old head ran in the file that no longer loads is a name of its own.
+        const names = [loads, moved, noBase, noOld].map((file) => `${file}::starts`);
         const accepted = verify([
           "--resume",
           ...[loads, ...names, noOld].flatMap((name) => ["--dropped", name]),

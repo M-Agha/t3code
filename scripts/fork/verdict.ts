@@ -66,7 +66,7 @@ export const verdictOf = async (options: {
 }): Promise<Verdict> => {
   const { suite, steps, ci, old, oldPath, textAt, at, dropped } = options;
   const was = old.kind === "run" ? old.files : null;
-  const { stopped, mute } = await stoppedTests({
+  const { stopped, mute, notCompared } = await stoppedTests({
     now: suite.files,
     packageOf: suite.packageOf,
     was,
@@ -93,7 +93,7 @@ export const verdictOf = async (options: {
   const isDropped = ({ file, test }: Sorted, what: string): boolean =>
     test === null ? dropped.path(file, what) : dropped.test(file, test, what);
   const unanswered = mute.filter(
-    ({ file, where }) => !dropped.path(file, `${where} gave no report of it`),
+    ({ file, where }) => !dropped.path(file, `${where.join(" and ")} gave no report of it`),
   );
   const notRunning = stopped.filter(
     ({ file, test }) => !dropped.test(file, test, "it does not run"),
@@ -214,6 +214,14 @@ export const verdictOf = async (options: {
       }),
     ),
     ...say(
+      "files not compared with a commit where each broke before its first test, so it does not say which tests it has. This does not fail verify; a worktree that is broken itself does the same, so read the output above:",
+      notCompared.map(({ file }) => file),
+      notCompared.map(
+        ({ file, where }) =>
+          `${file}: not compared: ${where.join(" and ")} broke before its first test`,
+      ),
+    ),
+    ...say(
       `tests or files that ran on GitHub before the merge, that this Mac skips or fails as ${options.target} does, and whose state there no run of this commit says. This does not fail verify; to settle it, push the commit to upgrade/<n>, then verify --resume:`,
       [
         ...fixes.unseen.map(nameOf),
@@ -302,7 +310,9 @@ export const verdictOf = async (options: {
       say(
         "files whose tests cannot be compared: read the output above, or name each with --dropped <path>:",
         unanswered.map(({ file }) => file),
-        unanswered.map(({ file, where }) => `${file}: ${where} gave no report of it to compare`),
+        unanswered.map(
+          ({ file, where }) => `${file}: ${where.join(" and ")} gave no report of it to compare`,
+        ),
       ),
     ),
   ];
