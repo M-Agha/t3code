@@ -161,6 +161,7 @@ reasons are the ones they accepted.
 | `(fork) phone: the opening swipe measures the pull alone, and a sheet takes the focus plainly`        | Tundra on the phone           |
 | `(fork) phone: a pull ends with its own popup, and the sheet's focus tries what takes it`             | Tundra on the phone           |
 | `(fork) tests: the opened sheet's only control keeps the focus it was given`                          | Tundra on the phone           |
+| `(fork) tests: an opening at the New line runs on the held clock, however slow the page`              | Mark unread from here         |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
@@ -1876,7 +1877,8 @@ menu item" and answered Q64 "yes, with the divider" (2026-11-21; _rejected:_ the
   and `UnreadFromHere.browser.test.tsx` in `apps/web/src/components/chat/`. The browser test's
   "the opening holds through re-measures" cases wire the timeline to upstream's `useTimelineFollow`
   as ChatView does and switch threads, then record the position on every scroll: a card docking during
-  the opening restore and late rows with a card fail without the follow check. ChatView's own wiring
+  the opening restore and late rows with a card fail without the follow check. An opening runs on the
+  held clock (`finishOpening`), so a slow page cannot fail a case that waits for the jump. ChatView's own wiring
   is held by `ChatView.fork.browser.test.tsx` "a thread with a reply since the last visit opens with a
   New divider above it".
 - **Conflict guidance:** clamp `from` to whatever upstream's own mark rewinds to, in the decider and in

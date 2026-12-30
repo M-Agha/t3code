@@ -126,6 +126,20 @@ const divider = (container: HTMLElement) =>
 const rowOf = (element: HTMLElement | null) =>
   element?.closest<HTMLElement>("[data-timeline-row-id]")?.dataset.timelineRowId;
 
+/** Whether the list has loaded. Until then it hides its rows by opacity, which toBeVisible does not see. */
+const showsRows = (container: HTMLElement) =>
+  container.querySelector("[data-timeline-row-id]")?.checkVisibility({ opacityProperty: true }) ===
+  true;
+
+/**
+ * Runs an opening on the held clock: the list's load, upstream's restore and the jump, past the 60
+ * frames each may settle for. However slow the page, the opening is over when this returns.
+ */
+const finishOpening = async (clock: Disposable) => {
+  await act(() => vi.advanceTimersByTimeAsync(3000));
+  clock[Symbol.dispose]();
+};
+
 /** Leaves the thread scrolled up, so ChatView shows its scroll to end from the first frame. */
 const leaveScrolledUp = (threadKey: string) =>
   rememberTimelinePosition(
@@ -209,36 +223,30 @@ describe("Mark unread from here: the opening jump", () => {
 
   it("puts the divider at the top on open, instead of the end", async () => {
     const props = baseProps();
+    using clock = fakeTimers();
     await using screen = await renderTimeline({
       ...props,
       timelineEntries: longThread(30),
       // a10 (minute 21) is the first agent message after minute 20.
       unreadMarker: marker(props.routeThreadKey, at(20)),
     });
+    await finishOpening(clock);
     const viewport = props.listRef.current!.getScrollableNode()!;
-    await vi.waitFor(() => {
-      expect(dividerRow(screen.container)).toBe("entry-a10");
-      expect(dividerAtTop(screen.container, viewport)).toBe(true);
-    });
+    expect(dividerRow(screen.container)).toBe("entry-a10");
+    expect(dividerAtTop(screen.container, viewport)).toBe(true);
   });
 
   it("leaves upstream's opening at the end when there is no divider", async () => {
     const props = baseProps();
+    using clock = fakeTimers();
     await using screen = await renderTimeline({
       ...props,
       timelineEntries: longThread(30),
       unreadMarker: marker(props.routeThreadKey, at(59)),
     });
+    await finishOpening(clock);
     const viewport = props.listRef.current!.getScrollableNode()!;
-    await vi.waitFor(() => {
-      expect(screen.container.textContent).toContain("Answer 29");
-      expect(
-        viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight,
-      ).toBeLessThanOrEqual(2);
-    });
-    // Past any jump's frames: the fake clock runs them all at once.
-    using _timers = fakeTimers();
-    await act(() => vi.advanceTimersByTime(1000));
+    expect(screen.container.textContent).toContain("Answer 29");
     expect(divider(screen.container)).toBeNull();
     expect(viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight).toBeLessThanOrEqual(
       2,
@@ -249,6 +257,7 @@ describe("Mark unread from here: the opening jump", () => {
     // A position away from the end opens with follow released, as in the app.
     const props = { ...baseProps(), liveFollowEnabled: false };
     leaveScrolledUp(props.routeThreadKey);
+    using clock = fakeTimers();
     // The list mounts before the rows, so the restore's command comes once the jump listens.
     await using screen = await renderTimeline({
       ...props,
@@ -256,7 +265,7 @@ describe("Mark unread from here: the opening jump", () => {
       historyControls: history(true),
       unreadMarker: marker(props.routeThreadKey, at(20)),
     });
-    await vi.waitFor(() => expect(props.listRef.current).not.toBeNull());
+    expect(props.listRef.current).not.toBeNull();
     await screen.rerender(
       <MessagesTimeline
         {...props}
@@ -265,23 +274,24 @@ describe("Mark unread from here: the opening jump", () => {
         unreadMarker={marker(props.routeThreadKey, at(20))}
       />,
     );
+    await finishOpening(clock);
     const viewport = props.listRef.current!.getScrollableNode()!;
-    await vi.waitFor(() => {
-      expect(dividerRow(screen.container)).toBe("entry-a10");
-      expect(dividerAtTop(screen.container, viewport)).toBe(true);
-    });
+    expect(dividerRow(screen.container)).toBe("entry-a10");
+    expect(dividerAtTop(screen.container, viewport)).toBe(true);
   });
 
   it("jumps after upstream restores a remembered position in a list that opens with its rows", async () => {
     const props = { ...baseProps(), liveFollowEnabled: false };
+    using clock = fakeTimers();
     leaveScrolledUp(props.routeThreadKey);
     await using screen = await renderTimeline({
       ...props,
       timelineEntries: longThread(30),
       unreadMarker: marker(props.routeThreadKey, at(20)),
     });
+    await finishOpening(clock);
     const viewport = props.listRef.current!.getScrollableNode()!;
-    await vi.waitFor(() => expect(dividerAtTop(screen.container, viewport)).toBe(true));
+    expect(dividerAtTop(screen.container, viewport)).toBe(true);
   });
 
   it("jumps once: the user's own scroll afterwards stays, and a rewind moves only the divider", async () => {
@@ -290,13 +300,15 @@ describe("Mark unread from here: the opening jump", () => {
     const ui = (unreadMarker: UnreadMarker) => (
       <MessagesTimeline {...props} timelineEntries={entries} unreadMarker={unreadMarker} />
     );
+    using clock = fakeTimers();
     await using screen = await renderTimeline({
       ...props,
       timelineEntries: entries,
       unreadMarker: marker(props.routeThreadKey, at(20)),
     });
+    await finishOpening(clock);
     const viewport = props.listRef.current!.getScrollableNode()!;
-    await vi.waitFor(() => expect(dividerAtTop(screen.container, viewport)).toBe(true));
+    expect(dividerAtTop(screen.container, viewport)).toBe(true);
     // The user scrolls to the top themselves (the wheel also stops the jump's settling).
     await act(async () => {
       viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -400, bubbles: true }));
@@ -326,6 +338,7 @@ describe("Mark unread from here: the opening jump", () => {
         onViewportAttach={onViewportAttach}
       />
     );
+    using clock = fakeTimers();
     // The first unread message, a2 (minute 5), is not loaded yet, so nothing is decided.
     await using screen = await renderTimeline({
       ...props,
@@ -334,10 +347,9 @@ describe("Mark unread from here: the opening jump", () => {
       unreadMarker: marker(props.routeThreadKey, at(4)),
       onViewportAttach,
     });
-    // LegendList shows its rows as it reports its load; until the jump has heard of that, it reads
-    // this command as upstream's. The rows are hidden by opacity, which toBeVisible does not see.
-    const answer = page.getByText("Answer 29", { exact: true }).element();
-    await vi.waitFor(() => expect(answer.checkVisibility({ opacityProperty: true })).toBe(true));
+    // Until the jump has heard of the list's load, it reads this command as upstream's.
+    await finishOpening(clock);
+    expect(showsRows(screen.container)).toBe(true);
     // Runs the effects React may still hold back after the load.
     await screen.rerender(ui(all.slice(20), true));
     // Scroll to end while following, as End in the composer sends it: a command, not a gesture.
@@ -511,11 +523,15 @@ describe("Mark unread from here: the opening holds through re-measures", () => {
 
   /**
    * Opens another thread, then switches the same timeline to `props`' thread as the sidebar does,
-   * recording the positions from the switch on.
+   * recording the positions from the switch on. The clock stands still from the switch until
+   * finishOpening, so what a case does before that comes while the restore is under way.
    */
   const switchTo = async (props: TimelineProps, opening: Partial<TimelineProps> = {}) => {
     const container = document.createElement("div");
     container.style.cssText = "height: 800px; width: 900px; display: flex; flex-direction: column;";
+    // Not `using`: that would let the switch's clock go as this returns.
+    onTestFinished(() => void vi.useRealTimers());
+    const firstClock = fakeTimers();
     const screen = await render(
       <FollowedTimeline
         {...baseProps()}
@@ -525,11 +541,13 @@ describe("Mark unread from here: the opening holds through re-measures", () => {
       />,
       { container },
     );
-    await vi.waitFor(() => expect(screen.container.textContent).toContain("Answer 11"));
+    await finishOpening(firstClock);
+    expect(showsRows(screen.container)).toBe(true);
     const viewport = props.listRef.current!.getScrollableNode()!;
     const recorded = recordPositions(screen.container, viewport);
+    const clock = fakeTimers();
     await screen.rerender(<FollowedTimeline {...props} {...opening} inset={100} />);
-    return { screen, container, viewport, recorded };
+    return { screen, container, viewport, recorded, clock };
   };
 
   const openedAtDivider = () => {
@@ -568,10 +586,11 @@ describe("Mark unread from here: the opening holds through re-measures", () => {
     },
   ])("a thread opened at the divider stays there when $name", async ({ remeasure }) => {
     const props = openedAtDivider();
-    const { screen, container, recorded } = await switchTo(props);
+    const { screen, container, recorded, clock } = await switchTo(props);
     await using _screen = screen;
     using _recorded = recorded;
     await remeasure(screen, container, props);
+    await finishOpening(clock);
     await expectHeldAt(recorded, "divider");
   });
 
@@ -583,21 +602,23 @@ describe("Mark unread from here: the opening holds through re-measures", () => {
       historyControls: history(true),
       syncing: true,
     };
-    const { screen, recorded } = await switchTo(props, partial);
+    const { screen, recorded, clock } = await switchTo(props, partial);
     await using _screen = screen;
     using _recorded = recorded;
     await screen.rerender(<FollowedTimeline {...props} {...partial} inset={300} />);
     await screen.rerender(<FollowedTimeline {...props} inset={300} />);
+    await finishOpening(clock);
     await expectHeldAt(recorded, "divider");
   });
 
   it("a thread with no divider opens at the end and stays there when a card docks", async () => {
     const props = { ...baseProps(), timelineEntries: longThread(30) };
     props.unreadMarker = marker(props.routeThreadKey, at(59));
-    const { screen, recorded } = await switchTo(props);
+    const { screen, recorded, clock } = await switchTo(props);
     await using _screen = screen;
     using _recorded = recorded;
     await screen.rerender(<FollowedTimeline {...props} inset={300} />);
+    await finishOpening(clock);
     await expectHeldAt(recorded, "end");
     expect(divider(screen.container)).toBeNull();
   });
@@ -615,15 +636,12 @@ describe("Mark unread from here: the opening holds through re-measures", () => {
     async ({ opening }) => {
       const props = openedAtDivider();
       leaveScrolledUp(props.routeThreadKey);
-      // The clock stands still, so the restore cannot finish before the user acts.
-      const clock = fakeTimers();
-      const { screen, recorded } = await switchTo(props, opening);
+      const { screen, recorded, clock } = await switchTo(props, opening);
       await using _screen = screen;
       using _recorded = recorded;
       await screen.rerender(<FollowedTimeline {...props} inset={100} />);
       await clickScrollToEnd(screen);
-      await act(() => vi.advanceTimersByTime(1000));
-      clock[Symbol.dispose]();
+      await finishOpening(clock);
       await expectHeldAt(recorded, "end");
       expect(recorded.positions).not.toContain("divider");
     },
@@ -632,13 +650,14 @@ describe("Mark unread from here: the opening holds through re-measures", () => {
   it("still jumps when the user scrolls to the end before any row has loaded", async () => {
     const props = openedAtDivider();
     leaveScrolledUp(props.routeThreadKey);
-    const { screen, recorded } = await switchTo(props, noRowsYet);
+    const { screen, recorded, clock } = await switchTo(props, noRowsYet);
     await using _screen = screen;
     using _recorded = recorded;
     expect(props.listRef.current).not.toBeNull();
     await clickScrollToEnd(screen);
     await screen.rerender(<FollowedTimeline {...props} inset={100} />);
     // The restore finds the old position first; the jump follows.
+    await finishOpening(clock);
     await expectHeldAt(recorded, "divider");
   });
 
@@ -672,31 +691,32 @@ describe("Mark unread from here: the opening holds through re-measures", () => {
       },
     };
     leaveScrolledUp(props.routeThreadKey);
+    using firstClock = fakeTimers();
     await using screen = await renderTimeline({
       ...baseProps(),
       listRef: props.listRef,
       onViewportAttach: props.onViewportAttach,
       timelineEntries: longThread(12),
     });
-    const answer = screen.getByText("Answer 11", { exact: true }).element();
-    await vi.waitFor(() => expect(answer.checkVisibility({ opacityProperty: true })).toBe(true));
+    await finishOpening(firstClock);
+    expect(showsRows(screen.container)).toBe(true);
     const viewport = props.listRef.current!.getScrollableNode()!;
     // The clock stands still, so the restore cannot finish before the user acts.
-    const clock = fakeTimers();
+    using clock = fakeTimers();
     await screen.rerender(<MessagesTimeline {...props} />);
     await screen.rerender(<MessagesTimeline {...props} liveFollowEnabled={following} />);
     using recorded = recordPositions(screen.container, viewport);
     await act(async () => void navigate(viewport, timelineViewport!));
-    await act(() => vi.advanceTimersByTime(1000));
-    clock[Symbol.dispose]();
+    await finishOpening(clock);
     await expectNoJump(recorded);
   });
 
   it("hands back to upstream's follow once the user scrolls to the end", async () => {
     const props = openedAtDivider();
-    const { screen, viewport, recorded } = await switchTo(props);
+    const { screen, viewport, recorded, clock } = await switchTo(props);
     await using _screen = screen;
     using _recorded = recorded;
+    await finishOpening(clock);
     await expectHeldAt(recorded, "divider");
     await userEvent.click(screen.getByRole("button", { name: "Scroll to end" }));
     const atEnd = () =>
