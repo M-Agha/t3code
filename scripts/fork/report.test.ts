@@ -265,7 +265,7 @@ it("passes", () => {});`,
       "a.test.ts": { passed: ["passes"], skipped: [], failed: [], errors: [] },
     });
     expect(homeless).toEqual([
-      "TypeError: lost\n  bad: [Function: get]\n  type: 'Unhandled Error'",
+      "TypeError: lost (line 2 of setup.ts)\n  bad: [Function: get]\n  type: 'Unhandled Error'",
     ]);
     expect(status).toBe(1);
   });

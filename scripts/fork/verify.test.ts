@@ -1358,6 +1358,10 @@ GitHub's Mac 3 still waits for a runner: not read, its files run here.
       expect(one).toContain(`- 1 red on GitHub before this merge too:`);
       expect(one).toContain(`\n  - [ ] ${said.loose}\n`);
       expect(one).toContain(`- [ ] ${said.step}: ${rerun}\n`);
+      onGitHub([step]);
+      const failed = says();
+      expect(failed).toContain(`- [ ] ${said.step}: ${rerun}\n`);
+      expect(failed).not.toContain("nothing says why");
       const loose = { ...green, homeless: both.homeless };
       onGitHub([loose]);
       expect(says()).toMatch(/^0\n/);

@@ -28,7 +28,7 @@ export const FORMAT = "fork 2";
 
 /** What Vitest leaves on an error it hands over: they say where it was, or change with the order of things. */
 const MARKS = ["stacks", "VITEST_TEST_NAME", "VITEST_TEST_PATH"];
-type LinesOf = (stack: string) => ReadonlyArray<number>;
+type LinesOf = (stack: string) => ReadonlyArray<number | string>;
 
 const textOf = (one: object, key: string): string | undefined => {
   const text: unknown = Reflect.get(one, key);
@@ -78,11 +78,12 @@ const told = (thrown: unknown, linesOf: LinesOf, seen = new Map<object, number>(
   ].join("\n");
 };
 
-/** Node's own stack text, whose lines are the source's already. */
-const linesIn = (stack: string, file: string): number[] =>
-  [...stack.matchAll(/^\s*at (?:.* \(|async )?(\/.+):(\d+):\d+\)?$/gm)]
-    .filter(([, at]) => at === file)
-    .map(([, , line]) => Number(line));
+/** The places in Node's own stack text, whose lines are the source's already. */
+const placesIn = (stack: string): ReadonlyArray<{ readonly file: string; readonly line: number }> =>
+  [...stack.matchAll(/^\s*at (?:.* \(|async )?(\/.+):(\d+):\d+\)?$/gm)].map(([, file, line]) => ({
+    file: String(file),
+    line: Number(line),
+  }));
 
 export default class implements Reporter {
   onTestRunEnd: NonNullable<Reporter["onTestRunEnd"]> = (modules, uncaught) => {
@@ -93,12 +94,9 @@ export default class implements Reporter {
       const { browser } = module.project;
       const say = (error: unknown) =>
         told(error, (stack) =>
-          browser === undefined
-            ? linesIn(stack, file)
-            : browser
-                .parseErrorStacktrace({ message: "", stack })
-                .filter((frame) => frame.file === file)
-                .map(({ line }) => line),
+          (browser?.parseErrorStacktrace({ message: "", stack }) ?? placesIn(stack))
+            .filter((place) => place.file === file)
+            .map(({ line }) => line),
         );
       const tests = [...module.children.allTests()].map((test) => ({
         name: test.fullName,
@@ -134,7 +132,10 @@ export default class implements Reporter {
     });
     const homeless = uncaught
       .filter(({ VITEST_TEST_PATH: file }) => typeof file !== "string" || !homes.has(file))
-      .map((error) => told(error, () => []));
+      .map((error) =>
+        // With no test file to name a line of, every place it came through.
+        told(error, (stack) => placesIn(stack).map(({ file, line }) => `${line} of ${file}`)),
+      );
     const written: Written = { format: FORMAT, files, homeless };
     NodeFS.writeFileSync(process.env.FORK_REPORT ?? "", JSON.stringify(written));
   };
