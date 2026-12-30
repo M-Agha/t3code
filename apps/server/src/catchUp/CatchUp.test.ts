@@ -1136,6 +1136,29 @@ it.effect.each([
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("a press that fails after its page closed leaves its warning", () => {
+  const warnings: Array<string> = [];
+  const heard = Logger.make(({ message }) => void warnings.push(String(message)));
+  return Effect.gen(function* () {
+    const catchUp = yield* CatchUp.CatchUp;
+    const lookingUp = yield* Deferred.make<void>();
+    const found = yield* Deferred.make<typeof PHONE>();
+    const send = { kind: "workflow", ...WAITING, choice: "No such choice" } as const;
+    const closed = yield* catchUp
+      .send(
+        { messageId: MessageId.make("closed"), send },
+        Deferred.succeed(lookingUp, undefined).pipe(Effect.andThen(Deferred.await(found))),
+      )
+      .pipe(Effect.forkChild({ startImmediately: true }));
+    yield* Deferred.await(lookingUp);
+    yield* Fiber.interrupt(closed);
+    assert.deepEqual(warnings, []);
+    yield* Deferred.succeed(found, PHONE).pipe(Effect.andThen(turns));
+    assert.lengthOf(warnings, 1);
+    assert.include(warnings[0], "Could not send this.");
+  }).pipe(Effect.provide(Layer.merge(layerTest, Logger.layer([heard]))));
+});
+
 /** Time in small steps, so a wait begun on the way ends too. */
 const pass = (halfSeconds: number) =>
   Effect.repeat(TestClock.adjust("500 millis"), { times: halfSeconds });
