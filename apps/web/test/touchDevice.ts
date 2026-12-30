@@ -120,13 +120,17 @@ export async function swipe(
       onBrowserPage({ x: from.x + (to.x - from.x) * along, y: from.y + (to.y - from.y) * along }),
     ]);
   }
-  await during?.();
-  // On the window, after every handler of the page: what the lift does has been done.
-  const lifted = new Promise((resolve) =>
-    window.addEventListener(end.toLowerCase(), resolve, { once: true }),
-  );
-  await send(end, []);
-  await lifted;
+  try {
+    await during?.();
+  } finally {
+    // On the window, after every handler of the page: what the lift does has been done.
+    const lifted = new Promise((resolve) =>
+      window.addEventListener(end.toLowerCase(), resolve, { once: true }),
+    );
+    // Also after a failed look: a finger left down would fail the tests that follow.
+    await send(end, []);
+    await lifted;
+  }
 }
 
 /** A finger's tap, which the browser makes a click of. */
