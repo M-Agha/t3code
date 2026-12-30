@@ -420,6 +420,12 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
         expect(box.has("home/.t3/fork-install/check")).toBe(false);
         return run;
       };
+      // The look's verdict, by a minute too old to stand.
+      const age = (box: Box) => {
+        const mark = `${box.work}/checked`;
+        const old = NodeFS.statSync(mark).mtimeMs / 1000 - 31 * 60;
+        NodeFS.utimesSync(mark, old, old);
+      };
       const SLOW = /\.backup|integrity_check/;
 
       it("is a clone, and no page is read through while the service is down", async () => {
@@ -478,17 +484,14 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
         );
       });
 
-      // Its words could be missing from the clone, or half in it, with nothing left in the log to tell.
-      it.each([
-        ["leaves its words in the log", '-cmd ".dbconfig no_ckpt_on_close on"'],
-        ["folds them into the database", ""],
-      ])("lets nobody write from the fold to the clone: one that %s", async (_, how) => {
+      // One who wrote and folded in between could leave the clone torn, with nothing in the log to tell.
+      it("holds the write lock at the clone, so another's write is refused", async () => {
         const box = made.box();
         await checked(box);
         box.on(
           "cp",
           `case "$1 $3" in "-c "*/unchecked)
-             /usr/bin/sqlite3 ${how} "$HOME/.t3/userdata/statev2.sqlite" "${saying("too late")}" 2>"$HOME/refused" >/dev/null ;; esac`,
+             /usr/bin/sqlite3 "$HOME/.t3/userdata/statev2.sqlite" "${saying("too late")}" 2>"$HOME/refused" >/dev/null ;; esac`,
         );
         const run = await install(box);
         expect(run, run.out).toMatchObject({ code: 0 });
@@ -642,10 +645,28 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
           return box.steps().filter((step) => step.includes("integrity_check")).length;
         };
         expect(await looks()).toBe(0);
-        const mark = `${box.work}/checked`;
-        const old = NodeFS.statSync(mark).mtimeMs / 1000 - 31 * 60;
-        NodeFS.utimesSync(mark, old, old);
+        age(box);
         expect(await looks()).toBe(1);
+      });
+
+      it("forgets a look that is too old, when no new one can be had", async () => {
+        const box = made.box();
+        await checked(box);
+        age(box);
+        box.on("cp", `case "$*" in *check/db) : >"$3"; exit 1 ;; esac`);
+        const again = await box.official(["check"]);
+        expect(again.out).toContain("with T3 stopped");
+        expect(box.has("home/.t3/fork-install/checked")).toBe(false);
+        const run = await install(box);
+        expect(run, run.out).toMatchObject({ code: 0 });
+        expect(run.down).toContain("integrity_check");
+      });
+
+      it("is checked with T3 stopped when the look finds no log, which a server's database has", async () => {
+        const box = made.box();
+        box.sql("pragma journal_mode = delete");
+        expect((await checked(box)).out).toContain("with T3 stopped");
+        expect(box.has("home/.t3/fork-install/checked")).toBe(false);
       });
 
       it("stops nothing when an app was opened during the look, by hand", async () => {
@@ -1641,7 +1662,11 @@ esac
     describe("auto-install.sh --official", () => {
       const job = (box: Box, args: Array<string> = [], version = NEW.fork) => {
         // The job reads the database read-only, which in WAL mode needs the live server's -shm file.
-        box.sql("pragma journal_mode = delete");
+        // Apple's sqlite leaves one, where Node's removes it.
+        NodeChildProcess.execFileSync("/usr/bin/sqlite3", [
+          `${box.t3}/userdata/statev2.sqlite`,
+          "select count(*) from sqlite_master",
+        ]);
         const run = ["--run", "job", "--official", "--version", version, ...args];
         return box.run("auto-install.sh", run, { T3_FORK_AUTO_INSTALL_POLL: "0" });
       };

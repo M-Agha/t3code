@@ -179,6 +179,7 @@ reasons are the ones they accepted.
 | `(fork) official app: the database is checked before the stop and backed up as a clone`               | The official app              |
 | `(fork) official app: a look at the database without its log is no verdict`                           | The official app              |
 | `(fork) official app: the backup is cloned under a write lock, and a look counts for its own job`     | The official app              |
+| `(fork) official app: a look too old to stand is forgotten, and one without a log is none`            | The official app              |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the

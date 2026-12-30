@@ -331,7 +331,8 @@ checked() { [ "$(cat "$work/checked" 2>/dev/null)" = "$T3_FORK_LOCK" ]; }
 # The database and its log are cloned inside one read, which keeps them a pair whatever the server
 # writes: what is folded into the database meanwhile is in the log too, and where the log may start over,
 # as all of it was folded before, the database cannot change. `both` is told only by what cloned them:
-# an empty file is whole to integrity_check, and as the last one to close, sqlite empties the log.
+# an empty file is whole to integrity_check, and as the last one to close, sqlite empties the log. While
+# one reads there always is a log, if an empty one, so a missing one is no verdict either.
 check() {
   local look="$work/check" found="" status=0
   if checked && [ -n "$(find "$work/checked" -mmin -30)" ]; then
@@ -342,7 +343,7 @@ check() {
   if clones; then
     mkdir "$look"
     sqlite3 -cmd ".timeout 5000" "$db" begin "SELECT count(*) FROM sqlite_master" \
-      ".shell cp -c '$db' '$look/db' && { [ ! -e '$db-wal' ] || cp -c '$db-wal' '$look/db-wal'; } && touch '$look/both'" \
+      ".shell cp -c '$db' '$look/db' && cp -c '$db-wal' '$look/db-wal' && touch '$look/both'" \
       >/dev/null || status=$?
     if [ -e "$look/both" ]; then
       if whole "$look/db"; then found=whole; else found=damaged; fi
