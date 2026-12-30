@@ -249,11 +249,13 @@ describe("GitHub's jobs that no report is read of", () => {
         const said = at < 0 ? last : STANDS[letters[at] ?? "P"].said;
         const later = isRed && at < letters.length - 1 ? `, and a later one ${last}` : "";
         const rerun = `gh run rerun ${isOneRun ? 7 : at} --failed -R me/fork`;
+        const replaced =
+          "a later run of the commit cancels the one before it (fork-tests.yml's concurrency), and where that was the reason --dropped is the answer; else ";
         const want = {
           name: "Mac service",
           said: `${said}${later}`,
           todo: isRed
-            ? `read job ${at}, then ${rerun}, and verify --resume once it has ended`
+            ? `${letters[at] === "C" ? replaced : ""}read job ${at}, then ${rerun}, and verify --resume once it has ended`
             : null,
         };
         const mac = leftJobs("me/fork", inRuns(letters, { labels: ["macos-26"] }, isOneRun), []);
