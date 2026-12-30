@@ -180,6 +180,7 @@ reasons are the ones they accepted.
 | `(fork) tests: an error of no test file names no place in node_modules`                               | Merging upstream, step 5      |
 | `(fork) verify: a failure is printed as --dropped takes it, and a name that took nothing is said`     | Merging upstream, step 5      |
 | `(fork) verify: red before the merge only by a name of its own, new only without the file`            | Merging upstream, step 5      |
+| `(fork) verify: a test that lost its one green run is named, whatever still fails or gave no report`  | Merging upstream, step 5      |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -5392,9 +5393,12 @@ it fails instead. The steps below are what the script encodes and what stays a p
    - **Tests that stopped running.** A skip, a gate, a config or a shorter table keeps the suite
      green. A test that ran both before the merge and at the target, and does not run here, fails
      `verify`; so does one that ran on one side alone, unless the base ran it too: the other side then
-     took it away. Only a file with a sign of it (a name that ran before, a skip, a changed fork patch,
-     a title with no test of its own, a file that breaks before its first test, and, where GitHub's
-     run of the old head does not name its tests, two titles that one name fits) is asked about: at the
+     took it away. A failure on this Mac or on GitHub does not stand for the other's run: a test that ran
+     there before the merge and now only fails here has lost what may have been its one green run, and
+     counts as stopped, red before or not. Only a file with a sign of it (a name that ran before, a skip,
+     such a failure, a changed fork patch, a title with no test of its own, a file that breaks before its
+     first test, and, where GitHub's run of the old head does not name its tests, two titles that one
+     name fits) is asked about: at the
      target, then at the old head, then at the base for a test that one side alone ran, each in a
      worktree of its own. A package runs its files together, `t3` in four shards, and one that fails
      there again alone. Where one of the three has the file and gives no report of it, `verify` says
