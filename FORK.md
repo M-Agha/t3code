@@ -150,6 +150,7 @@ reasons are the ones they accepted.
 | `(fork) artifacts: on a touch screen a row's actions are plain and leave its time in view`            | Artifacts                     |
 | `(fork) checks: the fixed colours are read from index.css, and a missing tag fails on GitHub`         | Before a change goes out      |
 | `(fork) unread: the tests hold the divider and the menu button to the exact role`                     | Mark unread from here         |
+| `(fork) artifacts, parked: one strip draws the actions of both panels' rows`                          | Artifacts                     |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
@@ -1491,7 +1492,8 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   `PullRequestRowLines` takes the title as a string, so the muted colour sits on the row's link). The row opens the
   artifact (`useOpenLink`); Open in browser, Copy link and "…" (Open, Copy link, then Unlink from
   thread on a row the user linked or Hide from thread on any other; right-click opens it too) show
-  on hover and on keyboard focus, and always on a touch screen, there unfilled and beside the time.
+  on hover and on keyboard focus, and always on a touch screen, there unfilled and beside the time
+  (`RowActionStrip.tsx`, which Parked's rows use too).
   Below the groups, a Hidden group
   whose heading is a disclosure button (`aria-expanded`, collapsed on open, absent with none
   hidden) lists hidden rows muted, their "…" offering Open, Copy link and Unhide; with every row

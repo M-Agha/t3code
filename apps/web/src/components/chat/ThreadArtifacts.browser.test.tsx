@@ -396,9 +396,13 @@ it("keeps a touch screen's always-shown actions plain, and off the row's time", 
     expect([...new Set(fills)]).toEqual(["rgba(0, 0, 0, 0)"]);
     const time = strip.closest("li")!.querySelector<HTMLElement>("span.tabular-nums")!;
     expect(time.textContent).not.toBe("");
-    expect(time.getBoundingClientRect().right).toBeLessThanOrEqual(
-      strip.getBoundingClientRect().left,
-    );
+    const [timeBox, stripBox] = [time, strip].map((one) => one.getBoundingClientRect());
+    // On the time's line and close beside it; padding there would take taps meant for the row.
+    expect(stripBox!.left - timeBox!.right).toBeGreaterThanOrEqual(8);
+    expect(stripBox!.left - timeBox!.right).toBeLessThanOrEqual(12);
+    const middle = (timeBox!.top + timeBox!.bottom) / 2;
+    expect(Math.abs((stripBox!.top + stripBox!.bottom) / 2 - middle)).toBeLessThanOrEqual(3);
+    expect(getComputedStyle(strip).paddingLeft).toBe("0px");
   } finally {
     await session.send("Emulation.setTouchEmulationEnabled", { enabled: false });
   }

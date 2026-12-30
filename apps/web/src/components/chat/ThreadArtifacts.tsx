@@ -63,6 +63,7 @@ import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/men
 import { ScrollArea } from "../ui/scroll-area";
 import { toastManager } from "../ui/toast";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { RowActionStrip } from "./RowActionStrip";
 import { artifactGroups, rowFocusAfter } from "./threadDecisions.logic";
 import { useThreadDecisions } from "./ThreadDecisions";
 
@@ -227,21 +228,7 @@ function ArtifactRow(props: {
           updatedAt={artifact.notFoundAt ?? artifact.updatedAt}
         />
       </a>
-      <span
-        className={cn(
-          "absolute right-0 bottom-0.5 flex items-center gap-0.5 rounded-r-md bg-background pr-1 pl-5",
-          "[mask-image:linear-gradient(to_right,transparent,black_1rem)]",
-          // Hidden controls would intercept taps on the row on touch screens.
-          "pointer-events-none opacity-0 group-hover/pr-row:pointer-events-auto group-hover/pr-row:opacity-100",
-          "has-[[data-popup-open]]:pointer-events-auto has-[[data-popup-open]]:opacity-100",
-          "has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100",
-          // No hover on touch: the actions stay shown, or Unlink and Hide would sit behind a long press.
-          // Unfilled and in the row's flow, as Parked's, so they never cover the row's time.
-          "pointer-coarse:pointer-events-auto pointer-coarse:opacity-100",
-          "pointer-coarse:static pointer-coarse:self-end pointer-coarse:bg-transparent pointer-coarse:pl-0 pointer-coarse:[mask-image:none]",
-        )}
-      >
-        <span aria-hidden className="absolute inset-0 bg-accent/60 pointer-coarse:hidden" />
+      <RowActionStrip>
         <SharedTooltipTrigger
           render={
             <Button
@@ -314,7 +301,7 @@ function ArtifactRow(props: {
             )}
           </MenuPopup>
         </Menu>
-      </span>
+      </RowActionStrip>
     </li>
   );
 }

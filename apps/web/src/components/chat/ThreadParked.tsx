@@ -54,6 +54,7 @@ import { toastManager } from "../ui/toast";
 import { RadioGroup, SegmentedRadio } from "../ui/radio-group";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { parkRefusalWords } from "./composerSend.logic";
+import { RowActionStrip } from "./RowActionStrip";
 import { type ThreadDecisionActions, useThreadDecisions } from "./ThreadDecisions";
 import {
   ariaItemText,
@@ -318,7 +319,7 @@ function ParkedRow(props: {
     <li
       data-thread-parked={item.id}
       className={cn(
-        "group/parked-row relative flex items-start gap-2 rounded-md py-1 pr-1 pl-2 hover:bg-accent/60",
+        "group/pr-row relative flex items-start gap-2 rounded-md py-1 pr-1 pl-2 hover:bg-accent/60",
         resolved && "text-muted-foreground",
       )}
       onContextMenu={(event) => {
@@ -367,21 +368,7 @@ function ParkedRow(props: {
         <ParkedDetail item={item} />
       </div>
       {editing || !actions.canUpdate ? null : (
-        <span
-          className={cn(
-            "absolute right-0 bottom-0.5 flex items-center gap-0.5 rounded-r-md bg-background pr-1 pl-5",
-            "[mask-image:linear-gradient(to_right,transparent,black_1rem)]",
-            // Hidden controls would intercept taps on the row on touch screens.
-            "pointer-events-none opacity-0 group-hover/parked-row:pointer-events-auto group-hover/parked-row:opacity-100",
-            "has-[[data-popup-open]]:pointer-events-auto has-[[data-popup-open]]:opacity-100",
-            "has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100",
-            // No hover on touch: the actions stay shown, or the menu would hide behind a long press,
-            // and in the row's flow rather than over it, so they never cover the row's time.
-            "pointer-coarse:pointer-events-auto pointer-coarse:opacity-100",
-            "pointer-coarse:static pointer-coarse:self-end pointer-coarse:bg-transparent pointer-coarse:pl-0 pointer-coarse:[mask-image:none]",
-          )}
-        >
-          <span aria-hidden className="absolute inset-0 bg-accent/60 pointer-coarse:hidden" />
+        <RowActionStrip>
           {draftable ? (
             <SharedTooltipTrigger
               render={
@@ -501,7 +488,7 @@ function ParkedRow(props: {
               )}
             </MenuPopup>
           </Menu>
-        </span>
+        </RowActionStrip>
       )}
     </li>
   );
