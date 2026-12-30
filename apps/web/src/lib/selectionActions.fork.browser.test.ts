@@ -372,7 +372,7 @@ it("leaves a pen as it was: its drag, its menu and its cancel", async () => {
     const lift = { bubbles: true, detail: 1, clientX: 70, clientY: 50 };
     line.dispatchEvent(new MouseEvent("mouseup", lift));
     wait();
-    expect(shown).toHaveBeenLastCalledWith({ x: 70, y: 50 }, false);
+    expect(shown).toHaveBeenLastCalledWith(70, false);
     expect(isShown()).toBe(true);
   };
   await drag(8);
