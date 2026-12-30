@@ -1,11 +1,17 @@
 // Fork (FORK.md, "Tundra on the phone"): a long press on Send does the opposite of the default, with
 // a finger's own events (CDP), so the browser's long press, its menu and its click take part.
 import type { ComponentProps } from "react";
-import { expect, it, onTestFinished, vi } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
-import { emulateDevice, PHONE, swipe } from "../../../test/touchDevice";
+import {
+  alsoAtTestEnd,
+  emulateDevice,
+  PHONE,
+  swipe,
+  undoneByTestEnd,
+} from "../../../test/touchDevice";
 import { isMacPlatform } from "~/lib/utils";
 import appCss from "../../index.css?inline";
 import { ComposerPrimaryActions } from "./ComposerPrimaryActions";
@@ -25,7 +31,7 @@ async function press(
     end = "touchEnd",
   }: { readonly to?: typeof at; readonly end?: "touchEnd" | "touchCancel" } = {},
 ) {
-  using _timers = fakeTimers();
+  using _timers = alsoAtTestEnd(fakeTimers());
   let failure: unknown = null;
   await swipe(at, to ?? at, {
     steps: to ? 12 : 0,
@@ -45,9 +51,7 @@ const wait = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
 
 /** The footer's Send on a phone, over a running turn unless told otherwise. */
 async function openSend(overrides: Partial<Props> = {}) {
-  const stack = new AsyncDisposableStack();
-  // Also when a wait in here fails or the case ends by its limit.
-  onTestFinished(() => stack.disposeAsync());
+  const stack = undoneByTestEnd();
   const style = document.createElement("style");
   style.textContent = appCss;
   document.head.append(style);
@@ -89,15 +93,11 @@ async function openSend(overrides: Partial<Props> = {}) {
   );
   const screen = stack.use(await render(form(overrides)));
   const send = (name: string) => screen.getByRole("button", { name, exact: true });
-  /** A tap beside Send has been heard, so a click the browser owed for the lift before it has too. */
-  const settle = async () => {
-    const beside = screen.getByTestId("beside").element();
-    const heard = new Promise((resolve) =>
-      beside.addEventListener("click", resolve, { once: true }),
-    );
-    await swipe(centre(beside), centre(beside), { steps: 0 });
-    await heard;
-  };
+  /**
+   * A click beside Send has been heard, so one the browser owed for the lift before it has too. By
+   * mouse: a finger that lands while the last one's fling still runs gets no click (Linux, Android).
+   */
+  const settle = () => userEvent.click(screen.getByTestId("beside"));
   /** What Send says now, with no wait: the clock is stopped while a finger is down. */
   const label = () => document.querySelector('button[type="submit"]')?.getAttribute("aria-label");
   return {
@@ -295,7 +295,7 @@ it.each([
     };
     const tapWithoutHold = async (x: number, y: number) => {
       // The hold stands aside where a browser tells no lift.
-      using _touchEvent = stubGlobal("TouchEvent", undefined);
+      using _touchEvent = alsoAtTestEnd(stubGlobal("TouchEvent", undefined));
       return await tap(x, y);
     };
     for (const [x, y] of [

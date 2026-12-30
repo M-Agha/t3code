@@ -5,7 +5,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
-import { DESKTOP, emulateDevice, PHONE, swipe } from "../../../test/touchDevice";
+import { DESKTOP, emulateDevice, PHONE, swipe, undoneByTestEnd } from "../../../test/touchDevice";
 import { takeUses } from "../../forkUse";
 import appCss from "../../index.css?inline";
 import { Sheet, SheetPopup, SheetTitle } from "./sheet";
@@ -89,7 +89,7 @@ async function openSheet(
     readonly className?: string;
   } = {},
 ) {
-  const stack = new AsyncDisposableStack();
+  const stack = undoneByTestEnd();
   const style = document.createElement("style");
   style.textContent = appCss;
   document.head.append(style);
@@ -385,7 +385,7 @@ it("with panel animations off Escape closes with no animation", async () => {
 });
 
 it("with reduced motion a swipe closes and springs back without a slide", async () => {
-  await using motion = new AsyncDisposableStack();
+  await using motion = undoneByTestEnd();
   const media = (value: string) =>
     cdp().send("Emulation.setEmulatedMedia", {
       features: [{ name: "prefers-reduced-motion", value }],

@@ -1,9 +1,32 @@
-import { vi } from "vite-plus/test";
+import { onTestFinished, vi } from "vite-plus/test";
 import { cdp, page, type Locator } from "vite-plus/test/browser";
 
 export const PHONE = { width: 412, height: 915 } as const;
 export const IPAD_PORTRAIT = { width: 820, height: 1180 } as const;
 export const DESKTOP = { width: 1400, height: 900 } as const;
+
+/**
+ * For what the next case must not find. A case that hangs never leaves its own `using`, so this is
+ * disposed at the case's end as well; the second time does nothing.
+ */
+export function undoneByTestEnd(): AsyncDisposableStack {
+  const stack = new AsyncDisposableStack();
+  onTestFinished(() => stack.disposeAsync());
+  return stack;
+}
+
+/** The same for one stand-in: a stub, a spy, a stopped clock. */
+export function alsoAtTestEnd(standIn: Disposable): Disposable {
+  const stack = new DisposableStack();
+  stack.use(standIn);
+  onTestFinished(() => stack.dispose());
+  return stack;
+}
+
+/** A case past its limit runs on beside the next one, whose finger it would move or lift. */
+const expectInTime = (finger: AsyncDisposableStack) => {
+  if (finger.disposed) throw new Error("The case ended with its finger on the screen.");
+};
 
 /**
  * A viewport of this size with a touch screen (`pointer: coarse`, `hover: none`), until disposed.
@@ -13,17 +36,17 @@ export async function emulateDevice(
   size: { readonly width: number; readonly height: number },
   { touch = true }: { readonly touch?: boolean } = {},
 ): Promise<AsyncDisposable> {
+  const device = undoneByTestEnd();
   const viewport = { width: window.innerWidth, height: window.innerHeight };
+  device.defer(() => page.viewport(viewport.width, viewport.height));
   await page.viewport(size.width, size.height);
   if (touch) {
+    device.defer(async () => {
+      await cdp().send("Emulation.setTouchEmulationEnabled", { enabled: false });
+    });
     await cdp().send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
   }
-  return {
-    [Symbol.asyncDispose]: async () => {
-      if (touch) await cdp().send("Emulation.setTouchEmulationEnabled", { enabled: false });
-      await page.viewport(viewport.width, viewport.height);
-    },
-  };
+  return device;
 }
 
 /**
@@ -36,7 +59,7 @@ export async function emulateIpad({
 }: {
   readonly mouse: boolean;
 }): Promise<AsyncDisposable> {
-  const device = new AsyncDisposableStack();
+  const device = undoneByTestEnd();
   device.use(await emulateDevice(IPAD_PORTRAIT));
   Object.defineProperty(navigator, "standalone", { value: false, configurable: true });
   device.defer(() => void Reflect.deleteProperty(navigator, "standalone"));
@@ -52,7 +75,7 @@ export function emulateMouseBesideTouch(): Disposable {
     .mockImplementation((query: string) =>
       realMatchMedia(query.replace("(any-hover: none)", "(max-width: 0px)")),
     );
-  return { [Symbol.dispose]: () => spy.mockRestore() };
+  return alsoAtTestEnd(spy);
 }
 
 /** Reports `display-mode: standalone`, as an app added to the home screen does, until disposed. */
@@ -65,7 +88,7 @@ export function emulateInstalledApp(): Disposable {
         ? realMatchMedia("(min-width: 0px)")
         : realMatchMedia(query),
     );
-  return { [Symbol.dispose]: () => spy.mockRestore() };
+  return alsoAtTestEnd(spy);
 }
 
 /** Drawn and able to take a press: opacity and pointer events, through every ancestor. */
@@ -97,11 +120,17 @@ export async function swipe(
   {
     steps = 12,
     stepMs = 16,
+    restMs = 0,
     during,
     end = "touchEnd",
   }: {
     readonly steps?: number;
     readonly stepMs?: number;
+    /**
+     * At its end, before the lift: then it flings nothing. On Linux and Android the tap or the hold
+     * that stops a fling is no click and no menu.
+     */
+    readonly restMs?: number;
     readonly during?: () => void | Promise<void>;
     readonly end?: "touchEnd" | "touchCancel";
   } = {},
@@ -109,10 +138,19 @@ export async function swipe(
   // Each event says when it happened, so a flick is as fast as asked however slowly CDP answers.
   let timestamp = Date.now() / 1000;
   const touched = document.elementFromPoint(from.x, from.y);
-  const send = (
+  const dispatch = (
     type: "touchStart" | "touchMove" | "touchEnd" | "touchCancel",
     touchPoints: Point[],
   ) => cdp().send("Input.dispatchTouchEvent", { type, touchPoints, timestamp });
+  let down = true;
+  await using finger = undoneByTestEnd();
+  finger.defer(async () => {
+    if (down) await dispatch("touchCancel", []);
+  });
+  const send: typeof dispatch = (type, touchPoints) => {
+    expectInTime(finger);
+    return dispatch(type, touchPoints);
+  };
   await send("touchStart", [onBrowserPage(from)]);
   for (let step = 1; step <= steps; step++) {
     timestamp += stepMs / 1000;
@@ -131,7 +169,9 @@ export async function swipe(
       const hear = (event: Event) => touched?.isConnected || resolve(event);
       touched?.addEventListener(end.toLowerCase(), hear, { once: true });
     });
+    timestamp += restMs / 1000;
     // Also after a failed look: a finger left down would fail the tests that follow.
+    down = false;
     await send(end, []);
     await lifted;
   }
@@ -145,7 +185,8 @@ interface Finger extends Point {
 export function fingersDown() {
   let timestamp = Date.now() / 1000;
   const down = new Set<number>();
-  const send = async (
+  const hand = undoneByTestEnd();
+  const dispatch = async (
     type: "touchStart" | "touchMove" | "touchEnd",
     fingers: readonly Finger[],
   ) => {
@@ -155,6 +196,15 @@ export function fingersDown() {
       timestamp,
       touchPoints: fingers.map(({ id, ...at }) => ({ id, ...onBrowserPage(at) })),
     });
+  };
+  hand.defer(async () => {
+    if (down.size > 0) await dispatch("touchEnd", []);
+    // Two fingers may have zoomed the page.
+    await cdp().send("Emulation.resetPageScaleFactor");
+  });
+  const send: typeof dispatch = (type, fingers) => {
+    expectInTime(hand);
+    return dispatch(type, fingers);
   };
   return {
     put: async (finger: Finger) => {
@@ -166,11 +216,7 @@ export function fingersDown() {
       await send("touchEnd", [finger]);
       down.delete(finger.id);
     },
-    [Symbol.asyncDispose]: async () => {
-      if (down.size > 0) await send("touchEnd", []);
-      // Two fingers may have zoomed the page.
-      await cdp().send("Emulation.resetPageScaleFactor");
-    },
+    [Symbol.asyncDispose]: () => hand.disposeAsync(),
   };
 }
 
@@ -194,6 +240,11 @@ export async function longPress(point: Point): Promise<void> {
       buttons: type === "mousePressed" ? 1 : 0,
       clickCount: 1,
     });
+  await using finger = undoneByTestEnd();
+  // Also ends the touch of a mouse still pressed.
+  finger.defer(async () => {
+    await cdp().send("Emulation.setEmitTouchEventsForMouse", { enabled: false });
+  });
   await cdp().send("Emulation.setEmitTouchEventsForMouse", {
     enabled: true,
     configuration: "mobile",
@@ -204,5 +255,4 @@ export async function longPress(point: Point): Promise<void> {
   const lift = heard("touchend");
   mouse("mouseReleased");
   await lift;
-  await cdp().send("Emulation.setEmitTouchEventsForMouse", { enabled: false });
 }

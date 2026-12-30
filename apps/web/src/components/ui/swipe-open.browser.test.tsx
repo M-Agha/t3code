@@ -5,7 +5,15 @@ import { expect, it, vi } from "vite-plus/test";
 import { cdp, page } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
-import { DESKTOP, emulateDevice, fingersDown, PHONE, swipe } from "../../../test/touchDevice";
+import {
+  alsoAtTestEnd,
+  DESKTOP,
+  emulateDevice,
+  fingersDown,
+  PHONE,
+  swipe,
+  undoneByTestEnd,
+} from "../../../test/touchDevice";
 import appCss from "../../index.css?inline";
 import { Sheet, SheetPopup, SheetTitle } from "./sheet";
 import { type SwipeSide, useSwipeOpensSheet } from "./swipe-open";
@@ -151,7 +159,7 @@ async function openPage(
     readonly content?: ReactNode;
   } = {},
 ) {
-  const stack = new AsyncDisposableStack();
+  const stack = undoneByTestEnd();
   const style = document.createElement("style");
   style.textContent = appCss;
   document.head.append(style);
@@ -498,7 +506,9 @@ it("springs back when the system takes the finger over", async () => {
 it("a finger on a zoomed page moves the page about", async () => {
   await using view = await openPage();
   // The browser zooms its whole page, and tells only that page so; the tests run in a frame of it.
-  using _zoomed = vi.spyOn(window.visualViewport!, "scale", "get").mockReturnValue(1.5);
+  using _zoomed = alsoAtTestEnd(
+    vi.spyOn(window.visualViewport!, "scale", "get").mockReturnValue(1.5),
+  );
   await view.move("chat", 240, 0, { stepMs: 8 });
   view.expectUntouched();
 });
@@ -786,7 +796,7 @@ it.each([
   ["reduced motion", {}, true],
   ["panel animations off", { durationMs: 0 }, false],
 ] as const)("with %s it follows the finger", async (_, options, reduced) => {
-  await using motion = new AsyncDisposableStack();
+  await using motion = undoneByTestEnd();
   const media = (value: string) =>
     cdp().send("Emulation.setEmulatedMedia", {
       features: [{ name: "prefers-reduced-motion", value }],

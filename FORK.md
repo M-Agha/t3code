@@ -163,6 +163,7 @@ reasons are the ones they accepted.
 | `(fork) tests: the opened sheet's only control keeps the focus it was given`                          | Tundra on the phone           |
 | `(fork) tests: an opening at the New line runs on the held clock, however slow the page`              | Mark unread from here         |
 | `(fork) timeline: a thread opened before the last one had loaded no longer stays blank`               | Mark unread from here         |
+| `(fork) tests: a tap a fling swallows hangs no Send case, and a hung case leaves no finger`           | Tundra on the phone           |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
@@ -3535,8 +3536,9 @@ Chrome on an Android phone and from Safari on an iPad (no native app, no paid ac
 changes make that web app feel like an app. Each is bound to a touch pointer, a narrow window or an
 installed app, so the desktop is as upstream has it; a test at desktop size holds that where the
 change could reach it. Tests emulate the phone (412 by 915) and the upright iPad (820 by 1180) with
-`apps/web/test/touchDevice.ts` (CDP touch emulation turns on `pointer: coarse`). Chromium is not
-Safari: what only a device can show is in each item.
+`apps/web/test/touchDevice.ts` (CDP touch emulation turns on `pointer: coarse`). Its fingers, clocks and
+stubs are undone at a case's end even when the case hangs (`touchDevice.fork.browser.test.ts`). Chromium
+is not Safari: what only a device can show is in each item.
 
 - **Launch reopens the last thread.** An installed web app (`display-mode: standalone`, or Safari's
   `navigator.standalone`) starts at the manifest's `start_url`, `/`, which upstream turns into a new

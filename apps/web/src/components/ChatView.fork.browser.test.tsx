@@ -2119,8 +2119,8 @@ it("a word right above the composer has the bar over the browser's own", async (
   await openReplyToHold("thread-cite-b");
   const line = page.getByText("Answer 2 for thread-cite-b.").element();
   const room = () => composerTop() - line.getBoundingClientRect().bottom;
-  // A finger's scroll first, so the list lets go of its end; it glides on for a while.
-  await swipe({ x: 200, y: 300 }, { x: 200, y: 340 });
+  // A finger's scroll first, so the list lets go of its end. No fling: one still running eats the hold below.
+  await swipe({ x: 200, y: 300 }, { x: 200, y: 340 }, { restMs: 200 });
   await chatAtRest();
   chatList().scrollTop -= room() - 20;
   await vi.waitFor(() => expect(room()).toBeCloseTo(20, 0));

@@ -3,7 +3,7 @@ import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { fakeTimers } from "../../test/render";
-import { emulateDevice, longPress, PHONE } from "../../test/touchDevice";
+import { alsoAtTestEnd, emulateDevice, longPress, PHONE } from "../../test/touchDevice";
 import { observeSelectionActions } from "./selectionActions";
 
 /** A line, a link and a picture, and one action that is shown while the observer says so. */
@@ -296,7 +296,7 @@ it("goes back to a keyboard's ways at a hardware key, not at an on-screen one", 
 
 it("shows none for a hold on a link or a picture, nor for a finger outside", async () => {
   await using _phone = await emulateDevice(PHONE);
-  using _timers = fakeTimers();
+  using _timers = alsoAtTestEnd(fakeTimers());
   const { element, line, send, select, shown } = observed();
   const hold = async (target: Element) => {
     const box = target.getBoundingClientRect();
