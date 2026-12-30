@@ -918,6 +918,29 @@ it.effect("a sent message is not taken for a later one of another role, time or 
   ).pipe(Effect.provide(layer));
 });
 
+// Upstream holds room for the user's first and last typed prompt when automated ones fill a move.
+it.effect("messages left out between two that are sent take neither one's row", () => {
+  const { shown, matched, read, send, layer } = moves();
+  const typed: ReadonlyArray<Said> = [
+    { id: "typed first", text: "Go on.", minute: 1 },
+    { id: "typed last", text: "Go on.", minute: 5 },
+  ];
+  return withTrackerRows(
+    Effect.gen(function* () {
+      shown.now = [
+        typed[0]!,
+        { id: "left out", text: "Go on.", minute: 2 },
+        typed[1]!,
+        { id: "left out too", text: "Go on.", minute: 6 },
+        { id: "newest", minute: 7 },
+      ];
+      yield* read();
+      yield* send([...typed, { id: "newest", minute: 7 }]);
+      expect(matched).toEqual([["typed first", "typed last", "newest"]]);
+    }),
+  ).pipe(Effect.provide(layer));
+});
+
 it.effect(
   "a refused move keeps its reading for the next send, till ten other threads are read",
   () => {
