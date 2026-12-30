@@ -192,7 +192,7 @@ export const readReport = (
   }
 };
 /** Two tests of one name in a file count as one, which passed only if both did. */
-const passesIn = (file: FileRun, test: string): boolean =>
+export const passesIn = (file: FileRun, test: string): boolean =>
   file.passed.includes(test) && !file.failed.some((failure) => failure.test === test);
 const isFailing = (file: FileRun): boolean => file.failed.length > 0 || file.errors.length > 0;
 
@@ -702,8 +702,9 @@ export const togetherAsker =
 export interface SuiteResult {
   readonly sorted: ReturnType<typeof sortFailures>;
   readonly files: ReadonlyMap<string, FileRun>;
-  /** The lone run here of each file that failed. */
+  /** This Mac's runs of HEAD, its packages' and the lone ones; and the lone one of each file that failed. */
   readonly here: Report;
+  readonly alone: Report;
   /** The package that ran a file. */
   readonly packageOf: (file: string) => string | null;
   /** What of this Mac's runs no sorting answers for. */
@@ -745,15 +746,18 @@ export const suiteOf = async (options: {
     const again = run.errors.length === 0 ? null : (alone[keyOf(its)] ?? null);
     files.set(its.file, joinRuns(files.get(its.file), again === null ? run : joinRuns(run, again)));
   }
+  // Two packages can run one file, each with tests that the other does not have.
+  const again = joinReports(
+    failing.flatMap((its) => {
+      const run = alone[keyOf(its)] ?? null;
+      return run === null ? [] : [{ [its.file]: run }];
+    }),
+  );
   return {
     sorted: sortFailures(failing, alone, atTarget, github),
     files,
-    here: joinReports(
-      failing.flatMap((its) => {
-        const again = alone[keyOf(its)] ?? null;
-        return again === null ? [] : [{ [its.file]: again }];
-      }),
-    ),
+    here: joinReports([reported, again]),
+    alone: again,
     packageOf: (file) => runs.find((one) => one.file === file)?.pkg ?? null,
     unread: units.flatMap(({ id, run }) => looseEnds(run).map((said) => ({ id, said }))),
     neverRan: expected.filter((file) => reported[file] === undefined && isLeftBy(github[file])),

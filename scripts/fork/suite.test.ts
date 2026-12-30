@@ -18,6 +18,7 @@ import {
   savedProgress,
   saveProgress,
   sortFailures,
+  suiteOf,
   suiteUnits,
   suiteWidth,
 } from "./suite.ts";
@@ -308,6 +309,43 @@ describe("whose failure it is", () => {
     // It reported nothing at all alone, or wrote no report: neither is a pass.
     expect(sort(broken, run({}), null).fresh).toEqual([null]);
     expect(sort(broken, null, null).fresh).toEqual([null]);
+  });
+});
+
+describe("this Mac's runs of HEAD", () => {
+  it("have every package's run of a file and every lone one, each with tests that another lacks", async () => {
+    const run = (more: Partial<FileRun>): FileRun => ({
+      passed: [],
+      skipped: [],
+      failed: [],
+      errors: [],
+      ...more,
+    });
+    const red = { test: "both", message: "m" };
+    const alone: Readonly<Record<string, FileRun>> = {
+      a: run({ passed: ["a's", "both"] }),
+      b: run({ passed: ["b's"], failed: [red] }),
+    };
+    const { here, alone: lone } = await suiteOf({
+      units: ["a", "b"].map((pkg) => {
+        const files = { f: run({ passed: [`${pkg}'s, not alone`], failed: [red] }) };
+        return { id: pkg, pkg, run: { exit: 1, seconds: 1, files, homeless: [] } };
+      }),
+      github: null,
+      expected: ["f"],
+      packageOf: () => "a",
+      alone: async ({ pkg }) => alone[pkg ?? ""] ?? null,
+      atTarget: async () => null,
+    });
+    expect(lone).toEqual({ f: run({ passed: ["a's", "both", "b's"], failed: [red] }) });
+    expect(here.f?.passed.toSorted()).toEqual([
+      "a's",
+      "a's, not alone",
+      "b's",
+      "b's, not alone",
+      "both",
+    ]);
+    expect(here.f?.failed).toEqual([red]);
   });
 });
 
