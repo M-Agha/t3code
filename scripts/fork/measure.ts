@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- a plain Node script, as the rest of scripts/fork.
 // Fork: a production build, as full as the owner's, on a phone's screen with the processor slowed four
 // times. FORK.md, "Before a change goes out". It measures GESTURES; what else moves gets a line there.
-//   node scripts/fork/measure.ts build <dir>       builds this checkout for it
+//   node scripts/fork/measure.ts build <dir>       builds this checkout for it, into a new or empty folder
 //   node scripts/fork/measure.ts <dir> [<dir>…]    measures builds in turns, --rounds 5 --settings '{"panelAnimationDurationMs":200}'
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
@@ -46,16 +46,35 @@ const { values, positionals } = NodeUtil.parseArgs({
     rounds: { type: "string", default: "5" },
   },
 });
+if (!/^[1-9]\d*$/.test(values.rounds)) {
+  throw new Error(`--rounds takes a whole number from 1 up, not "${values.rounds}".`);
+}
 const median = (list: ReadonlyArray<number>) =>
   list.toSorted((a, b) => a - b)[Math.floor((list.length - 1) / 2)] ?? Number.NaN;
 
+/** Where a build may go, links followed: a folder outside this checkout with nothing in it to lose. */
+function emptyFolder(dir: string, root: string) {
+  const path = NodePath.resolve(dir);
+  const real = NodeFS.existsSync(path)
+    ? NodeFS.realpathSync(path)
+    : NodePath.join(NodeFS.realpathSync(NodePath.dirname(path)), NodePath.basename(path));
+  if (`${real}${NodePath.sep}`.startsWith(`${NodeFS.realpathSync(root)}${NodePath.sep}`)) {
+    throw new Error(`${real} lies in this checkout. Name a folder outside it.`);
+  }
+  if (NodeFS.existsSync(real) && NodeFS.readdirSync(real).length > 0) {
+    throw new Error(`${real} is not empty. Name a new folder: a build deletes nothing.`);
+  }
+  return real;
+}
+
 function build(dir: string) {
   const root = NodePath.resolve(import.meta.dirname, "../..");
-  const { status } = NodeChildProcess.spawnSync(
+  const { status, error } = NodeChildProcess.spawnSync(
     "vp",
     ["build", "--config", NodePath.join(import.meta.dirname, "measure.vite.config.ts"), "apps/web"],
-    { cwd: root, stdio: "inherit", env: { ...process.env, MEASURE_OUT: NodePath.resolve(dir) } },
+    { cwd: root, stdio: "inherit", env: { ...process.env, MEASURE_OUT: emptyFolder(dir, root) } },
   );
+  if (error) throw error;
   process.exitCode = status ?? 1;
 }
 
@@ -132,6 +151,17 @@ async function openPage(page: Page, dir: string) {
     .waitFor();
 }
 
+/** A gesture the page did not take would else be timed as a fast one. */
+async function expectSheet(
+  { page, dir }: { page: Page; dir: string },
+  isOpen: boolean,
+  by: string,
+) {
+  const open = await page.locator('[role="dialog"][data-open]').count();
+  if (open === (isOpen ? 1 : 0)) return;
+  throw new Error(`"${by}" left ${open} sheets open in ${dir}, not ${isOpen ? "one" : "none"}.`);
+}
+
 async function measure(dirs: ReadonlyArray<string>) {
   const browser = await chromium.launch();
   try {
@@ -189,9 +219,11 @@ async function measure(dirs: ReadonlyArray<string>) {
             await NodeTimersPromises.setTimeout(600);
           });
           await build.cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+          await expectSheet(build, !name.endsWith("close"), name);
           if (typeof way === "string") {
             await build.page.goBack();
             await NodeTimersPromises.setTimeout(600);
+            await expectSheet(build, false, `Back after ${name}`);
           }
           const got = read(events, typeof way === "string");
           if (round > 0) build.got.set(name, [...(build.got.get(name) ?? []), got]);

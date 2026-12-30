@@ -249,6 +249,7 @@ reasons are the ones they accepted.
 | `(fork) phone: a sheet that opens or closes never brings the keyboard up`                             | Tundra on the phone           |
 | `(fork) measure: a phone's swipes are timed on a full production build before a review`               | Before a change goes out      |
 | `(fork) phone: the keyboard comes back only over the page it left, and no closed tab brings it`       | Tundra on the phone           |
+| `(fork) measure: a build deletes nothing, and a gesture that moved no sheet is no time`               | Before a change goes out      |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the

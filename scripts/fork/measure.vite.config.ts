@@ -43,6 +43,6 @@ export default defineConfig(async (env) =>
   mergeConfig(await (typeof web === "function" ? web(env) : web), {
     root,
     plugins: [plugin],
-    build: { outDir: process.env.MEASURE_OUT, emptyOutDir: true, sourcemap: false },
+    build: { outDir: process.env.MEASURE_OUT, emptyOutDir: false, sourcemap: false },
   }),
 );
