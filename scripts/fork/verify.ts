@@ -621,7 +621,13 @@ export const verifyMerge = async (options: {
     ...(progress.checked ? [] : ["check:changed failed (its output is above)"]),
     ...(sorted.fresh.length > 0 ? [`${sorted.fresh.length} new failures`] : []),
     ...(redNow.length > 0 ? [`${redNow.length} failures only GitHub saw`] : []),
-    ...unread.map((line) => `${line}: read its output above, then verify --resume`),
+    ...unread.flatMap(({ id, said }) =>
+      dropped.path(id, said)
+        ? []
+        : [
+            `${id}: ${said}: read its output above, then verify --resume, or name it with --dropped '${id}'.`,
+          ],
+    ),
     ...ci.left.flatMap((one) =>
       one.todo === null || wasSaid(one) || dropped.path(one.name, `GitHub's job ${one.said}`)
         ? []

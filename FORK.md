@@ -190,6 +190,7 @@ reasons are the ones they accepted.
 | `(fork) tests: the pulled sheet's count leaves out the pages beside it`                               | Tundra on the phone           |
 | `(fork) upstream-sync: an error is told whole, and the same in every run`                             | Merging upstream, step 5      |
 | `(fork) verify: a failed step of a GitHub job always needs a rerun or its name`                       | Merging upstream, step 5      |
+| `(fork) verify: a package of this Mac's that failed beyond its tests can be named`                    | Merging upstream, step 5      |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -5477,7 +5478,9 @@ it fails instead. The steps below are what the script encodes and what stays a p
      fails: `gh run rerun <old head's run>` makes one again.
    - **The full suite, each test once** (without such a run): every workspace package's own `test`
      script side by side (`suiteWidth` in `scripts/fork/suite.ts` says how many), `t3` in four shards,
-     and once from the root the test files no package runs.
+     and once from the root the test files no package runs. One that wrote no report, failed and names
+     no failure, or left an error that names no test file fails `verify`: `--resume` runs it again, or
+     name it with `--dropped '<package>'`, as its line does. It is not compared with the target.
    - **Whose failure it is.** Each file that failed runs again alone; what fails twice runs once more
      at the target, in a worktree beside the checkout that it makes and removes. _New_ failures (fail
      twice here, pass there or are not there) fail `verify`: fix each in a commit and run it again. So

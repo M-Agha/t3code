@@ -424,8 +424,14 @@ describe("verify, in a repo of its own", () => {
       expect(resumed.status).toBe(1);
       expect(resumed.out).not.toContain("starts over");
       expect(logged(log)).toEqual(["run b"]);
+      // Its name lets it pass, and still not the files it says nothing of.
+      const named = verify(["--resume", "--dropped", "b"]);
+      expect(named.status).toBe(1);
+      expect(named.out).not.toContain("- [ ] b: wrote no report: read");
+      expect(named.out).toContain("test files never ran:\n  - [ ] pkgs/b/");
+      NodeFS.writeFileSync(log, "");
       expect(verify([]).out).toContain("A run of this commit is saved; this one starts over");
-      expect(logged(log)).toHaveLength(4);
+      expect(logged(log)).toHaveLength(3);
     });
   });
   it("counts a file's tests as run when it loads by itself alone", () => {
@@ -756,6 +762,25 @@ PATH='${process.env.PATH}' exec git "$@"
       const resumed = verify(["--resume"]);
       expect(resumed.status, resumed.out).toBe(0);
       expect(logged(log)).toEqual(["run b"]);
+    });
+  });
+  it("passes a package's error that names no file only by the name its line gives", () => {
+    mergedRepo(({ commit, verify }) => {
+      commit("(fork) one that leaves an error", {
+        "pkgs/b/l.test.ts": 'it("litters", "leaves");\n',
+      });
+      const line =
+        "- [ ] b: an error outside every test that names no file: Error: loose: read its output above, then verify --resume, or name it with --dropped 'b'.\n";
+      for (const args of [[], ["--resume"], ["--resume", "--dropped", "a"]]) {
+        const { status, out } = verify(args);
+        expect(status, out).toBe(1);
+        expect(out).toContain(line);
+      }
+      const { status, out } = verify(["--resume", "--dropped", "b"]);
+      expect(status, out).toBe(0);
+      expect(out).toMatch(
+        /== Accepted with --dropped[^\n]*\n {2}- \[ \] b: an error outside every test that names no file: Error: loose\n/,
+      );
     });
   });
   it("runs a test file no package runs once from the root, but none of a vendored repo's", () => {
