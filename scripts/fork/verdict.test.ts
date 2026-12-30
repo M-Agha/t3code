@@ -582,7 +582,7 @@ describe("the verdict on what the table leaves out", () => {
       expect(broken.map((one) => [one.way, ...one.names])).toEqual([[way, `${now}::fails`]]);
     },
   );
-  it("takes no failure for one of before by a name that two tests share, there or at HEAD", async () => {
+  it("takes no failure for one of before by a name that two tests share, there or at HEAD, in a renamed file", async () => {
     const red = { test: "row", message: "Error: no" };
     const [one, both] = [run({ passed: ["row"], failed: [red] }), run({ failed: [red, red] })];
     const [alone, green] = [run({ failed: [red] }), run({ passed: ["row", "row"] })];
@@ -591,12 +591,12 @@ describe("the verdict on what the table leaves out", () => {
         ...rest,
         suite: {
           ...suite,
-          sorted: { ...none, onlyGitHub: [{ pkg: "a", file: other, ...red }] },
-          files: new Map([[other, head]]),
-          here: { [other]: green },
+          sorted: { ...none, onlyGitHub: [{ pkg: "a", file: now, ...red }] },
+          files: new Map([[now, head]]),
+          here: { [now]: green },
         },
-        ci: ciOf({ [other]: head }),
-        old: ciOf({ [other]: before }),
+        ci: ciOf({ [now]: head }),
+        old: ciOf({ [was]: before }),
         askAll: async (_, some) => new Map(some.map(({ file }) => [file, green])),
         dropped: droppedBy(flags),
       });
@@ -605,7 +605,7 @@ describe("the verdict on what the table leaves out", () => {
         said: sorted.map(({ line }) => line).join("\n"),
       };
     };
-    const name = `${other}::row`;
+    const name = `${now}::row`;
     for (const [before, head] of [
       [one, one],
       [both, both],
