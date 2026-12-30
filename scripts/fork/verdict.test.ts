@@ -1083,6 +1083,32 @@ describe("the verdict on every state of a test and of an error outside the tests
       expect([...wrong].slice(0, 20), `${wrong.size} states`).toEqual([]);
     },
   );
+  it("lists one of two tests of one name that a break of the target's too keeps from running, by how often it ran", async () => {
+    const layout = { ...BESIDE, isTwin: true };
+    const pairs = ["P|P", "P|S", "P|-", "S|S", "S|-", "-|-", "P!|U", "U!|S", "U!|U", "U!|-"];
+    const held = pairs.filter((pair) => pair.includes("U"));
+    const table = {
+      here: held,
+      github: [NONE],
+      old: pairs,
+      oldGithub: ["P|P", "P|-", NONE],
+      target: held,
+      base: pairs,
+    };
+    const count = (state: string, letter: string) => state.split(letter).length - 1;
+    const wrong = new Set<string>();
+    await everyVerdict(layout, table, (leaf) =>
+      everyState(table, leaf.known, (at) => {
+        const before = Math.max(...[at.old, at.oldGithub].map((state) => count(state, "P")));
+        const isTold = keptOff(leaf.verdict).includes(NAME);
+        const isStopped = stoppedLine(leaf.verdict, NAME) !== undefined;
+        const isSaid = isTold || isStopped || isListed(leaf.verdict, NAME);
+        if ((isTold && isStopped) || (before > count(at.here, "P") ? !isSaid : isTold))
+          wrong.add(PLACES.map((place) => `${place} ${at[place]}`).join(", "));
+      }),
+    );
+    expect([...wrong].slice(0, 20), `${wrong.size} states`).toEqual([]);
+  });
   it("has no choice in its list, for no promise, that no state needs", () => {
     const all = CHOICES.flatMap(({ why, breaks }) => breaks.map((one) => `${one}: ${why}`));
     expect(all.filter((one) => !used.has(one))).toEqual([]);

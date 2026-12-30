@@ -183,7 +183,7 @@ export const stoppedTests = async (options: {
       head,
       target,
       before,
-      ranBefore: [...ran(seen), ...inAny(heres, ran)],
+      ranBefore: union(ran(seen), inAny(heres, ran)),
       ranThere,
       isSame,
       isKept: (test: string) => isSame(test) && theres.some((that) => holds(that, test)),
@@ -245,8 +245,8 @@ export const stoppedTests = async (options: {
           ...(halves.includes(test) ? [halfSaid(file, test)] : []),
         ].join(" and "),
       }));
-    const keptOff = [...new Set(one.ranBefore)]
-      .filter((test) => one.isKept(test) && !head.includes(test) && !gone.includes(test))
+    const keptOff = [...new Set(lost(one.ranBefore, head))]
+      .filter((test) => one.isKept(test) && !gone.includes(test))
       .map((test) => ({ file, test }));
     const mute = [...one.mute, ...(isMute ? [at.base.name] : [])];
     return { file, stopped, keptOff, mute, notCompared: one.notCompared };
