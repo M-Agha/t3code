@@ -2146,6 +2146,26 @@ it.each([
   },
 );
 
+it("a mouse's word right above the composer has the bar below it, over the composer", async () => {
+  using _styles = injectAppCss();
+  const second = "thread-cite-g";
+  await using _view = await openSecondThread(DESKTOP, { second, turns: 12, touch: false });
+  await chatAtRest();
+  const line = page.getByText(`Answer 11 for ${second}.`);
+  const bottom = () => line.element().getBoundingClientRect().bottom;
+  // The wheel first, so the list lets go of its end.
+  await userEvent.wheel(line, { delta: { y: -40 } });
+  await chatAtRest();
+  chatList().scrollTop -= composerTop() - bottom() - 20;
+  await vi.waitFor(() => expect(composerTop() - bottom()).toBeCloseTo(20, 0));
+  await userEvent.dblClick(line, { position: { x: 20, y: 11 } });
+  await expect.element(selectionBar).toBeVisible();
+  expect(selectedText()).toBe("Answer");
+  expect(barBox().top).toBeGreaterThanOrEqual(bottom());
+  expect(barBox().bottom).toBeGreaterThan(composerTop());
+  window.getSelection()?.removeAllRanges();
+});
+
 const commentBox = page.getByRole("textbox", { name: /comment/i });
 const saveComment = page.getByRole("button", { name: /^Save/ });
 const expectCommentBoxInReach = () =>
