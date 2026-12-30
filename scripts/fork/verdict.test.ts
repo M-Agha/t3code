@@ -490,7 +490,7 @@ describe("the verdict on what the table leaves out", () => {
         /^1 red on GitHub before this merge too:[^\n]*\n[^\n]* other\.test\.ts > /,
       ),
       expect.stringMatching(
-        / now\.test\.ts > fails: Error: no \(line 9\) \(before the merge: Error: no \(line 3\)\)$/,
+        / now\.test\.ts::fails: Error: no \(line 9\) \(before the merge: Error: no \(line 3\)\)$/,
       ),
     ]);
   });
