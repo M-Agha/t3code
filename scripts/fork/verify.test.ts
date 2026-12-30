@@ -1291,7 +1291,7 @@ GitHub's Mac 3 still waits for a runner: not read, its files run here.
       { upstream: { [was]: 'it("cites", "pass");\n' }, nextMoves: { [was]: moved } },
     );
   });
-  it("does not pass a job that failed beyond its tests: another step, or an error with no file", () => {
+  it("does not pass a job that failed beyond its tests, unless the old head's did in the same words", () => {
     mergedRepo(({ verify, onGitHub }) => {
       const files = {
         ...must,
@@ -1314,16 +1314,35 @@ GitHub's Mac 3 still waits for a runner: not read, its files run here.
       };
       verify([]);
       onGitHub([both]);
+      const untold = `${rerun} Whether one was red there before the merge cannot be told: GitHub has no fork-tests.yml run of `;
       const red = says();
       expect(red).toMatch(/^1\n/);
-      for (const what of Object.values(said)) expect(red).toContain(`- [ ] ${what}: ${rerun}\n`);
+      for (const what of Object.values(said)) expect(red).toContain(`- [ ] ${what}: ${untold}`);
       const accepted = says("--dropped", "Packages");
       expect(accepted).toMatch(/^0\n/);
       expect(accepted).toContain(
         '- [ ] Packages: GitHub\'s job has a step "Test release checks" that failed\n',
       );
 
+      // At the old head the one alone, then both: only what was said there too passes, and is listed.
+      onGitHub([step], {}, "HEAD^1");
+      const one = says();
+      expect(one).toMatch(/^1\n/);
+      expect(one).toContain(`- 1 red on GitHub before this merge too:`);
+      expect(one).toContain(`\n  - [ ] ${said.step}\n`);
+      expect(one).toContain(`- [ ] ${said.loose}: ${rerun}\n`);
+      onGitHub([{ ...both, homeless: "Error: loose after 9 ms" }], {}, "HEAD^1");
+      const two = says();
+      expect(two).toMatch(/^0\n/);
+      expect(two).toContain(`- 2 red on GitHub before this merge too:`);
+      expect(two).toContain(`\n  - [ ] ${said.loose}\n`);
+      // Another job's words are its own.
+      onGitHub([{ ...both, name: "Server 1" }], {}, "HEAD^1");
+      expect(says()).toMatch(/^1\n/);
+
+      // One that nothing explains has no words to compare.
       const mute = { ...green, conclusion: "failure" };
+      onGitHub([mute], {}, "HEAD^1");
       onGitHub([mute]);
       expect(says()).toContain(`- [ ] GitHub's Packages failed, and nothing says why: ${rerun}\n`);
       expect(says("--dropped", "Packages")).toMatch(/^0\n/);
