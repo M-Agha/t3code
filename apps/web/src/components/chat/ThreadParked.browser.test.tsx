@@ -316,6 +316,15 @@ it("adds an item's chip to the draft, In draft while the composer holds it", asy
   await expect.element(screen.getByRole("button", { name: "Add to draft: item 1" })).toBeVisible();
 });
 
+// On a touch screen the menu is the only way to it.
+it("adds an item's chip to the draft from its menu too", async () => {
+  setup([], [item(1, { kind: "agent" }), item(2, { kind: "agent" })]);
+  await using screen = await render(panel());
+  await pick(screen, "item 2", "Add to draft");
+  expect(state.attach.mock.calls).toEqual([[expect.objectContaining({ id: 2, text: "item 2" })]]);
+  expect(state.update).not.toHaveBeenCalled();
+});
+
 // The lock (Q56): while its chip is in the draft, nothing changes the item's words or state, so no chip
 // ever holds words its item no longer has.
 it("locks an item whose chip is in the draft, saying why, and frees it once the chip goes", async () => {

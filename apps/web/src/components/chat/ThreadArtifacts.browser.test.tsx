@@ -15,6 +15,8 @@ const state = vi.hoisted(() => ({
   unlinkCommand: null as unknown,
   hide: vi.fn(),
   hideCommand: null as unknown,
+  // Opens a link where the setting says, in the app or outside it.
+  openLink: vi.fn(async (_url: string) => {}),
 }));
 vi.mock(import("../../state/query"), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -24,11 +26,7 @@ vi.mock(import("@effect/atom-react"), async (importOriginal) => ({
   ...(await importOriginal()),
   useAtomValue: (() => true) as never,
 }));
-// Every atom reads `true` above; since 5399 `useOpenLink` reads the thread's environment, so give it none.
-vi.mock(import("../../state/environments"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  useEnvironment: (() => null) as never,
-}));
+vi.mock(import("../../browser/useOpenLink"), () => ({ useOpenLink: () => state.openLink }));
 vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
   ...(await importOriginal()),
   useAtomCommand: ((command: unknown) =>
@@ -39,6 +37,7 @@ vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
         : state.command) as never,
 }));
 
+import { readLocalApi } from "~/localApi";
 import { serverEnvironment } from "~/state/server";
 import { act, render, type Screen } from "../../../test/render";
 import { expectOwnTarget } from "../../../test/rowActions";
@@ -297,6 +296,26 @@ const menuOf = async (screen: Screen, title: string) => {
   await userEvent.hover(screen.getByRole("link", { name: new RegExp(`^${title}`) }));
   await screen.getByRole("button", { name: `Actions for ${title}` }).click();
 };
+
+// On a touch screen the menu is the only way to the last two.
+it("does what each item of the menu says: Open, Open in browser and Copy link", async () => {
+  setup([BOARD]);
+  state.openLink.mockClear();
+  using external = vi.spyOn(readLocalApi()!.shell, "openExternal").mockResolvedValue(undefined);
+  using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+  await using screen = await render(panel());
+  const calls = async (name: string) => {
+    await menuOf(screen, "Tracker redesign");
+    await page.getByRole("menuitem", { name, exact: true }).click();
+    await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+    const urls = [state.openLink, external, write].map((one) => one.mock.calls.map(([url]) => url));
+    for (const one of [state.openLink, external, write]) one.mockClear();
+    return urls;
+  };
+  expect(await calls("Open"), "where the setting says").toEqual([[BOARD.url], [], []]);
+  expect(await calls("Open in browser"), "outside the app").toEqual([[], [BOARD.url], []]);
+  expect(await calls("Copy link"), "to the clipboard").toEqual([[], [], [BOARD.url]]);
+});
 
 it("offers Hide from thread on a published or mentioned row, and Unlink alone on the user's", async () => {
   setup([BOARD, CANVAS, REVIEW]);
