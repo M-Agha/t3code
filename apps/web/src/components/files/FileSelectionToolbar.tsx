@@ -17,7 +17,6 @@ import {
   observeSelectionActions,
   resolveSelectionToolbarMaxWidth,
   resolveSelectionToolbarPosition,
-  type SelectionPoint,
 } from "~/lib/selectionActions";
 
 import { dismissChatOverlaysIn } from "../chat/dismissChatOverlaysIn";
@@ -181,7 +180,7 @@ export function FileSelectionToolbar({
   useEffect(() => {
     if (!container || disabled) return;
     const clear = () => setActiveSelection(null);
-    const update = (_release: SelectionPoint | null, touch: boolean) => {
+    const update = (_releaseX: number | null, touch: boolean) => {
       const next = readSelection();
       setActiveSelection(next ? { container, resetKey, value: next, touch } : null);
     };
