@@ -155,6 +155,7 @@ reasons are the ones they accepted.
 | `(fork) settings: on a phone About's version wraps inside its card`                                   | Tundra on the phone           |
 | `(fork) phone: a swipe over the page opens the threads or the right panel`                            | Tundra on the phone           |
 | `(fork) phone: the opening swipe drops four checks that did nothing`                                  | Tundra on the phone           |
+| `(fork) phone: a scroll, a jab, a zoomed page and a second finger open no sheet`                      | Tundra on the phone           |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
@@ -3727,7 +3728,10 @@ Safari: what only a device can show is in each item.
 - **A swipe opens a sheet.** The owner (2026-12-30): "if we swipe from left to right, we open the
   threads on the phone, and if we swipe from right to left, we open the side panel on the right". The
   closing swipe backwards, from anywhere on the page: the sheet follows the finger from where it
-  turned sideways, opens past its middle or on a flick (the same 0.5 px/ms), else springs back. To the
+  turned sideways, opens past its middle or on a flick (the same 0.5 px/ms, and an eighth of the sheet
+  at least), else springs back. It springs back too when the finger's whole way from the press went
+  further up or down than sideways: a sheet that opens by mistake is worse than a swipe that does
+  nothing. To the
   right it does what "Toggle main sidebar" does, wherever that button can be pressed: not on Settings
   or Usage, which are dialogs over the page, nor on Wrapped. To the left, on a thread whose right panel
   is a sheet, it does what "Toggle right panel" does, on the surface that button would show. The
@@ -3741,7 +3745,7 @@ Safari: what only a device can show is in each item.
     sideways stays a scroll. The chat hears nothing of a swipe, or it would stop following a reply, and
     the press under it is cancelled, as in the closing swipe.
   - What keeps the finger: 24 px at each edge, where the system's Back starts; an open dialog, menu or
-    sheet; selected text; a field while it is typed in; a second finger; one that rested 400 ms first
+    sheet, but not a toast; a zoomed page; selected text; a field while it is typed in; a second finger; one that rested 400 ms first
     (a long press, or a held Send); the terminal, sliders, and anything whose `touch-action` keeps a finger
     from panning sideways. A mouse and a pen open nothing, and a `touchcancel` springs back.
   - Something that scrolls sideways (wide code, a table, tabs) keeps the finger **at its end too**,

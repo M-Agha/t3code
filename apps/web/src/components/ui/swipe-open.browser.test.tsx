@@ -249,6 +249,31 @@ it("a finger that twitches opens nothing, however fast", async () => {
 });
 
 it.each([
+  ["a flick of 25 px opens nothing", 50, 2, ["open left", "close left"]],
+  ["one of 50 px does", 75, 3, ["open left", "opened left"]],
+])("past the 25 px that tell the direction, %s", async (_, dx, steps, said) => {
+  await using view = await openPage();
+  await view.move("chat", dx, 0, { steps, stepMs: 4 });
+  await vi.waitFor(() => expect(view.said()).toEqual(said));
+});
+
+it.each([
+  ["a thumb's arc opens", 240, 150, ["open left", "opened left"]],
+  ["one that turns to a scroll does not", 114, 244, ["open left", "close left"]],
+])("the finger's whole way decides: %s", async (_, dx, up, said) => {
+  await using view = await openPage();
+  await using fingers = fingersDown();
+  const at = (x: number, y: number) => ({ id: 0, x, y });
+  await fingers.put(at(60, 700));
+  await fingers.move(at(80, 698));
+  for (let part = 0.1; part <= 1; part += 0.1) {
+    await fingers.move(at(80 + (dx - 20) * part, 698 - (up - 2) * part ** 2));
+  }
+  await fingers.lift(at(60 + dx, 700 - up));
+  await vi.waitFor(() => expect(view.said()).toEqual(said));
+});
+
+it.each([
   ["open, in the time that is left", 280, 2000 * (1 - 257 / 320)],
   ["back out, and does not vanish", 140, 2000],
 ])("let go of, the sheet slides %s", async (_, dx, expected) => {
@@ -308,6 +333,40 @@ it.each([
   view.expectUntouched();
 });
 
+it("two fingers open nothing, the second on a toast, whose press the page does not hear", async () => {
+  await using view = await openPage();
+  await using fingers = fingersDown();
+  const toast = document.createElement("div");
+  using shownToast = new DisposableStack();
+  shownToast.defer(() => toast.remove());
+  toast.style.cssText = "position: fixed; inset: 0 0 auto auto; width: 150px; height: 80px";
+  document.body.append(toast);
+  const first = (x: number) => ({ id: 0, x, y: 500 });
+  const second = { id: 1, x: 340, y: 40 };
+  await fingers.put(first(60));
+  await fingers.put(second);
+  for (let x = 80; x <= 300; x += 20) await fingers.move(first(x), second);
+  await fingers.lift(first(300));
+  await fingers.lift(second);
+  view.expectUntouched();
+});
+
+it("a second finger's tap beside a resting one leaves the first its scroll", async () => {
+  await using view = await openPage();
+  await using fingers = fingersDown();
+  const chat = view.part("chat");
+  chat.scrollTop = 500;
+  const first = (y: number) => ({ id: 0, x: 300, y });
+  const second = { id: 1, x: 120, y: 600 };
+  await fingers.put(first(600));
+  await fingers.put(second);
+  await fingers.lift(second);
+  for (let y = 580; y >= 400; y -= 20) await fingers.move(first(y));
+  await fingers.lift(first(400));
+  await vi.waitFor(() => expect(chat.scrollTop).toBeGreaterThan(540));
+  view.expectUntouched();
+});
+
 it("the sheet stays with the finger that pulls it, whatever a second one does", async () => {
   // Not drawn yet, so the second finger lands on the page too and not on the sheet's backdrop.
   await using view = await openPage({ drawsLate: true });
@@ -330,6 +389,27 @@ it("springs back when the system takes the finger over", async () => {
   await view.move("chat", -240, 0, { stepMs: 8, end: "touchCancel" });
   await vi.waitFor(() => expect(view.said()).toEqual(["open right", "close right"]));
   await vi.waitFor(() => expect(view.popup()).toBeUndefined());
+});
+
+it("a finger on a zoomed page moves the page about", async () => {
+  await using view = await openPage();
+  // The browser zooms its whole page, and tells only that page so; the tests run in a frame of it.
+  using _zoomed = vi.spyOn(window.visualViewport!, "scale", "get").mockReturnValue(1.5);
+  await view.move("chat", 240, 0, { stepMs: 8 });
+  view.expectUntouched();
+});
+
+it("a swipe on the page's own ground holds the browser off too", async () => {
+  await using view = await openPage();
+  view.part("chat").parentElement!.style.paddingTop = "400px";
+  const cancelled = vi.fn();
+  using listening = new DisposableStack();
+  const onCancel = ({ isTrusted }: PointerEvent) => void (isTrusted && cancelled());
+  window.addEventListener("pointercancel", onCancel, { capture: true });
+  listening.defer(() => window.removeEventListener("pointercancel", onCancel, { capture: true }));
+  await swipe({ x: 60, y: 200 }, { x: 300, y: 200 }, { stepMs: 8 });
+  expect(view.said()).toEqual(["open left", "opened left"]);
+  expect(cancelled, "the browser took the finger for a scroll").not.toHaveBeenCalled();
 });
 
 it.each([
@@ -431,6 +511,16 @@ it.each(["handle", "terminal", "range"])(
   },
 );
 
+it.each([["a drawing", '<svg class="h-full w-full touch-none"></svg>']])(
+  "%s that takes a sideways finger keeps it",
+  async (_, html) => {
+    await using view = await openPage();
+    view.part("short").innerHTML = html;
+    await view.move("short", 200, 0, { stepMs: 8 });
+    view.expectUntouched();
+  },
+);
+
 it("selected text keeps the finger", async () => {
   await using view = await openPage();
   document.getSelection()!.selectAllChildren(view.part("words"));
@@ -461,6 +551,20 @@ it.each(["menu", "dialog", "listbox"])("nothing opens under an open %s", async (
   await view.move("chat", 200, 0, { stepMs: 8 });
   view.expectUntouched();
   layer.remove();
+  await view.move("chat", 200, 0, { stepMs: 8 });
+  expect(view.said()).toEqual(["open left", "opened left"]);
+});
+
+it.each(["dialog", "alertdialog"])("a toast is no layer over the page (%s)", async (role) => {
+  await using view = await openPage();
+  const toast = document.createElement("div");
+  using shownToast = new DisposableStack();
+  shownToast.defer(() => toast.remove());
+  // As Base UI draws one.
+  toast.role = role;
+  toast.ariaModal = "false";
+  toast.textContent = "Saved";
+  document.body.append(toast);
   await view.move("chat", 200, 0, { stepMs: 8 });
   expect(view.said()).toEqual(["open left", "opened left"]);
 });

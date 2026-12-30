@@ -108,27 +108,34 @@ const DECIDED_AT = 8;
 const DOMINANCE = 2;
 /** Base UI's flick, a mean speed in px/ms, which the closing swipe goes by. */
 const FLICK = 0.5;
-const SHORTEST_MS = 50;
+/** And no flick is shorter than this part of the sheet: a jab is no wish to open one. */
+const LEAST = 1 / 8;
 /** Android's long press. A finger that rested this long selects, or holds the button it is on. */
 const HELD_MS = 400;
 
-const LAYERS = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]';
+/** Not a toast, which says so itself (`aria-modal="false"`), as in workspaceFocus.ts. */
+const LAYERS =
+  '[role="dialog"]:not([aria-modal="false"]), [role="alertdialog"]:not([aria-modal="false"]), [role="menu"], [role="listbox"]';
 const isLayerOpen = () =>
   [...document.querySelectorAll(LAYERS)].some((layer) => layer.checkVisibility());
 const isTextSelected = () => document.getSelection()?.isCollapsed === false;
 
 /** Whether nothing under the finger has a use of its own for a sideways move. */
 function isFree(event: PointerEvent, page: Element): boolean {
-  if (event.pointerType !== "touch") return false;
+  // A second finger's press ends what waited under the first: they would be measured as one.
+  if (event.pointerType !== "touch" || !event.isPrimary) return false;
+  // A zoomed page is read by moving it about.
+  if ((window.visualViewport?.scale ?? 1) > 1) return false;
   if (event.clientX < EDGE || event.clientX > window.innerWidth - EDGE) return false;
   for (const node of event.composedPath()) {
     if (node === page) break;
-    if (!(node instanceof HTMLElement)) continue;
+    if (!(node instanceof Element)) continue;
     // A terminal scrolls by its own pointer moves; a text field, once typed in, moves its caret.
     if (node.matches('[data-thread-terminal-drawer], input[type="range"], [role="slider"]')) {
       return false;
     }
-    const isField = node.isContentEditable || node.matches("input, textarea, select");
+    const isEditable = node instanceof HTMLElement && node.isContentEditable;
+    const isField = isEditable || node.matches("input, textarea, select");
     if (isField && node.contains(document.activeElement)) return false;
     const style = getComputedStyle(node);
     if (ownsFinger(style)) return false;
@@ -148,13 +155,14 @@ interface Opener {
   readonly opened: () => void;
 }
 
-/** From the move that decided: the sheet follows this finger until it lifts. */
-function follow(event: TouchEvent, { side, open, close, opened }: Opener) {
+/** From the move that decided: the sheet follows the finger pressed at `from` until it lifts. */
+function follow(event: TouchEvent, from: PointerEvent, { side, open, close, opened }: Opener) {
   const [finger] = event.changedTouches;
   const [target] = event.composedPath();
   if (!finger || !target) return;
   const startedAt = event.timeStamp;
-  const pulledBy = (touch: Touch) => (touch.clientX - finger.clientX) * (side === "left" ? 1 : -1);
+  const pulledBy = (touch: Touch, start: { readonly clientX: number } = finger) =>
+    (touch.clientX - start.clientX) * (side === "left" ? 1 : -1);
   // No popup yet while the panel is still being drawn for the first time.
   const width = () => popupAt(side)?.offsetWidth || window.innerWidth;
   const sameFinger = ({ changedTouches }: TouchEvent) =>
@@ -165,7 +173,6 @@ function follow(event: TouchEvent, { side, open, close, opened }: Opener) {
   open();
 
   // On what was touched, not on the page: once React takes that away, its events go nowhere else.
-  // The move that decided reaches it too, and is held off the browser there.
   const gesture = new AbortController();
   const onMove = (move: TouchEvent) => {
     if (move.cancelable) move.preventDefault();
@@ -179,9 +186,12 @@ function follow(event: TouchEvent, { side, open, close, opened }: Opener) {
     if (!touch) return;
     gesture.abort();
     const distance = pulledBy(touch);
-    const speed = distance / Math.max(SHORTEST_MS, end.timeStamp - startedAt);
+    const speed = distance / (end.timeStamp - startedAt);
+    const isFarOrFast = distance > width() / 2 || (speed >= FLICK && distance >= width() * LEAST);
+    // The whole way from the press: a thumb's arc is a swipe, a scroll that began sideways is none.
+    const isSideways = pulledBy(touch, from) > Math.abs(touch.clientY - from.clientY);
     // The system takes a finger for its own gesture with a touchcancel: then nothing opens.
-    const stays = end.type === "touchend" && (distance > width() / 2 || speed >= FLICK);
+    const stays = end.type === "touchend" && isFarOrFast && isSideways;
     if (stays) show({ "--pull-rest": 1 - Math.min(0.9, distance / width()) });
     usePullStore.setState({ pull: { side, phase: stays ? "opening" : "closing", close } });
     if (stays) opened();
@@ -246,7 +256,14 @@ export function useSwipeOpensSheet(
       if (event.timeStamp - from.timeStamp > HELD_MS) return;
       if (isTextSelected()) return;
       releasePointer(event.composedPath()[0] ?? page, from);
-      follow(event, { side, open: () => open(), close: () => close(), opened: () => opened() });
+      // Here, not only where the touch landed: that may be the page itself, whose listeners are set.
+      event.preventDefault();
+      follow(event, from, {
+        side,
+        open: () => open(),
+        close: () => close(),
+        opened: () => opened(),
+      });
     };
     page.addEventListener("pointerdown", onDown, { capture: true, passive: true });
     page.addEventListener("touchmove", onMove, { capture: true, passive: false });
