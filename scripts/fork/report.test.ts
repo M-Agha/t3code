@@ -94,6 +94,8 @@ const SHAPES = [
   ),
   // Their messages are cut alike.
   ["2", "3"].map((n) => `of(() => expect({ ...LONG, n: 1 }).toEqual({ ...LONG, n: ${n} }))`),
+  // Of these the diff says only that nothing shows.
+  ["1", "2"].map((n) => `of(() => expect({ ...LONG, n: ${n} }).toBe({ ...LONG, n: ${n} }))`),
   ['of(() => assert.equal(1, 2, "a"))', 'of(() => assert.strictEqual(1, 2, "a"))'],
 ].flat();
 const SHAPES_FILE = `import assert from "node:assert";
@@ -298,10 +300,37 @@ it("passes", () => {});`,
     expect(files).toEqual({
       "a.test.ts": { passed: ["passes"], skipped: [], failed: [], errors: [] },
     });
+    // Vitest's own places follow: it called the file.
     expect(homeless).toEqual([
-      "TypeError: lost (line 2 of setup.ts)\n  bad: [Function: get]\n  type: 'Unhandled Error'",
+      expect.stringMatching(
+        /^TypeError: lost \(line 2 of setup\.ts, [^\n]*\)\n {2}bad: \[Function: get\]\n {2}type: 'Unhandled Error'$/,
+      ),
     ]);
     expect(status).toBe(1);
+  });
+  it("names the places of an error in a module that Node loads itself, whose frames are file URLs", () => {
+    const { homeless } = report({
+      "vite.config.ts": 'export default { test: { globalSetup: "setup.ts" } };',
+      "node_modules/native.mjs": `export const one = () => new Error("same words");
+
+export const two = () => new Error("same words");`,
+      "setup.ts": `import { one, two } from "./node_modules/native.mjs";
+export default ({ vitest }) => {
+  for (const make of [one, two]) {
+    const error = make();
+    error.stack = error.stack.split("\\n").slice(0, 2).join("\\n");
+    vitest.state.catchError(error, "Unhandled Error");
+  }
+};`,
+      "a.test.ts": `${IMPORTS}
+it("passes", () => {});`,
+    });
+    expect(homeless).toEqual(
+      [1, 3].map(
+        (line) =>
+          `Error: same words (line ${line} of node_modules/native.mjs)\n  type: 'Unhandled Error'`,
+      ),
+    );
   });
   it("says of a file whose process was killed that it did not end", () => {
     const { status, files, homeless } = report({

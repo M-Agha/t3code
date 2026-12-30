@@ -24,10 +24,12 @@ export interface Written {
   readonly homeless: ReadonlyArray<string>;
 }
 /** Raise it when the same failure reads otherwise than before: two versions' words do not compare. */
-export const FORMAT = "fork 2";
+export const FORMAT = "fork 3";
 
 /** What Vitest leaves on an error it hands over: they say where it was, or change with the order of things. */
 const MARKS = ["stacks", "VITEST_TEST_NAME", "VITEST_TEST_PATH"];
+/** All that a diff says of two values which only their identity tells apart. */
+const NO_DIFF = "Compared values have no visual difference.";
 type LinesOf = (stack: string) => ReadonlyArray<number | string>;
 
 const textOf = (one: object, key: string): string | undefined => {
@@ -59,7 +61,9 @@ const told = (thrown: unknown, linesOf: LinesOf, seen = new Map<object, number>(
     marks.includes(key) ||
     (isError &&
       ((["stack", "name", "message", "diff"].includes(key) && textOf(thrown, key) !== undefined) ||
-        (["actual", "expected", "showDiff"].includes(key) && diff !== undefined) ||
+        (["actual", "expected", "showDiff"].includes(key) &&
+          diff !== undefined &&
+          diff !== NO_DIFF) ||
         // What every error has from its class; a class with a name of its own is worth a word.
         (key === "toString" && field === "Function<toString>") ||
         (key === "constructor" && field === `Function<${name}>`)));
@@ -78,12 +82,17 @@ const told = (thrown: unknown, linesOf: LinesOf, seen = new Map<object, number>(
   ].join("\n");
 };
 
-/** The places in Node's own stack text, whose lines are the source's already. */
+/**
+ * The places in Node's own stack text, whose lines are the source's already. A module that Node loaded
+ * itself is there by its URL.
+ */
 const placesIn = (stack: string): ReadonlyArray<{ readonly file: string; readonly line: number }> =>
-  [...stack.matchAll(/^\s*at (?:.* \(|async )?(\/.+):(\d+):\d+\)?$/gm)].map(([, file, line]) => ({
-    file: String(file),
-    line: Number(line),
-  }));
+  [...stack.matchAll(/^\s*at (?:.* \(|async )?(?:file:\/\/)?(\/.+):(\d+):\d+\)?$/gm)].map(
+    ([, file, line]) => ({
+      file: String(file),
+      line: Number(line),
+    }),
+  );
 
 export default class implements Reporter {
   onTestRunEnd: NonNullable<Reporter["onTestRunEnd"]> = (modules, uncaught) => {
