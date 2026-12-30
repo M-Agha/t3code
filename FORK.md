@@ -196,6 +196,7 @@ reasons are the ones they accepted.
 | `(fork) verify: one function without git, gh or files says what the runs come to`                     | Merging upstream, step 5      |
 | `(fork) verify: a test that stopped on Linux is named beside an error of before`                      | Merging upstream, step 5      |
 | `(fork) verify: files of a package without a report never ran, also where GitHub skipped them`        | Merging upstream, step 5      |
+| `(fork) upstream-sync: a process, a port and a system's number do not make two failures of one`       | Merging upstream, step 5      |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -5509,10 +5510,10 @@ it fails instead. The steps below are what the script encodes and what stays a p
      caught. An error is told whole: its name, message and diff, its lines of the test file, and
      every field it has, a cause and the parts of an `AggregateError` among them. One of no test
      file has every place it came through instead of the lines. Messages are compared so, but for
-     temporary paths, ids, a host's port and times: a field that changes from run to run makes one
-     failure read as two, and `verify` then asks about it as one that fails for another reason.
-     Reports of two versions (`FORMAT` there) do not compare: raise it when the same failure reads
-     otherwise than before.
+     temporary paths, ids, times, a host's port, and an error's `pid`, `port` and `errno` (its `code`
+     says which it was): another field that changes from run to run, as a date does, makes one failure
+     read as two, and `verify` then asks about it. Reports of two versions (`FORMAT` there) do not
+     compare: raise it when the same failure reads otherwise than before.
    - **Tests that stopped running.** A skip, a gate, a config or a shorter table keeps the suite
      green. A test that ran both before the merge and at the target, and does not run here, fails
      `verify`; so does one that ran on one side alone, unless the base ran it too: the other side then

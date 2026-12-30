@@ -278,13 +278,18 @@ describe("whose failure it is", () => {
       ["no /tmp/a-1/x", "no /private/tmp/a-2/y"],
       ["no /var/folders/a/b", "no /var/folders/c/d"],
       ["0193a5f0-1c2d-7e3f-8a4b-5c6d7e8f9a0b", "0193a5f0-ffff-7e3f-8a4b-5c6d7e8f9a0b"],
-      ["ECONNREFUSED 127.0.0.1:51234", "ECONNREFUSED 127.0.0.1:60001"],
+      ["no http://web.local:51234/", "no http://web.local:60001/"],
       ["ws://[::1]:51234/ closed", "ws://[::1]:60001/ closed"],
       ["ended after 12 ms", "ended after 1.5s"],
     ] as const)
       expect(sameWords(one, other), one).toBe(true);
     for (const [one, other] of [
       ['{"n":1234}', '{"n":5678}'],
+      ["{n:12345}", "{n:54321}"],
+      ["rev:1001", "rev:1002"],
+      ["at ws.ts:1234:5", "at ws.ts:2345:5"],
+      ["expected { port: 1234 }", "expected { port: 5678 }"],
+      ["  status: 1", "  status: 2"],
       ["code: 1234", "code: 5678"],
       ["no /home/a", "no /home/b"],
       ["exit 1", "exit 2"],
