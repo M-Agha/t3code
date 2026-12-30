@@ -26,8 +26,21 @@ const landed = () =>
     window.addEventListener("touchstart", () => resolve(), { once: true }),
   );
 
-/** The finger the case before left down: it goes on in the next one. */
+/**
+ * The finger the case before left down: it goes on in the next one. State between cases, against
+ * 15_testing.md on purpose: what one case leaves to the next is what this file is about.
+ */
 let late: Promise<void> | undefined;
+
+const zoom = () => window.top!.visualViewport!.scale;
+/** Two fingers that move apart: the browser zooms its page. */
+async function spread(fingers: ReturnType<typeof fingersDown>) {
+  await fingers.put({ id: 0, ...AT });
+  await fingers.put({ id: 1, x: 100, y: 100 });
+  await fingers.move({ id: 0, x: 260, y: 400 }, { id: 1, x: 40, y: 40 });
+  await fingers.move({ id: 0, x: 320, y: 500 }, { id: 1, x: 20, y: 20 });
+  await expect.poll(zoom).toBeGreaterThan(1);
+}
 
 async function expectNothingLeft() {
   // Heard from the start: it stops as soon as this case has a finger down.
@@ -35,7 +48,7 @@ async function expectNothingLeft() {
   expect(vi.isFakeTimers(), "a stopped clock").toBe(false);
   expect(window.TouchEvent, "a stub").toBeDefined();
   expect(viewport(), "another screen's size").toEqual(ownViewport);
-  expect(window.top!.visualViewport!.scale, "a zoomed page").toBe(1);
+  expect(zoom(), "a zoomed page").toBe(1);
   expect(matchMedia("(pointer: coarse)").matches, "a touch screen").toBe(false);
   expect(matchMedia("(display-mode: standalone)").matches, "an installed app").toBe(false);
   expect("standalone" in navigator, "an iPad").toBe(false);
@@ -86,12 +99,7 @@ const hangs: Record<string, () => Promise<void>> = {
   "two fingers down": async () => {
     emulateMouseBesideTouch();
     const fingers = fingersDown();
-    await fingers.put({ id: 0, ...AT });
-    await fingers.put({ id: 1, x: 100, y: 100 });
-    // Apart: the browser zooms its page.
-    await fingers.move({ id: 0, x: 260, y: 400 }, { id: 1, x: 40, y: 40 });
-    await fingers.move({ id: 0, x: 320, y: 500 }, { id: 1, x: 20, y: 20 });
-    await expect.poll(() => window.top!.visualViewport!.scale).toBeGreaterThan(1);
+    await spread(fingers);
     late = landed().then(() => fingers.lift({ id: 0, ...AT }));
   },
   "a long press under way": async () => {
@@ -112,6 +120,16 @@ it.each([...Object.keys(hangs), "nothing"])(
     alsoAtTestEnd(fakeTimers());
   },
 );
+
+it("the page is as large as before once the two fingers that zoomed it are gone", async () => {
+  // Held on: its own end changes the page's size, and with it takes a zoom back.
+  await using _phone = await emulateDevice(PHONE);
+  {
+    await using fingers = fingersDown();
+    await spread(fingers);
+  }
+  expect(zoom()).toBe(1);
+});
 
 it.each([
   { restMs: 0, flings: true },

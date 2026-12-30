@@ -366,6 +366,7 @@ describe("Mark unread from here: the opening jump", () => {
     // Until the jump has heard of the list's load, it reads this command as upstream's.
     await finishOpening(clock);
     expect(showsRows(screen.container)).toBe(true);
+    expect(screen.container.textContent).toContain("Answer 29");
     // Runs the effects React may still hold back after the load.
     await screen.rerender(ui(all.slice(20), true));
     // Scroll to end while following, as End in the composer sends it: a command, not a gesture.

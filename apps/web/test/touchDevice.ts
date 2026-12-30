@@ -25,7 +25,8 @@ export function alsoAtTestEnd(standIn: Disposable): Disposable {
 
 /**
  * A case past its limit runs on beside the next one, whose finger it would move or lift with the touch
- * it has under way. A touch it starts only then is not held back: CDP refuses the one after it.
+ * it has under way. A touch it starts only then is not held back: it moves a finger that is down, and CDP
+ * refuses the second lift.
  */
 const expectInTime = (finger: AsyncDisposableStack) => {
   if (finger.disposed) throw new Error("The case ended with its finger on the screen.");

@@ -165,6 +165,7 @@ reasons are the ones they accepted.
 | `(fork) timeline: a thread opened before the last one had loaded no longer stays blank`               | Mark unread from here         |
 | `(fork) tests: a tap a fling swallows hangs no Send case, and a hung case leaves no finger`           | Tundra on the phone           |
 | `(fork) tests: a hung long press leaves the next case alone, and a zoomed page is undone`             | Tundra on the phone           |
+| `(fork) tests: a zoomed page is undone in a case of its own`                                          | Tundra on the phone           |
 | `(fork) tests: the blank chat is held after an empty thread too, and find to its match`               | Mark unread from here         |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
