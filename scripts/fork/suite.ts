@@ -702,6 +702,47 @@ export interface SuiteResult {
   readonly neverRan: ReadonlyArray<string>;
 }
 /**
+ * What the runs at HEAD come to, this Mac's units and GitHub's. Each failed file is asked alone, then at
+ * the target when it failed again. It runs nothing itself, so a test can put every state through it.
+ */
+export const suiteOf = async (options: {
+  readonly units: ReadonlyArray<{
+    readonly id: string;
+    readonly pkg: string | null;
+    readonly run: UnitRun | undefined;
+  }>;
+  readonly github: Report | null;
+  readonly expected: ReadonlyArray<string>;
+  readonly packageOf: (file: string) => string | null;
+  readonly alone: (its: TestFile) => Promise<FileRun | null>;
+  readonly atTarget: (its: TestFile) => Promise<FileRun | null>;
+}): Promise<SuiteResult> => {
+  const { units, expected, packageOf } = options;
+  const github = options.github ?? {};
+  const here = units.map(({ pkg, run }) => ({ pkg: () => pkg, files: run?.files ?? {} }));
+  const runs = [...runsByPackage([...here, { pkg: packageOf, files: github }]).values()];
+  const failing = runs.filter(({ run }) => isFailing(run));
+  const alone: Record<string, FileRun | null> = {};
+  for (const its of failing) alone[keyOf(its)] = await options.alone(its);
+  const atTarget: Record<string, FileRun | null> = {};
+  for (const its of failing)
+    if (stillFails(its.run, alone[keyOf(its)] ?? null))
+      atTarget[keyOf(its)] = await options.atTarget(its);
+  const files = new Map<string, FileRun>();
+  for (const { run, ...its } of runs) {
+    // One that broke outside its tests named none of them; the run alone does.
+    const again = run.errors.length === 0 ? null : (alone[keyOf(its)] ?? null);
+    files.set(its.file, joinRuns(files.get(its.file), again === null ? run : joinRuns(run, again)));
+  }
+  return {
+    sorted: sortFailures(failing, alone, atTarget, github),
+    files,
+    packageOf: (file) => runs.find((one) => one.file === file)?.pkg ?? null,
+    unread: units.flatMap(({ id, run }) => looseEnds(run).map((said) => ({ id, said }))),
+    neverRan: expected.filter((file) => !files.has(file)),
+  };
+};
+/**
  * Runs what `progress` lacks: each package's tests (or, with GitHub's run, what that left out), then
  * once from the root the test files no package ran, then each failed file alone, then at the target
  * those that failed again.
@@ -748,9 +789,7 @@ export const runSuite = async (options: {
       ? suiteUnits(options.packages)
       : macUnits(github, options.expected, packageOf, ROOT_DIR);
   await runUnits(units);
-  const reportsOf = (some: ReadonlyArray<Unit>) =>
-    some.map(({ id, pkg }) => ({ pkg: () => pkg, files: progress.units[id]?.files ?? {} }));
-  const ran = joinReports(reportsOf(units).map(({ files }) => files));
+  const ran = joinReports(units.map(({ id }) => progress.units[id]?.files ?? {}));
   const leftOver = options.expected.filter(
     (file) =>
       ran[file] === undefined && (github[file] === undefined || github[file].skipped.length > 0),
@@ -765,26 +804,19 @@ export const runSuite = async (options: {
   };
   const all = leftOver.length > 0 && !silent ? [...units, root] : units;
   await runUnits(all.slice(units.length));
-  const runs = [...runsByPackage([...reportsOf(all), { pkg: packageOf, files: github }]).values()];
-  const failing = runs.filter(({ run }) => isFailing(run));
-  for (const its of failing) {
-    if ((progress.alone[keyOf(its)] ?? null) !== null) continue;
-    progress.alone[keyOf(its)] = await runAlone(ROOT_DIR, its, "at HEAD");
-    save();
-  }
-  for (const its of failing)
-    if (stillFails(its.run, progress.alone[keyOf(its)] ?? null)) await ask(target, its);
-  const files = new Map<string, FileRun>();
-  for (const { run, ...its } of runs) {
-    // One that broke outside its tests named none of them; the run alone does.
-    const again = run.errors.length === 0 ? null : (progress.alone[keyOf(its)] ?? null);
-    files.set(its.file, joinRuns(files.get(its.file), again === null ? run : joinRuns(run, again)));
-  }
-  return {
-    sorted: sortFailures(failing, progress.alone, progress.asked[target.sha] ?? {}, github),
-    files,
-    packageOf: (file) => runs.find((one) => one.file === file)?.pkg ?? null,
-    unread: all.flatMap(({ id }) => looseEnds(progress.units[id]).map((said) => ({ id, said }))),
-    neverRan: options.expected.filter((file) => !files.has(file)),
-  };
+  return suiteOf({
+    units: all.map(({ id, pkg }) => ({ id, pkg, run: progress.units[id] })),
+    github: options.github,
+    expected: options.expected,
+    packageOf,
+    alone: async (its) => {
+      const had = progress.alone[keyOf(its)] ?? null;
+      if (had !== null) return had;
+      const run = await runAlone(ROOT_DIR, its, "at HEAD");
+      progress.alone[keyOf(its)] = run;
+      save();
+      return run;
+    },
+    atTarget: (its) => ask(target, its),
+  });
 };

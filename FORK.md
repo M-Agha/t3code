@@ -193,6 +193,7 @@ reasons are the ones they accepted.
 | `(fork) verify: a package of this Mac's that failed beyond its tests can be named`                    | Merging upstream, step 5      |
 | `(fork) verify: an error only Linux can meet is compared with GitHub's old run`                       | Merging upstream, step 5      |
 | `(fork) upstream-sync: an error of no file names its places, and only a host has a port`              | Merging upstream, step 5      |
+| `(fork) verify: one function without git, gh or files says what the runs come to`                     | Merging upstream, step 5      |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
