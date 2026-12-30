@@ -4,6 +4,7 @@ import { type RefObject, useEffect, useEffectEvent } from "react";
 import { create } from "zustand";
 
 import { useMediaQuery } from "~/hooks/useMediaQuery";
+import { focusRaisesKeyboard } from "~/lib/focusKeyboard";
 
 export type SwipeSide = "left" | "right";
 /** Under the finger, or let go of and sliding to an end. */
@@ -65,10 +66,15 @@ const settlePull = (side: SwipeSide) => {
   if (pull.phase === "closing") pull.close();
 };
 
-/** As the sheet's button would: to its first control, or to itself, unless it has the focus already. */
+/**
+ * As the sheet's button would: to its first control, or to itself, unless it has the focus already.
+ * To itself alone where that control could be a text field that brings the keyboard up.
+ */
 const focusInto = (popup: HTMLElement | null) => {
-  if (!popup) return;
+  // Closed again since: it is only sliding out.
+  if (!popup?.hasAttribute("data-open")) return;
   const hasFocus = () => popup.contains(document.activeElement);
+  if (focusRaisesKeyboard()) return hasFocus() || popup.focus({ preventScroll: true });
   for (const element of popup.querySelectorAll<HTMLElement>("*")) {
     if (hasFocus()) return;
     // What is hidden or disabled takes no focus: then the next one is asked.
@@ -83,7 +89,9 @@ export function usePulledPopup(side: SwipeSide, popup: RefObject<HTMLElement | n
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- waits for the browser's own transition, which has no event where there is none to run
   useEffect(() => {
     if (phase === null || phase === "following") return;
-    if (phase === "opening") focusInto(popup.current);
+    // A frame later: the sheet's owner may have asked for a place in it (workspaceFocus.ts), which comes
+    // first, as it does where a button opens the sheet.
+    if (phase === "opening") requestAnimationFrame(() => focusInto(popup.current));
     let isCurrent = true;
     const slides = popup.current?.getAnimations() ?? [];
     void Promise.allSettled(slides.map(({ finished }) => finished)).then(() => {

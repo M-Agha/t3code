@@ -15,7 +15,10 @@ import {
 
 import { countUse } from "~/forkUse";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
+import { isEditableFocused } from "~/lib/editableFocus";
+import { focusRaisesKeyboardQuery } from "~/lib/focusKeyboard";
 import { cn } from "~/lib/utils";
+import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
 import {
   endPull,
   followPull,
@@ -106,6 +109,14 @@ function SwipeViewport(props: Drawer.Viewport.Props) {
   );
 }
 
+/** The page above the on-screen keyboard: no browser of a phone says whether that is up. */
+const visibleSize = () => {
+  const { width = 0, height = 0, scale = 1 } = window.visualViewport ?? {};
+  return { width: Math.round(width * scale), height: height * scale };
+};
+/** As softwareKeyboard.ts: a browser's own bars are lower, every keyboard is higher. */
+const KEYBOARD_HEIGHT = 150;
+
 function SwipePopup({
   side,
   className,
@@ -116,6 +127,30 @@ function SwipePopup({
 }) {
   const popup = useRef<HTMLElement>(null);
   const phase = usePulledPopup(side, popup);
+  const isUndecided = useSheetUndecided(side);
+  const raisesKeyboard = useMediaQuery(focusRaisesKeyboardQuery());
+  const before = useRef<{ element: Element | null } & ReturnType<typeof visibleSize>>({
+    element: null,
+    width: 0,
+    height: 0,
+  });
+  /**
+   * What had the focus before, if anything had: Base UI goes on to whatever had it last. On a phone a
+   * text field only if the keyboard went down since: it would come up for someone who was not typing.
+   */
+  const focusBefore = () => {
+    const { element, width, height } = before.current;
+    const active = document.activeElement;
+    if (active !== document.body && !popup.current?.contains(active)) return false;
+    if (!(element instanceof HTMLElement) || element === document.body) return false;
+    if (!raisesKeyboard || !isEditableFocused(element)) return element;
+    const now = visibleSize();
+    const wasTyping = now.width === width && now.height - height > KEYBOARD_HEIGHT;
+    // By its area: the message box folds up meanwhile, and its text with it.
+    const area = element.closest<HTMLElement>("[data-workspace-area]")?.dataset.workspaceArea;
+    if (wasTyping && area) requestWorkspaceFocus({ area, isTyping: true });
+    return false;
+  };
   return (
     <Drawer.Popup
       {...props}
@@ -126,9 +161,16 @@ function SwipePopup({
       className={
         phase ? cn(className, PULLED_CLASS[phase], PULLED_POPUP_CLASS[side][phase]) : className
       }
-      // The first control, as in the plain sheet; the drawer's own default is the popup. Not while a
-      // finger may still let it go: the message box would lose the focus, and the phone its keyboard.
-      initialFocus={!useSheetUndecided(side)}
+      initialFocus={() => {
+        before.current = { element: document.activeElement, ...visibleSize() };
+        // A finger may still let it go: the message box would lose the focus, the phone its keyboard.
+        if (isUndecided) return false;
+        // The first control, as in the plain sheet. Not where that may be a text field; and there an
+        // element, never `true` or null, for speed: Base UI finds the first control by asking each one
+        // whether it shows, which lays out every row that `content-visibility` leaves out.
+        return raisesKeyboard ? popup.current : true;
+      }}
+      finalFocus={focusBefore}
       // No CloseOnBack: the drawer holds Android's close watcher itself.
       render={(popup, { swiping }) => <ReleasesDrags {...popup} swiping={swiping} />}
     />
@@ -164,8 +206,9 @@ const POPUP_SIDE_CLASS: Record<SwipeSide, string> = {
   left: "data-swipe-dismiss:[transform:translateX(-100%)]",
   right: "data-swipe-dismiss:[transform:translateX(100%)]",
 };
+/** `outline-none`: on a phone the popup itself has the focus. */
 const POPUP_CLASS =
-  "transition-[opacity,translate,transform] motion-reduce:transition-none duration-[calc(var(--drawer-swipe-strength,1)*var(--sheet-duration,200ms))] data-swipe-dismiss:translate-none! data-swipe-dismiss:opacity-100! data-swipe-dismiss:ease-out";
+  "outline-none transition-[opacity,translate,transform] motion-reduce:transition-none duration-[calc(var(--drawer-swipe-strength,1)*var(--sheet-duration,200ms))] data-swipe-dismiss:translate-none! data-swipe-dismiss:opacity-100! data-swipe-dismiss:ease-out";
 const BACKDROP_CLASS =
   "opacity-[calc(1-var(--drawer-swipe-progress,0))] motion-reduce:transition-none duration-[var(--sheet-duration,200ms)] data-swiping:transition-none data-swipe-dismiss:opacity-0!";
 

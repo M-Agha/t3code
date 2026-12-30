@@ -32,6 +32,7 @@ import {
   withPullRequestUrlHost,
 } from "../../rightPanelStore";
 import { closeRightPanel } from "../../lib/closeRightPanel";
+import { focusRaisesKeyboard } from "../../lib/focusKeyboard"; // Fork (Tundra on the phone)
 import { requestWorkspaceContentFocus, requestWorkspaceFocus } from "../../lib/workspaceFocus";
 import { readThreadPreviewState, setActivePreviewTab } from "../../previewStateStore";
 import { isBrowserSettingsReadError } from "../../browser/openFileInPreview";
@@ -279,7 +280,8 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     }
     useRightPanelStore.getState().toggleVisibility(activeThreadRef, view !== window);
     dockFloatingPreviewInPanel(activeThreadRef);
-    focusActivePanelTerminal(activeThreadRef);
+    // Fork (Tundra on the phone): a panel that opens leaves the on-screen keyboard down.
+    if (!focusRaisesKeyboard(view)) focusActivePanelTerminal(activeThreadRef);
   };
   const toggleRightPanelStable = useStableCallback(toggleRightPanel);
   const toggleThreadPanel = () => {

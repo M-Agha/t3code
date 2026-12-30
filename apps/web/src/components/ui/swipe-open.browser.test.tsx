@@ -1,7 +1,7 @@
 // Fork (Tundra on the phone), "A swipe opens a sheet" (FORK.md): whose finger it is. Real touches
 // through CDP, so the browser's own scrolling and pointer cancels take part.
 import { Fragment, type ReactNode, StrictMode, useState } from "react";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { cdp, page } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
@@ -9,6 +9,7 @@ import {
   alsoAtTestEnd,
   DESKTOP,
   emulateDevice,
+  emulateIpadMouse,
   fingersDown,
   PHONE,
   swipe,
@@ -28,6 +29,7 @@ function TestSheet({
   durationMs,
   content,
   startsOpen,
+  closesAtOnce,
 }: {
   side: SwipeSide;
   heard: Heard;
@@ -36,6 +38,7 @@ function TestSheet({
   durationMs: number | undefined;
   content: ReactNode;
   startsOpen: boolean;
+  closesAtOnce: boolean;
 }) {
   const [open, setOpen] = useState(startsOpen);
   const change = (next: boolean) => {
@@ -47,7 +50,13 @@ function TestSheet({
       side,
       open: () => {
         change(true);
-        return { undo: () => change(false), stayed: () => heard("opened", side) };
+        return {
+          undo: () => change(false),
+          stayed: () => {
+            heard("opened", side);
+            if (closesAtOnce) change(false);
+          },
+        };
       },
     },
     { enabled: !open },
@@ -89,6 +98,7 @@ function TestPage({
   drawsLate: boolean;
   durationMs: number | undefined;
   content: ReactNode;
+  closesAtOnce: boolean;
 }) {
   const [isDrawn, setDrawn] = useState(!drawsLate);
   const [hasLeft, setHasLeft] = useState(false);
@@ -157,6 +167,8 @@ async function openPage(
     readonly strict?: boolean;
     /** In each sheet. */
     readonly content?: ReactNode;
+    /** Its owner closes a sheet as soon as the finger has left it open. */
+    readonly closesAtOnce?: boolean;
   } = {},
 ) {
   const stack = undoneByTestEnd();
@@ -178,6 +190,7 @@ async function openPage(
           drawsLate={options.drawsLate ?? false}
           durationMs={options.durationMs}
           content={options.content}
+          closesAtOnce={options.closesAtOnce ?? false}
         />
       </Mode>,
     ),
@@ -437,8 +450,9 @@ it.each([
   ["another after it", true],
   ["nothing after it", false],
 ])(
-  "a sheet that stays open has the focus on its first control that can take it, with %s",
+  "on an iPad with a mouse a sheet that stays open has the focus on its first control, with %s",
   async (_, hasSecond) => {
+    using _mouse = emulateIpadMouse();
     const content = (
       <>
         <button type="button" className="hidden">
@@ -460,12 +474,21 @@ it.each([
     await using view = await openPage({ content });
     await view.move("chat", 240, 0, { stepMs: 8 });
     await view.expectOpen();
-    expect(document.activeElement).toBe(view.popup()!.querySelector('[data-testid="first"]'));
+    const first = view.popup()!.querySelector('[data-testid="first"]');
+    await vi.waitFor(() => expect(document.activeElement).toBe(first));
   },
 );
 
-it("a sheet with nothing to press takes the focus itself, once it stays open", async () => {
+it("on an iPad with a mouse a sheet with nothing to press takes the focus itself", async () => {
+  using _mouse = emulateIpadMouse();
   await using view = await openPage();
+  await view.move("chat", 240, 0, { stepMs: 8 });
+  await view.expectOpen();
+  await vi.waitFor(() => expect(document.activeElement).toBe(view.popup()));
+});
+
+it("on a phone a sheet takes the focus itself, once it stays open, and not its text field", async () => {
+  await using view = await openPage({ content: <input aria-label="Search" /> });
   const message = view.part("message");
   message.focus();
   await view.move("chat", 90, 0, { stepMs: 40 });
@@ -474,7 +497,19 @@ it("a sheet with nothing to press takes the focus itself, once it stays open", a
   expect(document.activeElement).toBe(message);
   await view.move("chat", 240, 0, { stepMs: 8 });
   await view.expectOpen();
-  expect(document.activeElement).toBe(view.popup());
+  await vi.waitFor(() => expect(document.activeElement).toBe(view.popup()));
+});
+
+it("a sheet closed as soon as the finger has left it open takes no focus on its way out", async () => {
+  await using view = await openPage({ keepMounted: true, closesAtOnce: true });
+  view.part("message").focus();
+  const focused = vi.fn<(event: FocusEvent) => void>();
+  document.addEventListener("focusin", focused);
+  onTestFinished(() => document.removeEventListener("focusin", focused));
+  await view.move("chat", 240, 0, { stepMs: 8 });
+  await vi.waitFor(() => expect(view.said()).toEqual(["open left", "opened left", "close left"]));
+  await vi.waitFor(() => expect(view.shown()).toEqual([]));
+  expect(focused).not.toHaveBeenCalled();
 });
 
 it("a sheet taken away under the finger is undone at the lift, however far the finger went", async () => {

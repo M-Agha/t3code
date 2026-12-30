@@ -17,6 +17,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import { CatchUpError, CatchUpReading, type CatchUpSendInput } from "@t3tools/contracts/catchUp";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { VcsStatusStreamEvent } from "@t3tools/contracts/git";
 import {
   ORCHESTRATION_V2_WS_METHODS,
@@ -53,6 +54,7 @@ import { environmentSession, readEnvironmentScope } from "~/state/session";
 import { composerTargetKey, DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { chatThreadOf } from "~/pushAlerts/phoneAlerts.logic";
 import { openAssistantCitation } from "~/lib/assistantCitationNavigation";
+import { isEditableFocused } from "~/lib/editableFocus";
 import { focusRaisesKeyboardQuery } from "~/lib/focusKeyboard";
 import { isRightPanelOpen, useRightPanelStore } from "~/rightPanelStore";
 import { openCommandPalette } from "~/commandPaletteBus";
@@ -75,8 +77,8 @@ import {
   type FakeThread,
 } from "../../test/fakeEnvironment";
 import { applyThemePalette } from "~/themePalette";
-import { getTerminalFocusOwner } from "~/lib/terminalFocus";
 import { useTerminalUiStateStore } from "~/terminalUiStateStore";
+import { getWorkspaceFocusRequestVersion, startWorkspaceFocus } from "~/lib/workspaceFocus";
 import { browserMiniPlayerSource, usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
 import { applyPreviewServerSnapshot, clearThreadPreviewState } from "~/previewStateStore";
 import { __resetLaunchThreadForTests } from "~/lastShownThread";
@@ -95,6 +97,7 @@ import {
   DESKTOP,
   emulateDevice,
   emulateInstalledApp,
+  emulateIpadMouse,
   emulateIpad,
   emulateMouseBesideTouch,
   IPAD_PORTRAIT,
@@ -103,6 +106,7 @@ import {
   PHONE,
   swipe,
   tap,
+  undoneByTestEnd,
 } from "../../test/touchDevice";
 import appCss from "../index.css?inline";
 import { act, fakeTimers, render, stubGlobal } from "../../test/render";
@@ -2479,15 +2483,34 @@ it("on an upright iPad a swipe over the threads beside the chat opens no panel",
 });
 
 it.each([
-  ["threads", "Toggle main sidebar", 50, 362],
-  ["panel", "Toggle right panel", 362, 50],
+  ["threads", "in the message box", false, "Toggle main sidebar", 50, 362],
+  ["threads", "nowhere", false, "Toggle main sidebar", 50, 362],
+  ["panel", "in the message box", false, "Toggle right panel", 362, 50],
+  ["panel", "nowhere", false, "Toggle right panel", 362, 50],
+  ["panel", "nowhere", true, "Toggle right panel", 780, 300],
 ] as const)(
-  "the message box keeps the focus until the swiped %s stay open",
-  async (which, button, from, to) => {
+  "until the swiped %s stay open the focus stays where it was, %s (an iPad's mouse: %s)",
+  async (which, start, mouse, button, from, to) => {
     using _styles = injectAppCss();
-    await using view = await openSecondThread(PHONE);
+    using _mouse = mouse ? emulateIpadMouse() : undefined;
+    await using view = await openSecondThread(mouse ? IPAD_PORTRAIT : PHONE);
+    using left = new DisposableStack();
+    // As appInit.tsx does: it moves the focus into a panel that opens, and finds it again when lost.
+    left.defer(startWorkspaceFocus(view.app.router));
     await chatAtRest();
+    const box = page.getByTestId("composer-editor");
+    const startOver = async () => {
+      // On a phone it is closed until a tap, and has the focus as long as it is open.
+      const closed = document.querySelector("[data-chat-composer-mobile-collapsed=true]");
+      await (closed ? tap(centreOf(closed)) : box.click());
+      await expect.element(box).toHaveFocus();
+      if (start === "in the message box") return;
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      if (closed) await expect.element(box).not.toBeVisible();
+      expect(document.activeElement).toBe(document.body);
+    };
     // What the button gives the focus to.
+    await startOver();
     await page.getByRole("button", { name: button }).first().click();
     await restingSheet();
     await vi.waitFor(() => expect(openedSheet()!.contains(document.activeElement)).toBe(true));
@@ -2498,25 +2521,32 @@ it.each([
     const byButton = focused();
     await view.back();
     await vi.waitFor(() => expect(openedSheet()).toBeNull());
+    await chatAtRest();
 
-    const box = page.getByTestId("composer-editor");
-    // Closed until a tap: it has the focus as long as it is open.
-    await tap(centreOf(document.querySelector("[data-chat-composer-mobile-collapsed=true]")!));
-    await expect.element(box).toHaveFocus();
+    await startOver();
+    const moved: string[] = [];
+    const listening = new AbortController();
+    left.defer(() => listening.abort());
+    for (const type of ["focusin", "focusout"]) {
+      document.addEventListener(type, () => moved.push(`${type} ${focused()}`), listening);
+    }
     await swipe(
       { x: from, y: 300 },
       { x: from + (to - from) * 0.3, y: 300 },
       {
         stepMs: 60,
         during: async () => {
-          await vi.waitFor(() => expect(openedSheet()).not.toBeNull());
-          await expect.element(box).toHaveFocus();
+          await vi.waitFor(() => expect(openedSheet()?.querySelector("button")).toBeTruthy());
+          await restingSheet();
+          expect(moved).toEqual([]);
         },
       },
     );
     await vi.waitFor(() => expect(openedSheet()).toBeNull());
     expect(sheetOpen[which](view)).toBe(false);
-    await expect.element(box).toHaveFocus();
+    await chatAtRest();
+    expect(moved).toEqual([]);
+    listening.abort();
 
     await swipe({ x: from, y: 300 }, { x: to, y: 300 }, { stepMs: 8 });
     await restingSheet();
@@ -2606,20 +2636,239 @@ it("a floating browser goes into the swiped panel, and a panel that springs back
   await vi.waitFor(() => expect(floating()).toBe(false));
 });
 
-it("a swipe that opens the panel on a terminal gives it the focus, as the button does", async () => {
-  using _styles = injectAppCss();
-  await using view = await openSecondThread(PHONE);
+const SHEET_BUTTON = {
+  threads: '[aria-label="Toggle main sidebar"]',
+  panel: '[aria-label="Toggle right panel"]',
+};
+/** By a finger: a mouse leaves the focus where a finger moves it. */
+const openSheetBy = {
+  "its button": (which: "threads" | "panel") =>
+    tap(centreOf(document.querySelector(SHEET_BUTTON[which])!)),
+  "a swipe": (which: "threads" | "panel") => {
+    const [from, to] = which === "panel" ? [362, 50] : [50, 362];
+    return swipe({ x: from, y: 300 }, { x: to, y: 300 }, { stepMs: 8 });
+  },
+};
+
+/** The four ways to close it again. The button is a second one, drawn in the sheet. */
+const closeSheetBy = {
+  Back: (_: "threads" | "panel", view: { readonly back: () => Promise<void> }) => view.back(),
+  "its button": (which: "threads" | "panel") =>
+    tap(centreOf(openedSheet()!.querySelector(SHEET_BUTTON[which])!)),
+  "a swipe": (which: "threads" | "panel") => {
+    const [from, to] = which === "panel" ? [90, 400] : [280, 20];
+    return swipe({ x: from, y: 500 }, { x: to, y: 500 }, { stepMs: 8 });
+  },
+  "a tap beside it": () => {
+    const { left, right } = openedSheet()!.getBoundingClientRect();
+    return tap({ x: left > 0 ? left / 2 : (right + window.innerWidth) / 2, y: 500 });
+  },
+};
+const CLOSERS = ["Back", "its button", "a swipe", "a tap beside it"] as const;
+/** Slid out and no longer drawn: whatever its closing asks to have the focus has got it by then. */
+const sheetGone = async () => {
+  const isDrawn = (sheet: Element) => sheet.checkVisibility();
+  await vi.waitFor(() =>
+    expect([...document.querySelectorAll('[role="dialog"]')].some(isDrawn)).toBe(false),
+  );
   await chatAtRest();
-  const { secondRef } = view;
-  using left = new DisposableStack();
-  left.defer(() => useRightPanelStore.getState().removeThread(secondRef));
+};
+
+/** A second thread whose panel holds the Tracker, with the caret in its open message box. */
+async function openMessageBox() {
+  const stack = undoneByTestEnd();
+  stack.use(injectAppCss());
+  const view = stack.use(await openSecondThread(PHONE, { second: "thread-message-box-open" }));
+  stack.defer(() => useRightPanelStore.getState().removeThread(view.secondRef));
   await act(() => {
-    useRightPanelStore.getState().openTerminal(secondRef, "terminal-swipe");
-    useRightPanelStore.getState().close(secondRef);
+    useRightPanelStore.getState().open(view.secondRef, "decisions");
+    useRightPanelStore.getState().close(view.secondRef);
   });
-  await swipe({ x: 362, y: 457 }, { x: 50, y: 457 }, { stepMs: 8 });
+  stack.defer(startWorkspaceFocus(view.app.router));
+  await chatAtRest();
+  await tap(centreOf(document.querySelector("[data-chat-composer-mobile-collapsed=true]")!));
+  const box = page.getByTestId("composer-editor");
+  await expect.element(box).toHaveFocus();
+  return { view, box, [Symbol.asyncDispose]: () => stack.disposeAsync() };
+}
+
+/** The text fields that take the focus from here on: each brings a phone's keyboard up. */
+function recordKeyboard() {
+  const raisedBy: string[] = [];
+  const listening = new AbortController();
+  document.addEventListener(
+    "focusin",
+    (event) => {
+      const [field] = event.composedPath();
+      if (field instanceof HTMLElement && isEditableFocused(field)) raisedBy.push(field.outerHTML);
+    },
+    { signal: listening.signal, capture: true },
+  );
+  return { raisedBy, [Symbol.dispose]: () => listening.abort() };
+}
+
+/** What a sheet opens on, and the text field in it that would take the focus. */
+const SHEETS: ReadonlyArray<
+  readonly [name: string, field: string | null, open: null | ((ref: ScopedThreadRef) => void)]
+> = [
+  ["the threads", '[aria-label="Search threads"]', null],
+  ["the panel's list of tabs", null, () => {}],
+  [
+    "a terminal",
+    "textarea",
+    (ref) => useRightPanelStore.getState().openTerminal(ref, "terminal-swipe"),
+  ],
+  [
+    "a side chat",
+    '[contenteditable="true"]',
+    (ref) =>
+      useRightPanelStore.getState().openThread(ref, ThreadId.make("thread-swiped-side-chat")),
+  ],
+  ["the files", "input", (ref) => useRightPanelStore.getState().open(ref, "files")],
+  ["the parked list", "textarea", (ref) => useRightPanelStore.getState().open(ref, "parked")],
+];
+
+// The owner (2026-12-30): "when I swipe from right to left to open the side panel, it automatically
+// opens the keyboard, which is annoying."
+it.each(
+  SHEETS.flatMap(([name, field, open]) =>
+    (["its button", "a swipe"] as const).map((how) => [name, how, field, open] as const),
+  ),
+)(
+  "%s opened by %s leaves the phone's keyboard down, and so does closing it",
+  async (_, how, field, open) => {
+    // The panel asks for the focus for two seconds: the first load of this part must not use them up.
+    await import("./files/FilePreviewPanel");
+    using _styles = injectAppCss();
+    const second = ThreadId.make("thread-keyboard-stays-down");
+    const sideChat = { ...threadWithHistory("thread-swiped-side-chat", 1), sideChatOf: second };
+    await using view = await openSecondThread(PHONE, { second, sideChat });
+    using left = new DisposableStack();
+    left.defer(() => useRightPanelStore.getState().removeThread(view.secondRef));
+    await act(() => {
+      open?.(view.secondRef);
+      useRightPanelStore.getState().close(view.secondRef);
+    });
+    left.defer(startWorkspaceFocus(view.app.router));
+    await chatAtRest();
+    using keyboard = recordKeyboard();
+    await openSheetBy[how](open ? "panel" : "threads");
+    const sheet = await vi.waitFor(() => openedSheet()!);
+    await restingSheet();
+    // The panel's own part is drawn after the sheet, and the focus goes on to it.
+    const into = open ? '[data-workspace-area="panel"]' : '[role="dialog"]';
+    await vi.waitFor(() => expect(document.activeElement?.closest(into)).toBeTruthy(), {
+      timeout: 5_000,
+    });
+    if (field) {
+      await vi.waitFor(() => expect(sheet.querySelector(field)).toBeTruthy(), { timeout: 5_000 });
+      // A terminal's frame hands the focus on to its text field, once it is drawn.
+      expect(sheet.querySelector(field)!.parentElement).not.toBe(document.activeElement);
+    }
+    expect(sheet.contains(document.activeElement)).toBe(true);
+    await view.back();
+    await sheetGone();
+    expect(keyboard.raisedBy).toEqual([]);
+  },
+);
+
+// The owner's recording (2026-12-30): the caret in the message box, the keyboard put away by Back, then
+// the panel's button twice. The keyboard came up as the panel had gone.
+it.each(
+  (["threads", "panel"] as const).flatMap((which) =>
+    (["its button", "a swipe"] as const).flatMap((how) =>
+      CLOSERS.map((close) => [which, how, close] as const),
+    ),
+  ),
+)(
+  "with the message box open and the keyboard down, the %s opened by %s and closed by %s leave it down",
+  async (which, how, close) => {
+    await using open = await openMessageBox();
+    using keyboard = recordKeyboard();
+    await openSheetBy[how](which);
+    await vi.waitFor(() => expect(openedSheet()?.contains(document.activeElement)).toBe(true));
+    await restingSheet();
+    await closeSheetBy[close](which, open.view);
+    await sheetGone();
+    expect(keyboard.raisedBy).toEqual([]);
+    expect(document.querySelector("[data-chat-composer-mobile-collapsed=true]")).not.toBeNull();
+  },
+);
+
+it.each(
+  (["threads", "panel"] as const).flatMap((which) =>
+    CLOSERS.map((close) => [which, close] as const),
+  ),
+)(
+  "when the swiped %s close by %s, the keyboard comes back up with the message box of someone typing",
+  async (which, close) => {
+    await using open = await openMessageBox();
+    // The keyboard takes its room from the page.
+    await page.viewport(PHONE.width, 560);
+    await chatAtRest();
+    await openSheetBy["a swipe"](which);
+    await restingSheet();
+    await vi.waitFor(() => expect(openedSheet()!.contains(document.activeElement)).toBe(true));
+    await page.viewport(PHONE.width, PHONE.height);
+    using keyboard = recordKeyboard();
+    await closeSheetBy[close](which, open.view);
+    await vi.waitFor(() => expect(openedSheet()).toBeNull());
+    await expect.element(open.box).toHaveFocus();
+    expect(keyboard.raisedBy).toHaveLength(1);
+  },
+);
+
+it.each([
+  ["a browser's own bar has gone", [PHONE.width, PHONE.height - 56]],
+  ["the phone was turned", [700, PHONE.width]],
+] as const)(
+  "a page that is higher when the swiped threads close, since %s, brings no keyboard up",
+  async (_, [width, height]) => {
+    await using open = await openMessageBox();
+    await page.viewport(width, height);
+    await chatAtRest();
+    await openSheetBy["a swipe"]("threads");
+    await restingSheet();
+    await vi.waitFor(() => expect(openedSheet()!.contains(document.activeElement)).toBe(true));
+    await page.viewport(PHONE.width, PHONE.height);
+    using keyboard = recordKeyboard();
+    const asked = getWorkspaceFocusRequestVersion();
+    await open.view.back();
+    await sheetGone();
+    expect(getWorkspaceFocusRequestVersion()).toBe(asked);
+    expect(keyboard.raisedBy).toEqual([]);
+  },
+);
+
+it("on a phone the threads closed by Back give the focus back to the button that opened them", async () => {
+  await using open = await openMessageBox();
+  const button = document.querySelector<HTMLElement>(SHEET_BUTTON.threads)!;
+  button.focus();
+  await openSheetBy["its button"]("threads");
   await restingSheet();
-  await vi.waitFor(() => expect(getTerminalFocusOwner()).toBe("right-panel"));
+  await vi.waitFor(() => expect(openedSheet()!.contains(document.activeElement)).toBe(true));
+  await closeSheetBy.Back("threads", open.view);
+  await sheetGone();
+  expect(document.activeElement).toBe(button);
+});
+
+it("a swiped panel that closes takes no focus back from where it has gone meanwhile", async () => {
+  await using open = await openMessageBox();
+  await page.viewport(PHONE.width, 560);
+  await chatAtRest();
+  await openSheetBy["a swipe"]("panel");
+  await restingSheet();
+  await vi.waitFor(() => expect(openedSheet()!.contains(document.activeElement)).toBe(true));
+  await page.viewport(PHONE.width, PHONE.height);
+  using keyboard = recordKeyboard();
+  const elsewhere = document.querySelector<HTMLElement>(SHEET_BUTTON.threads)!;
+  await act(() => {
+    useRightPanelStore.getState().close(open.view.secondRef);
+    elsewhere.focus();
+  });
+  await sheetGone();
+  expect(document.activeElement).toBe(elsewhere);
+  expect(keyboard.raisedBy).toEqual([]);
 });
 
 it.each([

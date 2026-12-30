@@ -71,10 +71,22 @@ export async function emulateIpad({
 }): Promise<AsyncDisposable> {
   const device = undoneByTestEnd();
   device.use(await emulateDevice(IPAD_PORTRAIT));
-  Object.defineProperty(navigator, "standalone", { value: false, configurable: true });
-  device.defer(() => void Reflect.deleteProperty(navigator, "standalone"));
-  if (mouse) device.use(emulateMouseBesideTouch());
+  device.use(mouse ? emulateIpadMouse() : emulateStandalone());
   return device;
+}
+
+/** `navigator.standalone`, which Apple's touch devices alone have. */
+function emulateStandalone(): Disposable {
+  Object.defineProperty(navigator, "standalone", { value: false, configurable: true });
+  return { [Symbol.dispose]: () => void Reflect.deleteProperty(navigator, "standalone") };
+}
+
+/** An iPad's mouse at whatever size the page has, for a narrow window of it. */
+export function emulateIpadMouse(): Disposable {
+  const mouse = new DisposableStack();
+  mouse.use(emulateStandalone());
+  mouse.use(emulateMouseBesideTouch());
+  return mouse;
 }
 
 /** `any-hover: hover` beside a touch screen: an iPad's mouse, or the one some Samsung phones claim. */

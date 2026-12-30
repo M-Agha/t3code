@@ -246,6 +246,7 @@ reasons are the ones they accepted.
 | `(fork) tests: the card's key case waits for the message box to take the focus before it moves it`    | Questions and decisions       |
 | `(fork) tracker: a typed key no longer renders the whole chat view`                                   | Questions and decisions       |
 | `(fork) tests: the question card's cases hold in any font, and a refused Dismiss moves no focus`      | Questions and decisions       |
+| `(fork) phone: a sheet that opens or closes never brings the keyboard up`                             | Tundra on the phone           |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -3887,8 +3888,10 @@ is not Safari: what only a device can show is in each item.
   - The finger's place is two variables on the sheet's popup and backdrop, which `forkTouch.css` keeps
     from being inherited. Else every move restyles all the sheet holds: about 1,000 elements for 64
     threads, 40 to 45 ms a frame on a processor slowed four times. A test counts them, at a move and at the lift.
-  - Until then the focus stays where it is, so a pull that springs back leaves the message box open and
-    the phone its keyboard. A sheet that stays open takes it as its button would have it.
+  - Until then the focus stays where it is, in the message box or outside it, so a pull that springs
+    back leaves the message box open and the phone its keyboard. A sheet that stays open takes it as its
+    button would have it. The panel's store asks for the focus as soon as it opens
+    (`lib/workspaceFocus.ts`), so the swipe takes that back and asks again at the lift.
   - The panel's swipe starts in the chat the panel belongs to and needs that chat's own button. So it
     does nothing on the threads beside the chat (an upright iPad), over a side chat, which is drawn in
     its parent's panel, or over an open panel. At the lift a pull whose
@@ -3922,6 +3925,40 @@ is not Safari: what only a device can show is in each item.
   `ChatView.fork.browser.test.tsx`, "a swipe over the chat opens…" and the cases after it, up to "on a
   tablet with both panels…". A pen, and a scroll that already runs, are sent as synthetic events. Device
   only: the system's edge gestures beside it, Safari, and how it feels.
+
+- **No sheet brings the keyboard up.** The owner (2026-12-30): "when I swipe from right to left to open
+  the side panel, it automatically opens the keyboard, which is annoying". Upstream gives an opened
+  panel's focus to what one types in: the side chat's message box, the terminal, else its first
+  control, which may be a search. Where a text field's focus raises the keyboard
+  (`focusRaisesKeyboard`), only a finger on the field does that now:
+  - An area of the workspace that opens or comes back passes over its text fields to its next control, or
+    takes the focus itself (`raisesKeyboard` in `lib/focusKeyboard.ts`, which
+    `lib/workspaceFocus.ts` asks), so a screen reader still lands in
+    it. That holds for a tab changed in an open panel too. F6 still goes to a text field: whoever presses
+    it has a keyboard. A terminal opened by its own tab or button still takes the focus.
+    The message box's area takes none at all: closed, the box opens for any control in it that has the
+    focus, which is where the focus went each time the panel closed. Focus lost inside the box, as when an
+    attachment is removed, still goes to its text.
+  - The two sheets a finger can swipe take the focus themselves, Base UI's own default there
+    (`swipe-sheet.tsx`), and the panel's button and swipe no longer ask for its terminal. That is
+    faster too where the button opens them (a swipe asks for no focus yet): for a first control Base UI
+    asks each one whether it shows, which laid out every row of the threads that is not drawn, half of
+    the sheet's first frame.
+  - A sheet that closes gives the focus back to what had it, and to nothing if nothing had, where Base UI
+    goes on to whatever had it last. The
+    message box gets it back only if the page has grown by a keyboard's height since: a field can keep
+    the focus after Android's Back has put the keyboard away, and no phone's browser says which it is.
+    So with a Bluetooth keyboard, or where the sheet's own field had the keyboard up to the end, the
+    message box needs a tap. The closed box takes the focus by its button, which goes as the box opens,
+    so the request stays open until its text has the focus (`focusTarget`): else upstream's search for a
+    lost control, here the sheet's own button, takes it in between.
+
+  An iPad with a mouse keeps upstream's way, but for the last rule. Tests: `ChatView.fork.browser.test.tsx`,
+  "…leaves the phone's keyboard down…" (each tab that has a text field, by the button and by a swipe),
+  "with the message box open and the keyboard down…" (the owner's recording: each way to open and to
+  close), "when the swiped … close by…", "a page that is higher…" and "until the swiped … stay open…"; `workspaceFocus.fork.browser.test.ts`; and
+  `swipe-sheet.browser.test.tsx`, "…opens with the focus on itself…". Device only: the keyboard itself, which
+  a test stands in for by the page's height.
 
 - **A Paste button.** The owner (2026-12-27): "I take a screenshot, it's already in my clipboard, and
   then I paste it". Their Brave answers the Samsung keyboard's own paste with "does not support image
@@ -5366,7 +5403,9 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/web/src/components/chat/ModelPickerContent.tsx`,
        `apps/web/src/components/chat/ProviderModelPicker.tsx` (as upstream's `isCoarsePointer`, whose
        new uses broke the merge under a name of ours),
-       `apps/web/src/components/chat/useFocusComposerOnThreadOpen.ts`; `pointer-coarse`
+       `apps/web/src/components/chat/useFocusComposerOnThreadOpen.ts`; `focusRaisesKeyboard` in
+       `apps/web/src/components/chat/useRightPanelActions.ts`, and what `apps/web/src/lib/workspaceFocus.ts`
+       asks of `lib/focusKeyboard.ts` (nine marked places); `pointer-coarse`
        classes in `apps/web/src/components/chat/ModelListRow.tsx` and
        `apps/web/src/components/pullRequest/ThreadPullRequestsPanel.tsx` (`PreviewRecentUrlCard.tsx`'s
        and `DiffCommentAnnotation.tsx`'s are upstream's own since 6872, `ProjectScriptsControl.tsx`'s

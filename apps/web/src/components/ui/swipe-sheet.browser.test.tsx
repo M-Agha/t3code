@@ -1,11 +1,18 @@
 // Fork (Tundra on the phone), "A swipe closes a sheet" (FORK.md). Real touches through CDP, so the
 // browser's own scrolling and pointer cancels take part.
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
-import { DESKTOP, emulateDevice, PHONE, swipe, undoneByTestEnd } from "../../../test/touchDevice";
+import {
+  DESKTOP,
+  emulateDevice,
+  emulateIpadMouse,
+  PHONE,
+  swipe,
+  undoneByTestEnd,
+} from "../../../test/touchDevice";
 import { takeUses } from "../../forkUse";
 import appCss from "../../index.css?inline";
 import { Sheet, SheetPopup, SheetTitle } from "./sheet";
@@ -19,7 +26,13 @@ function TestSheet({
   onClose,
   onDrag,
   onPointerCancel,
-}: ReturnType<typeof spies> & { side: "left" | "right"; durationMs?: number; className?: string }) {
+  rows,
+}: ReturnType<typeof spies> & {
+  side: "left" | "right";
+  durationMs?: number;
+  className?: string;
+  rows?: ReactNode;
+}) {
   const [open, setOpen] = useState(true);
   return (
     <>
@@ -73,6 +86,7 @@ function TestSheet({
             <div className="h-10 w-[2000px]">Wide</div>
           </div>
           <div data-testid="list" className="min-h-0 flex-1 overflow-y-auto">
+            {rows}
             <div className="h-[3000px]">Tall</div>
           </div>
         </SheetPopup>
@@ -87,6 +101,7 @@ async function openSheet(
     readonly touch?: boolean;
     readonly durationMs?: number;
     readonly className?: string;
+    readonly rows?: ReactNode;
   } = {},
 ) {
   const stack = undoneByTestEnd();
@@ -441,11 +456,34 @@ it("leaves faster after a flick", async () => {
 });
 
 it.each([
-  ["touch screen", true],
   ["desktop", false],
+  ["touch screen with a mouse", true],
 ] as const)("opens with the focus on its first control (%s)", async (_, touch) => {
+  using _mouse = touch ? emulateIpadMouse() : undefined;
   await using _sheet = await openSheet("right", { touch });
   await expect.element(page.getByRole("button", { name: "First" })).toHaveFocus();
+});
+
+// The first control may be a text field, which would bring the keyboard up. And to find it, Base UI
+// asks every control whether it shows, which lays out each row of the threads that is not drawn.
+it("on a touch screen opens with the focus on itself, and asks no row whether it shows", async () => {
+  const rows = Array.from({ length: 60 }, (_, row) => (
+    <button key={row} type="button">
+      Row {row}
+    </button>
+  ));
+  await using sheet = await openSheet("left", { rows });
+  await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() => expect(sheet.popup.checkVisibility()).toBe(false));
+  // By a key, after which the browser would draw a ring around what has the focus.
+  const again = page.getByRole("button", { name: "Open again" }).element();
+  if (again instanceof HTMLElement) again.focus();
+  using asked = vi.spyOn(Element.prototype, "checkVisibility");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(document.activeElement).toBe(sheet.popup));
+  expect(sheet.popup.matches(":focus-visible")).toBe(true);
+  expect(getComputedStyle(sheet.popup).outlineStyle).toBe("none");
+  expect(asked.mock.contexts.some((asked) => asked instanceof HTMLButtonElement)).toBe(false);
 });
 
 it.each([

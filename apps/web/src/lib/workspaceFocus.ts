@@ -3,6 +3,7 @@ import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { dismissContextMenu } from "../contextMenuFallback";
 import { useRightPanelStore } from "../rightPanelStore";
 import { threadPopoutWindow } from "../threadPopoutStore";
+import { focusTarget, raisesKeyboard, whileTyping } from "./focusKeyboard"; // Fork (Tundra on the phone)
 import {
   isElementOfAnyWindow,
   isHTMLElementOfAnyWindow,
@@ -32,6 +33,7 @@ export interface WorkspaceFocusTarget {
   area: string;
   selector?: string;
   restore?: boolean;
+  isTyping?: boolean; // Fork: the on-screen keyboard may come up for it.
 }
 
 function workspaceArea(element: Element): HTMLElement | null {
@@ -215,7 +217,7 @@ export function createWorkspaceFocusController(doc: Document) {
       area,
     ]);
     for (const target of targets) {
-      if (!target) continue;
+      if (!target || raisesKeyboard(target, area)) continue; // Fork: raisesKeyboard
       target.focus({ preventScroll: true });
       const root = target.getRootNode();
       const active = isShadowRootOfAnyWindow(root) ? root.activeElement : doc.activeElement;
@@ -262,6 +264,7 @@ export function createWorkspaceFocusController(doc: Document) {
     if (selector) {
       const target = area.querySelector<HTMLElement>(selector);
       if (!target || !isWorkspaceElementVisible(target)) return false;
+      if (raisesKeyboard(target, area)) return focusArea(area, restore, true, keepScroll); // Fork
       target.focus({ preventScroll: true });
       return doc.activeElement === target;
     }
@@ -318,7 +321,7 @@ export function createWorkspaceFocusController(doc: Document) {
           : areas.length - 1
         : (current + direction + areas.length) % areas.length;
     const area = areas[index]!;
-    return focusArea(area, true, false);
+    return whileTyping(true, () => focusArea(area, true, false))(); // Fork: whileTyping
   };
 
   // Focus that drops to the body because its element was hidden, made inert, disabled, or removed
@@ -338,7 +341,8 @@ export function createWorkspaceFocusController(doc: Document) {
     const list = scrollingAncestors(lost)[0];
     const lostTop = lost.getBoundingClientRect().top;
     const busy = lost.closest<HTMLElement>('[inert][aria-busy="true"]');
-    const attempt = () => {
+    // Fork: whileTyping, where the message box had the focus: its keyboard may stay up.
+    const attempt: () => void = whileTyping(areaName === "composer", () => {
       // A requested area is still loading. Focus parked elsewhere would read as the user's
       // choice, so recovery waits for the request to give up.
       if (pending) {
@@ -399,7 +403,7 @@ export function createWorkspaceFocusController(doc: Document) {
         // A dialog without a tabindex cannot take focus.
         if (doc.activeElement !== dialog) focus("content");
       }
-    };
+    });
     if (!busy) {
       requestAnimationFrame(attempt);
       return;
@@ -436,7 +440,7 @@ export function createWorkspaceFocusController(doc: Document) {
   const schedule = () => {
     cancelAnimationFrame(frame);
     frame = requestAnimationFrame(() => {
-      if (pending && focus(pending.area, pending.restore, pending.selector)) cancelRequest();
+      if (pending && focusTarget(pending, focus)) cancelRequest(); // Fork: focusTarget
     });
   };
   const request = (target: WorkspaceFocusTarget) => {
@@ -483,6 +487,7 @@ export function createWorkspaceFocusController(doc: Document) {
     },
     focus,
     request,
+    cancelRequest, // Fork: cancelWorkspaceFocusRequest
     dispose: () => {
       cancelBusyRecovery();
       cancelRequest();
@@ -553,6 +558,9 @@ export function requestWorkspaceFocus(target: WorkspaceFocusTarget, doc?: Docume
   focusRequestVersion++;
   controllerOf(doc)?.request(target);
 }
+
+/** Fork: for a panel a finger may still let go of. Who opened it so asks again once it stays. */
+export const cancelWorkspaceFocusRequest = () => controllerOf()?.cancelRequest();
 
 export function requestWorkspaceContentFocus(doc?: Document) {
   // Resolve after the layout commits: closing a maximized panel makes the

@@ -5,7 +5,9 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import { countUse } from "../../forkUse";
 import { useRightPanelSheetLayout } from "../../hooks/useRightPanelSheetLayout";
+import { focusRaisesKeyboard } from "../../lib/focusKeyboard";
 import { focusActivePanelTerminal } from "../../lib/terminalFocus";
+import { cancelWorkspaceFocusRequest, requestWorkspaceFocus } from "../../lib/workspaceFocus";
 import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
 import { dockFloatingPreviewInPanel } from "../preview/agentOpenedPreviews";
 import { useSwipeOpensSheet } from "../ui/swipe-open";
@@ -26,6 +28,8 @@ export function useSwipeOpensPanel(threadRef: ScopedThreadRef | null, chat: Elem
       owner: threadRef ? scopedThreadKey(threadRef) : undefined,
       open: () => {
         if (threadRef) useRightPanelStore.getState().toggleVisibility(threadRef);
+        // That asks for the focus, which stays where it is until the finger lets go of an open panel.
+        cancelWorkspaceFocusRequest();
         return {
           // The store's close alone: the button's (closeRightPanel.ts) floats the panel's browser.
           undo: () => {
@@ -34,8 +38,9 @@ export function useSwipeOpensPanel(threadRef: ScopedThreadRef | null, chat: Elem
           stayed: () => {
             if (!threadRef) return;
             countUse("phone-swipe-panel");
+            requestWorkspaceFocus({ area: "panel" });
             dockFloatingPreviewInPanel(threadRef);
-            focusActivePanelTerminal(threadRef);
+            if (!focusRaisesKeyboard()) focusActivePanelTerminal(threadRef);
           },
         };
       },
