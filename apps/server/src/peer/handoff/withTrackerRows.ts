@@ -34,10 +34,9 @@ const READINGS_KEPT = 10;
 type ReadItem = ProjectionTimelinePage["items"][number];
 
 /**
- * The id here of each message `sent`, in its order, told by what ThreadHandoff writes of an item it
- * `read`: role, cut text, start time. A move sends the newest that fit, so both are matched from their
- * newest end: an older twin that did not fit never takes a sent one's place. A report has no message
- * here, and an id no row names holds its place.
+ * The id here of each message `sent`, in order, by what ThreadHandoff writes of an item it `read`: role,
+ * cut text, start time. Newest first, as a move sends the newest that fit (and, past a gap, the user's
+ * first and last): an older twin left out takes no place. A report, no message here, gets an id of its own.
  */
 const sentMessageIds = (
   sent: ReadonlyArray<OrchestratorMcpImportedMessage>,
