@@ -500,6 +500,7 @@ const failures = async (options: {
     { [`a: ${FILE}`]: options.alone },
     { [`a: ${FILE}`]: run("target") ?? null },
     report(github.head),
+    {},
   );
   const at = (sha: string) => run(POINTS.find((point) => point === sha) ?? "head");
   const { upstreams, doubted } = await lostFixes({
