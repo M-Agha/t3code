@@ -3834,9 +3834,10 @@ is not Safari: what only a device can show is in each item.
     a terminal, which scrolls by its own pointer moves, could not be scrolled. The mark also keeps a
     mouse and a pen (an S Pen) from swiping: they select text.
   - Something with a `touch-action` that keeps a finger from panning sideways (a drag handle, the
-    remote browser or device) keeps it. Since 7032 (#68565) that is also the panel's tab row, while it
-    has two tabs or more and all fit: a finger there moves a tab. A sideways scroller scrolls, and only at its own start does
-    the swipe move the sheet; selected text in the sheet keeps the finger (both Base UI's).
+    remote browser or device) keeps it. Since 7032 (#68565) that is also the panel's tab row, while
+    it has two tabs or more and all fit: a finger there moves a tab. A sideways scroller scrolls,
+    and only at its own start does the swipe move the sheet; selected text in the sheet keeps the
+    finger (both Base UI's).
   - Once the swipe has the finger, the pointer under it is cancelled, as a scrolling browser does:
     without that a swipe on a thread's row dragged the thread.
   - The first focus is the first control, as in the plain sheet, and Android's `CloseWatcher` is the
