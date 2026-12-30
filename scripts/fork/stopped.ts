@@ -87,10 +87,8 @@ export const stoppedTests = async (options: {
   const half = suspects.flatMap((one) => {
     const { file, run, seen, texts } = one;
     const there = atTarget.get(file) ?? null;
-    // Broken here and not at the target is a new failure, which names the file. Broken at both reads as
-    // upstream's own, and an error GitHub had before the merge too passes: what ran is then to be told.
-    if (broke(run) && ran(seen).length === 0 && (there === null || there.errors.length === 0))
-      return [];
+    // What a file broke with can be upstream's own, or GitHub's before the merge too, and then passes:
+    // its tests are compared all the same.
     if (texts.target !== null && !answers(there) && !broke(run)) {
       mute.push({ file, where: at.target.name });
       return [];
