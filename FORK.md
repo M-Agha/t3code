@@ -196,6 +196,7 @@ reasons are the ones they accepted.
 | `(fork) verify: a failure only GitHub saw can be named, unless it was green there before`             | Merging upstream, step 5      |
 | `(fork) verify: the tests of a file that breaks here as before are compared like any other's`         | Merging upstream, step 5      |
 | `(fork) verify: a failure only GitHub saw is one also where this Mac does not have the test`          | Merging upstream, step 5      |
+| `(fork) tests: every state of a test goes through the whole verdict`                                  | Merging upstream, step 5      |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -5527,6 +5528,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
      so and fails. GitHub keeps a run's reports for a week: without the old head's, a row that is gone
      from a table shows only in a file with another sign. What can still pass in silence, each with its
      reason, is listed in `scripts/fork/tables.test.ts`, which tries every combination.
+     `scripts/fork/verdict.test.ts` holds the whole verdict to what this step promises, for every state
+     of a test and of an error beside it, and lists where a choice breaks a promise.
    - **Tests that must run:** `MUST_RUN` in `scripts/fork/verify.ts` names the fork tests that guard
      what breaks in silence, and `verify` fails when one of them did not run or was skipped. Add a
      test there when nothing else would show the break.
