@@ -1916,7 +1916,7 @@ menu item" and answered Q64 "yes, with the divider" (2026-11-21; _rejected:_ the
 - _Known limit_ (since 6872): a quiet scheduled run after an unread result leaves the thread unread
   in the sidebar, which reads the shell's `lastResultAt`; the timeline is not given it, so
   `firstUnreadEntryId` shows a divider only where a loaded agent message started after the
-  watermark, and none for the menu's mark (that result's end less 1 ms). With Labs' "Fold background
+  watermark, and none for the menu's mark (that result's end less 1 ms). With the hidden Labs section's "Fold background
   updates" on, an update folded because a newer reply replaced it holds no divider either; the newer
   reply does.
 - **Follow's deferred scroll to end** (2026-11-28): upstream's `scrollToEnd` in `useTimelineFollow.ts`
@@ -2456,7 +2456,9 @@ scrolled to one message, here or on a linked Mac.
   `formatThreadLink`, `hostedThreadLink` and `relabelThreadLinks`; a link without one parses as
   before. `t3_message_pin` returns it as `messageLink` and the plain thread link as `link`
   (`threadLinkFor`'s `messageId`; LEAD-194); the fork tools section tells agents to write the
-  message link only to point at one message. _Known limit:_ an older client (an un-upgraded desktop,
+  message link only to point at one message. _Known limit:_ a bare v2 link with `?message=`, typed
+  into text without `[title](…)`, stays text, though 7032 (#68792) makes one without it a link; the
+  hosted form works bare. _Known limit:_ an older client (an un-upgraded desktop,
   or the App Store mobile app, which uses upstream's parser) reads a v2 link's `<thread>?message=x`
   as the thread id. No thread has that id, so it shows an unresolved chip and never opens a wrong
   thread (plan-v2's "old parsers ignore the query" holds only for the hosted form, which an old
@@ -3187,7 +3189,7 @@ switched off by the dotfiles' environment instead.
   undecided answer (`window.ts`), and `DesktopShellEnvironment.ts`'s held-back cached and fallback
   opt-ins. Upstream's levels cover each (its desktop shell wait included), so those files are
   upstream's again.
-- **Inventory** (swept 2026-12-08 at 5864, again 2026-12-23 at 6683, 2026-12-25 at 6800, 2026-12-27 at 6872 and 2026-12-29 at 6992: no new sender file; upstream's
+- **Inventory** (swept 2026-12-08 at 5864, again 2026-12-23 at 6683, 2026-12-25 at 6800, 2026-12-27 at 6872, 2026-12-29 at 6992 and 2026-12-30 at 7032: no new sender file; upstream's
   new senders go through `AnalyticsService`):
 
 | Sender (where)                                                                                                                                                                                                           | Upstream's default                                        | The fork's                               | Turned on by                                                                    |
@@ -3832,7 +3834,8 @@ is not Safari: what only a device can show is in each item.
     a terminal, which scrolls by its own pointer moves, could not be scrolled. The mark also keeps a
     mouse and a pen (an S Pen) from swiping: they select text.
   - Something with a `touch-action` that keeps a finger from panning sideways (a drag handle, the
-    remote browser or device) keeps it. A sideways scroller scrolls, and only at its own start does
+    remote browser or device) keeps it. Since 7032 (#68565) that is also the panel's tab row, while it
+    has two tabs or more and all fit: a finger there moves a tab. A sideways scroller scrolls, and only at its own start does
     the swipe move the sheet; selected text in the sheet keeps the finger (both Base UI's).
   - Once the swipe has the finger, the pointer under it is cancelled, as a scrolling browser does:
     without that a swipe on a thread's row dragged the thread.
@@ -4067,7 +4070,8 @@ is not Safari: what only a device can show is in each item.
   Seams: `lib/selectionActions.ts` (`touch`; `selectionChanged` without an event, as the turn's end calls
   it, places the bar again and hides nothing), `AssistantSelectionToolbar.tsx` (`composerInset`,
   `touch`), `MessagesTimeline.tsx` (passes the inset), `FileSelectionToolbar.tsx` (`touch`). Upstream has
-  the same fault; nothing here leans on the fork, so the first and its tests could be offered there.
+  the same fault; since 7032 (#67488) a bar of its may cover the composer, so `composerInset` is taken from
+  the chat's end and not from the bounds upstream passes. Nothing here leans on the fork, so the first and its tests could be offered there.
   Tests: `selectionActions.fork.browser.test.ts` (each order of events, a handle, a tap that drops the
   selection or does nothing, a scroll, a resize, a blur, a hardware key, a link, a mouse, a pen),
   `selectionActions.fork.test.ts` (a selection that fills the chat, or lies under the composer), `ChatView.fork.browser.test.tsx`, "a long press on a reply…" and the cases after it, with
@@ -5033,7 +5037,7 @@ it fails instead. The steps below are what the script encodes and what stays a p
        build only the split groups, so `ws.test.ts` and the benchmark need no fork mock. Since 6872 the
        fork's services reach `layerWsRpc` through one `Layer.provide(Layer.mergeAll(…))`: `pipe` takes
        at most 20 arguments, and one more breaks type inference across the whole server (194 errors,
-       none at the cause). Upstream's list has 19 at 6872 and 6992, and the fork's entry is the 20th. A new fork
+       none at the cause). Upstream's list has 19 at 6872, 6992 and 7032, and the fork's entry is the 20th. A new fork
        service goes in that `mergeAll`; when upstream adds one more, fold the fork's entry into one of
        upstream's `Layer.provide` calls. The MCP
        tests run on upstream's real service graph, `McpToolkitSupport.ts`'s
@@ -5286,13 +5290,13 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/web/src/components/workflows/WorkflowReferences.tsx`, with `docs/user/keybindings.md`;
        `focusRaisesKeyboardQuery` in `apps/web/src/components/chat/composerEventScope.ts`,
        `apps/web/src/components/chat/ModelPickerContent.tsx`,
-       `apps/web/src/components/chat/ProviderModelPicker.tsx`,
+       `apps/web/src/components/chat/ProviderModelPicker.tsx` (as upstream's `isCoarsePointer`, whose
+       new uses broke the merge under a name of ours),
        `apps/web/src/components/chat/useFocusComposerOnThreadOpen.ts`; `pointer-coarse`
-       classes in `apps/web/src/components/ProjectScriptsControl.tsx`,
-       `apps/web/src/components/chat/ModelListRow.tsx`,
-       `apps/web/src/components/preview/PreviewChromeRow.tsx` and
+       classes in `apps/web/src/components/chat/ModelListRow.tsx` and
        `apps/web/src/components/pullRequest/ThreadPullRequestsPanel.tsx` (`PreviewRecentUrlCard.tsx`'s
-       and `DiffCommentAnnotation.tsx`'s are upstream's own since 6872); the header's menu in
+       and `DiffCommentAnnotation.tsx`'s are upstream's own since 6872, `ProjectScriptsControl.tsx`'s
+       (#68559) and `PreviewChromeRow.tsx`'s (#68566) since 7032); the header's menu in
        `apps/web/src/components/chat/PanelLayoutControls.tsx`; and the settings list in
        `apps/web/src/components/sidebar/mainAppLocation.ts` (`noteSettingsEntry`),
        `apps/web/src/components/settings/settingsLayout.tsx`,
