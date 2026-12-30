@@ -3,8 +3,10 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
+import type { TestModule } from "vite-plus/test/node";
 
+import ForkReporter from "./report.ts";
 import { nodeEnv, readReport, REPORTERS } from "./suite.ts";
 
 const REPO = NodePath.join(import.meta.dirname, "../..");
@@ -292,4 +294,39 @@ it("never ends", async () => {
       ),
     ]);
   });
+});
+
+// GitHub's job for this file has no browser, so a stand-in for the browser project's server.
+it("takes the lines of a browser's test from the server that knows its source", () => {
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "fork-report-"));
+  onTestFinished(() => NodeFS.rmSync(root, { recursive: true, force: true }));
+  const written = NodePath.join(root, "report.json");
+  vi.stubEnv("FORK_REPORT", written);
+  onTestFinished(() => void vi.unstubAllEnvs());
+  const moduleId = NodePath.join(root, "a.browser.test.ts");
+  const stack = "Error: a\n    at http://localhost:5173/a.browser.test.ts?import:90:7";
+  const errors = [{ name: "Error", message: "a", stack }];
+  const parseErrorStacktrace = (error: { readonly stack?: string }) =>
+    error.stack === stack
+      ? [
+          { file: NodePath.join(root, "helper.ts"), line: 3 },
+          { file: moduleId, line: 12 },
+        ]
+      : [];
+  const module = {
+    moduleId,
+    project: { browser: { parseErrorStacktrace } },
+    children: {
+      allTests: () => [{ fullName: "fails", result: () => ({ state: "failed", errors }) }],
+      allSuites: () => [],
+    },
+    errors: () => [],
+    state: () => "failed",
+  } as unknown as TestModule;
+
+  new ForkReporter().onTestRunEnd([module], [], "failed");
+
+  expect(readReport(written, root)?.files?.["a.browser.test.ts"]?.failed).toEqual([
+    { test: "fails", message: "Error: a (line 12)" },
+  ]);
 });
