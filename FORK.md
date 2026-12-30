@@ -234,6 +234,7 @@ reasons are the ones they accepted.
 | `(fork) verify: one of two tests of a name that a break keeps from running is on that list as well`   | Merging upstream, step 5      |
 | `(fork) tests: a process killed after a failure is among the states of two tests drawn at random`     | Merging upstream, step 5      |
 | `(fork) tests: a second package's run of the base clears no test that verify would name`              | Merging upstream, step 5      |
+| `(fork) tests: a test that only the lone run ran is a sign, where the others were killed or skip it`  | Merging upstream, step 5      |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the

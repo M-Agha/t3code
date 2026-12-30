@@ -469,15 +469,16 @@ const isLostHalf = (one: Case, view: View): boolean =>
   !isGitHubs(one) && isHalf(view) && runners(view).some(([now, old]) => !ran(now) && ran(old));
 /** HEAD's file breaks before its first test wherever it ran. */
 const breaksAtHead = (one: Case): boolean => isBroken(one, "mac", "github");
-/** Only this Mac's lone run passed it, which a failure beside it had asked, and no error outside the tests. */
-const isOnlyAlone = ({ here, lone, github }: View, { both }: Case): boolean => {
+/** What HEAD's runs but the lone one say of it. */
+const besideOthers = ({ here, github }: View, { both }: Case): ReadonlyArray<string> => {
   // GitHub's run has all of the file's tests, so the package was not run here.
   const isWhole = both.every(({ github }) => !/^[SU]/.test(github) && !FILES.includes(github));
-  const others = isWhole ? [github] : [here, github];
-  return (
-    lone.startsWith("P") && !others.some((state) => ran(state) || saysOf("error", state) !== null)
-  );
+  return isWhole ? [github] : [here, github];
 };
+/** Only this Mac's lone run passed it, which a failure beside it had asked, and no error outside the tests. */
+const isOnlyAlone = (view: View, one: Case): boolean =>
+  view.lone.startsWith("P") &&
+  !besideOthers(view, one).some((state) => ran(state) || saysOf("error", state) !== null);
 /**
  * A sign of a test that stopped, as FORK.md lists them, but for a failure on one of the two. The tables
  * have no two titles that one name fits.
@@ -488,9 +489,11 @@ const hasOtherSign = (one: Case): boolean =>
   one.both.some((view) => {
     const { oldGithub, isShown } = view;
     const now = headOf(one, view);
+    // A pass of the lone run alone does not take away that the others did not run it.
+    const isIdle = [...now, ...besideOthers(view, one)].some((state) => /^[SU]/.test(state));
     return (
       (!now.some(ran) || isOnlyAlone(view, one)) &&
-      (isShown || now.some((state) => /^[SU]/.test(state)) || /^[PABSU]/.test(oldGithub))
+      (isShown || isIdle || /^[PABSU]/.test(oldGithub))
     );
   });
 const hasSign = (one: Case): boolean =>
@@ -950,6 +953,16 @@ const SECOND: Table = {
   target: [...withRow(["P", "A", "S"], ["P", "-"]), "P!|U", "X", "0", DEAD],
   base: [...withRow(["P", "A"], ["P", "-"]), "X", DEAD],
 };
+/** The package's run was killed after a failure, or its author skips the test there and not alone. */
+const ONLY_ALONE: Table = {
+  here: ["A|U", "A|S"],
+  lone: ["P|P", "P!|P", "A|P", "A!|P"],
+  github: ["S|-", "S|P", NONE],
+  old: ["P|P", "A!|S", "P!|U", "X"],
+  oldGithub: ["P|P", "S!|-", "X", NONE],
+  target: ["P|P", "A!|S", "P!|U", "X"],
+  base: ["P|P", "P|A", "S|P"],
+};
 const DRAWS = HAS_EVERY_STATE ? 2_000_000 : 50_000;
 /** What a run can say of two tests. */
 const TWO = [
@@ -987,6 +1000,8 @@ const TABLES: ReadonlyArray<[what: string, layout: Layout, table: Table]> = [
   ["a lone run unlike its package's, beside another test", BESIDE, apartOf(true)],
   ["a lone run unlike its package's, with the file to itself", ALONE, apartOf(false)],
   ...partsOf("a second test that can be lost", ALONE, SECOND),
+  ["a second test that only the lone run ran, beside another test", BESIDE, ONLY_ALONE],
+  ["a second test that only the lone run ran", ALONE, ONLY_ALONE],
 ];
 
 describe("the verdict on every state of a test and of an error outside the tests", () => {
@@ -1365,6 +1380,13 @@ describe("the verdict on every state of a test and of an error outside the tests
       [ONE, NAME],
       [],
       // What only GitHub ran is listed for a push too, by its file.
+      `\n  - [ ] ${FILE}: 1`,
+    ],
+    [
+      "the target too, above a test that only GitHub ran before the merge",
+      { github: NONE, here: "U!", old: "S", oldGithub: "P", target: "U!", base: "S" },
+      [NAME],
+      [],
       `\n  - [ ] ${FILE}: 1`,
     ],
     [
