@@ -485,6 +485,7 @@ export const verifyMerge = async (options: {
     packages: options.packages,
     github: ci.kind === "run" ? ci.files : null,
     expected: now,
+    dropped: options.dropped,
     target: elsewhere.target,
     ask,
     progress,

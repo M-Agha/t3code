@@ -486,19 +486,21 @@ export const looseEnds = (run: Omit<UnitRun, "seconds"> | undefined): string[] =
   run === undefined ? ["did not run"] : [...run.homeless.map(homelessLine), ...unexplained(run)];
 
 /**
- * What a GitHub run leaves to this machine, one unit a package: each file of which it skipped a test
- * (macOS's own, by the test's word and no list kept here), and each it did not report.
+ * Whether a GitHub run leaves a file to this machine: it did not report it, or skipped a test of it
+ * (macOS's own, by the test's word and no list kept here).
  */
+const isLeftBy = (there: FileRun | undefined): boolean =>
+  there === undefined || there.skipped.length > 0;
+/** What a GitHub run leaves to this machine, one unit a package. */
 export const macUnits = (
   there: Report,
   expected: ReadonlyArray<string>,
   packageOf: (file: string) => string | null,
   root: string,
 ): Unit[] => {
-  const left = [
-    ...expected.filter((file) => there[file] === undefined),
-    ...Object.keys(there).filter((file) => (there[file]?.skipped.length ?? 0) > 0),
-  ].toSorted();
+  const left = [...new Set([...expected, ...Object.keys(there)])]
+    .filter((file) => isLeftBy(there[file]))
+    .toSorted();
   return unitsOf(
     left.map((file) => ({ pkg: packageOf(file), file })),
     root,
@@ -698,7 +700,7 @@ export interface SuiteResult {
   readonly packageOf: (file: string) => string | null;
   /** What of this Mac's runs no sorting answers for. */
   readonly unread: ReadonlyArray<{ readonly id: string; readonly said: string }>;
-  /** Test files of `expected` that no run reported. */
+  /** Test files of `expected` that no run reported, and those GitHub left to a run here that did not. */
   readonly neverRan: ReadonlyArray<string>;
 }
 /**
@@ -720,6 +722,7 @@ export const suiteOf = async (options: {
   const { units, expected, packageOf } = options;
   const github = options.github ?? {};
   const here = units.map(({ pkg, run }) => ({ pkg: () => pkg, files: run?.files ?? {} }));
+  const reported = joinReports(here.map(({ files }) => files));
   const runs = [...runsByPackage([...here, { pkg: packageOf, files: github }]).values()];
   const failing = runs.filter(({ run }) => isFailing(run));
   const alone: Record<string, FileRun | null> = {};
@@ -739,7 +742,7 @@ export const suiteOf = async (options: {
     files,
     packageOf: (file) => runs.find((one) => one.file === file)?.pkg ?? null,
     unread: units.flatMap(({ id, run }) => looseEnds(run).map((said) => ({ id, said }))),
-    neverRan: expected.filter((file) => !files.has(file)),
+    neverRan: expected.filter((file) => reported[file] === undefined && isLeftBy(github[file])),
   };
 };
 /**
@@ -753,6 +756,8 @@ export const runSuite = async (options: {
   readonly github: Report | null;
   /** Every test file at HEAD that must run. */
   readonly expected: ReadonlyArray<string>;
+  /** What `--dropped` names. */
+  readonly dropped: ReadonlyArray<string>;
   readonly target: Elsewhere;
   readonly ask: Ask;
   readonly progress: Progress;
@@ -762,8 +767,13 @@ export const runSuite = async (options: {
   const vp = requireVp(ROOT_DIR);
   const runUnits = (units: ReadonlyArray<Unit>) =>
     inSlots(
-      // One no sorting can answer for runs again too: a report alone does not settle it.
-      units.filter(({ id }) => looseEnds(progress.units[id]).length > 0),
+      // One no sorting can answer for runs again too: a report alone does not settle it. But not one
+      // that --dropped names: what was read is what is accepted.
+      units.filter(
+        ({ id }) =>
+          looseEnds(progress.units[id]).length > 0 &&
+          !(progress.units[id] !== undefined && options.dropped.includes(id)),
+      ),
       suiteWidth(NodeOS.availableParallelism()) * SLOTS_PER_SCRIPT,
       async (unit) => {
         // Its output waits for its end, so this line is what shows a run that hangs.
@@ -791,8 +801,7 @@ export const runSuite = async (options: {
   await runUnits(units);
   const ran = joinReports(units.map(({ id }) => progress.units[id]?.files ?? {}));
   const leftOver = options.expected.filter(
-    (file) =>
-      ran[file] === undefined && (github[file] === undefined || github[file].skipped.length > 0),
+    (file) => ran[file] === undefined && isLeftBy(github[file]),
   );
   // A package that wrote no report has run nothing known: its files are its failure, not left over.
   const silent = units.some(({ id }) => (progress.units[id]?.files ?? null) === null);
