@@ -177,13 +177,20 @@ describe("Mark unread from here: the New divider", () => {
     const colours = (theme: string) => {
       applyThemePalette(theme, "dark");
       const line = divider(screen.container)!;
-      const [rule, word] = [...line.children].map((part) => getComputedStyle(part));
-      return [rule!.backgroundColor, word!.color];
+      const [before, word, after] = [...line.children].map((part) => getComputedStyle(part));
+      const probe = line.appendChild(document.createElement("i"));
+      probe.style.color = "var(--tracker-draft)";
+      probe.style.background = "color-mix(in oklab, var(--tracker-draft) 60%, transparent)";
+      const { color, backgroundColor } = getComputedStyle(probe);
+      probe.remove();
+      expect(word!.color).toBe(color);
+      expect([before!.backgroundColor, after!.backgroundColor]).toEqual([
+        backgroundColor,
+        backgroundColor,
+      ]);
+      return color;
     };
-    const [rule, word] = colours("ember");
-    const others = colours("ocean");
-    expect(others[0]).not.toBe(rule);
-    expect(others[1]).not.toBe(word);
+    expect(colours("ember"), "each theme has its own").not.toBe(colours("ocean"));
   });
 });
 

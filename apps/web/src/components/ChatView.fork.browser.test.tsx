@@ -2725,7 +2725,7 @@ it("on a phone's touch screen a theme leaves the header's menu button as plain a
   for (const close of [() => userEvent.click(more), () => userEvent.keyboard("{Escape}")]) {
     await userEvent.click(more);
     await expect.element(page.getByRole("menuitem", { name: "Thread details" })).toBeVisible();
-    expect(ink(more.element()).backgroundColor, "while open").toBe(paint("--color-accent"));
+    expect(ink(more.element()).backgroundColor, "while open").toBe(paint("--contrast-accent"));
     await close();
     await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
     expect(ink(more.element()), "closed again").toEqual(rest);
