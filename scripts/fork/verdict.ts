@@ -2,7 +2,7 @@
 // runs, reads and prints nothing itself, so a test can put every state of a test through it.
 import type { CiRead, LeftJob } from "./ci.ts";
 import type { Dropped, Sides } from "./losses.ts";
-import { lostFixes, stoppedTests } from "./stopped.ts";
+import { broke, lostFixes, stoppedTests } from "./stopped.ts";
 import {
   saidOf,
   sameWords,
@@ -113,6 +113,19 @@ export const verdictOf = async (options: {
   };
   const redBefore = suite.sorted.onlyGitHub.filter(wasRed);
   const redNow = suite.sorted.onlyGitHub.filter((one) => !wasRed(one));
+  /** Green there before the merge, or not in that run: the merge broke it, or a commit since. */
+  const isNew = ({ file, test }: Sorted): boolean => {
+    if (was === null) return false;
+    const run = was[oldPath(file)];
+    if (run === undefined) return true;
+    return test === null
+      ? run.errors.length === 0
+      : !broke(run) && saidOf(run, test).length === 0 && !run.skipped.includes(test);
+  };
+  const newRed = redNow.filter(isNew);
+  const unsettled = redNow.filter(
+    (one) => !isNew(one) && !isDropped(one, "only GitHub saw it fail"),
+  );
   const wasSaid = (one: LeftJob) =>
     one.comparable === true &&
     old.kind === "run" &&
@@ -163,9 +176,14 @@ export const verdictOf = async (options: {
       [...redBefore.map(failureLine), ...jobsBefore.map(jobLine)],
     ),
     ...say(
-      `that failed on GitHub and passed alone here or are skipped here: its runner's or Linux's own, or ours. Rerun its failed jobs there, then verify --resume; one that fails again is fixed in a commit.${untold}`,
-      redNow.map(nameOf),
-      redNow.map((one) => {
+      "that failed on GitHub and passed alone here or are skipped here, and were green there before the merge or are new: rerun its failed jobs there, then verify --resume; one that fails again is fixed in a commit.",
+      newRed.map(nameOf),
+      newRed.map(failureLine),
+    ),
+    ...say(
+      `that failed on GitHub and passed alone here or are skipped here, and that no run there shows green before the merge: rerun its failed jobs there, then verify --resume, or name one that fails again with --dropped '<path>::<test>'.${untold}`,
+      unsettled.map(nameOf),
+      unsettled.map((one) => {
         const [said] = thereBefore(one);
         return `${failureLine(one)}${said === undefined ? "" : ` (before the merge: ${said})`}`;
       }),
@@ -185,7 +203,8 @@ export const verdictOf = async (options: {
         : [{ line: "check:changed failed (its output is above)", names: ["check:changed"] }],
     ),
     ...fails("commit", count("new failures", fresh)),
-    ...fails("rerun", count("failures only GitHub saw", redNow)),
+    ...fails("rerun", count("failures only GitHub saw, green there before or new", newRed)),
+    ...fails("dropped", count("failures only GitHub saw, listed above", unsettled)),
     ...fails(
       "dropped",
       suite.unread
