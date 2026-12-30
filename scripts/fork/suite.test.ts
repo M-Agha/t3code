@@ -54,7 +54,7 @@ describe("the reporter's report", () => {
     });
   });
   it("is none where it is missing, cut short, Vitest's own or another version's", () => {
-    const [vitests, other] = [{ testResults: [] }, { format: "fork 0", files: [], homeless: [] }];
+    const [vitests, other] = [{ testResults: [] }, { format: "fork 1", files: [], homeless: [] }];
     for (const text of [
       null,
       "",
