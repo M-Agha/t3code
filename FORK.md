@@ -147,6 +147,7 @@ reasons are the ones they accepted.
 | `(fork) phone: with a theme the header's menu button is as plain as its neighbours`                   | Tundra on the phone           |
 | `(fork) unread: the New divider takes its colour from the theme`                                      | Mark unread from here         |
 | `(fork) checks: a line of ours with a colour no theme sets fails by name`                             | Before a change goes out      |
+| `(fork) artifacts: on a touch screen a row's actions are plain and leave its time in view`            | Artifacts                     |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
@@ -1488,7 +1489,8 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   `PullRequestRowLines` takes the title as a string, so the muted colour sits on the row's link). The row opens the
   artifact (`useOpenLink`); Open in browser, Copy link and "…" (Open, Copy link, then Unlink from
   thread on a row the user linked or Hide from thread on any other; right-click opens it too) show
-  on hover and on keyboard focus, and always on a touch screen. Below the groups, a Hidden group
+  on hover and on keyboard focus, and always on a touch screen, there unfilled and beside the time.
+  Below the groups, a Hidden group
   whose heading is a disclosure button (`aria-expanded`, collapsed on open, absent with none
   hidden) lists hidden rows muted, their "…" offering Open, Copy link and Unhide; with every row
   hidden the panel still shows it, not the empty state. "Older artifacts are not shown." sits under

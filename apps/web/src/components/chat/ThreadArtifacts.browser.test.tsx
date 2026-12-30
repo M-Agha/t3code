@@ -5,7 +5,7 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ThreadArtifact, ThreadDecisionsSnapshot } from "@t3tools/contracts/threadDecisions";
 import * as Cause from "effect/Cause";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 const state = vi.hoisted(() => ({
   snapshot: null as ThreadDecisionsSnapshot | null,
@@ -373,4 +373,33 @@ it("notes rows past the snapshot's limit under the list, and hidden ones inside 
   await toggle.click();
   const region = screen.getByRole("region", { name: /^Hidden/ });
   await expect.element(region.getByText("Older hidden artifacts are not shown.")).toBeVisible();
+});
+
+// As Parked's row does: the actions always show there, so a strip over the row would hide its time.
+it("keeps a touch screen's always-shown actions plain, and off the row's time", async () => {
+  setup([artifact("plan", { title: "Plan", type: { kind: "page", format: "html" } })]);
+  await using screen = await render(panel());
+  const strip = screen.getByRole("button", { name: "Actions for Plan" }).element().parentElement!;
+  const link = screen.getByRole("link", { name: /Plan/ }).element();
+  // With a mouse it lies over the row, which keeps its whole width.
+  expect(link.getBoundingClientRect().right).toBeGreaterThan(strip.getBoundingClientRect().left);
+  const session = cdp();
+  await session.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+  try {
+    // Proves the emulation reaches CSS's pointer media query, which the strip's classes read.
+    expect(window.matchMedia("(pointer: coarse)").matches).toBe(true);
+    expect(getComputedStyle(strip).opacity).toBe("1");
+    expect(getComputedStyle(strip).maskImage, "it would fade the first action").toBe("none");
+    const fills = [strip, ...strip.querySelectorAll("span")]
+      .filter((element) => element.checkVisibility())
+      .map((element) => getComputedStyle(element).backgroundColor);
+    expect([...new Set(fills)]).toEqual(["rgba(0, 0, 0, 0)"]);
+    const time = strip.closest("li")!.querySelector<HTMLElement>("span.tabular-nums")!;
+    expect(time.textContent).not.toBe("");
+    expect(time.getBoundingClientRect().right).toBeLessThanOrEqual(
+      strip.getBoundingClientRect().left,
+    );
+  } finally {
+    await session.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  }
 });

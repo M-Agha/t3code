@@ -236,10 +236,12 @@ function ArtifactRow(props: {
           "has-[[data-popup-open]]:pointer-events-auto has-[[data-popup-open]]:opacity-100",
           "has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100",
           // No hover on touch: the actions stay shown, or Unlink and Hide would sit behind a long press.
+          // Unfilled and in the row's flow, as Parked's, so they never cover the row's time.
           "pointer-coarse:pointer-events-auto pointer-coarse:opacity-100",
+          "pointer-coarse:static pointer-coarse:self-end pointer-coarse:bg-transparent pointer-coarse:pl-0 pointer-coarse:[mask-image:none]",
         )}
       >
-        <span aria-hidden className="absolute inset-0 bg-accent/60" />
+        <span aria-hidden className="absolute inset-0 bg-accent/60 pointer-coarse:hidden" />
         <SharedTooltipTrigger
           render={
             <Button
