@@ -4,7 +4,7 @@
 // `x.constructor === HTMLElement` and another window's `parent.document` are not seen.
 import { expect, it } from "vite-plus/test";
 
-import { git, isNode, webFiles, webSources } from "./webSources.ts";
+import { git, hasUpstream, isNode, upstream, webFiles, webSources } from "./webSources.ts";
 
 const NAMES_FORK = "fork \\(|fork\\.md|the fork's";
 const MAIN_WINDOW = new Set<unknown>(["window", "globalThis", "self"]);
@@ -75,21 +75,14 @@ it("the fork's web files read the document of the window they are drawn in", () 
   expect(unused, "These read no page any more: drop them from RUNS_THERE.").toEqual([]);
 });
 
-// Only upstream's tag tells which files are the fork's: the one FORK.md says the fork sits on, as an
-// older one lacks upstream's newer files. GitHub's shallow checkout has no tags.
-const sitsOn = git("grep", "-h", "-A1", "Today that is", "--", "FORK.md").join(" ");
-const upstream = /Today that is `(v[^`]+)`/.exec(sitsOn)?.[1] ?? "FORK.md names no tag";
-it.skipIf(git("tag", "--list", upstream).length === 0)(
-  "every web file the fork added opens with a comment that says so",
-  () => {
-    const theirs = new Set(git("ls-tree", "-r", "--name-only", upstream, "apps/web/src/"));
-    const named = new Set(forkFiles.map(({ file }) => file));
-    expect(
-      webFiles("").filter((file) => !theirs.has(file) && !named.has(file)),
-      `${upstream}, which FORK.md says the fork sits on ("Today that is"), has none of these. If that ` +
-        "line is behind the fork's base, correct it. If they are the fork's own, open each with a " +
-        'comment above the imports that names its section, as `// Fork-only: FORK.md, "…".`: the ' +
-        "test before this one finds the fork's files by it.",
-    ).toEqual([]);
-  },
-);
+it.skipIf(!hasUpstream)("every web file the fork added opens with a comment that says so", () => {
+  const theirs = new Set(git("ls-tree", "-r", "--name-only", upstream, "apps/web/src/"));
+  const named = new Set(forkFiles.map(({ file }) => file));
+  expect(
+    webFiles("").filter((file) => !theirs.has(file) && !named.has(file)),
+    `${upstream}, which FORK.md says the fork sits on ("Today that is"), has none of these. If that ` +
+      "line is behind the fork's base, correct it. If they are the fork's own, open each with a " +
+      'comment above the imports that names its section, as `// Fork-only: FORK.md, "…".`: the ' +
+      "test before this one finds the fork's files by it.",
+  ).toEqual([]);
+});

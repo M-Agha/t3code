@@ -146,6 +146,7 @@ reasons are the ones they accepted.
 | `(fork) phone: the comment box follows a closing composer when its quote is gone`                     | Tundra on the phone           |
 | `(fork) phone: with a theme the header's menu button is as plain as its neighbours`                   | Tundra on the phone           |
 | `(fork) unread: the New divider takes its colour from the theme`                                      | Mark unread from here         |
+| `(fork) checks: a line of ours with a colour no theme sets fails by name`                             | Before a change goes out      |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
@@ -4599,6 +4600,14 @@ them locally from now on?").
    `forkTouch.css`, so upstream's components stay untouched; a fork test may guard what upstream would
    not test, since it is what notices a merge that broke the feature; a fork feature is for the web
    client alone; `scripts/fork/` uses Node's own modules, not Effect.
+4. **A visual change follows the theme** (the owner, 2026-12-29: "We should make sure that any visual
+   change we do always follows the theme set by T3 code globally."). Where T3 Code draws the same thing,
+   ours looks the same, in place and in every theme, through the same component or the same variables;
+   everywhere else a colour of ours comes from a role a theme sets (`APP_THEME_VARIABLES`,
+   `packages/shared/src/themePalettes.ts`). So look at the change with a theme set, light and dark,
+   beside the T3 Code control next to it. `scripts/fork/themeColours.test.ts` fails on a line of ours
+   with a fixed colour (hex, `rgb()` and its like, a Tailwind palette colour, `info`, `success`, `guest`); what
+   stays fixed is counted there with why. It cannot see a role used where T3 Code uses another.
 
 ## Rules a rebase must keep
 
