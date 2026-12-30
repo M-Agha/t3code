@@ -38,7 +38,7 @@ const known = (run: FileRun | null): string[] => [...ran(run), ...(run?.skipped 
 const answers = (run: FileRun | null): run is FileRun =>
   run !== null && (run.errors.length === 0 || known(run).length > 0);
 /** It broke before its first test. */
-const broke = (run: FileRun): boolean => run.errors.length > 0 && ran(run).length === 0;
+export const broke = (run: FileRun): boolean => run.errors.length > 0 && ran(run).length === 0;
 
 /** The tests that stopped running. Only a file with a sign of it has other commits asked. */
 export const stoppedTests = async (options: {
