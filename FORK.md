@@ -190,6 +190,7 @@ reasons are the ones they accepted.
 | `(fork) upstream-sync: an error of no file names its places, and only a host has a port`              | Merging upstream, step 5      |
 | `(fork) verify: one function without git, gh or files says what the runs come to`                     | Merging upstream, step 5      |
 | `(fork) verify: a test that stopped on Linux is named beside an error of before`                      | Merging upstream, step 5      |
+| `(fork) verify: files of a package without a report never ran, also where GitHub skipped them`        | Merging upstream, step 5      |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -5477,9 +5478,10 @@ it fails instead. The steps below are what the script encodes and what stays a p
      script side by side (`suiteWidth` in `scripts/fork/suite.ts` says how many), `t3` in four shards,
      and once from the root the test files no package runs. One that wrote no report, failed and names
      no failure, or left an error that names no test file fails `verify`: `--resume` runs it again, or
-     name it with `--dropped '<package>'`, as its line does. The name does not stand for test files:
-     those of a package that wrote no report never ran, and fail `verify` until they do. It is not
-     compared with the target.
+     name it with `--dropped '<package>'`, as its line does. A named one is not run again: what was
+     read is what is accepted. The name does not stand for test files: those of a package that wrote no
+     report never ran, also where GitHub's run has them with a skipped test, and fail `verify` until
+     they do. It is not compared with the target.
    - **Whose failure it is.** Each file that failed runs again alone; what fails twice runs once more
      at the target, in a worktree beside the checkout that it makes and removes. _New_ failures (fail
      twice here, pass there or are not there) fail `verify`: fix each in a commit and run it again. So
@@ -5519,8 +5521,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
      what breaks in silence, and `verify` fails when one of them did not run or was skipped. Add a
      test there when nothing else would show the break.
    - Each result is saved as it ends, in the git common dir. When a run is cut short, `--resume` goes
-     on from there for the same commit, and runs again what ended red with no failure to name; a new
-     commit starts over. It also removes the worktrees that run left, and stops at one that is at
+     on from there for the same commit, and runs again what ended red with no failure to name and is
+     not named with `--dropped`; a new commit starts over. It also removes the worktrees that run left, and stops at one that is at
      another commit or has changes: someone may work in it.
    - `vp run i18n:check` is expected to fail on fork keys only; see "Translation". What none of these
      reach (a live run, the build) is steps 6 and 7.
