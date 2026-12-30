@@ -133,7 +133,7 @@ const FLAGS: Readonly<Record<string, ReadonlyArray<string>>> = {
 /** Flags that stand alone; every other takes a value. */
 const SWITCHES = new Set(["--notes", "--check", "--resume"]);
 const USAGE =
-  "usage: upstream-sync.ts plan [--target <tag>] [--base <tag>] [--head <ref>] [--nightly <tag|none>] [--notes] | preview [--target <ref>] [--head <ref>] | merge --target <tag> | verify --target <tag> [--dropped <path>[::<test>]|<step>|<job>]… [--resume] | surface [--check]";
+  "usage: upstream-sync.ts plan [--target <tag>] [--base <tag>] [--head <ref>] [--nightly <tag|none>] [--notes] | preview [--target <ref>] [--head <ref>] | merge --target <tag> | verify --target <tag> [--dropped <path>[::<test>]|<step>|<job>|<package>]… [--resume] | surface [--check]";
 /** The command line read, or what is wrong with it: every word must be understood. */
 export const readArgs = (argv: ReadonlyArray<string>): Args | string => {
   const [command = "plan", ...rest] = argv;
