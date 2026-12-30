@@ -881,7 +881,9 @@ it.effect("a move sends rows only for what it last read, and none it did not rea
   const { shown, matched, read, send, layer } = moves();
   return withTrackerRows(
     Effect.gen(function* () {
-      expect(yield* send([{ id: "kept" }])).toBe("The conversation could not be read.");
+      expect(yield* send([{ id: "kept" }])).toBe(
+        "The conversation could not be read. Move it again.",
+      );
       shown.now = [{ id: "rewound" }];
       yield* read();
       shown.now = [{ id: "kept" }];
@@ -889,7 +891,9 @@ it.effect("a move sends rows only for what it last read, and none it did not rea
       expect(yield* send([{ id: "kept" }, { id: "rewound" }])).toBe("sent");
       expect(matched).toEqual([["kept", "handoff-report:0"]]);
       // Landed: nothing of the conversation stays in memory.
-      expect(yield* send([{ id: "kept" }])).toBe("The conversation could not be read.");
+      expect(yield* send([{ id: "kept" }])).toBe(
+        "The conversation could not be read. Move it again.",
+      );
     }),
   ).pipe(Effect.provide(layer));
 });
@@ -935,7 +939,9 @@ it.effect(
         yield* Effect.forEach(others, (other) => read(other));
         // Its next page alone is no reading of it.
         yield* read(threadId, 5);
-        expect(yield* send([{ id: "kept" }])).toBe("The conversation could not be read.");
+        expect(yield* send([{ id: "kept" }])).toBe(
+          "The conversation could not be read. Move it again.",
+        );
       }),
     ).pipe(Effect.provide(layer));
   },
