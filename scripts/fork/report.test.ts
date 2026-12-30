@@ -52,6 +52,7 @@ const LATER = "await new Promise((resolve) => setTimeout(resolve, 100));";
 describe("the fork's reporter in a real Vitest", () => {
   it("gives every error of a file by itself, whole, and names each test by its end", () => {
     const { status, files, homeless } = report({
+      "helper.ts": 'export const check = () => {\n  throw new Error("of a helper");\n};',
       "all.test.ts": `${IMPORTS}
 describe("group", () => {
   beforeAll(() => { throw new Error("its hook"); });
@@ -63,6 +64,9 @@ it.todo("is todo");
 it("checks twice", () => {
   expect.soft([1]).toEqual([2]);
   expect.soft("a").toBe("b");
+});
+it("fails in a helper", async () => {
+  (await import("./helper.ts")).check();
 });
 it("has a cause", () => {
   throw new Error("in " + import.meta.filename + "\\nand below", { cause: new Error("why") });
@@ -97,15 +101,17 @@ it("passes", async () => {
               'Expected: "b"\nReceived: "a"',
             ].join("\n"),
           },
+          // The line in this file, not the helper's own.
+          { test: "fails in a helper", message: "Error: of a helper (line 14)" },
           {
             test: "has a cause",
-            message: "Error: in all.test.ts\nand below (line 14)\nCaused by: Error: why (line 14)",
+            message: "Error: in all.test.ts\nand below (line 17)\nCaused by: Error: why (line 17)",
           },
         ],
         errors: [
           'in "group": Error: its hook (line 3)',
-          "outside every test: Error: loose (line 17)",
-          "outside every test: Error: loose (line 18)",
+          "outside every test: Error: loose (line 20)",
+          "outside every test: Error: loose (line 21)",
         ],
       },
       "broken.test.ts": { ...none, errors: ["Error: it does not load (line 1)"] },
