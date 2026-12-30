@@ -313,6 +313,8 @@ if (args[0] === "i") {
         // And in every run.
         if (how === "leaves") homeless.push("Error: loose");
         const test = [...group, title].join(" > ");
+        // A layer above it breaks and keeps it from running.
+        if (how === "under") { run.errors.push('in "layer": Error: it dies'); run.unrun.push(test); continue; }
         // gated is skipped where the checkout holds a file \`gate\`.
         if (fails) run.failed.push({ test, message: "Error: " + (how === "why" ? why() : title) });
         else run[how === "skip" || (how === "gated" && fs.existsSync(path.join(root, "gate"))) ? "skipped" : "passed"].push(test);

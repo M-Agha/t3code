@@ -25,6 +25,7 @@ import {
   cleanUpOnExit,
   freshProgress,
   idle,
+  keyOf,
   nodeEnv,
   requireVp,
   runChild,
@@ -516,6 +517,7 @@ export const verifyMerge = async (options: {
     textAt,
     at: elsewhere,
     ask,
+    asked: (at, its) => progress.asked[at.sha]?.[keyOf(its)],
     askAll: togetherAsker(progress, save, beside, ask),
     dropped,
   });
