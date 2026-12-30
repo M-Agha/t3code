@@ -47,8 +47,9 @@ export const followPull = (element: HTMLElement, side: SwipeSide, isPopup: boole
   paint(element);
   return () => {
     followers.delete(element);
-    // A turn later: React's development build takes a new element's ref off and on again.
-    if (isPopup) queueMicrotask(() => popupAt(side) ?? endPull(side));
+    // A turn later: React's development build takes a new element's ref off and on again. Another
+    // popup there is another sheet, which no finger has.
+    if (isPopup) queueMicrotask(() => popupAt(side) === element || endPull(side));
   };
 };
 
@@ -66,11 +67,14 @@ const settlePull = (side: SwipeSide) => {
 
 /** As the sheet's button would: to its first control, or to itself, unless it has the focus already. */
 const focusInto = (popup: HTMLElement | null) => {
-  if (!popup || popup.contains(document.activeElement)) return;
-  const control = [...popup.querySelectorAll<HTMLElement>("*")].find(
-    (it) => it.tabIndex >= 0 && !it.matches(":disabled") && it.checkVisibility(),
-  );
-  (control ?? popup).focus();
+  if (!popup) return;
+  const hasFocus = () => popup.contains(document.activeElement);
+  for (const element of popup.querySelectorAll<HTMLElement>("*")) {
+    if (hasFocus()) return;
+    // What is hidden or disabled takes no focus: then the next one is asked.
+    if (element.tabIndex >= 0) element.focus();
+  }
+  if (!hasFocus()) popup.focus();
 };
 
 /** The phase of a sheet's pull, for its popup, whose own slide ends it. */

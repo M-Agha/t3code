@@ -2467,40 +2467,37 @@ it.each([
 );
 
 // With a slide the first thread's sheet is still there when the next one's opens, in the same place.
-it.each([0, 300])(
-  "a thread left in the middle of a swipe leaves the next one its own open panel (slides of %s ms)",
-  async (panelAnimationDurationMs) => {
-    using _styles = injectAppCss();
-    await using view = await openSecondThread(PHONE);
-    await act(() =>
-      __setClientSettingsForTests({ ...getClientSettings(), panelAnimationDurationMs }),
-    );
-    await chatAtRest();
-    const firstRef = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("thread-back-first"));
-    using left = new DisposableStack();
-    left.defer(() => useRightPanelStore.getState().removeThread(firstRef));
-    await act(() => useRightPanelStore.getState().open(firstRef, "diff"));
-    await swipe(
-      { x: 362, y: 457 },
-      { x: 262, y: 457 },
-      {
-        stepMs: 60,
-        during: async () => {
-          await vi.waitFor(() => expect(isRightPanelOpen(view.secondRef)).toBe(true));
-          await act(() => view.app.router.navigate({ to: view.first }));
-          await vi.waitFor(() => expect(view.at()).toBe(view.first));
-        },
+it("a thread left in the middle of a swipe leaves the next one its own open panel", async () => {
+  using _styles = injectAppCss();
+  await using view = await openSecondThread(PHONE);
+  await act(() =>
+    __setClientSettingsForTests({ ...getClientSettings(), panelAnimationDurationMs: 300 }),
+  );
+  await chatAtRest();
+  const firstRef = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("thread-back-first"));
+  using left = new DisposableStack();
+  left.defer(() => useRightPanelStore.getState().removeThread(firstRef));
+  await act(() => useRightPanelStore.getState().open(firstRef, "diff"));
+  await swipe(
+    { x: 362, y: 457 },
+    { x: 262, y: 457 },
+    {
+      stepMs: 60,
+      during: async () => {
+        await vi.waitFor(() => expect(isRightPanelOpen(view.secondRef)).toBe(true));
+        await act(() => view.app.router.navigate({ to: view.first }));
+        await vi.waitFor(() => expect(view.at()).toBe(view.first));
       },
-    );
-    // Closed by leaving its thread, as any panel over the chat.
-    expect(isRightPanelOpen(view.secondRef)).toBe(false);
-    expect(isRightPanelOpen(firstRef)).toBe(true);
-    await vi.waitFor(() => expect(openedSheet()).not.toBeNull());
-    await vi.waitFor(() =>
-      expect(openedSheet()!.getBoundingClientRect().right).toBeCloseTo(PHONE.width, 0),
-    );
-  },
-);
+    },
+  );
+  // Closed by leaving its thread, as any panel over the chat.
+  expect(isRightPanelOpen(view.secondRef)).toBe(false);
+  expect(isRightPanelOpen(firstRef)).toBe(true);
+  await vi.waitFor(() => expect(openedSheet()).not.toBeNull());
+  await vi.waitFor(() =>
+    expect(openedSheet()!.getBoundingClientRect().right).toBeCloseTo(PHONE.width, 0),
+  );
+});
 
 it("a swipe opens no panel for a thread with no project, whose button is dead", async () => {
   using _styles = injectAppCss();

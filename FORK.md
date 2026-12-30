@@ -159,6 +159,7 @@ reasons are the ones they accepted.
 | `(fork) phone: a swipe leaves an open panel, its Back and the message box's focus alone`              | Tundra on the phone           |
 | `(fork) tests: the opening swipe's last unheld checks have a case each`                               | Tundra on the phone           |
 | `(fork) phone: the opening swipe measures the pull alone, and a sheet takes the focus plainly`        | Tundra on the phone           |
+| `(fork) phone: a pull ends with its own popup, and the sheet's focus tries what takes it`             | Tundra on the phone           |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |

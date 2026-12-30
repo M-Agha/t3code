@@ -1,6 +1,6 @@
 // Fork (Tundra on the phone), "A swipe opens a sheet" (FORK.md): whose finger it is. Real touches
 // through CDP, so the browser's own scrolling and pointer cancels take part.
-import { type ReactNode, useState } from "react";
+import { Fragment, type ReactNode, StrictMode, useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page } from "vite-plus/test/browser";
 
@@ -19,6 +19,7 @@ function TestSheet({
   isDrawn,
   durationMs,
   content,
+  startsOpen,
 }: {
   side: SwipeSide;
   heard: Heard;
@@ -26,8 +27,9 @@ function TestSheet({
   isDrawn: boolean;
   durationMs: number | undefined;
   content: ReactNode;
+  startsOpen: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(startsOpen);
   const change = (next: boolean) => {
     heard(next ? "open" : "close", side);
     setOpen(next);
@@ -81,6 +83,7 @@ function TestPage({
   content: ReactNode;
 }) {
   const [isDrawn, setDrawn] = useState(!drawsLate);
+  const [hasLeft, setHasLeft] = useState(false);
   return (
     <div data-slot="sidebar-wrapper" className="flex h-dvh flex-col gap-2">
       <div data-testid="chat" className="min-h-0 flex-1 overflow-y-auto">
@@ -119,8 +122,17 @@ function TestPage({
       <button type="button" data-testid="undraw" onClick={() => setDrawn(false)}>
         Take away
       </button>
+      <button type="button" data-testid="leave" onClick={() => setHasLeft(true)}>
+        To a page whose left sheet is open
+      </button>
       {(["left", "right"] as const).map((side) => (
-        <TestSheet key={side} side={side} isDrawn={isDrawn} {...props} />
+        <TestSheet
+          key={`${side} ${hasLeft}`}
+          side={side}
+          isDrawn={isDrawn}
+          startsOpen={hasLeft && side === "left"}
+          {...props}
+        />
       ))}
     </div>
   );
@@ -133,6 +145,8 @@ async function openPage(
     /** The sheets are drawn only once "Draw" is pressed, as a panel still being loaded. */
     readonly drawsLate?: boolean;
     readonly durationMs?: number;
+    /** As the app is run in development. */
+    readonly strict?: boolean;
     /** In each sheet. */
     readonly content?: ReactNode;
   } = {},
@@ -145,16 +159,19 @@ async function openPage(
   stack.use(await emulateDevice(options.touch === false ? DESKTOP : PHONE, options));
   const heard = vi.fn<Heard>();
   const presses = { onPress: vi.fn(), onCancel: vi.fn() };
+  const Mode = options.strict ? StrictMode : Fragment;
   stack.use(
     await render(
-      <TestPage
-        heard={heard}
-        {...presses}
-        keepMounted={options.keepMounted ?? false}
-        drawsLate={options.drawsLate ?? false}
-        durationMs={options.durationMs}
-        content={options.content}
-      />,
+      <Mode>
+        <TestPage
+          heard={heard}
+          {...presses}
+          keepMounted={options.keepMounted ?? false}
+          drawsLate={options.drawsLate ?? false}
+          durationMs={options.durationMs}
+          content={options.content}
+        />
+      </Mode>,
     ),
   );
   const part = (id: string) => page.getByTestId(id).element();
@@ -226,6 +243,12 @@ it.each([
   await vi.waitFor(() => expect(view.popup()!.getAnimations()).toHaveLength(0));
   expect(view.drawn()[side]).toBe(side === "left" ? 0 : PHONE.width);
   expect(view.said()).toEqual([`open ${side}`, `opened ${side}`]);
+});
+
+it("in development, where React takes each new ref off and on again, it opens as well", async () => {
+  await using view = await openPage({ strict: true });
+  await view.move("chat", 240, 0, { stepMs: 8 });
+  expect(view.said()).toEqual(["open left", "opened left"]);
 });
 
 it("a sheet pulled further than it is wide stops at the screen's edge", async () => {
@@ -336,12 +359,17 @@ it("a sheet that stays open has the focus on its first control that can take it"
       <button type="button" className="hidden">
         Unseen
       </button>
+      <button type="button" className="invisible">
+        Invisible
+      </button>
+      <div tabIndex={-1}>By script alone</div>
       <button type="button" disabled>
         Dead
       </button>
       <button type="button" data-testid="first">
         First
       </button>
+      <button type="button">Second</button>
     </>
   );
   await using view = await openPage({ content });
@@ -372,6 +400,19 @@ it("a sheet taken away under the finger is undone at the lift, however far the f
     },
   });
   await vi.waitFor(() => expect(view.said()).toEqual(["open left", "close left"]));
+});
+
+it("a sheet that is open in another's place by the lift stays open", async () => {
+  await using view = await openPage();
+  await view.move("chat", 90, 0, {
+    stepMs: 40,
+    during: async () => {
+      await vi.waitFor(() => expect(view.popup()).toBeDefined());
+      await view.press("leave");
+    },
+  });
+  await view.expectOpen();
+  expect(view.said()).toEqual(["open left", "close left"]);
 });
 
 it.each([
