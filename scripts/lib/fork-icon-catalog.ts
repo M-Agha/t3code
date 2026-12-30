@@ -4,10 +4,10 @@ import * as Schema from "effect/Schema";
 
 export class IconCatalogRenamedError extends Schema.TaggedError<IconCatalogRenamedError>()(
   "IconCatalogRenamedError",
-  { problem: Schema.String },
+  { cause: Schema.Defect() },
 ) {
   override get message(): string {
-    return `Upstream's Mac config no longer names its icon catalog as it did, so it would ship T3 Code's icon in Tundra: ${this.problem} (FORK.md, "Tundra branding").`;
+    return `Upstream's Mac config no longer names its icon catalog in extraResources and extendInfo.CFBundleIconName, so Tundra would ship T3 Code's icon (FORK.md, "Tundra branding").`;
   }
 }
 
@@ -31,7 +31,7 @@ const decodeMac = Schema.decodeUnknownEffect(
  */
 export const withoutIconCatalog = Effect.fn("withoutIconCatalog")(function* (upstreamMac: unknown) {
   const { extraResources, extendInfo, ...mac } = yield* decodeMac(upstreamMac).pipe(
-    Effect.mapError((cause) => new IconCatalogRenamedError({ problem: cause.message })),
+    Effect.mapError((cause) => new IconCatalogRenamedError({ cause })),
   );
   const { CFBundleIconName: _, ...info } = extendInfo;
   return {

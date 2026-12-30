@@ -112,7 +112,8 @@ it.layer(NodeServices.layer)("build-desktop-artifact, the fork's build", (it) =>
           extendInfo: { CFBundleIconFile: "AppIcon" },
         }).pipe(Effect.flip);
         assert.instanceOf(error, IconCatalogRenamedError);
-        assert.include(error.message, 'at ["extendInfo"]["CFBundleIconName"]');
+        assert.include(error.message, "extraResources and extendInfo.CFBundleIconName");
+        assert.include(String(error.cause), 'at ["extendInfo"]["CFBundleIconName"]');
       }),
   );
 
