@@ -21,9 +21,11 @@ const usePullStore = create<{ readonly pull: Pull | null }>(() => ({ pull: null 
 export const usePullPhase = (side: SwipeSide | null): PullPhase | null =>
   usePullStore(({ pull }) => (pull?.side === side ? pull.phase : null));
 
-/** Whether a sheet is open under a finger that may still let it go: it owns no history step yet. */
-export const useSheetUndecided = (): boolean =>
-  usePullStore(({ pull }) => pull !== null && pull.phase !== "opening");
+/** Whether the sheet at `side` is open under a finger that may still let it go. */
+export const useSheetUndecided = (side: SwipeSide | null): boolean => {
+  const phase = usePullPhase(side);
+  return phase !== null && phase !== "opening";
+};
 
 /** What follows the finger, by variables of its own: each drawn sheet's popup and its backdrop. */
 const followers = new Map<HTMLElement, { readonly side: SwipeSide; readonly isPopup: boolean }>();
@@ -62,12 +64,23 @@ const settlePull = (side: SwipeSide) => {
   if (pull.phase === "closing") pull.close();
 };
 
+/** As the sheet's button would: to its first control, or to itself, unless it has the focus already. */
+const focusInto = (popup: HTMLElement | null) => {
+  if (!popup || popup.contains(document.activeElement)) return;
+  const control = [...popup.querySelectorAll<HTMLElement>("*")].find(
+    (it) => it.tabIndex >= 0 && !it.matches(":disabled") && it.checkVisibility(),
+  );
+  // Still sliding in: scrolled to, it would jump.
+  (control ?? popup).focus({ preventScroll: true });
+};
+
 /** The phase of a sheet's pull, for its popup, whose own slide ends it. */
 export function usePulledPopup(side: SwipeSide, popup: RefObject<HTMLElement | null>) {
   const phase = usePullPhase(side);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- waits for the browser's own transition, which has no event where there is none to run
   useEffect(() => {
     if (phase === null || phase === "following") return;
+    if (phase === "opening") focusInto(popup.current);
     let isCurrent = true;
     const slides = popup.current?.getAnimations() ?? [];
     void Promise.allSettled(slides.map(({ finished }) => finished)).then(() => {
@@ -148,15 +161,23 @@ function isFree(event: PointerEvent, page: Element): boolean {
 
 interface Opener {
   readonly side: SwipeSide;
-  /** What its button does, as far as `close` can take it back. */
-  readonly open: () => void;
-  readonly close: () => void;
-  /** The rest, once the finger has let go of an open sheet. */
-  readonly opened: () => void;
+  /** What its button does, as far as it can be taken back. The answer is about what this opened. */
+  readonly open: () => {
+    readonly undo: () => void;
+    /** The rest, once the finger has let go of an open sheet. */
+    readonly stayed: () => void;
+  };
+  /** Whose sheet it is, where the page can go to another one's under the finger. */
+  readonly owner?: string | undefined;
 }
 
 /** From the move that decided: the sheet follows the finger pressed at `from` until it lifts. */
-function follow(event: TouchEvent, from: PointerEvent, { side, open, close, opened }: Opener) {
+function follow(
+  event: TouchEvent,
+  from: PointerEvent,
+  { side, open }: Opener,
+  isSameOwner: () => boolean,
+) {
   const [finger] = event.changedTouches;
   const [target] = event.composedPath();
   if (!finger || !target) return;
@@ -169,8 +190,10 @@ function follow(event: TouchEvent, from: PointerEvent, { side, open, close, open
     [...changedTouches].find(({ identifier }) => identifier === finger.identifier);
 
   show({ "--pull": 0, "--pull-rest": 1 });
-  usePullStore.setState({ pull: { side, phase: "following", close } });
-  open();
+  // Said first, or the sheet would take the focus and a history step as it opens.
+  const pull: Pull = { side, phase: "following", close: () => opened.undo() };
+  usePullStore.setState({ pull });
+  const opened = open();
 
   // On what was touched, not on the page: once React takes that away, its events go nowhere else.
   const gesture = new AbortController();
@@ -185,6 +208,11 @@ function follow(event: TouchEvent, from: PointerEvent, { side, open, close, open
     const touch = sameFinger(end);
     if (!touch) return;
     gesture.abort();
+    // Its sheet went away under the finger, or shows another thread's panel by now, which stays.
+    if (usePullStore.getState().pull !== pull || !isSameOwner()) {
+      opened.undo();
+      return endPull(side);
+    }
     const distance = pulledBy(touch);
     const speed = distance / (end.timeStamp - startedAt);
     const isFarOrFast = distance > width() / 2 || (speed >= FLICK && distance >= width() * LEAST);
@@ -193,8 +221,8 @@ function follow(event: TouchEvent, from: PointerEvent, { side, open, close, open
     // The system takes a finger for its own gesture with a touchcancel: then nothing opens.
     const stays = end.type === "touchend" && isFarOrFast && isSideways;
     if (stays) show({ "--pull-rest": 1 - Math.min(0.9, distance / width()) });
-    usePullStore.setState({ pull: { side, phase: stays ? "opening" : "closing", close } });
-    if (stays) opened();
+    usePullStore.setState({ pull: { ...pull, phase: stays ? "opening" : "closing" } });
+    if (stays) opened.stayed();
     if (popupAt(side)?.offsetWidth) return;
     settlePull(side);
     endPull(side);
@@ -219,17 +247,20 @@ function follow(event: TouchEvent, from: PointerEvent, { side, open, close, open
  * the page's thread to start, and it is here only while a sheet can open.
  */
 export function useSwipeOpensSheet(
-  { side, ...actions }: Opener,
+  opener: Opener,
   {
     enabled,
     isOffered,
-  }: { readonly enabled: boolean; readonly isOffered?: (page: Element) => boolean },
+  }: {
+    readonly enabled: boolean;
+    readonly isOffered?: (page: Element, touched: Node) => boolean;
+  },
 ): void {
   const coarsePointer = useMediaQuery({ pointer: "coarse" });
   const listening = enabled && coarsePointer;
-  const open = useEffectEvent(actions.open);
-  const close = useEffectEvent(actions.close);
-  const opened = useEffectEvent(actions.opened);
+  const { side } = opener;
+  const open = useEffectEvent(opener.open);
+  const currentOwner = useEffectEvent(() => opener.owner);
   const offered = useEffectEvent(isOffered ?? (() => true));
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- native touch listeners on the page: React's own are passive and cannot hold a scroll off
@@ -238,8 +269,8 @@ export function useSwipeOpensSheet(
     if (!listening || !page) return;
     let pressed: PointerEvent | null = null;
     const onDown = (event: Event) => {
-      if (!(event instanceof PointerEvent)) return;
-      pressed = isFree(event, page) && offered(page) ? event : null;
+      if (!(event instanceof PointerEvent) || !(event.target instanceof Node)) return;
+      pressed = isFree(event, page) && offered(page, event.target) ? event : null;
     };
     const onMove = (event: Event) => {
       if (!pressed || !(event instanceof TouchEvent)) return;
@@ -258,12 +289,8 @@ export function useSwipeOpensSheet(
       releasePointer(event.composedPath()[0] ?? page, from);
       // Here, not only where the touch landed: that may be the page itself, whose listeners are set.
       event.preventDefault();
-      follow(event, from, {
-        side,
-        open: () => open(),
-        close: () => close(),
-        opened: () => opened(),
-      });
+      const owner = currentOwner();
+      follow(event, from, { side, open: () => open() }, () => currentOwner() === owner);
     };
     page.addEventListener("pointerdown", onDown, { capture: true, passive: true });
     page.addEventListener("touchmove", onMove, { capture: true, passive: false });

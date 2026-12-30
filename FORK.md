@@ -156,6 +156,7 @@ reasons are the ones they accepted.
 | `(fork) phone: a swipe over the page opens the threads or the right panel`                            | Tundra on the phone           |
 | `(fork) phone: the opening swipe drops four checks that did nothing`                                  | Tundra on the phone           |
 | `(fork) phone: a scroll, a jab, a zoomed page and a second finger open no sheet`                      | Tundra on the phone           |
+| `(fork) phone: a swipe leaves an open panel, its Back and the message box's focus alone`              | Tundra on the phone           |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
@@ -3739,7 +3740,14 @@ Safari: what only a device can show is in each item.
   `chat/useSwipeOpensPanel.ts` give it the two sheets, and `swipe-sheet.tsx` draws a pulled one.
   - The sheet's owner opens it as soon as the finger is the swipe's, so a panel that is not mounted
     while closed is there to follow. `useBackClosesSheet` takes its history step only once the finger
-    has let go of an open sheet (`useSheetUndecided`), so a swipe that springs back leaves none.
+    has let go of an open sheet (`useSheetUndecided`), so a swipe that springs back leaves none. Only
+    the pulled sheet waits: a maximized panel under the threads keeps its own step.
+  - Until then the focus stays where it is, so a pull that springs back leaves the message box open and
+    the phone its keyboard. A sheet that stays open takes it as its button would have it.
+  - The panel's swipe starts in the chat the panel belongs to and needs that chat's own button. So it
+    does nothing on the threads beside the chat (an upright iPad), over a side chat, which is drawn in
+    its parent's panel, or over an open panel. A thread left under the finger (`owner`) loses the panel
+    the swipe opened, and the next one's panel is let be.
   - A finger is the swipe's when it goes sideways at least twice as far as up or down
     (`HistorySwipeNavigation`'s rule) at its first real move. That is decided once: a scroll that turns
     sideways stays a scroll. The chat hears nothing of a swipe, or it would stop following a reply, and

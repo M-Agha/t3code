@@ -105,6 +105,7 @@ const serverInput: Input = {
   pendingHandoff: null,
   pendingHandoffSelection: null,
   freshSessionPending: false,
+  workspaceLayoutElement: null,
 };
 /** A new thread's draft: it has a thread to show, as ChatView gives it one, and no shell. */
 const draftInput: Input = { ...serverInput, routeKind: "draft", serverThread: null };

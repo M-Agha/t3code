@@ -1298,6 +1298,8 @@ async function openSecondThread(
     /** The second thread's project is gone. */
     readonly noProject?: boolean;
     readonly turns?: number;
+    /** A side chat of the second thread. */
+    readonly sideChat?: ForkFakeThread;
     /** The items the server sends at first; the older ones come as a page. */
     readonly kept?: number;
   } = {},
@@ -1312,7 +1314,7 @@ async function openSecondThread(
   try {
     stack.use(
       installFakeEnvironment(
-        [first, second],
+        [first, second, ...(options.sideChat ? [options.sideChat] : [])],
         options.settings ? { settings: options.settings } : undefined,
       ),
     );
@@ -2340,6 +2342,162 @@ it.each([
     for (const slide of slides) slide.finish();
     await view.back();
     await vi.waitFor(() => expect(view.at()).toBe(view.first));
+  },
+);
+
+/** From one side of the phone to the other, at the height of its middle. */
+const acrossPhone = (to: "left" | "right") => {
+  const [left, right] = [50, 362];
+  return swipe(
+    { x: to === "left" ? right : left, y: 457 },
+    { x: to === "left" ? left : right, y: 457 },
+    { stepMs: 8 },
+  );
+};
+
+it("the threads swiped open over a maximized panel leave it its own Back", async () => {
+  using uses = recordUses();
+  const { view } = await openMaximizedPins(PHONE);
+  expect(view.index()).toBe(2);
+  await acrossPhone("right");
+  await vi.waitFor(() => expect(mobileSidebarOpen()).toBe(true));
+  await vi.waitFor(() => expect(view.index()).toBe(3));
+  await restingSheet();
+  await view.back();
+  await vi.waitFor(() => expect(mobileSidebarOpen()).toBe(false));
+  expect(isRightPanelOpen(view.secondRef)).toBe(true);
+  expect(maximized()).toBe(true);
+  expect(view.index()).toBe(2);
+  await view.back();
+  await vi.waitFor(() => expect(isRightPanelOpen(view.secondRef)).toBe(false));
+  expect(view.at()).toBe(view.second);
+  await vi.waitFor(() =>
+    expect(uses.counted()).toMatchObject({ "phone-swipe-threads": 1, "phone-sheet-back": 2 }),
+  );
+});
+
+it("a swipe to the left over a maximized panel leaves it as it is", async () => {
+  using uses = recordUses();
+  const { view } = await openMaximizedPins(PHONE);
+  await acrossPhone("left");
+  expect(isRightPanelOpen(view.secondRef)).toBe(true);
+  expect(maximized()).toBe(true);
+  expect(uses.counted()).not.toHaveProperty("phone-swipe-panel");
+});
+
+it("a swipe to the left over a side chat leaves the panel it is drawn in", async () => {
+  using _styles = injectAppCss();
+  using uses = recordUses();
+  const second = ThreadId.make("thread-with-side-chat");
+  const sideChat = { ...threadWithHistory("thread-swiped-side-chat", 1), sideChatOf: second };
+  await using view = await openSecondThread(PHONE, { second, sideChat });
+  using left = new DisposableStack();
+  left.defer(() => useRightPanelStore.getState().removeThread(view.secondRef));
+  await act(() => {
+    useRightPanelStore.getState().openThread(view.secondRef, sideChat.id);
+    useRightPanelStore.getState().setMaximized(view.secondRef, true);
+  });
+  await expect.element(page.getByText(`Answer 0 for ${sideChat.id}.`)).toBeVisible();
+  await vi.waitFor(() => expect(maximized()).toBe(true));
+  const under = document.elementFromPoint(362, 457);
+  expect(under?.closest('[data-testid="side-thread-pane"]')).not.toBeNull();
+  await acrossPhone("left");
+  expect(isRightPanelOpen(view.secondRef)).toBe(true);
+  expect(maximized()).toBe(true);
+  expect(uses.counted()).toEqual({});
+});
+
+it("on an upright iPad a swipe over the threads beside the chat opens no panel", async () => {
+  using _styles = injectAppCss();
+  await using view = await openSecondThread(IPAD_PORTRAIT);
+  await chatAtRest();
+  const threads = document.querySelector('[data-slot="sidebar-container"]')!;
+  const { right } = threads.getBoundingClientRect();
+  const from = { x: right - 20, y: 590 };
+  expect(threads.contains(document.elementFromPoint(from.x, from.y))).toBe(true);
+  await swipe(from, { x: 30, y: 590 }, { stepMs: 8 });
+  expect(isRightPanelOpen(view.secondRef)).toBe(false);
+  expect(openedSheet()).toBeNull();
+});
+
+it.each([
+  ["threads", "Toggle main sidebar", 50, 362],
+  ["panel", "Toggle right panel", 362, 50],
+] as const)(
+  "the message box keeps the focus until the swiped %s stay open",
+  async (which, button, from, to) => {
+    using _styles = injectAppCss();
+    await using view = await openSecondThread(PHONE);
+    await chatAtRest();
+    // What the button gives the focus to.
+    await page.getByRole("button", { name: button }).first().click();
+    await restingSheet();
+    await vi.waitFor(() => expect(openedSheet()!.contains(document.activeElement)).toBe(true));
+    const focused = () => {
+      const element = document.activeElement!;
+      return `${element.tagName} ${element.ariaLabel ?? element.textContent}`;
+    };
+    const byButton = focused();
+    await view.back();
+    await vi.waitFor(() => expect(openedSheet()).toBeNull());
+
+    const box = page.getByTestId("composer-editor");
+    // Closed until a tap: it has the focus as long as it is open.
+    await tap(centreOf(document.querySelector("[data-chat-composer-mobile-collapsed=true]")!));
+    await expect.element(box).toHaveFocus();
+    await swipe(
+      { x: from, y: 300 },
+      { x: from + (to - from) * 0.3, y: 300 },
+      {
+        stepMs: 60,
+        during: async () => {
+          await vi.waitFor(() => expect(openedSheet()).not.toBeNull());
+          await expect.element(box).toHaveFocus();
+        },
+      },
+    );
+    await vi.waitFor(() => expect(openedSheet()).toBeNull());
+    expect(sheetOpen[which](view)).toBe(false);
+    await expect.element(box).toHaveFocus();
+
+    await swipe({ x: from, y: 300 }, { x: to, y: 300 }, { stepMs: 8 });
+    await restingSheet();
+    await vi.waitFor(() => expect(focused()).toBe(byButton));
+  },
+);
+
+// With a slide the first thread's sheet is still there when the next one's opens, in the same place.
+it.each([0, 300])(
+  "a thread left under the finger loses the panel the swipe opened, and the next keeps its own (slides of %s ms)",
+  async (panelAnimationDurationMs) => {
+    using _styles = injectAppCss();
+    await using view = await openSecondThread(PHONE);
+    await act(() =>
+      __setClientSettingsForTests({ ...getClientSettings(), panelAnimationDurationMs }),
+    );
+    await chatAtRest();
+    const firstRef = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("thread-back-first"));
+    using left = new DisposableStack();
+    left.defer(() => useRightPanelStore.getState().removeThread(firstRef));
+    await act(() => useRightPanelStore.getState().open(firstRef, "diff"));
+    await swipe(
+      { x: 362, y: 457 },
+      { x: 262, y: 457 },
+      {
+        stepMs: 60,
+        during: async () => {
+          await vi.waitFor(() => expect(isRightPanelOpen(view.secondRef)).toBe(true));
+          await act(() => view.app.router.navigate({ to: view.first }));
+          await vi.waitFor(() => expect(view.at()).toBe(view.first));
+        },
+      },
+    );
+    expect(isRightPanelOpen(view.secondRef)).toBe(false);
+    expect(isRightPanelOpen(firstRef)).toBe(true);
+    await vi.waitFor(() => expect(openedSheet()).not.toBeNull());
+    await vi.waitFor(() =>
+      expect(openedSheet()!.getBoundingClientRect().right).toBeCloseTo(PHONE.width, 0),
+    );
   },
 );
 

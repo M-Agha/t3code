@@ -68,11 +68,13 @@ export const useForkChatView = (input: {
   readonly pendingHandoff: object | null;
   readonly pendingHandoffSelection: CacheInput["selection"];
   readonly freshSessionPending: boolean;
+  /** The chat with its panel and that one's button, which a side chat has none of. */
+  readonly workspaceLayoutElement: Element | null;
 }) => {
   const { activeThread, activeThreadRef, composerRef, serverThread, serverProjection } = input;
   const isServerThread = serverThread !== null;
   const gt = useGT();
-  useSwipeOpensPanel(activeThreadRef);
+  useSwipeOpensPanel(activeThreadRef, input.workspaceLayoutElement);
 
   // The watermark at open, for the timeline's "New" divider.
   const unreadMarker = useUnreadMarker(

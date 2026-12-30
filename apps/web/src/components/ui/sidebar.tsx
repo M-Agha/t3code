@@ -327,7 +327,11 @@ function Sidebar({
   const { isMobile, state, openMobile, setOpenMobile, setMobileSheetMounted } = useSidebar();
   const gt = useGT();
   // Fork (Tundra on the phone): Back closes the phone's sidebar sheet and stays on the page.
-  useBackClosesSheet(isMobile && collapsible !== "none" && openMobile, () => setOpenMobile(false));
+  useBackClosesSheet(
+    isMobile && collapsible !== "none" && openMobile,
+    () => setOpenMobile(false),
+    side,
+  );
   useSwipeOpensSidebar(side, isMobile && collapsible !== "none" && !openMobile, setOpenMobile);
   // Not usePanelAnimationSettings: its navigation suppression would snap the sheet shut mid-exit when an item navigates.
   const panelAnimationDurationMs = useClientSettings(

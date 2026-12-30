@@ -1,5 +1,6 @@
 // Fork (Tundra on the phone): the page's swipe to the left does what "Toggle right panel" does.
 // FORK.md, "Tundra on the phone", "A swipe opens a sheet".
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import { countUse } from "../../forkUse";
@@ -9,7 +10,12 @@ import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPane
 import { dockFloatingPreviewInPanel } from "../preview/agentOpenedPreviews";
 import { useSwipeOpensSheet } from "../ui/swipe-open";
 
-export function useSwipeOpensPanel(threadRef: ScopedThreadRef | null): void {
+/**
+ * `chat` is this chat's whole area. The swipe starts in it, so not on the threads beside it on an
+ * upright iPad, nor for a pop-out, which lies in another window; and it needs that chat's own button:
+ * a side chat, drawn in its parent's panel, has none, and a thread with no project a dead one.
+ */
+export function useSwipeOpensPanel(threadRef: ScopedThreadRef | null, chat: Element | null): void {
   const coversChat = useRightPanelSheetLayout();
   const isOpen = useRightPanelStore(
     ({ byThreadKey }) => selectThreadRightPanelState(byThreadKey, threadRef).isOpen,
@@ -17,24 +23,28 @@ export function useSwipeOpensPanel(threadRef: ScopedThreadRef | null): void {
   useSwipeOpensSheet(
     {
       side: "right",
+      owner: threadRef ? scopedThreadKey(threadRef) : undefined,
       open: () => {
         if (threadRef) useRightPanelStore.getState().toggleVisibility(threadRef);
-      },
-      // The store's close alone: the button's (closeRightPanel.ts) floats the browser the panel shows.
-      close: () => {
-        if (threadRef) useRightPanelStore.getState().close(threadRef);
-      },
-      opened: () => {
-        if (!threadRef) return;
-        countUse("phone-swipe-panel");
-        dockFloatingPreviewInPanel(threadRef);
-        focusActivePanelTerminal(threadRef);
+        return {
+          // The store's close alone: the button's (closeRightPanel.ts) floats the panel's browser.
+          undo: () => {
+            if (threadRef) useRightPanelStore.getState().close(threadRef);
+          },
+          stayed: () => {
+            if (!threadRef) return;
+            countUse("phone-swipe-panel");
+            dockFloatingPreviewInPanel(threadRef);
+            focusActivePanelTerminal(threadRef);
+          },
+        };
       },
     },
     {
       enabled: coversChat && threadRef !== null && !isOpen,
-      // A chat drawn inside a panel has no button for one, and a thread with no project a dead one.
-      isOffered: (page) => page.querySelector("[data-right-panel-toggle]:enabled") !== null,
+      isOffered: (_, touched) =>
+        chat?.contains(touched) === true &&
+        chat.querySelector("[data-right-panel-toggle]:enabled") !== null,
     },
   );
 }

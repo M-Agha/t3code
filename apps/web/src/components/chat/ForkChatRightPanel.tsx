@@ -14,7 +14,7 @@ export const ForkChatRightPanel = (props: ComponentProps<typeof ChatRightPanel>)
   const coversChat = useRightPanelSheetLayout();
   // A closed panel is still drawn while it slides out: its step goes at once.
   const open = props.open === true && coversChat;
-  useBackClosesSheet(open, props.onCloseSheet);
+  useBackClosesSheet(open, props.onCloseSheet, "right");
   useCloseOnNavigation(open, props.onCloseSheet);
   return <ChatRightPanel {...props} />;
 };

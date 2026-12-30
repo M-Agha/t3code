@@ -25,6 +25,7 @@ import {
   type SwipeSide,
   usePulledPopup,
   usePullPhase,
+  useSheetUndecided,
 } from "./swipe-open";
 
 /** The edge the enclosing sheet can be swiped to, or null where it is upstream's plain sheet. */
@@ -125,8 +126,9 @@ function SwipePopup({
       className={
         phase ? cn(className, PULLED_CLASS[phase], PULLED_POPUP_CLASS[side][phase]) : className
       }
-      // The first control, as in the plain sheet; the drawer's own default is the popup.
-      initialFocus
+      // The first control, as in the plain sheet; the drawer's own default is the popup. Not while a
+      // finger may still let it go: the message box would lose the focus, and the phone its keyboard.
+      initialFocus={!useSheetUndecided(side)}
       // No CloseOnBack: the drawer holds Android's close watcher itself.
       render={(popup, { swiping }) => <ReleasesDrags {...popup} swiping={swiping} />}
     />

@@ -15,9 +15,10 @@ export const useSwipeOpensSidebar = (
   useSwipeOpensSheet(
     {
       side,
-      open: () => setOpen(true),
-      close: () => setOpen(false),
-      opened: () => countUse("phone-swipe-threads"),
+      open: () => {
+        setOpen(true);
+        return { undo: () => setOpen(false), stayed: () => countUse("phone-swipe-threads") };
+      },
     },
     { enabled, isOffered: isButtonDrawn },
   );

@@ -33,9 +33,10 @@ function TestSheet({
   useSwipeOpensSheet(
     {
       side,
-      open: () => change(true),
-      close: () => change(false),
-      opened: () => heard("opened", side),
+      open: () => {
+        change(true);
+        return { undo: () => change(false), stayed: () => heard("opened", side) };
+      },
     },
     { enabled: !open },
   );
@@ -110,6 +111,9 @@ function TestPage({
       </div>
       <button type="button" data-testid="draw" onClick={() => setDrawn(true)}>
         Draw
+      </button>
+      <button type="button" data-testid="undraw" onClick={() => setDrawn(false)}>
+        Take away
       </button>
       {(["left", "right"] as const).map((side) => (
         <TestSheet key={side} side={side} isDrawn={isDrawn} {...props} />
@@ -315,6 +319,30 @@ it("let go short before the sheet is drawn, it is closed, and opens by its butto
   await view.press("open-left");
   await view.expectOpen();
   expect(view.said()).toEqual(["open left", "close left", "open left"]);
+});
+
+it("a sheet with nothing to press takes the focus itself, once it stays open", async () => {
+  await using view = await openPage();
+  const message = view.part("message");
+  message.focus();
+  await view.move("chat", 90, 0, { stepMs: 40 });
+  await vi.waitFor(() => expect(view.said()).toEqual(["open left", "close left"]));
+  await vi.waitFor(() => expect(view.shown()).toEqual([]));
+  expect(document.activeElement).toBe(message);
+  await view.move("chat", 240, 0, { stepMs: 8 });
+  await view.expectOpen();
+  expect(document.activeElement).toBe(view.popup());
+});
+
+it("a sheet taken away under the finger is undone at the lift, however far the finger went", async () => {
+  await using view = await openPage();
+  await view.move("chat", 300, 0, {
+    during: async () => {
+      await vi.waitFor(() => expect(view.popup()).toBeDefined());
+      await view.press("undraw");
+    },
+  });
+  await vi.waitFor(() => expect(view.said()).toEqual(["open left", "close left"]));
 });
 
 it.each([

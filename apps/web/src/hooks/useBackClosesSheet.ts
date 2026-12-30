@@ -9,7 +9,7 @@ import {
   isNavigationBeingAsked,
   onceNavigationSettled,
 } from "../lib/navigationBlockers";
-import { useSheetUndecided } from "../components/ui/swipe-open";
+import { type SwipeSide, useSheetUndecided } from "../components/ui/swipe-open";
 import { useMediaQuery } from "./useMediaQuery";
 
 const SHEET_ENTRY_KEY = "__t3SheetEntry";
@@ -74,13 +74,18 @@ function stepOffStaleSheetEntries(history: RouterHistory) {
 /**
  * On a touch screen an open sheet owns one history entry with the page's URL: Back pops it and
  * closes the sheet. Any other close pops it, a navigation from inside replaces it, a link to the
- * shown page only closes the sheet. With a mouse no sheet touches the history.
+ * shown page only closes the sheet. With a mouse no sheet touches the history. A sheet that a swipe
+ * opens names its side: it takes its entry once the finger has let go of it, open.
  */
-export function useBackClosesSheet(open: boolean, close: () => void): void {
+export function useBackClosesSheet(
+  open: boolean,
+  close: () => void,
+  swipeSide: SwipeSide | null = null,
+): void {
   const router = useRouter();
   const coarsePointer = useMediaQuery({ pointer: "coarse" });
   const onClose = useEffectEvent(close);
-  const undecided = useSheetUndecided();
+  const undecided = useSheetUndecided(swipeSide);
   const active = open && coarsePointer && !undecided;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes, once per router history, the step off entries a closed sheet left behind

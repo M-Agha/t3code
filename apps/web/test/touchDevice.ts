@@ -108,6 +108,7 @@ export async function swipe(
 ): Promise<void> {
   // Each event says when it happened, so a flick is as fast as asked however slowly CDP answers.
   let timestamp = Date.now() / 1000;
+  const touched = document.elementFromPoint(from.x, from.y);
   const send = (
     type: "touchStart" | "touchMove" | "touchEnd" | "touchCancel",
     touchPoints: Point[],
@@ -124,9 +125,12 @@ export async function swipe(
     await during?.();
   } finally {
     // On the window, after every handler of the page: what the lift does has been done.
-    const lifted = new Promise((resolve) =>
-      window.addEventListener(end.toLowerCase(), resolve, { once: true }),
-    );
+    const lifted = new Promise<unknown>((resolve) => {
+      window.addEventListener(end.toLowerCase(), resolve, { once: true });
+      // What was touched may be off the page by now: then it alone still hears the finger.
+      const hear = (event: Event) => touched?.isConnected || resolve(event);
+      touched?.addEventListener(end.toLowerCase(), hear, { once: true });
+    });
     // Also after a failed look: a finger left down would fail the tests that follow.
     await send(end, []);
     await lifted;
