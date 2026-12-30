@@ -148,7 +148,7 @@ const verdictAt = async (
     // HEAD has the file, whatever its runs say.
     textAt: (sha) => (sha !== "HEAD" && read(placeOf(sha)) === "0" ? null : text),
     ask: async ({ sha }) => at(sha),
-    asked: ({ sha }) => (seen.has(placeOf(sha)) ? at(sha) : undefined),
+    asked: ({ sha }) => (seen.has(placeOf(sha)) ? [at(sha)] : []),
     askAll: async ({ sha }, some) => new Map(some.map(({ file }) => [file, at(sha)])),
     dropped: droppedBy(flags),
   });
@@ -1494,7 +1494,7 @@ describe("the verdict on what the table leaves out", () => {
     textNow: () => "",
     textAt: () => "",
     ask: async () => null,
-    asked: () => undefined,
+    asked: () => [],
     dropped: droppedBy([]),
   };
   it("tells what only Linux ran from a test that stopped beside it, by test and by file", async () => {
@@ -1659,8 +1659,16 @@ describe("the verdict on what the table leaves out", () => {
     readonly target?: FileRun;
     readonly base?: FileRun | null;
     readonly github?: { readonly was: FileRun; readonly now: FileRun };
+    /** What a second package's failure had asked of the old head and of the target. */
+    readonly second?: { readonly old: FileRun; readonly target: FileRun };
+    /** This Mac's run of HEAD, where GitHub's says more. */
+    readonly mac?: FileRun;
   }) => {
     const { head, old, target = head, base = head, github } = runs;
+    const second = new Map([
+      [`old ${was}`, runs.second === undefined ? [] : [runs.second.old]],
+      [`target ${now}`, runs.second === undefined ? [] : [runs.second.target]],
+    ]);
     const failures = [...head.failed, ...head.errors.map((message) => ({ test: null, message }))];
     const there = new Map([
       [`old ${was}`, old],
@@ -1679,13 +1687,16 @@ describe("the verdict on what the table leaves out", () => {
         ...suite,
         sorted: { ...none, upstream: failures.map((one) => ({ pkg: "a", file: now, ...one })) },
         files: new Map([[now, head]]),
-        here: { [now]: head },
+        here: { [now]: runs.mac ?? head },
       },
       ci: ciOf(github === undefined ? null : { [now]: github.now }),
       old: ciOf(github === undefined ? null : { [was]: github.was }),
       textAt: (sha, file) => (there.has(`${sha} ${file}`) ? "" : null),
       ask: (at, { file }) => ask(at, file),
-      asked: ({ sha }, { file }) => made.get(`${sha} ${file}`),
+      asked: ({ sha }, file) => [
+        ...[made.get(`${sha} ${file}`)].filter((its) => its !== undefined),
+        ...(second.get(`${sha} ${file}`) ?? []),
+      ],
       askAll: async (at, some) =>
         new Map(
           await Promise.all(some.map(async ({ file }) => [file, await ask(at, file)] as const)),
@@ -1718,6 +1729,55 @@ describe("the verdict on what the table leaves out", () => {
   ])("names what a renamed file %s", async (_, runs, lines) => {
     const { broken } = await renamed(runs);
     expect(broken.flatMap(({ line }) => line.split("\n  - [ ] ").slice(1))).toEqual(lines);
+  });
+  const STAYS = run({ passed: ["stays"] });
+  /** It does not name the row, and has the failure that made the second package's run. */
+  const REST = { ...STAYS, failed: FAILS };
+  const HELD = { ...REST, unrun: ["row"] };
+  const RAN = { ...REST, passed: ["stays", "row"] };
+  it.each<[what: string, runs: Parameters<typeof renamed>[0], lines: ReadonlyArray<string>]>([
+    [
+      "ran before the merge",
+      { head: REST, old: REST, second: { old: RAN, target: REST } },
+      [`${now}::row: ran before the merge`],
+    ],
+    [
+      "runs at the target",
+      { head: REST, old: REST, second: { old: REST, target: RAN } },
+      [`${now}::row: runs at the target`],
+    ],
+    [
+      "runs at the target, though a hook keeps it from running in the first",
+      { head: HELD, old: RAN, target: HELD, base: RAN, second: { old: REST, target: RAN } },
+      [`${now}::row: ran before the merge and runs at the target`],
+    ],
+    [
+      "ran here before the merge, where it fails only on GitHub now",
+      {
+        head: { ...STAYS, failed: [{ test: "row", message: "Error: no" }] },
+        mac: STAYS,
+        old: STAYS,
+        target: STAYS,
+        base: STAYS,
+        github: { was: STAYS, now: run({ failed: [{ test: "row", message: "Error: no" }] }) },
+        second: { old: run({ passed: ["stays", "row"] }), target: STAYS },
+      },
+      [`${now}::row: ran before the merge and at HEAD fails on GitHub and does not run here`],
+    ],
+  ])("names what, by the run of a second package, %s", async (_, runs, lines) => {
+    const { broken } = await renamed(runs);
+    expect(broken.flatMap(({ line }) => line.split("\n  - [ ] ").slice(1))).toEqual(lines);
+  });
+  it("lists what a break keeps from running by the runs of a second package too", async () => {
+    const verdict = await renamed({
+      head: HELD,
+      old: REST,
+      target: REST,
+      base: RAN,
+      second: { old: RAN, target: HELD },
+    });
+    expect(verdict.broken).toEqual([]);
+    expect(keptOff(verdict)).toEqual([`${now}::row`]);
   });
   it.each<[what: string, held: FileRun, before: FileRun]>([
     ["a broken hook", run({ unrun: ["row"], errors: ["loose"] }), { ...ROWED, errors: ["loose"] }],

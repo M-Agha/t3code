@@ -21,11 +21,11 @@ import {
 import { conflictsOf, GENERATED, withDrivers } from "./merge.ts";
 import type { FileRun } from "./report.ts";
 import {
+  askedOf,
   asker,
   cleanUpOnExit,
   freshProgress,
   idle,
-  keyOf,
   nodeEnv,
   requireVp,
   runChild,
@@ -517,7 +517,7 @@ export const verifyMerge = async (options: {
     textAt,
     at: elsewhere,
     ask,
-    asked: (at, its) => progress.asked[at.sha]?.[keyOf(its)],
+    asked: askedOf(progress),
     askAll: togetherAsker(progress, save, beside, ask),
     dropped,
   });

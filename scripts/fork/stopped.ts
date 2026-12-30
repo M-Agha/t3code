@@ -86,6 +86,11 @@ export const stoppedTests = async (options: {
   const { was, at, textAt, askAll } = options;
   const times = (run: FileRun | null | undefined, test: string): number =>
     ran(run).filter((one) => one === test).length;
+  /** What `read` finds in any of a commit's runs, a name as often as the run that has more of it. */
+  const inAny = (
+    runs: ReadonlyArray<FileRun | null>,
+    read: (run: FileRun | null) => string[],
+  ): string[] => runs.map(read).reduce(union, []);
   const suspects = [...options.now].flatMap(([file, run]) => {
     const head = ran(run);
     const old = options.oldPath(file);
@@ -114,7 +119,7 @@ export const stoppedTests = async (options: {
       !options.changed.has(file) &&
       lost(known(seen), head).length === 0 &&
       // A run made for another question, as of a failure, can have what is gone.
-      [options.asked(at.target, { pkg, file }), options.asked(at.before, { pkg, file: old })].every(
+      [...options.asked(at.target, file), ...options.asked(at.before, old)].every(
         (that) => lost(has(that), head).length === 0,
       );
     if (isWhole && halves.length === 0) return [];
@@ -135,16 +140,21 @@ export const stoppedTests = async (options: {
     const { file, run, seen, texts } = one;
     const { github } = options;
     const [there, here] = [atTarget.get(file) ?? null, atBefore.get(one.old) ?? null];
+    // With those that a failure in a second package had made. The base's are not among them: what only
+    // it has can clear a test, and never names one.
+    const theres = [there, ...options.asked(at.target, file)];
+    const heres = [here, ...options.asked(at.before, one.old)];
+    const ranThere = inAny(theres, ran);
     // A break that is here too is not HEAD's loss, but for a test that the target runs, or that GitHub ran
     // before and now does not though no break keeps it there. `keptOff` names what this lets pass.
     const isSame = (test: string): boolean =>
       holds(options.here[file], test) &&
-      !ran(there).includes(test) &&
+      !ranThere.includes(test) &&
       !(github !== null && ran(seen).includes(test) && !holds(github[file], test));
     const hasAt = (that: FileRun | null) => lost(has(that), (that?.unrun ?? []).filter(isSame));
     // A failure on one of the two does not stand for the other's run.
     const lostHalf = one.halves.filter((test) =>
-      [[here, options.here] as const, [seen, options.github] as const].some(
+      [...heres.map((was) => [was, options.here] as const), [seen, options.github] as const].some(
         ([was, now]) => now !== null && times(was, test) > times(now[file], test),
       ),
     );
@@ -158,14 +168,14 @@ export const stoppedTests = async (options: {
     const isListed = ({ that }: { readonly that: FileRun | null }) => that !== null && isSpared;
     // By name: no run tells which of two tests of one name it was.
     const head = one.head.filter((test) => !lostHalf.includes(test));
-    const target = hasAt(there);
+    const target = inAny(theres, hasAt);
     // When GitHub has no run of HEAD, a test that does not start here does not say that one which ran there
     // has stopped; nor does one that a break keeps from running there, now as before.
     const onLinux =
       github === null
         ? ran(seen).filter((test) => !idle(run).includes(test))
         : has(seen).filter((test) => ran(seen).includes(test) || !holds(github[file], test));
-    const before = union(onLinux, hasAt(here));
+    const before = union(onLinux, inAny(heres, hasAt));
     // One side alone has it: whether the other took it away is for the base to say.
     const oneSided = lost(union(before, target), union(inBoth(before, target), head)).length > 0;
     return {
@@ -173,10 +183,10 @@ export const stoppedTests = async (options: {
       head,
       target,
       before,
-      ranBefore: [...ran(seen), ...ran(here)],
-      ranThere: ran(there),
+      ranBefore: [...ran(seen), ...inAny(heres, ran)],
+      ranThere,
       isSame,
-      isKept: (test: string) => isSame(test) && holds(there, test),
+      isKept: (test: string) => isSame(test) && theres.some((that) => holds(that, test)),
       oneSided,
       silent,
       mute: silent.filter((one) => !isListed(one)).map(({ where }) => where.name),

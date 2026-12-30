@@ -198,7 +198,7 @@ const check = async (options: {
     textNow: () => text("head"),
     textAt: (sha) => textAt(POINTS.find((point) => point === sha) ?? "head"),
     at: { base: elsewhere("base"), before: elsewhere("before"), target: elsewhere("target") },
-    asked: () => undefined,
+    asked: () => [],
     askAll: async ({ sha }, files) => {
       const point = POINTS.find((one) => one === sha) ?? "head";
       const run = textAt(point) === null ? null : options.run(point);

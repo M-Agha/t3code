@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { ran } from "./losses.ts";
 import { FORMAT, type FileRun } from "./report.ts";
 import {
+  askedOf,
   freshProgress,
   inSlots,
   joinRuns,
@@ -455,6 +456,26 @@ describe("running side by side", () => {
 });
 
 describe("the saved run", () => {
+  it("gives every run that a commit gave of a file, whichever package made it", () => {
+    const passes = (test: string): FileRun => ({
+      passed: [test],
+      skipped: [],
+      unrun: [],
+      failed: [],
+      errors: [],
+    });
+    const [one, other] = [passes("a"), passes("b")];
+    const at = { sha: "t", dir: "", name: "the target", where: "at the target" };
+    const asked = askedOf({
+      ...freshProgress("c", "t"),
+      asked: {
+        t: { "pkgs/a: x.test.ts": one, "root: x.test.ts": other, "pkgs/a: src/x.test.ts": one },
+        other: { "pkgs/a: x.test.ts": one },
+      },
+    });
+    expect(asked(at, "x.test.ts")).toEqual([one, other]);
+    expect(asked({ ...at, sha: "none" }, "x.test.ts")).toEqual([]);
+  });
   it("goes on only with this version's run of the same commit onto the same target", () => {
     const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "upstream-sync-saved-"));
     try {
