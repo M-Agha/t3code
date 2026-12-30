@@ -279,6 +279,7 @@ it.each([
 
 it.each([
   ["open, in the time that is left", 280, 2000 * (1 - 257 / 320)],
+  ["open, never faster than in a tenth of its time", 330, 200],
   ["back out, and does not vanish", 140, 2000],
 ])("let go of, the sheet slides %s", async (_, dx, expected) => {
   await using view = await openPage({ durationMs: 2000 });
@@ -539,15 +540,15 @@ it.each(["handle", "terminal", "range"])(
   },
 );
 
-it.each([["a drawing", '<svg class="h-full w-full touch-none"></svg>']])(
-  "%s that takes a sideways finger keeps it",
-  async (_, html) => {
-    await using view = await openPage();
-    view.part("short").innerHTML = html;
-    await view.move("short", 200, 0, { stepMs: 8 });
-    view.expectUntouched();
-  },
-);
+it.each([
+  ["a drawing", '<svg class="h-full w-full touch-none"></svg>'],
+  ["a slider of our own", '<div role="slider" class="h-full w-full"></div>'],
+])("%s that takes a sideways finger keeps it", async (_, html) => {
+  await using view = await openPage();
+  view.part("short").innerHTML = html;
+  await view.move("short", 200, 0, { stepMs: 8 });
+  view.expectUntouched();
+});
 
 it("selected text keeps the finger", async () => {
   await using view = await openPage();
@@ -570,18 +571,35 @@ it("the message box keeps the finger while it is typed in", async () => {
   expect(view.said()).toEqual(["open left", "opened left"]);
 });
 
-it.each(["menu", "dialog", "listbox"])("nothing opens under an open %s", async (role) => {
+it.each(["<input>", "<textarea></textarea>"])("so does a field (%s)", async (html) => {
   await using view = await openPage();
-  const layer = document.createElement("div");
-  layer.role = role;
-  layer.textContent = "Open";
-  document.body.append(layer);
-  await view.move("chat", 200, 0, { stepMs: 8 });
+  const short = view.part("short");
+  short.innerHTML = html;
+  const field = short.querySelector<HTMLElement>("input, textarea")!;
+  field.className = "h-full w-full";
+  field.focus();
+  await view.move("short", 200, 0, { stepMs: 8 });
   view.expectUntouched();
-  layer.remove();
-  await view.move("chat", 200, 0, { stepMs: 8 });
+  field.blur();
+  await view.move("short", 200, 0, { stepMs: 8 });
   expect(view.said()).toEqual(["open left", "opened left"]);
 });
+
+it.each(["menu", "dialog", "alertdialog", "listbox"])(
+  "nothing opens under an open %s",
+  async (role) => {
+    await using view = await openPage();
+    const layer = document.createElement("div");
+    layer.role = role;
+    layer.textContent = "Open";
+    document.body.append(layer);
+    await view.move("chat", 200, 0, { stepMs: 8 });
+    view.expectUntouched();
+    layer.remove();
+    await view.move("chat", 200, 0, { stepMs: 8 });
+    expect(view.said()).toEqual(["open left", "opened left"]);
+  },
+);
 
 it.each(["dialog", "alertdialog"])("a toast is no layer over the page (%s)", async (role) => {
   await using view = await openPage();
@@ -622,29 +640,46 @@ it("a mouse opens nothing", async () => {
   view.expectUntouched();
 });
 
-// By hand: CDP has no pen on a touch screen (Chrome sends its touch events beside its pointer events),
-// and when a scroll that runs already takes the moves is the browser's to say.
-it.each([
-  ["a finger opens it", "touch", true, ["open left", "opened left"]],
-  ["a pen does not", "pen", true, []],
-  ["nor does a finger that scrolls already", "touch", false, []],
-] as const)("%s", async (_, pointerType, cancelable, said) => {
-  await using view = await openPage();
-  const target = view.part("words");
+/**
+ * Touch events by hand. CDP has no pen on a touch screen (Chrome sends its touch
+ * events beside its pointer events) and sends no first move under 15 px.
+ */
+async function byHand(
+  target: Element,
+  path: ReadonlyArray<readonly [x: number, y: number]>,
+  { pointerType = "touch", cancelable = true } = {},
+) {
   const common = { bubbles: true, cancelable, composed: true };
-  const send = (type: string, x: number) => {
-    const touch = new Touch({ identifier: 7, target, clientX: x, clientY: 40 });
-    const touches = type === "touchend" ? [] : [touch];
-    target.dispatchEvent(new TouchEvent(type, { ...common, touches, changedTouches: [touch] }));
-  };
-  await act(() => {
-    const at = { clientX: 100, clientY: 40, pointerId: 7, isPrimary: true };
-    target.dispatchEvent(new PointerEvent("pointerdown", { ...common, ...at, pointerType }));
-    send("touchstart", 100);
-  });
-  for (let x = 120; x <= 340; x += 20) await act(() => send("touchmove", x));
-  await act(() => send("touchend", 340));
+  const send = (type: string, [clientX, clientY]: readonly [number, number]) =>
+    act(() => {
+      const touch = new Touch({ identifier: 7, target, clientX, clientY });
+      const touches = type === "touchend" ? [] : [touch];
+      target.dispatchEvent(new TouchEvent(type, { ...common, touches, changedTouches: [touch] }));
+    });
+  const at = { clientX: path[0]![0], clientY: path[0]![1], pointerId: 7, isPrimary: true };
+  target.dispatchEvent(new PointerEvent("pointerdown", { ...common, ...at, pointerType }));
+  await send("touchstart", path[0]!);
+  for (const point of path.slice(1)) await send("touchmove", point);
+  await send("touchend", path.at(-1)!);
+}
+const ACROSS = Array.from({ length: 13 }, (_, step) => [100 + 20 * step, 40] as const);
+
+// When a scroll that runs already takes the moves is the browser's to say.
+it.each([
+  ["a finger opens it", {}, ["open left", "opened left"]],
+  ["a pen does not", { pointerType: "pen" }, []],
+  ["nor does a finger that scrolls already", { cancelable: false }, []],
+])("%s", async (_, how, said) => {
+  await using view = await openPage();
+  await byHand(view.part("words"), ACROSS, how);
   expect(view.said()).toEqual(said);
+});
+
+it("a finger that starts a scroll with 3 px sideways opens nothing", async () => {
+  await using view = await openPage();
+  const up = Array.from({ length: 6 }, (_, step) => [103, 380 - 20 * step] as const);
+  await byHand(view.part("words"), [[100, 400], [103, 400], ...up]);
+  view.expectUntouched();
 });
 
 it.each([true, false])(

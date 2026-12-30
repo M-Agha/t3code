@@ -157,6 +157,7 @@ reasons are the ones they accepted.
 | `(fork) phone: the opening swipe drops four checks that did nothing`                                  | Tundra on the phone           |
 | `(fork) phone: a scroll, a jab, a zoomed page and a second finger open no sheet`                      | Tundra on the phone           |
 | `(fork) phone: a swipe leaves an open panel, its Back and the message box's focus alone`              | Tundra on the phone           |
+| `(fork) tests: the opening swipe's last unheld checks have a case each`                               | Tundra on the phone           |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
@@ -3764,10 +3765,11 @@ Safari: what only a device can show is in each item.
   field, opens at a last speed of 0.1 px/ms, five times easier than the sheet closes, and is meant as a
   strip of its own, which over the chat takes the taps and at the edge loses to Android. Also rejected:
   passive listeners with `touch-action: pan-y` on the page, which each scroller inside would need too.
-  So the page has one `touchmove` listener that is not passive, only on a touch screen and only while a
-  sheet there can open. Its cost, measured with the page's thread kept busy in turns of 100 ms: a
-  scroll's first movement came after about 200 ms instead of 150, up to one busy turn later, and
-  nothing after that.
+  So the page has one `touchmove` listener per side that is not passive, two on a phone, only on a touch
+  screen and only while the sheet there can open: a scroll waits with its first movement for the page's
+  thread. What the two do at a press (each looks at what lies under the finger and for an open layer)
+  took 0.4 ms together in a long thread on a Mac, 4 to 5 ms where the page's styles had just changed,
+  and a move 0.1 ms at most.
 
   Limits: a sheet that is still sliding shut (0.2 s) covers the page, so a swipe that lands on it opens
   nothing. Chrome lets no page take a finger that lands while a list still coasts. Tests, with real
