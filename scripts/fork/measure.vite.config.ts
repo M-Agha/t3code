@@ -1,0 +1,48 @@
+// oxlint-disable effecttsgo/node-builtin-import -- a plain Node script, as the rest of scripts/fork.
+// Fork: the build scripts/fork/measure.ts measures. The app's own, but for two modules: main.tsx starts
+// from the tests' fake server (apps/web/test/measuredPage.ts), and the connection goes to it.
+import * as NodePath from "node:path";
+import { defineConfig, mergeConfig } from "vite-plus";
+
+import web from "../../apps/web/vite.config.ts";
+
+const root = NodePath.resolve(import.meta.dirname, "../../apps/web");
+const page = NodePath.join(root, "test/measuredPage.ts");
+const driver = NodePath.resolve(root, "../../packages/client-runtime/src/connection/driver.ts");
+const DRIVER = "\0measured-driver";
+const TEST = "\0measured-test";
+
+const plugin = {
+  name: "measured-page",
+  enforce: "pre" as const,
+  async resolveId(id: string, from: string | undefined) {
+    // forkEnvironment.ts names it; nothing the page does calls it.
+    if (id === "vite-plus/test") return TEST;
+    if (from === DRIVER) return undefined;
+    if (
+      /\/driver(\.ts)?$/.test(id) &&
+      from &&
+      NodePath.resolve(from, "..", id).startsWith(driver.slice(0, -3))
+    )
+      return DRIVER;
+    if (/^\.\/main(\.tsx)?$/.test(id) && from !== page) return page;
+  },
+  load(id: string) {
+    if (id === TEST) return "export const vi = {};";
+    if (id === DRIVER)
+      return `
+        import * as Layer from "effect/Layer";
+        import { fakeDriver } from "${NodePath.join(root, "test/fakeEnvironment.ts")}";
+        import { ConnectionDriver } from "${driver}";
+        export * from "${driver}";
+        export const layer = Layer.succeed(ConnectionDriver, fakeDriver);`;
+  },
+};
+
+export default defineConfig(async (env) =>
+  mergeConfig(await (typeof web === "function" ? web(env) : web), {
+    root,
+    plugins: [plugin],
+    build: { outDir: process.env.MEASURE_OUT, emptyOutDir: true, sourcemap: false },
+  }),
+);

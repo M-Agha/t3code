@@ -247,6 +247,7 @@ reasons are the ones they accepted.
 | `(fork) tracker: a typed key no longer renders the whole chat view`                                   | Questions and decisions       |
 | `(fork) tests: the question card's cases hold in any font, and a refused Dismiss moves no focus`      | Questions and decisions       |
 | `(fork) phone: a sheet that opens or closes never brings the keyboard up`                             | Tundra on the phone           |
+| `(fork) measure: a phone's swipes are timed on a full production build before a review`               | Before a change goes out      |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -4923,6 +4924,20 @@ them locally from now on?").
    `[fill:…]`; not a mask's), and every variable of upstream's `index.css` that leads to a colour and that
    no theme sets, worked out from that file. What stays fixed is counted there with why. It cannot see a
    role used where T3 Code uses another. It needs the upstream tag this file names ("Today that is"): on GitHub a missing one fails.
+5. **What moves is measured before the review** (the owner, 2026-12-30, on the swiped sheets: "still
+   some lag. It's not smooth."): anything that follows a finger, animates, or draws a long list.
+   - First look at how the library in use does it itself, and at what the browser can do alone (its own
+     scrolling, a transition of `transform` or `opacity`). Code of ours beside that needs a reason.
+   - Measure with `scripts/fork/measure.ts`, which says how to run it: a production build, as full as
+     the owner's (64 threads, 1,176 agents, a chat of 100 turns), a phone's screen, the processor
+     slowed four times. A new gesture is a line in `GESTURES`. Give it the build before and the build
+     after together: it takes them in turns, so what else the computer does falls on both.
+   - The aim is 8.3 ms of the page's thread a frame (the owner's phone draws 120 a second under a
+     finger), and the shortest time to the first frame: that one mounts what opens, and is felt as lag.
+     A change stays only if it beats the spread the script prints.
+   - Leave a test that holds the main cost by counting it, not by time: elements restyled at a move
+     ("restyle the sheet, not the hundreds of things in it"), rows asked whether they show ("asks no row").
+   - Not measured: the phone's own graphics, Safari, and how it feels. Those need the phone.
 
 ## Rules an upgrade must keep
 
