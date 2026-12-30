@@ -221,6 +221,7 @@ reasons are the ones they accepted.
 | `(fork) tests: the two counts of what only GitHub saw are checked each by its own line`               | Merging upstream, step 5      |
 | `(fork) verify: a test counts once over the runs of a file, and the lone run's word counts too`       | Merging upstream, step 5      |
 | `(fork) verify: a file that was asked about is always compared, also where a commit broke there`      | Merging upstream, step 5      |
+| `(fork) tests: the tables of verdict.test.ts take seconds on a push, and every state on request`      | Merging upstream, step 5      |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -5572,9 +5573,13 @@ it fails instead. The steps below are what the script encodes and what stays a p
      here as at the target is listed with its words. Neither fails `verify`: only a push to
      `upgrade/<n>` says whether they still pass. What can still pass in silence, each with its
      reason, is listed in `scripts/fork/tables.test.ts`, which tries every combination.
-     `scripts/fork/verdict.test.ts` holds the whole verdict to what this step promises, for every
-     state of a test and of an error beside it, for fewer of a second test and of two of one name,
-     and for random ones of two tests. It lists where a choice breaks a promise.
+     `scripts/fork/verdict.test.ts` holds the whole verdict to what this step promises, for the
+     states of a test and of an error beside it, for fewer of a second test and of two of one name,
+     and for random ones of two tests. It lists where a choice breaks a promise. On each push its
+     tables leave out a failure or a skip beside an error at the commits that HEAD is held against;
+     only the random states have those. After a change to `verdict.ts`, `stopped.ts`, `suite.ts` or
+     `losses.ts` there, run it with every state too, some three minutes:
+     `T3_FORK_EVERY_STATE=1 vp test run scripts/fork/verdict.test.ts`.
    - **Tests that must run:** `MUST_RUN` in `scripts/fork/verify.ts` names the fork tests that guard
      what breaks in silence, and `verify` fails when one of them did not run or was skipped. Add a
      test there when nothing else would show the break.

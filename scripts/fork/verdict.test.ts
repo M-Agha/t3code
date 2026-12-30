@@ -1,13 +1,13 @@
 // Every state of one test, of a second one beside it, and of an error outside the tests of their file, at
 // the places that have a say in what `verify` makes of it. The rules are written from FORK.md's promises
 // and not from the code; a state that breaks one by a choice stands in CHOICES with its reason, and that
-// list is held to.
+// list is held to. HAS_EVERY_STATE says which states a push leaves out.
 import { describe, expect, it } from "vite-plus/test";
 
 import type { CiRead } from "./ci.ts";
 import { droppedBy } from "./losses.ts";
 import type { FileRun } from "./report.ts";
-import { macUnits, suiteOf, type Elsewhere, type Report } from "./suite.ts";
+import { macUnits, suiteOf, type Elsewhere, type Report, type SuiteResult } from "./suite.ts";
 import { verdictOf, type Broken, type Said, type Verdict } from "./verdict.ts";
 
 const [FILE, TEST, ROW, STAYS] = ["some.test.ts", "own > works", "rows > row 2", "other > stays"];
@@ -36,7 +36,7 @@ interface Layout {
   /** The second test has the first one's name, as two rows of a table can. */
   readonly isTwin?: boolean;
 }
-const runOf = (state: string, { hasStays, isTwin }: Layout): FileRun => {
+const newRun = (state: string, { hasStays, isTwin }: Layout): FileRun => {
   const [own = "", row = ""] = state === "X" ? ["!"] : state.split("|");
   const are = (letters: string) =>
     [[own.charAt(0), TEST] as const, [row, isTwin === true ? TEST : ROW] as const].filter(
@@ -48,6 +48,13 @@ const runOf = (state: string, { hasStays, isTwin }: Layout): FileRun => {
     failed: are("AB").map(([message, test]) => ({ test, message })),
     errors: own.endsWith("!") ? ["loose"] : own.endsWith("?") ? ["other"] : [],
   };
+};
+const RUNS = new Map<string, FileRun>();
+const runOf = (state: string, layout: Layout): FileRun => {
+  const key = `${state} ${layout.hasStays} ${layout.isTwin}`;
+  const run = RUNS.get(key) ?? newRun(state, layout);
+  RUNS.set(key, run);
+  return run;
 };
 const BESIDE: Layout = { hasStays: true };
 const ALONE: Layout = { hasStays: false };
@@ -64,31 +71,24 @@ const GIVEN = {
   changed: new Set<string>(),
   at: { target: elsewhere("target"), before: elsewhere("old"), base: elsewhere("base") },
 };
-/** The verdict on one state, by the code verify runs. It asks `read` only for what it looks at. */
-const judge = async (
-  read: Read,
-  layout: Layout,
-  flags: ReadonlyArray<string> = [],
-): Promise<Verdict> => {
-  const text = `${layout.hasStays ? 'describe("other", () => { it("stays", run); });\n' : ""}describe("own", () => { it("works", run); });`;
-  /** Null: that commit has no such file, or its run gave no report of it. */
-  const ranAt = (place: Place): FileRun | null => {
-    const state = read(place);
-    return state === DEAD || state === "0" ? null : runOf(state, layout);
-  };
-  const onGitHub = (place: Place): Report | null => {
-    if (read(place) === NONE) return null;
-    const run = ranAt(place);
-    return run === null ? {} : { [FILE]: run };
-  };
-  const placeOf = (sha: string): Place => PLACES.find((place) => place === sha) ?? "here";
-
-  const github = onGitHub("github");
+/** What `read` gives as this Mac's run of a commit. Null: that has no such file, or gave no report of it. */
+const ranAt = (read: Read, layout: Layout, place: Place): FileRun | null => {
+  const state = read(place);
+  return state === DEAD || state === "0" ? null : runOf(state, layout);
+};
+const onGitHub = (read: Read, layout: Layout, place: Place): Report | null => {
+  if (read(place) === NONE) return null;
+  const run = ranAt(read, layout, place);
+  return run === null ? {} : { [FILE]: run };
+};
+/** What the runs at HEAD come to, by the code verify runs. It asks `read` only for what it looks at. */
+const suiteAt = async (read: Read, layout: Layout): Promise<SuiteResult> => {
+  const github = onGitHub(read, layout, "github");
   const units =
     github === null ? [{ id: "a", pkg: "a" }] : macUnits(github, [FILE], () => "a", "/");
-  const suite = await suiteOf({
+  return suiteOf({
     units: units.map(({ id, pkg }) => {
-      const run = ranAt("here");
+      const run = ranAt(read, layout, "here");
       const isRed = run === null || run.failed.length + run.errors.length > 0;
       const files = run === null ? null : { [FILE]: run };
       return { id, pkg, run: { exit: isRed ? 1 : 0, seconds: 1, files, homeless: [] } };
@@ -96,24 +96,39 @@ const judge = async (
     github,
     expected: [FILE],
     packageOf: () => "a",
-    alone: async () => ranAt("lone"),
-    atTarget: async () => ranAt("target"),
+    alone: async () => ranAt(read, layout, "lone"),
+    atTarget: async () => ranAt(read, layout, "target"),
   });
+};
+const STAYS_TEXT = 'describe("other", () => { it("stays", run); });\n';
+const OWN_TEXT = 'describe("own", () => { it("works", run); });';
+/** The verdict on them, by the same code and in the same way. */
+const verdictAt = async (
+  suite: SuiteResult,
+  read: Read,
+  layout: Layout,
+  flags: ReadonlyArray<string> = [],
+): Promise<Verdict> => {
+  const text = layout.hasStays ? STAYS_TEXT + OWN_TEXT : OWN_TEXT;
+  const placeOf = (sha: string): Place => PLACES.find((place) => place === sha) ?? "here";
+  const at = (sha: string) => ranAt(read, layout, placeOf(sha));
   return verdictOf({
     ...GIVEN,
     changed: new Set(layout.isChanged === true ? [FILE] : []),
     suite,
-    ci: ciOf(github),
-    old: ciOf(onGitHub("oldGithub")),
+    ci: ciOf(onGitHub(read, layout, "github")),
+    old: ciOf(onGitHub(read, layout, "oldGithub")),
     oldPath: (file) => file,
     textNow: () => text,
     // HEAD has the file, whatever its runs say.
     textAt: (sha) => (sha !== "HEAD" && read(placeOf(sha)) === "0" ? null : text),
-    ask: async ({ sha }) => ranAt(placeOf(sha)),
-    askAll: async ({ sha }, some) => new Map(some.map(({ file }) => [file, ranAt(placeOf(sha))])),
+    ask: async ({ sha }) => at(sha),
+    askAll: async ({ sha }, some) => new Map(some.map(({ file }) => [file, at(sha)])),
     dropped: droppedBy(flags),
   });
 };
+const judge = async (read: Read, layout: Layout): Promise<Verdict> =>
+  verdictAt(await suiteAt(read, layout), read, layout);
 
 /** The lone run says what the package's does. */
 const tied =
@@ -121,6 +136,8 @@ const tied =
   (place) =>
     at[place === "lone" ? "here" : place];
 
+/** What stops the work at a place whose state is not chosen yet: one for each, as no stack is needed. */
+const UNREAD = new Map(PLACES.map((place) => [place, new Error(`${place} is not chosen yet`)]));
 type Known = Partial<Record<Place, string>>;
 /** The states a table gives each place. Without some for the lone run it says what the package's does. */
 type Table = Readonly<Record<Exclude<Place, "lone">, ReadonlyArray<string>>> & {
@@ -133,42 +150,72 @@ interface Leaf {
   /** The verdict with `--dropped` for each name whose way on that is. */
   readonly dropped: Verdict;
 }
-const leafOf = async (read: Read, layout: Layout, known: Known): Promise<Leaf> => {
-  const verdict = await judge(read, layout);
+/** The verdict with those flags, by what was said without them: what it says is all that they can take. */
+type Taken = Map<string, Verdict>;
+const leafOf = async (
+  suite: SuiteResult,
+  read: Read,
+  layout: Layout,
+  known: Known,
+  taken: Taken,
+): Promise<Leaf> => {
+  const verdict = await verdictAt(suite, read, layout);
   const flags = verdict.broken.flatMap(({ way, names }) => (way === "dropped" ? names : []));
-  const dropped = flags.length === 0 ? verdict : await judge(read, layout, flags);
+  if (flags.length === 0) return { known, verdict, dropped: verdict };
+  const said = [...verdict.broken, ...verdict.sorted].map(({ line }) => line).join("\n");
+  const dropped = taken.get(said) ?? (await verdictAt(suite, read, layout, flags));
+  taken.set(said, dropped);
   return { known, verdict, dropped };
 };
 /**
- * Visits every verdict there is. A place that one never looked at has no say in it: it stands for all
- * its states. A and B are only names, so the first words met are always A.
+ * Has `work` done with every state of the places that it looks at, and each outcome visited. A place that
+ * it never looked at has no say in it. A and B are only names, so the first words met are always A.
  */
-const everyVerdict = async (
-  layout: Layout,
+const everyWay = async <A>(
   table: Table,
-  visit: (leaf: Leaf) => void,
-  known: Known = {},
+  known: Known,
+  work: (read: Read, known: Known) => Promise<A>,
+  visit: (done: A, known: Known) => Promise<void>,
 ): Promise<void> => {
-  // The place that stopped a verdict, as its state is not chosen yet.
-  let unread: Place | null = null;
   const read: Read = (place) => {
     const state = known[place];
     if (state !== undefined) return state;
     if (table[place] === undefined) return read("here");
-    unread = place;
-    throw new Error(`the state ${place} is not chosen yet`);
+    throw UNREAD.get(place);
   };
-  try {
-    visit(await leafOf(read, layout, known));
-  } catch (error) {
-    const place = unread;
-    if (place === null) throw error;
-    const hasWords = Object.values(known).some((state) => state.startsWith("A"));
-    const states: ReadonlyArray<string> = table[place] ?? [];
-    for (const state of states)
-      if (hasWords || !state.startsWith("B"))
-        await everyVerdict(layout, table, visit, { ...known, [place]: state });
-  }
+  const made = await work(read, known).then(
+    (done) => ({ done, unread: undefined }),
+    (error: unknown) => {
+      const unread = PLACES.find((place) => UNREAD.get(place) === error);
+      if (unread === undefined) throw error;
+      return { unread };
+    },
+  );
+  if (made.unread === undefined) return visit(made.done, known);
+  const hasWords = Object.values(known).some((state) => state.startsWith("A"));
+  for (const state of table[made.unread] ?? [])
+    if (hasWords || !state.startsWith("B"))
+      await everyWay(table, { ...known, [made.unread]: state }, work, visit);
+};
+/** Visits every verdict there is: what HEAD's runs come to is worked out once for all that it is held against. */
+const everyVerdict = async (
+  layout: Layout,
+  table: Table,
+  visit: (leaf: Leaf) => void,
+): Promise<void> => {
+  const taken: Taken = new Map();
+  await everyWay(
+    table,
+    {},
+    (read) => suiteAt(read, layout),
+    (suite, runs) =>
+      everyWay(
+        table,
+        runs,
+        (read, known) => leafOf(suite, read, layout, known, taken),
+        async (leaf) => visit(leaf),
+      ),
+  );
 };
 /** Every state that a verdict stands for. One of this Mac's two runs that nobody looked at says what the other does. */
 const everyState = (table: Table, known: Known, visit: (at: At) => void): void => {
@@ -701,12 +748,23 @@ const headOf = (hasStays: boolean): ReadonlyArray<string> =>
   hasStays
     ? [...withError(["P", "A", "B", "S", "-"]), DEAD]
     : [...withError(["P", "A", "B", "S"]), "X", DEAD];
-/** One test in every state at every place. */
+/**
+ * T3_FORK_EVERY_STATE=1 has every state at every place and two million random ones, for which each push
+ * would pay minutes; FORK.md says when to run it. Without it the places before the merge and at the target
+ * leave out a failure or a skip beside an error, which only the random states then have.
+ */
+const HAS_EVERY_STATE = process.env.T3_FORK_EVERY_STATE === "1";
+/** Every state takes minutes. Without it a case keeps the usual limit. */
+const LIMIT = HAS_EVERY_STATE ? 900_000 : undefined;
 const wholeOf = (hasStays: boolean): Table => {
   const head = headOf(hasStays);
-  const other = [...head, ...(hasStays ? [] : ["0"])];
+  const other = [
+    ...(HAS_EVERY_STATE ? head : head.filter((state) => !["A!", "B!", "S!"].includes(state))),
+    ...(hasStays ? [] : ["0"]),
+  ];
   return {
     here: head,
+    ...(HAS_EVERY_STATE ? { lone: head } : {}),
     github: [...head, NONE],
     old: other,
     oldGithub: [...other, NONE],
@@ -735,10 +793,11 @@ const SECOND: Table = {
   target: [...withRow(["P", "A", "S"], ["P", "-"]), "X", "0", DEAD],
   base: [...withRow(["P", "A"], ["P", "-"]), "X", DEAD],
 };
+const DRAWS = HAS_EVERY_STATE ? 2_000_000 : 50_000;
 /** What a run can say of two tests. */
 const TWO = withRow(withError(["P", "A", "B", "S", "-"]), ["P", "A", "S", "-"]);
 const ANY = { head: [...TWO, ...TWO, "X", DEAD], other: [...TWO, "X", "X", "0", DEAD, DEAD] };
-/** In two parts, as one takes 20 s here, and a case may take 60. */
+/** In two parts, as a case takes six times as long on GitHub's runner as here, and has 60 s. */
 const halvesOf = (
   what: string,
   layout: Layout,
@@ -789,36 +848,41 @@ describe("the verdict on every state of a test and of an error outside the tests
       );
       expect([...wrong]).toEqual([]);
     },
+    LIMIT,
   );
-  it("keeps them in states of two tests drawn from all there are, at every place", async () => {
-    let seed = 1;
-    const next = (below: number): number => (seed = (seed * 48271) % 2147483647) % below;
-    const wrong = new Set<string>();
-    for (let drawn = 0; drawn < 50_000; drawn += 1) {
-      const layout = { hasStays: next(2) === 0, isChanged: next(3) === 0 };
-      const pick = (from: ReadonlyArray<string>): string => {
-        const state = from[next(from.length)] ?? NONE;
-        // A file without a test in it breaks.
-        return !layout.hasStays && /^-!?\|-$/.test(state) ? "X" : state;
-      };
-      const at = {
-        here: pick(ANY.head),
-        lone: pick(ANY.head),
-        github: pick([...ANY.head, NONE]),
-        old: pick(ANY.other),
-        oldGithub: pick([...ANY.other, NONE]),
-        target: pick(ANY.other),
-        base: pick(ANY.other),
-      };
-      const known: Known = {};
-      const read: Read = (place) => (known[place] = at[place]);
-      const leaf = await leafOf(read, layout, known);
-      // One of this Mac's two runs that nobody looked at says what the other does.
-      const { here = known.lone ?? at.here, lone = known.here ?? at.lone } = known;
-      hold(wrong, { ...at, here, lone }, leaf, layout);
-    }
-    expect([...wrong]).toEqual([]);
-  });
+  it(
+    "keeps them in states of two tests drawn from all there are, at every place",
+    async () => {
+      let seed = 1;
+      const next = (below: number): number => (seed = (seed * 48271) % 2147483647) % below;
+      const wrong = new Set<string>();
+      for (let drawn = 0; drawn < DRAWS; drawn += 1) {
+        const layout = { hasStays: next(2) === 0, isChanged: next(3) === 0 };
+        const pick = (from: ReadonlyArray<string>): string => {
+          const state = from[next(from.length)] ?? NONE;
+          // A file without a test in it breaks.
+          return !layout.hasStays && /^-!?\|-$/.test(state) ? "X" : state;
+        };
+        const at = {
+          here: pick(ANY.head),
+          lone: pick(ANY.head),
+          github: pick([...ANY.head, NONE]),
+          old: pick(ANY.other),
+          oldGithub: pick([...ANY.other, NONE]),
+          target: pick(ANY.other),
+          base: pick(ANY.other),
+        };
+        const known: Known = {};
+        const read: Read = (place) => (known[place] = at[place]);
+        const leaf = await leafOf(await suiteAt(read, layout), read, layout, known, new Map());
+        // One of this Mac's two runs that nobody looked at says what the other does.
+        const { here = known.lone ?? at.here, lone = known.here ?? at.lone } = known;
+        hold(wrong, { ...at, here, lone }, leaf, layout);
+      }
+      expect([...wrong]).toEqual([]);
+    },
+    LIMIT,
+  );
   it.each([
     ["the merge changed the file's patch", true],
     ["the file has no such sign", false],
