@@ -1255,6 +1255,20 @@ describe("the verdict on every state of a test and of an error outside the tests
       `${FILE}: loose (none of its tests runs here; 1 ran before the merge) (there: other)`,
     ],
     [
+      "a failure of one test and a hook that breaks above another, both at the target too",
+      { here: "A!|U", github: NONE, old: "A!|P", oldGithub: NONE, target: "A!|U", base: "A!|P" },
+      [],
+      // The count is of the file's failure alone.
+      `\n  - [ ] a: ${FILE}: loose (1 of its tests do not run here; 1 ran before the merge)\n  - [ ] a: ${FILE} > ${TEST}: A\n`,
+    ],
+    [
+      "a hook that breaks at the target too, above a test that only GitHub ran before the merge",
+      { here: "U!", github: NONE, old: "S", target: "U!", base: "S" },
+      [],
+      // Listed for a push, by its file.
+      `(none of its tests runs here; 1 ran before the merge)\n  - [ ] ${FILE}: 1`,
+    ],
+    [
       "a hook that breaks on GitHub, and here not alone, above a test that the lone run lacks",
       {
         here: "P!|U",
@@ -1563,6 +1577,111 @@ describe("the verdict on what the table leaves out", () => {
     expect(await judged("upstream", skips, passes)).toContain(
       "Error: no (two tests had its name before the merge, or two runs of one differed, and one may have been mended)",
     );
+  });
+  /**
+   * The verdict on a file that upstream renamed, whose failures are the target's too. Each commit has it under
+   * its own path alone. Null: it gave no report.
+   */
+  const renamed = async (runs: {
+    readonly head: FileRun;
+    readonly old: FileRun | null;
+    readonly target?: FileRun;
+    readonly base?: FileRun | null;
+    readonly github?: { readonly was: FileRun; readonly now: FileRun };
+  }) => {
+    const { head, old, target = head, base = head, github } = runs;
+    const failures = [...head.failed, ...head.errors.map((message) => ({ test: null, message }))];
+    const there = new Map([
+      [`old ${was}`, old],
+      [`target ${now}`, target],
+      [`base ${was}`, base],
+    ]);
+    const made = new Map<string, FileRun | null>();
+    const ask = async ({ sha }: Elsewhere, file: string) => {
+      const its = there.get(`${sha} ${file}`) ?? null;
+      made.set(`${sha} ${file}`, its);
+      return its;
+    };
+    return verdictOf({
+      ...rest,
+      suite: {
+        ...suite,
+        sorted: { ...none, upstream: failures.map((one) => ({ pkg: "a", file: now, ...one })) },
+        files: new Map([[now, head]]),
+        here: { [now]: head },
+      },
+      ci: ciOf(github === undefined ? null : { [now]: github.now }),
+      old: ciOf(github === undefined ? null : { [was]: github.was }),
+      textAt: (sha, file) => (there.has(`${sha} ${file}`) ? "" : null),
+      ask: (at, { file }) => ask(at, file),
+      asked: ({ sha }, { file }) => made.get(`${sha} ${file}`),
+      askAll: async (at, some) =>
+        new Map(
+          await Promise.all(some.map(async ({ file }) => [file, await ask(at, file)] as const)),
+        ),
+    });
+  };
+  const ROWED = run({ passed: ["row"] });
+  const FAILS = [{ test: "fails", message: "Error: no" }];
+  it.each<[what: string, runs: Parameters<typeof renamed>[0], broken: ReadonlyArray<string>]>([
+    [
+      "had in the run that a failure had made before the merge",
+      { head: run({ failed: FAILS }), old: { ...ROWED, failed: FAILS } },
+      [`${now}::row: ran before the merge`],
+    ],
+    [
+      "had in GitHub's run before the merge",
+      { head: run({}), old: run({}), github: { was: ROWED, now: run({}) } },
+      [`${now}::row: ran before the merge`],
+    ],
+    [
+      "may have had, as the old head gave no report",
+      { head: run({ skipped: ["row"] }), old: null },
+      [`${now}: old gave no report of it to compare`],
+    ],
+    [
+      "had, where the base gave no report",
+      { head: run({ skipped: ["row"] }), old: ROWED, base: null },
+      [`${now}::row: ran before the merge`, `${now}: base gave no report of it to compare`],
+    ],
+  ])("names what a renamed file %s", async (_, runs, lines) => {
+    const { broken } = await renamed(runs);
+    expect(broken.flatMap(({ line }) => line.split("\n  - [ ] ").slice(1))).toEqual(lines);
+  });
+  it("counts what a broken hook keeps from running in a renamed file by what ran under its old name", async () => {
+    const errors = ["loose"];
+    const { broken, sorted } = await renamed({
+      head: run({ unrun: ["row"], errors }),
+      old: { ...ROWED, errors },
+    });
+    expect(broken).toEqual([]);
+    expect(sorted.map(({ line }) => line).join("\n")).toContain(
+      `${now}: loose (none of its tests runs here; 1 ran before the merge)`,
+    );
+  });
+  it("lays no failure on upstream by a name that a test under a broken hook shared before the merge", async () => {
+    const failed = [{ test: "row", message: "Error: no" }];
+    const [red, green] = [run({ failed }), run({ passed: ["row"] })];
+    const judged = async (before: FileRun) =>
+      (
+        await verdictOf({
+          ...rest,
+          suite: {
+            ...suite,
+            sorted: { ...none, upstream: failed.map((one) => ({ pkg: "a", file: other, ...one })) },
+            files: new Map([[other, red]]),
+            here: { [other]: red },
+          },
+          ci: ciOf(null),
+          old: ciOf(null),
+          ask: async ({ sha }) => (sha === "old" ? before : green),
+          askAll: async (_, some) => new Map(some.map(({ file }) => [file, red])),
+        })
+      ).broken.map(({ way, names }) => [way, ...names]);
+    expect(await judged(run({ passed: ["row"], unrun: ["row"], errors: ["loose"] }))).toEqual([
+      ["dropped", `${other}::row`],
+    ]);
+    expect(await judged(green)).toEqual([]);
   });
   it("names no test that neither the target nor the old head was seen to run, though the base ran it", async () => {
     const at = {
