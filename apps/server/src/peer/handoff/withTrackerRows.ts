@@ -24,6 +24,12 @@ import * as PeerLinks from "../PeerLinks.ts";
 const { source, messages } = OrchestratorMcpThreadImportInput.fields;
 const isImport = Schema.is(Schema.Struct({ source, messages }));
 
+/**
+ * How many threads' readings are kept: a failed move's stays for its retry, and no failure says it was
+ * the last. Ceiling: of more moves than this between reading and sending, the earliest fail unsent.
+ */
+const READINGS_KEPT = 10;
+
 type ReadItem = ProjectionTimelinePage["items"][number];
 
 /**
@@ -90,7 +96,8 @@ export const withTrackerRows = Effect.provide(
         ReadonlyArray<OrchestratorMcpImportedMessage>,
         { readonly rows: ThreadHandoffRows | undefined }
       >();
-      // What a move last read of its thread, oldest first; dropped once an import of it succeeds.
+      // What a move last read of its thread, oldest first; dropped once an import of it succeeds, or
+      // once `READINGS_KEPT` other threads were read since.
       const lastRead = new Map<ThreadId, ReadonlyArray<ReadItem>>();
       const getTimelinePage: typeof threads.getTimelinePage = (threadId, options) =>
         threads.getTimelinePage(threadId, options).pipe(
@@ -98,10 +105,14 @@ export const withTrackerRows = Effect.provide(
             Effect.sync(() => {
               // Pages come newest first; the first has no bound, so a new reading replaces the last.
               const { beforePosition = Number.POSITIVE_INFINITY } = options;
-              const newer = (lastRead.get(threadId) ?? []).filter(
-                ({ position }) => position >= beforePosition,
-              );
+              const kept = lastRead.get(threadId);
+              // Dropped between two of its pages: half a reading would lose pins without a word.
+              if (kept === undefined && beforePosition !== Number.POSITIVE_INFINITY) return;
+              const newer = (kept ?? []).filter(({ position }) => position >= beforePosition);
+              lastRead.delete(threadId);
               lastRead.set(threadId, [...items, ...newer]);
+              const [oldest] = lastRead.keys();
+              if (lastRead.size > READINGS_KEPT && oldest !== undefined) lastRead.delete(oldest);
             }),
           ),
         );

@@ -811,66 +811,135 @@ it.live("a pin lands on a message sent on later, and on a reply that took a whil
   ).pipe(Effect.provide(layerTestHost)),
 );
 
-// Upstream may come to read the conversation another way (6992 did): a move that fails says so.
-it.effect("a move sends rows only for what it last read, and none it did not read", () => {
-  const item = (id: string) => ({
-    position: 0,
-    item: {
-      type: "user_message",
-      messageId: MessageId.make(id),
-      text: id,
-      startedAt: DateTime.makeUnsafe("2026-10-06T10:01:00.000Z"),
-    },
-  });
-  let shown = ["rewound"];
+interface Said {
+  readonly id: string;
+  readonly role?: "user" | "assistant";
+  readonly text?: string;
+  readonly minute?: number;
+}
+const saidAt = (minute = 1) => DateTime.makeUnsafe(Date.UTC(2026, 9, 6, 10, minute));
+
+/**
+ * Moves over stand-ins: a thread shows what `shown` holds, `matched` takes the ids its rows are for, and
+ * the other machine refuses an import while `peer.refuses`.
+ */
+const moves = () => {
+  const shown: { now: ReadonlyArray<Said> } = { now: [] };
   const matched: Array<ReadonlyArray<string>> = [];
-  const send = (...texts: ReadonlyArray<string>) =>
+  const peer = { refuses: false };
+  const read = (id: ThreadId = threadId, beforePosition = Number.POSITIVE_INFINITY) =>
+    Effect.flatMap(ThreadManagement.ThreadManagementService, (threads) =>
+      threads.getTimelinePage(id, {
+        view: "messages",
+        beforePosition,
+        limit: 2_000,
+      }),
+    );
+  const send = (messages: ReadonlyArray<Said>) =>
     Effect.flatMap(PeerForwarding.PeerForwarding, (forwarding) =>
       forwarding.call({} as never, ProjectToolkit.tools.t3_thread_import, box.environmentId, {
         source: { environmentId: laptop.environmentId, threadId, handoffId: "handoff" },
-        messages: texts.map((text) => ({
-          role: "user",
+        messages: messages.map(({ id, role = "user", text = id, minute }) => ({
+          role,
           text,
-          createdAt: "2026-10-06T10:01:00.000Z",
+          createdAt: DateTime.formatIso(saidAt(minute)),
         })),
       } as never),
     ).pipe(Effect.match({ onFailure: (error) => error.message, onSuccess: () => "sent" }));
-  const read = Effect.flatMap(ThreadManagement.ThreadManagementService, (threads) =>
-    threads.getTimelinePage(threadId, {
-      view: "messages",
-      beforePosition: Number.POSITIVE_INFINITY,
-      limit: 2_000,
-    }),
+  const layer = Layer.mergeAll(
+    Layer.succeed(PeerForwarding.PeerForwarding, {
+      call: () =>
+        Effect.suspend(() => (peer.refuses ? Effect.fail({ message: "refused" }) : Effect.void)),
+    } as never),
+    Layer.succeed(PeerLinks.PeerLinks, {
+      resolve: () => Effect.succeed({ capabilities: box.capabilities }),
+    } as never),
+    Layer.succeed(ThreadManagement.ThreadManagementService, {
+      getTimelinePage: () =>
+        Effect.sync(() => ({
+          items: shown.now.map(({ id, role = "user", text = id, minute }, position) => ({
+            position,
+            item: {
+              type: `${role}_message`,
+              messageId: MessageId.make(id),
+              text,
+              startedAt: saidAt(minute),
+            },
+          })),
+        })),
+    } as never),
+    Layer.succeed(ThreadDecisions.ThreadDecisions, {
+      handoffRows: (_: ThreadId, ids: ReadonlyArray<string>) =>
+        Effect.sync(() => void matched.push(ids)),
+    } as never),
   );
+  return { shown, matched, peer, read, send, layer };
+};
+
+// Upstream may come to read the conversation another way (6992 did): a move that fails says so.
+it.effect("a move sends rows only for what it last read, and none it did not read", () => {
+  const { shown, matched, read, send, layer } = moves();
   return withTrackerRows(
     Effect.gen(function* () {
-      expect(yield* send("kept")).toBe("The conversation could not be read.");
-      yield* read;
-      shown = ["kept"];
-      yield* read;
-      expect(yield* send("kept", "rewound")).toBe("sent");
+      expect(yield* send([{ id: "kept" }])).toBe("The conversation could not be read.");
+      shown.now = [{ id: "rewound" }];
+      yield* read();
+      shown.now = [{ id: "kept" }];
+      yield* read();
+      expect(yield* send([{ id: "kept" }, { id: "rewound" }])).toBe("sent");
       expect(matched).toEqual([["kept", "handoff-report:0"]]);
       // Landed: nothing of the conversation stays in memory.
-      expect(yield* send("kept")).toBe("The conversation could not be read.");
+      expect(yield* send([{ id: "kept" }])).toBe("The conversation could not be read.");
     }),
-  ).pipe(
-    Effect.provide(
-      Layer.mergeAll(
-        Layer.succeed(PeerForwarding.PeerForwarding, { call: () => Effect.succeed({}) } as never),
-        Layer.succeed(PeerLinks.PeerLinks, {
-          resolve: () => Effect.succeed({ capabilities: box.capabilities }),
-        } as never),
-        Layer.succeed(ThreadManagement.ThreadManagementService, {
-          getTimelinePage: () => Effect.sync(() => ({ items: shown.map(item) })),
-        } as never),
-        Layer.succeed(ThreadDecisions.ThreadDecisions, {
-          handoffRows: (_: ThreadId, ids: ReadonlyArray<string>) =>
-            Effect.sync(() => void matched.push(ids)),
-        } as never),
-      ),
-    ),
-  );
+  ).pipe(Effect.provide(layer));
 });
+
+it.effect("a sent message is not taken for a later one of another role, time or text", () => {
+  const { shown, matched, read, send, layer } = moves();
+  const sent: Said = { id: "sent", role: "user", text: "Go on.", minute: 1 };
+  return withTrackerRows(
+    Effect.gen(function* () {
+      const others: ReadonlyArray<Said> = [
+        { ...sent, id: "another role", role: "assistant" },
+        { ...sent, id: "another time", minute: 2 },
+        { ...sent, id: "another text", text: "Stop." },
+      ];
+      for (const other of others) {
+        shown.now = [sent, other];
+        yield* read();
+        yield* send([sent]);
+      }
+      expect(matched).toEqual([["sent"], ["sent"], ["sent"]]);
+    }),
+  ).pipe(Effect.provide(layer));
+});
+
+it.effect(
+  "a refused move keeps its reading for the next send, till ten other threads are read",
+  () => {
+    const { shown, peer, read, send, layer } = moves();
+    const others = Array.from({ length: 10 }, (_, index) => ThreadId.make(`other-${index}`));
+    return withTrackerRows(
+      Effect.gen(function* () {
+        shown.now = [{ id: "kept" }];
+        yield* read();
+        yield* read(others[0]);
+        // Read again, it is the newest reading: nine others since, and the tenth is the one to go.
+        yield* read();
+        yield* Effect.forEach(others.slice(1), (other) => read(other));
+        peer.refuses = true;
+        expect(yield* send([{ id: "kept" }])).toBe("refused");
+        peer.refuses = false;
+        expect(yield* send([{ id: "kept" }])).toBe("sent");
+        yield* read();
+        yield* Effect.forEach(others, (other) => read(other));
+        // Its next page alone is no reading of it.
+        yield* read(threadId, 5);
+        expect(yield* send([{ id: "kept" }])).toBe("The conversation could not be read.");
+      }),
+    ).pipe(Effect.provide(layer));
+  },
+);
 
 it.live("a move sent twice to an official build asks once whether it reads the rows", () =>
   Effect.scoped(
