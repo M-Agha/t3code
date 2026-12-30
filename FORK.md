@@ -222,6 +222,7 @@ reasons are the ones they accepted.
 | `(fork) verify: a test that fails with two messages when it runs alone counts once`                   | Merging upstream, step 5      |
 | `(fork) report: a test that a broken hook or layer kept from running is told from a skipped one`      | Merging upstream, step 5      |
 | `(fork) verify: a loss that any run shows is named, also where a hook above the test broke`           | Merging upstream, step 5      |
+| `(fork) tests: a lone run that passed and failed two rows of one name is a case of its own again`     | Merging upstream, step 5      |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the

@@ -1589,24 +1589,29 @@ describe("the verdict on what the table leaves out", () => {
     });
     expect(broken.map(({ names }) => names)).toEqual([[`${other}::own`], [other]]);
   });
-  it("takes one green row of two that share a name, in the lone run, for no green run of both", async () => {
-    const row = run({ passed: ["row"], failed: [{ test: "row", message: "Error: no" }] });
-    const lone = run({ passed: ["row"] });
-    const [ran, not] = [run({ passed: ["row", "row"] }), run({ skipped: ["row", "row"] })];
-    const { broken } = await verdictOf({
-      ...rest,
-      suite: {
-        ...suite,
-        files: new Map([[other, { ...row, skipped: not.skipped }]]),
-        here: { [other]: row },
-        alone: { [other]: lone },
-      },
-      ci: ciOf({ [other]: not }),
-      old: ciOf({ [other]: ran }),
-      askAll: async (_, some) => new Map(some.map(({ file }) => [file, row])),
-    });
-    expect(broken.map(({ names }) => names)).toEqual([[`${other}::row`]]);
-  });
+  const half = run({ passed: ["row"], failed: [{ test: "row", message: "Error: no" }] });
+  it.each([
+    ["failed the other", half],
+    ["did not run the other", run({ passed: ["row"] })],
+  ])(
+    "takes a lone run that passed one of two rows of a name and %s for no green run of both",
+    async (_, lone) => {
+      const [ran, not] = [run({ passed: ["row", "row"] }), run({ skipped: ["row", "row"] })];
+      const { broken } = await verdictOf({
+        ...rest,
+        suite: {
+          ...suite,
+          files: new Map([[other, { ...half, skipped: not.skipped }]]),
+          here: { [other]: half },
+          alone: { [other]: lone },
+        },
+        ci: ciOf({ [other]: not }),
+        old: ciOf({ [other]: ran }),
+        askAll: async (_, some) => new Map(some.map(({ file }) => [file, half])),
+      });
+      expect(broken.map(({ names }) => names)).toEqual([[`${other}::row`]]);
+    },
+  );
   it("passes a job that failed beyond its tests before the merge too, by its name and in its words", async () => {
     const red = (name: string, said: string) =>
       ({ name, said, todo: "read it", comparable: true }) as const;
