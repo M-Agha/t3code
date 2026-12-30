@@ -244,6 +244,7 @@ reasons are the ones they accepted.
 | `(fork) tests: a first click on a slow runner has five seconds to be heard, not one`                  | Tundra on the phone           |
 | `(fork) phone: the question card's head is one row, as T3's own question's`                           | Tundra on the phone           |
 | `(fork) tests: the card's key case waits for the message box to take the focus before it moves it`    | Questions and decisions       |
+| `(fork) tracker: a typed key no longer renders the whole chat view`                                   | Questions and decisions       |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -1087,6 +1088,11 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
     flaky, #51589, so nothing holds this now). While the composer answers T3's own pending question its
     prompt is that answer, so the line edits read the draft from the draft store, and Edit, Remove
     and Send draft are disabled meanwhile (`answeringPendingInput`).
+    The actions name the draft (`draftTarget`) and never carry its text, which changes at every key:
+    each part reads what it draws of it (`useOfDraft`), and ChatView keeps `inDraft` alone, the same
+    object until a key closes a question. Read in the hook, the text rendered the whole chat view at
+    every key (2026-12-30, a phone's processor: 14.7 ms from key to frame, 10.5 since, upstream's
+    build 10.3); `ChatView.fork.browser.test.tsx` counts its renders.
   - **Decisions:** "Decided without asking" first, a group per reply. Veto adds `Veto: <text>`; the
     row then shows "In draft", the line and Remove; once sent it reads "Vetoed". Vetoed comes from the
     server: the snapshot marks an item `vetoed` when a person-typed message after its reply holds

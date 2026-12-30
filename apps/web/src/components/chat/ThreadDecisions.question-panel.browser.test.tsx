@@ -975,6 +975,54 @@ it("Veto puts its line in the draft, the row then shows it with Remove, and a se
   await expect.element(decisionsTab).toBeVisible();
 });
 
+// The chat view does not render again for these keys (ChatView.fork.browser.test.tsx), so each part of
+// the Tracker has to follow the draft itself.
+it("typing on in a line the draft already holds changes what each part of the Tracker shows of it", async () => {
+  await using app = await openThread(threadWithHistory("thread-decision-typing", 1), undefined, {
+    questions: [open("Q4", "yes", "a"), open("Q5", "no", "b"), asked("Q7")],
+    decidedWithoutAsking: [
+      decided("Kept the old index.", 0),
+      { ...decided("Named it cache.", 0), messageId: MessageId.make("older-reply") },
+    ],
+  });
+  await openTracker();
+  // The panel's own text: the composer shows the same line.
+  const shows = (text: string) =>
+    vi.waitFor(() =>
+      expect(document.querySelector("[data-thread-decisions-panel]")?.textContent).toContain(text),
+    );
+
+  app.setDraft("Q4: only");
+  await shows("Q4: only");
+  app.setDraft("Q4: only on main");
+  await shows("Q4: only on main");
+
+  // An asked question keeps its options: the one typed out is chosen, and another replaces the line.
+  const typed = page.getByRole("button", { name: /^Q7: Postgres/ });
+  app.setDraft("Q7: Post");
+  await expect.element(typed).toHaveAttribute("aria-pressed", "false");
+  app.setDraft("Q7: Postgres");
+  await expect.element(typed).toHaveAttribute("aria-pressed", "true");
+  app.setDraft("Q7: Postgres later");
+  await expect.element(typed).toHaveAttribute("aria-pressed", "false");
+  await page.getByRole("button", { name: /^Q7: SQLite/ }).click();
+  await vi.waitFor(() => expect(app.draft()).toBe("Q7: SQLite"));
+
+  app.setDraft("Keep");
+  await option("Select").click();
+  await tracker.select("Q4").click();
+  await shows("Keep");
+  app.setDraft("Keep this");
+  await shows("Keep this");
+
+  await page.getByRole("button", { name: "Decisions, 1 choice to review" }).click();
+  app.setDraft("Keep this\nVeto: Named it cache.");
+  await expect
+    .element(option("Remove the veto from your draft: Named it cache."))
+    .toBeInTheDocument();
+  await shows("1 veto in draft");
+});
+
 /** Q3 answered, on the Tracker's Decisions tab, with the page's clock faked from here on. */
 const openAnsweredQ3 = async () => {
   const app = await openThread(threadWithHistory("thread-decision-reopen", 1), undefined, {

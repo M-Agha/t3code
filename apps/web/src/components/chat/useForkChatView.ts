@@ -154,11 +154,10 @@ export const useForkChatView = (input: {
       sendingRef,
       draftTarget: input.composerDraftTarget,
     }),
-    draft: useComposerDraftStore(
-      (store) => store.getComposerDraft(input.composerDraftTarget)?.prompt ?? "",
-    ),
+    draftTarget: input.composerDraftTarget,
     answeringPendingInput: input.answeringPendingInput,
     editingQueuedRun: input.editingQueuedRun,
+    // ChatView renders again for this one: a key that closes no question gives the same object.
     inDraft: useComposerDraftStore(
       useShallow((store) =>
         questionsClosedByDraft(

@@ -494,13 +494,15 @@ async function openPhoneDraft(
   stack.use(installFakeEnvironment([thread], { acceptCommands: true }));
   stack.use(injectAppCss());
   stack.use(await emulateDevice(PHONE));
-  stack.use(await openApp(`/${ENVIRONMENT_ID}/${history.id}`));
-  await act(() =>
-    __setClientSettingsForTests({
-      ...DEFAULT_CLIENT_SETTINGS,
-      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-      followUpBehavior,
-    }),
+  stack.use(
+    // Before the first render: this setter tells no component that is already drawn.
+    await openApp(`/${ENVIRONMENT_ID}/${history.id}`, () =>
+      __setClientSettingsForTests({
+        ...DEFAULT_CLIENT_SETTINGS,
+        onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+        followUpBehavior,
+      }),
+    ),
   );
   // The first app of a run can take seconds on a loaded machine.
   await expect
@@ -3793,6 +3795,8 @@ function watchForkHook() {
   };
   return {
     input,
+    /** How often the chat view has rendered. */
+    renders: () => spy.mock.calls.length,
     /** Waits, with a limit of its own, for the chat view to give the hook `expected`. */
     expect: (expected: Partial<Record<keyof ReturnType<typeof input>, unknown>>) =>
       vi.waitFor(
@@ -4090,6 +4094,47 @@ it("the question card stays beside the notice that the branch changed", async ()
   );
   await expect.element(page.getByText("Branch changed from"), { timeout: 5_000 }).toBeVisible();
   await expect.element(card, { timeout: 3_000 }).toBeVisible();
+});
+
+// Fork (Tracker): a key rendered the whole chat view again, 4 ms of each on a phone, while the hook read
+// the draft's text for the Tracker. The spy is called once a render of ChatView.
+it("a key that closes no question leaves the chat view as it is, and one that does marks it", async () => {
+  using hook = watchForkHook();
+  const thread = threadWithHistory("thread-typing-renders", 1);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  using _environment = installFakeEnvironment([thread]);
+  using _decisions = answerDecisions(thread.id);
+  await using _device = await emulateDevice(DESKTOP, { touch: false });
+  using _panel = { [Symbol.dispose]: () => useRightPanelStore.getState().close(threadRef) };
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await act(() => useRightPanelStore.getState().open(threadRef, "decisions"));
+  const tracker = page.getByLabelText("Tracker view");
+  await expect.element(tracker, { timeout: 5_000 }).toBeVisible();
+  const bar = page.getByRole("region", { name: "Your draft" });
+  /** Types, and gives how often the chat view rendered until the draft and the Tracker held it. */
+  const type = async (keys: string, draft: string, shown: string | null) => {
+    const before = hook.renders();
+    await userEvent.keyboard(keys);
+    await vi.waitFor(() =>
+      expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt).toBe(draft),
+    );
+    if (shown === null) await expect.element(bar).not.toBeInTheDocument();
+    else await expect.element(bar.getByText(shown)).toBeVisible();
+    return hook.renders() - before;
+  };
+  await userEvent.click(page.getByTestId("composer-editor"));
+  // The first key opens a draft, which the chat view shows elsewhere too.
+  await type("a", "a", null);
+  expect(await type(" plain line", "a plain line", null)).toBe(0);
+  // A new line may: the composer grows, and the chat view makes room.
+  const newLine = "{Shift>}{Enter}{/Shift}";
+  await type(newLine, "a plain line\n", null);
+  const answered = "a plain line\nQ4: SQLite";
+  const summary = "1 answer + other text";
+  expect(await type("Q4: SQLite", answered, summary)).toBeGreaterThan(0);
+  await type(newLine, `${answered}\n`, summary);
+  // `inDraft` holds an answer now, and stays the same object.
+  expect(await type("and more", `${answered}\nand more`, summary)).toBe(0);
 });
 
 // Fork (Tracker, Parked, Artifacts): each tab's content, through the panel that holds every tab.

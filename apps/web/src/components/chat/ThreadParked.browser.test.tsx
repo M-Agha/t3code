@@ -59,7 +59,7 @@ const actions = {
   focusLine: () => {},
   removeLine: () => {},
   replaceLine: () => false,
-  draft: "",
+  draftTarget: threadRef,
   get answeringPendingInput() {
     return state.answeringPendingInput;
   },

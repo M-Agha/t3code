@@ -144,8 +144,11 @@ export interface ThreadDecisionActions {
     text: string,
     options?: { readonly focus?: boolean },
   ) => boolean;
-  /** The composer's draft text. */
-  readonly draft: string;
+  /**
+   * The draft the composer shows. Its text changes at every key, so ChatView, which makes these
+   * actions, never reads it: what draws it does (`useOfDraft`).
+   */
+  readonly draftTarget: ChatComposerProps["composerDraftTarget"];
   /**
    * The composer is answering T3's own pending question, so what it shows is that answer, not the
    * draft: the Tracker's line edits and Send draft wait.
@@ -188,6 +191,19 @@ export function useThreadDecisions(
             input: { threadId: threadRef.threadId },
           }),
     ).data ?? null
+  );
+}
+
+/**
+ * What `read` makes of the draft's text. The caller renders again only once that changes, so read the
+ * least it draws.
+ */
+function useOfDraft<T>(
+  target: ThreadDecisionActions["draftTarget"],
+  read: (draft: string) => T,
+): T {
+  return useComposerDraftStore(
+    useShallow((store) => read(store.getComposerDraft(target)?.prompt ?? "")),
   );
 }
 
@@ -986,13 +1002,17 @@ function QuestionChoices(props: {
 }) {
   const { question, actions, place } = props;
   const choice = actions.inDraft[question.label];
-  const line = choice === undefined ? null : draftLineOf(actions.draft, question, props.open);
+  const line = useOfDraft(actions.draftTarget, (draft) =>
+    choice === undefined ? null : draftLineOf(draft, question, props.open),
+  );
   // A drafted answer can be changed only through its own line, which T3's own question's answer hides.
   const disabled =
     !actions.canOperate ||
     (choice !== undefined && (line?.own !== true || actions.answeringPendingInput));
   // An asked question's options (t3_question's `ask`), stored the pick first, each drafting its own line.
-  const drafted = choice === undefined ? null : draftedOption(actions.draft, question);
+  const drafted = useOfDraft(actions.draftTarget, (draft) =>
+    choice === undefined ? null : draftedOption(draft, question),
+  );
   const choose = (text: string, selected: boolean, advance: boolean) => {
     if (selected) {
       if (!advance && line !== null) actions.focusLine(line.line);
@@ -1350,7 +1370,9 @@ function QuestionRow(props: {
   const focusAfter = useContext(FocusAfterContext);
   const drafted = actions.inDraft[question.label] !== undefined;
   const stale = useQuestionStale(question);
-  const line = drafted ? draftLineOf(actions.draft, question, props.open) : null;
+  const line = useOfDraft(actions.draftTarget, (draft) =>
+    drafted ? draftLineOf(draft, question, props.open) : null,
+  );
   // Accept and Not a decision keep focus in the panel, on the row's Edit once it is drafted.
   const answer = (text: string) => {
     if (actions.insert(text, { focus: false })) {
@@ -1582,7 +1604,9 @@ function SelectDock(props: {
   const [choice, setChoice] = useState<BulkChoice>("accept");
   const added = answerLines(selected, choice, actions.inDraft);
   const skipped = choice === "accept" ? selected.filter((question) => question.pick === "") : [];
-  const existing = actions.draft.split("\n").filter((line) => line.trim() !== "");
+  const existing = useOfDraft(actions.draftTarget, (draft) =>
+    draft.split("\n").filter((line) => line.trim() !== ""),
+  );
   const replies = new Set(selected.map(askingOf)).size;
   const previewRef = useRef<HTMLDivElement>(null);
   const addedKey = added.join("\n");
@@ -2444,7 +2468,10 @@ function UnaskedRow(props: {
   const focusAfter = useContext(FocusAfterContext);
   const row = `veto:${item.messageId}:${item.ordinal}`;
   const line = decisionMessages.veto(item);
-  const drafted = !item.vetoed && vetoInDraft(actions.draft, item);
+  const drafted = useOfDraft(
+    actions.draftTarget,
+    (draft) => !item.vetoed && vetoInDraft(draft, item),
+  );
   return (
     <li
       className="flex items-start gap-2.5 border-b border-border py-2 ps-4 pe-3"
@@ -2517,6 +2544,14 @@ function DecisionsTab(props: {
     serverEnvironment.reopenThreadDecision.permissionAtom(threadRef.environmentId),
   );
   const showReply = useShowReply(threadRef);
+  const toReview = useOfDraft(actions.draftTarget, (draft) => choicesToReview(snapshot, draft));
+  const vetoesInDraft = useOfDraft(
+    actions.draftTarget,
+    (draft) =>
+      (snapshot?.decidedWithoutAsking ?? []).filter(
+        (item) => !item.vetoed && vetoInDraft(draft, item),
+      ).length,
+  );
   const resolved = resolvedQuestions(snapshot);
   const unasked = decidedWithoutAskingByReply(snapshot);
   if (resolved.length === 0 && unasked.length === 0) {
@@ -2530,10 +2565,6 @@ function DecisionsTab(props: {
   const answered = resolved.filter((question) => question.state === "answered");
   const dropped = resolved.filter((question) => question.state === "dropped");
   const dismissed = resolved.filter((question) => question.state === "dismissed");
-  const toReview = choicesToReview(snapshot, actions.draft);
-  const vetoesInDraft = (snapshot?.decidedWithoutAsking ?? []).filter(
-    (item) => !item.vetoed && vetoInDraft(actions.draft, item),
-  ).length;
   const counts = [
     ...(vetoesInDraft > 0 ? [`${plural(vetoesInDraft, "veto", "vetoes")} in draft`] : []),
     ...(answered.length > 0 ? [`${answered.length} answered`] : []),
@@ -2625,10 +2656,12 @@ function DraftBar(props: {
   // One send at a time: a second click while the first is in flight would send twice.
   const [sending, setSending] = useState(false);
   const open = openQuestions(props.snapshot);
-  const summary = draftSummary(actions.draft, open, actions.inDraft);
-  if (summary === DRAFT_PLAIN_TEXT) return null;
+  const summary = useOfDraft(actions.draftTarget, (draft) =>
+    draftSummary(draft, open, actions.inDraft),
+  );
   // A bare `Qn: ` from Answer… is a place to type, not an answer, so it is not sent as one.
-  const unfinished = unfinishedLabels(actions.draft, open);
+  const unfinished = useOfDraft(actions.draftTarget, (draft) => unfinishedLabels(draft, open));
+  if (summary === DRAFT_PLAIN_TEXT) return null;
   const send = () => {
     setSending(true);
     void actions.sendDraft().finally(() => setSending(false));
@@ -2844,7 +2877,7 @@ export function ThreadDecisionsPanel(props: {
   useReadBackOutcome(snapshot?.readBack ?? null, panelRef, readBackFocusRef);
   const counts = {
     questions: actions.questionsHeld ? 0 : (snapshot?.openCount ?? 0),
-    decisions: choicesToReview(snapshot, actions.draft),
+    decisions: useOfDraft(actions.draftTarget, (draft) => choicesToReview(snapshot, draft)),
     pinned: snapshot?.pinned.length ?? 0,
   };
   // Select mode ends once the draft or the snapshot leaves nothing to select, or the questions are held.
