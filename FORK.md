@@ -218,6 +218,7 @@ reasons are the ones they accepted.
 | `(fork) verify: a test counts once over the runs of a file, and the lone run's word counts too`       | Merging upstream, step 5      |
 | `(fork) verify: a file that was asked about is always compared, also where a commit broke there`      | Merging upstream, step 5      |
 | `(fork) tests: the tables of verdict.test.ts take seconds on a push, and every state on request`      | Merging upstream, step 5      |
+| `(fork) verify: a name that is there twice may be one test that two runs differ on, and it says so`   | Merging upstream, step 5      |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -5498,7 +5499,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
      <run> --failed -R <the fork>`), then `verify --resume`. One that failed in GitHub's run of the old
      head too, with the same message (at the same line of a test file nobody edited in between), was red
      there before the merge: it passes, on a list of its own, unless two tests of the file share its
-     name there or at HEAD, as no run then says which of them failed. One that run has green, or whose
+     name there or at HEAD, or it passed in one job of either run and failed in another: nothing then
+     says which of the two failed. One that run has green, or whose
      file the old head does not have, the merge or a commit since broke: where a rerun fails too, a
      commit mends it. Any other can be named with `--dropped '<path>::<test>'` (an error outside the
      tests, by its file) when a rerun says it again; its line says which of the two holds. All this
@@ -5520,8 +5522,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
    - **Whose failure it is.** Each file that failed runs again alone; what fails twice runs once more
      at the target, in a worktree beside the checkout that it makes and removes. _New_ failures (fail
      twice here, pass there or are not there) fail `verify`: fix each in a commit and run it again. So
-     do those that _fail there for another reason_, or by a name that two tests share, which can hide
-     what the fork broke. One that was red here before the merge too is no exception, as the fork broke
+     do those that _fail there for another reason_, or by a name that two tests share or two runs differ
+     on, which can hide what the fork broke. One that was red here before the merge too is no exception, as the fork broke
      it then. _Upstream's own_ (fail there with the same message, at the same line of
      the test) and _unsteady_ (passed alone) do not; compare them with "Known noise" and add what is
      missing there. Before it calls one upstream's own, `verify` asks the old head, and where that

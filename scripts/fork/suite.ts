@@ -385,13 +385,18 @@ export const saidOf = (run: FileRun | null | undefined, test: string | null): st
   test === null
     ? [...(run?.errors ?? [])]
     : (run?.failed ?? []).filter((one) => one.test === test).map(({ message }) => message);
-/** How many tests of a file have the name. With two, no run says which of them did what. */
+/**
+ * How often a run has the name. Twice are two tests, or in joined runs one that passed in one and failed in
+ * the other: no run says which of them did what, so neither is taken for what it was before.
+ */
 export const countOf = (run: FileRun | null | undefined, test: string): number =>
   [
     ...(run?.passed ?? []),
     ...(run?.failed ?? []).map(({ test }) => test),
     ...(run?.skipped ?? []),
   ].filter((one) => one === test).length;
+/** Said of what a commit had, where the name is there more than once. */
+export const TWICE = ", by a name that two tests share, or one that two runs differ on";
 /** A failure the target has too, with the message it has there. */
 export interface Otherwise extends Sorted {
   readonly there: string;
@@ -413,7 +418,7 @@ export const sortFailures = (
   readonly fresh: Sorted[];
   readonly upstream: Sorted[];
   readonly unsteady: Sorted[];
-  /** It says something else at the target, or two tests have its name: that may hide what the fork broke. */
+  /** It says something else at the target, or its name is there twice: that may hide what the fork broke. */
   readonly otherwise: Otherwise[];
   /** GitHub said it, of a test that passes alone here or that neither HEAD nor the target runs here. */
   readonly onlyGitHub: Sorted[];
@@ -458,8 +463,7 @@ export const sortFailures = (
           onlyGitHub.push(failure);
         else if (steady) unsteady.push(failure);
         else if (there[0] === undefined) fresh.push(failure);
-        else if (isShared)
-          otherwise.push({ ...failure, there: `${there[0]}, by a name that two tests share` });
+        else if (isShared) otherwise.push({ ...failure, there: `${there[0]}${TWICE}` });
         else if (there.some((said) => sameWords(said, message))) upstream.push(failure);
         else otherwise.push({ ...failure, there: there[0] });
       }
