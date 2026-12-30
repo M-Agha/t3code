@@ -90,6 +90,7 @@ import { type ForkFakeThread, serverTakesNoFiles } from "../../test/forkFixtures
 import { recordUses } from "../../test/forkUses";
 import { saveMachine } from "../../test/savedMachine";
 import {
+  alsoAtTestEnd,
   DESKTOP,
   emulateDevice,
   emulateInstalledApp,
@@ -456,8 +457,7 @@ async function holdOn(
 ): Promise<void> {
   const { left, top, width, height } = button.getBoundingClientRect();
   const middle = { x: left + width / 2, y: top + height / 2 };
-  using _timers = fakeTimers();
-  onTestFinished(() => void vi.useRealTimers());
+  using _timers = alsoAtTestEnd(fakeTimers());
   const during = async () => {
     await act(() => void vi.advanceTimersByTime(500));
     whileHeld();

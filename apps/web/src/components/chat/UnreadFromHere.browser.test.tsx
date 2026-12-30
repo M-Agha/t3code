@@ -136,11 +136,11 @@ const showsRows = (container: HTMLElement) =>
   container.querySelector("[data-timeline-row-id]")?.checkVisibility({ opacityProperty: true }) ===
   true;
 
+const letSettle = () => act(() => vi.advanceTimersByTimeAsync(3000));
 /**
  * Runs an opening on the held clock: the list's load, upstream's restore and the jump, past the 60
  * frames each may settle for. However slow the page, the opening is over when this returns.
  */
-const letSettle = () => act(() => vi.advanceTimersByTimeAsync(3000));
 const finishOpening = async (clock: Disposable) => {
   await letSettle();
   clock[Symbol.dispose]();
@@ -401,6 +401,7 @@ describe("Mark unread from here: the opening jump", () => {
     });
     await letSettle();
     expect(showsRows(screen.container)).toBe(true);
+    expect(screen.container.textContent).toContain("Answer 29");
     expect(divider(screen.container)).toBeNull();
     // The list remounts (the thread shows its empty state for a moment) with a new viewport.
     await screen.rerender(
@@ -414,6 +415,7 @@ describe("Mark unread from here: the opening jump", () => {
     await screen.rerender(ui(all.slice(20), true));
     await finishOpening(clock);
     expect(showsRows(screen.container)).toBe(true);
+    expect(screen.container.textContent).toContain("Answer 29");
     const viewport = props.listRef.current!.getScrollableNode()!;
     // The user scrolls up and the earlier history loads.
     await act(async () => {
@@ -564,6 +566,7 @@ describe("Mark unread from here: the opening holds through re-measures", () => {
     );
     await finishOpening(firstClock);
     expect(showsRows(screen.container)).toBe(true);
+    expect(screen.container.textContent).toContain("Answer 11");
     const viewport = props.listRef.current!.getScrollableNode()!;
     const recorded = stack.use(recordPositions(screen.container, viewport));
     const clock = fakeTimers();
@@ -812,6 +815,7 @@ describe("Mark unread from here: the opening holds through re-measures", () => {
     });
     await finishOpening(firstClock);
     expect(showsRows(screen.container)).toBe(true);
+    expect(screen.container.textContent).toContain("Answer 11");
     const viewport = props.listRef.current!.getScrollableNode()!;
     // The clock stands still, so the restore cannot finish before the user acts.
     using clock = fakeTimers();

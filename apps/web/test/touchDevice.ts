@@ -23,7 +23,10 @@ export function alsoAtTestEnd(standIn: Disposable): Disposable {
   return stack;
 }
 
-/** A case past its limit runs on beside the next one, whose finger it would move or lift. */
+/**
+ * A case past its limit runs on beside the next one, whose finger it would move or lift with the touch
+ * it has under way. A touch it starts only then is not held back: CDP refuses the one after it.
+ */
 const expectInTime = (finger: AsyncDisposableStack) => {
   if (finger.disposed) throw new Error("The case ended with its finger on the screen.");
 };
@@ -199,8 +202,8 @@ export function fingersDown() {
   };
   hand.defer(async () => {
     if (down.size > 0) await dispatch("touchEnd", []);
-    // Two fingers may have zoomed the page.
-    await cdp().send("Emulation.resetPageScaleFactor");
+    // Two fingers may have zoomed the page. `resetPageScaleFactor` waits for its next change of size.
+    await cdp().send("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
   });
   const send: typeof dispatch = (type, fingers) => {
     expectInTime(hand);
@@ -252,6 +255,7 @@ export async function longPress(point: Point): Promise<void> {
   const menu = heard("contextmenu");
   mouse("mousePressed");
   await menu;
+  expectInTime(finger);
   const lift = heard("touchend");
   mouse("mouseReleased");
   await lift;
