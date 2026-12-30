@@ -496,7 +496,13 @@ export const verifyMerge = async (options: {
   const old = readCi(before);
   console.log(
     old.kind === "run"
-      ? `The old head's tests are read from ${old.what}; files with a sign of a stopped test are asked here too.`
+      ? `The old head's tests are read from ${old.what}; files with a sign of a stopped test are asked here too.${old.left
+          .filter(({ todo, comparable }) => todo !== null && comparable !== true)
+          .map(
+            (one) =>
+              `\nIt lacks something: ${jobLine(one)}. A rerun can bring it back: ${one.todo}.`,
+          )
+          .join("")}`
       : `The old head is asked here, about files with a skipped test, a changed fork patch or a title without a test alone: ${old.why}.`,
   );
   const { sorted, broken } = await verdictOf({

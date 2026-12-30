@@ -297,9 +297,10 @@ const RULES = {
     isAlone,
   ) => (isLeft(at, isAlone) && !isNamed(dropped.broken, "error") ? ["it is not"] : []),
 } satisfies Record<string, Rule>;
-/** A commit has the file or not: what one of its runs lacks for that, no other run of it has. */
-const canBe = (at: At, isAlone: boolean): boolean =>
-  !isAlone || (at.here !== "-" && (at.old !== "-" || ["-", NONE].includes(at.oldGithub)));
+/** With the file to itself, `-` is a commit without the file, and HEAD has it: so says every run of one commit. */
+const canBe = ({ here, github, old, oldGithub }: At, isAlone: boolean): boolean =>
+  !isAlone ||
+  (here !== "-" && github !== "-" && (oldGithub === NONE || (old === "-") === (oldGithub === "-")));
 
 /** The states that break a promise by a choice we made. */
 const CHOICES: ReadonlyArray<{
@@ -493,6 +494,40 @@ describe("the verdict on what the table leaves out", () => {
         / now\.test\.ts::fails: Error: no \(line 9\) \(before the merge: Error: no \(line 3\)\)$/,
       ),
     ]);
+  });
+  it("takes no failure for one of before by a name that two tests share, there or at HEAD", async () => {
+    const red = { test: "row", message: "Error: no" };
+    const [one, both] = [run({ passed: ["row"], failed: [red] }), run({ failed: [red, red] })];
+    const [alone, green] = [run({ failed: [red] }), run({ passed: ["row", "row"] })];
+    const judged = async (before: FileRun, head: FileRun, flags: ReadonlyArray<string> = []) => {
+      const { broken } = await verdictOf({
+        ...rest,
+        suite: {
+          ...suite,
+          sorted: { ...none, onlyGitHub: [{ pkg: "a", file: other, ...red }] },
+          files: new Map([[other, head]]),
+        },
+        ci: ciOf({ [other]: head }),
+        old: ciOf({ [other]: before }),
+        askAll: async (_, some) => new Map(some.map(({ file }) => [file, green])),
+        dropped: droppedBy(flags),
+      });
+      return broken.map(({ way, names }) => [way, ...names]);
+    };
+    const name = `${other}::row`;
+    for (const [before, head] of [
+      [one, one],
+      [both, both],
+      [one, alone],
+      [alone, one],
+    ] as const) {
+      // Where one of the two is gone, that is named as well, by the same name.
+      const said = (await judged(before, head)).map((line) => line.join(" "));
+      expect([...new Set(said)]).toEqual([`dropped ${name}`]);
+      expect(await judged(before, head, [name])).toEqual([]);
+    }
+    expect(await judged(alone, alone)).toEqual([]);
+    expect(await judged(green, one, [name])).toEqual([["rerun", name]]);
   });
   it("passes a job that failed beyond its tests before the merge too, by its name and in its words", async () => {
     const red = (name: string, said: string) =>
