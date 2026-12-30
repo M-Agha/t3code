@@ -153,6 +153,7 @@ reasons are the ones they accepted.
 | `(fork) artifacts, parked: one strip draws the actions of both panels' rows`                          | Artifacts                     |
 | `(fork) phone: in Artifacts and Parked a tap on a row's action no longer hits its neighbour`          | Tundra on the phone           |
 | `(fork) settings: on a phone About's version wraps inside its card`                                   | Tundra on the phone           |
+| `(fork) phone: a swipe over the page opens the threads or the right panel`                            | Tundra on the phone           |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
@@ -3722,6 +3723,45 @@ Safari: what only a device can show is in each item.
   sent as synthetic events. Device only: the system's edge gestures beside it, a real pen, Safari, and
   how it feels.
 
+- **A swipe opens a sheet.** The owner (2026-12-30): "if we swipe from left to right, we open the
+  threads on the phone, and if we swipe from right to left, we open the side panel on the right". The
+  closing swipe backwards, from anywhere on the page: the sheet follows the finger from where it
+  turned sideways, opens past its middle or on a flick (the same 0.5 px/ms), else springs back. To the
+  right it does what "Toggle main sidebar" does, wherever that button can be pressed: not on Settings
+  or Usage, which are dialogs over the page, nor on Wrapped. To the left, on a thread whose right panel
+  is a sheet, it does what "Toggle right panel" does, on the surface that button would show. The
+  listeners are `useSwipeOpensSheet` in `ui/swipe-open.ts`; `hooks/useSwipeOpensSidebar.ts` and
+  `chat/useSwipeOpensPanel.ts` give it the two sheets, and `swipe-sheet.tsx` draws a pulled one.
+  - The sheet's owner opens it as soon as the finger is the swipe's, so a panel that is not mounted
+    while closed is there to follow. `useBackClosesSheet` takes its history step only once the finger
+    has let go of an open sheet (`useSheetUndecided`), so a swipe that springs back leaves none.
+  - A finger is the swipe's when it goes sideways at least twice as far as up or down
+    (`HistorySwipeNavigation`'s rule) at its first real move. That is decided once: a scroll that turns
+    sideways stays a scroll. The chat hears nothing of a swipe, or it would stop following a reply, and
+    the press under it is cancelled, as in the closing swipe.
+  - What keeps the finger: 24 px at each edge, where the system's Back starts; an open dialog, menu or
+    sheet; selected text; a field while it is typed in; a finger that rested 400 ms first (a long
+    press, or a held Send); the terminal, sliders, and anything whose `touch-action` keeps a finger
+    from panning sideways. A mouse and a pen open nothing, and a `touchcancel` springs back.
+  - Something that scrolls sideways (wide code, a table, tabs) keeps the finger **at its end too**,
+    unlike in the closing swipe: the flick that ends a wide code block is often one of several, and the
+    last would open a panel. A short code block, with nothing to scroll, lets the swipe through.
+
+  _Rejected:_ Base UI's `Drawer.SwipeArea`. It leaves out a finger that starts on a button, a link or a
+  field, opens at a last speed of 0.1 px/ms, five times easier than the sheet closes, and is meant as a
+  strip of its own, which over the chat takes the taps and at the edge loses to Android. Also rejected:
+  passive listeners with `touch-action: pan-y` on the page, which each scroller inside would need too.
+  So the page has one `touchmove` listener that is not passive, only on a touch screen and only while a
+  sheet there can open. Its cost, measured with the page's thread kept busy in turns of 100 ms: a
+  scroll's first movement came after about 200 ms instead of 150, up to one busy turn later, and
+  nothing after that.
+
+  Limits: a sheet that is still sliding shut (0.2 s) covers the page, so a swipe that lands on it opens
+  nothing. Chrome lets no page take a finger that lands while a list still coasts. Tests, with real
+  touches: `ui/swipe-open.browser.test.tsx` (whose finger it is); `ChatView.fork.browser.test.tsx`, "a
+  swipe over the chat opens…", "the threads open by a swipe…" and "on a tablet with both panels…". A pen
+  is sent as synthetic events. Device only: the system's edge gestures beside it, Safari, and how it feels.
+
 - **A Paste button.** The owner (2026-12-27): "I take a screenshot, it's already in my clipboard, and
   then I paste it". Their Brave answers the Samsung keyboard's own paste with "does not support image
   pasting here" (Chromium's `kAndroidMediaInsertion` is off by default). `ComposerPasteButton`
@@ -5028,8 +5068,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
        import, `forkAfterLaunch.ts`; a test's browser history and leftover sheet entries are in
        `forkApp.tsx`),
        `apps/web/src/components/chat/ThreadDetailsCard.tsx` and
-       `apps/web/src/components/ui/sidebar.tsx` (`useBackClosesSheet`; the sidebar also has the
-       `touch-below-md` row), `apps/web/src/components/chat/MarkdownTable.tsx` (finger-sized
+       `apps/web/src/components/ui/sidebar.tsx` (`useBackClosesSheet`, `useSwipeOpensSidebar`; the
+       sidebar also has the `touch-below-md` row), `apps/web/src/components/chat/MarkdownTable.tsx` (finger-sized
        buttons), `apps/web/src/components/settings/SettingsSidebarNav.tsx` with its test
        `apps/web/src/components/settings/SettingsSidebarNav.composition.browser.test.tsx`,
        `apps/web/src/routes/_chat.settings.tsx`,
@@ -5042,7 +5082,7 @@ it fails instead. The steps below are what the script encodes and what stays a p
        For the swipe, `apps/web/src/components/ui/sheet.tsx` (the import of `SheetPrimitive` from the
        fork's `ui/swipe-sheet.tsx`), with `swipeToClose` in
        `apps/web/src/components/RightPanelSheet.tsx` and `ui/sidebar.tsx`: after a Base UI
-       upgrade rerun `ui/swipe-sheet*.test.tsx`, as they rest on the drawer's behaviour.
+       upgrade rerun `ui/swipe-*.test.tsx`, as they rest on the drawer's behaviour.
        For the Paste button and Android's picture button, `apps/web/src/components/chat/ChatComposer.tsx`
        (`composerTouchButton`, in the closed composer's row and beside the paperclip, and the picture
        input) and `apps/web/src/components/chat/ComposerAttachmentStrip.tsx` (`onePicture`).

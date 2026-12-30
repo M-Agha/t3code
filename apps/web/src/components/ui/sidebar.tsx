@@ -22,6 +22,7 @@ import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { useResizeDrag } from "~/hooks/useResizeDrag";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { useBackClosesSheet } from "~/hooks/useBackClosesSheet";
+import { useSwipeOpensSidebar } from "~/hooks/useSwipeOpensSidebar";
 import { useClientSettings } from "~/hooks/useSettings";
 import {
   getLocalStorageItem,
@@ -327,6 +328,7 @@ function Sidebar({
   const gt = useGT();
   // Fork (Tundra on the phone): Back closes the phone's sidebar sheet and stays on the page.
   useBackClosesSheet(isMobile && collapsible !== "none" && openMobile, () => setOpenMobile(false));
+  useSwipeOpensSidebar(side, isMobile && collapsible !== "none" && !openMobile, setOpenMobile);
   // Not usePanelAnimationSettings: its navigation suppression would snap the sheet shut mid-exit when an item navigates.
   const panelAnimationDurationMs = useClientSettings(
     (settings) => settings.panelAnimationDurationMs,

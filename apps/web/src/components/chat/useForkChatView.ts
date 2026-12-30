@@ -31,6 +31,7 @@ import {
 } from "./ThreadDecisions";
 import { asDraftLine, questionsClosedByDraft, questionsHeld } from "./threadDecisions.logic";
 import { useUnreadMarker } from "./UnreadFromHere";
+import { useSwipeOpensPanel } from "./useSwipeOpensPanel";
 
 type HoldInput = Parameters<typeof questionsHeld>[0];
 type CacheInput = Parameters<typeof promptCacheReading>[0];
@@ -71,6 +72,7 @@ export const useForkChatView = (input: {
   const { activeThread, activeThreadRef, composerRef, serverThread, serverProjection } = input;
   const isServerThread = serverThread !== null;
   const gt = useGT();
+  useSwipeOpensPanel(activeThreadRef);
 
   // The watermark at open, for the timeline's "New" divider.
   const unreadMarker = useUnreadMarker(

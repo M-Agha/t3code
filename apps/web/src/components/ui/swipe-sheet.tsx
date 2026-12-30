@@ -16,8 +16,16 @@ import {
 import { countUse } from "~/forkUse";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { cn } from "~/lib/utils";
-
-type SwipeSide = "left" | "right";
+import {
+  endPull,
+  followPull,
+  ownsFinger,
+  type PullPhase,
+  releasePointer,
+  type SwipeSide,
+  usePulledPopup,
+  usePullPhase,
+} from "./swipe-open";
 
 /** The edge the enclosing sheet can be swiped to, or null where it is upstream's plain sheet. */
 const SwipeSideContext = createContext<SwipeSide | null>(null);
@@ -59,6 +67,7 @@ function SwipeRoot<Payload>({
         }}
         onOpenChangeComplete={(next) => {
           if (leaving) onOpenChange?.(false, leaving);
+          if (!next) endPull(side);
           onOpenChangeComplete?.(next);
         }}
       />
@@ -67,12 +76,11 @@ function SwipeRoot<Payload>({
 }
 
 /** Whether something under the finger keeps it from the browser: a drag handle, a remote screen. */
-function ownsFinger(event: ReactTouchEvent<HTMLElement>): boolean {
+function isTaken(event: ReactTouchEvent<HTMLElement>): boolean {
   for (const node of event.nativeEvent.composedPath()) {
     if (node === event.currentTarget) return false;
     if (!(node instanceof Element)) continue;
-    const { touchAction } = getComputedStyle(node);
-    if (!/auto|manipulation|pan-(x|left|right)/.test(touchAction)) return true;
+    if (ownsFinger(getComputedStyle(node))) return true;
   }
   return false;
 }
@@ -89,7 +97,7 @@ function SwipeViewport(props: Drawer.Viewport.Props) {
         <div
           {...viewport}
           onTouchStart={(event) => {
-            if (!ownsFinger(event)) onTouchStart?.(event);
+            if (!isTaken(event)) onTouchStart?.(event);
           }}
         />
       )}
@@ -97,10 +105,26 @@ function SwipeViewport(props: Drawer.Viewport.Props) {
   );
 }
 
-function SwipePopup(props: Omit<Drawer.Popup.Props, "render" | "ref">) {
+function SwipePopup({
+  side,
+  className,
+  ...props
+}: Omit<Drawer.Popup.Props, "render" | "ref" | "className"> & {
+  side: SwipeSide;
+  className: string;
+}) {
+  const popup = useRef<HTMLElement>(null);
+  const phase = usePulledPopup(side, popup);
   return (
     <Drawer.Popup
       {...props}
+      ref={(element) => {
+        popup.current = element;
+        return element ? followPull(element, side, true) : undefined;
+      }}
+      className={
+        phase ? cn(className, PULLED_CLASS[phase], PULLED_POPUP_CLASS[side][phase]) : className
+      }
       // The first control, as in the plain sheet; the drawer's own default is the popup.
       initialFocus
       // No CloseOnBack: the drawer holds Android's close watcher itself.
@@ -124,9 +148,7 @@ function ReleasesDrags({ swiping, ...props }: ComponentProps<"div"> & { swiping:
       onPointerMoveCapture={({ pointerId, pointerType, isPrimary, target }) => {
         if (!swiping || pressed.current !== pointerId) return;
         pressed.current = null;
-        target.dispatchEvent(
-          new PointerEvent("pointercancel", { bubbles: true, pointerId, pointerType, isPrimary }),
-        );
+        releasePointer(target, { pointerId, pointerType, isPrimary });
       }}
     />
   );
@@ -144,6 +166,30 @@ const POPUP_CLASS =
   "transition-[opacity,translate,transform] motion-reduce:transition-none duration-[calc(var(--drawer-swipe-strength,1)*var(--sheet-duration,200ms))] data-swipe-dismiss:translate-none! data-swipe-dismiss:opacity-100! data-swipe-dismiss:ease-out";
 const BACKDROP_CLASS =
   "opacity-[calc(1-var(--drawer-swipe-progress,0))] motion-reduce:transition-none duration-[var(--sheet-duration,200ms)] data-swiping:transition-none data-swipe-dismiss:opacity-0!";
+
+/** Opened by a finger (swipe-open.ts): it has its place from `--pull`, then slides the rest. */
+const PULLED_CLASS: Record<PullPhase, string> = {
+  following: "transition-none!",
+  opening: "duration-[calc(var(--pull-rest,1)*var(--sheet-duration,200ms))]! ease-out",
+  closing: "ease-out",
+};
+const PULLED_POPUP_CLASS: Record<SwipeSide, Record<PullPhase, string>> = {
+  left: {
+    following: "translate-none! opacity-100! [transform:translateX(calc((var(--pull,0)-1)*100%))]!",
+    opening: "translate-none! opacity-100! [transform:translateX(0)]!",
+    closing: "translate-none! opacity-100! [transform:translateX(-100%)]!",
+  },
+  right: {
+    following: "translate-none! opacity-100! [transform:translateX(calc((1-var(--pull,0))*100%))]!",
+    opening: "translate-none! opacity-100! [transform:translateX(0)]!",
+    closing: "translate-none! opacity-100! [transform:translateX(100%)]!",
+  },
+};
+const PULLED_BACKDROP_CLASS: Record<PullPhase, string> = {
+  following: "opacity-[var(--pull,0)]!",
+  opening: "opacity-100!",
+  closing: "opacity-0!",
+};
 
 /** What sheet.tsx passes the two parts that animate: a class list and a style, never a function. */
 interface Animated {
@@ -192,13 +238,16 @@ function SheetRoot<Payload>({ swipeToClose, ...props }: RootProps<Payload>) {
 
 function SheetBackdrop({ className, style, ...props }: SheetPrimitive.Backdrop.Props) {
   const swipe = swipeStyle(style);
-  if (!use(SwipeSideContext)) {
+  const swipeSide = use(SwipeSideContext);
+  const phase = usePullPhase(swipeSide);
+  if (!swipeSide) {
     return <Dialog.Backdrop {...props} className={className} style={style} />;
   }
   return (
     <Dialog.Backdrop
       {...props}
-      className={
+      ref={(element) => (element ? followPull(element, swipeSide, false) : undefined)}
+      className={cn(
         swipe.instant
           ? cn(
               without(
@@ -210,8 +259,9 @@ function SheetBackdrop({ className, style, ...props }: SheetPrimitive.Backdrop.P
               BACKDROP_CLASS,
               "data-ending-style:opacity-100 data-starting-style:opacity-100",
             )
-          : cn(className, BACKDROP_CLASS)
-      }
+          : cn(className, BACKDROP_CLASS),
+        phase && [PULLED_CLASS[phase], PULLED_BACKDROP_CLASS[phase]],
+      )}
       style={swipe.style}
     />
   );
@@ -229,6 +279,7 @@ function SheetPopup({ className, style, ...props }: SheetPrimitive.Popup.Props) 
   return (
     <SwipePopup
       {...props}
+      side={swipeSide}
       className={
         swipe.instant
           ? cn(

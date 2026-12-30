@@ -66,6 +66,8 @@ export const FORK_USES = [
   "workflow-notice-open",
   "phone-sheet-back",
   "phone-sheet-swipe",
+  "phone-swipe-threads",
+  "phone-swipe-panel",
   "phone-paste",
   "phone-picture",
   "phone-send-hold",

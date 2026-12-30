@@ -9,6 +9,7 @@ import {
   isNavigationBeingAsked,
   onceNavigationSettled,
 } from "../lib/navigationBlockers";
+import { useSheetUndecided } from "../components/ui/swipe-open";
 import { useMediaQuery } from "./useMediaQuery";
 
 const SHEET_ENTRY_KEY = "__t3SheetEntry";
@@ -79,7 +80,8 @@ export function useBackClosesSheet(open: boolean, close: () => void): void {
   const router = useRouter();
   const coarsePointer = useMediaQuery({ pointer: "coarse" });
   const onClose = useEffectEvent(close);
-  const active = open && coarsePointer;
+  const undecided = useSheetUndecided();
+  const active = open && coarsePointer && !undecided;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes, once per router history, the step off entries a closed sheet left behind
   useEffect(() => {

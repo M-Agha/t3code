@@ -2241,6 +2241,104 @@ it("a swipe on a thread's row closes the phone's sidebar, opens nothing and drag
   expect(dragged).toBe(false);
 });
 
+// Fork (FORK.md, "A swipe opens a sheet"): the same swipe backwards, anywhere on the page.
+const openedSheet = () =>
+  document.querySelector<HTMLElement>(
+    '[data-slot="sheet-popup"][data-open], [data-mobile][data-open]',
+  );
+const sheetOpen = {
+  threads: mobileSidebarOpen,
+  panel: (view: { readonly secondRef: Parameters<typeof isRightPanelOpen>[0] }) =>
+    isRightPanelOpen(view.secondRef),
+};
+
+it.each([
+  ["threads", "phone", PHONE],
+  ["panel", "phone", PHONE],
+  ["panel", "upright iPad", IPAD_PORTRAIT],
+] as const)(
+  "a swipe over the chat opens the %s, one Back closes it (%s)",
+  async (which, _, size) => {
+    using _styles = injectAppCss();
+    using uses = recordUses();
+    await using view = await openSecondThread(size);
+    await chatAtRest();
+    const isOpen = () => sheetOpen[which](view);
+    const y = size.height / 2;
+    const [near, far] = [size.width * 0.12, size.width * 0.88];
+    const [from, to] = which === "threads" ? [near, far] : [far, near];
+    // Slow and short of the middle: it follows the finger, and is gone again without a trace.
+    await swipe(
+      { x: from, y },
+      { x: from + (to - from) * 0.3, y },
+      {
+        stepMs: 60,
+        during: async () => {
+          await vi.waitFor(() => expect(openedSheet()).not.toBeNull());
+          const { left, right, width } = openedSheet()!.getBoundingClientRect();
+          const drawn = which === "threads" ? right : size.width - left;
+          expect(drawn / width).toBeCloseTo((Math.abs(to - from) * 0.3) / width, 1);
+          expect(view.index()).toBe(1);
+        },
+      },
+    );
+    await vi.waitFor(() => expect(isOpen()).toBe(false));
+    await vi.waitFor(() => expect(openedSheet()).toBeNull());
+    expect(view.index()).toBe(1);
+    expect(uses.counted()).toEqual({});
+
+    await swipe({ x: from, y }, { x: to, y }, { stepMs: 8 });
+    await vi.waitFor(() => expect(isOpen()).toBe(true));
+    const rest = await restingSheet();
+    expect(which === "threads" ? rest.left : size.width - rest.right).toBe(0);
+    await vi.waitFor(() => expect(view.index()).toBe(2));
+    const name = which === "threads" ? "phone-swipe-threads" : "phone-swipe-panel";
+    await vi.waitFor(() => expect(uses.counted()).toEqual({ [name]: 1 }));
+    await view.back();
+    await vi.waitFor(() => expect(isOpen()).toBe(false));
+    expect(view.at()).toBe(view.second);
+    await view.back();
+    await vi.waitFor(() => expect(view.at()).toBe(view.first));
+  },
+);
+
+it.each([
+  ["/catch-up", true],
+  ["/usage", false],
+  ["/settings/general", false],
+  ["/wrapped", false],
+])("the threads open by a swipe where their button is (%s)", async (path, offered) => {
+  using _styles = injectAppCss();
+  // Wrapped marks itself opened, and later tests look for the dot that takes away.
+  using left = new DisposableStack();
+  left.defer(() => localStorage.removeItem("t3code:wrapped-2026-opened"));
+  await using view = await openSecondThread(PHONE);
+  await act(() => view.app.router.navigate({ to: path }));
+  await vi.waitFor(() => expect(view.at()).toBe(path));
+  // The button can be pressed: drawn, and under no page that is a dialog.
+  await vi.waitFor(() => {
+    const button = document.querySelector('[aria-label="Toggle main sidebar"]')!;
+    const { left, top, width, height } = button.getBoundingClientRect();
+    const above = document.elementFromPoint(left + width / 2, top + height / 2);
+    expect(width > 0 && button.contains(above)).toBe(offered);
+  });
+  await swipe({ x: 60, y: 500 }, { x: 360, y: 500 }, { stepMs: 8 });
+  expect(mobileSidebarOpen()).toBe(offered);
+});
+
+it("on a tablet with both panels beside the chat a swipe moves neither", async () => {
+  using _styles = injectAppCss();
+  await using view = await openSecondThread(DESKTOP, { touch: true });
+  const chat = page.getByText("Answer 0 for thread-back-second.").element();
+  const wide = () => chat.closest("[data-timeline-root], main")!.getBoundingClientRect().width;
+  const before = wide();
+  await swipe({ x: 700, y: 400 }, { x: 1200, y: 400 }, { stepMs: 8 });
+  await swipe({ x: 1200, y: 400 }, { x: 700, y: 400 }, { stepMs: 8 });
+  expect(openedSheet()).toBeNull();
+  expect(isRightPanelOpen(view.secondRef)).toBe(false);
+  expect(wide()).toBe(before);
+});
+
 // Fork (Tundra on the phone): a phone has no shortcut for the command palette, the other way in.
 it("on a phone the sidebar opens Workflows, where a machine runs them", async () => {
   using _styles = injectAppCss();
