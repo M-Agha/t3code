@@ -1689,15 +1689,20 @@ describe("the verdict on what the table leaves out", () => {
     readonly target?: FileRun;
     readonly base?: FileRun | null;
     readonly github?: { readonly was: FileRun; readonly now: FileRun };
-    /** What a second package's failure had asked of the old head and of the target. */
-    readonly second?: { readonly old: FileRun; readonly target: FileRun };
+    /** What a second package's failure had asked of the other commits. */
+    readonly second?: {
+      readonly old: FileRun;
+      readonly target: FileRun;
+      readonly base?: FileRun;
+    };
     /** This Mac's run of HEAD, where GitHub's says more. */
     readonly mac?: FileRun;
   }) => {
     const { head, old, target = head, base = head, github } = runs;
     const second = new Map([
-      [`old ${was}`, runs.second === undefined ? [] : [runs.second.old]],
-      [`target ${now}`, runs.second === undefined ? [] : [runs.second.target]],
+      [`old ${was}`, runs.second?.old],
+      [`target ${now}`, runs.second?.target],
+      [`base ${was}`, runs.second?.base],
     ]);
     const failures = [...head.failed, ...head.errors.map((message) => ({ test: null, message }))];
     const there = new Map([
@@ -1723,10 +1728,8 @@ describe("the verdict on what the table leaves out", () => {
       old: ciOf(github === undefined ? null : { [was]: github.was }),
       textAt: (sha, file) => (there.has(`${sha} ${file}`) ? "" : null),
       ask: (at, { file }) => ask(at, file),
-      asked: ({ sha }, file) => [
-        ...[made.get(`${sha} ${file}`)].filter((its) => its !== undefined),
-        ...(second.get(`${sha} ${file}`) ?? []),
-      ],
+      asked: ({ sha }, file) =>
+        [made, second].map((runs) => runs.get(`${sha} ${file}`)).filter((its) => its !== undefined),
       askAll: async (at, some) =>
         new Map(
           await Promise.all(some.map(async ({ file }) => [file, await ask(at, file)] as const)),
@@ -1769,6 +1772,11 @@ describe("the verdict on what the table leaves out", () => {
     [
       "ran before the merge",
       { head: REST, old: REST, second: { old: RAN, target: REST } },
+      [`${now}::row: ran before the merge`],
+    ],
+    [
+      "ran before the merge, and at the base, which can only clear it",
+      { head: REST, old: REST, second: { old: RAN, target: REST, base: RAN } },
       [`${now}::row: ran before the merge`],
     ],
     [
