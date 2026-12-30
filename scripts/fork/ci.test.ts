@@ -47,9 +47,9 @@ const whole: CiFacts = {
 
 describe("whether GitHub's run can stand in for the suite", () => {
   it("takes a whole run, green or red", () => {
-    expect(ciProblem("abc", whole)).toBeNull();
+    expect(ciProblem("me/fork", "abc", whole)).toBeNull();
     expect(
-      ciProblem("abc", {
+      ciProblem("me/fork", "abc", {
         ...whole,
         run: run({ conclusion: "failure" }),
         jobs: [job("Server 1", { conclusion: "failure" })],
@@ -90,7 +90,7 @@ describe("whether GitHub's run can stand in for the suite", () => {
           ],
         },
       },
-      "its job Server 1 has no report of its last attempt: where that expired, gh run rerun 7 makes it again",
+      "its job Server 1 has no report of its last attempt: where that expired, gh run rerun 7 -R me/fork makes it again",
     ],
     [
       "a report an earlier attempt of the job left",
@@ -117,7 +117,7 @@ describe("whether GitHub's run can stand in for the suite", () => {
       "its job Server 1 has no report",
     ],
   ])("refuses %s", (_, more, why) => {
-    expect(ciProblem("abc", { ...whole, ...more })).toContain(why);
+    expect(ciProblem("me/fork", "abc", { ...whole, ...more })).toContain(why);
   });
 });
 
@@ -291,7 +291,7 @@ describe("GitHub's jobs that no report is read of", () => {
   });
   it("hold no run up: it stands in for the suite with none of them read", () => {
     const mac = job("Mac service", { labels: ["macos-26"], conclusion: "failure" });
-    expect(ciProblem("abc", { ...whole, jobs: [...whole.jobs, mac] })).toBeNull();
+    expect(ciProblem("me/fork", "abc", { ...whole, jobs: [...whole.jobs, mac] })).toBeNull();
   });
 });
 
