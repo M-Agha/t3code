@@ -186,6 +186,7 @@ reasons are the ones they accepted.
 | `(fork) upstream-sync: an error is told whole, and the same in every run`                             | Merging upstream, step 5      |
 | `(fork) verify: a failed step of a GitHub job always needs a rerun or its name`                       | Merging upstream, step 5      |
 | `(fork) verify: a package of this Mac's that failed beyond its tests can be named`                    | Merging upstream, step 5      |
+| `(fork) verify: an error only Linux can meet is compared with GitHub's old run`                       | Merging upstream, step 5      |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -5466,8 +5467,9 @@ it fails instead. The steps below are what the script encodes and what stays a p
      <run> --failed`), then `verify --resume`. One that failed in GitHub's run of the old head too,
      with the same message (at the same line of a test file nobody edited in between), was red there
      before the merge: it passes, on a list of its own. Both hold too for a test this Mac skips,
-     here and at the target. Without a readable run of the old head it cannot be told apart and
-     fails: `gh run rerun <old head's run>` makes one again.
+     here and at the target, and for an error outside the tests of a file whose tests all skip at
+     both. Without a readable run of the old head it cannot be told apart and fails: `gh run rerun
+     <old head's run>` makes one again.
    - **The full suite, each test once** (without such a run): every workspace package's own `test`
      script side by side (`suiteWidth` in `scripts/fork/suite.ts` says how many), `t3` in four shards,
      and once from the root the test files no package runs. One that wrote no report, failed and names
