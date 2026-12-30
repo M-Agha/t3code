@@ -1,4 +1,4 @@
-// Fork (FORK.md, "Cite with a finger"): the bar's place when no side of the selection has room.
+// Fork (FORK.md, "Cite with a finger"): the bar's place when the chat has no room where it would stand.
 import { expect, it } from "vite-plus/test";
 
 import { resolveSelectionToolbarPosition } from "./selectionActions";
@@ -20,4 +20,20 @@ it.each([
     viewport: { width: 400, height: 1000 },
   });
   expect(y).toBe(foot);
+});
+
+// The chat is 400 wide: the bar's 300 and an 8 px margin on each side leave its left edge 8 to 92.
+it.each([
+  ["near the chat's right side", 380, 92],
+  ["left of the chat", -20, 8],
+])("stays inside the chat when a finger's message starts %s", (_, anchorLeft, left) => {
+  const { x } = resolveSelectionToolbarPosition({
+    bounds: { left: 0, top: 50, right: 400, bottom: 700 },
+    selection: { top: 100, bottom: 120 },
+    anchorLeft,
+    touch: true,
+    size: { width: 300, height: 54 },
+    viewport: { width: 400, height: 1000 },
+  });
+  expect(x).toBe(left);
 });
