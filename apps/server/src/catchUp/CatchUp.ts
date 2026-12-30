@@ -458,11 +458,12 @@ export const layer = Layer.effect(
             sendIfStands(input, answeredBy),
           )
           .pipe(
+            // First, so a press that fails after its page closed is logged too.
+            Effect.catch(failWith("Could not send this. Try again, or answer in its thread.")),
             // A page that closes leaves its press at work, under the lock until it is remembered: its
             // answer arrives without the page too, and the page presses again when it is back.
             Effect.forkIn(scope),
             Effect.flatMap(Fiber.join),
-            Effect.catch(failWith("Could not send this. Try again, or answer in its thread.")),
           );
       }),
       setMark: Effect.fn("CatchUp.setMark")(function* (input) {
