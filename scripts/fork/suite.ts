@@ -179,7 +179,9 @@ export const readReport = (
   root: string,
 ): Pick<UnitRun, "files" | "homeless"> | null => {
   if (!NodeFS.existsSync(path)) return null;
-  const text = NodeFS.readFileSync(path, "utf8").replaceAll(`${root}/`, "");
+  const text = NodeFS.readFileSync(path, "utf8")
+    .replaceAll(`${root}/`, "")
+    .replaceAll(root, "<root>");
   try {
     const { format, files, homeless }: Written = JSON.parse(text);
     if (format !== FORMAT) return null;
@@ -366,7 +368,7 @@ const lasting = (message: string): string =>
   message
     .replace(/(?:\/private)?\/(?:var\/folders|tmp)\/[^\s"'`)]+/g, "<tmp>")
     .replace(/\b[0-9a-f]{8}(?:-?[0-9a-f]{4}){3}-?[0-9a-f]{12}\b/gi, "<id>")
-    .replace(/:\d{4,5}\b/g, ":<port>")
+    .replace(/(?<=[\w\]]):\d{4,5}\b/g, ":<port>")
     .replace(/\b\d+(?:\.\d+)? ?m?s\b/g, "<time>");
 export const sameWords = (one: string, other: string): boolean => lasting(one) === lasting(other);
 /** A failure's message without the lines of its test file, for one that was edited in between. */
