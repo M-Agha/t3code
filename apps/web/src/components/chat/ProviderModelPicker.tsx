@@ -170,7 +170,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popupRef = useRef<HTMLDivElement | null>(null);
   // Touch opens on the popup itself so the on-screen keyboard stays down until the search is tapped.
-  const focusRaisesKeyboard = useMediaQuery(focusRaisesKeyboardQuery());
+  // Fork: the keyboard is what matters; under this name, so what upstream adds to its uses holds here.
+  const isCoarsePointer = useMediaQuery(focusRaisesKeyboardQuery());
   const size = props.size ?? "sm";
   const docked = props.effortColumn !== undefined;
   const [preparation, setPreparation] = useState<
@@ -225,7 +226,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     if (!canPrepare || !trigger || !form || !view?.requestIdleCallback) return;
     const doc = trigger.ownerDocument;
     let idle: number | undefined;
-    if (!background && !focusRaisesKeyboard && !preparedDocuments.has(doc)) {
+    if (!background && !isCoarsePointer && !preparedDocuments.has(doc)) {
       idle = view.requestIdleCallback(() => {
         if (preparedDocuments.has(doc) || !trigger.checkVisibility({ visibilityProperty: true }))
           return;
@@ -249,7 +250,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       form.removeEventListener("pointerover", enter);
       form.removeEventListener("pointerleave", leave);
     };
-  }, [canPrepare, background, focusRaisesKeyboard]);
+  }, [canPrepare, background, isCoarsePointer]);
 
   const activeEntry =
     props.instanceEntries.find((entry) => entry.instanceId === props.activeInstanceId) ?? null;
@@ -621,7 +622,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             unlock?.();
           };
         }}
-        initialFocus={focusRaisesKeyboard ? popupRef : docked ? focusSearchOnOpen : searchInputRef}
+        initialFocus={isCoarsePointer ? popupRef : docked ? focusSearchOnOpen : searchInputRef}
         align={props.popupAlign ?? "start"}
         // Docked, the popup opens above the composer and slides over it when that space is short,
         // so a short window gets its full height (Floating UI sizes to the viewport) instead of a sliver.
