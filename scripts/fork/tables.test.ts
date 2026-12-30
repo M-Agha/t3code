@@ -5,8 +5,9 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { filesLost, titlesLost, type Files, type Side } from "./losses.ts";
+import type { FileRun } from "./report.ts";
 import { lostFixes, stoppedTests } from "./stopped.ts";
-import { joinRuns, sortFailures, type Elsewhere, type FileRun, type Report } from "./suite.ts";
+import { joinRuns, sortFailures, type Elsewhere, type Report } from "./suite.ts";
 
 describe("a file's copies at the base, the fork, the target and HEAD", () => {
   /** `base fork target HEAD`: letters are copies that differ, "-" is no file. */
@@ -334,9 +335,9 @@ describe("a test's state at the base, the fork, the target and HEAD", () => {
             const are = (state: string) =>
               tests.filter((it) => it.at[point] === state).flatMap(({ names }) => names);
             const [passed, skipped] = [are("R"), are("S")];
-            const error =
-              passed.length + skipped.length === 0 ? "No test suite found in file" : null;
-            return { passed, skipped, failed: [], error };
+            const errors =
+              passed.length + skipped.length === 0 ? ["No test suite found in file"] : [];
+            return { passed, skipped, failed: [], errors };
           };
           // Beside each of a twin's own 256 states, only what the base's report changes is tried.
           const evidence =
@@ -352,7 +353,7 @@ describe("a test's state at the base, the fork, the target and HEAD", () => {
             const answer = (point: Point) => (missing.includes(point) ? null : run(point));
             const OLD: Readonly<Record<string, FileRun | null>> = {
               none: null,
-              broken: { passed: [], skipped: [], failed: [], error: "it does not load" },
+              broken: { passed: [], skipped: [], failed: [], errors: ["it does not load"] },
               whole: run("before"),
             };
             const old = OLD[github];
@@ -360,8 +361,8 @@ describe("a test's state at the base, the fork, the target and HEAD", () => {
             const isStopped = said.stopped.some((name) => one.names.includes(name));
             // A file that breaks here fails by itself, unless it breaks at the target in the same words.
             const fails =
-              run("head").error !== null &&
-              (text("target") === "" || answer("target")?.error !== run("head").error);
+              run("head").errors.length > 0 &&
+              (text("target") === "" || answer("target")?.errors[0] !== run("head").errors[0]);
             const named =
               fails || isStopped || said.mute.length > 0 || said.titles.includes(one.title);
             const asked =
@@ -378,7 +379,7 @@ describe("a test's state at the base, the fork, the target and HEAD", () => {
             // A report is called missing only where it is.
             if (
               said.mute.some((where) =>
-                POINTS.some((it) => it === where && answer(it)?.error === null),
+                POINTS.some((it) => it === where && answer(it)?.errors.length === 0),
               )
             )
               note("a report called missing that is there");
@@ -440,7 +441,7 @@ describe("a test's state on this Mac and on GitHub's Linux", () => {
           passed: [`other > ${title}`, ...(state === "R" ? ["own > works"] : [])],
           skipped: state === "S" ? ["own > works"] : [],
           failed: [],
-          error: null,
+          errors: [],
         });
         const line = (within: string, name: string) =>
           `describe("${within}", () => { it("${name}", run); });`;
@@ -513,7 +514,7 @@ const ranAs = (more: Partial<FileRun>): FileRun => ({
   passed: [],
   skipped: [],
   failed: [],
-  error: null,
+  errors: [],
   ...more,
 });
 
@@ -529,37 +530,55 @@ describe("a failure's state at the base, the fork, the target and HEAD", () => {
     // Its name is not among the file's.
     U: ranAs({ passed: [STAYS] }),
     // The file ends before its first test, in one way or another.
-    B: ranAs({ error: "it does not load" }),
-    C: ranAs({ error: "nor does it so" }),
-    // Both pass, and an error reached no test.
-    L: ranAs({ passed: [STAYS, WORKS], error: "outside every test: loose" }),
+    B: ranAs({ errors: ["it does not load"] }),
+    C: ranAs({ errors: ["nor does it so"] }),
+    // Both pass, and an error reached no test; or two did.
+    L: ranAs({ passed: [STAYS, WORKS], errors: ["outside every test: loose"] }),
+    D: ranAs({
+      passed: [STAYS, WORKS],
+      errors: ['in "own": its hook', "outside every test: loose"],
+    }),
     N: null,
   };
   const LETTERS = [...Object.keys(RUNS), "-"];
-  /** For each failure at HEAD, the states without it: a test that passed, or a file without an error. */
-  const FREE: Readonly<Record<string, string>> = { F: "PL", B: "PFOSU", L: "PFOSU" };
-  /** Where the one test ran, and the other. */
-  const RAN = ["PFOL", "PFOSUL"];
+  /** Where the one test passed; where it ran, and the other. */
+  const PASSED = "PLD";
+  const RAN = ["PFOLD", "PFOSULD"];
+  /**
+   * What fails at HEAD, each by itself, and whether another state has the same and whether it is free of
+   * it. The old head's is where the fork can have mended one error beside another, so its words count.
+   */
+  const TEST = {
+    has: (state: string): boolean => state === "F",
+    wasFree: (state: string) => PASSED.includes(state),
+    baseFree: (state: string) => PASSED.includes(state),
+  };
+  const errorIn = (error: string): typeof TEST => ({
+    has: (state) => RUNS[state]?.errors.includes(error) === true,
+    wasFree: (state) => RUNS[state]?.errors.includes(error) === false,
+    baseFree: (state) => RUNS[state]?.errors.length === 0,
+  });
   const SILENT: ReadonlyArray<{ why: string; at: Readonly<Record<string, string>> }> = [
     {
       why: "It did not pass before the merge either: it was skipped, or failed in other words. No pass is lost, and the list of upstream's own names it.",
-      at: { F: "OS", B: "CL", L: "BC" },
+      at: { F: "OS" },
     },
     {
       why: "The old head has no test, or no file, of the name, as when upstream added or renamed it. No run says what it was called before.",
-      at: { F: "U-", B: "-", L: "-" },
+      at: { F: "U-", B: "-", L: "-", D: "-" },
     },
   ];
   it("lays on upstream only what the old head failed too, or both it and the base passed", async () => {
     const wrong = new Set<string>();
     const silent = new Set<string>();
-    for (const head of Object.keys(FREE))
+    for (const head of ["F", "B", "L", "D"])
       for (const target of LETTERS)
         for (const before of LETTERS)
           for (const base of LETTERS) {
             const at = { base, before, target, head };
-            const isFree = (state: string) => (FREE[head] ?? "").includes(state);
             const now = RUNS[head] ?? ranAs({});
+            const failing = head === "F" ? [TEST] : now.errors.map(errorIn);
+            const atBoth = failing.filter(({ has }) => has(target));
             const run = (point: Point) => RUNS[at[point]];
             const { named, upstreams } = await failures({ now, alone: now, run });
             // Tests that ran before, in a file that ends before its first one now, are the other check's.
@@ -575,21 +594,21 @@ describe("a failure's state at the base, the fork, the target and HEAD", () => {
                 : { stopped: [], mute: [] };
             const isNamed = named.length + stopped.length + mute.length > 0;
             const isLost =
-              target !== head ||
-              (isFree(before) && !isFree(base)) ||
+              atBoth.length < failing.length ||
+              atBoth.some((one) => one.wasFree(before) && !one.baseFree(base)) ||
               (head === "B" && RAN.some((ran) => ran.includes(before) && !ran.includes(base)));
             // Nor does a file that broke tell of its tests.
             const isUnknown = before === "N" || (head === "F" && "BC".includes(before));
             if ((isLost || isUnknown) !== isNamed)
               wrong.add(`${isNamed ? "named, but not lost" : "lost in silence"}: ${shown(at)}`);
-            const isBroken = target === head && isFree(before) && isFree(base);
+            const isBroken = atBoth.some((one) => one.wasFree(before) && one.baseFree(base));
             if (upstreams.some(({ message }) => message.includes("upstream broke it")) !== isBroken)
               wrong.add(`who broke it is not said, or said wrong: ${shown(at)}`);
-            const isAbsent = target === head && (head === "F" ? "U-" : "-").includes(before);
+            const isAbsent = atBoth.length > 0 && (head === "F" ? "U-" : "-").includes(before);
             if (upstreams.some(({ message }) => message.includes("has no")) !== isAbsent)
               wrong.add(`that the old head has none is not said, or said wrong: ${shown(at)}`);
             // HEAD fails as neither the base passed nor the old head failed: the promise read broadly.
-            if (isNamed || before === head || isFree(base)) continue;
+            if (isNamed || failing.every((one) => one.has(before) || one.baseFree(base))) continue;
             silent.add(`${head}${before}`);
           }
     expect([...wrong].slice(0, 20)).toEqual([]);

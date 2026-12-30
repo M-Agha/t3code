@@ -6,7 +6,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import { checkChanged } from "./checks.ts";
-import { readCi, type CiRead } from "./ci.ts";
+import { readCi, type LeftJob } from "./ci.ts";
 import { DIFF, diffBodies, git, gitTry, lines, ROOT_DIR } from "./git.ts";
 import {
   droppedBy,
@@ -19,12 +19,12 @@ import {
   type Side,
 } from "./losses.ts";
 import { conflictsOf, GENERATED, withDrivers } from "./merge.ts";
+import type { FileRun } from "./report.ts";
 import { lostFixes, stoppedTests } from "./stopped.ts";
 import {
   asker,
   cleanUpOnExit,
   freshProgress,
-  joinReports,
   nodeEnv,
   requireVp,
   runChild,
@@ -38,8 +38,6 @@ import {
   withoutLines,
   worktrees,
   type Elsewhere,
-  type FileRun,
-  type Report,
   type Sorted,
 } from "./suite.ts";
 
@@ -257,16 +255,13 @@ const lossProblems = (sides: {
   ];
 };
 
-/** GitHub's reports of a run as one, by file; null when there is no run to read. */
-const reportsOf = (run: CiRead): Report | null =>
-  run.kind === "run" ? joinReports(Object.values(run.jobs).map(({ files }) => files ?? {})) : null;
-
 const todo = (items: ReadonlyArray<string>): string =>
-  items.map((item) => `\n  - [ ] ${item}`).join("");
+  items.map((item) => `\n  - [ ] ${item.replaceAll("\n", "\n      ")}`).join("");
 const acceptedReport = ({ accepted }: Dropped): string =>
   accepted().length === 0
     ? ""
     : `\n== Accepted with --dropped: say why in the upgrade's report${todo(accepted())}\n`;
+const jobLine = ({ name, said }: LeftJob): string => `GitHub's ${name} ${said}`;
 const failureLine = ({ pkg, file, test, message }: Sorted): string =>
   `${pkg ?? "root"}: ${file}${test === null ? "" : ` > ${test}`}: ${message}`;
 
@@ -479,7 +474,7 @@ export const verifyMerge = async (options: {
   if (ci.kind === "running") {
     const red = ci.left.filter(({ todo }) => todo !== null);
     console.log(
-      `${ci.why}. verify --resume reads it once it has ended.${red.map(({ name, said }) => `\nGitHub's ${name} ${said}.`).join("")}`,
+      `${ci.why}. verify --resume reads it once it has ended.${red.map((one) => `\n${jobLine(one)}.`).join("")}`,
     );
     beside.close();
     return false;
@@ -489,11 +484,11 @@ export const verifyMerge = async (options: {
       ? `Read from ${ci.what}; what it skipped or left out runs here.`
       : `It runs here: ${ci.why}.`,
   );
-  for (const { name, said, todo } of ci.left)
-    if (todo === null) console.log(`GitHub's ${name} ${said}: not read, its files run here.`);
-  const { sorted, files, packageOf, unread, unreadThere, neverRan } = await runSuite({
+  for (const one of ci.left)
+    if (one.todo === null) console.log(`${jobLine(one)}: not read, its files run here.`);
+  const { sorted, files, packageOf, unread, neverRan } = await runSuite({
     packages: options.packages,
-    github: ci.kind === "run" ? ci.jobs : null,
+    github: ci.kind === "run" ? ci.files : null,
     expected: now,
     target: elsewhere.target,
     ask,
@@ -509,7 +504,7 @@ export const verifyMerge = async (options: {
       ? `The old head's tests are read from ${old.what}; files with a sign of a stopped test are asked here too.`
       : `The old head is asked here, about files with a skipped test, a changed fork patch or a title without a test alone: ${old.why}.`,
   );
-  const was = reportsOf(old);
+  const was = old.kind === "run" ? old.files : null;
   const { stopped, mute } = await stoppedTests({
     now: files,
     packageOf,
@@ -524,7 +519,7 @@ export const verifyMerge = async (options: {
   });
   const fixes = await lostFixes({
     failures: sorted.upstream,
-    onGitHub: { before: was ?? {}, head: reportsOf(ci) ?? {} },
+    onGitHub: { before: was ?? {}, head: ci.kind === "run" ? ci.files : {} },
     oldPath,
     textAt,
     at: elsewhere,
@@ -605,16 +600,10 @@ export const verifyMerge = async (options: {
     ...(sorted.fresh.length > 0 ? [`${sorted.fresh.length} new failures`] : []),
     ...(redNow.length > 0 ? [`${redNow.length} failures only GitHub saw`] : []),
     ...unread.map((line) => `${line}: read its output above, then verify --resume`),
-    ...(ci.kind === "run"
-      ? unreadThere.map(
-          (line) =>
-            `${line}: read ${ci.url}, then ${ci.rerun}, and verify --resume once it has ended`,
-        )
-      : []),
-    ...ci.left.flatMap(({ name, said, todo }) =>
-      todo === null || dropped.path(name, `GitHub's job ${said}`)
+    ...ci.left.flatMap((one) =>
+      one.todo === null || dropped.path(one.name, `GitHub's job ${one.said}`)
         ? []
-        : [`GitHub's ${name} ${said}: ${todo}, or name it with --dropped '${name}'`],
+        : [`${jobLine(one)}: ${one.todo}, or name it with --dropped '${one.name}'.`],
     ),
     ...(neverRan.length > 0 ? [`${neverRan.length} test files never ran:${todo(neverRan)}`] : []),
     ...notRun.map((line) => `must run, and did not: ${line}`),

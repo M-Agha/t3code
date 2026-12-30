@@ -49,7 +49,7 @@ describe("what verify reads before it runs anything", () => {
 describe("the tests that must run", () => {
   const wanted = [{ file: "a.test.ts", within: "guard", guards: "a silent break" }];
   const ran = (run: { passed?: string[]; skipped?: string[] }) =>
-    new Map([["a.test.ts", { passed: [], skipped: [], failed: [], error: null, ...run }]]);
+    new Map([["a.test.ts", { passed: [], skipped: [], failed: [], errors: [], ...run }]]);
   it("stops when none ran, or one was skipped", () => {
     expect(mustRunProblems(ran({ passed: ["guard > holds"] }), wanted)).toEqual([]);
     expect(mustRunProblems(new Map(), wanted)).toEqual([
@@ -413,7 +413,7 @@ describe("verify, in a repo of its own", () => {
       });
       const { status, out } = verify([]);
       expect(status).toBe(1);
-      expect(out).toContain("- [ ] b wrote no report: read its output above");
+      expect(out).toContain("- [ ] b: wrote no report: read its output above");
       expect(out).toMatch(/== b exited 137 after \d+ s: no report\n.*Killed: 9/);
       expect(out).toMatch(/== a exited 0 after \d+ s: 2 files, 2 tests, 0 files failed/);
       // What b would have run is its own failure, never files no package runs.
@@ -447,9 +447,52 @@ describe("verify, in a repo of its own", () => {
       const { status, out } = verify([]);
       expect(status, out).toBe(1);
       expect(out).toMatch(
-        /1 new failures:[^\n]*\n[^\n]*new\.test\.ts: it ran alone: errors outside every test that name no file: Error: loose\n/,
+        /1 new failures:[^\n]*\n[^\n]*new\.test\.ts: it ran alone: an error outside every test that names no file: Error: loose\n/,
       );
     });
+  });
+  it("sorts each error outside the tests by itself, beside another one or a failed test", () => {
+    const files = {
+      "pkgs/a/loose.test.ts": 'it("theirs", "outside");\n',
+      "pkgs/a/hook.test.ts": 'it("theirs", "hook");\n',
+      "pkgs/a/red.test.ts": 'it("theirs", "fail");\n',
+    };
+    mergedRepo(
+      ({ commit, verify }) => {
+        const known = verify([]);
+        expect(known.status, known.out).toBe(0);
+        const ours = Object.entries({
+          ...files,
+          "pkgs/a/red.test.ts": 'it("theirs", "fail");\nit("ours", "hook");\n',
+        });
+        commit(
+          "(fork) one more error in each",
+          Object.fromEntries(
+            ours.map(([file, text]) => [
+              file,
+              text.includes("ours") ? text : `${text}it("ours", "outside");\n`,
+            ]),
+          ),
+        );
+        const { status, out } = verify([]);
+        expect(status, out).toBe(1);
+        const sorted = out.slice(out.indexOf("== The suite, sorted"));
+        expect(sorted).toMatch(
+          /3 of upstream's own:[^\n]*\n[^\n]*hook\.test\.ts: in "group": Error: theirs\n[^\n]*loose\.test\.ts: outside every test: Error: theirs\n[^\n]*red\.test\.ts > theirs: Error: theirs\n/,
+        );
+        expect(sorted).toMatch(
+          /1 new failures:[^\n]*\n[^\n]*red\.test\.ts: in "group": Error: ours\n/,
+        );
+        for (const [file, there] of [
+          ["pkgs/a/hook.test.ts", 'in "group": Error: theirs'],
+          ["pkgs/a/loose.test.ts", "outside every test: Error: theirs"],
+        ] as const)
+          expect(sorted).toContain(
+            `- [ ] ${file}: outside every test: Error: ours (there: ${there})\n`,
+          );
+      },
+      { upstream: files },
+    );
   });
   it("stops when git does not give a file it has, and never reads it as none", () => {
     mergedRepo(({ dir, commit, verify, onGitHub }) => {
@@ -482,10 +525,10 @@ PATH='${process.env.PATH}' exec git "$@"
       const failed = out.slice(out.indexOf("verify FAILED:"));
       expect(failed).toContain("check:changed failed");
       expect(failed).toContain("must run, and did not: pkgs/a/must.test.ts > guard: 1 skipped");
-      expect(out).toContain("b: pkgs/b/b.test.ts: outside every test: Error: loose");
+      expect(out).toContain("b: pkgs/b/b.test.ts: outside every test: Error: builds");
       // "Its output is above": check:changed's as it came, a failed run's once at its end.
       expect(out).toContain("> vp check  FAIL");
-      expect(out.split("Vitest caught 1 unhandled error")).toHaveLength(3);
+      expect(out.split("Vitest's own words")).toHaveLength(3);
       expect(failed).toContain("1 new failures");
     });
   });
@@ -708,7 +751,7 @@ PATH='${process.env.PATH}' exec git "$@"
       NodeFS.writeFileSync(NodePath.join(dir, "..", "odd-once"), "");
       const { status, out } = verify([]);
       expect(status, out).toBe(1);
-      expect(out).toContain("- [ ] b exited 1 and named no failure: read its output above");
+      expect(out).toContain("- [ ] b: exited 1 and named no failure: read its output above");
       NodeFS.writeFileSync(log, "");
       const resumed = verify(["--resume"]);
       expect(resumed.status, resumed.out).toBe(0);
@@ -937,16 +980,15 @@ describe("verify, with GitHub's run of the commit", () => {
           waits: true,
         } as const;
         const going = { status: "in_progress", conclusion: "" };
-        // The log of a job that failed can be read only once the whole run has ended.
-        onGitHub([{ ...linux, conclusion: "failure" }, waits], going);
+        // A red job is read too, though GitHub reruns none before the Mac's has ended.
+        const builds = { "pkgs/b/b.test.ts": { builds: "failed" } };
+        onGitHub([{ ...linux, files: { ...linux.files, ...builds } }, waits], going);
         const red = verify([]);
         expect(red.status, red.out).toBe(1);
-        expect(red.out).toContain(
-          "actions/runs/7 has not ended (in_progress): Packages did not pass, and all that is left waits for a runner (Mac 3).",
-        );
-        expect(red.out).toContain("to read it now, gh run cancel 7 -R someone/fork.");
+        expect(red.out).toContain("Read from https://github.com/someone/fork/actions/runs/7");
+        expect(suiteOf(red.out)).toMatch(/1 that failed on GitHub[^\n]*\n[^\n]*> builds: /);
         const failed = { name: "Mac 2", files: { [mac]: { mac: "failed" } }, runner };
-        onGitHub([{ ...linux, conclusion: "failure" }, failed, waits], going);
+        onGitHub([{ name: "Server 1", files: null, conclusion: null }, failed], going);
         expect(verify(["--resume"]).out).toContain("once it has ended.\nGitHub's Mac 2 failed.\n");
 
         const passed = { name: "Mac 1", files: { [mac]: { mac: "passed" } }, runner };
@@ -956,23 +998,23 @@ describe("verify, with GitHub's run of the commit", () => {
         expect(out).toContain(`GitHub's Mac 1 passed: not read, its files run here.
 GitHub's Mac 3 still waits for a runner: not read, its files run here.
 `);
-        expect(logged(log)).toEqual(["check", `run b ${mac}`]);
+        expect(logged(log)).toEqual(["check", `run b ${mac}`, "run b pkgs/b/b.test.ts"]);
 
         // It passes here all the same: what fails there alone is a clean Mac's to say. That no Linux job
         // can be read, for whatever reason, does not hide it. GitHub reruns no job of a run that still
         // waits.
         for (const [packages, why] of [
+          [{ ...linux, files: {} }, "GitHub's Packages (pkgs_a) reported no test file: "],
           [linux, "Read from"],
           [{ ...linux, files: null }, "Packages has no report"],
           [{ ...linux, withheld: true }, "It runs here: gh api repos/someone/fork/"],
-          [{ ...linux, files: {} }, "Packages's report names no test file"],
         ] as const) {
           onGitHub([packages, failed, waits], going);
           const { status, out } = verify(["--resume"]);
           expect(out).toContain(why);
           expect(status, out).toBe(1);
           expect(owed(out)).toContain(
-            "- [ ] GitHub's Mac 2 failed: read https://github.com/someone/fork/actions/runs/7/job/701, then gh run cancel 7 -R someone/fork and gh run rerun 7 --failed -R someone/fork, and verify --resume once it has ended, or name it with --dropped 'Mac 2'\n",
+            "- [ ] GitHub's Mac 2 failed: read https://github.com/someone/fork/actions/runs/7/job/701, then gh run cancel 7 -R someone/fork and gh run rerun 7 --failed -R someone/fork, and verify --resume once it has ended, or name it with --dropped 'Mac 2'.\n",
           );
         }
         // No runner may ever come: the agent can take it on itself, by the job's name.
@@ -1025,7 +1067,7 @@ GitHub's Mac 3 still waits for a runner: not read, its files run here.
       // Without the list of its jobs, nobody knows whether one is red.
       NodeFS.rmSync(NodePath.join(dir, "../github/9/jobs"));
       expect(says()).toMatch(
-        /^1\nverify FAILED:\n- \[ \] GitHub's jobs cannot be told: verify --resume once gh answers, or name it with --dropped 'jobs'\n/,
+        /^1\nverify FAILED:\n- \[ \] GitHub's jobs cannot be told: verify --resume once gh answers, or name it with --dropped 'jobs'\.\n/,
       );
       expect(says("--dropped", "jobs")).toMatch(/^0\n/);
     });
@@ -1069,7 +1111,7 @@ GitHub's Mac 3 still waits for a runner: not read, its files run here.
         );
         expect(sorted).toContain("- [ ] 1 failures only GitHub saw");
         // Its reports say why the tests' own step failed: no second problem to read.
-        expect(sorted).not.toContain('the step "Test"');
+        expect(sorted).not.toContain("GitHub's Server 1");
         expect(sorted).toContain("0 unsteady");
         expect(logged(log)).not.toContain("run a");
         // Upstream has no such file, so its worktree is not asked about one.
@@ -1137,8 +1179,7 @@ GitHub's Mac 3 still waits for a runner: not read, its files run here.
   });
   it("judges a failure of a test this Mac skips by GitHub's run before the merge", () => {
     const [linux, edited] = ["pkgs/a/linux.test.ts", "pkgs/a/edited.test.ts"];
-    const at = (file: string, line: number) =>
-      `failed: no inotify\n    at /home/runner/work/fork/fork/${file}:${line}:5`;
+    const at = (line: number) => `failed: no inotify (line ${line})`;
     mergedRepo(
       ({ verify, onGitHub }) => {
         const jobs = (said: string, theirs = "passed") => [
@@ -1162,8 +1203,8 @@ GitHub's Mac 3 still waits for a runner: not read, its files run here.
         );
         // The same words of another check are another failure. Where upstream edited the file its lines
         // have other numbers, and the words alone tell.
-        onGitHub(jobs(at(linux, 1), at(edited, 1)), {}, "HEAD^1");
-        onGitHub(jobs(at(linux, 2), at(edited, 3)));
+        onGitHub(jobs(at(1), at(1)), {}, "HEAD^1");
+        onGitHub(jobs(at(2), at(3)));
         const other = verify([]);
         expect(other.status, other.out).toBe(1);
         expect(suiteOf(other.out)).toMatch(
@@ -1192,28 +1233,27 @@ GitHub's Mac 3 still waits for a runner: not read, its files run here.
     const [was, moved] = ["pkgs/a/was.test.ts", "pkgs/a/moved.test.ts"];
     const adds = "pkgs/a/a.test.ts";
     const builds = "pkgs/b/b.test.ts";
-    const log = `Vitest caught 1 unhandled error during the test run.
-
-⎯⎯ Uncaught Exception ⎯⎯
-Error: loose
-
-This error originated in "b.test.ts" test file. It`;
     mergedRepo(
       ({ dir, verify, onGitHub }) => {
-        const job = { name: "Packages", conclusion: "failure", log };
+        const job = { name: "Packages" };
+        const loose = { "beside them": "error: loose" };
         const slow = (ms: number) => ({ cites: `failed: timed out in ${ms}ms` });
         const before = {
           ...must,
           [was]: slow(15_000),
           [adds]: { adds: "failed: of something else" },
-          [builds]: { builds: "passed" },
+          [builds]: { builds: "passed", ...loose },
         };
         onGitHub([{ ...job, files: before }], {}, "HEAD^1");
         const known = { ...must, [moved]: slow(15_001) };
         onGitHub([
           {
             ...job,
-            files: { ...known, [adds]: { adds: "failed" }, [builds]: { builds: "failed" } },
+            files: {
+              ...known,
+              [adds]: { adds: "failed" },
+              [builds]: { builds: "failed", ...loose },
+            },
             // The same test, failing for a second reason that was there before: it hides no first one.
             again: { [adds]: { adds: "failed: of something else" } },
           },
@@ -1222,24 +1262,24 @@ This error originated in "b.test.ts" test file. It`;
         expect(made.status, made.out).toBe(1);
         const sorted = suiteOf(made.out);
         const cites = String.raw`[^\n]*moved\.test\.ts > cites: Error: timed out in 15001ms\n`;
-        const loose = String.raw`[^\n]*b\.test\.ts: outside every test: Error: loose\n`;
+        const beside = String.raw`[^\n]*b\.test\.ts: outside every test: Error: loose\n`;
         const listed = (count: number, ...lines: string[]) =>
           new RegExp(
             String.raw`- ${count} red on GitHub before this merge too:[^\n]*\n${lines.join("")}`,
           );
         const second = String.raw`[^\n]*a\.test\.ts > adds: Error: of something else\n`;
-        expect(sorted).toMatch(listed(3, cites, second, loose));
+        expect(sorted).toMatch(listed(3, cites, second, beside));
         expect(sorted).toMatch(
           /- 2 that failed on GitHub[^\n]*\n[^\n]*a\.test\.ts > adds: Error: adds on Linux \(before the merge: Error: of something else\)\n[^\n]*b\.test\.ts > builds: Error: builds on Linux\n/,
         );
         expect(sorted).not.toContain("cannot be told");
         expect(sorted).toContain("- [ ] 2 failures only GitHub saw");
 
-        const green = { [adds]: { adds: "passed" }, [builds]: { builds: "passed" } };
+        const green = { [adds]: { adds: "passed" }, [builds]: { builds: "passed", ...loose } };
         onGitHub([{ ...job, files: { ...known, ...green } }]);
         const old = verify(["--resume"]);
         expect(old.status, old.out).toBe(0);
-        expect(suiteOf(old.out)).toMatch(listed(2, cites, loose));
+        expect(suiteOf(old.out)).toMatch(listed(2, cites, beside));
 
         NodeFS.rmSync(NodePath.join(dir, "../github/8"), { recursive: true });
         const unknown = verify(["--resume"]);
@@ -1251,47 +1291,82 @@ This error originated in "b.test.ts" test file. It`;
       { upstream: { [was]: 'it("cites", "pass");\n' }, nextMoves: { [was]: moved } },
     );
   });
-  it("does not pass a job that failed beyond its tests: another step, or an error no test caught", () => {
-    mergedRepo(({ dir, verify, onGitHub }) => {
+  it("does not pass a job that failed beyond its tests: another step, or an error with no file", () => {
+    mergedRepo(({ verify, onGitHub }) => {
       const files = {
         ...must,
         "pkgs/a/a.test.ts": { adds: "passed" },
         "pkgs/b/b.test.ts": { builds: "passed" },
       };
-      onGitHub([
-        { name: "Packages", files, conclusion: "failure", failedStep: "Test release checks" },
-      ]);
-      const step = verify([]);
-      expect(step.status).toBe(1);
-      expect(suiteOf(step.out)).toContain('the step "Test release checks" failed');
-      // Its output is on GitHub, and the same finished run would be read again.
-      expect(suiteOf(step.out)).toMatch(
-        /release checks" failed: read https:\/\/github\.com\/someone\/fork\/actions\/runs\/7, then gh run rerun 7 --failed -R someone\/fork, and verify --resume once it has ended\n/,
+      const green = { name: "Packages", files };
+      const step = { ...green, failedStep: "Test release checks" };
+      const both = { ...step, homeless: "Error: loose after 12 ms" };
+      const said = {
+        step: 'GitHub\'s Packages has a step "Test release checks" that failed',
+        loose:
+          "GitHub's Packages (pkgs_a) has an error outside every test that names no file: Error: loose after 12 ms",
+      };
+      const rerun =
+        "read https://github.com/someone/fork/actions/runs/7/job/700, then gh run rerun 7 --failed -R someone/fork, and verify --resume once it has ended, or name it with --dropped 'Packages'.";
+      const says = (...args: string[]) => {
+        const { status, out } = verify(["--resume", ...args]);
+        return `${status}\n${suiteOf(out)}`;
+      };
+      verify([]);
+      onGitHub([both]);
+      const red = says();
+      expect(red).toMatch(/^1\n/);
+      for (const what of Object.values(said)) expect(red).toContain(`- [ ] ${what}: ${rerun}\n`);
+      const accepted = says("--dropped", "Packages");
+      expect(accepted).toMatch(/^0\n/);
+      expect(accepted).toContain(
+        '- [ ] Packages: GitHub\'s job has a step "Test release checks" that failed\n',
       );
-      expect(suiteOf(step.out)).not.toContain("read its output above");
-      const log = [
-        "Vitest caught 1 unhandled error during the test run.",
-        "",
-        // In Vitest 5.1.2's colours, which it uses there.
-        "\u001b[31m\\u23af\\u23af\u001b[39m\u001b[1m\u001b[41m Uncaught Exception \u001b[49m\u001b[22m\u001b[31m\\u23af\\u23af\u001b[39m",
-        "\u001b[31m\u001b[1mError\u001b[22m: loose\u001b[39m",
-        "",
-        '\u001b[31mThis error originated in "\u001b[1ma.test.ts\u001b[22m" test file. It\u001b[39m',
-      ].join("\n");
-      onGitHub([{ name: "Packages", files, conclusion: "failure", log }]);
-      const loose = verify([]);
-      expect(loose.status).toBe(1);
-      expect(suiteOf(loose.out)).toContain("outside every test: Error: loose");
-      onGitHub([{ name: "Packages", files, conclusion: "failure" }]);
-      const mute = verify([]);
-      expect(mute.status).toBe(1);
-      expect(suiteOf(mute.out)).toContain("GitHub's Packages exited 1 and named no failure");
-      // A log of which nothing can be read says nothing of such errors.
-      NodeFS.writeFileSync(NodePath.join(dir, "../github/7/log-700"), "no such line\n");
-      const unread = verify([]);
-      expect(unread.status).toBe(1);
-      expect(unread.out).toContain("It runs here: nothing of Packages's log could be read.");
-      expect(owed(unread.out)).toContain("- [ ] GitHub's Packages failed: read ");
+
+      const mute = { ...green, conclusion: "failure" };
+      onGitHub([mute]);
+      expect(says()).toContain(`- [ ] GitHub's Packages failed, and nothing says why: ${rerun}\n`);
+      expect(says("--dropped", "Packages")).toMatch(/^0\n/);
+    });
+  });
+  it("judges each package of a job by itself, whatever another one failed on", () => {
+    mergedRepo(({ verify, onGitHub }) => {
+      // Red before the merge too, so nothing but the other package can fail verify.
+      const files = { ...must, "pkgs/a/a.test.ts": { adds: "failed" } };
+      const again = { "pkgs/b/b.test.ts": { builds: "passed" } };
+      onGitHub([{ name: "Packages", files, again }], {}, "HEAD^1");
+      onGitHub([{ name: "Packages", files, again }]);
+      const known = verify([]);
+      expect(known.status, known.out).toBe(0);
+      for (const [other, said] of [
+        [{ again: null }, "wrote no report"],
+        [{ again: {} }, "reported no test file"],
+        [{ again, exit: 1 }, "exited 1 and named no failure"],
+      ] as const) {
+        onGitHub([{ name: "Packages", files, ...other }]);
+        const { status, out } = verify(["--resume"]);
+        expect(status, out).toBe(1);
+        expect(owed(out)).toContain(`- [ ] GitHub's Packages (pkgs_b) ${said}: read `);
+      }
+    });
+  });
+  it("reads no run whose reports another version wrote, and asks here in its place", () => {
+    mergedRepo(({ log, verify, onGitHub }) => {
+      const files = { ...must, "pkgs/a/a.test.ts": { adds: "passed" } };
+      const again = { "pkgs/b/b.test.ts": { builds: "passed" } };
+      onGitHub([{ name: "Packages", files, again }]);
+      onGitHub([{ name: "Packages", files, again, writes: "Vitest's" }], {}, "HEAD^1");
+      const old = verify([]);
+      expect(old.status, old.out).toBe(0);
+      expect(old.out).toMatch(
+        /The old head is asked here, [^\n]*: Packages's report is another version's\.\n/,
+      );
+      expect(logged(log)).toEqual(["check"]);
+      onGitHub([{ name: "Packages", files, again, writes: "fork 0" }]);
+      const now = verify([]);
+      expect(now.status, now.out).toBe(0);
+      expect(now.out).toContain("It runs here: Packages's report is another version's.");
+      expect(logged(log).slice(2).toSorted()).toEqual(["run a", "run b"]);
     });
   });
   it("runs the suite here when the run is not whole or gh fails, and waits for one that has not ended", () => {

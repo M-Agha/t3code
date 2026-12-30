@@ -2,7 +2,7 @@
 // runs, a file, one side's edit. Each fails `verify` until `--dropped` names it as meant to go.
 import { escapeRegExp } from "./git.ts";
 import { GENERATED } from "./merge.ts";
-import type { FileRun } from "./suite.ts";
+import type { FileRun } from "./report.ts";
 
 /** What `before` has that `after` lacks, counted: two tests of one name need two matches. */
 export const lost = (before: ReadonlyArray<string>, after: ReadonlyArray<string>): string[] => {
