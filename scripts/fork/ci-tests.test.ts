@@ -77,8 +77,8 @@ describe("ci-tests.sh", () => {
     const { exit, out } = run(["t3 3 0"], "t3", "--shard", "1/8");
     assert.equal(exit, 0, out);
     assert.deepEqual(lines("calls"), [
-      "run --no-cache --fail-if-no-match --filter t3 test --shard 1/8 --reporter=default " +
-        `--reporter=${NodePath.join(import.meta.dirname, "report.ts")}`,
+      "run --no-cache --fail-if-no-match --filter t3 test --shard 1/8 " +
+        `--reporter=${NodePath.join(import.meta.dirname, "report.ts")} --reporter=default`,
     ]);
     assert.equal(exitOf("t3"), "0\n");
     assert.include(out, "ran t3 \\xe9\n");

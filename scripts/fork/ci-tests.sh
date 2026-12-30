@@ -12,6 +12,7 @@ set -uo pipefail
 reports=${1:?usage: ci-tests.sh <reports folder> [<package filter> [<argument>...]]}
 shift
 mkdir "$reports" && reports=$(cd "$reports" && pwd) || exit 1
+# Ours goes first (REPORTERS in suite.ts).
 reporter=$(cd "$(dirname "$0")" && pwd)/report.ts
 
 # The runner's trace writer can crash on surrogate pairs in test output (ci.yml's own filter).
@@ -24,7 +25,7 @@ test_package() { # <label> <filter> [<argument>...]
   # Empty until it ends: a package that is cut short is no green one.
   : > "$reports/$label.exit"
   FORK_REPORT="$reports/$label.json" vp run --no-cache --fail-if-no-match --filter "$filter" test "$@" \
-    --reporter=default "--reporter=$reporter" 2>&1
+    "--reporter=$reporter" --reporter=default 2>&1
   echo $? > "$reports/$label.exit"
 }
 
