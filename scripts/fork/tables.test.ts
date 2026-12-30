@@ -191,6 +191,7 @@ const check = async (options: {
     packageOf: () => "a",
     was: old === null ? null : old === undefined ? {} : { [FILE]: old },
     here: { [FILE]: options.now },
+    alone: {},
     github: options.onGitHub ? { [FILE]: options.now } : null,
     changed: patched(text),
     oldPath: (file) => file,
@@ -503,7 +504,10 @@ const failures = async (options: {
   const at = (sha: string) => run(POINTS.find((point) => point === sha) ?? "head");
   const { upstreams, doubted } = await lostFixes({
     failures: sorted.upstream,
-    onGitHub: { before: report(github.before), head: report(github.head) },
+    onGitHub: {
+      before: report(github.before),
+      head: github.head === undefined ? null : report(github.head),
+    },
     oldPath: (file) => file,
     textAt: (sha) => (at(sha) === undefined ? null : "its text"),
     at: { base: elsewhere("base"), before: elsewhere("before") },
