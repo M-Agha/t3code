@@ -241,6 +241,7 @@ reasons are the ones they accepted.
 | `(fork) alerts: each kind of alert has its own mark in Android's status bar`                          | Phone alerts                  |
 | `(fork) alerts: a device looks for a new alerts worker each time Tundra opens`                        | Phone alerts                  |
 | `(fork) alerts: a look for a new worker that fails is logged, and the marks are smaller`              | Phone alerts                  |
+| `(fork) tests: a first click on a slow runner has five seconds to be heard, not one`                  | Tundra on the phone           |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the

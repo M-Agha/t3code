@@ -66,7 +66,10 @@ async function expectNothingLeft() {
     ["pointerdown", "mouse"],
     ["pointerup", "mouse"],
   ];
-  await vi.waitFor(() => expect(heard.mock.calls, "a mouse that is a finger").toEqual(byMouse));
+  // Its own second is short for a first click on GitHub's runner.
+  await vi.waitFor(() => expect(heard.mock.calls, "a mouse that is a finger").toEqual(byMouse), {
+    timeout: 5_000,
+  });
   await clicked;
   heard.mockClear();
   await using _phone = await emulateDevice(PHONE);
