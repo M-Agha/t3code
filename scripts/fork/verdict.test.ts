@@ -31,7 +31,7 @@ const runOf = (state: string, isAlone: boolean): FileRun => ({
   passed: [...(isAlone ? [] : [STAYS]), ...(state.startsWith("P") ? [TEST] : [])],
   skipped: state.startsWith("S") ? [TEST] : [],
   failed: "AB".includes(state.charAt(0)) ? [{ test: TEST, message: state.charAt(0) }] : [],
-  errors: state.endsWith("!") ? ["loose"] : [],
+  errors: state.endsWith("!") ? ["loose"] : state.endsWith("?") ? ["other"] : [],
 });
 /** The verdict on one state, by the code verify runs. It asks `read` only for what it looks at. */
 const judge = async (
@@ -365,6 +365,26 @@ describe("the verdict on every state of a test and of an error outside the tests
   it("has no choice in its list that no state needs", () => {
     expect(CHOICES.filter(({ why }) => !used.has(why))).toEqual([]);
   });
+  // `?`: an error in other words, which the table leaves out: it would have eleven times the states.
+  it.each<[github: string, oldGithub: string, ...ways: ReadonlyArray<Broken["way"]>]>([
+    ["A", "P", "rerun"],
+    ["A", "-", "rerun"],
+    ["A", "A"],
+    ["A", "B", "dropped"],
+    ["A", "S", "dropped"],
+    ["A", NONE, "dropped"],
+    ["P!", "P", "rerun"],
+    ["P!", "P!"],
+    ["P!", "P?", "dropped"],
+    ["P!", NONE, "dropped"],
+  ])(
+    "gives %s, which GitHub alone says, and before the merge %s, one way on: %s",
+    async (github, oldGithub, ...ways) => {
+      const at: At = { here: "P", github, old: "P", oldGithub, target: "P", base: "P" };
+      const { broken } = await judge((place) => at[place], false);
+      expect(broken.map(({ way }) => way)).toEqual(ways);
+    },
+  );
   it.each<[string, Partial<At>, number, boolean]>([
     ["lists a test that only Linux ran, and passes, where GitHub has no run of HEAD", {}, 0, true],
     ["fails for it where GitHub's run of HEAD skips it too", { github: "S" }, 1, false],
