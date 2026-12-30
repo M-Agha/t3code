@@ -257,6 +257,7 @@ describe("GitHub's jobs that no report is read of", () => {
           todo: isRed
             ? `${letters[at] === "C" ? replaced : ""}read job ${at}, then ${rerun}, and verify --resume once it has ended`
             : null,
+          unread: true,
         };
         const mac = leftJobs("me/fork", inRuns(letters, { labels: ["macos-26"] }, isOneRun), []);
         // A Linux job is read, or its tests run here: only a red one is named.

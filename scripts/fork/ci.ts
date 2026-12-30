@@ -87,6 +87,8 @@ export interface LeftJob {
   readonly todo: string | null;
   /** It is an error's words, which the old head's run can have said too. */
   readonly comparable?: true;
+  /** No report of the job is read, so none lacks: it is a Mac's, or not of the run that is read. */
+  readonly unread?: true;
 }
 const became = ({ conclusion, steps }: Job): string => {
   if (steps.length === 0)
@@ -131,9 +133,9 @@ export const leftJobs = (
           ? `a later run of the commit cancels the one before it (${WORKFLOW}'s concurrency), and where that was the reason --dropped is the answer; else `
           : "";
       const todo = `${replaced}${readAndRerun(repo, ran.run, ran.job)}`;
-      return [{ name, said: `${became(ran.job)}${later}`, todo }];
+      return [{ name, said: `${became(ran.job)}${later}`, todo, unread: true }];
     }
-    return onMac(last) ? [{ name, said: became(ran?.job ?? last), todo: null }] : [];
+    return onMac(last) ? [{ name, said: became(ran?.job ?? last), todo: null, unread: true }] : [];
   });
 };
 const ENDED = ["success", "failure"];

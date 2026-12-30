@@ -1525,7 +1525,7 @@ GitHub's Mac 3 still waits for a runner: not read, its files run here.
     mergedRepo(({ verify, onGitHub }) => {
       const files = { ...must, "pkgs/a/a.test.ts": { adds: "passed" } };
       const b = "pkgs/b/b.test.ts";
-      const mac = { name: "Mac 1", files: {}, runner: "macos-26" };
+      const mac = { name: "Mac 1", files: null, conclusion: "failure", runner: "macos-26" };
       const loose = { name: "Server 1", files, homeless: "Error: loose" };
       onGitHub([{ name: "Packages", files, again: null }, loose, mac], {}, "HEAD^1");
       onGitHub([{ name: "Packages", files, again: { [b]: { builds: "failed: no inotify" } } }]);
@@ -1534,7 +1534,7 @@ GitHub's Mac 3 still waits for a runner: not read, its files run here.
       expect(red.out).toContain(
         "\nIt is not whole: GitHub's Packages (pkgs_b) wrote no report. A rerun may mend that: read https://github.com/someone/fork/actions/runs/8/job/800, then gh run rerun 8 --failed -R someone/fork, and verify --resume once it has ended.\n",
       );
-      // Its Mac's job is none to read, and an error in words of its own is compared by them.
+      // Its Mac's red job is none to read, and an error in words of its own is compared by them.
       expect(red.out.match(/It is not whole/g)).toHaveLength(1);
       expect(owed(red.out)).toContain("- [ ] 1 failures only GitHub saw, listed above");
       const line = `\n  - [ ] ${b}::builds: Error: no inotify\n`;
