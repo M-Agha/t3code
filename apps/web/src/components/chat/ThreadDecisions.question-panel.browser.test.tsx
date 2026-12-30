@@ -2031,6 +2031,40 @@ it("Dismiss on an unread line's warning sends that line, and the warning is anno
   );
 });
 
+// The next line's Dismiss would take a second Enter for a warning nobody meant to dismiss.
+it("a refused Dismiss of an unread line moves no focus to the next line's", async () => {
+  let refuse = () => {};
+  const refused = new Promise<void>((resolve) => {
+    refuse = resolve;
+  });
+  using _dismiss = answerRpc(WS_METHODS.threadDecisionsDismissUnreadLine, () =>
+    Effect.promise(() => refused).pipe(
+      Effect.andThen(Effect.fail(new ThreadDecisionsError({ message: "No such line." }))),
+    ),
+  );
+  const thread = threadWithHistory("thread-decision-unread-refused", 1);
+  await using app = await openThread(thread, { acceptCommands: true });
+  await openTracker();
+  const unreadLines = ["Q7", "Q8"].map((label, at) => ({
+    messageId: MessageId.make("reply"),
+    createdAt: "2026-01-01T00:00:00.000Z",
+    lineNumber: at + 3,
+    label,
+    line: `${label} is recorded.`,
+    kind: "unreadable" as const,
+  }));
+  await app.push({ ...snapshotFor(thread), unreadLines });
+  const dismiss = (label: string) =>
+    page.getByRole("button", { name: new RegExp(`^Dismiss the warning about ${label}'s line`) });
+  await dismiss("Q7").click();
+  await expect.element(dismiss("Q7")).toBeDisabled();
+  refuse();
+  await expect.element(dismiss("Q7")).toBeEnabled();
+  // Nor does a later snapshot.
+  await app.push({ ...snapshotFor(thread), unreadLines });
+  await expect.element(dismiss("Q8")).not.toHaveFocus();
+});
+
 // An agent's `feature/<key>-web` read "feature/-web" when the markdown took `<key>` for a tag.
 const LITERAL = "<key> <path> a < b > c";
 const literal = (field: string) => `${field} ${LITERAL}`;
@@ -2587,13 +2621,16 @@ it.each([
       .filter((dot) => dot.getClientRects().length > 0)
       .map((dot) => getComputedStyle(dot).marginInlineStart),
   ).toEqual(touch ? ["4px"] : ["0px", "4px"]);
-  // "In draft" takes room too: the question is still whole, so on the iPad One-way goes.
+  // "In draft" takes room too. On the iPad One-way goes, so the question is still whole; with a mouse
+  // all stay, and the question keeps a third of the row, as before: whole or not goes by the font.
   app.setDraft("Q4: yes");
   await expect.element(page.getByText("In draft", { exact: true })).toBeVisible();
   // An agent's words may run from right to left, and are cut off at their own end.
   expect(shown.getAttribute("dir")).toBe("auto");
   expect(keyWords.element().getAttribute("dir")).toBe("auto");
-  expect(shown.clientWidth, "the question whole").toBeGreaterThanOrEqual(shown.scrollWidth);
+  // Its third is of the row without the row's own margins.
+  if (touch) expect(shown.clientWidth, "the question whole").toBe(shown.scrollWidth);
+  else expect(shown.clientWidth / shown.parentElement!.clientWidth).toBeGreaterThan(0.3);
   app.setDraft("");
   // Alone, without a pager, it has the room for both on an iPad too.
   await app.push(snapshotFor(thread, { questions: [asking] }));
@@ -2942,12 +2979,8 @@ it("on a phone the foot stays whole while the card closes", async () => {
 // The open card's foot, or its last answer, stands where the closed row was: 412 px, y 744 to 788.
 it.each([
   ["Drop", [{ ...longWords, ...stale }], /^Drop Q4, stale/, ["Drop", "Keep", "Open"]],
-  [
-    "Yes to all",
-    [{ ...longWords, ...stale }, second],
-    /^Yes to all/,
-    ["Yes", "Drop", "Keep", "Open", "Previous", "Next"],
-  ],
+  // Not stale too: with Drop and Keep a wide font wraps the foot, and the pager stands there instead.
+  ["Yes to all", [longWords, second], /^Yes to all/, ["Yes", "Open", "Previous", "Next"]],
   ["the last answer", [{ ...longWords, ...inContext }], /not a decision/, []],
 ] as const)(
   "on a phone the second tap of a double tap on the closed row leaves %s alone",

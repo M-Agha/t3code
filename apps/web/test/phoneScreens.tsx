@@ -480,15 +480,18 @@ export const PHONE_SCREENS: ReadonlyArray<PhoneScreen> = [
   {
     name: "chat-decision-card",
     questions: ["Q1", "Q2", "Q3"],
+    // An iPad on its side too: there the closed card has the room for its key words.
+    widths: [360, 412, 820, 1180],
     promises: (at) => [
       ...header(at),
       button("Show Q1"),
-      { ...text(at.names.keyWords, 40), under: /^Show Q1$/ },
+      ...(at.width < 1180 ? [] : [{ ...text(at.names.keyWords, 40), under: /^Show Q1$/ }]),
       {
         ...text(`Shall the queue retry a failed upload of ${at.names.file}?`, 120),
         under: /^Show Q1$/,
       },
-      button("Open Tracker"),
+      // On a phone it stands in the open card.
+      ...(isPhone(at) ? [] : [button("Open Tracker")]),
       button(/^Dismiss Q1/),
     ],
   },

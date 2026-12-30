@@ -245,6 +245,7 @@ reasons are the ones they accepted.
 | `(fork) phone: the question card's head is one row, as T3's own question's`                           | Tundra on the phone           |
 | `(fork) tests: the card's key case waits for the message box to take the focus before it moves it`    | Questions and decisions       |
 | `(fork) tracker: a typed key no longer renders the whole chat view`                                   | Questions and decisions       |
+| `(fork) tests: the question card's cases hold in any font, and a refused Dismiss moves no focus`      | Questions and decisions       |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
