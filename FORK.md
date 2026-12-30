@@ -154,6 +154,7 @@ reasons are the ones they accepted.
 | `(fork) phone: in Artifacts and Parked a tap on a row's action no longer hits its neighbour`          | Tundra on the phone           |
 | `(fork) settings: on a phone About's version wraps inside its card`                                   | Tundra on the phone           |
 | `(fork) phone: a swipe over the page opens the threads or the right panel`                            | Tundra on the phone           |
+| `(fork) phone: the opening swipe drops four checks that did nothing`                                  | Tundra on the phone           |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
@@ -3740,8 +3741,8 @@ Safari: what only a device can show is in each item.
     sideways stays a scroll. The chat hears nothing of a swipe, or it would stop following a reply, and
     the press under it is cancelled, as in the closing swipe.
   - What keeps the finger: 24 px at each edge, where the system's Back starts; an open dialog, menu or
-    sheet; selected text; a field while it is typed in; a finger that rested 400 ms first (a long
-    press, or a held Send); the terminal, sliders, and anything whose `touch-action` keeps a finger
+    sheet; selected text; a field while it is typed in; a second finger; one that rested 400 ms first
+    (a long press, or a held Send); the terminal, sliders, and anything whose `touch-action` keeps a finger
     from panning sideways. A mouse and a pen open nothing, and a `touchcancel` springs back.
   - Something that scrolls sideways (wide code, a table, tabs) keeps the finger **at its end too**,
     unlike in the closing swipe: the flick that ends a wide code block is often one of several, and the
@@ -3758,9 +3759,10 @@ Safari: what only a device can show is in each item.
 
   Limits: a sheet that is still sliding shut (0.2 s) covers the page, so a swipe that lands on it opens
   nothing. Chrome lets no page take a finger that lands while a list still coasts. Tests, with real
-  touches: `ui/swipe-open.browser.test.tsx` (whose finger it is); `ChatView.fork.browser.test.tsx`, "a
-  swipe over the chat opens…", "the threads open by a swipe…" and "on a tablet with both panels…". A pen
-  is sent as synthetic events. Device only: the system's edge gestures beside it, Safari, and how it feels.
+  touches: `ui/swipe-open.browser.test.tsx` (whose finger it is, and letting go);
+  `ChatView.fork.browser.test.tsx`, "a swipe over the chat opens…" and the cases after it, up to "on a
+  tablet with both panels…". A pen, and a scroll that already runs, are sent as synthetic events. Device
+  only: the system's edge gestures beside it, Safari, and how it feels.
 
 - **A Paste button.** The owner (2026-12-27): "I take a screenshot, it's already in my clipboard, and
   then I paste it". Their Brave answers the Samsung keyboard's own paste with "does not support image

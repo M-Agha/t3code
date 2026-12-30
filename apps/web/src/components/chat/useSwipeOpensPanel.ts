@@ -5,11 +5,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { countUse } from "../../forkUse";
 import { useRightPanelSheetLayout } from "../../hooks/useRightPanelSheetLayout";
 import { focusActivePanelTerminal } from "../../lib/terminalFocus";
-import {
-  isRightPanelOpen,
-  selectThreadRightPanelState,
-  useRightPanelStore,
-} from "../../rightPanelStore";
+import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
 import { dockFloatingPreviewInPanel } from "../preview/agentOpenedPreviews";
 import { useSwipeOpensSheet } from "../ui/swipe-open";
 
@@ -18,16 +14,15 @@ export function useSwipeOpensPanel(threadRef: ScopedThreadRef | null): void {
   const isOpen = useRightPanelStore(
     ({ byThreadKey }) => selectThreadRightPanelState(byThreadKey, threadRef).isOpen,
   );
-  const toggle = () => {
-    if (threadRef) useRightPanelStore.getState().toggleVisibility(threadRef);
-  };
   useSwipeOpensSheet(
     {
       side: "right",
-      open: toggle,
-      // Toggled back, not closed: closing would float the browser the panel had on show.
+      open: () => {
+        if (threadRef) useRightPanelStore.getState().toggleVisibility(threadRef);
+      },
+      // The store's close alone: the button's (closeRightPanel.ts) floats the browser the panel shows.
       close: () => {
-        if (threadRef && isRightPanelOpen(threadRef)) toggle();
+        if (threadRef) useRightPanelStore.getState().close(threadRef);
       },
       opened: () => {
         if (!threadRef) return;

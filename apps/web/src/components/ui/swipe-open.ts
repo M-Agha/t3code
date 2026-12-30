@@ -119,7 +119,7 @@ const isTextSelected = () => document.getSelection()?.isCollapsed === false;
 
 /** Whether nothing under the finger has a use of its own for a sideways move. */
 function isFree(event: PointerEvent, page: Element): boolean {
-  if (event.pointerType !== "touch" || !event.isPrimary) return false;
+  if (event.pointerType !== "touch") return false;
   if (event.clientX < EDGE || event.clientX > window.innerWidth - EDGE) return false;
   for (const node of event.composedPath()) {
     if (node === page) break;
@@ -154,8 +154,7 @@ function follow(event: TouchEvent, { side, open, close, opened }: Opener) {
   const [target] = event.composedPath();
   if (!finger || !target) return;
   const startedAt = event.timeStamp;
-  const pulledBy = (touch: Touch) =>
-    Math.max(0, (touch.clientX - finger.clientX) * (side === "left" ? 1 : -1));
+  const pulledBy = (touch: Touch) => (touch.clientX - finger.clientX) * (side === "left" ? 1 : -1);
   // No popup yet while the panel is still being drawn for the first time.
   const width = () => popupAt(side)?.offsetWidth || window.innerWidth;
   const sameFinger = ({ changedTouches }: TouchEvent) =>
@@ -166,7 +165,7 @@ function follow(event: TouchEvent, { side, open, close, opened }: Opener) {
   open();
 
   // On what was touched, not on the page: once React takes that away, its events go nowhere else.
-  // The move that decided reaches it too.
+  // The move that decided reaches it too, and is held off the browser there.
   const gesture = new AbortController();
   const onMove = (move: TouchEvent) => {
     if (move.cancelable) move.preventDefault();
@@ -245,8 +244,7 @@ export function useSwipeOpensSheet(
       pressed = null;
       if (!isOneFinger || along < DOMINANCE * across) return;
       if (event.timeStamp - from.timeStamp > HELD_MS) return;
-      if (isTextSelected() || isLayerOpen()) return;
-      event.preventDefault();
+      if (isTextSelected()) return;
       releasePointer(event.composedPath()[0] ?? page, from);
       follow(event, { side, open: () => open(), close: () => close(), opened: () => opened() });
     };
