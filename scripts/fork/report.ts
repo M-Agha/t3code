@@ -4,7 +4,7 @@
 // It is given by its path (`REPORTER` in suite.ts, ci-tests.sh) and writes the file FORK_REPORT names.
 import * as NodeFS from "node:fs";
 import * as NodeUtil from "node:util";
-import type { Reporter, SerializedError } from "vite-plus/test/node";
+import type { Reporter } from "vite-plus/test/node";
 
 /** One test file's run: its tests by name (`describe > test`). */
 export interface FileRun {
@@ -23,30 +23,83 @@ export interface Written {
   /** Errors that nothing caught and that name no file of the run. */
   readonly homeless: ReadonlyArray<string>;
 }
-export const FORMAT = "fork 1";
+/** Raise it when the same failure reads otherwise than before: two versions' words do not compare. */
+export const FORMAT = "fork 2";
 
-/**
- * An error whole: what it says, the values it compared, what caused it, and the lines of the test file it
- * came through, as two checks of a test can fail in the same words.
- */
-const told = (error: SerializedError, file: string): string => {
-  // Vitest's own reporter comes first: it reads the stack of one that no test caught as it prints it, and
-  // puts "Caused by: " before a cause's name.
-  const { name, message, diff, cause, stacks = [] } = error;
-  const lines = stacks.filter((frame) => frame.file === file).map(({ line }) => line);
-  const said = [
-    `${name === undefined ? "" : `${name}: `}${message}${lines.length === 0 ? "" : ` (line ${lines.join(", ")})`}`,
-    ...(typeof diff === "string" ? [diff] : []),
-    ...(cause?.message === undefined ? [] : [told(cause, file)]),
-  ];
-  return NodeUtil.stripVTControlCharacters(said.join("\n"));
+/** What Vitest leaves on an error it hands over: they say where it was, or change with the order of things. */
+const MARKS = ["stacks", "VITEST_TEST_NAME", "VITEST_TEST_PATH"];
+type LinesOf = (stack: string) => ReadonlyArray<number>;
+
+const textOf = (one: object, key: string): string | undefined => {
+  const text: unknown = Reflect.get(one, key);
+  return typeof text === "string" ? NodeUtil.stripVTControlCharacters(text) : undefined;
 };
+/**
+ * What was thrown, whole: two that differ in any part read differently, and one reads the same in every
+ * run. An error is its name, its message, the lines of the test file it came through (two checks of a test
+ * can fail in the same words), what it compared, and each field it has, a cause and the parts of an
+ * `AggregateError` among them. `seen` numbers each object as it is met: a cause can be the error itself.
+ */
+const told = (thrown: unknown, linesOf: LinesOf, seen = new Map<object, number>()): string => {
+  if (typeof thrown === "string")
+    return NodeUtil.inspect(NodeUtil.stripVTControlCharacters(thrown), { maxStringLength: null });
+  if (typeof thrown !== "object" || thrown === null) return NodeUtil.inspect(thrown);
+  const met = seen.get(thrown);
+  if (met !== undefined) return `<object ${met} again>`;
+  seen.set(thrown, seen.size + 1);
+  const marks = seen.size === 1 ? MARKS : [];
+  const tell = (one: unknown) => told(one, linesOf, seen);
+  if (Array.isArray(thrown)) return `[${thrown.map((one) => tell(one)).join(", ")}]`;
+
+  const [stack, name, message, diff] = ["stack", "name", "message", "diff"].map((key) =>
+    textOf(thrown, key),
+  );
+  const isError = stack !== undefined;
+  const isSaid = (key: string, field: unknown): boolean =>
+    marks.includes(key) ||
+    (isError &&
+      ((["stack", "name", "message", "diff"].includes(key) && textOf(thrown, key) !== undefined) ||
+        (["actual", "expected", "showDiff"].includes(key) && diff !== undefined) ||
+        // What every error has from its class; a class with a name of its own is worth a word.
+        (key === "toString" && field === "Function<toString>") ||
+        (key === "constructor" && field === `Function<${name}>`)));
+  // By descriptor, so that no getter runs: one can throw.
+  const fields = Object.entries(Object.getOwnPropertyDescriptors(thrown))
+    .filter(([key, { value }]) => !isSaid(key, value))
+    .map(
+      ([key, { get, value }]) => `${/^\w+$/.test(key) ? key : tell(key)}: ${tell(get ?? value)}`,
+    );
+  if (!isError) return `{ ${fields.join(", ")} }`;
+  const lines = linesOf(stack);
+  return [
+    `${[name, message].filter((text) => text !== undefined).join(": ")}${lines.length === 0 ? "" : ` (line ${lines.join(", ")})`}`,
+    ...(diff === undefined ? [] : [diff]),
+    ...fields.map((field) => `  ${field.replaceAll("\n", "\n  ")}`),
+  ].join("\n");
+};
+
+/** Node's own stack text, whose lines are the source's already. */
+const linesIn = (stack: string, file: string): number[] =>
+  [...stack.matchAll(/^\s*at (?:.* \(|async )?(\/.+):(\d+):\d+\)?$/gm)]
+    .filter(([, at]) => at === file)
+    .map(([, , line]) => Number(line));
 
 export default class implements Reporter {
   onTestRunEnd: NonNullable<Reporter["onTestRunEnd"]> = (modules, uncaught) => {
     const homes = new Set(modules.map(({ moduleId }) => moduleId));
     const files = modules.map((module) => {
       const file = module.moduleId;
+      // A browser's stack names what it was served; only its own server knows the source's lines.
+      const { browser } = module.project;
+      const say = (error: unknown) =>
+        told(error, (stack) =>
+          browser === undefined
+            ? linesIn(stack, file)
+            : browser
+                .parseErrorStacktrace({ message: "", stack })
+                .filter((frame) => frame.file === file)
+                .map(({ line }) => line),
+        );
       const tests = [...module.children.allTests()].map((test) => ({
         name: test.fullName,
         ...test.result(),
@@ -55,16 +108,16 @@ export default class implements Reporter {
         .filter(({ state }) => state === "failed")
         .map(({ name, errors = [] }) => ({
           test: name,
-          message: errors.map((error) => told(error, file)).join("\n"),
+          message: errors.map(say).join("\n"),
         }));
       const errors = [
-        ...module.errors().map((error) => told(error, file)),
+        ...module.errors().map(say),
         ...[...module.children.allSuites()].flatMap((suite) =>
-          suite.errors().map((error) => `in "${suite.fullName}": ${told(error, file)}`),
+          suite.errors().map((error) => `in "${suite.fullName}": ${say(error)}`),
         ),
         ...uncaught
           .filter((error) => error.VITEST_TEST_PATH === file)
-          .map((error) => `outside every test: ${told(error, file)}`),
+          .map((error) => `outside every test: ${say(error)}`),
       ];
       // The process that ran it can be killed: Vitest then says so of no file, and lists its tests as pending.
       const isMute =
@@ -81,7 +134,7 @@ export default class implements Reporter {
     });
     const homeless = uncaught
       .filter(({ VITEST_TEST_PATH: file }) => typeof file !== "string" || !homes.has(file))
-      .map((error) => told(error, ""));
+      .map((error) => told(error, () => []));
     const written: Written = { format: FORMAT, files, homeless };
     NodeFS.writeFileSync(process.env.FORK_REPORT ?? "", JSON.stringify(written));
   };
