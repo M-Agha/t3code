@@ -265,7 +265,10 @@ async function restyled(run: () => Promise<void>) {
   };
   const session = cdp();
   session.on("Tracing.dataCollected", hear);
-  const complete = new Promise((resolve) => session.once("Tracing.tracingComplete", resolve));
+  // Not `once`: Vitest takes that listener off twice, and the second time is an error of the run.
+  let finish = () => {};
+  const complete = new Promise<void>((resolve) => (finish = resolve));
+  session.on("Tracing.tracingComplete", finish);
   await session.send("Tracing.start", { categories: "-*,devtools.timeline" });
   try {
     await run();
@@ -273,11 +276,12 @@ async function restyled(run: () => Promise<void>) {
     await session.send("Tracing.end");
     await complete;
     session.off("Tracing.dataCollected", hear);
+    session.off("Tracing.tracingComplete", finish);
   }
   return counts;
 }
 
-it("a move of the finger restyles the sheet, not the hundreds of things in it", async () => {
+it("a move of the finger and its lift restyle the sheet, not the hundreds of things in it", async () => {
   await using view = await openPage({
     keepMounted: true,
     content: Array.from({ length: 300 }, (_, row) => <i key={row}>{row}</i>),
@@ -289,14 +293,20 @@ it("a move of the finger restyles the sheet, not the hundreds of things in it", 
   for (const x of [90, 120, 150]) await hand.move(at(x));
   await vi.waitFor(() => expect(view.popup()).toBeDefined());
   const before = view.drawn().right;
-  const counts = await restyled(async () => {
+  const moved = await restyled(async () => {
     for (const x of [180, 210, 240]) await hand.move(at(x));
   });
   expect(view.drawn().right - before).toBeCloseTo(90, 0);
+  const lifted = await restyled(async () => {
+    await hand.lift(at(240));
+    await view.expectOpen();
+  });
+  expect(view.said()).toEqual(["open left", "opened left"]);
   // The popup, its backdrop, and what the browser adds: not the 300.
-  expect(Math.max(...counts), "elements restyled by one move").toBeLessThan(20);
-  expect(Math.max(...counts), "elements restyled by one move").toBeGreaterThan(0);
-  await hand.lift(at(240));
+  for (const [when, counts] of Object.entries({ moved, lifted })) {
+    expect(Math.max(...counts), `elements restyled at once, ${when}`).toBeGreaterThan(0);
+    expect(Math.max(...counts), `elements restyled at once, ${when}`).toBeLessThan(20);
+  }
 });
 
 it("in development, where React takes each new ref off and on again, it opens as well", async () => {
