@@ -414,7 +414,8 @@ export const verifyMerge = async (options: {
   const listed = undoneOnExit(restore);
   for (const file of GENERATED) NodeFS.rmSync(inTree(file), { force: true });
   // It also builds the Vitest cache the runs below share: several starting at once race to (check-changed.ts).
-  const listing = await runChild(vp, ["test", "list", "--filesOnly"], {
+  const listPath = `${path}.files`;
+  const listing = await runChild(vp, ["test", "list", "--filesOnly", `--json=${listPath}`], {
     cwd: ROOT_DIR,
     env: nodeEnv(),
   });
@@ -433,9 +434,12 @@ export const verifyMerge = async (options: {
     problems.push(
       `${file} was not what its generator writes; it is now, in the working tree: commit it`,
     );
-  const found = new Set([...listing.stdout.matchAll(/^\[.+\] (\S.*)$/gm)].map((match) => match[1]));
+  const listedFiles: ReadonlyArray<{ readonly file: string }> =
+    listing.exit === 0 ? JSON.parse(NodeFS.readFileSync(listPath, "utf8")) : [];
+  NodeFS.rmSync(listPath, { force: true });
+  const found = new Set(listedFiles.map(({ file }) => file));
   const now = filesAt("HEAD").filter(isTestFile);
-  const undiscovered = listing.exit === 0 ? now.filter((file) => !found.has(file)) : [];
+  const undiscovered = listing.exit === 0 ? now.filter((file) => !found.has(inTree(file))) : [];
   if (undiscovered.length > 0)
     problems.push(`no Vite test project includes these, so no run would:${todo(undiscovered)}`);
   if (problems.length > 0) {
