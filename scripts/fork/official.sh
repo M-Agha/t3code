@@ -323,7 +323,8 @@ whole() { [ "$(sqlite3 "$1" 'pragma integrity_check' 2>&1)" = ok ]; } # <databas
 # quick_check no less, as the reading is what takes the time (2026-12-30). So it is done here, with T3
 # running, on a clone, and a damaged database is refused with nothing stopped. The database and its log
 # are cloned inside one read: while one reads, sqlite neither starts the log over nor folds in what is
-# newer, so the two go together whatever the server writes. `checked` tells `install`, once.
+# newer, so the two go together whatever the server writes. Only inside it can `both` be told: as the last
+# one to close, sqlite empties the log. `checked` tells `install`, once.
 check() {
   local look="$work/check" ok=""
   rm -f "$work/checked"
@@ -331,8 +332,9 @@ check() {
   if clones; then
     mkdir "$look"
     sqlite3 -cmd ".timeout 5000" "$db" begin "SELECT count(*) FROM sqlite_master" \
-      ".shell cp -c '$db' '$look/db'" ".shell [ ! -e '$db-wal' ] || cp -c '$db-wal' '$look/db-wal'" >/dev/null || true
-    if [ -e "$look/db" ] && { [ -e "$look/db-wal" ] || [ ! -s "$db-wal" ]; }; then
+      ".shell cp -c '$db' '$look/db'" \
+      ".shell [ ! -e '$db-wal' ] || cp -c '$db-wal' '$look/db-wal' && touch '$look/both'" >/dev/null || true
+    if [ -e "$look/db" ] && [ -e "$look/both" ]; then
       ! whole "$look/db" || ok=yes
       remove_in "$work" check
       [ -n "$ok" ] || fail "$db failed its integrity check; nothing was installed."

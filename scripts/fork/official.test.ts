@@ -490,9 +490,21 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
         expect(wordsIn(backupOf(other))).toContain("as it was cloned");
       });
 
-      it("is sqlite's own, checked with T3 stopped, on a disk that cannot clone", async () => {
-        const box = made.box();
+      const cannotClone = (box: Box) =>
         box.on("find", 'case "$*" in *"-fstype apfs"*) exit 0 ;; esac');
+      // cp clones only within one disk: the copy it writes to another can be torn.
+      const onAnotherDisk = (box: Box) =>
+        NodeFS.writeFileSync(
+          `${box.ownRepo()}/bin/stat`,
+          '#!/bin/bash\ncase "$*" in "-f %d "*/fork-install) echo another ;; *) exec /usr/bin/stat "$@" ;; esac\n',
+          { mode: 0o755 },
+        );
+      it.each([
+        ["on a disk that cannot clone", cannotClone],
+        ["with the backups on another disk", onAnotherDisk],
+      ])("is sqlite's own, checked with T3 stopped, %s", async (_, put) => {
+        const box = made.box();
+        put(box);
         expect((await checked(box)).out).toContain("with T3 stopped");
         expect(box.has("home/.t3/fork-install/checked")).toBe(false);
         const run = await install(box);
@@ -500,6 +512,47 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
         expect(run.down).toContain(".backup");
         expect(run.down).toContain("integrity_check");
         expect(wordsIn(backupOf(box))).toEqual(["m1"]);
+      });
+
+      it("stops the install when sqlite cannot write it: the empty file it leaves passes the check", async () => {
+        const box = made.box();
+        cannotClone(box);
+        await checked(box);
+        const before = box.state();
+        box.on(
+          "sqlite3",
+          `case "$*" in *.backup*) : >"$HOME/.t3/fork-install/backups/unchecked"; exit 1 ;; esac`,
+        );
+        const run = await install(box);
+        expect(run.code).toBe(1);
+        expect(run.out).toContain("could not back up");
+        expect(box.state()).toEqual(before);
+      });
+
+      it("is looked at again after a power cut in the look", async () => {
+        const box = made.box();
+        write(box, saying("in the log"));
+        box.on("cp", `case "$*" in *check/db-wal*) ${cut} ;; esac`);
+        expect((await box.official(["check"])).code).toBe(null);
+        expect(box.has("home/.t3/fork-install/check/db")).toBe(true);
+        box.remove("home/on/cp");
+        await checked(box);
+        expect(box.has("home/.t3/fork-install/checked")).toBe(true);
+      });
+
+      it.each([
+        ["database", "db"],
+        ["log", "db-wal"],
+      ])("is checked with T3 stopped when the look could not clone the %s", async (_, file) => {
+        const box = made.box();
+        write(box, saying("in the log"));
+        box.on("cp", `case "$*" in *check/${file}) exit 1 ;; esac`);
+        expect((await checked(box)).out).toContain("with T3 stopped");
+        expect(box.has("home/.t3/fork-install/checked")).toBe(false);
+        const run = await install(box);
+        expect(run, run.out).toMatchObject({ code: 0 });
+        expect(run.down).toContain("integrity_check");
+        expect(wordsIn(backupOf(box))).toContain("in the log");
       });
 
       it("is checked with T3 stopped when nothing was checked before", async () => {
@@ -1937,7 +1990,10 @@ esac
       // The clock passes the deadline in the given wait; 0 is before the first.
       const deadlineIn = (box: Box, wait: number) => {
         const date = `#!/bin/bash
-if [ "$*" = +%s ] && [ -e "$HOME/past" ]; then echo 5000000000; else exec /bin/date "$@"; fi
+if [ "$*" = +%s ] && [ -e "$HOME/past" ]; then
+  [ ! -e "$HOME/awake" ] || touch "$HOME/awake-at-the-deadline"
+  echo 5000000000
+else exec /bin/date "$@"; fi
 `;
         NodeFS.writeFileSync(`${box.ownRepo()}/bin/date`, date, { mode: 0o755 });
         if (wait === 0) box.file("past");
@@ -1986,6 +2042,24 @@ if [ "$*" = +%s ] && [ -e "$HOME/past" ]; then echo 5000000000; else exec /bin/d
         expect(result(box).reason).toMatch(
           /: threads.* active: .*t1 "One"; nothing was installed$/,
         );
+      });
+
+      it("lets the Mac sleep for a run that began in the look, and names that, not the quit refused before", async () => {
+        const box = made.box();
+        box.file("app-running", "com.t3tools.t3code\n");
+        box.file("quit-refusals", "x\n");
+        box.on("sleep", deadlineIn(box, 99));
+        // The second try's look, after the refusal: the deadline comes in the wait right after it.
+        box.on(
+          "sqlite3",
+          `case "$*" in *integrity_check*) [ -s "$HOME/quit-refusals" ] || { touch "$HOME/past"; ${begin("late")}; } ;; esac`,
+        );
+        const run = await job(box, until);
+        expect(run.code).toBe(1);
+        expect(run.out).toContain(refusal);
+        expect(result(box).reason).toMatch(/: threads.* active: .*t1 "One"; nothing was installed/);
+        expect(box.has("home/awake-at-the-deadline")).toBe(false);
+        expect(stops(box)).toEqual([]);
       });
 
       it.each([
