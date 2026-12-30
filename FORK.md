@@ -178,6 +178,7 @@ reasons are the ones they accepted.
 | `(fork) tests: a job red before the merge passes by its name and in its words alone`                  | Merging upstream, step 5      |
 | `(fork) upgrade tools: the command that makes GitHub's reports again names the fork`                  | Merging upstream, step 5      |
 | `(fork) tests: an error of no test file names no place in node_modules`                               | Merging upstream, step 5      |
+| `(fork) verify: a failure is printed as --dropped takes it, and a name that took nothing is said`     | Merging upstream, step 5      |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -5299,7 +5300,7 @@ it fails instead. The steps below are what the script encodes and what stays a p
      whole edit to it; `--dropped '<path>::<test>'` for a test, by the name `verify` prints. A test
      that stopped running can also be named by its `describe`, or by its table's title when that has a
      word of its own (`row %s`, not `%s`). What was accepted is listed at the end: give each a reason
-     in the upgrade's report. `verify` asks too often rather than too seldom: a change you made on
+     in the upgrade's report. A name that took nothing is said there too, and fails nothing. `verify` asks too often rather than too seldom: a change you made on
      purpose can be on its lists.
    - **What to read.** Each conflicted file and any other in the merge commit, and how it was
      settled (by hand, by mergiraf alone, one side's whole); then each file whose fork patch differs

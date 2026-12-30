@@ -80,6 +80,8 @@ describe("--dropped", () => {
     expect(dropped.test("c.test.ts", "row %s of ${n}", "gone")).toBe(true);
     expect(dropped.test("c.test.ts", "table > row 1 of 2", "gone")).toBe(true);
     expect(dropped.test("c.test.ts", "table > rows", "gone")).toBe(false);
+    // By now each name took something.
+    expect(dropped.idle()).toEqual([]);
     expect(dropped.accepted()).toEqual([
       "a.ts: gone",
       "b.test.ts::api > works: gone",
@@ -87,6 +89,22 @@ describe("--dropped", () => {
       "c.test.ts::row %s of ${n}: gone",
       "c.test.ts::table > row 1 of 2: gone",
     ]);
+  });
+  it("says which names took nothing", () => {
+    const dropped = droppedBy([
+      "a.ts",
+      "b.ts",
+      "a.test.ts::works",
+      "a.test.ts::runs",
+      "b",
+      "a > works",
+    ]);
+    dropped.path("a.ts", "gone");
+    dropped.path("c.ts", "gone");
+    dropped.test("a.test.ts", "api > works", "gone");
+    dropped.title("b.test.ts", "runs", "gone");
+    dropped.path("b", "it wrote no report");
+    expect(dropped.idle()).toEqual(["b.ts", "a.test.ts::runs", "a > works"]);
   });
   it("takes a lost title only as it stands, and no pattern without a word of its own for a test's name", () => {
     const alone = ["%s", "$name", "${a}: ${b}"];

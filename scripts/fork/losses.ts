@@ -139,6 +139,8 @@ export interface Dropped {
   readonly test: (path: string, name: string, what: string) => boolean;
   /** What was accepted, a line each. */
   readonly accepted: () => ReadonlyArray<string>;
+  /** The names given that took nothing up to now. */
+  readonly idle: () => ReadonlyArray<string>;
 }
 /**
  * A test's name or title as a pattern, where `%s`, `$name` and `${…}` stand for `any`; null when
@@ -191,18 +193,24 @@ export const hasTwins = (titles: ReadonlyArray<string>, names: ReadonlyArray<str
 };
 export const droppedBy = (flags: ReadonlyArray<string>): Dropped => {
   const accepted = new Set<string>();
+  const took = new Set<string>();
   const tests = flags.flatMap((flag) => {
     const at = flag.indexOf("::");
-    return at < 0 ? [] : [{ path: flag.slice(0, at), given: flag.slice(at + 2) }];
+    return at < 0 ? [] : [{ flag, path: flag.slice(0, at), given: flag.slice(at + 2) }];
   });
+  const isTaken = (by: ReadonlyArray<string>): boolean => {
+    for (const flag of by) took.add(flag);
+    return by.length > 0;
+  };
   const given = (path: string, takes: (given: string) => boolean): boolean =>
-    tests.some((one) => one.path === path && takes(one.given));
+    isTaken(tests.filter((one) => one.path === path && takes(one.given)).map(({ flag }) => flag));
   const accept = (yes: boolean, line: string): boolean => {
     if (yes) accepted.add(line);
     return yes;
   };
   return {
-    path: (path, what) => accept(flags.includes(path), `${path}: ${what}`),
+    path: (path, what) =>
+      accept(isTaken(flags.filter((flag) => flag === path)), `${path}: ${what}`),
     title: (path, title, what) =>
       accept(
         given(path, (one) => one === title),
@@ -220,5 +228,6 @@ export const droppedBy = (flags: ReadonlyArray<string>): Dropped => {
         `${path}::${name}: ${what}`,
       ),
     accepted: () => [...accepted],
+    idle: () => flags.filter((flag) => !took.has(flag)),
   };
 };

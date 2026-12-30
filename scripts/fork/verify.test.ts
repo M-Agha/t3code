@@ -429,8 +429,9 @@ describe("verify, in a repo of its own", () => {
       const named = verify(["--resume", "--dropped", "b"]);
       expect(named.status).toBe(1);
       expect(named.out).not.toContain("- [ ] b: wrote no report: read");
-      expect(named.out).toContain("test files never ran");
-      expect(named.out).toContain("\n  - [ ] pkgs/b/dies.test.ts\n");
+      expect(named.out).toMatch(
+        /3 test files never ran:[^\n]*\n {2}- \[ \] pkgs\/b\/b\.test\.ts\n {2}- \[ \] pkgs\/b\/dies\.test\.ts\n {2}- \[ \] stray\/s\.test\.ts\n/,
+      );
       expect(logged(log)).toEqual([]);
       expect(verify([]).out).toContain("A run of this commit is saved; this one starts over");
       expect(logged(log)).toHaveLength(3);
@@ -786,6 +787,11 @@ PATH='${process.env.PATH}' exec git "$@"
         expect(out).toContain(line);
         expect(logged(log)).toEqual(["run b"]);
       }
+      // A name that took nothing is told, whatever else fails.
+      expect(first.out).not.toContain("took nothing");
+      expect(verify(["--resume", "--dropped", "a", "--dropped", "b"]).out).toContain(
+        "\n--dropped took nothing by these names: 'a'. A name is taken as its line prints it.\n",
+      );
       NodeFS.writeFileSync(log, "");
       const { status, out } = verify(["--resume", "--dropped", "b"]);
       expect(status, out).toBe(0);
@@ -1322,8 +1328,9 @@ GitHub's Mac 3 still waits for a runner: not read, its files run here.
       expect(owed(red.out)).toContain(`or name it with --dropped '${id}'.`);
       const named = verify(["--resume", "--dropped", id]);
       expect(named.status, named.out).toBe(1);
-      expect(owed(named.out)).toContain(`test files never ran`);
-      expect(owed(named.out)).toContain(`\n  - [ ] ${mac}\n`);
+      expect(owed(named.out)).toMatch(
+        /1 test files never ran:[^\n]*\n {2}- \[ \] pkgs\/b\/mac\.test\.ts\n/,
+      );
     });
   });
   it("passes a failure only GitHub saw when it was red there before the merge in the same words, and lists it", () => {
