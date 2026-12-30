@@ -14,6 +14,7 @@ import {
   nodeEnv,
   readReport,
   requireVp,
+  sameWords,
   savedProgress,
   saveProgress,
   sortFailures,
@@ -38,7 +39,7 @@ describe("the reporter's report", () => {
     const failed = [{ test: "t", message: "Error: no /home/dev/t3code/a.txt" }];
     const files = [
       { ...none, file, failed },
-      { ...none, file, passed: ["t"], errors: ["loose"] },
+      { ...none, file, passed: ["t"], errors: ["loose\n  cwd: '/home/dev/t3code'"] },
     ];
     expect(read(JSON.stringify({ format: FORMAT, files, homeless: ["just text"] }))).toEqual({
       files: {
@@ -46,7 +47,7 @@ describe("the reporter's report", () => {
           passed: ["t"],
           skipped: [],
           failed: [{ test: "t", message: "Error: no a.txt" }],
-          errors: ["loose"],
+          errors: ["loose\n  cwd: '<root>'"],
         },
       },
       homeless: ["just text"],
@@ -271,6 +272,24 @@ describe("whose failure it is", () => {
       onlyGitHub: ["null: hook on Linux"],
       fresh: [null],
     });
+  });
+  it("takes for one message what differs in a path, an id, a port or a time of its run alone", () => {
+    for (const [one, other] of [
+      ["no /tmp/a-1/x", "no /private/tmp/a-2/y"],
+      ["no /var/folders/a/b", "no /var/folders/c/d"],
+      ["0193a5f0-1c2d-7e3f-8a4b-5c6d7e8f9a0b", "0193a5f0-ffff-7e3f-8a4b-5c6d7e8f9a0b"],
+      ["ECONNREFUSED 127.0.0.1:51234", "ECONNREFUSED 127.0.0.1:60001"],
+      ["ws://[::1]:51234/ closed", "ws://[::1]:60001/ closed"],
+      ["ended after 12 ms", "ended after 1.5s"],
+    ] as const)
+      expect(sameWords(one, other), one).toBe(true);
+    for (const [one, other] of [
+      ['{"n":1234}', '{"n":5678}'],
+      ["code: 1234", "code: 5678"],
+      ["no /home/a", "no /home/b"],
+      ["exit 1", "exit 2"],
+    ] as const)
+      expect(sameWords(one, other), one).toBe(false);
   });
   it("compares a file that failed outside every test by its message", () => {
     const broken = run({ errors: ["boom"] });
