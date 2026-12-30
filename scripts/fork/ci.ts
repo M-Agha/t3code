@@ -85,6 +85,8 @@ export interface LeftJob {
   readonly said: string;
   /** What to do about it; null when it holds nothing up. */
   readonly todo: string | null;
+  /** It is an error's words or a failed step's name, which the old head's run can have said too. */
+  readonly comparable?: true;
 }
 const became = ({ conclusion, steps }: Job): string => {
   if (steps.length === 0)
@@ -223,7 +225,10 @@ const readJob = (
     const one = { name: job.name, todo: readAndRerun(repo, run, job) };
     return {
       files: joinReports(packages.map(({ files }) => files ?? {})),
-      left: [...errors, ...mute].map((said) => ({ ...one, said })),
+      left: [
+        ...errors.map((said) => ({ ...one, said, comparable: true as const })),
+        ...mute.map((said) => ({ ...one, said })),
+      ],
     };
   } finally {
     NodeFS.rmSync(dir, { recursive: true, force: true });

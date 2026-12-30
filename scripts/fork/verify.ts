@@ -553,11 +553,23 @@ export const verifyMerge = async (options: {
   };
   const redBefore = sorted.onlyGitHub.filter(wasRed);
   const redNow = sorted.onlyGitHub.filter((one) => !wasRed(one));
+  const wasSaid = (one: LeftJob) =>
+    one.comparable === true &&
+    old.kind === "run" &&
+    old.left.some(
+      (had) => had.comparable === true && had.name === one.name && sameWords(had.said, one.said),
+    );
 
   /** As `--dropped` takes it. */
   const nameOf = ({ file, test }: Sorted) => (test === null ? file : `${file}::${test}`);
-  const list = (what: string, failures: ReadonlyArray<Sorted>) =>
-    console.log(`- ${failures.length} ${what}${todo(failures.map(failureLine))}`);
+  const list = (
+    what: string,
+    failures: ReadonlyArray<Sorted>,
+    more: ReadonlyArray<string> = [],
+  ) => {
+    const all = [...failures.map(failureLine), ...more];
+    console.log(`- ${all.length} ${what}${todo(all)}`);
+  };
   console.log(`\n== The suite, sorted`);
   if (progress.excused.length > 0)
     console.log(
@@ -580,14 +592,20 @@ export const verifyMerge = async (options: {
     console.log(
       `- ${doubted.length} that fail at ${target} too, where the fork's fix may be what the merge lost: put it back, or name each with --dropped '<path>::<test>'.${todo(doubted.map((one) => `${nameOf(one)}: ${one.message} (${one.why})`))}`,
     );
-  if (redBefore.length > 0)
+  const jobsBefore = ci.left.filter(wasSaid).map(jobLine);
+  if (redBefore.length + jobsBefore.length > 0)
     list(
-      "red on GitHub before this merge too: each failed there at the old head with the same message, and passed alone here or is skipped here.",
+      "red on GitHub before this merge too: each was said there of the old head in the same words, and no test of it fails here.",
       redBefore,
+      jobsBefore,
     );
+  const untold =
+    old.kind === "run"
+      ? ""
+      : ` Whether one was red there before the merge cannot be told: ${old.why}.`;
   if (redNow.length > 0)
     list(
-      `that failed on GitHub and passed alone here or are skipped here: its runner's or Linux's own, or ours. Rerun its failed jobs there, then verify --resume; one that fails again is fixed in a commit.${old.kind === "run" ? "" : ` Whether one was red there before the merge cannot be told: ${old.why}.`}`,
+      `that failed on GitHub and passed alone here or are skipped here: its runner's or Linux's own, or ours. Rerun its failed jobs there, then verify --resume; one that fails again is fixed in a commit.${untold}`,
       redNow.map((one) => {
         const [said] = thereBefore(one);
         return said === undefined
@@ -601,9 +619,11 @@ export const verifyMerge = async (options: {
     ...(redNow.length > 0 ? [`${redNow.length} failures only GitHub saw`] : []),
     ...unread.map((line) => `${line}: read its output above, then verify --resume`),
     ...ci.left.flatMap((one) =>
-      one.todo === null || dropped.path(one.name, `GitHub's job ${one.said}`)
+      one.todo === null || wasSaid(one) || dropped.path(one.name, `GitHub's job ${one.said}`)
         ? []
-        : [`${jobLine(one)}: ${one.todo}, or name it with --dropped '${one.name}'.`],
+        : [
+            `${jobLine(one)}: ${one.todo}, or name it with --dropped '${one.name}'.${one.comparable === true ? untold : ""}`,
+          ],
     ),
     ...(neverRan.length > 0 ? [`${neverRan.length} test files never ran:${todo(neverRan)}`] : []),
     ...notRun.map((line) => `must run, and did not: ${line}`),
