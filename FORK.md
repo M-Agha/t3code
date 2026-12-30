@@ -206,6 +206,9 @@ reasons are the ones they accepted.
 | `(fork) upstream-sync: the usage line names a package as --dropped takes it`                          | Merging upstream, step 5      |
 | `(fork) tests: the verdict's table holds a lost fix, and what no name may take`                       | Merging upstream, step 5      |
 | `(fork) tests: what planted faults in the verdict and the words got past is checked`                  | Merging upstream, step 5      |
+| `(fork) tests: the verdict on a renamed file, an edited one, and two files with one test's name`      | Merging upstream, step 5      |
+| `(fork) tests: a job red before the merge passes by its name and in its words alone`                  | Merging upstream, step 5      |
+| `(fork) upgrade tools: the command that makes GitHub's reports again names the fork`                  | Merging upstream, step 5      |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -5486,7 +5489,7 @@ it fails instead. The steps below are what the script encodes and what stays a p
      names no test file does too, unless the job said the same in GitHub's run of the old head. Run
      the job again, or name it with `--dropped '<job>'`. A test that failed there and passes here
      alone fails `verify`, since only GitHub can settle it: rerun its failed jobs (`gh run rerun
-     <run> --failed`), then `verify --resume`. One that failed in GitHub's run of the old head too,
+     <run> --failed -R <the fork>`), then `verify --resume`. One that failed in GitHub's run of the old head too,
      with the same message (at the same line of a test file nobody edited in between), was red there
      before the merge: it passes, on a list of its own. One that run has green, or does not have, the
      merge or a commit since broke: where a rerun fails too, a commit mends it. Any other can be named

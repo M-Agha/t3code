@@ -138,7 +138,7 @@ export const leftJobs = (
 };
 const ENDED = ["success", "failure"];
 /** Why a run cannot stand in for the suite; null when every job but a Mac's ran and left its report. */
-export const ciProblem = (sha: string, facts: CiFacts): string | null => {
+export const ciProblem = (repo: string, sha: string, facts: CiFacts): string | null => {
   const { run } = facts;
   if (run.headSha !== sha) return `it is of ${run.headSha}`;
   if (others(facts).length === 0) return "it has no jobs";
@@ -146,7 +146,7 @@ export const ciProblem = (sha: string, facts: CiFacts): string | null => {
     if (!ENDED.includes(job.conclusion ?? ""))
       return `its job ${job.name} ended ${job.conclusion ?? "without a result"}`;
     if (reportOf(job, facts) === undefined)
-      return `its job ${job.name} has no report of its last attempt: where that expired, gh run rerun ${run.databaseId} makes it again`;
+      return `its job ${job.name} has no report of its last attempt: where that expired, gh run rerun ${run.databaseId} -R ${repo} makes it again`;
   }
   return null;
 };
@@ -297,7 +297,7 @@ export const readCi = (sha: string): CiRead => {
         why: `${run.url} has not ended (${run.status})`,
         left: leftJobs(repo, runs, linux),
       };
-    const problem = ciProblem(sha, facts);
+    const problem = ciProblem(repo, sha, facts);
     if (problem !== null)
       return { kind: "none", why: `${run.url} cannot be read: ${problem}`, left };
     const read = linux.flatMap((job) => {
