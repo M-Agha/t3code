@@ -363,12 +363,16 @@ export interface Sorted extends TestFile {
   readonly test: string | null;
   readonly message: string;
 }
-/** A failure's message without what each run makes anew: temporary paths, ids, ports, times. */
+/**
+ * A failure's message without what each run or system makes anew: temporary paths, ids, times, a host's
+ * port, and an error's `pid`, `port` and `errno`, whose `code` says which error it was.
+ */
 const lasting = (message: string): string =>
   message
     .replace(/(?:\/private)?\/(?:var\/folders|tmp)\/[^\s"'`)]+/g, "<tmp>")
     .replace(/\b[0-9a-f]{8}(?:-?[0-9a-f]{4}){3}-?[0-9a-f]{12}\b/gi, "<id>")
-    .replace(/(?<=[\w\]]):\d{4,5}\b/g, ":<port>")
+    .replace(/(?<=\blocalhost|\b\d+(?:\.\d+){3}|::1|\]|\/\/[\w.-]+):\d{4,5}\b/g, ":<port>")
+    .replace(/^( *(?:pid|port|errno): )-?\d+(?=$|, |\])/gm, "$1<n>")
     .replace(/\b\d+(?:\.\d+)? ?m?s\b/g, "<time>");
 export const sameWords = (one: string, other: string): boolean => lasting(one) === lasting(other);
 /** A failure's message without the lines of its test file, for one that was edited in between. */

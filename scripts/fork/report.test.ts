@@ -1,13 +1,14 @@
 // oxlint-disable effecttsgo/node-builtin-import -- It runs the real Vitest on a throwaway project, as the script under test is run.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import type { TestModule } from "vite-plus/test/node";
 
 import ForkReporter from "./report.ts";
-import { nodeEnv, readReport, REPORTERS } from "./suite.ts";
+import { nodeEnv, readReport, REPORTERS, sameWords } from "./suite.ts";
 
 const REPO = NodePath.join(import.meta.dirname, "../..");
 /** What the reporter wrote of a real run of these test files, and the exit code. */
@@ -250,6 +251,37 @@ it("leaves them behind", async () => { for (const make of Object.values(shapes))
       `outside every test: Error: a (line 3)\n  cause: Error: a (line 3)\n    cause: 'a'\n  ${kind}`,
     );
     expect(loose.length + (homeless ?? []).length).toBe(SHAPES.length);
+  });
+  it("says of a refused connection and a failed command what the next run says too", async () => {
+    // Both are held before one is let go, so each run has a port of its own.
+    const held = [NodeNet.createServer(), NodeNet.createServer()];
+    for (const server of held) await new Promise<void>((resolve) => server.listen(0, resolve));
+    const ports = held.flatMap((server) => {
+      const address = server.address();
+      return address === null || typeof address === "string" ? [] : [address.port];
+    });
+    for (const server of held) await new Promise((resolve) => server.close(resolve));
+    const [one = [], other = []] = ports.map(
+      (port) =>
+        report({
+          "port.ts": `export const port = ${port};`,
+          "a.test.ts": `${IMPORTS}
+import { execFileSync } from "node:child_process";
+import { once } from "node:events";
+import { connect } from "node:net";
+import { port } from "./port.ts";
+it("connects by address", () => once(connect(port, "127.0.0.1"), "connect"));
+it("connects by name", () => once(connect(port, "localhost"), "connect"));
+it("fetches", () => fetch("http://localhost:" + port));
+it("runs a command", () => { execFileSync("false"); });`,
+        }).files?.["a.test.ts"]?.failed,
+    );
+    expect(one.map(({ test }) => test)).toHaveLength(4);
+    for (const [at, { test, message }] of one.entries()) {
+      const next = other[at]?.message ?? "nothing";
+      expect(next, test).not.toBe(message);
+      expect(sameWords(message, next), `${message}\n${next}`).toBe(true);
+    }
   });
   it("keeps an error that names a file the run does not have", () => {
     const { status, files, homeless } = report({
