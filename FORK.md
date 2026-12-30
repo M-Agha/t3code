@@ -198,6 +198,7 @@ reasons are the ones they accepted.
 | `(fork) verify: a failure only GitHub saw is one also where this Mac does not have the test`          | Merging upstream, step 5      |
 | `(fork) tests: every state of a test goes through the whole verdict`                                  | Merging upstream, step 5      |
 | `(fork) verify: tests only Linux ran before are listed where GitHub has no run of HEAD`               | Merging upstream, step 5      |
+| `(fork) upstream-sync: two failures without a visual difference, or from a native module, differ`     | Merging upstream, step 5      |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -5513,7 +5514,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
      JSON report keeps one error of a file, none of a `describe`'s hook and none that no test
      caught. An error is told whole: its name, message and diff, its lines of the test file, and
      every field it has, a cause and the parts of an `AggregateError` among them. One of no test
-     file has every place it came through instead of the lines. Messages are compared so, but for
+     file has every place it came through instead of the lines, Vitest's own among them: another
+     version of Vitest makes it another error. Messages are compared so, but for
      temporary paths, ids, times, a host's port, and an error's `pid`, `port` and `errno` (its `code`
      says which it was): another field that changes from run to run, as a date does, makes one failure
      read as two, and `verify` then asks about it. Reports of two versions (`FORMAT` there) do not
