@@ -164,6 +164,7 @@ reasons are the ones they accepted.
 | `(fork) tests: an opening at the New line runs on the held clock, however slow the page`              | Mark unread from here         |
 | `(fork) timeline: a thread opened before the last one had loaded no longer stays blank`               | Mark unread from here         |
 | `(fork) tests: a tap a fling swallows hangs no Send case, and a hung case leaves no finger`           | Tundra on the phone           |
+| `(fork) tests: the blank chat is held after an empty thread too, and find to its match`               | Mark unread from here         |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
@@ -1841,8 +1842,13 @@ menu item" and answered Q64 "yes, with the divider" (2026-11-21; _rejected:_ the
   thread left scrolled up, find open, or a citation that comes with the rows. The chat then stayed
   blank, on the next thread too, and the jump, which waits for the load, never came. The fork keeps
   `initialScrollAtEnd` on once a list shows another thread than it opened on
-  (`listOpenedOn === null`); the restore, find or the citation still moves it. A list that has
-  loaded is ready in the commit that brings its rows, so there the rule changes nothing measured.
+  (`listOpenedOn === null`); the restore, find or the citation still moves it. The rule does not stop
+  at the first load: an empty thread takes the list away, and the next one has not loaded either,
+  though `findListReady` still says so. On a list that has loaded, three openings differ from
+  upstream's, and none loses more than there: a citation whose rows come late starts at the end and
+  scrolls up to its row, not down from the top; one whose history failed stays at the end, not at the
+  top; and a thread left scrolled up whose rows go and come back in a mounted list ends at the end,
+  not at the top.
   _Rejected:_ keeping it on until the list has loaded, which showed the end before find's match in a
   list that mounted without rows. That would also cover one thread that loses its rows before the
   load and gets them back with find open or a citation, still blank here; the app has no such way
@@ -1893,7 +1899,9 @@ menu item" and answered Q64 "yes, with the divider" (2026-11-21; _rejected:_ the
   "the opening holds through re-measures" cases wire the timeline to upstream's `useTimelineFollow`
   as ChatView does and switch threads, then record the position on every scroll: a card docking during
   the opening restore and late rows with a card fail without the follow check. An opening runs on the
-  held clock (`finishOpening`), so a slow page cannot fail a case that waits for the jump. "a thread
+  held clock (`finishOpening`), so a slow page cannot fail a case that waits for the jump. Real waits are
+  left where the browser itself scrolls or a button's own work ends: the reader's scroll to the top in
+  "jumps once", the quiet viewport in `expectHeldAt` and `expectNoJump`, and the cases that open nothing (the divider's place, the action). "a thread
   switched to before the first list has loaded shows its rows" and "opens a list that mounted without
   rows at find's match" hold the blank chat's rule from both sides. ChatView's own wiring
   is held by `ChatView.fork.browser.test.tsx` "a thread with a reply since the last visit opens with a
