@@ -200,6 +200,7 @@ reasons are the ones they accepted.
 | `(fork) verify: tests only Linux ran before are listed where GitHub has no run of HEAD`               | Merging upstream, step 5      |
 | `(fork) upstream-sync: two failures without a visual difference, or from a native module, differ`     | Merging upstream, step 5      |
 | `(fork) upstream-sync: the usage line names a package as --dropped takes it`                          | Merging upstream, step 5      |
+| `(fork) tests: the verdict's table holds a lost fix, and what no name may take`                       | Merging upstream, step 5      |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
