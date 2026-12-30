@@ -1411,7 +1411,10 @@ GitHub's Mac 3 still waits for a runner: not read, its files run here.
           /- 1 that failed on GitHub[^\n]* green there before the merge[^\n]*\n[^\n]*b\.test\.ts > builds: Error: builds on Linux\n- 2 that failed on GitHub[^\n]*--dropped[^\n]*\n[^\n]*a\.test\.ts::adds: Error: adds on Linux \(before the merge: Error: of something else, by a name that two tests share\)\n[^\n]*a\.test\.ts::adds: Error: of something else \(/,
         );
         expect(sorted).not.toContain("cannot be told");
-        expect(sorted.match(/- \[ \] [12] failures only GitHub saw/g)).toHaveLength(2);
+        expect(sorted.match(/- \[ \] \d+ failures only GitHub saw.*/g)).toEqual([
+          "- [ ] 1 failures only GitHub saw, green there before or new",
+          "- [ ] 2 failures only GitHub saw, listed above",
+        ]);
 
         const green = { [adds]: { adds: "passed" }, [builds]: { builds: "passed", ...loose } };
         onGitHub([{ ...job, files: { ...known, ...green } }]);
