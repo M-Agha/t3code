@@ -82,3 +82,17 @@
     flex-shrink: 1;
   }
 }
+
+/* Fork (FORK.md, "Tundra on the phone", "A swipe opens a sheet"): the finger's place, written on a sheet's
+   popup and backdrop at every move (swipe-open.ts). Not inherited, or each move restyles all the sheet
+   holds, about a thousand elements for a sidebar. Only those two may read them. */
+@property --pull {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+@property --pull-rest {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 1;
+}

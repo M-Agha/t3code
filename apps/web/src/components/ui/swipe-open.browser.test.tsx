@@ -253,6 +253,52 @@ it.each([
   expect(view.said()).toEqual([`open ${side}`, `opened ${side}`]);
 });
 
+/** How many elements each style recalculation touched while `run` ran, in order, from the browser. */
+async function restyled(run: () => Promise<void>) {
+  const counts: number[] = [];
+  // The protocol's types call each field of an event a string; the arguments are an object.
+  const hear = ({ value }: { value: readonly { readonly [field: string]: unknown }[] }) => {
+    for (const { name, args } of value) {
+      if (name !== "UpdateLayoutTree" || typeof args !== "object" || args === null) continue;
+      if ("elementCount" in args) counts.push(Number(args.elementCount));
+    }
+  };
+  const session = cdp();
+  session.on("Tracing.dataCollected", hear);
+  const complete = new Promise((resolve) => session.once("Tracing.tracingComplete", resolve));
+  await session.send("Tracing.start", { categories: "-*,devtools.timeline" });
+  try {
+    await run();
+  } finally {
+    await session.send("Tracing.end");
+    await complete;
+    session.off("Tracing.dataCollected", hear);
+  }
+  return counts;
+}
+
+it("a move of the finger restyles the sheet, not the hundreds of things in it", async () => {
+  await using view = await openPage({
+    keepMounted: true,
+    content: Array.from({ length: 300 }, (_, row) => <i key={row}>{row}</i>),
+  });
+  const y = view.part("chat").getBoundingClientRect().bottom - 60;
+  await using hand = fingersDown();
+  const at = (x: number) => ({ id: 0, x, y });
+  await hand.put(at(60));
+  for (const x of [90, 120, 150]) await hand.move(at(x));
+  await vi.waitFor(() => expect(view.popup()).toBeDefined());
+  const before = view.drawn().right;
+  const counts = await restyled(async () => {
+    for (const x of [180, 210, 240]) await hand.move(at(x));
+  });
+  expect(view.drawn().right - before).toBeCloseTo(90, 0);
+  // The popup, its backdrop, and what the browser adds: not the 300.
+  expect(Math.max(...counts), "elements restyled by one move").toBeLessThan(20);
+  expect(Math.max(...counts), "elements restyled by one move").toBeGreaterThan(0);
+  await hand.lift(at(240));
+});
+
 it("in development, where React takes each new ref off and on again, it opens as well", async () => {
   await using view = await openPage({ strict: true });
   await view.move("chat", 240, 0, { stepMs: 8 });

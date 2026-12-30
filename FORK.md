@@ -3791,6 +3791,9 @@ is not Safari: what only a device can show is in each item.
     while closed is there to follow. `useBackClosesSheet` takes its history step only once the finger
     has let go of an open sheet (`useSheetUndecided`), so a swipe that springs back leaves none. Only
     the pulled sheet waits: a maximized panel under the threads keeps its own step.
+  - The finger's place is two variables on the sheet's popup and backdrop, which `forkTouch.css` keeps
+    from being inherited. Else every move restyles all the sheet holds: about 1,000 elements for 64
+    threads, 30 ms a frame on a processor slowed four times. A test counts them.
   - Until then the focus stays where it is, so a pull that springs back leaves the message box open and
     the phone its keyboard. A sheet that stays open takes it as its button would have it.
   - The panel's swipe starts in the chat the panel belongs to and needs that chat's own button. So it
