@@ -208,7 +208,13 @@ export const verdictOf = async (options: {
             ],
       ),
     ),
-    ...fails("rerun", say("test files never ran:", suite.neverRan)),
+    ...fails(
+      "rerun",
+      say(
+        "test files never ran: fix why in a commit, or verify --resume without their package's --dropped:",
+        suite.neverRan,
+      ),
+    ),
     ...fails(
       "commit",
       options.mustRun.map((line) => ({ line: `must run, and did not: ${line}`, names: [line] })),

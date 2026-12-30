@@ -424,12 +424,14 @@ describe("verify, in a repo of its own", () => {
       expect(resumed.status).toBe(1);
       expect(resumed.out).not.toContain("starts over");
       expect(logged(log)).toEqual(["run b"]);
-      // Its name lets it pass, and still not the files it says nothing of.
+      // Its name lets it pass, as it was read: not run again, and still not the files it says nothing of.
+      NodeFS.writeFileSync(log, "");
       const named = verify(["--resume", "--dropped", "b"]);
       expect(named.status).toBe(1);
       expect(named.out).not.toContain("- [ ] b: wrote no report: read");
-      expect(named.out).toContain("test files never ran:\n  - [ ] pkgs/b/");
-      NodeFS.writeFileSync(log, "");
+      expect(named.out).toContain("test files never ran");
+      expect(named.out).toContain("\n  - [ ] pkgs/b/dies.test.ts\n");
+      expect(logged(log)).toEqual([]);
       expect(verify([]).out).toContain("A run of this commit is saved; this one starts over");
       expect(logged(log)).toHaveLength(3);
     });
@@ -765,7 +767,7 @@ PATH='${process.env.PATH}' exec git "$@"
     });
   });
   it("passes a package's error that names no file only by the name its line gives", () => {
-    mergedRepo(({ commit, verify }) => {
+    mergedRepo(({ commit, log, verify }) => {
       commit("(fork) one that leaves an error", {
         "pkgs/b/l.test.ts": 'it("litters", "leaves");\n',
       });
@@ -776,8 +778,10 @@ PATH='${process.env.PATH}' exec git "$@"
         expect(status, out).toBe(1);
         expect(out).toContain(line);
       }
+      NodeFS.writeFileSync(log, "");
       const { status, out } = verify(["--resume", "--dropped", "b"]);
       expect(status, out).toBe(0);
+      expect(logged(log)).toEqual([]);
       expect(out).toMatch(
         /== Accepted with --dropped[^\n]*\n {2}- \[ \] b: an error outside every test that names no file: Error: loose\n/,
       );
@@ -795,7 +799,9 @@ PATH='${process.env.PATH}' exec git "$@"
       commit("(fork) one no run reports", { "unreported/s.test.ts": 'it("hides", "pass");\n' });
       const never = verify([]);
       expect(never.status).toBe(1);
-      expect(never.out).toContain("1 test files never ran:\n  - [ ] unreported/s.test.ts");
+      expect(never.out).toMatch(
+        /- \[ \] 1 test files never ran: fix why in a commit[^\n]*\n {2}- \[ \] unreported\/s\.test\.ts/,
+      );
     });
   });
   it("asks the target only in a worktree of its own, and goes on in one an ended run left", () => {
@@ -1278,6 +1284,27 @@ GitHub's Mac 3 still waits for a runner: not read, its files run here.
       },
       { upstream: { [linux]: 'it("two", "skip");\n' } },
     );
+  });
+  it("names the files of a package without a report that GitHub only skipped, also with its name", () => {
+    mergedRepo(({ commit, verify, onGitHub }) => {
+      const mac = "pkgs/b/mac.test.ts";
+      commit("(fork) a test of the Mac's alone", { [mac]: 'it("is the Mac\'s", "dies");\n' });
+      const files = {
+        ...must,
+        "pkgs/a/a.test.ts": { adds: "passed" },
+        "pkgs/b/b.test.ts": { builds: "passed" },
+        [mac]: { "is the Mac's": "skipped" },
+      };
+      onGitHub([{ name: "Packages", files }]);
+      const id = "b, what GitHub skipped or left out";
+      const red = verify([]);
+      expect(red.status, red.out).toBe(1);
+      expect(owed(red.out)).toContain(`or name it with --dropped '${id}'.`);
+      const named = verify(["--resume", "--dropped", id]);
+      expect(named.status, named.out).toBe(1);
+      expect(owed(named.out)).toContain(`test files never ran`);
+      expect(owed(named.out)).toContain(`\n  - [ ] ${mac}\n`);
+    });
   });
   it("passes a failure only GitHub saw when it was red there before the merge in the same words, and lists it", () => {
     const [was, moved] = ["pkgs/a/was.test.ts", "pkgs/a/moved.test.ts"];
