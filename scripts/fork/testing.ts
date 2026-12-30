@@ -343,8 +343,11 @@ export interface FakeJob {
   readonly files: Readonly<Record<string, Readonly<Record<string, string>> | string>> | null;
   /** The same of a second package of the job; null: that one wrote no report. */
   readonly again?: FakeJob["files"];
-  /** The exit code of the last package: by default 1 when it failed or wrote no report, else 0. */
-  readonly exit?: number;
+  /**
+   * The exit code of the last package: by default 1 when it failed or wrote no report, else 0; null: its
+   * file is empty, as the job was stopped before the package ended.
+   */
+  readonly exit?: number | null;
   /** An error of the last package that names no file. */
   readonly homeless?: string;
   /** Its reports are Vitest's own, as before the fork had a reporter, or another version's of ours. */
@@ -359,6 +362,8 @@ export interface FakeJob {
   /** GitHub lists its report and does not give it. */
   readonly withheld?: true;
   readonly failedStep?: string;
+  /** A step that has no conclusion, as GitHub lost the job's runner in it. */
+  readonly openStep?: string;
 }
 /**
  * A `gh` that answers for one GitHub run of the fork's tests on `ref`, `run`, and the PATH that finds
@@ -400,13 +405,15 @@ export const fakeGitHub = (
         (tests) => typeof tests === "string" || Object.values(tests).some(isRed),
       );
       const usual = of === null || isFailed || loose.length > 0 ? 1 : 0;
-      return { files: of, homeless: loose, exit: isLast ? (exit ?? usual) : usual };
+      return { files: of, homeless: loose, exit: isLast && exit !== undefined ? exit : usual };
     });
   };
   const conclusion = (job: FakeJob) => {
     if (job.conclusion !== undefined) return job.conclusion;
     const isGreen = job.files === null || packagesOf(job).every(({ exit }) => exit === 0);
-    return isGreen && job.failedStep === undefined ? "success" : "failure";
+    return isGreen && job.failedStep === undefined && job.openStep === undefined
+      ? "success"
+      : "failure";
   };
   const attempt = Math.max(1, ...jobs.map((job) => job.attempt ?? 1));
   put("run", {
@@ -435,6 +442,7 @@ export const fakeGitHub = (
             conclusion: job.failedStep ? "failure" : "success",
           },
           { name: "Test", conclusion: conclusion(job) },
+          ...(job.openStep === undefined ? [] : [{ name: job.openStep, conclusion: null }]),
         ],
   }));
   const isLatest = (job: { readonly run_attempt: number }) => job.run_attempt === attempt;
@@ -461,7 +469,7 @@ export const fakeGitHub = (
     NodeFS.mkdirSync(folder);
     packagesOf(job).forEach(({ files, homeless, exit }, nth) => {
       const label = NodePath.join(folder, `pkgs_${"ab"[nth]}`);
-      if (job.writes !== "Vitest's") NodeFS.writeFileSync(`${label}.exit`, `${exit}\n`);
+      if (job.writes !== "Vitest's") NodeFS.writeFileSync(`${label}.exit`, `${exit ?? ""}\n`);
       if (files === null) return;
       const runs = Object.entries(files).map(([file, tests]): Written["files"][number] => {
         const all = typeof tests === "string" ? [] : Object.entries(tests);
