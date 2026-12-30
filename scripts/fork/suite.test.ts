@@ -249,6 +249,28 @@ describe("whose failure it is", () => {
       onlyGitHub: ["t: on Linux"],
       fresh: ["t"],
     });
+    // The same outside its tests, where none of them runs here: one that does could have met it.
+    const hook = run({ skipped: ["t"], errors: ["hook on Linux"] });
+    const idle = run({ skipped: ["t"] });
+    for (const there of [idle, null])
+      expect(sort(hook, idle, there, hook)).toEqual({
+        ...none,
+        onlyGitHub: ["null: hook on Linux"],
+      });
+    for (const [again, there] of [
+      [idle, passes],
+      [idle, run({ failed: failed("t") })],
+      [run({ failed: failed("t") }), idle],
+      [null, idle],
+    ] as const)
+      expect(sort(hook, again, there, hook).fresh).toContain(null);
+    expect(sort(hook, idle, run({ errors: ["another"] }), hook).otherwise).toEqual([null]);
+    expect(sort(hook, hook, idle, hook).fresh).toEqual([null]);
+    expect(sort(run({ errors: ["here"] }), idle, idle, hook)).toEqual({
+      ...none,
+      onlyGitHub: ["null: hook on Linux"],
+      fresh: [null],
+    });
   });
   it("compares a file that failed outside every test by its message", () => {
     const broken = run({ errors: ["boom"] });

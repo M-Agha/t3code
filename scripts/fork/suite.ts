@@ -423,8 +423,12 @@ export const sortFailures = (
         test === null
           ? again !== null && again.errors.length === 0 && again.passed.length > 0
           : again !== null && passesIn(again, test);
+      // Outside a file's tests: it broke in neither run, and none of its tests ran to break it.
       const notHere =
-        test !== null && again?.skipped.includes(test) === true && !ran(target).includes(test);
+        test === null
+          ? again !== null &&
+            [again, target].every((one) => ran(one).length + saidOf(one, null).length === 0)
+          : again?.skipped.includes(test) === true && !ran(target).includes(test);
       const isShared = test !== null && [again, target].some((one) => countOf(one, test) > 1);
       const there = saidOf(target, test);
       const byGitHub = saidOf(github[file], test);
