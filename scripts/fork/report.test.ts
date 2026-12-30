@@ -126,6 +126,22 @@ it("passes", async () => {
     expect(homeless).toEqual(["just text"]);
     expect(status).toBe(1);
   });
+  it("keeps an error that names a file the run does not have", () => {
+    const { status, files, homeless } = report({
+      "vite.config.ts": 'export default { test: { globalSetup: "setup.ts" } };',
+      "setup.ts": `export default ({ vitest }) => {
+  const lost = { name: "Error", message: "lost", VITEST_TEST_PATH: "/gone.test.ts" };
+  vitest.state.catchError(lost, "Unhandled Error");
+};`,
+      "a.test.ts": `${IMPORTS}
+it("passes", () => {});`,
+    });
+    expect(files).toEqual({
+      "a.test.ts": { passed: ["passes"], skipped: [], failed: [], errors: [] },
+    });
+    expect(homeless).toEqual(["Error: lost"]);
+    expect(status).toBe(1);
+  });
   it("says of a file whose process was killed that it did not end", () => {
     const { status, files, homeless } = report({
       "killed.test.ts": `${IMPORTS}
