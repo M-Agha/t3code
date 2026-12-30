@@ -229,6 +229,7 @@ reasons are the ones they accepted.
 | `(fork) tests: a lone run that passed and failed two rows of one name is a case of its own again`     | Merging upstream, step 5      |
 | `(fork) tests: an only where CI is set, and what verify reads of a file by the path it had before`    | Merging upstream, step 5      |
 | `(fork) report: a test that skipped itself is skipped, also where a hook above it breaks after it`    | Merging upstream, step 5      |
+| `(fork) verify: a test that a break of the target's too keeps from running is on a list of its own`   | Merging upstream, step 5      |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -5580,14 +5581,15 @@ it fails instead. The steps below are what the script encodes and what stays a p
      the one that did not answer, what the base ran counts as there, and so does, at any of the three,
      a test that a broken hook or layer kept from running: that commit did not take it away. Where the
      file or the hook broke there, though not where there was no report, a test that a break keeps from
-     running here too is no new loss. The line of that failure then says how many of the file's tests
-     do not run here, and how many ran before the merge. It excuses none that GitHub ran before the
-     merge and does not run now, unless a break keeps it from running there as well. GitHub keeps a
-     run's reports for a week: without the old head's, a row that is gone from a table shows only in
-     a file with another sign. Without GitHub's run of HEAD, the tests it ran before the merge and
-     this Mac skips are counted by file, and what it had green then and fails here as at the target
-     is listed with its words. Neither fails `verify`: only a push to `upgrade/<n>` says whether
-     they still pass. What can still pass in silence, each with its reason, is listed in
+     running here too is no new loss, but for one that the target runs, and one that GitHub ran
+     before the merge and does not run now though no break keeps it from that. What ran before the
+     merge and passes so, for a break that the target has too, is named on a list of its own. It
+     fails nothing, and no `--dropped` takes a test off it: quote it in the upgrade's report. GitHub
+     keeps a run's reports for a week: without the old head's, a row that is gone from a table shows
+     only in a file with another sign. Without GitHub's run of HEAD, the tests it ran before the
+     merge and this Mac skips are counted by file, and what it had green then and fails here as at
+     the target is listed with its words. Neither fails `verify`: only a push to `upgrade/<n>` says
+     whether they still pass. What can still pass in silence, each with its reason, is listed in
      `scripts/fork/tables.test.ts`, which tries every combination.
      `scripts/fork/verdict.test.ts` holds the whole verdict to what this step promises, for the
      states of a test and of an error beside it, for fewer of a second test and of two of one name,

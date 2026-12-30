@@ -696,7 +696,7 @@ describe("verify fails on a test that stopped running", () => {
         expect(status, out).toBe(1);
         expect(out).toMatch(/1 of upstream's own:[^\n]*\n[^\n]*theirs\.test\.ts: /);
         expect(out).toContain(
-          `- [ ] ${mended}: Error: it does not load (none of its tests runs here; 1 ran before the merge) (the file had none in these words, lines included, before the merge, and the base has one)\n`,
+          `- [ ] ${mended}: Error: it does not load (the file had none in these words, lines included, before the merge, and the base has one)\n`,
         );
         const failed = out.slice(out.indexOf("verify FAILED:"));
         expect(failed).toContain(`- [ ] ${mended}: the base gave no report of it to compare\n`);
@@ -856,16 +856,26 @@ describe("verify, where a hook or a layer above a test broke", () => {
       },
     );
   });
-  it("says of a break that is the target's too how many tests it keeps from running", () => {
+  it("names the tests that a break of the target's too keeps from running, also once --dropped takes the break", () => {
+    const listed = [layer, loads].map((file) => `\n  - [ ] ${file}::runs`).join("");
     mergedRepo(
-      ({ verify }) => {
+      ({ commit, verify }) => {
+        commit("(fork) break it otherwise", { "why.txt": "the fork broke it" });
         const { status, out } = verify([]);
-        expect(status, out).toBe(0);
-        expect(out).toContain(
-          `${layer}: in "layer": Error: it dies (not so at the base or before the merge: upstream broke it) (none of its tests runs here; 1 ran before the merge)\n`,
-        );
+        expect(status, out).toBe(1);
+        const taken = verify(["--resume", "--dropped", loads]);
+        expect(taken.status, taken.out).toBe(0);
+        for (const said of [out, taken.out])
+          expect(said).toMatch(
+            new RegExp(
+              `\\n- 2 tests that ran before the merge and do not run here, for a break [^\\n]*:${RegExp.escape(listed)}\\n`,
+            ),
+          );
       },
-      { upstream: { [layer]: runs }, next: { [layer]: 'it("runs", "under");\n' } },
+      {
+        upstream: { [layer]: runs, [loads]: runs, "why.txt": "no electron" },
+        next: { [layer]: 'it("runs", "under");\n', [loads]: `throw why;\n${runs}` },
+      },
     );
   });
 });
@@ -903,7 +913,7 @@ describe("verify fails on a failure it cannot lay on upstream", () => {
         commit("(fork) break it otherwise", { "why.txt": "the fork broke it" });
         const { status, out } = verify([]);
         expect(status, out).toBe(1);
-        const line = `${file}: Error: the fork broke it (none of its tests runs here) (there: Error: no electron)`;
+        const line = `${file}: Error: the fork broke it (there: Error: no electron)`;
         expect(out).toContain(`- [ ] ${line}\n`);
         expect(out).toContain("- [ ] 1 failures the target has for another reason");
         const accepted = verify(["--resume", "--dropped", file]);
@@ -936,7 +946,7 @@ describe("verify fails on a failure it cannot lay on upstream", () => {
           /2 of upstream's own:[^\n]*\n[^\n]*broke\.test\.ts > starts: Error: starts \(not so at the base or before the merge: upstream broke it\)\n[^\n]*never\.test\.ts > starts: Error: starts\n/,
         );
         for (const line of [
-          `${loads}: Error: it does not load (none of its tests runs here; 1 ran before the merge) (the file had none in these words, lines included, before the merge, and the base has one)`,
+          `${loads}: Error: it does not load (the file had none in these words, lines included, before the merge, and the base has one)`,
           `${moved}::starts: Error: starts (it passed before the merge, and not at the base)`,
           `${noBase}::starts: Error: starts (the base gave no report of it)`,
           `${noOld}::starts: Error: starts (the old head gave no report of it)`,

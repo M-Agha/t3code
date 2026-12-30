@@ -389,10 +389,10 @@ describe("a test's state at the base, the fork, the target and HEAD", () => {
             if (isLost(at) && !named) silent.add(shown(at));
             if (isLost(at) && mayPass) listed.add(shown(at));
             // A side whose file breaks before its first test does not say that it took away what the base
-            // ran, unless HEAD's file breaks as well.
+            // ran, unless HEAD's file breaks as well and the target does not run it.
             const isUnsaid =
               at.base === "R" &&
-              run("head").errors.length === 0 &&
+              (run("head").errors.length === 0 || at.target === "R") &&
               (["before", "target"] as const).some(
                 (point) => text(point) !== "" && run(point).errors.length > 0,
               );

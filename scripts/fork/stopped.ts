@@ -76,6 +76,8 @@ export const stoppedTests = async (options: {
   readonly askAll: AskAll;
 }): Promise<{
   readonly stopped: Stopped[];
+  /** They ran before the merge, and a break that the target has too keeps them from running here. */
+  readonly keptOff: ReadonlyArray<Pick<Stopped, "file" | "test">>;
   /** No report of it came from there, or none that names a test. */
   readonly mute: Unsaid[];
   /** It broke there before its first test, and that does not fail `verify`. */
@@ -89,13 +91,6 @@ export const stoppedTests = async (options: {
     const old = options.oldPath(file);
     const pkg = options.packageOf(file);
     const seen = was?.[old] ?? null;
-    // A break that is here too is not HEAD's loss, but for a test that GitHub ran before, and now does
-    // not though no break keeps it there.
-    const isSame = (test: string): boolean =>
-      holds(options.here[file], test) &&
-      !(options.github !== null && ran(seen).includes(test) && !holds(options.github[file], test));
-    const hasAt = (that: FileRun | null | undefined) =>
-      lost(has(that), (that?.unrun ?? []).filter(isSame));
     const titles = testTitles(options.textNow(file));
     // They fail on this Mac or on GitHub, and do not run on the other, which may have had their green run.
     // One that passed alone here has a green run, as often as it ran beside the others.
@@ -120,7 +115,7 @@ export const stoppedTests = async (options: {
       lost(known(seen), head).length === 0 &&
       // A run made for another question, as of a failure, can have what is gone.
       [options.asked(at.target, { pkg, file }), options.asked(at.before, { pkg, file: old })].every(
-        (that) => lost(hasAt(that), head).length === 0,
+        (that) => lost(has(that), head).length === 0,
       );
     if (isWhole && halves.length === 0) return [];
     const texts = {
@@ -128,7 +123,7 @@ export const stoppedTests = async (options: {
       before: textAt(at.before.sha, old),
       target: textAt(at.target.sha, file),
     };
-    return [{ file, old, pkg, run, head, halves, isWhole, seen, texts, isSame, hasAt }];
+    return [{ file, old, pkg, run, head, halves, isWhole, seen, texts }];
   });
   const atOld = ({ pkg, old }: { readonly pkg: string | null; readonly old: string }) => ({
     pkg,
@@ -137,8 +132,16 @@ export const stoppedTests = async (options: {
   const atTarget = await askAll(at.target, suspects);
   const atBefore = await askAll(at.before, suspects.map(atOld));
   const compared = suspects.map((one) => {
-    const { file, run, seen, texts, hasAt } = one;
+    const { file, run, seen, texts } = one;
+    const { github } = options;
     const [there, here] = [atTarget.get(file) ?? null, atBefore.get(one.old) ?? null];
+    // A break that is here too is not HEAD's loss, but for a test that the target runs, or that GitHub ran
+    // before and now does not though no break keeps it there. `keptOff` names what this lets pass.
+    const isSame = (test: string): boolean =>
+      holds(options.here[file], test) &&
+      !ran(there).includes(test) &&
+      !(github !== null && ran(seen).includes(test) && !holds(github[file], test));
+    const hasAt = (that: FileRun | null) => lost(has(that), (that?.unrun ?? []).filter(isSame));
     // A failure on one of the two does not stand for the other's run.
     const lostHalf = one.halves.filter((test) =>
       [[here, options.here] as const, [seen, options.github] as const].some(
@@ -158,7 +161,6 @@ export const stoppedTests = async (options: {
     const target = hasAt(there);
     // When GitHub has no run of HEAD, a test that does not start here does not say that one which ran there
     // has stopped; nor does one that a break keeps from running there, now as before.
-    const { github } = options;
     const onLinux =
       github === null
         ? ran(seen).filter((test) => !idle(run).includes(test))
@@ -173,6 +175,8 @@ export const stoppedTests = async (options: {
       before,
       ranBefore: [...ran(seen), ...ran(here)],
       ranThere: ran(there),
+      isSame,
+      isKept: (test: string) => isSame(test) && holds(there, test),
       oneSided,
       silent,
       mute: silent.filter((one) => !isListed(one)).map(({ where }) => where.name),
@@ -231,13 +235,17 @@ export const stoppedTests = async (options: {
           ...(halves.includes(test) ? [halfSaid(file, test)] : []),
         ].join(" and "),
       }));
+    const keptOff = [...new Set(one.ranBefore)]
+      .filter((test) => one.isKept(test) && !head.includes(test) && !gone.includes(test))
+      .map((test) => ({ file, test }));
     const mute = [...one.mute, ...(isMute ? [at.base.name] : [])];
-    return { file, stopped, mute, notCompared: one.notCompared };
+    return { file, stopped, keptOff, mute, notCompared: one.notCompared };
   });
   const unsaid = (which: "mute" | "notCompared"): Unsaid[] =>
     said.flatMap(({ file, [which]: where }) => (where.length === 0 ? [] : [{ file, where }]));
   return {
     stopped: said.flatMap(({ stopped }) => stopped),
+    keptOff: said.flatMap(({ keptOff }) => keptOff),
     mute: unsaid("mute"),
     notCompared: unsaid("notCompared"),
   };

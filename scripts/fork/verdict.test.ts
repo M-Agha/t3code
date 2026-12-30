@@ -410,11 +410,17 @@ const isBroken = ({ both, hasStays }: Case, ...places: ReadonlyArray<"mac" | Pla
 };
 /**
  * What keeps it from running at HEAD on this Mac can be the target's or the old head's break, and is then no
- * loss. But where GitHub ran it before, and no break keeps it from running there now, that says nothing.
+ * loss. But where the target runs it here, or GitHub ran it before and no break keeps it from running there
+ * now, that says nothing.
  */
 const isBreakHere = (one: Case): boolean => {
-  const { mac, github, oldGithub } = one.at;
-  return !isGitHubs(one) && isHeld(mac) && (github === NONE || !ran(oldGithub) || isHeld(github));
+  const { mac, github, oldGithub, target } = one.at;
+  return (
+    !isGitHubs(one) &&
+    isHeld(mac) &&
+    !ran(target) &&
+    (github === NONE || !ran(oldGithub) || isHeld(github))
+  );
 };
 /** What a run has: its author did not skip it, though a hook above it may have broken. */
 const has = (state: string): boolean => ran(state) || state.startsWith("U");
@@ -564,6 +570,11 @@ const isOthers = (one: Case): boolean =>
  */
 const isUntold = ({ mac, github, old, target, base }: View): boolean =>
   github === NONE && (ran(mac) || (/^[SU]/.test(mac) && !ran(old) && (!ran(target) || has(base))));
+/** The tests on the list of those that a break of the target's too keeps from running here. */
+const keptOff = ({ sorted }: Verdict): ReadonlyArray<string> =>
+  sorted
+    .filter(({ line }) => line.includes("for a break that the target has too"))
+    .flatMap(({ names }) => names);
 /** The test itself is on the list that names a push as the way on, and not its file for an error. */
 const isListed = ({ sorted }: Verdict, name: string): boolean =>
   sorted.some(({ line, names }) => line.includes("upgrade/<n>") && names.includes(name));
@@ -598,13 +609,28 @@ const RULES = {
         : isUntold(at) && isListed(leaf.verdict, at.name)
           ? []
           : ["it is not"],
-  "a test that a run read for any reason shows to be lost is named, or listed for a push": (
-    at,
-    leaf,
-  ) =>
-    isShown(at, leaf) && !isNamed(leaf, "test", at.name) && !isListed(leaf.verdict, at.name)
-      ? ["it is not"]
-      : [],
+  "a test that a run read for any reason shows to be lost is named, or listed for a push or for a break of the target's":
+    (at, leaf) =>
+      isShown(at, leaf) &&
+      !isNamed(leaf, "test", at.name) &&
+      !isListed(leaf.verdict, at.name) &&
+      !keptOff(leaf.dropped).includes(at.name)
+        ? ["it is not"]
+        : [],
+  "a test that ran before the merge, and that a break of the target's too keeps from running here, is listed for it or called stopped, no other is, and `--dropped` changes nothing":
+    (at, { verdict, dropped }, one) => {
+      const isKept =
+        isBreakHere(one) &&
+        isHeld(at.target) &&
+        [at.old, at.oldGithub].some(ran) &&
+        (!headOf(one, at).some(ran) || isLostHalf(one, at));
+      const isStopped = stoppedLine(verdict, at.name) !== undefined;
+      return [verdict, dropped].flatMap((said, nth) => {
+        const isTold = keptOff(said).includes(at.name);
+        if (isTold === (isKept && !isStopped)) return [];
+        return [`${isTold ? "it is" : "it is not"}${nth === 0 ? "" : ", with --dropped"}`];
+      });
+    },
   "what passed before the merge and passes at the target, and fails at HEAD, is named": (
     at,
     leaf,
@@ -797,8 +823,6 @@ const isRefusedByRun = (one: Case, { seen }: Leaf): boolean =>
       !headOf(one, view).some(ran) &&
       (["old", "target"] as const).some((place) => seen.has(place) && has(view[place])),
   );
-/** What the line of a file's error says of the tests that it keeps from running. */
-const KEPT_OFF = new RegExp(`${FILE}: .*(none of its tests runs|of its tests do not run) here`);
 /** The states that break a promise by a choice we made, each as narrow as the states that need it. */
 const CHOICES: ReadonlyArray<{
   readonly why: string;
@@ -812,17 +836,6 @@ const CHOICES: ReadonlyArray<{
       "a test that ran before the merge or runs at the target runs at HEAD, or is named, unless one side took it away",
     ],
     is: (at, one, leaf) => !hasSign(one) && !isShown(at, leaf) && !headOf(one, at).some(ran),
-  },
-  {
-    why: "The same break is at the target or the old head and keeps the test from running there too. It is sorted as the failure it is, and its line says that the tests do not run here.",
-    breaks: [
-      "a test that a run read for any reason shows to be lost is named, or listed for a push",
-    ],
-    is: (at, one, { verdict }) =>
-      isBreakHere(one) &&
-      !isLost(one) &&
-      [at.old, at.target].some(isHeld) &&
-      verdict.sorted.some(({ line }) => KEPT_OFF.test(line)),
   },
   {
     why: "Only this Mac's lone run, for a failure beside it, passed the test. That is not counted, and asks more.",
@@ -1237,52 +1250,6 @@ describe("the verdict on every state of a test and of an error outside the tests
       "0 of upstream's own",
     ],
     [
-      "a hook that breaks at the target too",
-      { here: "U!", github: NONE, oldGithub: NONE, target: "U!" },
-      [],
-      `1 of upstream's own: each fails at HEAD and at the target, and no run shows that the fork had mended it.\n  - [ ] a: ${FILE}: loose (not so at the base or before the merge: upstream broke it) (none of its tests runs here; 1 ran before the merge)`,
-    ],
-    [
-      "a hook that breaks at the target too, above one of two tests",
-      { here: "P!|U", github: NONE, old: "P|P", oldGithub: NONE, target: "P!|U", base: "P!|P" },
-      [`dropped ${FILE}`],
-      `${FILE}: loose (1 of its tests do not run here; 1 ran before the merge) (the file had none in these words, lines included, before the merge, and the base has one)`,
-    ],
-    [
-      "a hook that breaks at the target in other words",
-      { here: "U!", github: NONE, oldGithub: NONE, target: "U?" },
-      [`dropped ${FILE}`],
-      `${FILE}: loose (none of its tests runs here; 1 ran before the merge) (there: other)`,
-    ],
-    [
-      "a failure of one test and a hook that breaks above another, both at the target too",
-      { here: "A!|U", github: NONE, old: "A!|P", oldGithub: NONE, target: "A!|U", base: "A!|P" },
-      [],
-      // The count is of the file's failure alone.
-      `\n  - [ ] a: ${FILE}: loose (1 of its tests do not run here; 1 ran before the merge)\n  - [ ] a: ${FILE} > ${TEST}: A\n`,
-    ],
-    [
-      "a hook that breaks at the target too, above a test that only GitHub ran before the merge",
-      { here: "U!", github: NONE, old: "S", target: "U!", base: "S" },
-      [],
-      // Listed for a push, by its file.
-      `(none of its tests runs here; 1 ran before the merge)\n  - [ ] ${FILE}: 1`,
-    ],
-    [
-      "a hook that breaks on GitHub, and here not alone, above a test that the lone run lacks",
-      {
-        here: "P!|U",
-        lone: "P|-",
-        github: "P!|U",
-        old: "P|P",
-        oldGithub: NONE,
-        target: "P!|U",
-        base: "P|P",
-      },
-      [`dropped ${FILE}`],
-      `${FILE}: loose (1 of its tests do not run here; 1 ran before the merge)`,
-    ],
-    [
       "a file that breaks here as at the target, and whose test GitHub ran before the merge and now skips",
       { here: "X", github: "S", target: "X" },
       [`dropped ${NAME}`],
@@ -1326,6 +1293,110 @@ describe("the verdict on every state of a test and of an error outside the tests
     );
     expect([...sorted, ...broken].map(({ line }) => line).join("\n")).toContain(says);
   });
+  const ONE = `${FILE}::${ROW}`;
+  const MAC = { github: NONE, oldGithub: NONE };
+  it.each<
+    [
+      what: string,
+      at: Partial<At>,
+      kept: ReadonlyArray<string>,
+      broken: ReadonlyArray<string>,
+      says?: string,
+    ]
+  >([
+    ["the target too", { ...MAC, here: "U!", target: "U!" }, [NAME], []],
+    [
+      "the target too, before the file's first test",
+      { ...MAC, here: "X", target: "X" },
+      [NAME],
+      [],
+    ],
+    [
+      "the target in other words",
+      { ...MAC, here: "U!", target: "U?" },
+      [NAME],
+      [`dropped ${FILE}`],
+    ],
+    [
+      "the target too, above one of two tests",
+      { ...MAC, here: "P!|U", old: "P|P", target: "P!|U", base: "P!|P" },
+      [ONE],
+      [`dropped ${FILE}`],
+    ],
+    [
+      "the target too, beside a failure of the target's",
+      { ...MAC, here: "A!|U", old: "A!|P", target: "A!|U", base: "A!|P" },
+      [ONE],
+      [],
+    ],
+    [
+      "the target too, above two tests of which this Mac and GitHub each ran one before the merge",
+      { here: "U!|U", github: NONE, old: "P|S", oldGithub: "S|P", target: "U!|U", base: "P|P" },
+      [ONE, NAME],
+      [],
+      // What only GitHub ran is listed for a push too, by its file.
+      `\n  - [ ] ${FILE}: 1`,
+    ],
+    [
+      "the target and on GitHub, and here not alone, where the lone run lacks the test",
+      {
+        here: "P!|U",
+        lone: "P|-",
+        github: "P!|U",
+        old: "P|P",
+        oldGithub: NONE,
+        target: "P!|U",
+        base: "P|P",
+      },
+      [ONE],
+      [`dropped ${FILE}`],
+    ],
+    [
+      "the target too, of a test that the base lacks",
+      { ...MAC, here: "U!", target: "X", base: "-" },
+      [],
+      [`dropped ${NAME}`],
+      `${NAME}: ran before the merge`,
+    ],
+    ["the target and before the merge", { ...MAC, here: "U!", old: "U!", target: "U!" }, [], []],
+    [
+      "the target, above another test alone, and before the merge above this one",
+      { ...MAC, here: "U!", old: "U!", target: "P!" },
+      [],
+      [`dropped ${NAME}`],
+      `${NAME}: was kept from running ${HOOK} before the merge and runs at the target`,
+    ],
+    [
+      "nowhere, and an error is GitHub's alone, of a file that this Mac skips",
+      { here: "S", github: "S!", old: "S", oldGithub: "S!", target: "S", base: "S" },
+      [],
+      [],
+    ],
+  ])(
+    "lists what a break keeps from running, with and without `--dropped`, where it is at %s",
+    async (_, more, kept, fails, says = "") => {
+      const at: At = { lone: more.here ?? "P", ...GREEN, ...more };
+      const read: Read = (place) => at[place];
+      const { verdict, dropped } = await leafOf(
+        await suiteAt(read, ALONE),
+        read,
+        ALONE,
+        {},
+        new Map(),
+      );
+      expect([keptOff(verdict), keptOff(dropped)]).toEqual([kept, kept]);
+      expect(
+        verdict.broken.flatMap(({ way, names }) => names.map((name) => `${way} ${name}`)),
+      ).toEqual(fails);
+      expect(dropped.broken).toEqual([]);
+      const lines = [...verdict.sorted, ...verdict.broken].map(({ line }) => line);
+      expect(lines.join("\n")).toContain(says);
+      if (kept.length > 0)
+        expect(lines).toContain(
+          `${kept.length} tests that ran before the merge and do not run here, for a break that the target has too. This does not fail verify, and no --dropped takes one off this list:${kept.map((name) => `\n  - [ ] ${name}`).join("")}`,
+        );
+    },
+  );
   it.each([
     ["S", "does not run on GitHub"],
     [DEAD, "no run on GitHub gave a report of it"],
@@ -1648,17 +1719,22 @@ describe("the verdict on what the table leaves out", () => {
     const { broken } = await renamed(runs);
     expect(broken.flatMap(({ line }) => line.split("\n  - [ ] ").slice(1))).toEqual(lines);
   });
-  it("counts what a broken hook keeps from running in a renamed file by what ran under its old name", async () => {
-    const errors = ["loose"];
-    const { broken, sorted } = await renamed({
-      head: run({ unrun: ["row"], errors }),
-      old: { ...ROWED, errors },
-    });
-    expect(broken).toEqual([]);
-    expect(sorted.map(({ line }) => line).join("\n")).toContain(
-      `${now}: loose (none of its tests runs here; 1 ran before the merge)`,
-    );
-  });
+  it.each<[what: string, held: FileRun, before: FileRun]>([
+    ["a broken hook", run({ unrun: ["row"], errors: ["loose"] }), { ...ROWED, errors: ["loose"] }],
+    // No error outside the tests says it.
+    [
+      "a process that was killed after a failure",
+      run({ unrun: ["row"], failed: FAILS }),
+      { ...ROWED, failed: FAILS },
+    ],
+  ])(
+    "lists what %s keeps from running in a renamed file, by what ran under its old name",
+    async (_, held, before) => {
+      const { broken, sorted } = await renamed({ head: held, old: before });
+      expect(broken).toEqual([]);
+      expect(keptOff({ broken, sorted })).toEqual([`${now}::row`]);
+    },
+  );
   it("lays no failure on upstream by a name that a test under a broken hook shared before the merge", async () => {
     const failed = [{ test: "row", message: "Error: no" }];
     const [red, green] = [run({ failed }), run({ passed: ["row"] })];
