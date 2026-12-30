@@ -12,6 +12,7 @@ import {
   withoutLines,
   type Ask,
   type AskAll,
+  type Asked,
   type Elsewhere,
   type Progress,
   type Sorted,
@@ -21,8 +22,6 @@ import {
 export const todo = (items: ReadonlyArray<string>): string =>
   items.map((item) => `\n  - [ ] ${item.replaceAll("\n", "\n      ")}`).join("");
 export const jobLine = ({ name, said }: LeftJob): string => `GitHub's ${name} ${said}`;
-const failureLine = ({ pkg, file, test, message }: Sorted): string =>
-  `${pkg ?? "root"}: ${file}${test === null ? "" : ` > ${test}`}: ${message}`;
 /** As `--dropped` takes it: a failure outside every test, by its file. */
 const nameOf = ({ file, test }: Pick<Sorted, "file" | "test">): string =>
   test === null ? file : `${file}::${test}`;
@@ -63,11 +62,21 @@ export const verdictOf = async (options: {
   readonly textAt: (sha: string, file: string) => string | null;
   readonly at: Omit<Sides<Elsewhere>, "head">;
   readonly ask: Ask;
+  readonly asked: Asked;
   readonly askAll: AskAll;
   readonly dropped: Dropped;
 }): Promise<Verdict> => {
   const { suite, steps, ci, old, oldPath, textAt, at, dropped } = options;
   const was = old.kind === "run" ? old.files : null;
+  const fixes = await lostFixes({
+    failures: suite.sorted.upstream,
+    onGitHub: { before: was ?? {}, head: ci.kind === "run" ? ci.files : null },
+    oldPath,
+    textAt,
+    at,
+    ask: options.ask,
+  });
+  // Last: each run made for another question can show a test that is gone.
   const { stopped, mute, notCompared } = await stoppedTests({
     now: suite.files,
     packageOf: suite.packageOf,
@@ -80,15 +89,8 @@ export const verdictOf = async (options: {
     textNow: options.textNow,
     textAt,
     at,
+    asked: options.asked,
     askAll: options.askAll,
-  });
-  const fixes = await lostFixes({
-    failures: suite.sorted.upstream,
-    onGitHub: { before: was ?? {}, head: ci.kind === "run" ? ci.files : null },
-    oldPath,
-    textAt,
-    at,
-    ask: options.ask,
   });
 
   /** Whether `--dropped` names a failure: one outside every test, by its file. */
@@ -164,6 +166,22 @@ export const verdictOf = async (options: {
       ? ""
       : ` Whether one was red there before the merge cannot be told: ${old.why}.`;
 
+  /** What a break of the file keeps from running here. Where that is no new loss, only this tells it. */
+  const keptOff = ({ pkg, file, test }: Sorted): string => {
+    const run = suite.here[file];
+    if (test !== null || run === undefined || run.errors.length === 0) return "";
+    const isNone = ran(run).length === 0;
+    if (!isNone && run.unrun.length === 0) return "";
+    const its = { pkg, file: oldPath(file) };
+    const [had = 0] = [was?.[its.file], options.asked(at.before, its)]
+      .map((old) => ran(old).filter((one) => isNone || run.unrun.includes(one)).length)
+      .toSorted((a, b) => b - a);
+    const off = isNone ? "none of its tests runs" : `${run.unrun.length} of its tests do not run`;
+    return ` (${off} here${had === 0 ? "" : `; ${had} ran before the merge`})`;
+  };
+  const failureLine = (one: Sorted): string =>
+    `${one.pkg ?? "root"}: ${one.file}${one.test === null ? "" : ` > ${one.test}`}: ${one.message}${keptOff(one)}`;
+
   const say = (line: string, names: ReadonlyArray<string>, items = names): ReadonlyArray<Said> =>
     names.length === 0 ? [] : [{ line: `${names.length} ${line}${todo(items)}`, names }];
   /** One of the kinds that are printed also when there is none. */
@@ -189,12 +207,12 @@ export const verdictOf = async (options: {
     ...say(
       `that fail at ${options.target} too, for another reason, which can hide what the fork broke. Fix it, or name it with --dropped '<path>::<test>'.`,
       otherwise.map(nameOf),
-      otherwise.map((one) => `${nameOf(one)}: ${one.message} (there: ${one.there})`),
+      otherwise.map((one) => `${nameOf(one)}: ${one.message}${keptOff(one)} (there: ${one.there})`),
     ),
     ...say(
       `that fail at ${options.target} too, where the fork's fix may be what the merge lost: put it back, or name each with --dropped '<path>::<test>'.`,
       doubted.map(nameOf),
-      doubted.map((one) => `${nameOf(one)}: ${one.message} (${one.why})`),
+      doubted.map((one) => `${nameOf(one)}: ${one.message}${keptOff(one)} (${one.why})`),
     ),
     ...say(
       "red on GitHub before this merge too: each was said there of the old head in the same words, and no test of it fails here.",
@@ -212,7 +230,7 @@ export const verdictOf = async (options: {
       unsettled.map((one) => {
         const [said] = thereBefore(one);
         const shared = isShared(one) ? TWICE : "";
-        return `${nameOf(one)}: ${one.message}${said === undefined ? "" : ` (before the merge: ${said}${shared})`}`;
+        return `${nameOf(one)}: ${one.message}${keptOff(one)}${said === undefined ? "" : ` (before the merge: ${said}${shared})`}`;
       }),
     ),
     ...say(

@@ -198,6 +198,7 @@ const check = async (options: {
     textNow: () => text("head"),
     textAt: (sha) => textAt(POINTS.find((point) => point === sha) ?? "head"),
     at: { base: elsewhere("base"), before: elsewhere("before"), target: elsewhere("target") },
+    asked: () => undefined,
     askAll: async ({ sha }, files) => {
       const point = POINTS.find((one) => one === sha) ?? "head";
       const run = textAt(point) === null ? null : options.run(point);
@@ -387,11 +388,15 @@ describe("a test's state at the base, the fork, the target and HEAD", () => {
             if (isLost(at) && !named && !mayPass) note("lost in silence");
             if (isLost(at) && !named) silent.add(shown(at));
             if (isLost(at) && mayPass) listed.add(shown(at));
-            // A side whose file breaks before its first test does not say that it took this one away.
-            const isBroken = (["before", "target"] as const).some(
-              (point) => text(point) !== "" && run(point).errors.length > 0,
-            );
-            if (!isLost(at) && isStopped && missing.length === 0 && !isBroken)
+            // A side whose file breaks before its first test does not say that it took away what the base
+            // ran, unless HEAD's file breaks as well.
+            const isUnsaid =
+              at.base === "R" &&
+              run("head").errors.length === 0 &&
+              (["before", "target"] as const).some(
+                (point) => text(point) !== "" && run(point).errors.length > 0,
+              );
+            if (!isLost(at) && isStopped && missing.length === 0 && !isUnsaid)
               note("named, but not lost");
             // A report is called missing only where it is.
             if (

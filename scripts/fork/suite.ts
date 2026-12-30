@@ -669,6 +669,8 @@ const runAlone = async (root: string, its: TestFile, where: string): Promise<Fil
 };
 /** Asks another commit for a file's run, once. Null when it gave no report, or has no such file. */
 export type Ask = (at: Elsewhere, its: TestFile) => Promise<FileRun | null>;
+/** The run that another commit gave of a file, for whatever question. Undefined: it was asked none. */
+export type Asked = (at: Elsewhere, its: TestFile) => FileRun | null | undefined;
 export const asker =
   (progress: Progress, save: () => void, { open }: Worktrees): Ask =>
   async (at, its) => {
