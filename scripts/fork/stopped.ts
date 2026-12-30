@@ -46,8 +46,9 @@ export const stoppedTests = async (options: {
   readonly packageOf: (file: string) => string | null;
   /** GitHub's run of the old head, for what only Linux runs; null when there is none to read. */
   readonly was: Report | null;
-  /** Whether GitHub ran HEAD too. If not, a test skipped now may be one this Mac never runs. */
-  readonly onGitHub: boolean;
+  /** This Mac's runs of HEAD, and GitHub's. Without that one, a test skipped now may be one this Mac never runs. */
+  readonly here: Report;
+  readonly github: Report | null;
   /** Test files whose fork patch the merge or a commit after it changed. */
   readonly changed: ReadonlySet<string>;
   /** A file as it is at HEAD, by the path it had before the merge. */
@@ -59,17 +60,23 @@ export const stoppedTests = async (options: {
   readonly askAll: AskAll;
 }): Promise<{ readonly stopped: Stopped[]; readonly mute: Array<Omit<Stopped, "test">> }> => {
   const { was, at, textAt, askAll } = options;
+  const lacks = (now: Report | null, file: string, test: string): boolean =>
+    now !== null && !ran(now[file]).includes(test);
   const suspects = [...options.now].flatMap(([file, run]) => {
     const head = ran(run);
     const old = options.oldPath(file);
     const seen = was?.[old] ?? null;
     const titles = testTitles(options.textNow(file));
+    // They fail on this Mac or on GitHub, and do not run on the other, which may have had their green run.
+    const halves = run.failed
+      .map(({ test }) => test)
+      .filter((test) => [options.here, options.github].some((now) => lacks(now, file, test)));
     if (
       !broke(run) &&
       allThere(titles, known(run)) &&
       // Where GitHub's run names the tests of before, `lost` below settles it by name.
       (known(seen).length > 0 || !hasTwins(titles, known(run))) &&
-      run.skipped.length === 0 &&
+      run.skipped.length + halves.length === 0 &&
       !options.changed.has(file) &&
       lost(known(seen), head).length === 0
     )
@@ -79,7 +86,7 @@ export const stoppedTests = async (options: {
       before: textAt(at.before.sha, old),
       target: textAt(at.target.sha, file),
     };
-    return [{ file, old, pkg: options.packageOf(file), run, head, seen, texts }];
+    return [{ file, old, pkg: options.packageOf(file), run, head, halves, seen, texts }];
   });
   const mute: Array<Omit<Stopped, "test">> = [];
 
@@ -88,13 +95,15 @@ export const stoppedTests = async (options: {
     const { file, run, seen, texts } = one;
     const there = atTarget.get(file) ?? null;
     // What a file broke with can be upstream's own, or GitHub's before the merge too, and then passes:
-    // its tests are compared all the same.
-    if (texts.target !== null && !answers(there) && !broke(run)) {
+    // its tests are compared all the same, but not with a target that gave no report of them.
+    if (texts.target !== null && !answers(there) && (there === null || !broke(run))) {
       mute.push({ file, where: at.target.name });
       return [];
     }
     // When GitHub has no run of HEAD, a skip here does not say that a test which ran there has stopped.
-    const before = ran(seen).filter((test) => options.onGitHub || !run.skipped.includes(test));
+    const before = ran(seen).filter(
+      (test) => options.github !== null || !run.skipped.includes(test),
+    );
     return [{ ...one, target: ran(there), before }];
   });
 
@@ -109,30 +118,44 @@ export const stoppedTests = async (options: {
       mute.push({ file: one.file, where: at.before.name });
       return [];
     }
+    // A failure on one of the two does not stand for the other's run.
+    const lostHalf = one.halves.filter((test) =>
+      [[here, options.here] as const, [one.seen, options.github] as const].some(
+        ([was, now]) => ran(was).includes(test) && lacks(now, one.file, test),
+      ),
+    );
+    const head = lost(one.head, lostHalf);
     const before = union(one.before, ran(here));
     const both = inBoth(before, one.target);
     // One side alone has it: whether the other took it away is for the base to say.
-    const oneSided = lost(union(before, one.target), union(both, one.head)).length > 0;
-    return [{ ...one, before, both, oneSided }];
+    const oneSided = lost(union(before, one.target), union(both, head)).length > 0;
+    return [{ ...one, head, before, both, oneSided }];
   });
 
   const atBase = await askAll(at.base, compared.filter(({ oneSided }) => oneSided).map(atOld));
-  const stopped = compared.flatMap(({ file, old, head, texts, before, target, both, oneSided }) => {
-    const base = atBase.get(old) ?? null;
-    const baseIsKnown = texts.base === null || answers(base);
-    if (oneSided && !baseIsKnown) mute.push({ file, where: at.base.name });
-    const gone = baseIsKnown
-      ? lostNames({ base: ran(base), before, target, head })
-      : lost(both, head);
-    return [...new Set(gone)].map((test) => ({
-      file,
-      test,
-      where: [
-        ...(before.includes(test) ? ["ran before the merge"] : []),
-        ...(target.includes(test) ? ["runs at the target"] : []),
-      ].join(" and "),
-    }));
-  });
+  const stopped = compared.flatMap(
+    ({ file, old, head, halves, texts, before, target, both, oneSided }) => {
+      const base = atBase.get(old) ?? null;
+      const baseIsKnown = texts.base === null || answers(base);
+      if (oneSided && !baseIsKnown) mute.push({ file, where: at.base.name });
+      const gone = baseIsKnown
+        ? lostNames({ base: ran(base), before, target, head })
+        : lost(both, head);
+      return [...new Set(gone)].map((test) => ({
+        file,
+        test,
+        where: [
+          ...(before.includes(test) ? ["ran before the merge"] : []),
+          ...(target.includes(test) ? ["runs at the target"] : []),
+          ...(halves.includes(test)
+            ? [
+                `at HEAD fails on ${lacks(options.here, file, test) ? "GitHub and does not run here" : "this Mac and does not run on GitHub"}`,
+              ]
+            : []),
+        ].join(" and "),
+      }));
+    },
+  );
   return { stopped, mute };
 };
 

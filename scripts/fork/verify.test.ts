@@ -1311,6 +1311,39 @@ GitHub's Mac 3 still waits for a runner: not read, its files run here.
       { upstream: { [linux]: 'it("two", "skip");\n' } },
     );
   });
+  it("names a test that lost its green run here, though GitHub fails it as before the merge", () => {
+    const half = "pkgs/a/half.test.ts";
+    mergedRepo(
+      ({ commit, verify, onGitHub }) => {
+        const jobs = [
+          {
+            name: "Packages",
+            files: {
+              ...must,
+              "pkgs/a/a.test.ts": { adds: "passed" },
+              "pkgs/b/b.test.ts": { builds: "passed" },
+              [half]: { two: "failed: no inotify" },
+            },
+          },
+        ];
+        onGitHub(jobs, {}, "HEAD^1");
+        onGitHub(jobs);
+        const before = verify([]);
+        expect(before.status, before.out).toBe(0);
+        commit("(fork) a test skipped on the Mac", { [half]: 'it("two", "skip");\n' });
+        onGitHub(jobs);
+        const red = verify([]);
+        expect(red.status, red.out).toBe(1);
+        expect(suiteOf(red.out)).toContain("- 1 red on GitHub before this merge too:");
+        expect(owed(red.out)).toContain(
+          `\n  - [ ] ${half}::two: ran before the merge and at HEAD fails on GitHub and does not run here\n`,
+        );
+        const named = verify(["--resume", "--dropped", `${half}::two`]);
+        expect(named.status, named.out).toBe(0);
+      },
+      { fork: { [half]: 'it("two", "pass");\n' } },
+    );
+  });
   it("names the files of a package without a report that GitHub only skipped, also with its name", () => {
     mergedRepo(({ commit, verify, onGitHub }) => {
       const mac = "pkgs/b/mac.test.ts";
