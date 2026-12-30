@@ -3149,7 +3149,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
           }
         : {}),
     };
-    if (updateChannel !== "nightly") buildConfig.mac = withoutIconCatalog(buildConfig.mac); // Fork-only
+    if (updateChannel !== "nightly") buildConfig.mac = yield* withoutIconCatalog(buildConfig.mac); // Fork-only
   }
 
   if (platform === "mac" && target === "dmg") {
