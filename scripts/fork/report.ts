@@ -24,7 +24,7 @@ export interface Written {
   readonly homeless: ReadonlyArray<string>;
 }
 /** Raise it when the same failure reads otherwise than before: two versions' words do not compare. */
-export const FORMAT = "fork 3";
+export const FORMAT = "fork 4";
 
 /** What Vitest leaves on an error it hands over: they say where it was, or change with the order of things. */
 const MARKS = ["stacks", "VITEST_TEST_NAME", "VITEST_TEST_PATH"];
@@ -142,8 +142,13 @@ export default class implements Reporter {
     const homeless = uncaught
       .filter(({ VITEST_TEST_PATH: file }) => typeof file !== "string" || !homes.has(file))
       .map((error) =>
-        // With no test file to name a line of, every place it came through.
-        told(error, (stack) => placesIn(stack).map(({ file, line }) => `${line} of ${file}`)),
+        // With no test file to name a line of, every place of ours it came through: a package's folder
+        // carries its version.
+        told(error, (stack) =>
+          placesIn(stack)
+            .filter(({ file }) => !file.includes("/node_modules/"))
+            .map(({ file, line }) => `${line} of ${file}`),
+        ),
       );
     const written: Written = { format: FORMAT, files, homeless };
     NodeFS.writeFileSync(process.env.FORK_REPORT ?? "", JSON.stringify(written));
