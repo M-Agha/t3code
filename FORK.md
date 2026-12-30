@@ -183,6 +183,8 @@ reasons are the ones they accepted.
 | `(fork) official app: the backup is cloned under a write lock, and a look counts for its own job`     | The official app              |
 | `(fork) official app: a look too old to stand is forgotten, and one without a log is none`            | The official app              |
 | `(fork) official app: the two swipes in the list of uses are read, and the app lacks nothing by them` | The official app              |
+| `(fork) phone: a sheet pulled open no longer restyles all it holds at every move`                     | Tundra on the phone           |
+| `(fork) tests: a pulled sheet's lift restyles the sheet alone too, and the run ends clean`            | Tundra on the phone           |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -3793,7 +3795,7 @@ is not Safari: what only a device can show is in each item.
     the pulled sheet waits: a maximized panel under the threads keeps its own step.
   - The finger's place is two variables on the sheet's popup and backdrop, which `forkTouch.css` keeps
     from being inherited. Else every move restyles all the sheet holds: about 1,000 elements for 64
-    threads, 30 ms a frame on a processor slowed four times. A test counts them, at a move and at the lift.
+    threads, 40 to 45 ms a frame on a processor slowed four times. A test counts them, at a move and at the lift.
   - Until then the focus stays where it is, so a pull that springs back leaves the message box open and
     the phone its keyboard. A sheet that stays open takes it as its button would have it.
   - The panel's swipe starts in the chat the panel belongs to and needs that chat's own button. So it
