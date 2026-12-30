@@ -82,13 +82,19 @@ const deliver = async (scope: string, data: string) => {
 const notificationsOf = (scope: string) =>
   page.evaluate(async (scope) => {
     const registration = await navigator.serviceWorker.getRegistration(scope);
-    return ((await registration?.getNotifications()) ?? []).map((n) => ({
-      title: n.title,
-      body: n.body,
-      tag: n.tag,
-      renotify: (n as Notification & { renotify?: boolean }).renotify,
-      data: n.data as unknown,
-    }));
+    // TypeScript's Notification lacks both.
+    type Shown = Notification & { readonly badge: string; readonly renotify: boolean };
+    return ((await registration?.getNotifications()) ?? []).map((notification) => {
+      const n = notification as Shown;
+      return {
+        title: n.title,
+        body: n.body,
+        tag: n.tag,
+        badge: n.badge,
+        renotify: n.renotify,
+        data: n.data as unknown,
+      };
+    });
   }, scope);
 
 /**
@@ -97,14 +103,14 @@ const notificationsOf = (scope: string) =>
  * record and its display: the worker had shown it, and the list stayed empty for good. So the
  * looks are far apart, and the first one is let go: it would come too soon.
  */
-const shown = async (scope: string) => {
+const shown = async (scope: string, count = 1) => {
   let looks = 0;
   await expect
     .poll(async () => (looks++ === 0 ? 0 : (await notificationsOf(scope)).length), {
       interval: 250,
       timeout: 5_000,
     })
-    .toBeGreaterThan(0);
+    .toBeGreaterThanOrEqual(count);
   return notificationsOf(scope);
 };
 
@@ -134,6 +140,7 @@ it("shows a delivered push as the thread's alert, sounding again for the same th
       title: "Release notes",
       body: "Q4, ship order (+1): Parser first, or exporter?\n• Parser\n• Exporter",
       tag: "thread:env-a:thread-1",
+      badge: expect.stringMatching(/^data:image\/png;base64,/),
       renotify: true,
       data: { kind: "question", environmentId: "env-a", threadId: "thread-1" },
     },
@@ -170,6 +177,58 @@ it("shows an alert for a push it cannot read, so the browser never counts a sile
   await deliver("/push/env-a/", "not json");
   expect((await shown("/push/env-a/"))[0]).toMatchObject({ title: "Tundra", body: "Tundra" });
   await closeAll("/push/env-a/");
+});
+
+// Without a badge, or with one it cannot fetch, Chrome puts its own bell in Android's status bar.
+it("gives each kind of alert its own mark, and any other push Tundra's peak", async () => {
+  const markOfKind = {
+    answer: "question",
+    approval: "approval",
+    failed: "failed",
+    question: "question",
+    finished: "finished",
+    test: "tundra",
+  };
+  const [worker] = context.serviceWorkers();
+  if (worker === undefined) throw new Error("no worker");
+  const marks: Record<string, string> = await worker.evaluate("BADGES");
+  const worded: ReadonlyArray<string> = await worker.evaluate("Object.keys(ENGLISH)");
+  expect(worded.filter((word) => word !== "fallback").sort()).toEqual(
+    Object.keys(markOfKind).sort(),
+  );
+
+  const pushes = [...Object.keys(markOfKind), "a kind of a newer server", undefined];
+  for (const kind of pushes) {
+    await deliver("/push/env-a/", JSON.stringify({ v: 1, kind, title: "T", tag: `${kind}` }));
+  }
+  await deliver("/push/env-a/", "not json");
+  const nameOf = new Map(Object.entries(marks).map(([name, url]) => [url, name]));
+  const alerts = await shown("/push/env-a/", pushes.length + 1);
+  expect(Object.fromEntries(alerts.map((n) => [n.tag, nameOf.get(n.badge) ?? n.badge]))).toEqual({
+    ...markOfKind,
+    "a kind of a newer server": "tundra",
+    undefined: "tundra",
+    tundra: "tundra",
+  });
+  await closeAll("/push/env-a/");
+
+  // Android draws a mark's alpha alone: one without clear pixels is a white square.
+  expect(nameOf.size).toBe(Object.keys(marks).length);
+  for (const [name, url] of Object.entries(marks)) {
+    const { size, solid } = await page.evaluate(async (url) => {
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      const { naturalWidth: width, naturalHeight: height } = image;
+      const canvas = new OffscreenCanvas(width, height).getContext("2d")!;
+      canvas.drawImage(image, 0, 0);
+      const alpha = canvas.getImageData(0, 0, width, height).data.filter((_, at) => at % 4 === 3);
+      return { size: [width, height], solid: alpha.filter((a) => a > 127).length / alpha.length };
+    }, url);
+    expect(size, name).toEqual([96, 96]);
+    expect(solid, name).toBeGreaterThan(0.1);
+    expect(solid, name).toBeLessThan(0.9);
+  }
 });
 
 it("keeps each server's registration apart", async () => {

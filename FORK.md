@@ -238,6 +238,7 @@ reasons are the ones they accepted.
 | `(fork) tests: a run asked of another commit is of the file named, not of a longer name`              | Merging upstream, step 5      |
 | `(fork) sidebar: Catch up and Workflows are entries of the Navigation entries setting`                | Navigation entries            |
 | `(fork) sidebar: hiding an entry writes only the list it changes, judged by what is stored now`       | Navigation entries            |
+| `(fork) alerts: each kind of alert has its own mark in Android's status bar`                          | Phone alerts                  |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -4369,8 +4370,15 @@ needless one the second.
   handler. A push always shows an alert (WebKit revokes a subscription whose pushes show nothing),
   titled with the thread (cut at 120 characters) and worded from `kind` in the app's language (the
   page stores its words in Cache Storage, `/push/copy.json`; English otherwise), a question by its
-  own words (below), tag per thread with `renotify`. A tap posts the thread to an open Tundra window (`matchAll` with
-  `includeUncontrolled`), which navigates and is focused; with none open it opens the route.
+  own words (below), tag per thread with `renotify`, its kind's own mark as `badge` (next item). A tap
+  posts the thread to an open Tundra window (`matchAll` with `includeUncontrolled`), which navigates
+  and is focused; with none open it opens the route.
+- **Its own marks** (the owner, 2026-12-30: Chrome's bell in Android's status bar "kind of can mean a
+  reminder"): `BADGE_OF_KIND` in `sw.js` gives a question and an answer, an approval, a failed and a
+  finished run a mark each, and anything else Tundra's peak. They are `data:` in the worker, as Chrome
+  fetches a badge when the alert comes and shows its bell for one it cannot reach (the phone off
+  Tailscale). An `img-src` rule on `sw.js` would have to allow `data:`; it is served with none.
+  Sources: `assets/fork/tundra-alert-*.svg`; redraw with `rsvg-convert -w 96 -h 96`, paste as base64.
 - **The whole question** (the owner, 2026-12-27: "Show everything", for every server, the work Mac's
   included; before, the label and key words alone). It may hold words no outside service may read,
   which rests on the encryption above: the push service gets the device's address, the topic (a
@@ -4464,10 +4472,10 @@ needless one the second.
   `PhoneAlertsSettings.browser.test.tsx` (no number, counted again, the three toast titles);
   `ChatView.fork.browser.test.tsx` "tells the server a press in the chat is a seen of the thread it
   shows" (the real chat and the app's own presence); `serviceWorker.test.ts` (the real
-  `sw.js` in full Chromium with `--disable-features=NativeNotifications,SystemNotifications`,
-  without which Chrome on macOS posts each alert to the system's Notification Center).
+  `sw.js`, each kind's mark included, in full Chromium with
+  `--disable-features=NativeNotifications,SystemNotifications`, without which Chrome on macOS posts each alert to the system's Notification Center).
 - **Only a real device shows:** FCM, `jmt17.google.com` and APNs accepting the token and `sub`, the
-  iPad's permission prompt from the Home Screen app, a tap opening Tundra with no window open, and
+  iPad's permission prompt from the Home Screen app, the mark in Android's status bar, a tap opening Tundra with no window open, and
   delivery while the phone dozes.
 - **Seams in upstream files:** `ws.ts` (the service, and `phoneAlertsWsHandlers`, which `layerWsRpc` spreads), `server.ts` (the layer,
   merged with ThreadDecisions', and the listener), `RpcInstrumentation.ts`, `rpc.ts`,
