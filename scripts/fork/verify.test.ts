@@ -1254,6 +1254,31 @@ GitHub's Mac 3 still waits for a runner: not read, its files run here.
       },
     );
   });
+  it("names a test that stopped on Linux beside an error of its file that was there before the merge", () => {
+    const linux = "pkgs/a/linux.test.ts";
+    mergedRepo(
+      ({ verify, onGitHub }) => {
+        const jobs = (two: string) => [
+          {
+            name: "Packages",
+            files: {
+              ...must,
+              "pkgs/a/a.test.ts": { adds: "passed" },
+              "pkgs/b/b.test.ts": { builds: "passed" },
+              [linux]: { "beside them": "error: loose", two },
+            },
+          },
+        ];
+        onGitHub(jobs("passed"), {}, "HEAD^1");
+        onGitHub(jobs("skipped"));
+        const { status, out } = verify([]);
+        expect(status, out).toBe(1);
+        expect(suiteOf(out)).toContain("- 1 red on GitHub before this merge too:");
+        expect(owed(out)).toContain(`\n  - [ ] ${linux}::two: ran before the merge\n`);
+      },
+      { upstream: { [linux]: 'it("two", "skip");\n' } },
+    );
+  });
   it("passes a failure only GitHub saw when it was red there before the merge in the same words, and lists it", () => {
     const [was, moved] = ["pkgs/a/was.test.ts", "pkgs/a/moved.test.ts"];
     const adds = "pkgs/a/a.test.ts";
