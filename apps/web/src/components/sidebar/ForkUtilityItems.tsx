@@ -1,7 +1,7 @@
 // Fork (Catch up, Tundra on the phone): the sidebar's footer buttons that upstream has none of.
 import { useNavigate } from "@tanstack/react-router";
 import { useMessages } from "gt-react";
-import type { ComponentType, ReactNode } from "react";
+import { memo, type ComponentType, type ReactNode } from "react";
 
 import { countUse } from "../../forkUse";
 import {
@@ -11,12 +11,15 @@ import {
 } from "../settings/forkNavigationEntries";
 import { useSidebarMobile } from "../ui/sidebar";
 
-/** `Item` is the footer's own button, so these look like the ones beside them. */
-export const ForkUtilityItems = ({
+/**
+ * `Item` is the footer's own button, so these look like the ones beside them. `memo`: the footer
+ * draws all its children again when one of upstream's entries is hidden or shown.
+ */
+export const ForkUtilityItems = memo(function ForkUtilityItems({
   Item,
 }: {
   readonly Item: ComponentType<{ icon: ReactNode; label: string; onClick: () => void }>;
-}) => {
+}) {
   const m = useMessages();
   const entries = useShownForkEntries();
   const navigate = useNavigate();
@@ -42,4 +45,4 @@ export const ForkUtilityItems = ({
       />
     );
   });
-};
+});

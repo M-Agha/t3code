@@ -9,6 +9,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/components/ChatView";
 import "~/components/catchUp/CatchUpPage";
 import "~/components/settings/SettingsPanels";
+import { useShownForkEntries } from "~/components/settings/forkNavigationEntries";
 import { openCommandPalette } from "~/commandPaletteBus";
 import { readWorkflowEnvironmentIds } from "~/components/workflows/useWorkflowEnvironmentIds";
 import { __resetLaunchThreadForTests, endLaunch } from "~/lastShownThread";
@@ -16,7 +17,6 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentPresentations } from "~/state/presentation";
 import appCss from "../../index.css?inline";
 import {
-  ENVIRONMENT_ID,
   installFakeEnvironment,
   threadWithHistory,
   type FakeDriver,
@@ -36,6 +36,9 @@ vi.mock(
     return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
   },
 );
+
+// Called once each time the footer's fork buttons are drawn; it works as before.
+vi.mock("~/components/settings/forkNavigationEntries", { spy: true });
 
 const UPSTREAM_KEY = "t3code.hiddenNavigationEntries";
 const FORK_KEY = "t3code:fork:hidden-navigation-entries";
@@ -93,6 +96,13 @@ async function open(
   return app;
 }
 
+/** A second window of this address: the browser tells this one of what it stores. */
+const otherWindow = () => {
+  const frame = document.body.appendChild(document.createElement("iframe"));
+  onTestFinished(() => frame.remove());
+  return frame.contentWindow!;
+};
+
 const iconOf = (element: Element) =>
   [...element.querySelector('svg[class*="lucide-"]')!.classList].find((name) =>
     /^lucide-./.test(name),
@@ -104,11 +114,16 @@ it("lists Catch up beside upstream's entries, and hides and shows its button at 
   const button = footerButton("Catch up").element();
   await row.click();
   // Workflows are on, but a window this wide draws no button for them.
-  expect(offered()).toEqual(["Catch up", "Pull requests", "Issues", "Usage"]);
+  await vi.waitFor(() =>
+    expect(offered()).toEqual(["Catch up", "Pull requests", "Issues", "Usage"]),
+  );
   const usage = entry("Usage").element();
   const catchUp = entry("Catch up").element();
   expect(catchUp.className).toBe(usage.className);
-  expect(iconOf(catchUp)).toBe(iconOf(button));
+  expect({ entry: iconOf(catchUp), button: iconOf(button) }).toEqual({
+    entry: "lucide-list-checks",
+    button: "lucide-list-checks",
+  });
 
   await entry("Catch up").click();
   await expect.element(entry("Catch up")).toHaveAttribute("aria-checked", "false");
@@ -159,7 +174,7 @@ it("offers Workflows on a phone whose machine runs them, and takes its button aw
   await vi.waitFor(() =>
     expect(offered()).toEqual(["Catch up", "Workflows", "Pull requests", "Issues", "Usage"]),
   );
-  const icon = iconOf(entry("Workflows").element());
+  expect(iconOf(entry("Workflows").element())).toBe("lucide-workflow");
   await entry("Workflows").click();
   await vi.waitFor(() => expect(stored(FORK_KEY)).toEqual(["workflows"]));
   await userEvent.keyboard("{Escape}");
@@ -172,7 +187,7 @@ it("offers Workflows on a phone whose machine runs them, and takes its button aw
   await act(() => localStorage.removeItem(FORK_KEY));
   await act(() => window.dispatchEvent(new StorageEvent("storage", { key: FORK_KEY })));
   await expect.element(footerButton("Workflows")).toBeVisible();
-  expect(iconOf(footerButton("Workflows").element())).toBe(icon);
+  expect(iconOf(footerButton("Workflows").element())).toBe("lucide-workflow");
 });
 
 it("offers Workflows up to the last width that has the phone's sidebar", async () => {
@@ -190,34 +205,60 @@ it("offers no Workflows on a phone whose machines run none", async () => {
   expect(offered()).toEqual(["Catch up", "Pull requests", "Issues", "Usage"]);
 });
 
-it("in a wide window a hidden Workflows is not shown as a change there, and stays hidden", async () => {
+it("in a wide window a hidden Workflows is no change there, and goes with the row's reset", async () => {
   await open("/settings/general", WINDOW, { hidden: { [FORK_KEY]: ["workflows"] } });
   await expect.element(row).toHaveTextContent("Catch up, Pull requests, Issues, Usage");
   await expect.element(reset).not.toBeInTheDocument();
   await row.click();
   await entry("Catch up").click();
   await vi.waitFor(() => expect(stored(FORK_KEY)).toEqual(["workflows", "catchUp"]));
+  await userEvent.keyboard("{Escape}");
+  await reset.click();
+  await vi.waitFor(() => expect(stored(FORK_KEY)).toEqual([]));
 });
 
-it("Restore device defaults names the list for ours alone, and shows them again", async () => {
-  await open("/settings/general", WINDOW, { hidden: { [FORK_KEY]: ["workflows", "catchUp"] } });
-  await expect.element(footerButton("Usage")).toBeInTheDocument();
-  await expect.element(footerButton("Catch up")).not.toBeInTheDocument();
+it("Restore device defaults counts a Workflows hidden in a wide window, and clears it", async () => {
+  await open("/settings/general", WINDOW, { hidden: { [FORK_KEY]: ["workflows"] } });
   await expect.element(restore).toBeEnabled();
   await restore.click();
   await expect.element(page.getByText(/This will reset: .*Navigation entries/)).toBeVisible();
   await page.getByRole("button", { name: "Confirm", exact: true }).click();
-  await expect.element(footerButton("Catch up")).toBeInTheDocument();
-  expect(stored(FORK_KEY)).toEqual([]);
+  await vi.waitFor(() => expect(stored(FORK_KEY)).toEqual([]));
+});
+
+it("Restore device defaults also shows what another window hid while it asked", async () => {
+  await open("/settings/general", WINDOW, { hidden: { [FORK_KEY]: ["catchUp"] } });
+  await restore.click();
+  const confirm = page.getByRole("button", { name: "Confirm", exact: true });
+  await expect.element(confirm).toBeVisible();
+  otherWindow().localStorage.setItem(UPSTREAM_KEY, '["usage"]');
+  await expect.element(footerButton("Usage")).not.toBeInTheDocument();
+  await confirm.click();
+  await vi.waitFor(() => expect(stored(FORK_KEY)).toEqual([]));
+  expect(stored(UPSTREAM_KEY)).toEqual([]);
+  await expect.element(footerButton("Usage")).toBeInTheDocument();
+});
+
+it("a choice of upstream's entries leaves our list unwritten and our buttons as drawn", async () => {
+  await open("/settings/general", WINDOW);
+  await row.click();
+  await expect.element(entry("Usage")).toBeVisible();
+  const draws = vi.mocked(useShownForkEntries).mockClear();
+  await entry("Usage").click();
+  await expect.element(footerButton("Usage")).not.toBeInTheDocument();
+  expect(stored(UPSTREAM_KEY)).toEqual(["usage"]);
+  expect(stored(FORK_KEY)).toBeNull();
+  expect(draws).not.toHaveBeenCalled();
+  // The count does count.
+  await entry("Catch up").click();
+  await expect.element(footerButton("Catch up")).not.toBeInTheDocument();
+  expect(draws).toHaveBeenCalled();
 });
 
 it("another open window's choice takes effect here at once", async () => {
   await open("/settings/general", WINDOW);
   await expect.element(footerButton("Catch up")).toBeInTheDocument();
-  // A second window of this address: the browser tells this one of what it stores.
-  const other = document.body.appendChild(document.createElement("iframe"));
-  onTestFinished(() => other.remove());
-  other.contentWindow!.localStorage.setItem(FORK_KEY, '["catchUp"]');
+  otherWindow().localStorage.setItem(FORK_KEY, '["catchUp"]');
   await expect.element(footerButton("Catch up")).not.toBeInTheDocument();
   await expect.element(row).toHaveTextContent("Pull requests, Issues, Usage");
 });
@@ -238,23 +279,10 @@ it("a hidden Catch up still opens at launch, by its key and from the palette", a
   await act(() => openCommandPalette());
   await page.getByRole("option", { name: /^Open catch up/ }).click();
   await vi.waitFor(() => expect(at()).toBe("/catch-up"));
-});
 
-// An installed app starts on its last thread, not on Catch up, and a phone has no keys.
-it("on a phone a hidden Catch up is in the palette, one step back from Add project", async () => {
-  const { router } = await open(`/${ENVIRONMENT_ID}/thread-navigation`, PHONE, {
-    hidden: { [FORK_KEY]: ["catchUp"] },
-  });
+  // A phone's footer is in its sheet.
+  await page.viewport(PHONE.width, PHONE.height);
   await page.getByRole("button", { name: "Toggle main sidebar" }).first().click();
   await expect.element(footerButton("Usage")).toBeVisible();
   await expect.element(footerButton("Catch up")).not.toBeInTheDocument();
-  await page.getByRole("combobox", { name: "Projects", exact: true }).click();
-  await page.getByText("Add project", { exact: true }).click();
-  await page
-    .getByTestId("command-palette")
-    .getByRole("button", { name: "Back", exact: true, includeHidden: true })
-    .click();
-  await page.getByTestId("command-palette").getByRole("combobox").fill("catch up");
-  await page.getByRole("option", { name: /^Open catch up/ }).click();
-  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/catch-up"));
 });

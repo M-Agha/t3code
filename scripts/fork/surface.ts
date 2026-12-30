@@ -25,7 +25,7 @@ export const CEILING: Ceiling = {
     "v0.1.19-nightly.20261228.6952",
   ],
   mergiraf: 336,
-  git: 615,
+  git: 624,
 };
 export interface Ceiling {
   readonly base: string;

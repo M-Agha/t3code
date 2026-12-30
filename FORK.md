@@ -237,6 +237,7 @@ reasons are the ones they accepted.
 | `(fork) tests: a test that only the lone run ran is a sign, where the others were killed or skip it`  | Merging upstream, step 5      |
 | `(fork) tests: a run asked of another commit is of the file named, not of a longer name`              | Merging upstream, step 5      |
 | `(fork) sidebar: Catch up and Workflows are entries of the Navigation entries setting`                | Navigation entries            |
+| `(fork) sidebar: hiding an entry writes only the list it changes, judged by what is stored now`       | Navigation entries            |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -4742,21 +4743,31 @@ and shows and hides them the same way (the owner, 2026-12-30: "Let's put the opt
   Issues are listed also where no machine supports them, and the footer then has no such button.
 - **What is hidden of ours has its own key**, `t3code:fork:hidden-navigation-entries`. Upstream's decoder
   refuses a list with a name it does not know, and then hides nothing, so ours never go into
-  `t3code.hiddenNavigationEntries`; hiding ours does not write that key at all, since it may hold a newer
-  official app's name, which this build reads as an empty list.
+  `t3code.hiddenNavigationEntries`. A list is written only when a choice changes it, judged by what is stored
+  at that moment and not by what was drawn: another window may have changed it since, and either list may hold
+  a newer app's name, which this build reads as an empty list and leaves alone.
+- **Our buttons are drawn again only for a change of ours:** `useShownForkEntries` reads our key alone, and
+  `ForkUtilityItems` is a `memo`, since the footer around it is drawn again for upstream's entries.
 - **A Workflows hidden on a narrow window** stays stored while the window is wide. The row does not show it
-  there, nor its reset button for it alone; Restore device defaults counts and clears it.
+  there, nor its reset button for it alone; Restore device defaults counts and clears it, and the row's own
+  reset, there for another entry, clears it too. A settings search for "workflows" finds the row in a wide
+  window as well, though Workflows is not listed there: accepted, since search terms do not depend on the width.
 - **Hidden, Catch up is still reached** by `mod+shift+u`, by the palette and as a launch's first page. An
   installed app on a phone starts on its last thread and has no keys: there the way is Projects, Add project,
-  Back, which leaves the whole palette open, or Settings. Hidden Workflows has the same way.
-- **Seams in upstream files:** `SidebarNavigationSettings.tsx` (three lines: the import, the icons, the hook),
+  Back, which leaves the whole palette open, or Settings. Hidden Workflows has the same way. No test holds
+  that way: it was walked once for each at 412x915 (2026-12-30, a scripted browser over a fake server).
+- **Seams in upstream files:** `SidebarNavigationSettings.tsx` (three places, +3 −6: the import, the icons, the hook),
   `SettingsPanels.tsx` (one import: the hook that Restore device defaults reads), `settingsSearch.ts` (one
   search term). Mounted outside Settings (`useOptionalSettingsScope`), upstream's row lists upstream's entries
   alone, so its own `SidebarNavigationSettings.browser.test.tsx` stays as upstream wrote it: that file is new,
-  and an edit to it alone took the replayed conflicts from 336 to 345. _Rejected:_ a copy of the row, which
-  would miss upstream's changes to it (its summary changed between 6800 and 7032).
+  and an edit to it alone took the replayed conflicts from 336 to 345. As it is they stay 336 with mergiraf;
+  with git alone the row's import and hook lines take them from 615 to 624, and `CEILING`
+  (`scripts/fork/surface.ts`) allows that. _Rejected:_ a copy of the row, which would avoid those nine but
+  miss upstream's changes to it (its summary changed between 6800 and 7032).
 - **Conflict guidance:** if upstream renames or splits the list, the labels or the hook, wrap the new ones in
-  `forkNavigationEntries.ts`; if it lists an entry of its own named as ours, drop ours and its key.
+  `forkNavigationEntries.ts`; if it lists an entry of its own named as ours, drop ours and its key. The
+  phone's width is stated twice, `max-md` there and `SIDEBAR_MOBILE_QUERY` in `ui/sidebar.tsx`: if upstream
+  moves the second, move the first. Upstream's storage key is copied there too, since its hook does not export it.
 - **Tests:** `SidebarNavigationSettings.fork.browser.test.tsx`; `settingsSearch.fork.test.ts`, "search finds
   Navigation entries by our own"; the buttons themselves in `ChatView.fork.browser.test.tsx` ("Tundra on the
   phone").
