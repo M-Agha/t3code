@@ -228,6 +228,7 @@ reasons are the ones they accepted.
 | `(fork) verify: a loss that any run shows is named, also where a hook above the test broke`           | Merging upstream, step 5      |
 | `(fork) tests: a lone run that passed and failed two rows of one name is a case of its own again`     | Merging upstream, step 5      |
 | `(fork) tests: an only where CI is set, and what verify reads of a file by the path it had before`    | Merging upstream, step 5      |
+| `(fork) report: a test that skipped itself is skipped, also where a hook above it breaks after it`    | Merging upstream, step 5      |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -5548,15 +5549,16 @@ it fails instead. The steps below are what the script encodes and what stays a p
    - **What a run said** comes from the fork's own Vitest reporter, `scripts/fork/report.ts`, in the
      other commits' worktrees and on GitHub too; no text output of a test run is read. Vitest's own
      JSON report keeps one error of a file, none of a `describe`'s hook and none that no test
-     caught, and calls a test under a broken hook or layer skipped, as one its author skips: this one
-     has the two apart. An error is told whole: its name, message and diff, its lines of the test file, and
-     every field it has, a cause and the parts of an `AggregateError` among them. One of no test
-     file has every place it came through instead of the lines, but for those in `node_modules`, whose
-     folders carry a version. Messages are compared so, but for
-     temporary paths, ids, times, a host's port, and an error's `pid`, `port` and `errno` (its `code`
-     says which it was): another field that changes from run to run, as a date does, makes one failure
-     read as two, and `verify` then asks about it. Reports of two versions (`FORMAT` there) do not
-     compare: raise it when the same failure reads otherwise than before.
+     caught, and calls a test that a broken hook or layer kept from starting skipped, as one its author
+     skips: this one has the two apart. One that skipped itself as it ran did start, so it stays
+     skipped, also where a hook above it breaks after it. An error is told whole: its name, message
+     and diff, its lines of the test file, and every field it has, a cause and the parts of an
+     `AggregateError` among them. One of no test file has every place it came through instead of the
+     lines, but for those in `node_modules`, whose folders carry a version. Messages are compared
+     so, but for temporary paths, ids, times, a host's port, and an error's `pid`, `port` and
+     `errno` (its `code` says which it was): another field that changes from run to run, as a date
+     does, makes one failure read as two, and `verify` then asks about it. Reports of two versions
+     (`FORMAT` there) do not compare: raise it when the same failure reads otherwise than before.
    - **Tests that stopped running.** A skip, a gate, a config or a shorter table keeps the suite
      green. A test that ran both before the merge and at the target, and does not run here, fails
      `verify`; so does one that ran on one side alone, unless the base ran it too: the other side

@@ -254,6 +254,45 @@ it.layer(Layer.effectDiscard(Effect.die("breaks")))("layer", (it) => {
       "only.test.ts": { passed: ["meant"], skipped: ["beside"], unrun: [], broken: 0 },
     });
   });
+  it("tells a test that skipped itself from one that never started, where a hook above it breaks after it", () => {
+    const imports = `import { afterAll, aroundAll, beforeEach, describe, it } from "vite-plus/test";
+const breaks = () => { throw new Error("breaks"); };`;
+    const skips = `it("itself", (test) => test.skip());\nit("ran", () => {});`;
+    const { files } = report({
+      "file.test.ts": `${imports}\nafterAll(breaks);\n${skips}`,
+      "group.test.ts": `${imports}
+describe("group", () => { afterAll(breaks); ${skips}\ndescribe("deep", () => { ${skips} }); });`,
+      "around.test.ts": `${imports}
+aroundAll(async (runSuite) => { await runSuite(); breaks(); });\n${skips}`,
+      "each.test.ts": `${imports}
+afterAll(breaks);
+describe("each", () => { beforeEach((test) => test.skip()); it("itself", () => {}); });
+it("ran", () => {});`,
+      "layer.test.ts": `import { it } from "@effect/vitest";
+import { Effect, Layer } from "effect";
+it.layer(Layer.effectDiscard(Effect.addFinalizer(() => Effect.die("breaks"))))("layer", (it) => {
+  it.effect("itself", (test) => Effect.sync(() => test.skip()));
+  it.effect("ran", () => Effect.void);
+});`,
+    });
+    const told = Object.entries(files ?? {}).map(
+      ([file, { passed, skipped, unrun, errors }]) =>
+        [file, { passed, skipped, unrun, broken: errors.length }] as const,
+    );
+    const both = (of: (test: string) => string[]) => ({
+      passed: of("ran"),
+      skipped: of("itself"),
+      unrun: [],
+      broken: 1,
+    });
+    expect(Object.fromEntries(told)).toEqual({
+      "file.test.ts": both((test) => [test]),
+      "group.test.ts": both((test) => [`group > ${test}`, `group > deep > ${test}`]),
+      "around.test.ts": both((test) => [test]),
+      "each.test.ts": { ...both((test) => [test]), skipped: ["each > itself"] },
+      "layer.test.ts": both((test) => [`layer > ${test}`]),
+    });
+  });
   it("tells any two failures apart, and says one the same wherever it is thrown", () => {
     const imports = `import { beforeEach, describe, it } from "vite-plus/test";
 import { shapes } from "./shapes.js";`;

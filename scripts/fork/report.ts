@@ -4,12 +4,12 @@
 // It is given by its path (`REPORTER` in suite.ts, ci-tests.sh) and writes the file FORK_REPORT names.
 import * as NodeFS from "node:fs";
 import * as NodeUtil from "node:util";
-import type { Reporter, TestCase, TestModule, TestSuite } from "vite-plus/test/node";
+import type { Reporter, TestCase } from "vite-plus/test/node";
 
 /** One test file's run: its tests by name (`describe > test`). */
 export interface FileRun {
   readonly passed: ReadonlyArray<string>;
-  /** Skipped by their author: a skip, a todo, a gate, or an `only` beside them. */
+  /** Skipped by their author: a skip, a todo, a gate, an `only` beside them, or by themselves as they ran. */
   readonly skipped: ReadonlyArray<string>;
   /** Meant to run and never started: a hook or a layer above them broke, or the process ended first. */
   readonly unrun: ReadonlyArray<string>;
@@ -99,18 +99,13 @@ const placesIn = (stack: string): ReadonlyArray<{ readonly file: string; readonl
   );
 
 /**
- * Vitest calls a test under a broken hook "skipped" too, but its mode is still what it was collected with. So
- * is that of one that skips itself as it runs, which has no error above it.
+ * Meant to run by the mode it was collected with, and never started. Vitest calls it "skipped" too, as it does
+ * one that skipped itself, which did start: a hook above that one can still break after it.
  */
-const isUnrun = (test: TestCase): boolean => {
-  const { state } = test.result();
-  const isBelowError = (one: TestSuite | TestModule): boolean =>
-    one.errors().length > 0 || (one.type === "suite" && isBelowError(one.parent));
-  return (
-    (state === "pending" || (state === "skipped" && isBelowError(test.parent))) &&
-    !["skip", "todo"].includes(test.options.mode)
-  );
-};
+const isUnrun = (test: TestCase): boolean =>
+  ["skipped", "pending"].includes(test.result().state) &&
+  !["skip", "todo"].includes(test.options.mode) &&
+  test.attempts().length === 0;
 
 export default class implements Reporter {
   onTestRunEnd: NonNullable<Reporter["onTestRunEnd"]> = (modules, uncaught) => {
