@@ -96,6 +96,8 @@ describe("focusTerminal", () => {
 
   it("refocuses the panel terminal only when closing changed the active surface", () => {
     const ref = threadRef("panel-after-close");
+    // Fork (Tundra on the phone): it asks whether a finger is what points here. Node has no window.
+    vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
     const panel = useRightPanelStore.getState();
     panel.openTerminal(ref, "a");
     const terminalSurfaceId = selectThreadRightPanelState(
@@ -124,5 +126,6 @@ describe("focusTerminal", () => {
     focusPanelTerminalAfterClose(ref, reopenedDiffId);
     expect(focus).toHaveBeenCalledTimes(1);
     unregister();
+    vi.unstubAllGlobals();
   });
 });

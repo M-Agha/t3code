@@ -2669,7 +2669,9 @@ const CLOSERS = ["Back", "its button", "a swipe", "a tap beside it"] as const;
 const sheetGone = async () => {
   const isDrawn = (sheet: Element) => sheet.checkVisibility();
   await vi.waitFor(() =>
-    expect([...document.querySelectorAll('[role="dialog"]')].some(isDrawn)).toBe(false),
+    expect(
+      [...document.querySelectorAll('[data-slot="sheet-popup"], [data-mobile]')].some(isDrawn),
+    ).toBe(false),
   );
   await chatAtRest();
 };
@@ -2839,6 +2841,157 @@ it.each([
     expect(keyboard.raisedBy).toEqual([]);
   },
 );
+
+it.each([
+  ["another thread", "/thread-back-first"],
+  ["Settings", "/settings"],
+] as const)(
+  "%s picked in the swiped threads brings no keyboard up over it, though someone was typing",
+  async (what, path) => {
+    await using open = await openMessageBox();
+    await page.viewport(PHONE.width, 560);
+    await chatAtRest();
+    await openSheetBy["a swipe"]("threads");
+    await restingSheet();
+    await vi.waitFor(() => expect(openedSheet()!.contains(document.activeElement)).toBe(true));
+    await page.viewport(PHONE.width, PHONE.height);
+    using keyboard = recordKeyboard();
+    const sheet = page.getByRole("dialog");
+    const target =
+      what === "Settings"
+        ? sheet.getByRole("button", { name: what, exact: true })
+        : sheet.getByText(open.view.firstTitle, { exact: true });
+    await tap(centreOf(target.element()));
+    await vi.waitFor(() => expect(open.view.at()).toContain(path));
+    await sheetGone();
+    expect(keyboard.raisedBy).toEqual([]);
+  },
+);
+
+it("a sheet opened with the focus nowhere leaves it nowhere, whatever had it before", async () => {
+  using _styles = injectAppCss();
+  await using _device = await emulateIpad({ mouse: false });
+  await using view = await openSecondThread(IPAD_PORTRAIT);
+  await chatAtRest();
+  const box = page.getByTestId("composer-editor");
+  await tap(centreOf(box.element()));
+  await expect.element(box).toHaveFocus();
+  using keyboard = recordKeyboard();
+  // The second time nothing has the focus. The box, still open here, had it last.
+  for (let time = 0; time < 2; time += 1) {
+    await swipe({ x: 780, y: 300 }, { x: 300, y: 300 }, { stepMs: 8 });
+    await vi.waitFor(() => expect(openedSheet()?.contains(document.activeElement)).toBe(true));
+    await restingSheet();
+    await view.back();
+    await sheetGone();
+    expect(document.activeElement).toBe(document.body);
+  }
+  expect(keyboard.raisedBy).toEqual([]);
+});
+
+/** Pinched to `scale`. Every frame of a page but the outermost says 1 however far it is zoomed. */
+const zoomTo = (scale: number) =>
+  alsoAtTestEnd(
+    vi.spyOn(window, "visualViewport", "get").mockReturnValue(
+      Object.assign(new EventTarget(), {
+        scale,
+        width: window.innerWidth / scale,
+        height: window.innerHeight / scale,
+      }) as VisualViewport,
+    ),
+  );
+
+it("a zoom that ends while the panel is open is not taken for a keyboard that went away", async () => {
+  await using open = await openMessageBox();
+  {
+    using _zoom = zoomTo(2);
+    // Not by a swipe: a zoomed page keeps the finger.
+    await act(() => useRightPanelStore.getState().toggleVisibility(open.view.secondRef));
+    await vi.waitFor(() => expect(openedSheet()?.contains(document.activeElement)).toBe(true));
+    await restingSheet();
+  }
+  const asked = getWorkspaceFocusRequestVersion();
+  await open.view.back();
+  await sheetGone();
+  expect(getWorkspaceFocusRequestVersion()).toBe(asked);
+});
+
+it("the keyboard comes back for someone typing though they zoomed meanwhile", async () => {
+  await using open = await openMessageBox();
+  await page.viewport(PHONE.width, 560);
+  await chatAtRest();
+  await openSheetBy["a swipe"]("threads");
+  await restingSheet();
+  await vi.waitFor(() => expect(openedSheet()!.contains(document.activeElement)).toBe(true));
+  await page.viewport(PHONE.width, PHONE.height);
+  using _zoom = zoomTo(2);
+  await open.view.back();
+  await expect.element(open.box, { timeout: 5_000 }).toHaveFocus();
+});
+
+it("a tab closed in the open panel leaves the keyboard down, though a terminal shows in its place", async () => {
+  await using open = await openMessageBox();
+  await act(() => {
+    const panel = useRightPanelStore.getState();
+    panel.openTerminal(open.view.secondRef, "terminal-behind-a-tab");
+    panel.open(open.view.secondRef, "decisions");
+    panel.close(open.view.secondRef);
+  });
+  using keyboard = recordKeyboard();
+  await openSheetBy["a swipe"]("panel");
+  await restingSheet();
+  await vi.waitFor(() => expect(openedSheet()!.contains(document.activeElement)).toBe(true));
+  const sheet = page.getByRole("dialog");
+  await tap(centreOf(sheet.getByRole("button", { name: "Close Tracker" }).element()));
+  const terminal = () => openedSheet()!.querySelector("textarea");
+  await vi.waitFor(() => expect(terminal()).toBeTruthy(), { timeout: 5_000 });
+  // Its frame hands the focus on to its text field, once it is drawn.
+  expect(terminal()!.parentElement).not.toBe(document.activeElement);
+  expect(isRightPanelOpen(open.view.secondRef)).toBe(true);
+  await vi.waitFor(() => expect(openedSheet()!.contains(document.activeElement)).toBe(true));
+  expect(keyboard.raisedBy).toEqual([]);
+  // Its own tab still gives it the focus, and that asks for the keyboard.
+  await tap(
+    centreOf(
+      sheet
+        .getByRole("button", { name: /^terminal/i })
+        .first()
+        .element(),
+    ),
+  );
+  await vi.waitFor(() => expect(document.activeElement).toBe(terminal()));
+});
+
+it("on an iPad with a mouse a closed panel gives the message box its focus back", async () => {
+  using _styles = injectAppCss();
+  using _mouse = emulateIpadMouse();
+  await using view = await openSecondThread(IPAD_PORTRAIT);
+  await chatAtRest();
+  const box = page.getByTestId("composer-editor");
+  await box.click();
+  // A mouse that rests on the box has its model picker made ready, which a swipe takes for a menu.
+  await userEvent.unhover(box);
+  await vi.waitFor(() => expect(document.querySelector('[role="listbox"]')).toBeNull());
+  await expect.element(box).toHaveFocus();
+  await swipe({ x: 780, y: 300 }, { x: 300, y: 300 }, { stepMs: 8 });
+  await vi.waitFor(() => expect(openedSheet()?.contains(document.activeElement)).toBe(true));
+  await restingSheet();
+  await view.back();
+  await expect.element(box, { timeout: 5_000 }).toHaveFocus();
+});
+
+it("the panel closed by its own button leaves a phone's focus in the chat, at once and with no ring", async () => {
+  await using open = await openMessageBox();
+  await openSheetBy["a swipe"]("panel");
+  await restingSheet();
+  await vi.waitFor(() => expect(openedSheet()!.contains(document.activeElement)).toBe(true));
+  await closeSheetBy["its button"]("panel");
+  // Sooner than the two seconds a request that finds nothing goes on for.
+  const chat = document.querySelector('[data-workspace-area="conversation"]')!;
+  await vi.waitFor(() => expect(chat.contains(document.activeElement)).toBe(true));
+  expect(document.querySelector("[data-workspace-keyboard-focus]")).toBeNull();
+  expect(isRightPanelOpen(open.view.secondRef)).toBe(false);
+});
 
 it("on a phone the threads closed by Back give the focus back to the button that opened them", async () => {
   await using open = await openMessageBox();

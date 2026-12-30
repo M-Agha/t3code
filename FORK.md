@@ -248,6 +248,7 @@ reasons are the ones they accepted.
 | `(fork) tests: the question card's cases hold in any font, and a refused Dismiss moves no focus`      | Questions and decisions       |
 | `(fork) phone: a sheet that opens or closes never brings the keyboard up`                             | Tundra on the phone           |
 | `(fork) measure: a phone's swipes are timed on a full production build before a review`               | Before a change goes out      |
+| `(fork) phone: the keyboard comes back only over the page it left, and no closed tab brings it`       | Tundra on the phone           |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -3936,10 +3937,14 @@ is not Safari: what only a device can show is in each item.
     takes the focus itself (`raisesKeyboard` in `lib/focusKeyboard.ts`, which
     `lib/workspaceFocus.ts` asks), so a screen reader still lands in
     it. That holds for a tab changed in an open panel too. F6 still goes to a text field: whoever presses
-    it has a keyboard. A terminal opened by its own tab or button still takes the focus.
+    it has a keyboard. A terminal opened by its own tab or button still takes the focus; one the panel
+    comes to show by itself, as it opens or as the tab before it closes, does not
+    (`focusActivePanelTerminal`).
     The message box's area takes none at all: closed, the box opens for any control in it that has the
     focus, which is where the focus went each time the panel closed. Focus lost inside the box, as when an
-    attachment is removed, still goes to its text.
+    attachment is removed, still goes to its text. A request for the content, as when the panel closes
+    by its own button, goes on to the chat above the box: there a screen reader carries on reading, and
+    a request nothing answers would look for two seconds with the focus nowhere.
   - The two sheets a finger can swipe take the focus themselves, Base UI's own default there
     (`swipe-sheet.tsx`), and the panel's button and swipe no longer ask for its terminal. That is
     faster too where the button opens them (a swipe asks for no focus yet): for a first control Base UI
@@ -3952,12 +3957,14 @@ is not Safari: what only a device can show is in each item.
     So with a Bluetooth keyboard, or where the sheet's own field had the keyboard up to the end, the
     message box needs a tap. The closed box takes the focus by its button, which goes as the box opens,
     so the request stays open until its text has the focus (`focusTarget`): else upstream's search for a
-    lost control, here the sheet's own button, takes it in between.
+    lost control, here the sheet's own button, takes it in between. It is dropped once the page is
+    another one: who picks a thread or Settings in the sheet came to read, and opening a thread never
+    brings the keyboard up.
 
   An iPad with a mouse keeps upstream's way, but for the last rule. Tests: `ChatView.fork.browser.test.tsx`,
   "…leaves the phone's keyboard down…" (each tab that has a text field, by the button and by a swipe),
   "with the message box open and the keyboard down…" (the owner's recording: each way to open and to
-  close), "when the swiped … close by…", "a page that is higher…" and "until the swiped … stay open…"; `workspaceFocus.fork.browser.test.ts`; and
+  close), "…picked in the swiped threads…" and the cases after it, "when the swiped … close by…", "a page that is higher…" and "until the swiped … stay open…"; `workspaceFocus.fork.browser.test.ts`; and
   `swipe-sheet.browser.test.tsx`, "…opens with the focus on itself…". Device only: the keyboard itself, which
   a test stands in for by the page's height.
 
@@ -5419,7 +5426,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/web/src/components/chat/ProviderModelPicker.tsx` (as upstream's `isCoarsePointer`, whose
        new uses broke the merge under a name of ours),
        `apps/web/src/components/chat/useFocusComposerOnThreadOpen.ts`; `focusRaisesKeyboard` in
-       `apps/web/src/components/chat/useRightPanelActions.ts`, and what `apps/web/src/lib/workspaceFocus.ts`
+       `focusActivePanelTerminal` (`apps/web/src/lib/terminalFocus.ts`, whose test stands in for the
+       window it asks), and what `apps/web/src/lib/workspaceFocus.ts`
        asks of `lib/focusKeyboard.ts` (nine marked places); `pointer-coarse`
        classes in `apps/web/src/components/chat/ModelListRow.tsx` and
        `apps/web/src/components/pullRequest/ThreadPullRequestsPanel.tsx` (`PreviewRecentUrlCard.tsx`'s

@@ -5,7 +5,6 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import { countUse } from "../../forkUse";
 import { useRightPanelSheetLayout } from "../../hooks/useRightPanelSheetLayout";
-import { focusRaisesKeyboard } from "../../lib/focusKeyboard";
 import { focusActivePanelTerminal } from "../../lib/terminalFocus";
 import { cancelWorkspaceFocusRequest, requestWorkspaceFocus } from "../../lib/workspaceFocus";
 import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
@@ -40,7 +39,7 @@ export function useSwipeOpensPanel(threadRef: ScopedThreadRef | null, chat: Elem
             countUse("phone-swipe-panel");
             requestWorkspaceFocus({ area: "panel" });
             dockFloatingPreviewInPanel(threadRef);
-            if (!focusRaisesKeyboard()) focusActivePanelTerminal(threadRef);
+            focusActivePanelTerminal(threadRef);
           },
         };
       },

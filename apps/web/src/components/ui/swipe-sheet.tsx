@@ -129,17 +129,20 @@ function SwipePopup({
   const phase = usePulledPopup(side, popup);
   const isUndecided = useSheetUndecided(side);
   const raisesKeyboard = useMediaQuery(focusRaisesKeyboardQuery());
-  const before = useRef<{ element: Element | null } & ReturnType<typeof visibleSize>>({
-    element: null,
-    width: 0,
-    height: 0,
-  });
+  const before = useRef<{ element: Element | null; path: string } & ReturnType<typeof visibleSize>>(
+    {
+      element: null,
+      path: "",
+      width: 0,
+      height: 0,
+    },
+  );
   /**
    * What had the focus before, if anything had: Base UI goes on to whatever had it last. On a phone a
    * text field only if the keyboard went down since: it would come up for someone who was not typing.
    */
   const focusBefore = () => {
-    const { element, width, height } = before.current;
+    const { element, path, width, height } = before.current;
     const active = document.activeElement;
     if (active !== document.body && !popup.current?.contains(active)) return false;
     if (!(element instanceof HTMLElement) || element === document.body) return false;
@@ -148,7 +151,7 @@ function SwipePopup({
     const wasTyping = now.width === width && now.height - height > KEYBOARD_HEIGHT;
     // By its area: the message box folds up meanwhile, and its text with it.
     const area = element.closest<HTMLElement>("[data-workspace-area]")?.dataset.workspaceArea;
-    if (wasTyping && area) requestWorkspaceFocus({ area, isTyping: true });
+    if (wasTyping && area) requestWorkspaceFocus({ area, typingAt: path });
     return false;
   };
   return (
@@ -162,7 +165,11 @@ function SwipePopup({
         phase ? cn(className, PULLED_CLASS[phase], PULLED_POPUP_CLASS[side][phase]) : className
       }
       initialFocus={() => {
-        before.current = { element: document.activeElement, ...visibleSize() };
+        before.current = {
+          element: document.activeElement,
+          path: window.location.pathname,
+          ...visibleSize(),
+        };
         // A finger may still let it go: the message box would lose the focus, the phone its keyboard.
         if (isUndecided) return false;
         // The first control, as in the plain sheet. Not where that may be a text field; and there an

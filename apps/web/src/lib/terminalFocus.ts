@@ -4,6 +4,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { isThreadPoppedOut } from "../threadPopoutStore";
+import { focusRaisesKeyboard } from "./focusKeyboard";
 
 export type TerminalFocusOwner = "drawer" | "right-panel";
 
@@ -102,6 +103,8 @@ export function focusActiveDrawerTerminal(threadRef: ScopedThreadRef): void {
 
 /** Focuses the active terminal of the right panel when it shows a terminal surface. */
 export function focusActivePanelTerminal(threadRef: ScopedThreadRef): void {
+  // Fork (Tundra on the phone): the panel came to show it by itself, so the keyboard stays down.
+  if (focusRaisesKeyboard()) return;
   const { isOpen, activeSurfaceId, surfaces } = selectThreadRightPanelState(
     useRightPanelStore.getState().byThreadKey,
     threadRef,

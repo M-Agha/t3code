@@ -33,7 +33,7 @@ export interface WorkspaceFocusTarget {
   area: string;
   selector?: string;
   restore?: boolean;
-  isTyping?: boolean; // Fork: the on-screen keyboard may come up for it.
+  typingAt?: string; // Fork: the path where someone typed there, so the on-screen keyboard may come up.
 }
 
 function workspaceArea(element: Element): HTMLElement | null {

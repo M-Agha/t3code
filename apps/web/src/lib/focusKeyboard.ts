@@ -45,8 +45,15 @@ export const raisesKeyboard = (target: HTMLElement, area: HTMLElement): boolean 
  * the sheet is not looked for either (`recover` in workspaceFocus.ts), which would take the focus.
  */
 export const focusTarget = (
-  { area, restore, selector, isTyping = false }: WorkspaceFocusTarget,
+  { area, restore, selector, typingAt }: WorkspaceFocusTarget,
   focus: (area: string, restore?: boolean, selector?: string) => boolean,
-): boolean =>
-  whileTyping(isTyping, () => focus(area, restore, selector))() &&
-  (!isTyping || isEditableFocused());
+): boolean => {
+  const isTyping = typingAt !== undefined;
+  // They left that page through the sheet: the keyboard would come up over the next one. Asked here,
+  // since the sheet closes before the path changes.
+  if (isTyping && typingAt !== window.location.pathname) return true;
+  const hasFocus = whileTyping(isTyping, () => focus(area, restore, selector))();
+  if (isTyping) return hasFocus && isEditableFocused();
+  // "content" is the message box's area, which takes none on a phone: then the chat above it.
+  return hasFocus || (area === "content" && focusRaisesKeyboard() && focus("conversation"));
+};
