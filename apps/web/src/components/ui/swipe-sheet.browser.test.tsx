@@ -384,6 +384,19 @@ it("with panel animations off Escape closes with no animation", async () => {
   expect(started).not.toHaveBeenCalled();
 });
 
+it("a held Escape leaves the sheet open, the next press closes it", async () => {
+  await using sheet = await openSheet();
+  const press = (repeat: boolean) =>
+    act(() => {
+      const key = { key: "Escape", bubbles: true, cancelable: true, repeat };
+      document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", key));
+    });
+  await press(true);
+  sheet.expectStays();
+  await press(false);
+  await vi.waitFor(() => expect(sheet.onClose.mock.calls).toEqual([["escape-key"]]));
+});
+
 it("with reduced motion a swipe closes and springs back without a slide", async () => {
   await using motion = undoneByTestEnd();
   const media = (value: string) =>
