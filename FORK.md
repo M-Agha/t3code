@@ -243,6 +243,7 @@ reasons are the ones they accepted.
 | `(fork) alerts: a look for a new worker that fails is logged, and the marks are smaller`              | Phone alerts                  |
 | `(fork) tests: a first click on a slow runner has five seconds to be heard, not one`                  | Tundra on the phone           |
 | `(fork) phone: the question card's head is one row, as T3's own question's`                           | Tundra on the phone           |
+| `(fork) tests: the card's key case waits for the message box to take the focus before it moves it`    | Questions and decisions       |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the

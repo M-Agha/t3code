@@ -331,6 +331,8 @@ it("another answer on the card rewrites its question's line in place, by click o
   await other.click();
   await vi.waitFor(() => expect(app.draft()).toBe("Keep this\nQ7: Postgres"));
   await expect.element(other).toHaveAttribute("aria-pressed", "true");
+  // A frame after the draft: the next line's focus would lose to it.
+  await expect.element(editor()).toHaveFocus();
 
   (page.getByRole("button", { name: "Hide Q7" }).element() as HTMLElement).focus();
   await userEvent.keyboard("1");
