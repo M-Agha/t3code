@@ -1029,7 +1029,9 @@ describe("verify, with GitHub's run of the commit", () => {
         const red = verify([]);
         expect(red.status, red.out).toBe(1);
         expect(red.out).toContain("Read from https://github.com/someone/fork/actions/runs/7");
-        expect(suiteOf(red.out)).toMatch(/1 that failed on GitHub[^\n]*\n[^\n]*> builds: /);
+        expect(suiteOf(red.out)).toMatch(
+          /1 that failed on GitHub[^\n]*\n[^\n]*b\.test\.ts::builds: /,
+        );
         const failed = { name: "Mac 2", files: { [mac]: { mac: "failed" } }, runner };
         onGitHub([{ name: "Server 1", files: null, conclusion: null }, failed], going);
         expect(verify(["--resume"]).out).toContain("once it has ended.\nGitHub's Mac 2 failed.\n");
@@ -1150,7 +1152,7 @@ GitHub's Mac 3 still waits for a runner: not read, its files run here.
         );
         expect(sorted).toMatch(/1 of upstream's own:[^\n]*\n[^\n]*theirs\.test\.ts > never worked/);
         expect(sorted).toMatch(
-          /1 that failed on GitHub[^\n]*\n[^\n]*a\.test\.ts > adds: Error: adds on Linux/,
+          /1 that failed on GitHub[^\n]*\n[^\n]*a\.test\.ts::adds: Error: adds on Linux/,
         );
         expect(sorted).toContain("- [ ] 1 failures only GitHub saw");
         // Its reports say why the tests' own step failed: no second problem to read.
@@ -1391,7 +1393,7 @@ GitHub's Mac 3 still waits for a runner: not read, its files run here.
               [adds]: { adds: "failed" },
               [builds]: { builds: "failed", ...loose },
             },
-            // The same test, failing for a second reason that was there before: it hides no first one.
+            // Its name once more, failing for a reason that was there before: it hides no first one.
             again: { [adds]: { adds: "failed: of something else" } },
           },
         ]);
@@ -1404,13 +1406,12 @@ GitHub's Mac 3 still waits for a runner: not read, its files run here.
           new RegExp(
             String.raw`- ${count} red on GitHub before this merge too:[^\n]*\n${lines.join("")}`,
           );
-        const second = String.raw`[^\n]*a\.test\.ts > adds: Error: of something else\n`;
-        expect(sorted).toMatch(listed(3, cites, second, beside));
+        expect(sorted).toMatch(listed(2, cites, beside));
         expect(sorted).toMatch(
-          /- 1 that failed on GitHub[^\n]* green there before the merge[^\n]*\n[^\n]*b\.test\.ts > builds: Error: builds on Linux\n- 1 that failed on GitHub[^\n]*--dropped[^\n]*\n[^\n]*a\.test\.ts > adds: Error: adds on Linux \(before the merge: Error: of something else\)\n/,
+          /- 1 that failed on GitHub[^\n]* green there before the merge[^\n]*\n[^\n]*b\.test\.ts > builds: Error: builds on Linux\n- 2 that failed on GitHub[^\n]*--dropped[^\n]*\n[^\n]*a\.test\.ts::adds: Error: adds on Linux \(before the merge: Error: of something else, by a name that two tests share\)\n[^\n]*a\.test\.ts::adds: Error: of something else \(/,
         );
         expect(sorted).not.toContain("cannot be told");
-        expect(sorted.match(/- \[ \] 1 failures only GitHub saw/g)).toHaveLength(2);
+        expect(sorted.match(/- \[ \] [12] failures only GitHub saw/g)).toHaveLength(2);
 
         const green = { [adds]: { adds: "passed" }, [builds]: { builds: "passed", ...loose } };
         onGitHub([{ ...job, files: { ...known, ...green } }]);
@@ -1524,13 +1525,17 @@ GitHub's Mac 3 still waits for a runner: not read, its files run here.
     mergedRepo(({ verify, onGitHub }) => {
       const files = { ...must, "pkgs/a/a.test.ts": { adds: "passed" } };
       const b = "pkgs/b/b.test.ts";
-      onGitHub([{ name: "Packages", files, again: null }], {}, "HEAD^1");
+      const mac = { name: "Mac 1", files: {}, runner: "macos-26" };
+      const loose = { name: "Server 1", files, homeless: "Error: loose" };
+      onGitHub([{ name: "Packages", files, again: null }, loose, mac], {}, "HEAD^1");
       onGitHub([{ name: "Packages", files, again: { [b]: { builds: "failed: no inotify" } } }]);
       const red = verify([]);
       expect(red.status, red.out).toBe(1);
       expect(red.out).toContain(
-        "\nIt lacks something: GitHub's Packages (pkgs_b) wrote no report. A rerun can bring it back: read https://github.com/someone/fork/actions/runs/8/job/800, then gh run rerun 8 --failed -R someone/fork, and verify --resume once it has ended.\n",
+        "\nIt is not whole: GitHub's Packages (pkgs_b) wrote no report. A rerun may mend that: read https://github.com/someone/fork/actions/runs/8/job/800, then gh run rerun 8 --failed -R someone/fork, and verify --resume once it has ended.\n",
       );
+      // Its Mac's job is none to read, and an error in words of its own is compared by them.
+      expect(red.out.match(/It is not whole/g)).toHaveLength(1);
       expect(owed(red.out)).toContain("- [ ] 1 failures only GitHub saw, listed above");
       const line = `\n  - [ ] ${b}::builds: Error: no inotify\n`;
       expect(suiteOf(red.out)).toContain(line);

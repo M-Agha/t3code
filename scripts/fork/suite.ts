@@ -702,7 +702,7 @@ export const togetherAsker =
 export interface SuiteResult {
   readonly sorted: ReturnType<typeof sortFailures>;
   readonly files: ReadonlyMap<string, FileRun>;
-  /** This Mac's part of it: its units and the lone runs. */
+  /** The lone run here of each file that failed. */
   readonly here: Report;
   /** The package that ran a file. */
   readonly packageOf: (file: string) => string | null;
@@ -748,13 +748,12 @@ export const suiteOf = async (options: {
   return {
     sorted: sortFailures(failing, alone, atTarget, github),
     files,
-    here: joinReports([
-      reported,
-      ...failing.flatMap((its) => {
+    here: joinReports(
+      failing.flatMap((its) => {
         const again = alone[keyOf(its)] ?? null;
         return again === null ? [] : [{ [its.file]: again }];
       }),
-    ]),
+    ),
     packageOf: (file) => runs.find((one) => one.file === file)?.pkg ?? null,
     unread: units.flatMap(({ id, run }) => looseEnds(run).map((said) => ({ id, said }))),
     neverRan: expected.filter((file) => reported[file] === undefined && isLeftBy(github[file])),

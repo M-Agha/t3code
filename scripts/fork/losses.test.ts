@@ -95,6 +95,8 @@ describe("--dropped", () => {
       "a.ts",
       "b.ts",
       "a.test.ts::works",
+      // It takes what the one above it takes, so neither is idle.
+      "a.test.ts::api > works",
       "a.test.ts::runs",
       "b",
       "a > works",
