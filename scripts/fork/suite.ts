@@ -8,7 +8,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { fail, git, lines, ROOT_DIR } from "./git.ts";
-import { lost, ran, union } from "./losses.ts";
+import { inBoth, lost, ran, union } from "./losses.ts";
 import { FORMAT, type FileRun, type Written } from "./report.ts";
 
 const WEB = "@t3tools/web";
@@ -761,7 +761,14 @@ export const suiteOf = async (options: {
     const lone =
       again === null || run.errors.length > 0
         ? again
-        : { ...again, passed: [], ran: again.failed.map(({ test }) => test) };
+        : {
+            ...again,
+            passed: [],
+            ran: inBoth(
+              ran(again),
+              again.failed.map(({ test }) => test),
+            ),
+          };
     files.set(its.file, joinRuns(files.get(its.file), lone === null ? run : joinRuns(run, lone)));
   }
   // Two packages can run one file, each with tests that the other does not have.

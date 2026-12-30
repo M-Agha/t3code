@@ -1329,6 +1329,7 @@ describe("the verdict on what the table leaves out", () => {
   });
   it("takes one green row of two that share a name, in the lone run, for no green run of both", async () => {
     const row = run({ passed: ["row"], failed: [{ test: "row", message: "Error: no" }] });
+    const lone = run({ passed: ["row"] });
     const [ran, not] = [run({ passed: ["row", "row"] }), run({ skipped: ["row", "row"] })];
     const { broken } = await verdictOf({
       ...rest,
@@ -1336,7 +1337,7 @@ describe("the verdict on what the table leaves out", () => {
         ...suite,
         files: new Map([[other, { ...row, skipped: not.skipped }]]),
         here: { [other]: row },
-        alone: { [other]: row },
+        alone: { [other]: lone },
       },
       ci: ciOf({ [other]: not }),
       old: ciOf({ [other]: ran }),
