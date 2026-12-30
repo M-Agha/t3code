@@ -1133,6 +1133,10 @@ it("a send T3 refuses leaves the draft as it was, with T3's reason alone", async
   await vi.waitFor(() => expect(app.draft()).toBe("Q4: yes\nKeep this"));
   expect(page.getByText("Not sent", { exact: true }).elements()).toHaveLength(0);
   expect(sentTexts()).toHaveLength(1);
+
+  // Unanswered, the first send gives up after a minute, and its toast lies over a later test.
+  await rejectPendingCommand("The provider is unavailable.");
+  await expect.element(page.getByText("Message not sent", { exact: true })).toBeVisible();
 });
 
 // No fake environment makes the composer refuse without a word, so its handle is faked here.
@@ -1229,6 +1233,10 @@ it("Send draft waits for its send in flight, so a next answer cannot overtake it
   app.setDraft("Q5: only on main");
   await expect.element(page.getByText("1 answer", { exact: true })).toBeVisible();
   await expect.element(sendDraft()).toBeDisabled();
+
+  // Answered here, so that its toast goes with this app and not over a later test.
+  await rejectPendingCommand("The provider is unavailable.");
+  await expect.element(page.getByText("Message not sent", { exact: true })).toBeVisible();
 });
 
 it("the Tracker's shortcut opens it, and closes the panel while it shows", async () => {
