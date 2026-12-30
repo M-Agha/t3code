@@ -310,6 +310,8 @@ if (args[0] === "i") {
         if (how === "strays" && alone) homeless.push("Error: loose");
         // The same, but only where another file is named beside it.
         if (how === "litters" && named.length > 1) homeless.push("Error: loose");
+        // And in every run.
+        if (how === "leaves") homeless.push("Error: loose");
         const test = [...group, title].join(" > ");
         // gated is skipped where the checkout holds a file \`gate\`.
         if (fails) run.failed.push({ test, message: "Error: " + (how === "why" ? why() : title) });
