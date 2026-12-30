@@ -300,26 +300,23 @@ it("passes", () => {});`,
     expect(files).toEqual({
       "a.test.ts": { passed: ["passes"], skipped: [], failed: [], errors: [] },
     });
-    // Vitest's own places follow: it called the file.
+    // Vitest called the file, and its own places are left out: they are another version's elsewhere.
     expect(homeless).toEqual([
-      expect.stringMatching(
-        /^TypeError: lost \(line 2 of setup\.ts, [^\n]*\)\n {2}bad: \[Function: get\]\n {2}type: 'Unhandled Error'$/,
-      ),
+      "TypeError: lost (line 2 of setup.ts)\n  bad: [Function: get]\n  type: 'Unhandled Error'",
     ]);
     expect(status).toBe(1);
   });
   it("names the places of an error in a module that Node loads itself, whose frames are file URLs", () => {
     const { homeless } = report({
       "vite.config.ts": 'export default { test: { globalSetup: "setup.ts" } };',
-      "node_modules/native.mjs": `export const one = () => new Error("same words");
+      "native.mjs": `export const one = () => new Error("same words");
 
 export const two = () => new Error("same words");`,
-      "setup.ts": `import { one, two } from "./node_modules/native.mjs";
+      "setup.ts": `import { createRequire } from "node:module";
+const { one, two } = createRequire(import.meta.url)("./native.mjs");
 export default ({ vitest }) => {
   for (const make of [one, two]) {
-    const error = make();
-    error.stack = error.stack.split("\\n").slice(0, 2).join("\\n");
-    vitest.state.catchError(error, "Unhandled Error");
+    vitest.state.catchError(make(), "Unhandled Error");
   }
 };`,
       "a.test.ts": `${IMPORTS}
@@ -328,7 +325,7 @@ it("passes", () => {});`,
     expect(homeless).toEqual(
       [1, 3].map(
         (line) =>
-          `Error: same words (line ${line} of node_modules/native.mjs)\n  type: 'Unhandled Error'`,
+          `Error: same words (line ${line} of native.mjs, 5 of setup.ts)\n  type: 'Unhandled Error'`,
       ),
     );
   });
