@@ -23,6 +23,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   ArrowUpRightIcon,
   BotIcon,
+  CheckIcon,
   ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -58,6 +59,7 @@ import { readThreadShell } from "~/state/entities";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { countUse } from "~/forkUse";
 import { useDeadlinePassed } from "~/hooks/useDeadline";
+import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { useRelativeTimeState } from "~/hooks/useRelativeTimeState";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import ChatMarkdown from "~/components/ChatMarkdown";
@@ -392,6 +394,19 @@ interface QuestionCardView {
 // session, never pruned (drop a thread's entry when its view closes if it grows).
 const useQuestionCardViews = create<Record<string, QuestionCardView>>()(() => ({}));
 
+/**
+ * On the card's own width (`ComposerBanner.Root` is the container), below what one row needs: the label
+ * (32 px), One-way (60), three key words (90), a third for the question, the pager and three buttons
+ * (224), and the space around them. In rem, so that it grows with the text.
+ */
+const NARROW_CARD_GONE = "pointer-coarse:@max-[36.5rem]:hidden";
+/** The dots before what goes, and the copies beside Blocks: one width for the three, so nothing leaves before its copy shows. */
+const NARROW_CARD_DOTS_GONE =
+  "pointer-coarse:@max-[36.5rem]:*:data-[slot=composer-banner-separator]:hidden";
+const NARROW_CARD_SHOWN = "hidden pointer-coarse:@max-[36.5rem]:inline-flex";
+/** How long after the card opened a press still counts as the double tap's second, in ms: as long as a phone waits for one. */
+const OPENING_MS = 400;
+
 /** The composer's open questions, one at a time, built like T3's AskUserQuestion panel. */
 function QuestionPanel(props: {
   readonly questions: readonly [ThreadDecisionQuestion, ...ThreadDecisionQuestion[]];
@@ -428,6 +443,10 @@ function QuestionPanel(props: {
   const collapsed = view.collapsed;
   const setCurrentLabel = (label: string) => setView({ ...view, label });
   const setCollapsed = (next: boolean) => setView({ ...view, collapsed: next });
+  // The open card's foot, or its last answer, stands where the closed row was, so a double tap's second
+  // tap lands on it. Judged by when the press began, and a key's click (`detail` 0) always answers.
+  const openedAt = useRef(-Infinity);
+  const pressCameWithOpening = useRef(false);
   const question = questions.find((q) => q.label === view.label) ?? questions[0];
   const shownView = view === stored ? null : { askedAt, label: question.label, collapsed };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records the view a newer asking first shows, so a later change to the earlier questions cannot move it
@@ -475,9 +494,6 @@ function QuestionPanel(props: {
     );
     if (next !== undefined) setCurrentLabel(next);
   };
-  // From two questions up, as the transcript mod draws its "yes to all": one Accept line per question
-  // the draft leaves open, so it is disabled with nothing to add.
-  const yesToAllShown = questions.length > 1;
   const yesToAll = answerLines(questions, "accept", actions.inDraft);
   const yesToAllInsert =
     yesToAll.length === 0 || !actions.canOperate
@@ -493,23 +509,102 @@ function QuestionPanel(props: {
   const openTracker =
     props.earlier > 0 ? `Open Tracker (+${props.earlier} earlier)` : "Open Tracker";
   const toggleName = collapsed ? `Show ${question.label}` : `Hide ${question.label}`;
-  // Fork (Tundra on the phone): no control lies over the label, so a tap meant to toggle the card
-  // never answers (FORK.md, "The question card on a phone"). Closed: no Yes to all on touch or
-  // under 480 px, no pager under 480 px. Under 480 px an open card, or one with In draft or Drop
-  // and Keep, puts its controls on their own row.
-  const closedOnTouch = collapsed ? "pointer-coarse:hidden max-[479px]:hidden" : undefined;
-  const closedOnPhone = collapsed ? "max-[479px]:hidden" : undefined;
+  // Fork (Tundra on the phone): the head is one row of 44 px, T3's own, and no control lies over its
+  // label, so a tap meant to toggle the card never answers (FORK.md, "The question card on a phone").
+  // Under 480 px what the row has no room for stands in the open card.
+  const phone = useMediaQuery({ max: 480 });
   const stale = useQuestionStale(question);
-  // Beside long key words the closed card's question had no room: on touch it has a line of its own.
-  const questionBelow = collapsed && question.keyWords !== "";
-  const controlsOnOwnRow = !collapsed || choice !== undefined || stale;
+  const drafted = choice !== undefined;
+  const draftedRow = phone && collapsed && drafted;
+  const staleRow = phone && collapsed && stale && !drafted;
   const dismissName = `Dismiss ${question.label} without answering (tells the agent nothing)`;
+  const dismissing = actions.dismiss.isPending(props.threadRef, question);
+  const several = questions.length > 1;
+  // From 480 px up a finger's row can still be too narrow, as on an upright iPad beside the sidebar: then
+  // the key words go, and with a stale or drafted question's controls the notes too (NARROW_CARD_GONE).
+  const crowded = !phone && (several || stale);
+  const badgeLeaves = question.oneWay && (phone || (crowded && (stale || drafted)));
+  const goneWhenNarrow = crowded ? NARROW_CARD_GONE : undefined;
+  // From two questions up, as the transcript mod draws its "yes to all": one Accept line per question
+  // the draft leaves open, so it is disabled with nothing to add. Never on a closed card a finger opens.
+  const answersInBulk = several ? (
+    <Button
+      size="xs"
+      variant="ghost-muted"
+      className={cn("me-1", collapsed && !phone && "pointer-coarse:hidden")}
+      disabled={yesToAllInsert === undefined}
+      aria-label="Yes to all (adds to your message)"
+      onClick={yesToAllInsert}
+    >
+      Yes to all
+    </Button>
+  ) : null;
+  const count = several ? (
+    <ComposerBanner.Count>
+      {index + 1}/{questions.length}
+    </ComposerBanner.Count>
+  ) : null;
+  // Beside Drop and Keep they would leave a narrow closed row no question; the count stays.
+  const arrowsLeave = collapsed && stale && !phone ? NARROW_CARD_GONE : undefined;
+  const previous = several ? (
+    <Button
+      size="icon-xs"
+      variant="ghost"
+      className={arrowsLeave}
+      aria-label={gt`Previous question`}
+      disabled={index === 0}
+      onClick={() => goTo(index - 1)}
+    >
+      <ChevronLeftIcon className="size-3.5" />
+    </Button>
+  ) : null;
+  const next = several ? (
+    <Button
+      size="icon-xs"
+      variant="ghost"
+      className={arrowsLeave}
+      aria-label={gt`Next question`}
+      disabled={index === questions.length - 1}
+      onClick={() => goTo(index + 1)}
+    >
+      <ChevronRightIcon className="size-3.5" />
+    </Button>
+  ) : null;
+  const staleControls = stale ? (
+    <StaleControls
+      question={question}
+      threadRef={props.threadRef}
+      canOperate={actions.canOperate && !drafted}
+      onDrop={dismiss}
+    />
+  ) : null;
+  // At the end of the Context line it has the room for its name.
+  const trackerNamed = phone && question.context !== null;
+  const tracker = (
+    <SharedTooltipTrigger
+      render={
+        <Button
+          size={trackerNamed ? "xs" : "icon-xs"}
+          variant={trackerNamed ? "ghost-muted" : "ghost"}
+          aria-label={openTracker}
+          onClick={props.onOpenPanel}
+        />
+      }
+      label={openTracker}
+    >
+      {trackerNamed ? "Tracker" : null}
+      <PanelRightIcon className="size-3.5" />
+    </SharedTooltipTrigger>
+  );
   // One collapse control under the whole row: FORK.md, "Questions and decisions", Display.
   return (
     <Collapsible
       open={!collapsed}
-      onOpenChange={(open) => {
-        if (open) countUse("question-card-open");
+      onOpenChange={(open, { event }) => {
+        if (open) {
+          countUse("question-card-open");
+          openedAt.current = event.timeStamp;
+        }
         setCollapsed(!open);
       }}
       data-thread-decision={question.label}
@@ -518,7 +613,7 @@ function QuestionPanel(props: {
       aria-keyshortcuts={optionKeys}
       onKeyDown={focusOption}
     >
-      <ComposerBanner.Row className="relative rounded-xl px-4 py-1.5 hover:bg-foreground/5">
+      <ComposerBanner.Row className="relative rounded-xl px-4 py-1.5 hover:bg-foreground/5 max-[480px]:min-h-[44px] max-[480px]:py-0 pointer-coarse:min-h-[44px] pointer-coarse:py-0 pointer-coarse:pe-2">
         <CollapsibleTrigger
           ref={toggleRef}
           aria-label={toggleName}
@@ -531,20 +626,36 @@ function QuestionPanel(props: {
         <ComposerBanner.Content
           className={cn(
             "pointer-events-none overflow-hidden",
-            controlsOnOwnRow && "max-[479px]:col-span-full",
-            questionBelow && "pointer-coarse:flex-wrap pointer-coarse:gap-y-0",
+            // The dot before the key words goes with them; the question's own stands in a wrapper.
+            crowded && NARROW_CARD_DOTS_GONE,
           )}
         >
           <span className="shrink-0 font-medium text-foreground">{question.label}</span>
-          {question.keyWords === "" ? null : (
+          {draftedRow ? (
+            <>
+              <ComposerBanner.Separator />
+              <span className="flex shrink-0 items-center gap-1 text-tracker-draft">
+                <CheckIcon aria-hidden className="size-3" />
+                In draft
+              </span>
+            </>
+          ) : null}
+          {staleRow ? (
+            <>
+              <ComposerBanner.Separator />
+              <span className="min-w-0 truncate text-warning-foreground">Stale: drop or keep?</span>
+            </>
+          ) : null}
+          {question.keyWords === "" || (phone && collapsed) ? null : (
             <>
               <ComposerBanner.Separator />
               <span
+                dir="auto"
                 className={cn(
                   "min-w-0 truncate",
-                  questionBelow && "pointer-coarse:max-w-max pointer-coarse:flex-1",
-                  // An asked question's key words are its title.
-                  question.origin === "tool"
+                  goneWhenNarrow,
+                  // An asked question's key words are its title. On a phone they read as T3's header.
+                  question.origin === "tool" && !phone
                     ? "font-medium text-foreground"
                     : "text-muted-foreground",
                 )}
@@ -553,17 +664,26 @@ function QuestionPanel(props: {
               </span>
             </>
           )}
-          {question.oneWay ? <OneWayBadge /> : null}
-          {collapsed ? (
+          {question.oneWay && !phone ? (
+            <OneWayBadge className={badgeLeaves ? NARROW_CARD_GONE : undefined} />
+          ) : null}
+          {collapsed && !staleRow ? (
             <>
-              <span className={questionBelow ? "contents pointer-coarse:hidden" : "contents"}>
+              {/* In a wrapper the dot keeps its own margins, which Content takes from its children. */}
+              {phone ? (
                 <ComposerBanner.Separator />
-              </span>
+              ) : (
+                <span className="contents">
+                  <ComposerBanner.Separator />
+                </span>
+              )}
               {/* One plain line, so the markdown's code ticks are dropped rather than shown raw. */}
               <span
+                dir="auto"
                 className={cn(
                   "min-w-0 flex-1 truncate text-secondary-label",
-                  questionBelow && "min-w-1/3 pointer-coarse:basis-full",
+                  // Beside long key words it keeps a third of the row.
+                  question.keyWords !== "" && "min-w-1/3",
                 )}
               >
                 {question.question.replaceAll("`", "")}
@@ -575,85 +695,52 @@ function QuestionPanel(props: {
           className={cn(
             "pointer-events-none relative flex-nowrap gap-0 *:[button]:pointer-events-auto",
             COARSE_POINTER_BUTTON_TARGETS,
-            controlsOnOwnRow &&
-              "max-[479px]:col-span-full max-[479px]:row-start-2 max-[479px]:flex-wrap",
           )}
         >
-          {choice === undefined ? null : (
-            <span className="px-1.5 text-muted-foreground">In draft</span>
-          )}
-          <StaleControls
-            question={question}
-            threadRef={props.threadRef}
-            canOperate={actions.canOperate && choice === undefined}
-            onDrop={dismiss}
-          />
-          {yesToAllShown ? (
-            <Button
-              size="xs"
-              variant="ghost-muted"
-              className={cn("me-1", closedOnTouch)}
-              disabled={yesToAllInsert === undefined}
-              aria-label="Yes to all (adds to your message)"
-              onClick={yesToAllInsert}
-            >
-              Yes to all
-            </Button>
-          ) : null}
-          {questions.length > 1 ? (
+          {phone ? (
+            draftedRow ? null : (
+              count
+            )
+          ) : (
             <>
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                aria-label={gt`Previous question`}
-                className={closedOnPhone}
-                disabled={index === 0}
-                onClick={() => goTo(index - 1)}
-              >
-                <ChevronLeftIcon className="size-3.5" />
-              </Button>
-              <ComposerBanner.Count className={closedOnPhone}>
-                {index + 1}/{questions.length}
-              </ComposerBanner.Count>
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                aria-label={gt`Next question`}
-                className={closedOnPhone}
-                disabled={index === questions.length - 1}
-                onClick={() => goTo(index + 1)}
-              >
-                <ChevronRightIcon className="size-3.5" />
-              </Button>
+              {drafted ? (
+                <span className={cn("px-1.5 text-muted-foreground", !collapsed && goneWhenNarrow)}>
+                  In draft
+                </span>
+              ) : null}
+              {stale ? (
+                <StaleNote className={!collapsed || drafted ? NARROW_CARD_GONE : undefined} />
+              ) : null}
+              {staleControls}
+              {answersInBulk}
+              {previous}
+              {count}
+              {next}
             </>
-          ) : null}
+          )}
           <ComposerBanner.ToggleIcon expanded={!collapsed} />
-          <SharedTooltipTrigger
-            render={
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                aria-label={openTracker}
-                onClick={props.onOpenPanel}
-              />
-            }
-            label={openTracker}
-          >
-            <PanelRightIcon className="size-3.5" />
-          </SharedTooltipTrigger>
-          <ComposerBanner.Dismiss
-            aria-label={dismissName}
-            title={dismissName}
-            disabled={
-              !actions.canOperate ||
-              choice !== undefined ||
-              actions.dismiss.isPending(props.threadRef, question)
-            }
-            onClick={dismiss}
-          />
+          {phone ? null : tracker}
+          {draftedRow ? null : (
+            <ComposerBanner.Dismiss
+              aria-label={dismissName}
+              title={dismissName}
+              disabled={!actions.canOperate || drafted || dismissing}
+              onClick={dismiss}
+            />
+          )}
         </ComposerBanner.Actions>
       </ComposerBanner.Row>
-      <CollapsiblePanel>
+      <CollapsiblePanel
+        onPointerDownCapture={(event) => {
+          pressCameWithOpening.current =
+            event.pointerType !== "mouse" && event.timeStamp - openedAt.current < OPENING_MS;
+        }}
+        onClickCapture={(event) => {
+          if (!pressCameWithOpening.current || event.detail === 0) return;
+          event.preventDefault();
+          event.stopPropagation();
+        }}
+      >
         <ComposerBanner.Scroll>
           <ComposerBanner.Body className="ps-6 pe-4 pb-1 wrap-anywhere sm:ps-5.5">
             {/* Every question, context, detail, reason and choice the fork shows renders raw HTML as
@@ -666,7 +753,25 @@ function QuestionPanel(props: {
               lineBreaks
               className="pt-0.5 text-foreground/85"
             />
-            <AskedDetails question={question} cwd={props.cwd} threadRef={props.threadRef} />
+            <AskedDetails
+              question={question}
+              cwd={props.cwd}
+              threadRef={props.threadRef}
+              notes={
+                badgeLeaves || stale ? (
+                  <span
+                    className={cn(
+                      "me-2 items-center gap-2",
+                      phone ? "inline-flex" : NARROW_CARD_SHOWN,
+                    )}
+                  >
+                    {badgeLeaves ? <OneWayBadge /> : null}
+                    {stale ? <StaleNote /> : null}
+                  </span>
+                ) : null
+              }
+              contextEnd={phone ? tracker : null}
+            />
             <div ref={optionsRef} className="-ms-2 mt-1.5 sm:-ms-1.5">
               <QuestionChoices
                 question={question}
@@ -682,6 +787,26 @@ function QuestionPanel(props: {
             </div>
           </ComposerBanner.Body>
         </ComposerBanner.Scroll>
+        {phone && (several || stale || question.context === null) ? (
+          <div
+            data-thread-decision-foot
+            className={cn(
+              // One row; it wraps only where a large text, or every control at once, has no room.
+              "flex flex-wrap items-center ps-4 pe-4 pointer-coarse:pe-2",
+              COARSE_POINTER_BUTTON_TARGETS,
+            )}
+          >
+            {/* First, so that it does not slide under the finger once Drop has gone. */}
+            {answersInBulk}
+            {staleControls}
+            {/* The pager last, so that Next stays under the finger from question to question. */}
+            <span className="ms-auto flex">
+              {question.context === null ? tracker : null}
+              {previous}
+              {next}
+            </span>
+          </div>
+        ) : null}
       </CollapsiblePanel>
     </Collapsible>
   );
@@ -690,6 +815,8 @@ function QuestionPanel(props: {
 /** An asked question's context (t3_question's `ask`), collapsed until shown. */
 function AskedContext(props: {
   readonly text: string;
+  /** A control at the end of its line: the card's Open Tracker on a phone. */
+  readonly end?: ReactNode;
   readonly cwd: string | undefined;
   readonly threadRef: ScopedThreadRef;
 }) {
@@ -697,20 +824,29 @@ function AskedContext(props: {
   const id = useId();
   return (
     <div className="-ms-2 mt-1 sm:-ms-1.5">
-      <Button
-        size="xs"
-        variant="ghost-muted"
-        aria-expanded={shown}
-        aria-controls={id}
-        onClick={() => setShown(!shown)}
+      <div
+        className={
+          props.end == null
+            ? undefined
+            : cn("flex items-center justify-between", COARSE_POINTER_BUTTON_TARGETS)
+        }
       >
-        {shown ? (
-          <ChevronDownIcon className="size-3.5" />
-        ) : (
-          <ChevronRightIcon className="size-3.5" />
-        )}
-        Context
-      </Button>
+        <Button
+          size="xs"
+          variant="ghost-muted"
+          aria-expanded={shown}
+          aria-controls={id}
+          onClick={() => setShown(!shown)}
+        >
+          {shown ? (
+            <ChevronDownIcon className="size-3.5" />
+          ) : (
+            <ChevronRightIcon className="size-3.5" />
+          )}
+          Context
+        </Button>
+        {props.end}
+      </div>
       {shown ? (
         <div id={id}>
           <ChatMarkdown
@@ -727,9 +863,14 @@ function AskedContext(props: {
   );
 }
 
-function OneWayBadge() {
+function OneWayBadge(props: { readonly className?: string | undefined }) {
   return (
-    <span className="shrink-0 rounded-sm bg-warning-surface px-1 text-xs font-medium text-warning-foreground">
+    <span
+      className={cn(
+        "shrink-0 rounded-sm bg-warning-surface px-1 text-xs font-medium text-warning-foreground",
+        props.className,
+      )}
+    >
       One-way
     </span>
   );
@@ -743,10 +884,16 @@ function useQuestionStale(question: ThreadDecisionQuestion): boolean {
   return useDeadlinePassed(question.staleAfter === null ? null : Date.parse(question.staleAfter));
 }
 
-/**
- * "stale?" on an open question past its `staleAfter`, on the card and its Tracker row: Drop is the
- * row's Dismiss (`onDrop`), Keep holds it open N more days. Neither reaches the agent.
- */
+/** An open question past its `staleAfter`, on the card and its Tracker row. */
+function StaleNote(props: { readonly className?: string | undefined }) {
+  return (
+    <span className={cn("shrink-0 text-xs font-medium text-warning-foreground", props.className)}>
+      stale?
+    </span>
+  );
+}
+
+/** A stale question's Drop, its Dismiss (`onDrop`), and Keep, N more days open. Neither reaches the agent. */
 function StaleControls(props: {
   readonly question: ThreadDecisionQuestion;
   readonly threadRef: ScopedThreadRef;
@@ -754,12 +901,9 @@ function StaleControls(props: {
   readonly onDrop: () => void;
 }) {
   const { question, threadRef } = props;
-  const stale = useQuestionStale(question);
   const keep = useAtomCommand(serverEnvironment.keepThreadDecision, { reportFailure: true });
-  if (!stale) return null;
   return (
     <>
-      <span className="shrink-0 text-xs font-medium text-warning-foreground">stale?</span>
       <Button
         size="xs"
         variant="ghost"
@@ -792,19 +936,24 @@ function AskedDetails(props: {
   readonly question: ThreadDecisionQuestion;
   readonly cwd: string | undefined;
   readonly threadRef: ScopedThreadRef;
+  /** Beside Blocks, on a card whose head has no room for them. */
+  readonly notes?: ReactNode;
+  readonly contextEnd?: ReactNode;
 }) {
-  const { question } = props;
+  const { question, notes = null } = props;
   return (
     <>
-      {question.blocks === null ? null : (
+      {question.blocks === null && notes === null ? null : (
         <p className="mt-1 text-xs text-muted-foreground wrap-anywhere">
-          Blocks: {question.blocks}
+          {notes}
+          {question.blocks === null ? null : <span>Blocks: {question.blocks}</span>}
         </p>
       )}
       {question.context === null ? null : (
         <AskedContext
           key={question.label}
           text={question.context}
+          end={props.contextEnd}
           cwd={props.cwd}
           threadRef={props.threadRef}
         />
@@ -1200,6 +1349,7 @@ function QuestionRow(props: {
   const gt = useGT();
   const focusAfter = useContext(FocusAfterContext);
   const drafted = actions.inDraft[question.label] !== undefined;
+  const stale = useQuestionStale(question);
   const line = drafted ? draftLineOf(actions.draft, question, props.open) : null;
   // Accept and Not a decision keep focus in the panel, on the row's Edit once it is drafted.
   const answer = (text: string) => {
@@ -1288,14 +1438,19 @@ function QuestionRow(props: {
           <span className="ms-auto shrink-0 text-xs font-medium text-tracker-draft">In draft</span>
         ) : (
           <span className="ms-auto flex shrink-0 items-center">
-            <StaleControls
-              question={question}
-              threadRef={props.threadRef}
-              canOperate={
-                actions.canOperate && !actions.dismiss.isPending(props.threadRef, question)
-              }
-              onDrop={dismissRow}
-            />
+            {stale ? (
+              <>
+                <StaleNote />
+                <StaleControls
+                  question={question}
+                  threadRef={props.threadRef}
+                  canOperate={
+                    actions.canOperate && !actions.dismiss.isPending(props.threadRef, question)
+                  }
+                  onDrop={dismissRow}
+                />
+              </>
+            ) : null}
           </span>
         )}
       </div>

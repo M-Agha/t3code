@@ -242,6 +242,7 @@ reasons are the ones they accepted.
 | `(fork) alerts: a device looks for a new alerts worker each time Tundra opens`                        | Phone alerts                  |
 | `(fork) alerts: a look for a new worker that fails is logged, and the marks are smaller`              | Phone alerts                  |
 | `(fork) tests: a first click on a slow runner has five seconds to be heard, not one`                  | Tundra on the phone           |
+| `(fork) phone: the question card's head is one row, as T3's own question's`                           | Tundra on the phone           |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -962,7 +963,7 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   Accept: <pick> (its reason below it; none for a fact question, whose pick is empty: `splitQuestion`
   maps `shapeOf`'s missing pick and reason to ""), Answer… and Not a decision. The selected row follows the draft
   (`questionsClosedByDraft`, the server's fallback rules `closingFor`: "go with your picks", or a
-  question's own part of the draft reading as its Accept line in any case, selects Accept) and the header says "In draft". Accept and Not a decision move to
+  question's own part of the draft reading as its Accept line in any case, selects Accept) and the header says "In draft" (on a phone, the closed card's). Accept and Not a decision move to
   the next question the draft does not close, only once the composer took the line; Answer… stays
   (its bare `Qn: ` is a place to type: while the server's reader, `closingFor` on the whole draft,
   leaves it open, the draft state reads it as Answer chosen, even beside "go with your picks", and
@@ -4103,31 +4104,31 @@ is not Safari: what only a device can show is in each item.
   it. Tests: `composer-logic.fork.test.ts`, "on %s, Enter with a key code…" (an Android
   phone, an iPad's own keyboard); `ComposerPromptEditorTiptap.android.browser.test.tsx`, real key presses on
   ProseMirror's Android path. Device only: the phone's own keyboard, and a Bluetooth one.
-- **The question card on a phone.** The card's toggle covers its whole row under its controls
-  ("Questions and decisions", Display), so wherever a control lay under the label, a tap meant to
-  open or close the card answered instead: at 412 px the open card's "Q1 · retry cap" lay under Yes
-  to all, so closing it added every pick, and on an upright iPad the middle of the closed card was
-  Yes to all. Now no control lies under the label or key words, in any state. The label clips
-  (`overflow-hidden`) rather than run under the controls, and the key words truncate only when they
-  do not fit. Long key words left a closed card's question no room (0 px at every width), so on a
-  touch screen the question has a second line in the same 44 px, and with a mouse it keeps a third of
-  the one line. A closed card drops Yes to all on a touch screen and under 480 px, and the pager
-  under 480 px (`closedOnTouch`, `closedOnPhone`). Under 480 px, an open card, or a closed one with more than its toggles ("In draft", a stale
-  question's Drop and Keep), puts its controls on a row of their own under the label, and that row
-  wraps rather than run off the card (`controlsOnOwnRow`). A Tracker question's buttons wrap on a phone,
-  and on a touch screen the second line then starts 16 px on: Dismiss took half of Not a decision. On a touch screen the answers (`OPTION_ROW`:
-  Accept, Answer…, Not a decision, an asked question's options) are 44 px tall. Tests:
-  `ThreadDecisions.question-panel.browser.test.tsx`, "at $size.width px the card's label lies clear
-  of its controls ($state)" (360 and 412 px; closed, closed with In draft, closed with Drop and Keep,
-  open with one question, open with several, open with In draft, open with Drop and Keep; the label
-  clear of every control, every control and note inside the card, the key words at least 24 px
-  wide), "at a 21 px root font on a 360 px phone, the open card with Drop and Keep keeps its row
-  inside", "on a phone a tap on the open card's key words closes it and adds nothing", "on a phone
-  the open card's answers are 44 px tall", "on a phone the open card brings back Yes to all and the
-  pager", "on a phone the closed card shows its key words whole", "%s long key words leave the
-  closed card its question", "on a phone the closed card's One-way badge stands beside its short key words" and "on an upright iPad a tap on the
-  middle of the closed card opens it". On a closed stale card the middle is Keep, a visible button
-  (the lead's ruling, round 2); the tests open a card on its label.
+- **The question card on a phone.** Under 480 px, at any pointer (`phone` in `QuestionPanel`), the
+  card's head is one row of 44 px, T3's own question's (the owner, 2026-12-30: two rows take "screen
+  real estate from an already small space"). Open: `Q4 · key words`. Closed: `Q4 · the question`;
+  `Q4 · ✓ In draft · the question`, without the ✕, which does nothing then; or, open for three days,
+  `Q4 · Stale: drop or keep?`. The rest stands in the open card: One-way and "stale?" beside Blocks,
+  the Tracker's button on the Context line, and in a foot, drawn only when it holds one, Yes to all,
+  Drop, Keep, the pager (last, so Next stays under the finger) and, with no Context, the Tracker's
+  button. At 360 px a stale one of several without Context needs a second line there. From 480 px up
+  a mouse's card is as it was. A finger's row is the Mac's, 44 px tall, closed without Yes to all,
+  and the card's own width decides, in CSS (`NARROW_CARD_GONE`): too narrow, as on an upright iPad
+  beside the sidebar, the key words of a stale question, or of one of several, go, a closed stale
+  one's arrows, and, beside Drop and Keep or "In draft", One-way; the open card has the notes beside
+  Blocks. Known cuts, on a finger's open card, stale and one of several: its label under about 477
+  px (a screen of 480 to 550 px) and, in the draft too, a few px of One-way from 584 to about 600
+  px.
+  - The card's toggle covers its whole row under its controls ("Questions and decisions", Display), so
+    a control over the label answers a tap meant to close the card: at 412 px that once added every
+    pick, as the label lay under Yes to all. No control lies over the row's words, which clip first.
+  - The open card's foot, or its last answer, stands where the closed row was: a double tap's second
+    tap dropped the question, or drafted every pick. A finger's press that begins within
+    `OPENING_MS` of the opening does nothing there; a mouse and a key act at once.
+  - The answers (`OPTION_ROW`) and every control take 44 px of a finger. A Tracker question's buttons
+    wrap on a phone, the second line 16 px on: Dismiss took half of Not a decision.
+  - Tests: `ThreadDecisions.question-panel.browser.test.tsx`, "at $size.width px the card's head is
+    one row clear of its controls ($state)" and the cases after it.
 - **Settings on a phone.** The owner (2026-12-27), of settings on their phone: "It is very hard to
   read on a phone". Below md (768 px) upstream keeps its nav beside the page as an icon rail; with
   names under the icons (this fork's first try) it took a quarter of a phone. Below md, at any

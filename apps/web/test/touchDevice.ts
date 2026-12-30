@@ -133,6 +133,7 @@ export async function swipe(
     restMs = 0,
     during,
     end = "touchEnd",
+    startedAt = Date.now(),
   }: {
     readonly steps?: number;
     readonly stepMs?: number;
@@ -143,10 +144,12 @@ export async function swipe(
     readonly restMs?: number;
     readonly during?: () => void | Promise<void>;
     readonly end?: "touchEnd" | "touchCancel";
+    /** When the finger came down, in epoch ms, for a pause between two that no load stretches. */
+    readonly startedAt?: number;
   } = {},
 ): Promise<void> {
   // Each event says when it happened, so a flick is as fast as asked however slowly CDP answers.
-  let timestamp = Date.now() / 1000;
+  let timestamp = startedAt / 1000;
   const touched = document.elementFromPoint(from.x, from.y);
   const dispatch = (
     type: "touchStart" | "touchMove" | "touchEnd" | "touchCancel",
@@ -230,8 +233,15 @@ export function fingersDown() {
   };
 }
 
+/** For `startedAt`: a time so many ms after this call, between taps that a loaded machine sends late. */
+export const fingerClock = () => {
+  const start = Date.now();
+  return (ms: number) => start + ms;
+};
+
 /** A finger's tap, which the browser makes a click of. */
-export const tap = (point: Point): Promise<void> => swipe(point, point, { steps: 0 });
+export const tap = (point: Point, startedAt = Date.now()): Promise<void> =>
+  swipe(point, point, { steps: 0, startedAt });
 
 /**
  * A finger held on a point until the browser's long press, then lifted: it selects a word, or opens a

@@ -12,7 +12,7 @@ import { splitQuestion } from "@t3tools/shared/sessionKit/decisions";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { type Locator, page, userEvent } from "vite-plus/test/browser";
 
 // The live region's test reads computed styles.
 import "~/index.css";
@@ -45,7 +45,15 @@ import {
   threadWithQuestion,
   userItem,
 } from "../../../test/forkEnvironment";
-import { DESKTOP, emulateDevice, IPAD_PORTRAIT, PHONE, swipe } from "../../../test/touchDevice";
+import {
+  DESKTOP,
+  emulateDevice,
+  IPAD_PORTRAIT,
+  PHONE,
+  swipe,
+  tap,
+  fingerClock,
+} from "../../../test/touchDevice";
 import { toastManager } from "../ui/toast";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { useDraftActions } from "./ThreadDecisions";
@@ -203,6 +211,9 @@ it("Accept adds the answer and moves on; Answer… adds the label and stays", as
   await showCard("Q4");
   await expect.element(accept("Q4", "yes")).toBeVisible();
   await expect.element(page.getByText("1/3")).toBeVisible();
+  // A narrow window with a mouse has the phone's row.
+  const row = page.getByRole("group", { name: "Question Q4" }).element().firstElementChild!;
+  expect(row.getBoundingClientRect().height).toBe(44);
 
   await accept("Q4", "yes").click();
   await vi.waitFor(() => expect(app.draft()).toBe("Q4: yes"));
@@ -213,7 +224,6 @@ it("Accept adds the answer and moves on; Answer… adds the label and stays", as
   await vi.waitFor(() => expect(app.draft()).toBe("Q4: yes\nQ5: "));
   await expect.element(answer("Q5")).toHaveAttribute("aria-pressed", "true");
   await expect.element(page.getByText("2/3")).toBeVisible();
-  await expect.element(page.getByText("In draft", { exact: true })).toBeVisible();
 
   // Back on Q4, the option the draft chose stays selected.
   await page.getByRole("button", { name: "Previous question" }).click();
@@ -1463,6 +1473,34 @@ it("a send's hold keeps the card's question and collapse", async () => {
   await expect.element(page.getByText("2/3")).toBeVisible();
 });
 
+it("a second press on Dismiss while the first is on its way dismisses nothing more", async () => {
+  let release = () => {};
+  const done = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const dismissed: unknown[] = [];
+  using _dismiss = answerRpc(WS_METHODS.threadDecisionsDismiss, (input: never) => {
+    dismissed.push(input);
+    return Effect.promise(() => done);
+  });
+  // Alone, so the card stays on it: with another question it would move on to that one's Dismiss.
+  await using _app = await openThread(
+    threadWithHistory("thread-decision-dismiss-twice", 1),
+    { acceptCommands: true },
+    { questions: [open("Q4", "yes", "it stopped cleanly")] },
+  );
+  await dismissCard("Q4").click();
+  await vi.waitFor(() => expect(dismissed).toHaveLength(1));
+  // The DOM's own click: a locator's would wait for the button to be enabled.
+  (dismissCard("Q4").element() as HTMLButtonElement).click();
+  await expect.element(dismissCard("Q4")).toBeDisabled();
+  release();
+  await expect.element(dismissCard("Q4")).toBeEnabled();
+  // Any number of toasts: a second one is the count's to name.
+  await vi.waitFor(() => expect(page.getByText("Dismissed Q4").elements()).not.toHaveLength(0));
+  expect(dismissed, "dismissals sent").toHaveLength(1);
+});
+
 it("dismissing the card's last question hands focus to the composer", async () => {
   using _dismiss = answerRpc(WS_METHODS.threadDecisionsDismiss, () => Effect.void);
   const thread = threadWithHistory("thread-decision-dismiss-last", 1);
@@ -2390,38 +2428,20 @@ it.each([
   },
 );
 
-// Fork (Tundra on the phone), item 4: the closed card names its question, and a tap opens it.
-it("on a phone the closed card shows its key words whole", async () => {
-  await using _device = await emulateDevice(PHONE);
-  await using _app = await openThread(threadWithHistory("thread-card-phone", 1), undefined, {
-    questions: [
-      { ...open("Q4", "yes", "it stopped cleanly"), keyWords: "retry cap" },
-      open("Q5", "no", "nothing reads it"),
-    ],
-  });
-  const keyWords = page.getByText("retry cap", { exact: true });
-  await expect.element(keyWords).toBeVisible();
-
-  const element = keyWords.element();
-  expect(element.scrollWidth).toBeLessThanOrEqual(element.clientWidth);
-});
-
+// Fork (Tundra on the phone), item 4: the card's head is one row, and a tap on it opens it.
 it.each([
-  ["on a phone", PHONE, true],
   ["on an upright iPad", IPAD_PORTRAIT, true],
   ["with a mouse", { width: 900, height: 900 }, false],
 ] as const)("%s long key words leave the closed card its question", async (where, size, touch) => {
   await using _device = await emulateDevice(size, { touch });
   const thread = threadWithHistory(`thread-card-question-${where.replaceAll(" ", "-")}`, 1);
-  await using _app = await openThread(thread, undefined, {
-    questions: [
-      {
-        ...open("Q4", "yes", "it stopped cleanly"),
-        keyWords:
-          "whether failed uploads are retried after a restart, and for how long they are kept",
-      },
-      open("Q5", "no", "nothing reads it"),
-    ],
+  const asking = {
+    ...open("Q4", "yes", "it stopped cleanly"),
+    keyWords: "whether failed uploads are retried after a restart, and for how long they are kept",
+    oneWay: true,
+  };
+  await using app = await openThread(thread, undefined, {
+    questions: [asking, second],
   });
   const question = page.getByText("Settle Q4?", { exact: true });
   await expect.element(question).toBeVisible();
@@ -2430,40 +2450,33 @@ it.each([
   expect(shown.scrollWidth).toBeLessThanOrEqual(shown.clientWidth);
   const card = page.getByRole("group", { name: "Question Q4" }).element();
   expectLabelClear(card);
-  if (!touch) return;
-  const boxOf = (text: string | RegExp) => page.getByText(text).element().getBoundingClientRect();
-  const [label, keyWords, asked] = [boxOf(/^Q4$/), boxOf(/^whether failed/), boxOf(/^Settle Q4/)];
-  expect(keyWords.top).toBe(label.top);
-  expect(asked.left).toBe(label.left);
-  expect(asked.top).toBe(keyWords.bottom);
-  // 44 px of a finger, and the row's own 6 px above and below.
-  expect(card.getBoundingClientRect().height).toBe(56);
-  const separators = card.querySelectorAll('[data-slot="composer-banner-separator"]');
-  expect([...separators].map((one) => one.getClientRects().length > 0)).toEqual([true, false]);
-});
-
-it("on a phone the closed card's One-way badge stands beside its short key words", async () => {
-  await using _device = await emulateDevice(PHONE);
-  await using _app = await openThread(threadWithHistory("thread-card-one-way", 1), undefined, {
-    questions: [{ ...open("Q4", "yes", "it stopped cleanly"), keyWords: "cap", oneWay: true }],
-  });
-  const keyWords = page.getByText("cap", { exact: true });
+  // One row, of a finger's height or a mouse's.
+  const topOf = (text: RegExp) => page.getByText(text).element().getBoundingClientRect().top;
+  // Upright, an iPad's card has no room for both, and a letter or two of key words says nothing.
+  const keyWords = page.getByText(/^whether failed/);
+  if (touch) await expect.element(keyWords).not.toBeVisible();
+  else expect(topOf(/^whether failed/)).toBe(topOf(/^Q4$/));
+  expect(topOf(/^Settle Q4/)).toBe(topOf(/^Q4$/));
+  expect(card.getBoundingClientRect().height).toBe(touch ? 44 : 36);
+  await expect.element(page.getByText("One-way", { exact: true })).toBeVisible();
+  // The dot before the question keeps its own margins, as it always had here.
+  const dots = [...card.querySelectorAll('[data-slot="composer-banner-separator"]')];
+  expect(
+    dots
+      .filter((dot) => dot.getClientRects().length > 0)
+      .map((dot) => getComputedStyle(dot).marginInlineStart),
+  ).toEqual(touch ? ["4px"] : ["0px", "4px"]);
+  // "In draft" takes room too: the question is still whole, so on the iPad One-way goes.
+  app.setDraft("Q4: yes");
+  await expect.element(page.getByText("In draft", { exact: true })).toBeVisible();
+  // An agent's words may run from right to left, and are cut off at their own end.
+  expect(shown.getAttribute("dir")).toBe("auto");
+  expect(keyWords.element().getAttribute("dir")).toBe("auto");
+  expect(shown.clientWidth, "the question whole").toBeGreaterThanOrEqual(shown.scrollWidth);
+  app.setDraft("");
+  // Alone, without a pager, it has the room for both on an iPad too.
+  await app.push(snapshotFor(thread, { questions: [asking] }));
   await expect.element(keyWords).toBeVisible();
-  const text = document.createRange();
-  text.selectNodeContents(keyWords.element());
-  const badge = keyWords.element().nextElementSibling!.getBoundingClientRect();
-  expect(badge.left - text.getBoundingClientRect().right).toBeLessThanOrEqual(8);
-});
-
-it("on a phone a closed card without key words keeps its question beside the label", async () => {
-  await using _device = await emulateDevice(PHONE);
-  await using _app = await openThread(threadWithHistory("thread-card-no-key-words", 1), undefined, {
-    questions: [{ ...open("Q4", "yes", "it stopped cleanly"), keyWords: "" }],
-  });
-  const question = page.getByText("Settle Q4?", { exact: true });
-  await expect.element(question).toBeVisible();
-  const label = page.getByText(/^Q4$/).element().getBoundingClientRect();
-  expect(question.element().getBoundingClientRect().top).toBe(label.top);
 });
 
 // Fork (FORK.md, "A swipe closes a sheet"). The owner: not from an edge, anywhere on the panel.
@@ -2472,6 +2485,7 @@ it("on a phone a swipe from the middle of the Tracker's list closes it, and up s
   await using _app = await openThread(threadWithHistory("thread-tracker-swipe", 1), undefined, {
     questions: Array.from({ length: 30 }, (_, at) => open(`Q${at + 4}`, "yes", "it is long")),
   });
+  await showCard("Q4");
   await page.getByRole("button", { name: /^Open Tracker/ }).click();
   const view = page.getByLabelText("Tracker view");
   await expect.element(view).toBeVisible();
@@ -2546,37 +2560,70 @@ const longWords = {
   ...open("Q4", "yes", "it stopped cleanly"),
   keyWords: "retry cap for the dead letters",
 };
+const second = open("Q5", "no", "nothing reads it");
+const stale = { staleAfter: "2020-01-01T00:00:00.000Z" } as const;
+const inContext = { context: "The queue drops a letter after three tries." } as const;
+/** State, questions, draft, whether the card is open, and its head as read: "closed" shows no key words. */
 const cardStates = [
-  ["closed", [longWords, open("Q5", "no", "nothing reads it")], "", false],
-  ["closed with In draft", [longWords, open("Q5", "no", "nothing reads it")], "Q4: yes", false],
+  ["closed", [longWords], "", false, "Q4·Settle Q4?"],
+  ["closed with several", [longWords, second], "", false, "Q4·Settle Q4?1/2"],
+  // Stale as well: an answer in the draft is the later word.
   [
-    "closed with Drop and Keep",
-    [
-      { ...longWords, staleAfter: "2020-01-01T00:00:00.000Z" },
-      open("Q5", "no", "nothing reads it"),
-    ],
+    "closed with In draft",
+    [{ ...longWords, ...stale }, second],
+    "Q4: yes",
+    false,
+    "Q4·In draft·Settle Q4?",
+  ],
+  [
+    "closed and stale",
+    [{ ...longWords, ...stale }, second],
     "",
     false,
+    "Q4·Stale: drop or keep?1/2",
   ],
-  ["open with one question", [longWords], "", true],
-  ["open with several", [longWords, open("Q5", "no", "nothing reads it")], "", true],
-  ["open with In draft", [longWords, open("Q5", "no", "nothing reads it")], "Q4: yes", true],
+  ["open with one question", [longWords], "", true, `Q4·${longWords.keyWords}`],
+  ["open with several", [longWords, second], "", true, `Q4·${longWords.keyWords}1/2`],
+  ["open with In draft", [longWords, second], "Q4: yes", true, `Q4·${longWords.keyWords}1/2`],
   [
     "open with Drop and Keep",
-    [
-      { ...longWords, staleAfter: "2020-01-01T00:00:00.000Z" },
-      open("Q5", "no", "nothing reads it"),
-    ],
+    [{ ...longWords, ...stale, ...inContext }, second],
     "",
     true,
+    `Q4·${longWords.keyWords}1/2`,
+  ],
+  [
+    "open with every control",
+    [{ ...longWords, ...stale, oneWay: true }, second],
+    "",
+    true,
+    `Q4·${longWords.keyWords}1/2`,
   ],
 ] as const;
 
-/** Every control and note on the card's row lies inside the card, and the key words show. */
+const partsOf = (card: Element, ...slots: ReadonlyArray<string>) =>
+  slots.flatMap((slot) => [...card.querySelectorAll(slot)]);
+const HEAD_CONTROLS = "[data-slot=composer-banner-actions]";
+const FOOT = "[data-thread-decision-foot]";
+/** The notes that show, wherever they stand. */
+const shownNotes = (card: Element) =>
+  [...card.querySelectorAll("span")].filter(
+    (one) =>
+      /^(One-way|stale\?|In draft)$/.test(one.textContent) &&
+      one.childElementCount === 0 &&
+      one.offsetWidth > 0,
+  );
+const contextLine = (card: Element) =>
+  [...card.querySelectorAll("button")].filter((button) =>
+    /^Context|^Tracker/.test(button.textContent),
+  );
+
+/** The head is one row of 44 px, every control and note lies inside the card, and the text shows. */
 function expectControlsInside(card: Element) {
   const box = card.getBoundingClientRect();
-  const actions = card.querySelector("[data-slot=composer-banner-actions]")!;
-  for (const item of actions.children) {
+  const head = card.querySelector("[data-composer-banner-row]")!.getBoundingClientRect();
+  const items = [...partsOf(card, `${HEAD_CONTROLS} > *`, `${FOOT} button`), ...contextLine(card)];
+  for (const item of items) {
     const rect = item.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) continue;
     const name = item.getAttribute("aria-label") ?? item.textContent;
@@ -2585,29 +2632,27 @@ function expectControlsInside(card: Element) {
     expect(rect.top, `${name} rises off the card`).toBeGreaterThanOrEqual(box.top - 0.5);
     expect(rect.bottom, `${name} hangs off the card`).toBeLessThanOrEqual(box.bottom + 0.5);
   }
-  const keyWords = [...card.querySelectorAll("[data-slot=composer-banner-content] > span")].find(
-    (span) => span.textContent === longWords.keyWords,
-  )!;
-  const content = card
-    .querySelector("[data-slot=composer-banner-content]")!
-    .getBoundingClientRect();
-  const words = keyWords.getBoundingClientRect();
-  expect(Math.min(words.right, content.right) - words.left, "key words' width").toBeGreaterThan(24);
+  expect(head.height, "the head's height").toBe(44);
+  const content = card.querySelector("[data-slot=composer-banner-content]")!;
+  const text = content.lastElementChild!.getBoundingClientRect();
+  const shown = Math.min(text.right, content.getBoundingClientRect().right) - text.left;
+  expect(shown, "the text's width").toBeGreaterThan(24);
 }
 
 it.each(
   [NARROW_PHONE, PHONE].flatMap((size) =>
-    cardStates.map(([state, questions, draft, opened]) => ({
+    cardStates.map(([state, questions, draft, opened, head]) => ({
       size,
       state,
       questions,
       draft,
       opened,
+      head,
     })),
   ),
 )(
-  "at $size.width px the card's label lies clear of its controls ($state)",
-  async ({ size, state, questions, draft, opened }) => {
+  "at $size.width px the card's head is one row clear of its controls ($state)",
+  async ({ size, state, questions, draft, opened, head }) => {
     await using _device = await emulateDevice(size);
     // A thread of its own per case: the card remembers its open state by thread.
     const name = `thread-card-clear-${size.width}-${state.replaceAll(" ", "-")}`;
@@ -2617,16 +2662,339 @@ it.each(
     app.setDraft(draft);
     await expect.element(option("Show Q4")).toBeVisible();
     if (opened) await showCard("Q4");
-    if (draft !== "")
-      await expect.element(page.getByText("In draft", { exact: true })).toBeVisible();
+    const group = page.getByRole("group", { name: "Question Q4" });
+    const card = group.element();
+    await vi.waitFor(() =>
+      expect(card.querySelector("[data-composer-banner-row]")!.textContent).toBe(head),
+    );
+    if (opened) await expect.element(accept("Q4", "yes")).toBeVisible();
 
-    const card = page.getByRole("group", { name: "Question Q4" }).element();
     expectLabelClear(card);
-    expectControlsInside(card);
+    // Under a scrolled list's edge an answer is not there to press, so the answers are not among these.
+    await vi.waitFor(() => expectControlsInside(card));
+    const targets = [
+      ...partsOf(card, `${HEAD_CONTROLS} button`, `${FOOT} button`),
+      ...contextLine(card),
+    ];
+    // Closed with In draft it has none: its X would do nothing.
+    if (state === "closed with In draft") expect(targets).toEqual([]);
+    else expectTouchTargets(targets);
   },
 );
 
-it("at a 21 px root font on a 360 px phone, the open card with Drop and Keep keeps its row inside", async () => {
+// The last width of the phone's card and the first of the Mac's row, which is 44 px tall for a finger.
+// With a mouse the phone's height comes from the width alone, so the classes must end where the query does.
+const PAGER = ["Previous", "Next"];
+const phoneSide = { closed: ["Dismiss"], open: ["Dismiss"], foot: ["Yes", "Open", ...PAGER] };
+const macRow = ["Yes", ...PAGER, "Open", "Dismiss"];
+it.each([
+  { width: 479, pointer: "a finger", height: 44, ...phoneSide },
+  { width: 479, pointer: "a mouse", height: 44, ...phoneSide },
+  { width: 480, pointer: "a finger", height: 44, closed: macRow.slice(1), open: macRow, foot: [] },
+  { width: 480, pointer: "a mouse", height: 40, closed: macRow, open: macRow, foot: [] },
+])(
+  "at $width px with $pointer, the controls of several questions stand on their side of the phone's edge",
+  async ({ width, pointer, height, closed, open: opened, foot }) => {
+    await using _device = await emulateDevice(
+      { width, height: 900 },
+      { touch: pointer === "a finger" },
+    );
+    const thread = threadWithHistory(`thread-card-edge-${width}-${pointer.replace(" ", "-")}`, 1);
+    await using _app = await openThread(thread, undefined, { questions: [longWords, second] });
+    await expect.element(option("Show Q4")).toBeVisible();
+    const card = page.getByRole("group", { name: "Question Q4" }).element();
+    const names = (part: string) =>
+      partsOf(card, part)
+        .flatMap(shownButtons)
+        .map((one) => one.ariaLabel?.split(" ")[0]);
+    const headHeight = () =>
+      card.querySelector("[data-composer-banner-row]")!.getBoundingClientRect().height;
+    expect(names(HEAD_CONTROLS), "the closed head").toEqual(closed);
+    expect(headHeight(), "the closed head's height").toBe(height);
+
+    await showCard("Q4");
+    await expect.element(accept("Q4", "yes")).toBeVisible();
+    expect(names(HEAD_CONTROLS), "the open head").toEqual(opened);
+    expect(names(FOOT), "the foot").toEqual(foot);
+    expect(headHeight(), "the open head's height").toBe(height);
+  },
+);
+
+it("on a touch screen of 1100 px at a 21 px root font the key words and the notes leave the row where the text has no room for them", async () => {
+  const fontSize = document.documentElement.style.fontSize;
+  document.documentElement.style.fontSize = "21px";
+  using _font = {
+    [Symbol.dispose]: () => void (document.documentElement.style.fontSize = fontSize),
+  };
+  await using _device = await emulateDevice({ width: 1100, height: 900 });
+  await using _app = await openThread(threadWithHistory("thread-card-ipad-large", 1), undefined, {
+    questions: [{ ...longWords, ...stale, oneWay: true }, second],
+  });
+  const group = page.getByRole("group", { name: "Question Q4" });
+  await expect.element(group).toBeVisible();
+  const card = group.element();
+  // Wider than the limit is at 16 px (584), and narrower than it is at 21 px (766).
+  const { width } = card.getBoundingClientRect();
+  expect(width).toBeGreaterThan(584);
+  expect(width).toBeLessThan(766);
+  await expect.element(group.getByText(longWords.keyWords)).not.toBeVisible();
+  const dots = partsOf(card, "[data-slot=composer-banner-separator]");
+  expect(dots.filter((one) => one.getClientRects().length > 0).length, "closed, its dots").toBe(1);
+
+  await showCard("Q4");
+  // The dots, the row's notes and their copies beside Blocks change at one width.
+  const notes = shownNotes(card);
+  expect(notes.map((one) => one.textContent)).toEqual(["One-way", "stale?"]);
+  const row = card.querySelector("[data-composer-banner-row]")!;
+  expect(notes.some((one) => row.contains(one))).toBe(false);
+});
+
+it("with a mouse a narrow card keeps its key words and its notes in the row", async () => {
+  await using _device = await emulateDevice({ width: 900, height: 900 }, { touch: false });
+  const thread = threadWithHistory("thread-card-mouse-narrow", 1);
+  await using app = await openThread(thread, undefined, {
+    questions: [{ ...longWords, ...stale, oneWay: true }, second],
+  });
+  app.setDraft("Q4: yes");
+  await showCard("Q4");
+  const card = page.getByRole("group", { name: "Question Q4" }).element();
+  // Narrower than a finger's row needs, where an iPad's drops them.
+  expect(card.getBoundingClientRect().width).toBeLessThan(584);
+  // With every control at once they have no width left, as before; they are not taken out.
+  const keyWords = page.getByText(longWords.keyWords).element();
+  expect(getComputedStyle(keyWords).display).not.toBe("none");
+  const notes = shownNotes(card);
+  expect(notes.map((one) => one.textContent)).toEqual(["One-way", "In draft", "stale?"]);
+  const row = card.querySelector("[data-composer-banner-row]")!;
+  expect(notes.every((one) => row.contains(one))).toBe(true);
+});
+
+it("on a touch screen of 500 px the closed card of a stale question still shows its question", async () => {
+  await using _device = await emulateDevice({ width: 500, height: 900 });
+  const thread = threadWithHistory("thread-card-narrow-stale", 1);
+  await using _app = await openThread(thread, undefined, {
+    questions: [{ ...longWords, ...stale }, second],
+  });
+  const card = page.getByRole("group", { name: "Question Q4" }).element();
+  const arrows = () =>
+    partsOf(card, HEAD_CONTROLS)
+      .flatMap(shownButtons)
+      .filter((one) => /^(Previous|Next) question$/.test(one.ariaLabel ?? "")).length;
+  await expect.element(page.getByText("1/2")).toBeVisible();
+  expect(arrows(), "closed").toBe(0);
+  const content = card.querySelector("[data-slot=composer-banner-content]")!;
+  const question = page.getByText("Settle Q4?", { exact: true }).element();
+  // What shows of it: the row clips what runs past its end.
+  const end = Math.min(
+    question.getBoundingClientRect().right,
+    content.getBoundingClientRect().right,
+  );
+  expect(end - question.getBoundingClientRect().left, "the question").toBeGreaterThan(48);
+
+  await showCard("Q4");
+  expect(arrows(), "open").toBe(2);
+});
+
+it("on a phone the foot stays whole while the card closes", async () => {
+  await using _device = await emulateDevice(PHONE);
+  await using _app = await openThread(threadWithHistory("thread-card-closing", 1), undefined, {
+    // Stale: on a wider touch screen its closed row drops the pager.
+    questions: [{ ...longWords, ...stale }, second],
+  });
+  await showCard("Q4");
+  const card = page.getByRole("group", { name: "Question Q4" }).element();
+  const foot = () => partsOf(card, FOOT).flatMap(shownButtons).length;
+  await vi.waitFor(() => expect(foot()).toBe(6));
+  // Read as the closing is drawn: the panel is gone 200 ms later.
+  const closing = new Promise<number>((resolve) => {
+    new MutationObserver((_, observer) => {
+      if (card.querySelector('[data-thread-decision-toggle="collapsed"]') === null) return;
+      observer.disconnect();
+      resolve(foot());
+    }).observe(card, { attributes: true, subtree: true });
+  });
+  await option("Hide Q4").click();
+  expect(await closing, "the foot's buttons as the card closes").toBe(6);
+  await expect.element(option("Show Q4")).toBeVisible();
+});
+
+// The open card's foot, or its last answer, stands where the closed row was: 412 px, y 744 to 788.
+it.each([
+  ["Drop", [{ ...longWords, ...stale }], /^Drop Q4, stale/, ["Drop", "Keep", "Open"]],
+  [
+    "Yes to all",
+    [{ ...longWords, ...stale }, second],
+    /^Yes to all/,
+    ["Yes", "Drop", "Keep", "Open", "Previous", "Next"],
+  ],
+  ["the last answer", [{ ...longWords, ...inContext }], /not a decision/, []],
+] as const)(
+  "on a phone the second tap of a double tap on the closed row leaves %s alone",
+  async (what, questions, name, foot) => {
+    const dismissed: unknown[] = [];
+    using _dismiss = answerRpc(WS_METHODS.threadDecisionsDismiss, (input: never) => {
+      dismissed.push(input);
+      return Effect.void;
+    });
+    await using _device = await emulateDevice(PHONE);
+    const thread = threadWithHistory(`thread-card-double-${what.replaceAll(" ", "-")}`, 1);
+    await using app = await openThread(
+      thread,
+      { acceptCommands: true },
+      { questions: [...questions] },
+    );
+    await showCard("Q4");
+    const card = page.getByRole("group", { name: "Question Q4" });
+    const control = card.getByRole("button", { name });
+    await expect.element(control).toBeVisible();
+    expect(
+      partsOf(card.element(), FOOT)
+        .flatMap(shownButtons)
+        .map((one) => one.ariaLabel?.split(" ")[0]),
+    ).toEqual(foot);
+    // At rest: the panel grows for 200 ms.
+    const middle = () => {
+      const box = control.element().getBoundingClientRect();
+      return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+    };
+    await vi.waitFor(() => expect(card.element().getAnimations({ subtree: true })).toHaveLength(0));
+    const point = middle();
+    await option("Hide Q4").click();
+    await expect.element(control).not.toBeInTheDocument();
+    const under = () => document.elementFromPoint(point.x, point.y)?.closest("button") ?? null;
+    expect(under(), "the closed row, under the finger").toBe(option("Show Q4").element());
+
+    const clicked = async (startedAt: number) => {
+      const click = new Promise((resolve) =>
+        window.addEventListener("click", resolve, { capture: true, once: true }),
+      );
+      await tap(point, startedAt);
+      await click;
+    };
+    const at = fingerClock();
+    await clicked(at(0));
+    await vi.waitFor(() => expect(under(), "then the control").toBe(control.element()));
+    await clicked(at(175));
+    await expect.element(option("Hide Q4")).toBeVisible();
+    expect(dismissed).toEqual([]);
+    expect(app.draft()).toBe("");
+
+    // A tap meant for it, half a second after the card opened.
+    await clicked(at(500));
+    await vi.waitFor(() => expect(dismissed.length + app.draft().length).toBeGreaterThan(0));
+  },
+);
+
+it("a mouse answers at once in the card it has just opened", async () => {
+  await using _device = await emulateDevice(DESKTOP, { touch: false });
+  await using app = await openThread(threadWithHistory("thread-card-mouse-at-once", 1), undefined, {
+    questions: [longWords],
+  });
+  await expect.element(option("Show Q4")).toBeVisible();
+  // The page's own events, as a mouse sends them: a real click may take longer than the guard lasts.
+  const pressed = new Promise<void>((resolve) => {
+    new MutationObserver((_, observer) => {
+      const answerYes = accept("Q4", "yes").query();
+      if (answerYes === null) return;
+      observer.disconnect();
+      answerYes.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }),
+      );
+      answerYes.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+      resolve();
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  await option("Show Q4").click();
+  await pressed;
+  await vi.waitFor(() => expect(app.draft()).toBe("Q4: yes"));
+});
+
+it("on a phone a key answers at once, also after a press that came with the card's opening", async () => {
+  await using _device = await emulateDevice(PHONE);
+  await using app = await openThread(threadWithHistory("thread-card-double-key", 1), undefined, {
+    questions: [longWords],
+  });
+  await showCard("Q4");
+  const answerYes = accept("Q4", "yes");
+  await expect.element(answerYes).toBeVisible();
+  await vi.waitFor(() =>
+    expect(
+      document.querySelector("[data-thread-decision]")!.getAnimations({ subtree: true }),
+    ).toEqual([]),
+  );
+  await option("Hide Q4").click();
+  await expect.element(answerYes).not.toBeInTheDocument();
+  const row = option("Show Q4").element().getBoundingClientRect();
+  const at = fingerClock();
+  await tap({ x: row.left + 40, y: row.top + 22 }, at(0));
+  await expect.element(answerYes).toBeVisible();
+  // At rest first, or the press would miss it. A press the system takes over never becomes a click.
+  await vi.waitFor(() =>
+    expect(
+      document.querySelector("[data-thread-decision]")!.getAnimations({ subtree: true }),
+    ).toEqual([]),
+  );
+  const pressed = new Promise<EventTarget | null>((resolve) =>
+    window.addEventListener("pointerdown", (event) => resolve(event.target), {
+      capture: true,
+      once: true,
+    }),
+  );
+  const box = answerYes.element().getBoundingClientRect();
+  const onAnswer = { x: box.left + 20, y: box.top + 10 };
+  await swipe(onAnswer, onAnswer, { steps: 0, startedAt: at(100), end: "touchCancel" });
+  expect(answerYes.element().contains((await pressed) as Node)).toBe(true);
+  (answerYes.element() as HTMLButtonElement).focus();
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(app.draft()).toBe("Q4: yes"));
+});
+
+it("on a phone what the card's row has no room for stands in the open card", async () => {
+  await using _device = await emulateDevice(PHONE);
+  const thread = threadWithHistory("thread-card-parts", 1);
+  await using app = await openThread(thread, undefined, { questions: [asked("Q4")] });
+  await showCard("Q4");
+  const card = page.getByRole("group", { name: "Question Q4" });
+  const boxOf = (locator: Locator) => locator.element().getBoundingClientRect();
+  const blocks = card.getByText("Blocks: the deploy step");
+  const badge = card.getByText("One-way", { exact: true });
+  await expect.element(blocks).toBeVisible();
+  expect(boxOf(badge).bottom).toBeGreaterThan(boxOf(blocks).top);
+  // Its key words are as quiet as the header of T3's own question.
+  const colorOf = (locator: Locator) => getComputedStyle(locator.element()).color;
+  expect(colorOf(card.getByText("cache database", { exact: true }))).toBe(colorOf(blocks));
+  // The Tracker's button ends the Context line, by name.
+  const trackerButton = card.getByRole("button", { name: "Open Tracker" });
+  expect(trackerButton.element().textContent).toBe("Tracker");
+  expect(boxOf(trackerButton).top).toBe(boxOf(card.getByRole("button", { name: "Context" })).top);
+
+  // The foot is there for what it holds, and for nothing else.
+  const foot = () =>
+    [...document.querySelectorAll(`${FOOT} button`)].map((one) => one.ariaLabel?.split(" ")[0]);
+  expect(card.element().querySelector(FOOT)).toBeNull();
+  await app.push(snapshotFor(thread, { questions: [{ ...asked("Q4"), ...stale }] }));
+  await vi.waitFor(() => expect(foot()).toEqual(["Drop", "Keep"]));
+  await expect.element(card.getByText("stale?")).toBeVisible();
+  await app.push(
+    snapshotFor(thread, { questions: [{ ...asked("Q4"), context: null, blocks: null }] }),
+  );
+  await vi.waitFor(() => expect(foot()).toEqual(["Open"]));
+  // In the foot it is its icon, as in the row: the name belongs to the Context line.
+  expect(trackerButton.element().textContent).toBe("");
+  await expect.element(badge).toBeVisible();
+  await app.push(
+    snapshotFor(thread, { questions: [asked("Q4"), { ...asked("Q5"), context: null }] }),
+  );
+  await vi.waitFor(() => expect(foot()).toEqual(["Yes", "Previous", "Next"]));
+  // From one question to the next, Next keeps its place, also where the Tracker's button joins the foot.
+  const next = page.getByRole("button", { name: "Next question" });
+  const place = boxOf(next);
+  await next.click();
+  await vi.waitFor(() => expect(foot()).toEqual(["Yes", "Open", "Previous", "Next"]));
+  expect(boxOf(next).left).toBe(place.left);
+});
+
+it("at a 21 px root font on a 360 px phone, the open card with every control keeps them inside", async () => {
   const fontSize = document.documentElement.style.fontSize;
   document.documentElement.style.fontSize = "21px";
   using _font = {
@@ -2634,17 +3002,65 @@ it("at a 21 px root font on a 360 px phone, the open card with Drop and Keep kee
   };
   await using _device = await emulateDevice(NARROW_PHONE);
   await using _app = await openThread(threadWithHistory("thread-card-large-font", 1), undefined, {
-    questions: [
-      { ...longWords, staleAfter: "2020-01-01T00:00:00.000Z" },
-      open("Q5", "no", "nothing reads it"),
-    ],
+    questions: [{ ...longWords, ...stale }, second],
   });
-  await showCard("Q4");
-
   const card = page.getByRole("group", { name: "Question Q4" }).element();
+  await expect.element(page.getByText("Stale: drop or keep?")).toBeVisible();
   expectLabelClear(card);
   expectControlsInside(card);
+  await showCard("Q4");
+  await expect.element(accept("Q4", "yes")).toBeVisible();
+
+  expectLabelClear(card);
+  await vi.waitFor(() => expectControlsInside(card));
+  expectTouchTargets(partsOf(card, `${HEAD_CONTROLS} button`, `${FOOT} button`));
 });
+
+it.each([
+  ["closed", "", false, [second], ["stale?"]],
+  ["closed and alone", "", false, [], ["stale?"]],
+  ["closed with In draft", "Q4: yes", false, [second], ["In draft"]],
+  // Not stale, it has the room for both.
+  ["closed and alone with In draft, not stale", "Q4: yes", false, [], ["One-way", "In draft"]],
+  ["open", "", true, [second], ["One-way", "stale?"]],
+  ["open with In draft", "Q4: yes", true, [second], ["One-way", "stale?"]],
+] as const)(
+  "on an upright iPad the card with every control cuts neither its label nor a note (%s)",
+  async (state, draft, opened, others, notes) => {
+    await using _device = await emulateDevice(IPAD_PORTRAIT);
+    const thread = threadWithHistory(`thread-card-ipad-${state.replaceAll(" ", "-")}`, 1);
+    await using app = await openThread(thread, undefined, {
+      questions: [
+        { ...longWords, ...(state.endsWith("not stale") ? {} : stale), oneWay: true },
+        ...others,
+      ],
+    });
+    app.setDraft(draft);
+    if (opened) await showCard("Q4");
+    const card = page.getByRole("group", { name: "Question Q4" }).element();
+    const row = card.querySelector("[data-composer-banner-row]")!;
+    await vi.waitFor(() => expect(row.textContent).toMatch(draft === "" ? /Keep/ : /In draft/));
+
+    const content = card.querySelector("[data-slot=composer-banner-content]")!;
+    const label = content.firstElementChild!.getBoundingClientRect();
+    expect(label.right, "the label's end").toBeLessThanOrEqual(
+      content.getBoundingClientRect().right,
+    );
+    expectLabelClear(card);
+    expect(row.getBoundingClientRect().height).toBe(44);
+    // Closed, the one note that says where the question stands; open, the rest beside Blocks, as on a phone.
+    const shown = shownNotes(card);
+    expect(shown.map((one) => one.textContent)).toEqual([...notes]);
+    expect(shown.every((one) => row.contains(one) !== opened)).toBe(true);
+    const x = dismissCard("Q4").element().getBoundingClientRect();
+    expect(x.right, "the end of the last control").toBeLessThanOrEqual(
+      card.getBoundingClientRect().right,
+    );
+    expectTouchTargets(
+      partsOf(card, `${HEAD_CONTROLS} button`).filter((one) => one.clientWidth > 0),
+    );
+  },
+);
 
 it("on a phone a tap on the open card's key words closes it and adds nothing", async () => {
   await using _device = await emulateDevice(PHONE);
@@ -2681,18 +3097,43 @@ it("on a phone the open card's answers are 44 px tall", async () => {
   }
 });
 
-it("with a mouse, a reply's actions and the card's controls keep their size", async () => {
+it("with a mouse, a reply's actions and the card's controls keep their size and their row", async () => {
   await using _device = await emulateDevice(DESKTOP, { touch: false });
-  const thread = threadWithHistory("thread-mouse-targets", 1);
-  await using _app = await openThread(thread);
+  await using app = await openThread(threadWithHistory("thread-mouse-targets", 1), undefined, {
+    questions: [{ ...longWords, ...stale, ...inContext, oneWay: true }, second],
+  });
   const copy = page.getByRole("button", { name: "Copy message" }).last();
   await expect.element(copy).toBeInTheDocument();
 
   expect(copy.element().getBoundingClientRect().height).toBeLessThan(32);
   expect(option("Open Tracker").element().getBoundingClientRect().height).toBeLessThan(32);
+  // Closed and stale it still names its question: only the phone's row has no room for that.
+  await expect.element(page.getByText("Settle Q4?", { exact: true })).toBeVisible();
   await showCard("Q4");
   await expect.element(accept("Q4", "yes")).toBeVisible();
   expect(accept("Q4", "yes").element().getBoundingClientRect().height).toBeLessThan(44);
+
+  // Every control stands in the row, and nothing of it a second time in the card.
+  const card = page.getByRole("group", { name: "Question Q4" }).element();
+  const controls = [...card.querySelectorAll("button:not([aria-pressed])")];
+  expect(controls.map((one) => one.ariaLabel?.split(" ")[0] ?? one.textContent)).toEqual([
+    "Hide",
+    "Drop",
+    "Keep",
+    "Yes",
+    "Previous",
+    "Next",
+    "Open",
+    "Dismiss",
+    "Context",
+  ]);
+  const row = card.querySelector("[data-composer-banner-row]")!;
+  expect(row.textContent).toBe(`Q4·${longWords.keyWords}One-waystale?DropKeepYes to all1/2`);
+  expect((card as HTMLElement).innerText.match(/One-way|stale\?/g)).toEqual(["One-way", "stale?"]);
+
+  app.setDraft("Q4: yes");
+  await vi.waitFor(() => expect(row.textContent).toContain("In draft"));
+  await expect.element(page.getByRole("button", { name: /^Drop Q4, stale/ })).toBeDisabled();
 });
 
 it("on a phone the open card brings back Yes to all and the pager", async () => {
@@ -2737,6 +3178,7 @@ it("on a phone, Show in the chat closes the Tracker's sheet each time, and revea
     Reflect.get(app.router.state.location.state, "assistantCitationActivation") as unknown;
   const index = () => app.router.state.location.state.__TSR_index;
   const show = page.getByRole("button", { name: "Show the latest reply in the chat" });
+  await showCard("Q4");
   const openTheTracker = async () => {
     const before = index();
     await page.getByRole("button", { name: /^Open Tracker/ }).click();
@@ -2783,6 +3225,7 @@ it("on a phone, a pinned row's Show closes the Tracker's sheet and leaves no ste
     [],
     "browser",
   );
+  await showCard("Q4");
   await page.getByRole("button", { name: /^Open Tracker/ }).click();
   await vi.waitFor(() => expect(app.router.state.location.state.__TSR_index).toBe(1));
   await page.getByRole("button", { name: /^Pinned/ }).click();
