@@ -194,6 +194,7 @@ reasons are the ones they accepted.
 | `(fork) upstream-sync: a process, a port and a system's number do not make two failures of one`       | Merging upstream, step 5      |
 | `(fork) verify: a failure only GitHub saw can be named, unless it was green there before`             | Merging upstream, step 5      |
 | `(fork) verify: the tests of a file that breaks here as before are compared like any other's`         | Merging upstream, step 5      |
+| `(fork) verify: a failure only GitHub saw is one also where this Mac does not have the test`          | Merging upstream, step 5      |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -5476,8 +5477,9 @@ it fails instead. The steps below are what the script encodes and what stays a p
      before the merge: it passes, on a list of its own. One that run has green, or does not have, the
      merge or a commit since broke: where a rerun fails too, a commit mends it. Any other can be named
      with `--dropped '<path>::<test>'` (an error outside the tests, by its file) when a rerun says it
-     again; its line says which of the two holds. All this holds too for a test this Mac skips, here
-     and at the target, and for an error outside the tests of a file whose tests all skip at both.
+     again; its line says which of the two holds. All this holds too for a test this Mac skips or does
+     not have, here and at the target, and for an error outside the tests of a file with no test that
+     runs at either.
      Without a readable run of the old head nobody can tell. `gh run rerun <old head's run>` makes
      reports again that have expired, but not in another version's words: it writes the old ones. So
      a raised `FORMAT` (below) is landed, and run on GitHub, before the next upgrade.
