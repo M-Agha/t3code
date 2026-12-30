@@ -256,9 +256,11 @@ if (args[0] === "i") {
   else fs.writeFileSync(path.join(web, "routeTree.gen.ts"), routes.join("\\n") + "\\n");
   if (hold("hold-list")) { fs.writeFileSync(path.join(${JSON.stringify(parent)}, "held"), ""); setTimeout(() => {}, 60_000); }
   if (hold("no-list")) { console.error("a config threw"); process.exit(1); }
-  for (const file of tests(root))
-    // No Vitest project includes a file under this folder.
-    if (!file.includes("unlisted")) console.log("[root] " + path.relative(root, file));
+  // No Vitest project includes a file under this folder.
+  const files = tests(root).filter((file) => !file.includes("unlisted")).map((file) => ({ file }));
+  const list = args.find((arg) => arg.startsWith("--json=")).slice(7);
+  fs.mkdirSync(path.dirname(list), { recursive: true });
+  fs.writeFileSync(list, JSON.stringify(files));
 } else {
   const pkg = args.includes("--filter") ? args[args.indexOf("--filter") + 1] : null;
   const given = args.filter((arg) => path.isAbsolute(arg));
