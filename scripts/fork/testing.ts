@@ -5,6 +5,8 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import { FORMAT, type Written } from "./report.ts";
+
 export const OLD = "v0.1.19-nightly.20261227.6872";
 export const NEW = "v0.1.19-nightly.20261228.6952";
 
@@ -267,28 +269,28 @@ if (args[0] === "i") {
     const held = require("node:child_process").spawn("sleep", ["60"], { stdio: "inherit" });
     fs.writeFileSync(${JSON.stringify(NodePath.join(parent, "held"))}, String(held.pid));
   } else {
-    let failed = false;
-    const outside = [];
     // unmended fails unless the checkout's file \`mend\` says yes, as a test does whose fix stands elsewhere.
     const mend = path.join(root, "mend");
     const mended = fs.existsSync(mend) && fs.readFileSync(mend, "utf8") === "yes";
     // Test files elsewhere that a package's own run takes in too.
     const also = path.join(root, "pkgs", pkg ?? "", "also");
     const shared = fs.existsSync(also) ? fs.readFileSync(also, "utf8").trim().split("\\n").map((file) => path.join(root, file)) : [];
-    const testResults = (given.length > 0 ? named : [...tests(path.join(root, "pkgs", pkg)), ...shared]).map((name) => {
+    const homeless = [];
+    const files = (given.length > 0 ? named : [...tests(path.join(root, "pkgs", pkg)), ...shared]).map((file) => {
+      const run = { file, passed: [], skipped: [], failed: [], errors: [] };
       // A file that starts with a throw ends before its first test; \`throw crowded\`, only among others,
       // \`throw unmended\` unless mended, and \`throw why\` with the words of why.txt.
-      const thrown = /^throw( crowded| unmended| why)?/.exec(fs.readFileSync(name, "utf8"));
+      const text = fs.readFileSync(file, "utf8");
+      const thrown = /^throw( crowded| unmended| why)?/.exec(text);
+      const why = () => fs.readFileSync(path.join(root, "why.txt"), "utf8").trim();
       if (thrown !== null && !(thrown[1] === " crowded" && named.length > 0) && !(thrown[1] === " unmended" && mended)) {
-        failed = true;
-        const message = thrown[1] === " why" ? fs.readFileSync(path.join(root, "why.txt"), "utf8").trim() : "it does not load";
-        return { name, status: "failed", message: "Error: " + message, assertionResults: [] };
+        run.errors.push("Error: " + (thrown[1] === " why" ? why() : "it does not load"));
+        return run;
       }
       const group = [];
-      const assertionResults = [];
-      const said = [...fs.readFileSync(name, "utf8").matchAll(/describe\\("([^"]+)"|it(?:\\.effect)?\\("([^"]+)", "(\\w+)"\\)/gi)].flatMap(([, open, title, how]) =>
+      const said = [...text.matchAll(/describe\\("([^"]+)"|it(?:\\.effect)?\\("([^"]+)", "(\\w+)"\\)/gi)].flatMap(([, open, title, how]) =>
         // A table makes one test a row: of rows.txt beside the file, or of its own \`// row\` lines.
-        how !== "rows" && how !== "table" ? [[open, title, how]] : (how === "rows" ? fs.readFileSync(path.join(path.dirname(name), "rows.txt"), "utf8").trim().split("\\n") : [...fs.readFileSync(name, "utf8").matchAll(/^\\/\\/ (.+)$/gm)].map(([, row]) => row)).map((row) => [open, title.replace("%s", row), "pass"]),
+        how !== "rows" && how !== "table" ? [[open, title, how]] : (how === "rows" ? fs.readFileSync(path.join(path.dirname(file), "rows.txt"), "utf8").trim().split("\\n") : [...text.matchAll(/^\\/\\/ (.+)$/gm)].map(([, row]) => row)).map((row) => [open, title.replace("%s", row), "pass"]),
       );
       for (const [open, title, how] of said) {
         if (open !== undefined) { group.push(open); continue; }
@@ -299,30 +301,28 @@ if (args[0] === "i") {
         const alone = named.length > 0;
         // lonely fails when its file runs alone, crowded when not; a package's name passes there only.
         const fails = ["fail", "vanishes", "why"].includes(how) || how === (alone ? "lonely" : "crowded") || (how === "strays" && !alone) || (how === "unmended" && !mended) || (/^[ab]$/.test(how) && how !== pkg);
-        // gated is skipped where the checkout holds a file \`gate\`.
-        const status = fails ? "failed" : how === "skip" || (how === "gated" && fs.existsSync(path.join(root, "gate"))) ? "skipped" : "passed";
-        const why = how === "why" ? fs.readFileSync(path.join(root, "why.txt"), "utf8").trim() : title;
-        // It passes, with an error no test caught.
-        if (how === "outside") outside.push(path.relative(pkg === null ? root : path.join(root, "pkgs", pkg), name));
+        // Each passes, beside an error of its \`describe\`'s hook, or one that no test caught.
+        if (how === "hook") run.errors.push('in "group": Error: ' + title);
+        if (how === "outside") run.errors.push("outside every test: Error: " + title);
         // Alone it passes, with an error that names no file.
-        if (how === "strays" && alone) outside.push(null);
+        if (how === "strays" && alone) homeless.push("Error: loose");
         // The same, but only where another file is named beside it.
-        if (how === "litters" && named.length > 1) outside.push(null);
-        failed ||= status === "failed";
-        assertionResults.push({ ancestorTitles: [...group], title, status, failureMessages: status === "failed" ? ["Error: " + why + "\\n    at x"] : [] });
+        if (how === "litters" && named.length > 1) homeless.push("Error: loose");
+        const test = [...group, title].join(" > ");
+        // gated is skipped where the checkout holds a file \`gate\`.
+        if (fails) run.failed.push({ test, message: "Error: " + (how === "why" ? why() : title) });
+        else run[how === "skip" || (how === "gated" && fs.existsSync(path.join(root, "gate"))) ? "skipped" : "passed"].push(test);
       }
-      return { name, status: assertionResults.some((test) => test.status === "failed") ? "failed" : "passed", message: "", assertionResults };
+      return run;
     });
-    if (outside.length > 0) {
-      console.log("Vitest caught " + outside.length + " unhandled error" + (outside.length > 1 ? "s" : "") + " during the test run.");
-      for (const file of outside) console.log('\\n⎯⎯ Uncaught Exception ⎯⎯\\nError: loose\\n' + (file === null ? "" : '\\nThis error originated in "' + file + '" test file. It'));
-    }
-    const report = args.find((arg) => arg.startsWith("--outputFile.json=")).slice("--outputFile.json=".length);
-    fs.writeFileSync(report, JSON.stringify({ testResults }));
+    if (!args.includes(${JSON.stringify(`--reporter=${NodePath.join(dir, "scripts/fork/report.ts")}`)})) throw new Error("no reporter: " + args);
+    fs.writeFileSync(process.env.FORK_REPORT, JSON.stringify({ format: ${JSON.stringify(FORMAT)}, files, homeless }));
+    const failed = homeless.length > 0 || files.some((run) => run.failed.length + run.errors.length > 0);
+    if (failed) console.log("Vitest's own words");
     // It exits 1 this once, with nothing in its report that says why.
     const odd = pkg === "b" && named.length === 0 && hold("odd-once");
     if (odd) fs.rmSync(path.join(${JSON.stringify(parent)}, "odd-once"));
-    process.exitCode = failed || odd || outside.length > 0 ? 1 : 0;
+    process.exitCode = failed || odd ? 1 : 0;
   }
 }
 `,
@@ -335,12 +335,18 @@ export interface FakeJob {
   readonly name: string;
   /**
    * Test files and how each test ended: `{ "pkgs/a/a.test.ts": { adds: "passed" } }`, a failure's own
-   * message as `failed: <message>`; a text in place of the tests is what the file broke with before its
-   * first one; null uploads no report.
+   * message as `failed: <message>`, and `error: <message>` for an error beside the tests; a text in place
+   * of the tests is what the file broke with before its first one; null uploads no report.
    */
   readonly files: Readonly<Record<string, Readonly<Record<string, string>> | string>> | null;
-  /** The same, in a second report of the job. */
+  /** The same of a second package of the job; null: that one wrote no report. */
   readonly again?: FakeJob["files"];
+  /** The exit code of the last package: by default 1 when it failed or wrote no report, else 0. */
+  readonly exit?: number;
+  /** An error of the last package that names no file. */
+  readonly homeless?: string;
+  /** Its reports are Vitest's own, as before the fork had a reporter, or another version's of ours. */
+  readonly writes?: "Vitest's" | "fork 0";
   /** Default: `failure` when a test failed, else `success`; null: it has not ended. */
   readonly conclusion?: string | null;
   /** The runner it asks for; Linux's by default. One that `waits` for it has no step yet. */
@@ -351,12 +357,12 @@ export interface FakeJob {
   /** GitHub lists its report and does not give it. */
   readonly withheld?: true;
   readonly failedStep?: string;
-  readonly log?: string;
 }
 /**
  * A `gh` that answers for one GitHub run of the fork's tests on `ref`, `run`, and the PATH that finds
- * it; a second call with another ref, or a `run` with a `databaseId` of its own (9), adds that one's.
- * The repo's origin then names GitHub; each call is a line of `gh.log` in the repo's parent folder.
+ * it; a second call with another ref, or a `run` with a `databaseId` of its own, adds that one's: the
+ * highest is the newest.
+ * The repo's origin then names GitHub.
  */
 export const fakeGitHub = (
   { dir, git }: ForkRepo,
@@ -367,9 +373,11 @@ export const fakeGitHub = (
   const github = NodePath.join(dir, "..", "github");
   const sha = git("rev-parse", ref);
   const runId = run.databaseId ?? (ref === "HEAD" ? 7 : 8);
-  /** The hour an attempt of the run began. */
-  const hourOf = ({ attempt = 1 }: FakeJob) =>
-    `2026-12-29T${String(runId + attempt).padStart(2, "0")}`;
+  /** A minute of the hour in which an attempt of the run began. */
+  const minuteOf = ({ attempt = 1 }: FakeJob, minute: number) => {
+    const [day, hour] = [1 + Math.floor((runId + attempt) / 24), (runId + attempt) % 24];
+    return `2026-12-${String(day).padStart(2, "0")}T${String(hour).padStart(2, "0")}:${minute}:00Z`;
+  };
   const at = NodePath.join(github, String(runId));
   NodeFS.rmSync(at, { recursive: true, force: true });
   NodeFS.mkdirSync(at, { recursive: true });
@@ -379,44 +387,55 @@ export const fakeGitHub = (
       NodePath.join(at, name),
       typeof value === "string" ? value : JSON.stringify(value),
     );
-  const isRed = (status: string) => status.startsWith("failed");
-  const failed = ({ files }: FakeJob) =>
-    Object.values(files ?? {}).some(
-      (tests) => typeof tests === "string" || Object.values(tests).some(isRed),
-    );
-  const conclusion = (job: FakeJob) =>
-    job.conclusion === undefined ? (failed(job) ? "failure" : "success") : job.conclusion;
+  const isRed = (status: string) => /^(failed|error)/.test(status);
+  /** What a job's packages uploaded: ci-tests.sh's exit code of each beside what the reporter wrote. */
+  const packagesOf = ({ files, again, exit, homeless }: FakeJob) => {
+    const all = [files, ...(again === undefined ? [] : [again])];
+    return all.map((of, nth) => {
+      const isLast = nth === all.length - 1;
+      const loose = isLast && homeless !== undefined ? [homeless] : [];
+      const isFailed = Object.values(of ?? {}).some(
+        (tests) => typeof tests === "string" || Object.values(tests).some(isRed),
+      );
+      const usual = of === null || isFailed || loose.length > 0 ? 1 : 0;
+      return { files: of, homeless: loose, exit: isLast ? (exit ?? usual) : usual };
+    });
+  };
+  const conclusion = (job: FakeJob) => {
+    if (job.conclusion !== undefined) return job.conclusion;
+    const isGreen = job.files === null || packagesOf(job).every(({ exit }) => exit === 0);
+    return isGreen && job.failedStep === undefined ? "success" : "failure";
+  };
+  const attempt = Math.max(1, ...jobs.map((job) => job.attempt ?? 1));
   put("run", {
     databaseId: runId,
-    attempt: Math.max(1, ...jobs.map(({ attempt = 1 }) => attempt)),
+    attempt,
     url: `https://github.com/someone/fork/actions/runs/${runId}`,
     headSha: sha,
     status: "completed",
     conclusion: jobs.some((job) => conclusion(job) !== "success") ? "failure" : "success",
     ...run,
   });
-  put("jobs", {
-    total_count: jobs.length,
-    jobs: jobs.map((job, index) => ({
-      id: runId * 100 + index,
-      name: job.name,
-      html_url: `https://github.com/someone/fork/actions/runs/${runId}/job/${runId * 100 + index}`,
-      run_attempt: job.attempt ?? 1,
-      conclusion: conclusion(job),
-      started_at: `${hourOf(job)}:50:00Z`,
-      completed_at: `${hourOf(job)}:59:00Z`,
-      labels: [job.runner ?? "ubuntu-24.04"],
-      steps: job.waits
-        ? []
-        : [
-            {
-              name: job.failedStep ?? "Checkout",
-              conclusion: job.failedStep ? "failure" : "success",
-            },
-            { name: "Test", conclusion: conclusion(job) },
-          ],
-    })),
-  });
+  const listed = jobs.map((job, index) => ({
+    id: runId * 100 + index,
+    name: job.name,
+    html_url: `https://github.com/someone/fork/actions/runs/${runId}/job/${runId * 100 + index}`,
+    run_attempt: job.attempt ?? 1,
+    conclusion: conclusion(job),
+    started_at: minuteOf(job, 50),
+    completed_at: minuteOf(job, 59),
+    labels: [job.runner ?? "ubuntu-24.04"],
+    steps: job.waits
+      ? []
+      : [
+          {
+            name: job.failedStep ?? "Checkout",
+            conclusion: job.failedStep ? "failure" : "success",
+          },
+          { name: "Test", conclusion: conclusion(job) },
+        ],
+  }));
+  put("jobs", { total_count: listed.length, jobs: listed });
   const uploaded = jobs.flatMap((job, index) =>
     job.files === null ? [] : [{ ...job, id: runId * 100 + index }],
   );
@@ -427,54 +446,63 @@ export const fakeGitHub = (
       id: job.id,
       name: `reports-${job.name.toLowerCase().replace(" ", "-")}${/\d$/.test(job.name) ? "" : "-all"}`,
       expired: false,
-      created_at: `${hourOf(job)}:58:00Z`,
+      created_at: minuteOf(job, 58),
     })),
   });
-  for (const { id, files, again, log = "", withheld } of uploaded) {
-    const reports = [files, ...(again === undefined ? [] : [again])].map((of, nth) => {
-      const report = NodePath.join(at, `pkgs_${id}_${nth}.json`);
-      const testResults = Object.entries(of ?? {}).map(([file, tests]) => ({
-        name: `/home/runner/work/fork/fork/${file}`,
-        status: typeof tests === "string" || Object.values(tests).some(isRed) ? "failed" : "passed",
-        message: typeof tests === "string" ? tests : "",
-        assertionResults: Object.entries(typeof tests === "string" ? {} : tests).map(
-          ([name, status]) => ({
-            ancestorTitles: name.split(" > ").slice(0, -1),
-            title: name.split(" > ").at(-1),
-            status: isRed(status) ? "failed" : status,
-            failureMessages: isRed(status)
-              ? [`Error: ${status.slice("failed: ".length) || `${name} on Linux`}`]
+  for (const { id, ...job } of uploaded) {
+    const folder = NodePath.join(at, `reports-${id}`);
+    NodeFS.mkdirSync(folder);
+    packagesOf(job).forEach(({ files, homeless, exit }, nth) => {
+      const label = NodePath.join(folder, `pkgs_${"ab"[nth]}`);
+      if (job.writes !== "Vitest's") NodeFS.writeFileSync(`${label}.exit`, `${exit}\n`);
+      if (files === null) return;
+      const runs = Object.entries(files).map(([file, tests]): Written["files"][number] => {
+        const all = typeof tests === "string" ? [] : Object.entries(tests);
+        const named = (status: string) =>
+          all.filter(([, one]) => one === status).map(([name]) => name);
+        const said = (kind: string) =>
+          all.flatMap(([test, one]) =>
+            one.startsWith(kind)
+              ? [{ test, message: `Error: ${one.slice(`${kind}: `.length) || `${test} on Linux`}` }]
               : [],
-          }),
-        ),
-      }));
-      NodeFS.writeFileSync(report, JSON.stringify({ testResults }));
-      return report;
+          );
+        return {
+          file: `/home/runner/work/fork/fork/${file}`,
+          passed: named("passed"),
+          skipped: named("skipped"),
+          failed: said("failed"),
+          errors:
+            typeof tests === "string"
+              ? [tests]
+              : said("error").map(({ message }) => `outside every test: ${message}`),
+        };
+      });
+      const written = { format: job.writes ?? FORMAT, files: runs, homeless };
+      NodeFS.writeFileSync(
+        `${label}.json`,
+        JSON.stringify(job.writes === "Vitest's" ? { testResults: [] } : written),
+      );
     });
-    if (withheld !== true)
-      NodeChildProcess.execFileSync("zip", ["-qj", NodePath.join(at, `zip-${id}`), ...reports]);
-    // As `gh run view --log` prints it (2.107.0, 2026-12-29): no step's name, the time before each line,
-    // and `^[` for the escape a colour starts with.
-    put(
-      `log-${id}`,
-      log
-        .replaceAll("\u001b", "^[")
-        .split("\n")
-        .map((line) => `job\tUNKNOWN STEP\t2026-12-29T02:51:00.0000000Z ${line}\n`)
-        .join(""),
-    );
+    if (job.withheld !== true)
+      NodeChildProcess.execFileSync("zip", ["-qjr", NodePath.join(at, `zip-${id}`), folder]);
   }
   NodeFS.writeFileSync(
     NodePath.join(github, "gh"),
     `#!/bin/sh
 at=${JSON.stringify(github)}
+all="$*"
 runs=
-echo "$*" >> "$at/../gh.log"
-case "$*" in
-  "run list "*) for run in "$at"/9 "$at"/8 "$at"/7; do [ -d "$run" ] || continue; case "$*" in *"$(cat "$run/sha")"*) runs="$runs\${runs:+,}$(cat "$run/run")" ;; esac; done; echo "[$runs]" ;;
-  "run view --job "*) cat "$at"/[789]/log-$4 ;;
-  *"/zip") id=\${2%/zip}; cat "$at"/[789]/zip-\${id##*/}.zip ;;
-  *"/jobs?"*) run=\${2%/jobs*}; echo "["; cat "$at/\${run##*/}/jobs" || exit 1; echo "]" ;;
+case "$all" in
+  "run list "*)
+    for run in $(ls "$at" | grep '^[0-9]*$' | sort -rn); do
+      case "$all" in *"$(cat "$at/$run/sha")"*) ;; *) continue ;; esac
+      runs="$runs\${runs:+,}$(cat "$at/$run/run")"
+    done
+    echo "[$runs]" ;;
+  *"/zip") id=\${2%/zip}; cat "$at"/*/zip-\${id##*/}.zip ;;
+  *"/jobs?"*)
+    run=\${2%/jobs*}
+    echo "["; cat "$at/\${run##*/}/jobs" || exit 1; echo "]" ;;
   *"/artifacts?"*) run=\${2%/artifacts*}; cat "$at/\${run##*/}/artifacts" ;;
   *) echo "no such call: $*" >&2; exit 1 ;;
 esac

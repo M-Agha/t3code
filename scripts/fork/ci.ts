@@ -8,7 +8,14 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { git } from "./git.ts";
-import { joinReports, nodeEnv, readReport, type Report, type UnitRun } from "./suite.ts";
+import {
+  homelessLine,
+  joinReports,
+  nodeEnv,
+  readReport,
+  unexplained,
+  type Report,
+} from "./suite.ts";
 
 const WORKFLOW = "fork-tests.yml";
 /** The workflow's step that runs the tests: its reports say why it failed. */
@@ -72,7 +79,7 @@ const onMac = ({ labels }: Job): boolean => labels.some((label) => label.startsW
 const latest = ({ run, jobs }: Tried): Job[] =>
   jobs.filter((job) => job.run_attempt === run.attempt);
 const others = (tried: Tried): Job[] => latest(tried).filter((job) => !onMac(job));
-/** A job of GitHub's that no report is read of. */
+/** What of a job of GitHub's no test file's report answers for. */
 export interface LeftJob {
   readonly name: string;
   readonly said: string;
@@ -88,9 +95,9 @@ const became = ({ conclusion, steps }: Job): string => {
   if (conclusion === "success") return "passed";
   return conclusion === "failure" ? "failed" : `ended ${conclusion}`;
 };
-/** Runs a run's failed jobs again; GitHub refuses that while one of its jobs still waits. */
-const rerunOf = (repo: string, { databaseId, status }: Run): string =>
-  `${status === "completed" ? "" : `gh run cancel ${databaseId} -R ${repo} and `}gh run rerun ${databaseId} --failed -R ${repo}`;
+/** Reads a red job, then runs its run's failed jobs again; GitHub refuses that while one still waits. */
+const readAndRerun = (repo: string, { databaseId, status }: Run, { html_url }: Job): string =>
+  `read ${html_url}, then ${status === "completed" ? "" : `gh run cancel ${databaseId} -R ${repo} and `}gh run rerun ${databaseId} --failed -R ${repo}, and verify --resume once it has ended`;
 /**
  * The jobs on a Mac, and any other that is red and not among `read`. One that ran and did not pass is
  * red until a later one of its name ran and passed, in whatever attempt or run of the commit: one that
@@ -117,13 +124,8 @@ export const leftJobs = (
     const isRed = ran !== undefined && ran.job.conclusion !== "success";
     if (isRed && !read.includes(ran.job)) {
       const later = last === ran.job ? "" : `, and a later one ${became(last)}`;
-      return [
-        {
-          name,
-          said: `${became(ran.job)}${later}`,
-          todo: `read ${ran.job.html_url}, then ${rerunOf(repo, ran.run)}, and verify --resume once it has ended`,
-        },
-      ];
+      const todo = readAndRerun(repo, ran.run, ran.job);
+      return [{ name, said: `${became(ran.job)}${later}`, todo }];
     }
     return onMac(last) ? [{ name, said: became(ran?.job ?? last), todo: null }] : [];
   });
@@ -164,83 +166,76 @@ const jobsOf = (repo: string, run: Run): Tried => {
     throw new Error(`only ${jobs.length} of the ${total} jobs of ${run.url} were read`);
   return { run, jobs };
 };
+const anotherVersions = ({ name }: Job): Error =>
+  new Error(`${name}'s report is another version's`);
 /**
- * A job's log by package folder (its `##[group]`), and whole; the workflow escapes what is not ASCII. gh
- * names no line's step (2.107.0 prints "UNKNOWN STEP"), so the other steps' lines are in it.
+ * What a job's reports say (ci-tests.sh): the test files, and by package what no file carries. A step
+ * that failed beside the tests is in no report, and nothing in one hides it.
  */
-const testLog = (repo: string, job: Job): ((label: string) => string) => {
-  const said = gh("run", "view", "--job", String(job.id), "--log", "-R", repo)
-    .toString()
-    .split("\n")
-    .flatMap((line) => /^[^\t]*\t[^\t]*\t\S+ ?(.*)$/.exec(line)?.[1] ?? []);
-  if (said.length === 0) throw new Error(`nothing of ${job.name}'s log could be read`);
-  const text = said
-    .join("\n")
-    // gh prints the escape a colour starts with as two plain characters.
-    .replaceAll("^[[", "\u001b[")
-    .replace(/\\u([0-9a-f]{4})/g, (_, code: string) => String.fromCodePoint(parseInt(code, 16)));
-  const groups = new Map(
-    text.split(/^##\[group\]/m).map((part) => {
-      const folder = part.slice(0, part.indexOf("\n"));
-      return [folder.replaceAll("/", "_"), part];
-    }),
-  );
-  return (label) => groups.get(label) ?? text;
-};
-const jobRun = (repo: string, job: Job, artifact: Artifact): UnitRun => {
-  const name = NodePath.basename(repo);
-  const root = `/home/runner/work/${name}/${name}`;
-  const passed = job.conclusion === "success";
-  const logOf = passed ? () => "" : testLog(repo, job);
+const readJob = (
+  repo: string,
+  run: Run,
+  job: Job,
+  artifact: Artifact,
+): { readonly files: Report; readonly left: ReadonlyArray<LeftJob> } => {
+  const repoName = NodePath.basename(repo);
   const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "upstream-sync-github-"));
   try {
     const zip = NodePath.join(dir, "reports.zip");
     NodeFS.writeFileSync(zip, gh("api", `repos/${repo}/actions/artifacts/${artifact.id}/zip`));
     NodeChildProcess.execFileSync("unzip", ["-q", zip, "-d", dir], { stdio: "pipe" });
-    const reports = NodeFS.readdirSync(dir).filter((file) => file.endsWith(".json"));
-    const read: Report[] = [];
-    // A step beside the tests that failed is in no report, and a failed test must not hide it.
-    const homeless = job.steps
-      .filter(
-        (step) =>
-          step.name !== TEST_STEP && !["success", "skipped"].includes(step.conclusion ?? ""),
-      )
-      .map(
-        (step) =>
-          `the step "${step.name}" ${step.conclusion === "failure" ? "failed" : "did not end"}`,
-      );
-    for (const file of reports) {
-      const report = readReport(
-        NodeFS.readFileSync(NodePath.join(dir, file), "utf8"),
-        logOf(file.slice(0, -".json".length)),
-        root,
-      );
-      if (report === null) throw new Error(`${job.name}'s ${file} is no Vitest report`);
-      read.push(report.files);
-      homeless.push(...report.homeless);
-    }
-    const files = joinReports(read);
-    if (Object.keys(files).length === 0) throw new Error(`${job.name}'s report names no test file`);
-    const took = Date.parse(job.completed_at ?? "") - Date.parse(job.started_at);
-    return { exit: passed ? 0 : 1, seconds: Math.round(took / 1000), files, homeless };
+    const packages = NodeFS.readdirSync(dir)
+      .filter((file) => file.endsWith(".exit"))
+      .map((file) => {
+        const exit = NodeFS.readFileSync(NodePath.join(dir, file), "utf8").trim();
+        const label = file.slice(0, -".exit".length);
+        const report = NodePath.join(dir, `${label}.json`);
+        const read = readReport(report, `/home/runner/work/${repoName}/${repoName}`);
+        if (read === null && NodeFS.existsSync(report)) throw anotherVersions(job);
+        const { files = null, homeless = [] } = read ?? {};
+        return { label, exit: exit === "" ? null : Number(exit), files, homeless };
+      });
+    if (packages.length === 0) throw anotherVersions(job);
+    const errors = [
+      ...job.steps
+        .filter(({ name }) => name !== TEST_STEP)
+        .flatMap(({ name, conclusion }) =>
+          ["success", "skipped"].includes(conclusion ?? "")
+            ? []
+            : `has a step "${name}" that ${conclusion === "failure" ? "failed" : "did not end"}`,
+        ),
+      ...packages.flatMap(({ label, homeless }) =>
+        homeless.map((error) => `(${label}) has ${homelessLine(error)}`),
+      ),
+    ];
+    const mute = packages.flatMap(({ label, ...its }) => {
+      // ci-tests.sh fails one that ran nothing, which its exit code does not say.
+      const isEmpty = its.files !== null && Object.keys(its.files).length === 0;
+      const said = isEmpty ? ["reported no test file"] : unexplained(its);
+      return said.map((what) => `(${label}) ${what}`);
+    });
+    if (
+      job.conclusion !== "success" &&
+      packages.every(({ exit }) => exit === 0) &&
+      errors.length + mute.length === 0
+    )
+      mute.push("failed, and nothing says why");
+    const one = { name: job.name, todo: readAndRerun(repo, run, job) };
+    return {
+      files: joinReports(packages.map(({ files }) => files ?? {})),
+      left: [...errors, ...mute].map((said) => ({ ...one, said })),
+    };
   } finally {
     NodeFS.rmSync(dir, { recursive: true, force: true });
   }
 };
 
 export type CiRead = {
-  /** Its jobs that no report is read of: verify holds up a red one. */
+  /** What fails verify beside the tests, and what became of each job on a Mac. */
   readonly left: ReadonlyArray<LeftJob>;
 } & (
   | { readonly kind: "running" | "none"; readonly why: string }
-  | {
-      readonly kind: "run";
-      readonly what: string;
-      readonly url: string;
-      /** The command that runs its failed jobs again. */
-      readonly rerun: string;
-      readonly jobs: Readonly<Record<string, UnitRun>>;
-    }
+  | { readonly kind: "run"; readonly what: string; readonly files: Report }
 );
 /** GitHub's newest run of the fork's tests for exactly this commit that ended, or why there is none to read. */
 export const readCi = (sha: string): CiRead => {
@@ -285,40 +280,27 @@ export const readCi = (sha: string): CiRead => {
       ),
     };
     const linux = others(facts);
-    // One that only waits for a Mac's runner is read now. A failed job's log can be read only once the
-    // whole run has ended, which can take hours when no runner comes.
+    // One that only waits for a Mac's runner is read now: that can take hours, or never come.
     const going = latest(facts).filter(({ conclusion }) => conclusion === null);
     const waiting = going.filter((job) => onMac(job) && job.steps.length === 0);
-    const red = linux.filter(({ conclusion }) => conclusion !== null && conclusion !== "success");
-    const isStuck = red.length > 0 && waiting.length > 0 && going.length === waiting.length;
-    if (
-      run.status !== "completed" &&
-      (going.length > waiting.length || red.length > 0 || linux.length === 0)
-    ) {
-      const names = (jobs: ReadonlyArray<Job>) => jobs.map(({ name }) => name).join(", ");
-      const stuck = `: ${names(red)} did not pass, and all that is left waits for a runner (${names(waiting)}). GitHub gives a job's log once the run has ended: to read it now, gh run cancel ${run.databaseId} -R ${repo}`;
+    if (run.status !== "completed" && (going.length > waiting.length || linux.length === 0))
       return {
         kind: "running",
-        why: `${run.url} has not ended (${run.status})${isStuck ? stuck : ""}`,
+        why: `${run.url} has not ended (${run.status})`,
         left: leftJobs(repo, runs, linux),
       };
-    }
     const problem = ciProblem(sha, facts);
     if (problem !== null)
       return { kind: "none", why: `${run.url} cannot be read: ${problem}`, left };
-    const jobs = linux.flatMap((job) => {
+    const read = linux.flatMap((job) => {
       const artifact = reportOf(job, facts);
-      return artifact === undefined
-        ? []
-        : [[`GitHub's ${job.name}`, jobRun(repo, job, artifact)] as const];
+      return artifact === undefined ? [] : [readJob(repo, run, job, artifact)];
     });
     return {
       kind: "run",
-      what: `${run.url} (attempt ${run.attempt}, ${jobs.length} jobs)`,
-      url: run.url,
-      left: leftJobs(repo, runs, linux),
-      rerun: rerunOf(repo, run),
-      jobs: Object.fromEntries(jobs),
+      what: `${run.url} (attempt ${run.attempt}, ${read.length} jobs)`,
+      files: joinReports(read.map(({ files }) => files)),
+      left: [...leftJobs(repo, runs, linux), ...read.flatMap((one) => one.left)],
     };
   } catch (error) {
     return { kind: "none", why: error instanceof Error ? error.message : String(error), left };
