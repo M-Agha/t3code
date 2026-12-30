@@ -32,6 +32,11 @@ const expectInTime = (finger: AsyncDisposableStack) => {
   if (finger.disposed) throw new Error("The case ended with its finger on the screen.");
 };
 
+// Kept from before a case stops the clock.
+const nextFrame = window.requestAnimationFrame.bind(window);
+/** The page as it is now is on the screen: a finger sooner than that is not heard by the window. */
+const drawn = () => new Promise<unknown>((resolve) => nextFrame(() => nextFrame(resolve)));
+
 /**
  * A viewport of this size with a touch screen (`pointer: coarse`, `hover: none`), until disposed.
  * `touch: false` keeps the mouse, for the desktop's own behaviour.
@@ -50,6 +55,7 @@ export async function emulateDevice(
     });
     await cdp().send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
   }
+  await drawn();
   return device;
 }
 
