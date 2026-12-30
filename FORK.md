@@ -183,6 +183,7 @@ reasons are the ones they accepted.
 | `(fork) verify: a test that lost its one green run is named, whatever still fails or gave no report`  | Merging upstream, step 5      |
 | `(fork) tests: what planted faults in the names and the lost green runs got past is checked`          | Merging upstream, step 5      |
 | `(fork) tests: one more case held the line of GitHub's failure in the shape of before`                | Merging upstream, step 5      |
+| `(fork) tests: the name two tests share is asked about in a renamed file too`                         | Merging upstream, step 5      |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
