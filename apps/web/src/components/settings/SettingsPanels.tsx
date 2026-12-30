@@ -6,7 +6,7 @@ import { BoringSidebarRow } from "./BoringSidebarSettings";
 import { NotificationSettings } from "./NotificationSettings";
 import { TelemetrySettings } from "./TelemetrySettings";
 import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
-import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
+import { useHiddenNavigationEntries } from "./forkNavigationEntries"; // Fork (Navigation entries)
 import {
   DEFAULT_RESIZE_IMAGE_ATTACHMENTS,
   useResizeImageAttachments,

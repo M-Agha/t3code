@@ -1,12 +1,15 @@
 // Fork (Catch up, Tundra on the phone): the sidebar's footer buttons that upstream has none of.
 import { useNavigate } from "@tanstack/react-router";
-import { useGT } from "gt-react";
-import { ListChecksIcon, WorkflowIcon } from "lucide-react";
+import { useMessages } from "gt-react";
 import type { ComponentType, ReactNode } from "react";
 
 import { countUse } from "../../forkUse";
+import {
+  FORK_ICONS,
+  NAVIGATION_ENTRY_LABELS,
+  useShownForkEntries,
+} from "../settings/forkNavigationEntries";
 import { useSidebarMobile } from "../ui/sidebar";
-import { useWorkflowEnvironmentIds } from "../workflows/useWorkflowEnvironmentIds";
 
 /** `Item` is the footer's own button, so these look like the ones beside them. */
 export const ForkUtilityItems = ({
@@ -14,25 +17,29 @@ export const ForkUtilityItems = ({
 }: {
   readonly Item: ComponentType<{ icon: ReactNode; label: string; onClick: () => void }>;
 }) => {
-  const gt = useGT();
+  const m = useMessages();
+  const entries = useShownForkEntries();
   const navigate = useNavigate();
   const { isMobile, setOpenMobile } = useSidebarMobile();
-  // Elsewhere the command palette's shortcut opens Workflows.
-  const showWorkflows = useWorkflowEnvironmentIds().length > 0 && isMobile;
-  const open = (to: "/catch-up" | "/workflows") => {
-    if (isMobile) setOpenMobile(false);
-    void navigate({ to });
+  const open = {
+    catchUp: () => navigate({ to: "/catch-up" }),
+    workflows: () => {
+      countUse("phone-workflows");
+      return navigate({ to: "/workflows" });
+    },
   };
-  const openWorkflows = () => {
-    countUse("phone-workflows");
-    open("/workflows");
-  };
-  return (
-    <>
-      <Item icon={<ListChecksIcon />} label={gt`Catch up`} onClick={() => open("/catch-up")} />
-      {showWorkflows ? (
-        <Item icon={<WorkflowIcon />} label={gt`Workflows`} onClick={openWorkflows} />
-      ) : null}
-    </>
-  );
+  return entries.map((entry) => {
+    const Icon = FORK_ICONS[entry];
+    return (
+      <Item
+        key={entry}
+        icon={<Icon />}
+        label={m(NAVIGATION_ENTRY_LABELS[entry])}
+        onClick={() => {
+          if (isMobile) setOpenMobile(false);
+          void open[entry]();
+        }}
+      />
+    );
+  });
 };

@@ -1,18 +1,15 @@
-import {
-  NAVIGATION_ENTRY_LABELS,
-  OPTIONAL_NAVIGATION_ENTRIES,
-} from "@t3tools/client-runtime/navigation-entries";
 import { T, useGT, useLocale, useMessages } from "gt-react";
 import { ChartNoAxesColumnIcon, ChevronDownIcon } from "lucide-react";
-import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import { IssueGlyph } from "../issue/issuePresentation";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { Button } from "../ui/button";
 import { Menu, MenuCheckboxItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { NAVIGATION_ENTRY_LABELS, FORK_ICONS, useNavigationEntries } from "./forkNavigationSetting"; // Fork (Navigation entries)
 import { SettingResetButton, SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
 const NAVIGATION_ENTRY_ICONS = {
+  ...FORK_ICONS, // Fork (Navigation entries)
   pullRequests: PullRequestGlyph.pullRequest,
   issues: IssueGlyph.issue,
   usage: ChartNoAxesColumnIcon,
@@ -23,7 +20,7 @@ export function SidebarNavigationSettings() {
   const m = useMessages();
   const locale = useLocale();
   const setting = useSearchableSetting();
-  const [hidden, setHidden] = useHiddenNavigationEntries();
+  const [hidden, setHidden, OPTIONAL_NAVIGATION_ENTRIES] = useNavigationEntries(); // Fork (Navigation entries)
   const visible = OPTIONAL_NAVIGATION_ENTRIES.filter((entry) => !hidden.includes(entry));
   const summary =
     visible.length > 0

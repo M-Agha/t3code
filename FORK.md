@@ -236,6 +236,7 @@ reasons are the ones they accepted.
 | `(fork) tests: a second package's run of the base clears no test that verify would name`              | Merging upstream, step 5      |
 | `(fork) tests: a test that only the lone run ran is a sign, where the others were killed or skip it`  | Merging upstream, step 5      |
 | `(fork) tests: a run asked of another commit is of the file named, not of a longer name`              | Merging upstream, step 5      |
+| `(fork) sidebar: Catch up and Workflows are entries of the Navigation entries setting`                | Navigation entries            |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -4170,7 +4171,8 @@ is not Safari: what only a device can show is in each item.
 
 - **Workflows in the phone's sidebar.** The page's one way in was "Open workflows" in the command
   palette, which opens by a shortcut a phone does not have. Below md the sidebar's footer has a
-  Workflows button while a connected machine has workflows on (`sidebar/ForkUtilityItems.tsx`); wider, the
+  Workflows button while a connected machine has workflows on (`sidebar/ForkUtilityItems.tsx`), unless it is
+  hidden ("Navigation entries"); wider, the
   footer is as before, since its row is full at the narrowest sidebar. Below sm the page's top bar
   (`WorkflowsPage.tsx`) has a second row, for the server and "Needs you" / "All runs": in one row
   "All runs" was cut and Definitions was off the screen. Tests:
@@ -4571,7 +4573,7 @@ The owner reads no replies and asks for status instead (2026-12-25, MAIN-285: "n
 speed up my flow"). One page answers it from stored data; it starts no agent turn and calls no model.
 
 - **Where:** `/catch-up`, `mod+shift+u` (`catchUp.open`), "Open catch up" in the palette, an icon in the
-  sidebar's footer (the phone's way in), and `t3code://catch-up` (`promptLinkAppPath`, the one gate the
+  sidebar's footer (the phone's way in; it can be hidden, "Navigation entries"), and `t3code://catch-up` (`promptLinkAppPath`, the one gate the
   desktop's link handling asks). Upstream's app drops that link and passes on
   `t3code://threads/fork/catch-up`, which opens the page in both apps ("The official app").
 - **One machine's page** (`catchUpMachine.ts`): this machine's (`localEnvironmentIdAtom`: the one that serves
@@ -4725,6 +4727,39 @@ speed up my flow"). One page answers it from stored data; it starts no agent tur
   then retried, the only one, dropped); `pressedActions.browser.test.tsx` (nothing before 10 s, once after, none after Undo, left
   for the next load on `pagehide`); `ChatView.fork.browser.test.tsx`, the tests from "a page load at / shows the
   catch-up page …" to "sends an answer still held as the page goes …"; `promptLinks.fork.test.ts`.
+
+### Navigation entries
+
+Settings, General, Sidebar, "Navigation entries" lists the fork's own footer buttons with upstream's three,
+and shows and hides them the same way (the owner, 2026-12-30: "Let's put the options we added there").
+
+- **One module holds what is ours** (`apps/web/src/components/settings/forkNavigationEntries.ts`): the names,
+  labels and icons, what is hidden, and which entries this window can have. `ForkUtilityItems.tsx` draws the
+  footer's buttons from it and `forkNavigationSetting.ts` gives upstream's row its list, so an entry and its
+  button cannot differ. Ours come first, as in the footer.
+- **Listed only where its button can appear.** Workflows is there below md while a connected machine runs
+  workflows; a Mac's wider window draws no such button. Upstream's own entries do otherwise: Pull requests and
+  Issues are listed also where no machine supports them, and the footer then has no such button.
+- **What is hidden of ours has its own key**, `t3code:fork:hidden-navigation-entries`. Upstream's decoder
+  refuses a list with a name it does not know, and then hides nothing, so ours never go into
+  `t3code.hiddenNavigationEntries`; hiding ours does not write that key at all, since it may hold a newer
+  official app's name, which this build reads as an empty list.
+- **A Workflows hidden on a narrow window** stays stored while the window is wide. The row does not show it
+  there, nor its reset button for it alone; Restore device defaults counts and clears it.
+- **Hidden, Catch up is still reached** by `mod+shift+u`, by the palette and as a launch's first page. An
+  installed app on a phone starts on its last thread and has no keys: there the way is Projects, Add project,
+  Back, which leaves the whole palette open, or Settings. Hidden Workflows has the same way.
+- **Seams in upstream files:** `SidebarNavigationSettings.tsx` (three lines: the import, the icons, the hook),
+  `SettingsPanels.tsx` (one import: the hook that Restore device defaults reads), `settingsSearch.ts` (one
+  search term). Mounted outside Settings (`useOptionalSettingsScope`), upstream's row lists upstream's entries
+  alone, so its own `SidebarNavigationSettings.browser.test.tsx` stays as upstream wrote it: that file is new,
+  and an edit to it alone took the replayed conflicts from 336 to 345. _Rejected:_ a copy of the row, which
+  would miss upstream's changes to it (its summary changed between 6800 and 7032).
+- **Conflict guidance:** if upstream renames or splits the list, the labels or the hook, wrap the new ones in
+  `forkNavigationEntries.ts`; if it lists an entry of its own named as ours, drop ours and its key.
+- **Tests:** `SidebarNavigationSettings.fork.browser.test.tsx`; `settingsSearch.fork.test.ts`, "search finds
+  Navigation entries by our own"; the buttons themselves in `ChatView.fork.browser.test.tsx` ("Tundra on the
+  phone").
 
 ### The use counter
 
@@ -5283,6 +5318,10 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/web/src/components/sidebar/SidebarUpdatePill.browser.test.tsx`, whose counts are upstream's
        footer buttons plus the fork's one. In 6872 upstream's Wrapped button raised them by one too, so
        git dropped the fork's commit as already upstream: after such a drop, count again.
+     - Navigation entries (its section, "Seams in upstream files"):
+       `apps/web/src/components/settings/SidebarNavigationSettings.tsx`,
+       `apps/web/src/components/settings/SettingsPanels.tsx`,
+       `apps/web/src/components/settings/settingsSearch.ts`.
      - An iPad's mouse and keyboard, and touch ("Tundra on the phone"): `apps/web/src/env.ts`
        (`hasOwnAppWindow`), which these read for `isDesktop`: `apps/web/src/keybindings.ts`,
        `apps/web/src/components/ChatView.tsx`,

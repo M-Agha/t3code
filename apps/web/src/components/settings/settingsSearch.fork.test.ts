@@ -28,3 +28,11 @@ it("search finds every row under Notifications by that heading, the fork's too",
   );
   expect(shown.filter((id) => !found.includes(id))).toEqual([]);
 });
+
+it.each(["catch up", "hide workflows"])(
+  "search finds Navigation entries by our own: %s",
+  (query) => {
+    vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
+    expect(searchSettings(query).map(({ id }) => id)).toContain("navigation-entries");
+  },
+);
