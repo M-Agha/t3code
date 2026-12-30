@@ -207,6 +207,7 @@ reasons are the ones they accepted.
 | `(fork) upgrade tools: the command that makes GitHub's reports again names the fork`                  | Merging upstream, step 5      |
 | `(fork) tests: an error of no test file names no place in node_modules`                               | Merging upstream, step 5      |
 | `(fork) verify: a failure is printed as --dropped takes it, and a name that took nothing is said`     | Merging upstream, step 5      |
+| `(fork) verify: red before the merge only by a name of its own, new only without the file`            | Merging upstream, step 5      |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -5486,14 +5487,17 @@ it fails instead. The steps below are what the script encodes and what stays a p
      alone fails `verify`, since only GitHub can settle it: rerun its failed jobs (`gh run rerun
      <run> --failed -R <the fork>`), then `verify --resume`. One that failed in GitHub's run of the old head too,
      with the same message (at the same line of a test file nobody edited in between), was red there
-     before the merge: it passes, on a list of its own. One that run has green, or does not have, the
-     merge or a commit since broke: where a rerun fails too, a commit mends it. Any other can be named
+     before the merge: it passes, on a list of its own, unless two tests of the file share its name there
+     or at HEAD, as no run then says which of them failed. One that run has green, or whose file the
+     old head does not have, the merge or a commit since broke: where a rerun fails too, a commit mends it. Any other can be named
      with `--dropped '<path>::<test>'` (an error outside the tests, by its file) when a rerun says it
      again; its line says which of the two holds. All this holds too for a test this Mac skips or does
      not have, here and at the target, and for an error outside the tests of a file with no test that
      runs at either.
-     Without a readable run of the old head nobody can tell. `gh run rerun <old head's run>` makes
-     reports again that have expired, but not in another version's words: it writes the old ones. So
+     Without a readable run of the old head nobody can tell, nor of a package that wrote no report in
+     it, which `verify` prints. `gh run rerun <old head's run> -R <the fork>` makes reports again that
+     are missing or have expired: do that first, and name such a failure only once they are read. It
+     does not help with another version's words: it writes the old ones. So
      a raised `FORMAT` (below) is landed, and run on GitHub, before the next upgrade.
    - **The full suite, each test once** (without such a run): every workspace package's own `test`
      script side by side (`suiteWidth` in `scripts/fork/suite.ts` says how many), `t3` in four shards,

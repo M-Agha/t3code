@@ -4,6 +4,7 @@ import type { CiRead, LeftJob } from "./ci.ts";
 import { ran, type Dropped, type Sides } from "./losses.ts";
 import { broke, lostFixes, stoppedTests } from "./stopped.ts";
 import {
+  countOf,
   saidOf,
   sameWords,
   withoutLines,
@@ -118,18 +119,27 @@ export const verdictOf = async (options: {
   // Red there before the merge, in the same words: the merge did not make it, and a rerun changes nothing.
   const thereBefore = ({ file, test }: Sorted) => saidOf(was?.[oldPath(file)], test);
   // Where upstream or the merge edited the file, its lines have other numbers: only the words compare.
+  const isShared = ({ file, test }: Sorted) =>
+    test !== null &&
+    [was?.[oldPath(file)], ci.kind === "run" ? ci.files[file] : null].some(
+      (run) => countOf(run, test) > 1,
+    );
   const wasRed = (one: Sorted) => {
+    if (isShared(one)) return false;
     const isEdited = textAt(at.before.sha, oldPath(one.file)) !== textAt("HEAD", one.file);
     const words = (message: string) => (isEdited ? withoutLines(message) : message);
     return thereBefore(one).some((said) => sameWords(words(said), words(one.message)));
   };
   const redBefore = suite.sorted.onlyGitHub.filter(wasRed);
   const redNow = suite.sorted.onlyGitHub.filter((one) => !wasRed(one));
-  /** Green there before the merge, or not in that run: the merge broke it, or a commit since. */
+  /**
+   * Green there before the merge, or of a file the old head does not have: the merge broke it, or a commit
+   * since. A run that lacks a file its commit has says nothing of it.
+   */
   const isNew = ({ file, test }: Sorted): boolean => {
     if (was === null) return false;
     const run = was[oldPath(file)];
-    if (run === undefined) return true;
+    if (run === undefined) return textAt(at.before.sha, oldPath(file)) === null;
     return test === null
       ? run.errors.length === 0
       : !broke(run) && saidOf(run, test).length === 0 && !run.skipped.includes(test);
@@ -197,7 +207,8 @@ export const verdictOf = async (options: {
       unsettled.map(nameOf),
       unsettled.map((one) => {
         const [said] = thereBefore(one);
-        return `${nameOf(one)}: ${one.message}${said === undefined ? "" : ` (before the merge: ${said})`}`;
+        const shared = isShared(one) ? ", by a name that two tests share" : "";
+        return `${nameOf(one)}: ${one.message}${said === undefined ? "" : ` (before the merge: ${said}${shared})`}`;
       }),
     ),
     ...say(
