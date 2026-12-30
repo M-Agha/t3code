@@ -5553,8 +5553,11 @@ it fails instead. The steps below are what the script encodes and what stays a p
      JSON report keeps one error of a file, none of a `describe`'s hook and none that no test
      caught, and calls a test that a broken hook or layer kept from starting skipped, as one its author
      skips: this one has the two apart. One that skipped itself as it ran did start, so it stays
-     skipped, also where a hook above it breaks after it. An error is told whole: its name, message
-     and diff, its lines of the test file, and every field it has, a cause and the parts of an
+     skipped, also where a hook above it breaks after it. The runs of a file that two projects or two
+     packages include are read as one: a test that runs in one hides that it stopped in the other. Of
+     two projects' runs at the target or the old head, a test that one gates and a broken hook holds
+     in the other reads as taken away there. No file is in two today. An error is told whole: its
+     name, message and diff, its lines of the test file, and every field it has, a cause and the parts of an
      `AggregateError` among them. One of no test file has every place it came through instead of the
      lines, but for those in `node_modules`, whose folders carry a version. Messages are compared
      so, but for temporary paths, ids, times, a host's port, and an error's `pid`, `port` and
