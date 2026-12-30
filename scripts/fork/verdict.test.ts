@@ -7,7 +7,14 @@ import { describe, expect, it } from "vite-plus/test";
 import type { CiRead } from "./ci.ts";
 import { droppedBy } from "./losses.ts";
 import type { FileRun } from "./report.ts";
-import { macUnits, suiteOf, type Elsewhere, type Report, type SuiteResult } from "./suite.ts";
+import {
+  joinRuns,
+  macUnits,
+  suiteOf,
+  type Elsewhere,
+  type Report,
+  type SuiteResult,
+} from "./suite.ts";
 import { verdictOf, type Broken, type Said, type Verdict } from "./verdict.ts";
 
 const [FILE, TEST, ROW, STAYS] = ["some.test.ts", "own > works", "rows > row 2", "other > stays"];
@@ -500,6 +507,12 @@ const isUntold = ({ mac, github, old, target, base }: View): boolean =>
 const isListed = ({ sorted }: Verdict, name: string): boolean =>
   sorted.some(({ line, names }) => line.includes("upgrade/<n>") && names.includes(name));
 
+/**
+ * The commits that a line says have nothing to compare, and why. Of a failure, `gave no report of it` is said
+ * too where the file broke and ran no test: that does not say what one it lacks would have done.
+ */
+const UNSAID =
+  /(?:: |\()([a-z]+(?: and [a-z]+)*) (gave no report of it(?: to compare)?|broke before its first test)/g;
 /** What breaks a promise of FORK.md's, a word for each way; none where it is kept. */
 type Rule = (at: View, leaf: Leaf, one: Case) => ReadonlyArray<string>;
 const RULES = {
@@ -613,6 +626,17 @@ const RULES = {
           : `does not run ${there}`;
     return said === undefined || said === `fails on ${by} and ${how}` ? [] : [said];
   },
+  "a commit is said to give no report, or to have broken before its first test, only where it did":
+    (at, { verdict }, one) =>
+      [...verdict.broken, ...verdict.sorted].flatMap(({ line }) =>
+        [...line.matchAll(UNSAID)].flatMap(([, where = "", how]) =>
+          PLACES.filter((place) => where.split(" and ").includes(place)).filter((place) => {
+            if (at[place] === "X") return false;
+            if (how === "broke before its first test") return true;
+            return at[place] !== DEAD && (how !== "gave no report of it" || !isBroken(one, place));
+          }),
+        ),
+      ),
   "a test that does not run here nor pass on GitHub is named where the old head or the target gave no report":
     (at, { verdict }, one) =>
       !isGitHubs(one) &&
@@ -1240,12 +1264,43 @@ describe("the verdict on what the table leaves out", () => {
       // Where one of the two is gone, that is named as well, by the same name.
       expect([...new Set(broken.map((line) => line.join(" ")))]).toEqual([`dropped ${name}`]);
       expect(said).toContain(
-        `${name}: Error: no (before the merge: Error: no, by a name that two tests share)`,
+        `${name}: Error: no (before the merge: Error: no, by a name that two tests share, or one that two runs differ on)`,
       );
       expect((await judged(before, head, [name])).broken).toEqual([]);
     }
     expect((await judged(alone, alone)).broken).toEqual([]);
     expect((await judged(green, one, [name])).broken).toEqual([["rerun", name]]);
+  });
+  it("asks about a test that passed in one of two jobs on GitHub and failed in the other, and says that it may be one", async () => {
+    // Its count is that of two tests with one name, and no run says in which job it failed.
+    const red = { test: "row", message: "Error: no" };
+    const [passes, fails] = [run({ passed: ["row"] }), run({ failed: [red] })];
+    const [both, skips] = [joinRuns(passes, fails), run({ skipped: ["row"] })];
+    const judged = async (kind: "onlyGitHub" | "upstream", mac: FileRun, base: FileRun) => {
+      const { broken, sorted } = await verdictOf({
+        ...rest,
+        suite: {
+          ...suite,
+          sorted: { ...none, [kind]: [{ pkg: "a", file: other, ...red }] },
+          files: new Map([[other, both]]),
+          here: { [other]: mac },
+        },
+        ci: ciOf({ [other]: both }),
+        old: ciOf({ [other]: both }),
+        ask: async ({ sha }) => (sha === "base" ? base : mac),
+        askAll: async (_, some) => new Map(some.map(({ file }) => [file, mac])),
+      });
+      expect(broken.map(({ way, names }) => [way, ...names])).toEqual([
+        ["dropped", `${other}::row`],
+      ]);
+      return sorted.map(({ line }) => line).join("\n");
+    };
+    expect(await judged("onlyGitHub", passes, passes)).toContain(
+      "Error: no (before the merge: Error: no, by a name that two tests share, or one that two runs differ on)",
+    );
+    expect(await judged("upstream", skips, passes)).toContain(
+      "Error: no (two tests had its name before the merge, or two runs of one differed, and one may have been mended)",
+    );
   });
   it("names no test that neither the target nor the old head was seen to run, though the base ran it", async () => {
     const at = {

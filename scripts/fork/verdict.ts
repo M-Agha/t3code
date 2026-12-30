@@ -7,6 +7,7 @@ import {
   countOf,
   saidOf,
   sameWords,
+  TWICE,
   withoutLines,
   type Ask,
   type AskAll,
@@ -209,7 +210,7 @@ export const verdictOf = async (options: {
       unsettled.map(nameOf),
       unsettled.map((one) => {
         const [said] = thereBefore(one);
-        const shared = isShared(one) ? ", by a name that two tests share" : "";
+        const shared = isShared(one) ? TWICE : "";
         return `${nameOf(one)}: ${one.message}${said === undefined ? "" : ` (before the merge: ${said}${shared})`}`;
       }),
     ),

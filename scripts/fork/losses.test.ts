@@ -798,9 +798,10 @@ describe("verify fails on a test that stopped running", () => {
         const paths = [T, own, loads].flatMap((file) => ["--dropped", file]);
         const accepted = verify(["--resume", ...paths]);
         expect(accepted.status, accepted.out).toBe(0);
-        expect(accepted.out).toMatch(
-          /Accepted with --dropped[^]*own\.test\.ts: the old head gave no report of it/,
-        );
+        const taken = accepted.out.slice(accepted.out.indexOf("Accepted with --dropped"));
+        for (const file of [T, loads])
+          expect(taken).toContain(`${file}: the target and the old head gave no report of it`);
+        expect(taken).toContain(`${own}: the old head gave no report of it`);
       },
       {
         upstream: {
