@@ -176,6 +176,23 @@ const isGitHubs = ({ github }: At, isAlone: boolean): boolean =>
 const isLeft = ({ here, github }: At, isAlone: boolean): boolean =>
   here === DEAD && (github === NONE || github.startsWith("S") || (github === "-" && isAlone));
 
+/**
+ * GitHub alone says it, and had it green before the merge or not at all: a rerun can end it. The same
+ * words before, others, a skip or a file that broke before its tests: a rerun can say it again forever.
+ */
+const isNewThere = (item: Item, at: At, isAlone: boolean): boolean =>
+  saysOf(item, at.github) !== null &&
+  saysOf(item, at.github) !== saysOf(item, at.here) &&
+  at.oldGithub !== NONE &&
+  saysOf(item, at.oldGithub) === null &&
+  (item === "error" || !(at.oldGithub.startsWith("S") || (isAlone && at.oldGithub === "-!")));
+
+/** Whether a run has it free of failure: the test passed, or the file is there without an error. */
+const passed = (item: Item, state: string, isAlone: boolean): boolean =>
+  item === "test"
+    ? state.startsWith("P")
+    : ![NONE, DEAD].includes(state) && saysOf(item, state) === null && !(isAlone && state === "-");
+
 /** What is red at HEAD, where all of it was red before the merge in the same words and nothing is lost. */
 const redBefore = (at: At): ReadonlyArray<Item> => {
   const isAsBefore = runners(at).every(
@@ -212,20 +229,33 @@ const RULES = {
     at,
     { verdict },
     isAlone,
-  ) => {
-    const passed = (item: Item, state: string) =>
-      item === "test"
-        ? state.startsWith("P")
-        : saysOf(item, state) === null && !(isAlone && state === "-");
-    return ITEMS.filter((item) =>
+  ) =>
+    ITEMS.filter((item) =>
       runners(at).some(
         ([now, old]) =>
           saysOf(item, now) !== null &&
-          passed(item, old === NONE ? at.old : old) &&
-          passed(item, at.target),
+          passed(item, old === NONE ? at.old : old, isAlone) &&
+          passed(item, at.target, isAlone),
       ),
-    ).filter((item) => !isNamed(verdict.broken, item));
-  },
+    ).filter((item) => !isNamed(verdict.broken, item)),
+  "what passed before the merge and not at the base, and fails at HEAD, is named, also where the target says the same":
+    (at, { verdict }, isAlone) =>
+      ITEMS.filter((item) =>
+        runners(at).some(
+          ([now, old]) =>
+            saysOf(item, now) !== null &&
+            passed(item, old, isAlone) &&
+            !passed(item, at.base, isAlone),
+        ),
+      ).filter((item) => !isNamed(verdict.broken, item)),
+  "what passes here and fails on GitHub, where it was green before the merge or is new, no name takes":
+    (at, { dropped }, isAlone) =>
+      ITEMS.filter(
+        (item) =>
+          isNewThere(item, at, isAlone) &&
+          passed(item, at.here, isAlone) &&
+          (item === "test" || !isAlone || at.here === "P"),
+      ).filter((item) => !isNamed(dropped.broken, item)),
   "what fails at HEAD in words that neither the target nor the old head has is named": (
     at,
     { verdict },
@@ -241,17 +271,9 @@ const RULES = {
       verdict.broken
         .filter((one) => one.way === way)
         .flatMap(({ names }) => names.map((name): Item => (name === FILE ? "error" : "test")));
-    // GitHub alone saw it, and it was green there before the merge or is new. The same words before, others,
-    // a skip or a file that broke before its tests: a rerun can say it again forever.
-    const canEnd = (item: Item): boolean =>
-      saysOf(item, at.github) !== null &&
-      saysOf(item, at.github) !== saysOf(item, at.here) &&
-      at.oldGithub !== NONE &&
-      saysOf(item, at.oldGithub) === null &&
-      (item === "error" || !(at.oldGithub.startsWith("S") || (isAlone && at.oldGithub === "-!")));
     return [
       ...itemsOf("rerun")
-        .filter((item) => !isLeft(at, isAlone) && !canEnd(item))
+        .filter((item) => !isLeft(at, isAlone) && !isNewThere(item, at, isAlone))
         .map((item) => `a rerun of the ${item}, forever`),
       ...itemsOf("commit")
         .filter((item) => saysOf(item, at.target) !== null)
@@ -285,6 +307,7 @@ const CHOICES: ReadonlyArray<{
     why: "GitHub's run of HEAD has the file with no failure and no skipped test, so nobody looks whether it runs or fails here.",
     breaks: [
       "what passed before the merge and passes at the target, and fails at HEAD, is named",
+      "what passed before the merge and not at the base, and fails at HEAD, is named, also where the target says the same",
       "what fails at HEAD in words that neither the target nor the old head has is named",
       "what was red before the merge in the same words, with nothing lost, passes",
       "what was red before the merge in the same words, with nothing lost, is listed",
@@ -342,16 +365,22 @@ describe("the verdict on every state of a test and of an error outside the tests
   it("has no choice in its list that no state needs", () => {
     expect(CHOICES.filter(({ why }) => !used.has(why))).toEqual([]);
   });
-  it.each([
-    [
-      "lists a test that only Linux ran, and passes, where GitHub has no run of HEAD",
-      NONE,
-      0,
-      true,
-    ],
-    ["fails for it where GitHub's run of HEAD skips it too", "S", 1, false],
-  ])("%s", async (_, github, broken, isTold) => {
-    const at: At = { here: "S", github, old: "S", oldGithub: "P", target: "S", base: "S" };
+  it.each<[string, Partial<At>, number, boolean]>([
+    ["lists a test that only Linux ran, and passes, where GitHub has no run of HEAD", {}, 0, true],
+    ["fails for it where GitHub's run of HEAD skips it too", { github: "S" }, 1, false],
+    ["fails for it alone where the target runs it here", { target: "P" }, 1, false],
+    ["says nothing of one that upstream took away", { github: "S", base: "P" }, 0, false],
+    ["says nothing of one that runs here", { here: "P" }, 0, false],
+  ])("%s", async (_, more, broken, isTold) => {
+    const at: At = {
+      here: "S",
+      github: NONE,
+      old: "S",
+      oldGithub: "P",
+      target: "S",
+      base: "S",
+      ...more,
+    };
     const verdict = await judge((place) => at[place], false);
     expect(verdict.broken).toHaveLength(broken);
     expect(
