@@ -160,6 +160,7 @@ reasons are the ones they accepted.
 | `(fork) verify: a failed step of a GitHub job always needs a rerun or its name`                       | Merging upstream, step 5      |
 | `(fork) verify: a package of this Mac's that failed beyond its tests can be named`                    | Merging upstream, step 5      |
 | `(fork) verify: an error only Linux can meet is compared with GitHub's old run`                       | Merging upstream, step 5      |
+| `(fork) upstream-sync: an error of no file names its places, and only a host has a port`              | Merging upstream, step 5      |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -5347,12 +5348,13 @@ it fails instead. The steps below are what the script encodes and what stays a p
      sorted by each, and so is each error outside a file's tests: one that the old head did not have in
      the same words, at the same line, is a fix that may be lost, unless the base's file had no error.
    - **What a run said** comes from the fork's own Vitest reporter, `scripts/fork/report.ts`, in the
-     other commits' worktrees and on GitHub too; no text output of a test run is read. Vitest's own JSON
-     report keeps one error of a file, none of a `describe`'s hook and none that no test caught. An
-     error is told whole: its name, message and diff, its lines of the test file, and every field it
-     has, a cause and the parts of an `AggregateError` among them. Messages are compared so, but for
-     temporary paths, ids, ports after a colon and times: a field that changes from run to run makes
-     one failure read as two, and `verify` then asks about it as one that fails for another reason.
+     other commits' worktrees and on GitHub too; no text output of a test run is read. Vitest's own
+     JSON report keeps one error of a file, none of a `describe`'s hook and none that no test
+     caught. An error is told whole: its name, message and diff, its lines of the test file, and
+     every field it has, a cause and the parts of an `AggregateError` among them. One of no test
+     file has every place it came through instead of the lines. Messages are compared so, but for
+     temporary paths, ids, a host's port and times: a field that changes from run to run makes one
+     failure read as two, and `verify` then asks about it as one that fails for another reason.
      Reports of two versions (`FORMAT` there) do not compare: raise it when the same failure reads
      otherwise than before.
    - **Tests that stopped running.** A skip, a gate, a config or a shorter table keeps the suite
