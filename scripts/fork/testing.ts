@@ -361,7 +361,7 @@ export interface FakeJob {
 /**
  * A `gh` that answers for one GitHub run of the fork's tests on `ref`, `run`, and the PATH that finds
  * it; a second call with another ref, or a `run` with a `databaseId` of its own, adds that one's: the
- * highest is the newest.
+ * highest is the newest. Unless told, it lists 20 runs, and the jobs of a run's last attempt, as gh does.
  * The repo's origin then names GitHub.
  */
 export const fakeGitHub = (
@@ -435,7 +435,12 @@ export const fakeGitHub = (
           { name: "Test", conclusion: conclusion(job) },
         ],
   }));
-  put("jobs", { total_count: listed.length, jobs: listed });
+  const isLatest = (job: { readonly run_attempt: number }) => job.run_attempt === attempt;
+  for (const [name, some] of [
+    ["jobs", listed],
+    ["jobs-latest", listed.filter(isLatest)],
+  ] as const)
+    put(name, { total_count: some.length, jobs: some });
   const uploaded = jobs.flatMap((job, index) =>
     job.files === null ? [] : [{ ...job, id: runId * 100 + index }],
   );
@@ -492,17 +497,22 @@ export const fakeGitHub = (
 at=${JSON.stringify(github)}
 all="$*"
 runs=
+limit=20
 case "$all" in
   "run list "*)
+    case "$all" in *" --limit "*) limit=\${all#* --limit }; limit=\${limit%% *} ;; esac
     for run in $(ls "$at" | grep '^[0-9]*$' | sort -rn); do
       case "$all" in *"$(cat "$at/$run/sha")"*) ;; *) continue ;; esac
+      [ "$limit" -gt 0 ] || break
+      limit=$((limit - 1))
       runs="$runs\${runs:+,}$(cat "$at/$run/run")"
     done
     echo "[$runs]" ;;
   *"/zip") id=\${2%/zip}; cat "$at"/*/zip-\${id##*/}.zip ;;
   *"/jobs?"*)
     run=\${2%/jobs*}
-    echo "["; cat "$at/\${run##*/}/jobs" || exit 1; echo "]" ;;
+    case "$2" in *"filter=all"*) jobs=jobs ;; *) jobs=jobs-latest ;; esac
+    echo "["; cat "$at/\${run##*/}/$jobs" || exit 1; echo "]" ;;
   *"/artifacts?"*) run=\${2%/artifacts*}; cat "$at/\${run##*/}/artifacts" ;;
   *) echo "no such call: $*" >&2; exit 1 ;;
 esac

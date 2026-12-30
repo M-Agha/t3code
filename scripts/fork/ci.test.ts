@@ -173,6 +173,23 @@ describe("a run that still goes on", () => {
       expect(reads(runs).kind).toBe("running");
     });
   });
+  it("does not hide a red job of an older run, however many newer ones the commit has", () => {
+    forkRepo((repo) => {
+      const mac = { name: "Mac 2", files: null, runner: "macos-26" };
+      fakeGitHub(repo, [linux, { ...mac, conclusion: "failure" }]);
+      const unrun = { ...mac, conclusion: "cancelled", waits: true } as const;
+      // gh lists 20 runs unless told.
+      const newer = Array.from({ length: 21 }, (_, at) => 8 + at);
+      const envs = newer.map((databaseId) => fakeGitHub(repo, [linux, unrun], { databaseId }));
+      expect(readWith(repo, envs[0] ?? {}).left).toMatchObject([
+        {
+          name: "Mac 2",
+          said: "failed, and a later one never ran (cancelled, no runner took it)",
+          todo: expect.stringContaining("gh run rerun 7 "),
+        },
+      ]);
+    });
+  });
   it("says that its jobs cannot be told when their list is cut short", () => {
     forkRepo((repo) => {
       const env = fakeGitHub(repo, [linux]);
