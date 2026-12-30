@@ -469,7 +469,12 @@ describe("the saved run", () => {
     const asked = askedOf({
       ...freshProgress("c", "t"),
       asked: {
-        t: { "pkgs/a: x.test.ts": one, "root: x.test.ts": other, "pkgs/a: src/x.test.ts": one },
+        t: {
+          "pkgs/a: x.test.ts": one,
+          "root: x.test.ts": other,
+          "pkgs/a: src/x.test.ts": one,
+          "pkgs/a: x.test.tsx": one,
+        },
         other: { "pkgs/a: x.test.ts": one },
       },
     });
