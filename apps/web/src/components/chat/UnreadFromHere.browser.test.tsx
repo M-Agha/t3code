@@ -1,10 +1,10 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- a fork test from before upstream banned mocks in new tests (6068); upstream grandfathers its own the same way (legacy-mock-soup-allowlist.json).
 // Fork (Mark unread from here). FORK.md, "Mark unread from here".
-import { EnvironmentId, MessageId, RunId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { LegendListRef } from "@legendapp/list/react";
 import { createRef, type ComponentProps } from "react";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
@@ -109,10 +109,15 @@ const marker = (threadKey: string, since: string | null, last = since): UnreadMa
   last,
 });
 
-/** `sharedTooltip` mounts the shared tooltip as the app's root does; a rerender must then wrap too. */
-const renderTimeline = async (props: TimelineProps, sharedTooltip = false) => {
+const timelineBox = () => {
   const container = document.createElement("div");
   container.style.cssText = "height: 800px; width: 900px; display: flex; flex-direction: column;";
+  return container;
+};
+
+/** `sharedTooltip` mounts the shared tooltip as the app's root does; a rerender must then wrap too. */
+const renderTimeline = async (props: TimelineProps, sharedTooltip = false) => {
+  const container = timelineBox();
   const timeline = <MessagesTimeline {...props} />;
   return render(
     sharedTooltip ? <SharedTooltipProvider>{timeline}</SharedTooltipProvider> : timeline,
@@ -527,8 +532,7 @@ describe("Mark unread from here: the opening holds through re-measures", () => {
    * finishOpening, so what a case does before that comes while the restore is under way.
    */
   const switchTo = async (props: TimelineProps, opening: Partial<TimelineProps> = {}) => {
-    const container = document.createElement("div");
-    container.style.cssText = "height: 800px; width: 900px; display: flex; flex-direction: column;";
+    const container = timelineBox();
     // Not `using`: that would let the switch's clock go as this returns.
     onTestFinished(() => void vi.useRealTimers());
     const firstClock = fakeTimers();
@@ -659,6 +663,87 @@ describe("Mark unread from here: the opening holds through re-measures", () => {
     // The restore finds the old position first; the jump follows.
     await finishOpening(clock);
     await expectHeldAt(recorded, "divider");
+  });
+
+  const findsAnswer5: Partial<TimelineProps> = {
+    findOpen: true,
+    findExpanded: true,
+    findQuery: "Answer 5",
+    activeFindMatch: { entryId: "entry-a5", runId: null, occurrence: 0 },
+  };
+  const citesAnswer5: Partial<TimelineProps> = {
+    citationRequest: {
+      key: "cited",
+      citation: {
+        version: 1,
+        environmentId: ENVIRONMENT_ID,
+        threadId: ThreadId.make("cited"),
+        messageId: MessageId.make("a5"),
+        text: "Answer 5",
+        start: 0,
+        end: 8,
+        prefix: "",
+        suffix: "",
+      },
+    },
+    citationHistory: { _tag: "found" },
+  };
+
+  it.each([
+    { name: "at the divider", leftUp: true, unread: true, opening: {}, row: "entry-a10" },
+    { name: "where it was left", leftUp: true, unread: false, opening: {}, row: "entry-u25" },
+    {
+      name: "at find's match",
+      leftUp: false,
+      unread: false,
+      opening: findsAnswer5,
+      row: "entry-a5",
+    },
+    { name: "at a citation", leftUp: true, unread: false, opening: citesAnswer5, row: "entry-a5" },
+  ])(
+    "a thread switched to before the first list has loaded shows its rows, opening $name",
+    async ({ leftUp, unread, opening, row }) => {
+      const props = { ...openedAtDivider(), ...opening };
+      if (!unread) props.unreadMarker = marker(props.routeThreadKey, null);
+      if (leftUp) leaveScrolledUp(props.routeThreadKey);
+      const first = { ...baseProps(), listRef: props.listRef, timelineEntries: longThread(12) };
+      // A citation is otherwise scrolled to in the browser's own time, off the held clock.
+      const reducedMotion = (value: string) =>
+        cdp().send("Emulation.setEmulatedMedia", {
+          features: [{ name: "prefers-reduced-motion", value }],
+        });
+      await reducedMotion("reduce");
+      onTestFinished(async () => void (await reducedMotion("")));
+      const container = timelineBox();
+      using clock = fakeTimers();
+      await using screen = await render(<FollowedTimeline {...first} inset={100} />, { container });
+      expect(showsRows(container)).toBe(false);
+      // The other thread's rows are still to come.
+      await screen.rerender(<FollowedTimeline {...props} {...noRowsYet} inset={100} />);
+      await screen.rerender(<FollowedTimeline {...props} inset={100} />);
+      await finishOpening(clock);
+      expect(showsRows(container)).toBe(true);
+      const viewport = props.listRef.current!.getScrollableNode()!.getBoundingClientRect();
+      const top = () =>
+        container.querySelector(`[data-timeline-row-id="${row}"]`)?.getBoundingClientRect().top;
+      expect(top()).toBeGreaterThanOrEqual(viewport.top - 2);
+      expect(top()).toBeLessThan(viewport.top + viewport.height / 4);
+    },
+  );
+
+  it("opens a list that mounted without rows at find's match, never at the end", async () => {
+    const props = { ...baseProps(), timelineEntries: longThread(30) };
+    using clock = fakeTimers();
+    const loading = { timelineEntries: [], historyControls: history(true), syncing: true };
+    await using screen = await render(<FollowedTimeline {...props} {...loading} inset={100} />, {
+      container: timelineBox(),
+    });
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    using recorded = recordPositions(screen.container, viewport);
+    await screen.rerender(<FollowedTimeline {...props} {...findsAnswer5} inset={100} />);
+    await finishOpening(clock);
+    await expectHeldAt(recorded, "elsewhere");
+    expect(recorded.positions).not.toContain("end");
   });
 
   // Without ChatView's follow, so it can be let go in the middle of the opening.

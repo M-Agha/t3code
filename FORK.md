@@ -162,6 +162,7 @@ reasons are the ones they accepted.
 | `(fork) phone: a pull ends with its own popup, and the sheet's focus tries what takes it`             | Tundra on the phone           |
 | `(fork) tests: the opened sheet's only control keeps the focus it was given`                          | Tundra on the phone           |
 | `(fork) tests: an opening at the New line runs on the held clock, however slow the page`              | Mark unread from here         |
+| `(fork) timeline: a thread opened before the last one had loaded no longer stays blank`               | Mark unread from here         |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
@@ -1833,6 +1834,18 @@ menu item" and answered Q64 "yes, with the divider" (2026-11-21; _rejected:_ the
   the jump too: find moves to its match next.
   _Rejected:_ feeding the divider into upstream's opening restore itself, which needs the rows when
   the thread changes (they often load later) and touches every reader of the remembered position.
+- **A thread opened before the list had loaded** (2026-12-30): upstream's own fault, with or
+  without a divider. LegendList hides its rows until its opening scroll is done, and drops that
+  scroll unfinished if `initialScrollAtEnd` is off when a switched-to thread's late rows come: a
+  thread left scrolled up, find open, or a citation that comes with the rows. The chat then stayed
+  blank, on the next thread too, and the jump, which waits for the load, never came. The fork keeps
+  `initialScrollAtEnd` on once a list shows another thread than it opened on
+  (`listOpenedOn === null`); the restore, find or the citation still moves it. A list that has
+  loaded is ready in the commit that brings its rows, so there the rule changes nothing measured.
+  _Rejected:_ keeping it on until the list has loaded, which showed the end before find's match in a
+  list that mounted without rows. That would also cover one thread that loses its rows before the
+  load and gets them back with find open or a citation, still blank here; the app has no such way
+  (read, not tested): `ThreadTimeline` shows the remembered rows while a thread syncs.
 - _Known limit_ (since 6872): a quiet scheduled run after an unread result leaves the thread unread
   in the sidebar, which reads the shell's `lastResultAt`; the timeline is not given it, so
   `firstUnreadEntryId` shows a divider only where a loaded agent message started after the
@@ -1867,7 +1880,8 @@ menu item" and answered Q64 "yes, with the divider" (2026-11-21; _rejected:_ the
   the sidebar shows it read),
   `apps/web/src/components/chat/TimelineAssistantRows.tsx` (the button in `AssistantMessageMeta`),
   `apps/web/src/components/chat/MessagesTimeline.tsx` (the `unreadMarker` and `latestRunQuiet` props, the
-  `useUnreadDivider` call, the divider in `renderItem`, its row in `listExtraData`), and
+  `useUnreadDivider` call, the divider in `renderItem`, its row in `listExtraData`, the second
+  `initialScrollAtEnd`), and
   `apps/web/src/components/ChatView.tsx` (the timeline's props, spread from `useForkChatView.ts`,
   which calls `useUnreadMarker`).
 - **Tests:** `apps/server/src/orchestration-v2/Orchestrator.markUnreadFrom.test.ts`,
@@ -1878,7 +1892,9 @@ menu item" and answered Q64 "yes, with the divider" (2026-11-21; _rejected:_ the
   "the opening holds through re-measures" cases wire the timeline to upstream's `useTimelineFollow`
   as ChatView does and switch threads, then record the position on every scroll: a card docking during
   the opening restore and late rows with a card fail without the follow check. An opening runs on the
-  held clock (`finishOpening`), so a slow page cannot fail a case that waits for the jump. ChatView's own wiring
+  held clock (`finishOpening`), so a slow page cannot fail a case that waits for the jump. "a thread
+  switched to before the first list has loaded shows its rows" and "opens a list that mounted without
+  rows at find's match" hold the blank chat's rule from both sides. ChatView's own wiring
   is held by `ChatView.fork.browser.test.tsx` "a thread with a reply since the last visit opens with a
   New divider above it".
 - **Conflict guidance:** clamp `from` to whatever upstream's own mark rewinds to, in the decider and in
@@ -1889,6 +1905,8 @@ menu item" and answered Q64 "yes, with the divider" (2026-11-21; _rejected:_ the
   tool group's row ids or stops giving folds their `runId`, `rowHoldingEntry` and its tests go
   first. If upstream reworks `scrollToEnd`'s deferred scroll (scrolls at once, or cancels the
   pending frame on a release), the fork's check may go; keep the re-measure cases green either way.
+  If upstream or LegendList finishes a dropped opening scroll, drop the second
+  `initialScrollAtEnd` once the blank-chat cases pass without it.
   If upstream ships its own unread divider, stop and ask the owner (step 4). The button's
   tooltip is upstream's `SharedTooltipTrigger`, as the timestamp's beside it ("Tooltips"): if
   upstream changes that one's, change this one's the same way.

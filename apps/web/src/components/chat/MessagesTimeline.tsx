@@ -2037,6 +2037,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
               renderItem={renderItem}
               estimatedItemSize={90}
               initialScrollAtEnd={!findActive && citationRequest === null && !opensAwayFromEnd}
+              // Fork (Mark unread from here): a list that lost this before it had loaded never loads
+              // and hides its rows for good. The restore, find or a citation still moves it after.
+              {...(listOpenedOn === null ? { initialScrollAtEnd: true } : {})}
               // Legend needs a data refresh to mount new pins without a scroll event.
               dataVersion={`${readyCitationRequest?.key ?? listIdentityKey}:${alwaysRenderKeys.join(",")}`}
               {...(alwaysRender ? { alwaysRender } : {})}
