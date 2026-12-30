@@ -121,10 +121,9 @@ export const filesLost = (merge: {
   };
 };
 
-/** The names of the tests that ran, each as often as it did. */
+/** The names of the tests that ran, each as often as it did in one run. */
 export const ran = (run: FileRun | null | undefined): string[] => [
-  ...(run?.passed ?? []),
-  ...(run?.failed ?? []).map(({ test }) => test),
+  ...(run?.ran ?? [...(run?.passed ?? []), ...(run?.failed ?? []).map(({ test }) => test)]),
 ];
 
 export interface Dropped {
