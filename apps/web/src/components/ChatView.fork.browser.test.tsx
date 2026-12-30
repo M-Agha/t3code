@@ -76,6 +76,7 @@ import {
 } from "../../test/fakeEnvironment";
 import { applyThemePalette } from "~/themePalette";
 import { getTerminalFocusOwner } from "~/lib/terminalFocus";
+import { useTerminalUiStateStore } from "~/terminalUiStateStore";
 import { browserMiniPlayerSource, usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
 import { applyPreviewServerSnapshot, clearThreadPreviewState } from "~/previewStateStore";
 import { __resetLaunchThreadForTests } from "~/lastShownThread";
@@ -2115,22 +2116,35 @@ const chatAtRest = () => {
   );
 };
 
-it("a word right above the composer has the bar over the browser's own", async () => {
-  await openReplyToHold("thread-cite-b");
-  const line = page.getByText("Answer 2 for thread-cite-b.").element();
-  const room = () => composerTop() - line.getBoundingClientRect().bottom;
-  // A finger's scroll first, so the list lets go of its end. No fling: one still running eats the hold below.
-  await swipe({ x: 200, y: 300 }, { x: 200, y: 340 }, { restMs: 200 });
-  await chatAtRest();
-  chatList().scrollTop -= room() - 20;
-  await vi.waitFor(() => expect(room()).toBeCloseTo(20, 0));
-  const box = line.getBoundingClientRect();
-  await longPress({ x: box.left + 20, y: box.top + 11 });
-  await expect.element(selectionBar).toBeVisible();
-  expect(selectedText()).not.toBe("");
-  expectBarOutOfTheWay();
-  expect(barBox().bottom).toBeLessThan(line.getBoundingClientRect().top);
-});
+it.each([
+  ["", "thread-cite-b"],
+  [", a terminal open below", "thread-cite-f"],
+])(
+  "a word right above the composer has the bar over the browser's own%s",
+  async (below, second) => {
+    const { view } = await openReplyToHold(second);
+    if (below) {
+      const { setTerminalOpen } = useTerminalUiStateStore.getState();
+      onTestFinished(() => setTerminalOpen(view.secondRef, false));
+      await act(() => setTerminalOpen(view.secondRef, true));
+      await vi.waitFor(() => expect(composerTop()).toBeLessThan(window.innerHeight - 250));
+      await chatAtRest();
+    }
+    const line = page.getByText(`Answer 2 for ${second}.`).element();
+    const room = () => composerTop() - line.getBoundingClientRect().bottom;
+    // A finger's scroll first, so the list lets go of its end. No fling: one still running eats the hold below.
+    await swipe({ x: 200, y: 300 }, { x: 200, y: 340 }, { restMs: 200 });
+    await chatAtRest();
+    chatList().scrollTop -= room() - 20;
+    await vi.waitFor(() => expect(room()).toBeCloseTo(20, 0));
+    const box = line.getBoundingClientRect();
+    await longPress({ x: box.left + 20, y: box.top + 11 });
+    await expect.element(selectionBar).toBeVisible();
+    expect(selectedText()).not.toBe("");
+    expectBarOutOfTheWay();
+    expect(barBox().bottom).toBeLessThan(line.getBoundingClientRect().top);
+  },
+);
 
 const commentBox = page.getByRole("textbox", { name: /comment/i });
 const saveComment = page.getByRole("button", { name: /^Save/ });
