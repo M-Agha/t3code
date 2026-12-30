@@ -218,6 +218,7 @@ reasons are the ones they accepted.
 | `(fork) verify: a file that was asked about is always compared, also where a commit broke there`      | Merging upstream, step 5      |
 | `(fork) tests: the tables of verdict.test.ts take seconds on a push, and every state on request`      | Merging upstream, step 5      |
 | `(fork) verify: a name that is there twice may be one test that two runs differ on, and it says so`   | Merging upstream, step 5      |
+| `(fork) verify: a test that fails with two messages when it runs alone counts once`                   | Merging upstream, step 5      |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
