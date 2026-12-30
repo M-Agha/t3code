@@ -166,7 +166,7 @@ describe("a run that still goes on", () => {
       });
       expect(reads({ ...red, files: null, conclusion: "failure" }, waits)).toMatchObject({
         kind: "none",
-        why: expect.stringContaining("its job Server 3 has no report"),
+        why: expect.stringMatching(/its job Server 3 has no report .* rerun 7 -R someone\/fork /),
         left: [{ name: "Server 3", said: "failed" }, { name: "Mac service" }],
       });
       const runs = { name: "Mac service", files: null, conclusion: null, runner: "macos-26" };

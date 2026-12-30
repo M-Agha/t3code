@@ -463,6 +463,23 @@ describe("the verdict on every state of a test and of an error outside the tests
         : [],
     );
   });
+  it.each<[fails: string, not: string, at: At]>([
+    [
+      "GitHub",
+      "here",
+      { here: "S", github: "A", old: "P", oldGithub: "A", target: "-", base: "-" },
+    ],
+    [
+      "this Mac",
+      "on GitHub",
+      { here: "A", github: "S", old: "A", oldGithub: "P", target: "-", base: "-" },
+    ],
+  ])("says of a stopped test that it fails on %s and does not run %s", async (fails, not, at) => {
+    const { broken } = await judge((place) => at[place], false);
+    expect(broken.map(({ line }) => line).join("\n")).toContain(
+      `\n  - [ ] ${NAME}: ran before the merge and at HEAD fails on ${fails} and does not run ${not}`,
+    );
+  });
 });
 
 // The table has one file, under one path, in one text, one test of it, and no job of GitHub's.
@@ -541,12 +558,36 @@ describe("the verdict on what the table leaves out", () => {
       ),
     ]);
   });
+  it.each<[string, had: string, Broken["way"]]>([
+    ["has the file, by the name it had", was, "dropped"],
+    ["has it not", other, "rerun"],
+  ])(
+    "settles what GitHub's old run has no report of, where the old head %s",
+    async (_, had, way) => {
+      const failed = [{ test: "fails", message: "Error: no" }];
+      const green = run({ passed: ["fails"] });
+      const { broken } = await verdictOf({
+        ...rest,
+        suite: {
+          ...suite,
+          sorted: { ...none, onlyGitHub: failed.map((one) => ({ pkg: "a", file: now, ...one })) },
+          files: new Map([[now, run({ failed })]]),
+          here: { [now]: green },
+        },
+        ci: ciOf({ [now]: run({ failed }) }),
+        old: ciOf({}),
+        textAt: (sha, file) => (file === (sha === "old" ? had : now) ? "" : null),
+        askAll: async (_, some) => new Map(some.map(({ file }) => [file, green])),
+      });
+      expect(broken.map((one) => [one.way, ...one.names])).toEqual([[way, `${now}::fails`]]);
+    },
+  );
   it("takes no failure for one of before by a name that two tests share, there or at HEAD", async () => {
     const red = { test: "row", message: "Error: no" };
     const [one, both] = [run({ passed: ["row"], failed: [red] }), run({ failed: [red, red] })];
     const [alone, green] = [run({ failed: [red] }), run({ passed: ["row", "row"] })];
     const judged = async (before: FileRun, head: FileRun, flags: ReadonlyArray<string> = []) => {
-      const { broken } = await verdictOf({
+      const { broken, sorted } = await verdictOf({
         ...rest,
         suite: {
           ...suite,
@@ -559,7 +600,10 @@ describe("the verdict on what the table leaves out", () => {
         askAll: async (_, some) => new Map(some.map(({ file }) => [file, green])),
         dropped: droppedBy(flags),
       });
-      return broken.map(({ way, names }) => [way, ...names]);
+      return {
+        broken: broken.map(({ way, names }) => [way, ...names]),
+        said: sorted.map(({ line }) => line).join("\n"),
+      };
     };
     const name = `${other}::row`;
     for (const [before, head] of [
@@ -568,13 +612,16 @@ describe("the verdict on what the table leaves out", () => {
       [one, alone],
       [alone, one],
     ] as const) {
+      const { broken, said } = await judged(before, head);
       // Where one of the two is gone, that is named as well, by the same name.
-      const said = (await judged(before, head)).map((line) => line.join(" "));
-      expect([...new Set(said)]).toEqual([`dropped ${name}`]);
-      expect(await judged(before, head, [name])).toEqual([]);
+      expect([...new Set(broken.map((line) => line.join(" ")))]).toEqual([`dropped ${name}`]);
+      expect(said).toContain(
+        `${name}: Error: no (before the merge: Error: no, by a name that two tests share)`,
+      );
+      expect((await judged(before, head, [name])).broken).toEqual([]);
     }
-    expect(await judged(alone, alone)).toEqual([]);
-    expect(await judged(green, one, [name])).toEqual([["rerun", name]]);
+    expect((await judged(alone, alone)).broken).toEqual([]);
+    expect((await judged(green, one, [name])).broken).toEqual([["rerun", name]]);
   });
   it("passes a job that failed beyond its tests before the merge too, by its name and in its words", async () => {
     const red = (name: string, said: string) =>

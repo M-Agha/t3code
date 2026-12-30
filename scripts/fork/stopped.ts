@@ -46,8 +46,9 @@ export const stoppedTests = async (options: {
   readonly packageOf: (file: string) => string | null;
   /** GitHub's run of the old head, for what only Linux runs; null when there is none to read. */
   readonly was: Report | null;
-  /** This Mac's runs of HEAD, and GitHub's. Without that one, a test skipped now may be one this Mac never runs. */
+  /** This Mac's lone runs of what failed at HEAD. */
   readonly here: Report;
+  /** GitHub's run of HEAD. Without it, a test skipped now may be one this Mac never runs. */
   readonly github: Report | null;
   /** Test files whose fork patch the merge or a commit after it changed. */
   readonly changed: ReadonlySet<string>;
