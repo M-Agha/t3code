@@ -71,6 +71,7 @@ export const verdictOf = async (options: {
     packageOf: suite.packageOf,
     was,
     here: suite.here,
+    alone: suite.alone,
     github: ci.kind === "run" ? ci.files : null,
     changed: options.changed,
     oldPath,
@@ -81,7 +82,7 @@ export const verdictOf = async (options: {
   });
   const fixes = await lostFixes({
     failures: suite.sorted.upstream,
-    onGitHub: { before: was ?? {}, head: ci.kind === "run" ? ci.files : {} },
+    onGitHub: { before: was ?? {}, head: ci.kind === "run" ? ci.files : null },
     oldPath,
     textAt,
     at,
@@ -213,9 +214,15 @@ export const verdictOf = async (options: {
       }),
     ),
     ...say(
-      "tests that this Mac skips ran on GitHub before the merge, and no run of this commit there says whether they still do. This does not fail verify; to settle it, push the commit to upgrade/<n>, then verify --resume:",
-      untold.flatMap(({ file, tests }) => tests.map((test) => nameOf({ file, test }))),
-      untold.map(({ file, tests }) => `${file}: ${tests.length}`),
+      `tests or files that ran on GitHub before the merge, that this Mac skips or fails as ${options.target} does, and whose state there no run of this commit says. This does not fail verify; to settle it, push the commit to upgrade/<n>, then verify --resume:`,
+      [
+        ...fixes.unseen.map(nameOf),
+        ...untold.flatMap(({ file, tests }) => tests.map((test) => nameOf({ file, test }))),
+      ],
+      [
+        ...fixes.unseen.map(failureLine),
+        ...untold.map(({ file, tests }) => `${file}: ${tests.length}`),
+      ],
     ),
   ];
 
