@@ -2689,8 +2689,8 @@ finder lines and Decided without asking), Parked items, Artifacts and pins.
   not fit keeps its own id. Since 6992 (#66680) upstream sends what the
   timeline shows, timed by each item (`startedAt`), not by its message (`createdAt`). The stored ones are
   the very pages that move read: `withTrackerRows.ts` hands `ThreadHandoff` a `ThreadManagementService`
-  whose `getTimelinePage` keeps them until an import of the thread succeeds, so nothing of upstream's
-  reading, paging or filtering is copied. A
+  whose `getTimelinePage` keeps them until an import of the thread succeeds or ten other threads were read
+  since, so nothing of upstream's reading, paging or filtering is copied. A
   fork's inherited messages travel too, and name the ids they have in the thread they came from.
 - **When a read fails:** a link that cannot be read for the rows fails
   the move (it says why, and the thread stays here), and so does a move that did not read its
@@ -2854,9 +2854,11 @@ finder lines and Decided without asking), Parked items, Artifacts and pins.
   hold up another move's" and "rows from a clock ahead stay after the messages they came after, all
   before now"; `ThreadHandoff.fork.test.ts` "a
   move sent twice carries one reading of the rows, and a later pin stays here", "a pin lands on its own
-  message past ones that share its role, time or text" (each condition of `sentMessageIds`, over three
+  message past ones that share its role, time or text" (the newest twin that fits, over three
   pages), "a pin lands on a message sent on later, and on a reply that took a while" (the time matched),
-  "a move sends rows only for what it last read, and none it did not read", "a
+  "a sent message is not taken for a later one of another role, time or text",
+  "a move sends rows only for what it last read, and none it did not read", "a refused move keeps its
+  reading for the next send, till ten other threads are read", "a
   move sent twice to an official build asks once whether it reads the rows", "a move whose link is gone
   when its rows are read fails and leaves the thread here", and "a move that may have landed stays open
   when its link cannot be read on a retry"
@@ -3346,11 +3348,12 @@ icon is "Peak" (Q711); the repository keeps its name until the owner says yes (Q
   `apps/web/src/branding.tundra.test.ts`, `apps/desktop/resources/dmg/dmg-background-tundra.svg`,
   `scripts/lib/fork-keychain-name.ts`, `scripts/lib/fork-icon-catalog.ts`.
 - **Tests:** `DesktopEnvironment.fork.test.ts` "shows Tundra and keeps the internal name for every
-  stage"; `DesktopAppIdentity.test.ts` "uses a valid native User-Agent product name for $stage"
+  stage"; `DesktopAppIdentity.test.ts` "uses the Fork runtime name and About panel title"
   (`setName` is "T3 Code Fork", the About panel "Tundra" with its credits);
   `build-desktop-artifact.fork.test.ts` "refuses a macOS app whose package.json would rename its Keychain
   item", "names the fork build Tundra", "ships no icon catalog of T3 Code's, which macOS 26
-  would draw over the Tundra icon" and "gives the fork build the Tundra icon and DMG background"
+  would draw over the Tundra icon", "stops the build and says what upstream renamed when its icon
+  catalog has another name" and "gives the fork build the Tundra icon and DMG background"
   (a nightly DMG keeps `dmg-background-nightly.svg`); `forkServiceRuntime.test.ts` "moves the fork
   app from before the Tundra rename to the trash, and puts it back on failure" (refused while the
   old app runs; killed after the move; a new app stuck in place), "replaces Tundra and leaves the
@@ -4689,7 +4692,8 @@ speed up my flow"). One page answers it from stored data; it starts no agent tur
 - **Tests:** `CatchUp.test.ts` (every open question in one place and the places adding up, settle and
   unsettle with the row unchanged, the mark, the gap, what is learned after the mark shown once, a merge
   counted once, vetoes, each event that is read for, a failed reading told and caught up, nothing read while
-  nobody looks, a workflow's answer that arrives though the page closed during the lookup, each kind of press sent once and only while it stands, its message written by the server, a
+  nobody looks, a workflow's answer that goes once though its page closed on it
+  and pressed again, each kind of press sent once and only while it stands, its message written by the server, a
   question answered while its agent still works); `RpcAuthorization.fork.test.ts` "requires provider management to
   send /logout through a catch-up press"; `ForkMigrations.test.ts` "017 …";
   `ThreadDecisions.test.ts` "(fork) records when it learned of a choice …" and "(fork) keeps an agent's
