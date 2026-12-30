@@ -88,8 +88,9 @@ export const stoppedTests = async (options: {
     const { file, run, seen, texts } = one;
     const there = atTarget.get(file) ?? null;
     // Broken here and not at the target is a new failure, which names the file. Broken at both reads as
-    // upstream's own: whether it ran before the merge is then for the old head to say.
-    if (broke(run) && (there === null || there.errors.length === 0)) return [];
+    // upstream's own, and an error GitHub had before the merge too passes: what ran is then to be told.
+    if (broke(run) && ran(seen).length === 0 && (there === null || there.errors.length === 0))
+      return [];
     if (texts.target !== null && !answers(there) && !broke(run)) {
       mute.push({ file, where: at.target.name });
       return [];
