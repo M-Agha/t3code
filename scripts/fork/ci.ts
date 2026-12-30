@@ -85,7 +85,7 @@ export interface LeftJob {
   readonly said: string;
   /** What to do about it; null when it holds nothing up. */
   readonly todo: string | null;
-  /** It is an error's words or a failed step's name, which the old head's run can have said too. */
+  /** It is an error's words, which the old head's run can have said too. */
   readonly comparable?: true;
 }
 const became = ({ conclusion, steps }: Job): string => {
@@ -202,19 +202,18 @@ const readJob = (
         return { label, exit: exit === "" ? null : Number(exit), files, homeless };
       });
     if (packages.length === 0) throw anotherVersions(job);
-    const errors = [
-      ...job.steps
-        .filter(({ name }) => name !== TEST_STEP)
-        .flatMap(({ name, conclusion }) =>
-          ["success", "skipped"].includes(conclusion ?? "")
-            ? []
-            : `has a step "${name}" that ${conclusion === "failure" ? "failed" : "did not end"}`,
-        ),
-      ...packages.flatMap(({ label, homeless }) =>
-        homeless.map((error) => `(${label}) has ${homelessLine(error)}`),
-      ),
-    ];
-    const mute = packages.flatMap(({ label, ...its }) => {
+    const errors = packages.flatMap(({ label, homeless }) =>
+      homeless.map((error) => `(${label}) has ${homelessLine(error)}`),
+    );
+    // A step has a name and no words: test files that no report carries can fail in it, one more each time.
+    const steps = job.steps
+      .filter(({ name }) => name !== TEST_STEP)
+      .flatMap(({ name, conclusion }) =>
+        ["success", "skipped"].includes(conclusion ?? "")
+          ? []
+          : `has a step "${name}" that ${conclusion === "failure" ? "failed" : "did not end"}`,
+      );
+    const untold = packages.flatMap(({ label, ...its }) => {
       // ci-tests.sh fails one that ran nothing, which its exit code does not say.
       const isEmpty = its.files !== null && Object.keys(its.files).length === 0;
       const said = isEmpty ? ["reported no test file"] : unexplained(its);
@@ -223,15 +222,15 @@ const readJob = (
     if (
       job.conclusion !== "success" &&
       packages.every(({ exit }) => exit === 0) &&
-      errors.length + mute.length === 0
+      errors.length + steps.length + untold.length === 0
     )
-      mute.push("failed, and nothing says why");
+      untold.push("failed, and nothing says why");
     const one = { name: job.name, todo: readAndRerun(repo, run, job) };
     return {
       files: joinReports(packages.map(({ files }) => files ?? {})),
       left: [
         ...errors.map((said) => ({ ...one, said, comparable: true as const })),
-        ...mute.map((said) => ({ ...one, said })),
+        ...[...steps, ...untold].map((said) => ({ ...one, said })),
       ],
     };
   } finally {

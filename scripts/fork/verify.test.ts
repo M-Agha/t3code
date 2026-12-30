@@ -1317,27 +1317,27 @@ GitHub's Mac 3 still waits for a runner: not read, its files run here.
       const untold = `${rerun} Whether one was red there before the merge cannot be told: GitHub has no fork-tests.yml run of `;
       const red = says();
       expect(red).toMatch(/^1\n/);
-      for (const what of Object.values(said)) expect(red).toContain(`- [ ] ${what}: ${untold}`);
+      expect(red).toContain(`- [ ] ${said.loose}: ${untold}`);
+      expect(red).toContain(`- [ ] ${said.step}: ${rerun}\n`);
       const accepted = says("--dropped", "Packages");
       expect(accepted).toMatch(/^0\n/);
       expect(accepted).toContain(
         '- [ ] Packages: GitHub\'s job has a step "Test release checks" that failed\n',
       );
 
-      // At the old head the one alone, then both: only what was said there too passes, and is listed.
-      onGitHub([step], {}, "HEAD^1");
+      // Only an error's words compare, and it is listed: a step has a name, and what failed in it is in no
+      // report, so what the merge broke there would pass behind what was red before.
+      onGitHub([{ ...both, homeless: "Error: loose after 9 ms" }], {}, "HEAD^1");
       const one = says();
       expect(one).toMatch(/^1\n/);
       expect(one).toContain(`- 1 red on GitHub before this merge too:`);
-      expect(one).toContain(`\n  - [ ] ${said.step}\n`);
-      expect(one).toContain(`- [ ] ${said.loose}: ${rerun}\n`);
-      onGitHub([{ ...both, homeless: "Error: loose after 9 ms" }], {}, "HEAD^1");
-      const two = says();
-      expect(two).toMatch(/^0\n/);
-      expect(two).toContain(`- 2 red on GitHub before this merge too:`);
-      expect(two).toContain(`\n  - [ ] ${said.loose}\n`);
+      expect(one).toContain(`\n  - [ ] ${said.loose}\n`);
+      expect(one).toContain(`- [ ] ${said.step}: ${rerun}\n`);
+      const loose = { ...green, homeless: both.homeless };
+      onGitHub([loose]);
+      expect(says()).toMatch(/^0\n/);
       // Another job's words are its own.
-      onGitHub([{ ...both, name: "Server 1" }], {}, "HEAD^1");
+      onGitHub([{ ...loose, name: "Server 1" }], {}, "HEAD^1");
       expect(says()).toMatch(/^1\n/);
 
       // A step that never ended says so beside an error that was there before.
