@@ -143,8 +143,13 @@ export const registerWorker = async (scope: string) => {
   const registration = await navigator.serviceWorker.register("/sw.js", { scope });
   await activated(registration);
   // register() keeps the worker it finds, and no page opens inside this scope: without this, the
-  // browser looks for a new worker only after a push, once a day. Out of reach, the old one stays.
-  void registration.update().catch(() => undefined);
+  // browser looks for a new worker only after a push, once a day. A look that fails (out of reach, a
+  // sw.js that does not parse) leaves the old one, which still shows alerts.
+  void registration
+    .update()
+    .catch((error: unknown) =>
+      console.warn("[phone-alerts] Could not look for a newer alerts worker.", error),
+    );
   return registration;
 };
 

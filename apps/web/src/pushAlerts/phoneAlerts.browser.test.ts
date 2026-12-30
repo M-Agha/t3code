@@ -621,23 +621,43 @@ it("ends the wait for a worker that turns redundant", async () => {
 });
 
 // register() alone keeps the worker a device holds: an upgrade's reached a phone a day late, or later.
-it("looks for a newer worker each time it registers, and stands without one", async () => {
+it("looks for a newer worker each time it registers, without waiting for it, and warns when it fails", async () => {
   // Not a spy: that one handles a promise it returns, and an unhandled rejection would pass here.
   const { update } = ServiceWorkerRegistration.prototype;
   const looked: Array<ServiceWorkerRegistration> = [];
-  let reachable = true;
+  let look = (registration: ServiceWorkerRegistration) => update.call(registration);
   ServiceWorkerRegistration.prototype.update = function () {
     looked.push(this);
-    return reachable ? update.call(this) : Promise.reject(new TypeError("out of reach"));
+    return look(this);
   };
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
   try {
     const first = await registerWorker("/push/env-a/");
     expect(first.active?.state).toBe("activated");
-    expect(looked).toEqual([first]);
-    reachable = false;
+    // By identity: a registration has no keys of its own, so toEqual takes any for any other.
+    expect(looked).toHaveLength(1);
+    expect(looked[0]).toBe(first);
+
+    const outOfReach = new TypeError("out of reach");
+    look = () => Promise.reject(outOfReach);
     expect(await registerWorker("/push/env-a/")).toBe(first);
-    expect(looked).toEqual([first, first]);
+    expect(looked).toHaveLength(2);
+    expect(looked[1]).toBe(first);
+    await vi.waitFor(() =>
+      expect(warn.mock.calls).toEqual([
+        ["[phone-alerts] Could not look for a newer alerts worker.", outOfReach],
+      ]),
+    );
+
+    look = () => new Promise(() => undefined);
+    let registered: ServiceWorkerRegistration | undefined;
+    void registerWorker("/push/env-a/").then((registration) => (registered = registration));
+    await vi.waitFor(() =>
+      expect(registered, "registered while the look is on its way").toBe(first),
+    );
+    expect(looked).toHaveLength(3);
   } finally {
+    warn.mockRestore();
     ServiceWorkerRegistration.prototype.update = update;
     await (await navigator.serviceWorker.getRegistration("/push/env-a/"))?.unregister();
   }

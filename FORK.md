@@ -240,6 +240,7 @@ reasons are the ones they accepted.
 | `(fork) sidebar: hiding an entry writes only the list it changes, judged by what is stored now`       | Navigation entries            |
 | `(fork) alerts: each kind of alert has its own mark in Android's status bar`                          | Phone alerts                  |
 | `(fork) alerts: a device looks for a new alerts worker each time Tundra opens`                        | Phone alerts                  |
+| `(fork) alerts: a look for a new worker that fails is logged, and the marks are smaller`              | Phone alerts                  |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -4382,7 +4383,8 @@ needless one the second.
   finished run a mark each, and anything else Tundra's peak. They are `data:` in the worker, as Chrome
   fetches a badge when the alert comes and shows its bell for one it cannot reach (the phone off
   Tailscale). An `img-src` rule on `sw.js` would have to allow `data:`; it is served with none.
-  Sources: `assets/fork/tundra-alert-*.svg`; redraw with `rsvg-convert -w 96 -h 96`, paste as base64.
+  Sources: `assets/fork/tundra-alert-*.svg`; redraw with `rsvg-convert -w 96 -h 96`, paste as base64
+  (here in a palette of white at 16 alphas, 3.6 KB for the five, 9 KB as drawn).
 - **The whole question** (the owner, 2026-12-27: "Show everything", for every server, the work Mac's
   included; before, the label and key words alone). It may hold words no outside service may read,
   which rests on the encryption above: the push service gets the device's address, the topic (a
@@ -4472,7 +4474,7 @@ needless one the second.
   as seen in the server's clock and a sidebar one not, another thread's chat for itself, a modifier,
   a shortcut and a hover not seen, the pending seen on a thread change, a server that connects in
   and after use, hidden sends a last seen; the listener's pointer guard on trusted moves;
-  `closeStaleAlerts`; a look for a newer worker at each registration; the endpoint "my other devices" sends; a redundant worker; on and off);
+  `closeStaleAlerts`; a look for a newer worker at each registration, never waited for, warned of when it fails; the endpoint "my other devices" sends; a redundant worker; on and off);
   `PhoneAlertsSettings.browser.test.tsx` (no number, counted again, the three toast titles);
   `ChatView.fork.browser.test.tsx` "tells the server a press in the chat is a seen of the thread it
   shows" (the real chat and the app's own presence); `serviceWorker.test.ts` (the real
