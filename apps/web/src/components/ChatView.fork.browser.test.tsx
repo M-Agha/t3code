@@ -2238,6 +2238,28 @@ it.each([
   },
 );
 
+it("a finger along the panel's row of two tabs moves a tab and leaves the sheet open", async () => {
+  using _styles = injectAppCss();
+  // A thread of its own: its two tabs outlive the case.
+  await using view = await openSecondThread(PHONE, { second: "thread-tab-row" });
+  await act(() => {
+    useRightPanelStore.getState().open(view.secondRef, "diff");
+    useRightPanelStore.getState().open(view.secondRef, "decisions");
+  });
+  const sheet = await restingSheet();
+  const names = () =>
+    [...document.querySelectorAll("[data-right-panel-tab-list] [data-active-tab]")].map(
+      (tab) => tab.textContent,
+    );
+  const before = names();
+  expect(before).toHaveLength(2);
+  const first = document.querySelector("[data-right-panel-tab-list] [data-active-tab]")!;
+  const from = centreOf(first);
+  await swipe(from, { x: sheet.right - 10, y: from.y }, { steps: 20, stepMs: 8 });
+  await vi.waitFor(() => expect(names()).toEqual(before.toReversed()));
+  expect(isRightPanelOpen(view.secondRef)).toBe(true);
+});
+
 it("a swipe on a thread's row closes the phone's sidebar, opens nothing and drags nothing", async () => {
   using _styles = injectAppCss();
   await using view = await openSecondThread(PHONE);
