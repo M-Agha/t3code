@@ -353,30 +353,36 @@ it("let go short before the sheet is drawn, it is closed, and opens by its butto
   expect(view.said()).toEqual(["open left", "close left", "open left"]);
 });
 
-it("a sheet that stays open has the focus on its first control that can take it", async () => {
-  const content = (
-    <>
-      <button type="button" className="hidden">
-        Unseen
-      </button>
-      <button type="button" className="invisible">
-        Invisible
-      </button>
-      <div tabIndex={-1}>By script alone</div>
-      <button type="button" disabled>
-        Dead
-      </button>
-      <button type="button" data-testid="first">
-        First
-      </button>
-      <button type="button">Second</button>
-    </>
-  );
-  await using view = await openPage({ content });
-  await view.move("chat", 240, 0, { stepMs: 8 });
-  await view.expectOpen();
-  expect(document.activeElement).toBe(view.popup()!.querySelector('[data-testid="first"]'));
-});
+it.each([
+  ["another after it", true],
+  ["nothing after it", false],
+])(
+  "a sheet that stays open has the focus on its first control that can take it, with %s",
+  async (_, hasSecond) => {
+    const content = (
+      <>
+        <button type="button" className="hidden">
+          Unseen
+        </button>
+        <button type="button" className="invisible">
+          Invisible
+        </button>
+        <div tabIndex={-1}>By script alone</div>
+        <button type="button" disabled>
+          Dead
+        </button>
+        <button type="button" data-testid="first">
+          First
+        </button>
+        {hasSecond && <button type="button">Second</button>}
+      </>
+    );
+    await using view = await openPage({ content });
+    await view.move("chat", 240, 0, { stepMs: 8 });
+    await view.expectOpen();
+    expect(document.activeElement).toBe(view.popup()!.querySelector('[data-testid="first"]'));
+  },
+);
 
 it("a sheet with nothing to press takes the focus itself, once it stays open", async () => {
   await using view = await openPage();
