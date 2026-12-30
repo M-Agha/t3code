@@ -146,7 +146,7 @@ export const ciProblem = (sha: string, facts: CiFacts): string | null => {
     if (!ENDED.includes(job.conclusion ?? ""))
       return `its job ${job.name} ended ${job.conclusion ?? "without a result"}`;
     if (reportOf(job, facts) === undefined)
-      return `its job ${job.name} has no report of its last attempt`;
+      return `its job ${job.name} has no report of its last attempt: where that expired, gh run rerun ${run.databaseId} makes it again`;
   }
   return null;
 };
@@ -173,7 +173,7 @@ const jobsOf = (repo: string, run: Run): Tried => {
   return { run, jobs };
 };
 const anotherVersions = ({ name }: Job): Error =>
-  new Error(`${name}'s report is another version's`);
+  new Error(`${name}'s report is another version's, and a rerun writes the same words again`);
 /**
  * What a job's reports say (ci-tests.sh): the test files, and by package what no file carries. A step
  * that failed beside the tests is in no report, and nothing in one hides it.

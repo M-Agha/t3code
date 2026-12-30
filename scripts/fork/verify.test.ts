@@ -1250,6 +1250,20 @@ GitHub's Mac 3 still waits for a runner: not read, its files run here.
         expect(sorted).toMatch(
           /1 that failed on GitHub[^\n]*\n[^\n]*is Linux's: Error: of the merge \(before the merge: Error: no inotify\)\n/,
         );
+        // A rerun says it again, so its name is the way on: but not where it was green there before the
+        // merge, or is new, as the merge or a commit then broke it.
+        const name = ["--resume", "--dropped", `${linux}::is Linux's`];
+        const named = verify(name);
+        expect(named.status, named.out).toBe(0);
+        expect(named.out).toMatch(
+          /== Accepted with --dropped[^\n]*\n {2}- \[ \] pkgs\/a\/linux\.test\.ts::is Linux's: only GitHub saw it fail\n/,
+        );
+        onGitHub(jobs("passed"), {}, "HEAD^1");
+        const broken = verify(name);
+        expect(broken.status, broken.out).toBe(1);
+        expect(suiteOf(broken.out)).toMatch(
+          /1 that failed on GitHub[^\n]* green there before the merge[^\n]*\n[^\n]*is Linux's: Error: of the merge\n/,
+        );
       },
       {
         upstream: {
@@ -1347,10 +1361,10 @@ GitHub's Mac 3 still waits for a runner: not read, its files run here.
         const second = String.raw`[^\n]*a\.test\.ts > adds: Error: of something else\n`;
         expect(sorted).toMatch(listed(3, cites, second, beside));
         expect(sorted).toMatch(
-          /- 2 that failed on GitHub[^\n]*\n[^\n]*a\.test\.ts > adds: Error: adds on Linux \(before the merge: Error: of something else\)\n[^\n]*b\.test\.ts > builds: Error: builds on Linux\n/,
+          /- 1 that failed on GitHub[^\n]* green there before the merge[^\n]*\n[^\n]*b\.test\.ts > builds: Error: builds on Linux\n- 1 that failed on GitHub[^\n]*--dropped[^\n]*\n[^\n]*a\.test\.ts > adds: Error: adds on Linux \(before the merge: Error: of something else\)\n/,
         );
         expect(sorted).not.toContain("cannot be told");
-        expect(sorted).toContain("- [ ] 2 failures only GitHub saw");
+        expect(sorted.match(/- \[ \] 1 failures only GitHub saw/g)).toHaveLength(2);
 
         const green = { [adds]: { adds: "passed" }, [builds]: { builds: "passed", ...loose } };
         onGitHub([{ ...job, files: { ...known, ...green } }]);
@@ -1469,13 +1483,13 @@ GitHub's Mac 3 still waits for a runner: not read, its files run here.
       const old = verify([]);
       expect(old.status, old.out).toBe(0);
       expect(old.out).toMatch(
-        /The old head is asked here, [^\n]*: Packages's report is another version's\.\n/,
+        /The old head is asked here, [^\n]*: Packages's report is another version's, and a rerun writes the same words again\.\n/,
       );
       expect(logged(log)).toEqual(["check"]);
       onGitHub([{ name: "Packages", files, again, writes: "fork 0" }]);
       const now = verify([]);
       expect(now.status, now.out).toBe(0);
-      expect(now.out).toContain("It runs here: Packages's report is another version's.");
+      expect(now.out).toContain("It runs here: Packages's report is another version's, ");
       expect(logged(log).slice(2).toSorted()).toEqual(["run a", "run b"]);
     });
   });
