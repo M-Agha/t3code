@@ -1,0 +1,243 @@
+// What the runs come to: whose each failure is, what stopped running, and what of it fails `verify`. It
+// runs, reads and prints nothing itself, so a test can put every state of a test through it.
+import type { CiRead, LeftJob } from "./ci.ts";
+import type { Dropped, Sides } from "./losses.ts";
+import { lostFixes, stoppedTests } from "./stopped.ts";
+import {
+  saidOf,
+  sameWords,
+  withoutLines,
+  type Ask,
+  type AskAll,
+  type Elsewhere,
+  type Progress,
+  type Sorted,
+  type SuiteResult,
+} from "./suite.ts";
+
+export const todo = (items: ReadonlyArray<string>): string =>
+  items.map((item) => `\n  - [ ] ${item.replaceAll("\n", "\n      ")}`).join("");
+export const jobLine = ({ name, said }: LeftJob): string => `GitHub's ${name} ${said}`;
+const failureLine = ({ pkg, file, test, message }: Sorted): string =>
+  `${pkg ?? "root"}: ${file}${test === null ? "" : ` > ${test}`}: ${message}`;
+/** As `--dropped` takes it: a failure outside every test, by its file. */
+const nameOf = ({ file, test }: Pick<Sorted, "file" | "test">): string =>
+  test === null ? file : `${file}::${test}`;
+
+/** A line to print, and the tests, files, steps, jobs or packages it is about. */
+export interface Said {
+  readonly line: string;
+  readonly names: ReadonlyArray<string>;
+}
+/** What fails `verify`, and what gets past it: a commit, another run, or `--dropped` with its names. */
+export interface Broken extends Said {
+  readonly way: "commit" | "rerun" | "dropped";
+}
+export interface Verdict {
+  /** The failures, and the failed steps that pass, by whose they are. */
+  readonly sorted: ReadonlyArray<Said>;
+  /** Empty: `verify` passes. */
+  readonly broken: ReadonlyArray<Broken>;
+}
+
+export const verdictOf = async (options: {
+  readonly suite: SuiteResult;
+  /** The target's tag. */
+  readonly target: string;
+  /** The must-run tests that did not run, a line each. */
+  readonly mustRun: ReadonlyArray<string>;
+  /** What became of check:changed. */
+  readonly steps: Pick<Progress, "checked" | "excused" | "doubted">;
+  /** GitHub's runs of HEAD and of the old head. */
+  readonly ci: CiRead;
+  readonly old: CiRead;
+  /** Test files whose fork patch the merge or a commit after it changed. */
+  readonly changed: ReadonlySet<string>;
+  /** A file as it is at HEAD, by the path it had before the merge. */
+  readonly oldPath: (file: string) => string;
+  /** A file's text as it lies in the checkout, and at a commit, HEAD too: null when that has no such file. */
+  readonly textNow: (file: string) => string;
+  readonly textAt: (sha: string, file: string) => string | null;
+  readonly at: Omit<Sides<Elsewhere>, "head">;
+  readonly ask: Ask;
+  readonly askAll: AskAll;
+  readonly dropped: Dropped;
+}): Promise<Verdict> => {
+  const { suite, steps, ci, old, oldPath, textAt, at, dropped } = options;
+  const was = old.kind === "run" ? old.files : null;
+  const { stopped, mute } = await stoppedTests({
+    now: suite.files,
+    packageOf: suite.packageOf,
+    was,
+    onGitHub: ci.kind === "run",
+    changed: options.changed,
+    oldPath,
+    textNow: options.textNow,
+    textAt,
+    at,
+    askAll: options.askAll,
+  });
+  const fixes = await lostFixes({
+    failures: suite.sorted.upstream,
+    onGitHub: { before: was ?? {}, head: ci.kind === "run" ? ci.files : {} },
+    oldPath,
+    textAt,
+    at,
+    ask: options.ask,
+  });
+
+  /** Whether `--dropped` names a failure: one outside every test, by its file. */
+  const isDropped = ({ file, test }: Sorted, what: string): boolean =>
+    test === null ? dropped.path(file, what) : dropped.test(file, test, what);
+  const unanswered = mute.filter(
+    ({ file, where }) => !dropped.path(file, `${where} gave no report of it`),
+  );
+  const notRunning = stopped.filter(
+    ({ file, test }) => !dropped.test(file, test, "it does not run"),
+  );
+  const otherwise = suite.sorted.otherwise.filter(
+    (one) => !isDropped(one, "it fails at the target for another reason"),
+  );
+  const doubted = fixes.doubted.filter((one) => !isDropped(one, one.why));
+  const doubtedSteps = steps.doubted.filter(
+    (name) => !dropped.path(name, "the step fails as at the target, and did not before the merge"),
+  );
+
+  // Red there before the merge, in the same words: the merge did not make it, and a rerun changes nothing.
+  const thereBefore = ({ file, test }: Sorted) => saidOf(was?.[oldPath(file)], test);
+  // Where upstream or the merge edited the file, its lines have other numbers: only the words compare.
+  const wasRed = (one: Sorted) => {
+    const isEdited = textAt(at.before.sha, oldPath(one.file)) !== textAt("HEAD", one.file);
+    const words = (message: string) => (isEdited ? withoutLines(message) : message);
+    return thereBefore(one).some((said) => sameWords(words(said), words(one.message)));
+  };
+  const redBefore = suite.sorted.onlyGitHub.filter(wasRed);
+  const redNow = suite.sorted.onlyGitHub.filter((one) => !wasRed(one));
+  const wasSaid = (one: LeftJob) =>
+    one.comparable === true &&
+    old.kind === "run" &&
+    old.left.some(
+      (had) => had.comparable === true && had.name === one.name && sameWords(had.said, one.said),
+    );
+  const jobsBefore = ci.left.filter(wasSaid);
+  const untold =
+    old.kind === "run"
+      ? ""
+      : ` Whether one was red there before the merge cannot be told: ${old.why}.`;
+
+  const say = (line: string, names: ReadonlyArray<string>, items = names): ReadonlyArray<Said> =>
+    names.length === 0 ? [] : [{ line: `${names.length} ${line}${todo(items)}`, names }];
+  /** One of the kinds that are printed also when there is none. */
+  const always = (line: string, failures: ReadonlyArray<Sorted>): Said => ({
+    line: `${failures.length} ${line}${todo(failures.map(failureLine))}`,
+    names: failures.map(nameOf),
+  });
+  const { fresh, unsteady } = suite.sorted;
+  const sorted = [
+    ...say(
+      `steps of check:changed that fail at ${options.target} the same way, upstream's own:`,
+      steps.excused,
+    ),
+    always(
+      `new failures: each failed at HEAD twice and passes at ${options.target}, or is not there.`,
+      fresh,
+    ),
+    always(
+      `of upstream's own: each fails at HEAD and at ${options.target}, and no run shows that the fork had mended it.`,
+      fixes.upstreams,
+    ),
+    always("unsteady: each failed once and passed alone.", unsteady),
+    ...say(
+      `that fail at ${options.target} too, for another reason, which can hide what the fork broke. Fix it, or name it with --dropped '<path>::<test>'.`,
+      otherwise.map(nameOf),
+      otherwise.map((one) => `${nameOf(one)}: ${one.message} (there: ${one.there})`),
+    ),
+    ...say(
+      `that fail at ${options.target} too, where the fork's fix may be what the merge lost: put it back, or name each with --dropped '<path>::<test>'.`,
+      doubted.map(nameOf),
+      doubted.map((one) => `${nameOf(one)}: ${one.message} (${one.why})`),
+    ),
+    ...say(
+      "red on GitHub before this merge too: each was said there of the old head in the same words, and no test of it fails here.",
+      [...redBefore.map(nameOf), ...jobsBefore.map(({ name }) => name)],
+      [...redBefore.map(failureLine), ...jobsBefore.map(jobLine)],
+    ),
+    ...say(
+      `that failed on GitHub and passed alone here or are skipped here: its runner's or Linux's own, or ours. Rerun its failed jobs there, then verify --resume; one that fails again is fixed in a commit.${untold}`,
+      redNow.map(nameOf),
+      redNow.map((one) => {
+        const [said] = thereBefore(one);
+        return `${failureLine(one)}${said === undefined ? "" : ` (before the merge: ${said})`}`;
+      }),
+    ),
+  ];
+
+  const fails = (way: Broken["way"], some: ReadonlyArray<Said>): ReadonlyArray<Broken> =>
+    some.map((one) => ({ ...one, way }));
+  /** Failures the list above has with their words. */
+  const count = (line: string, failures: ReadonlyArray<Sorted>) =>
+    say(line, failures.map(nameOf), []);
+  const broken = [
+    ...fails(
+      "commit",
+      steps.checked
+        ? []
+        : [{ line: "check:changed failed (its output is above)", names: ["check:changed"] }],
+    ),
+    ...fails("commit", count("new failures", fresh)),
+    ...fails("rerun", count("failures only GitHub saw", redNow)),
+    ...fails(
+      "dropped",
+      suite.unread
+        .filter(({ id, said }) => !dropped.path(id, said))
+        .map(({ id, said }) => ({
+          line: `${id}: ${said}: read its output above, then verify --resume, or name it with --dropped '${id}'.`,
+          names: [id],
+        })),
+    ),
+    ...fails(
+      "dropped",
+      ci.left.flatMap((one) =>
+        one.todo === null || wasSaid(one) || dropped.path(one.name, `GitHub's job ${one.said}`)
+          ? []
+          : [
+              {
+                line: `${jobLine(one)}: ${one.todo}, or name it with --dropped '${one.name}'.${one.comparable === true ? untold : ""}`,
+                names: [one.name],
+              },
+            ],
+      ),
+    ),
+    ...fails("rerun", say("test files never ran:", suite.neverRan)),
+    ...fails(
+      "commit",
+      options.mustRun.map((line) => ({ line: `must run, and did not: ${line}`, names: [line] })),
+    ),
+    ...fails("dropped", count("failures the target has for another reason", otherwise)),
+    ...fails("dropped", count("failures that may be the fork's fix gone, listed above", doubted)),
+    ...fails(
+      "dropped",
+      say(
+        "steps of check:changed fail as at the target, and did not before the merge: put the fork's fix back or, where upstream broke it, name the step with --dropped '<step>':",
+        doubtedSteps,
+      ),
+    ),
+    ...fails(
+      "dropped",
+      say(
+        "tests stopped running: put each back, or name it in full with --dropped '<path>::<test>':",
+        notRunning.map(nameOf),
+        notRunning.map((one) => `${nameOf(one)}: ${one.where}`),
+      ),
+    ),
+    ...fails(
+      "dropped",
+      say(
+        "files whose tests cannot be compared: read the output above, or name each with --dropped <path>:",
+        unanswered.map(({ file }) => file),
+        unanswered.map(({ file, where }) => `${file}: ${where} gave no report of it to compare`),
+      ),
+    ),
+  ];
+  return { sorted, broken };
+};
