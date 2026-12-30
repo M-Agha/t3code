@@ -955,6 +955,9 @@ const DRAWS = HAS_EVERY_STATE ? 2_000_000 : 50_000;
 const TWO = [
   ...withRow(["P", "A", "B", "S", "-"], ["P", "A", "S", "-"]),
   ...withRow(["P!", "A!", "B!", "S!", "U!", "-!"], ["P", "A", "S", "U", "-"]),
+  // A process that was killed after a failure: no error outside the tests says it.
+  "A|U",
+  "B|U",
 ];
 const ANY = { head: [...TWO, ...TWO, "X", DEAD], other: [...TWO, "X", "X", "0", DEAD, DEAD] };
 /** In three parts, as a case takes six times as long on GitHub's runner as here, and has 60 s. */
@@ -1100,10 +1103,11 @@ describe("the verdict on every state of a test and of an error outside the tests
     await everyVerdict(layout, table, (leaf) =>
       everyState(table, leaf.known, (at) => {
         const before = Math.max(...[at.old, at.oldGithub].map((state) => count(state, "P")));
-        const isTold = keptOff(leaf.verdict).includes(NAME);
+        const told = keptOff(leaf.verdict).filter((name) => name === NAME).length;
         const isStopped = stoppedLine(leaf.verdict, NAME) !== undefined;
-        const isSaid = isTold || isStopped || isListed(leaf.verdict, NAME);
-        if ((isTold && isStopped) || (before > count(at.here, "P") ? !isSaid : isTold))
+        const isSaid = isStopped || isListed(leaf.verdict, NAME);
+        const off = Math.max(0, before - count(at.here, "P"));
+        if (told !== (isStopped ? 0 : off) && !(told === 0 && isSaid))
           wrong.add(PLACES.map((place) => `${place} ${at[place]}`).join(", "));
       }),
     );

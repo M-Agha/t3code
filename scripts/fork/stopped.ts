@@ -245,7 +245,7 @@ export const stoppedTests = async (options: {
           ...(halves.includes(test) ? [halfSaid(file, test)] : []),
         ].join(" and "),
       }));
-    const keptOff = [...new Set(lost(one.ranBefore, head))]
+    const keptOff = lost(one.ranBefore, head)
       .filter((test) => one.isKept(test) && !gone.includes(test))
       .map((test) => ({ file, test }));
     const mute = [...one.mute, ...(isMute ? [at.base.name] : [])];
