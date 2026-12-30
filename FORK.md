@@ -176,6 +176,7 @@ reasons are the ones they accepted.
 | `(fork) official app: a guard over every file upstream's app compiles in`                             | The official app              |
 | `(fork) official app: install upstream's app, our screens and our server as one`                      | The official app              |
 | `(fork) upstream-upgrade: builds and installs for the official app`                                   | The official app              |
+| `(fork) official app: the database is checked before the stop and backed up as a clone`               | The official app              |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -3341,6 +3342,12 @@ The work Mac stays on Tundra, so both ways must keep working.
   and runtime, and asks the new server for its version and a thread it should know. Before that
   answer, a failure, signal or `kill -9` puts all of it back (`undo`); after it, the install is only
   finished (`forward`). Both read only what is on disk, in `~/.t3/fork-install/run`; `repair` picks.
+- **The backup** is a clone, made once the service is stopped: no time at all, whatever the database's
+  size. Checking the whole database is what takes long (about a minute for 3 GB, and 8 in
+  one install), so `official.sh check` does that before anything closes, on a clone of its own, and a damaged
+  database is refused with T3 still running. What was checked is therefore the database of a little
+  earlier, not the backup file. sqlite writes the copy instead, and it is checked with T3 stopped, where
+  the disk cannot clone or something else has the database open.
 - **After a `kill -9` or a power cut** the next run, or `scripts/fork/official.sh repair`, puts it right.
   Until then the app may be missing, but launchd starts whichever server its unit names at the next
   login, so the new one may be in use for a day before that. `repair` therefore asks it first, for up to

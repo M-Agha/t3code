@@ -9,6 +9,8 @@
 #        official.sh prepare <version> [--job] [--switch] [--older]
 #                                               everything that can be refused, with nothing stopped;
 #                                               --older, by a person only: a build of an older Nightly
+#        official.sh check                      the whole look at the database, with T3 running, so that
+#                                               `install` need not do it with T3 stopped
 #        official.sh install <version> [--prepared] [--older] [--role <r>]
 #                                               every T3 app closed: stops the service and swaps
 #        official.sh again <version>            the app once more from the same zip (--switch's proof)
@@ -308,6 +310,52 @@ install_service() { # <version>
   # (install.sh, "allow-downgrade"); which build goes in was settled by --version.
   within "${T3_FORK_SERVICE_WAIT:-300}" "$versions/$1/t3" service install --allow-downgrade
 }
+
+# --- the backup ----------------------------------------------------------------------------------------------
+
+# Whether `cp -c` clones here, in no time and in one step (clonefile(2)). Where it cannot, cp writes a
+# plain copy and says nothing.
+clones() {
+  [ "$(stat -f %d "$db")" = "$(stat -f %d "$work")" ] && [ -n "$(find "$db" -maxdepth 0 -fstype apfs)" ]
+}
+whole() { [ "$(sqlite3 "$1" 'pragma integrity_check' 2>&1)" = ok ]; } # <database>
+# integrity_check reads every page: about a minute for the owner's 3 GB, over 8 in one install, and
+# quick_check no less, as the reading is what takes the time (2026-12-30). So it is done here, with T3
+# running, on a clone, and a damaged database is refused with nothing stopped. The database and its log
+# are cloned inside one read: while one reads, sqlite neither starts the log over nor folds in what is
+# newer, so the two go together whatever the server writes. `checked` tells `install`, once.
+check() {
+  local look="$work/check" ok=""
+  rm -f "$work/checked"
+  remove_in "$work" check
+  if clones; then
+    mkdir "$look"
+    sqlite3 -cmd ".timeout 5000" "$db" begin "SELECT count(*) FROM sqlite_master" \
+      ".shell cp -c '$db' '$look/db'" ".shell [ ! -e '$db-wal' ] || cp -c '$db-wal' '$look/db-wal'" >/dev/null || true
+    if [ -e "$look/db" ] && { [ -e "$look/db-wal" ] || [ ! -s "$db-wal" ]; }; then
+      ! whole "$look/db" || ok=yes
+      remove_in "$work" check
+      [ -n "$ok" ] || fail "$db failed its integrity check; nothing was installed."
+      : >"$work/checked"
+      echo "The database is whole."
+      return 0
+    fi
+    remove_in "$work" check
+  fi
+  echo "The database could not be cloned, so its backup is checked with T3 stopped."
+}
+# With the service stopped. A server that ended well left no log, a killed one did: folded in first, so
+# that the one file is all of it. A log with words after the clone was not folded, or was written since:
+# something else has the database open. Then sqlite makes the copy, page by page, as it does where
+# the disk cannot clone.
+back_up() { # <to>
+  if clones && sqlite3 -cmd ".timeout 5000" "$db" 'pragma wal_checkpoint(truncate)' >/dev/null &&
+    cp -c "$db" "$1" && [ ! -s "$db-wal" ]; then return 0; fi
+  # A copy written out is not what `check` looked at.
+  rm -f "$1" "$work/checked"
+  sqlite3 "$db" ".backup '$1'" || fail "could not back up $db."
+}
+
 # Whether going back takes the database too: the server that never answered had migrated it, and an
 # older one cannot read it. `run/database` under its final name means restore_database had begun.
 must_restore() {
@@ -676,6 +724,7 @@ install() { # <version> [--prepared] [--older] [--role <r>]
     # Written again by a repair that finished an earlier install.
     rm -f "$work/installed"
     prepare "$version" ${older:+--older}
+    check
   fi
   [ -e "$staged/$app_name" ] && [ -e "$web.new" ] || fail "nothing is prepared for $version."
   arm
@@ -694,10 +743,11 @@ install() { # <version> [--prepared] [--older] [--role <r>]
   printf '%s\n' "$backup" >"$run.new/backup"
   # Writable, as install.sh says: with no -shm file left a read-only connection cannot open it.
   remove_in "$work/backups" unchecked
-  sqlite3 "$db" ".backup '$work/backups/unchecked'" || fail "could not back up $db."
+  back_up "$work/backups/unchecked"
   chmod 600 "$work/backups/unchecked"
-  [ "$(sqlite3 "file:$work/backups/unchecked?immutable=1" 'pragma integrity_check' 2>&1)" = ok ] ||
+  [ -e "$work/checked" ] || whole "file:$work/backups/unchecked?immutable=1" ||
     fail "the backup of $db failed its integrity check."
+  rm -f "$work/checked"
   mv "$work/backups/unchecked" "$work/backups/$backup"
   schema_of "$db" >"$run.new/schema" || fail "could not read the schema of $db."
   some_threads "$db" >"$run.new/threads" || fail "could not read the threads of $db."
@@ -852,7 +902,7 @@ case "$command" in
 esac
 # All that write to ~/.t3 or the applications. A refusal here changes nothing, `why` included.
 case "$command" in
-  prepare | install | again | repair | switch-check | by-hand | back | leave)
+  prepare | check | install | again | repair | switch-check | by-hand | back | leave)
     take_lock || {
       echo "official: another install runs (pid $(holder | cut -d' ' -f1), holding $lock); nothing was changed. Its log is in $(dirname "$lock")." >&2
       exit 1
@@ -862,7 +912,7 @@ case "$command" in
     ;;
 esac
 case "$command" in
-  fetch | prepare | install | again | repair | start | back | leave) "$command" "$@" ;;
+  fetch | prepare | check | install | again | repair | start | back | leave) "$command" "$@" ;;
   switch-check) switch_check ;;
   by-hand) by_hand "$@" ;;
   *)

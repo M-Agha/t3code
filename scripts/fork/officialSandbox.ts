@@ -109,9 +109,9 @@ const standIns: Record<string, string> = {
   mise: 'shift 3\nexec "$@"',
 };
 // Commands that only change files: the real ones, counted.
-for (const tool of ["chmod", "cp", "ditto", "mkdir", "mv", "rm", "sqlite3"]) {
+for (const tool of ["chmod", "cp", "ditto", "find", "mkdir", "mv", "rm", "sqlite3"]) {
   standIns[tool] =
-    `exec ${tool === "ditto" || tool === "sqlite3" ? "/usr/bin" : "/bin"}/${tool} "$@"`;
+    `exec ${["ditto", "find", "sqlite3"].includes(tool) ? "/usr/bin" : "/bin"}/${tool} "$@"`;
 }
 
 // A runtime's t3: `service install` writes what bootService.ts writes, starts the service and, as the

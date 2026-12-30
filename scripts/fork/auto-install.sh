@@ -481,8 +481,16 @@ official_job() {
       continue
     fi
     hold_awake
+    official_step check
     # Hours may have passed since: the same checks, with everything still running.
     official_step prepare "$version" --job ${switch:+--switch}
+    # The look at the database takes a minute or more, and no app closes on a run that began in it.
+    if busy; then
+      let_sleep
+      blocked=""
+      pause
+      continue
+    fi
     if ! quit_apps; then
       say "Waiting: $blocked."
       let_sleep
