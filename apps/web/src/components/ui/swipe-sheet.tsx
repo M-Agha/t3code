@@ -219,7 +219,11 @@ const swipeStyle = ({ transitionDuration, ...style }: CSSProperties = {}) => {
 };
 
 type RootProps<Payload> = Omit<Dialog.Root.Props<Payload>, "handle" | "onOpenChange"> & {
-  onOpenChange?: Drawer.Root.Props<Payload>["onOpenChange"];
+  /**
+   * A method, so that sheet.tsx may wrap it in a handler typed for the dialog's own reasons to close
+   * and still hand on the drawer's two more ("swipe", "close-watcher") as they come.
+   */
+  onOpenChange?(open: boolean, eventDetails: Drawer.Root.ChangeEventDetails): void;
   /**
    * On a touch screen, a swipe to this edge closes the sheet. The sheet must be controlled (`open`),
    * or it is not told of a swipe; its popup must be `keepMounted` and takes no `render`: nothing
