@@ -280,6 +280,9 @@ describe("whose failure it is", () => {
       ["0193a5f0-1c2d-7e3f-8a4b-5c6d7e8f9a0b", "0193a5f0-ffff-7e3f-8a4b-5c6d7e8f9a0b"],
       ["no http://web.local:51234/", "no http://web.local:60001/"],
       ["ws://[::1]:51234/ closed", "ws://[::1]:60001/ closed"],
+      ["no localhost:51234", "no localhost:60001"],
+      // A Mac's number and Linux's of one refused connection.
+      ["  code: 'ECONNREFUSED'\n  errno: -61", "  code: 'ECONNREFUSED'\n  errno: -111"],
       ["ended after 12 ms", "ended after 1.5s"],
     ] as const)
       expect(sameWords(one, other), one).toBe(true);
@@ -290,6 +293,7 @@ describe("whose failure it is", () => {
       ["at ws.ts:1234:5", "at ws.ts:2345:5"],
       ["expected { port: 1234 }", "expected { port: 5678 }"],
       ["  status: 1", "  status: 2"],
+      ["not the port: 1234", "not the port: 5678"],
       ["code: 1234", "code: 5678"],
       ["no /home/a", "no /home/b"],
       ["exit 1", "exit 2"],
