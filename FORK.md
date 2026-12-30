@@ -212,6 +212,7 @@ reasons are the ones they accepted.
 | `(fork) tests: one more case held the line of GitHub's failure in the shape of before`                | Merging upstream, step 5      |
 | `(fork) tests: the name two tests share is asked about in a renamed file too`                         | Merging upstream, step 5      |
 | `(fork) verify: this Mac's two runs of a file at HEAD are read apart`                                 | Merging upstream, step 5      |
+| `(fork) verify: a rerun is not offered for a Mac's job of the old head, a red one either`             | Merging upstream, step 5      |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
