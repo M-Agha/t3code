@@ -26,7 +26,7 @@ import {
 } from "./suite.ts";
 
 describe("the reporter's report", () => {
-  const none = { passed: [], skipped: [], failed: [], errors: [] };
+  const none = { passed: [], skipped: [], unrun: [], failed: [], errors: [] };
   const read = (text: string | null) => {
     const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "upstream-sync-report-"));
     try {
@@ -49,6 +49,7 @@ describe("the reporter's report", () => {
         "a.test.ts": {
           passed: ["t"],
           skipped: [],
+          unrun: [],
           failed: [{ test: "t", message: "Error: no a.txt" }],
           errors: ["loose\n  cwd: '<root>'"],
           ran: ["t"],
@@ -134,6 +135,7 @@ describe("whose failure it is", () => {
   const run = (more: Partial<FileRun>): FileRun => ({
     passed: [],
     skipped: [],
+    unrun: [],
     failed: [],
     errors: [],
     ...more,
@@ -328,6 +330,7 @@ describe("this Mac's runs of HEAD", () => {
   const run = (more: Partial<FileRun>): FileRun => ({
     passed: [],
     skipped: [],
+    unrun: [],
     failed: [],
     errors: [],
     ...more,
@@ -379,7 +382,7 @@ describe("this Mac's runs of HEAD", () => {
 
 describe("what no file of a run carries", () => {
   it("is a missing report, an error that names no file, and an exit nothing explains", () => {
-    const passes: FileRun = { passed: ["t"], skipped: [], failed: [], errors: [] };
+    const passes: FileRun = { passed: ["t"], skipped: [], unrun: [], failed: [], errors: [] };
     const fails: FileRun = { ...passes, errors: ["boom"] };
     const run = { exit: 1, files: { f: fails }, homeless: [] };
     expect(looseEnds(run)).toEqual([]);

@@ -5,6 +5,7 @@ import { ran, type Dropped, type Sides } from "./losses.ts";
 import { broke, lostFixes, stoppedTests } from "./stopped.ts";
 import {
   countOf,
+  idle,
   saidOf,
   sameWords,
   TWICE,
@@ -109,7 +110,7 @@ export const verdictOf = async (options: {
         ? []
         : ran(was?.[oldPath(file)]).filter(
             (test) =>
-              run.skipped.includes(test) &&
+              idle(run).includes(test) &&
               !stopped.some((one) => one.file === file && one.test === test),
           );
     return tests.length === 0 ? [] : [{ file, tests }];
@@ -145,7 +146,7 @@ export const verdictOf = async (options: {
     if (run === undefined) return textAt(at.before.sha, oldPath(file)) === null;
     return test === null
       ? run.errors.length === 0
-      : !broke(run) && saidOf(run, test).length === 0 && !run.skipped.includes(test);
+      : !broke(run) && saidOf(run, test).length === 0 && !idle(run).includes(test);
   };
   const newRed = redNow.filter(isNew);
   const unsettled = redNow.filter(

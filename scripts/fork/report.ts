@@ -4,13 +4,15 @@
 // It is given by its path (`REPORTER` in suite.ts, ci-tests.sh) and writes the file FORK_REPORT names.
 import * as NodeFS from "node:fs";
 import * as NodeUtil from "node:util";
-import type { Reporter } from "vite-plus/test/node";
+import type { Reporter, TestCase, TestModule, TestSuite } from "vite-plus/test/node";
 
 /** One test file's run: its tests by name (`describe > test`). */
 export interface FileRun {
   readonly passed: ReadonlyArray<string>;
-  /** Skipped, todo and never-run tests. */
+  /** Skipped by their author: a skip, a todo, a gate, or an `only` beside them. */
   readonly skipped: ReadonlyArray<string>;
+  /** Meant to run and never started: a hook or a layer above them broke, or the process ended first. */
+  readonly unrun: ReadonlyArray<string>;
   /** A test that failed with several errors has them all in its message. */
   readonly failed: ReadonlyArray<{ readonly test: string; readonly message: string }>;
   /** Each error outside every test: the file's own, a `describe`'s, and one that nothing caught. */
@@ -26,7 +28,7 @@ export interface Written {
   readonly homeless: ReadonlyArray<string>;
 }
 /** Raise it when the same failure reads otherwise than before: two versions' words do not compare. */
-export const FORMAT = "fork 4";
+export const FORMAT = "fork 5";
 
 /** What Vitest leaves on an error it hands over: they say where it was, or change with the order of things. */
 const MARKS = ["stacks", "VITEST_TEST_NAME", "VITEST_TEST_PATH"];
@@ -96,6 +98,20 @@ const placesIn = (stack: string): ReadonlyArray<{ readonly file: string; readonl
     }),
   );
 
+/**
+ * Vitest calls a test under a broken hook "skipped" too, but its mode is still what it was collected with. So
+ * is that of one that skips itself as it runs, which has no error above it.
+ */
+const isUnrun = (test: TestCase): boolean => {
+  const { state } = test.result();
+  const isBelowError = (one: TestSuite | TestModule): boolean =>
+    one.errors().length > 0 || (one.type === "suite" && isBelowError(one.parent));
+  return (
+    (state === "pending" || (state === "skipped" && isBelowError(test.parent))) &&
+    !["skip", "todo"].includes(test.options.mode)
+  );
+};
+
 export default class implements Reporter {
   onTestRunEnd: NonNullable<Reporter["onTestRunEnd"]> = (modules, uncaught) => {
     const homes = new Set(modules.map(({ moduleId }) => moduleId));
@@ -112,6 +128,7 @@ export default class implements Reporter {
       const tests = [...module.children.allTests()].map((test) => ({
         name: test.fullName,
         ...test.result(),
+        isUnrun: isUnrun(test),
       }));
       const failed = tests
         .filter(({ state }) => state === "failed")
@@ -135,8 +152,9 @@ export default class implements Reporter {
         file,
         passed: tests.filter(({ state }) => state === "passed").map(({ name }) => name),
         skipped: tests
-          .filter(({ state }) => state !== "passed" && state !== "failed")
+          .filter(({ state, isUnrun }) => !isUnrun && state !== "passed" && state !== "failed")
           .map(({ name }) => name),
+        unrun: tests.filter(({ isUnrun }) => isUnrun).map(({ name }) => name),
         failed,
         errors: isMute ? [`nothing says why the file is ${module.state()}`] : errors,
       };

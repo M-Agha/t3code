@@ -220,6 +220,7 @@ reasons are the ones they accepted.
 | `(fork) tests: the tables of verdict.test.ts take seconds on a push, and every state on request`      | Merging upstream, step 5      |
 | `(fork) verify: a name that is there twice may be one test that two runs differ on, and it says so`   | Merging upstream, step 5      |
 | `(fork) verify: a test that fails with two messages when it runs alone counts once`                   | Merging upstream, step 5      |
+| `(fork) report: a test that a broken hook or layer kept from running is told from a skipped one`      | Merging upstream, step 5      |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -5537,7 +5538,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
    - **What a run said** comes from the fork's own Vitest reporter, `scripts/fork/report.ts`, in the
      other commits' worktrees and on GitHub too; no text output of a test run is read. Vitest's own
      JSON report keeps one error of a file, none of a `describe`'s hook and none that no test
-     caught. An error is told whole: its name, message and diff, its lines of the test file, and
+     caught, and calls a test under a broken hook or layer skipped, as one its author skips: this one
+     has the two apart. An error is told whole: its name, message and diff, its lines of the test file, and
      every field it has, a cause and the parts of an `AggregateError` among them. One of no test
      file has every place it came through instead of the lines, but for those in `node_modules`, whose
      folders carry a version. Messages are compared so, but for

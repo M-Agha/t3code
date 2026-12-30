@@ -343,7 +343,7 @@ describe("a test's state at the base, the fork, the target and HEAD", () => {
             const [passed, skipped] = [are("R"), are("S")];
             const errors =
               passed.length + skipped.length === 0 ? ["No test suite found in file"] : [];
-            return { passed, skipped, failed: [], errors };
+            return { passed, skipped, unrun: [], failed: [], errors };
           };
           // Beside each of a twin's own 256 states, only what the base's report changes is tried.
           const evidence =
@@ -359,7 +359,13 @@ describe("a test's state at the base, the fork, the target and HEAD", () => {
             const answer = (point: Point) => (missing.includes(point) ? null : run(point));
             const OLD: Readonly<Record<string, FileRun | null>> = {
               none: null,
-              broken: { passed: [], skipped: [], failed: [], errors: ["it does not load"] },
+              broken: {
+                passed: [],
+                skipped: [],
+                unrun: [],
+                failed: [],
+                errors: ["it does not load"],
+              },
               whole: run("before"),
             };
             const old = OLD[github];
@@ -451,6 +457,7 @@ describe("a test's state on this Mac and on GitHub's Linux", () => {
         const run = (state: string): FileRun => ({
           passed: [`other > ${title}`, ...(state === "R" ? ["own > works"] : [])],
           skipped: state === "S" ? ["own > works"] : [],
+          unrun: [],
           failed: [],
           errors: [],
         });
@@ -528,6 +535,7 @@ const failures = async (options: {
 const ranAs = (more: Partial<FileRun>): FileRun => ({
   passed: [],
   skipped: [],
+  unrun: [],
   failed: [],
   errors: [],
   ...more,
