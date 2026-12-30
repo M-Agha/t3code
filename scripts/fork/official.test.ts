@@ -400,9 +400,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
         ]);
       const saying = (id: string) =>
         `insert into orchestration_v2_projection_messages values ('${id}', 't1', 'user')`;
-      const damage = (file: string) => {
+      const damage = (file: string, at = 4100) => {
         const to = NodeFS.openSync(file, "r+");
-        NodeFS.writeSync(to, "not a page", 4100);
+        NodeFS.writeSync(to, "not a page", at);
         NodeFS.closeSync(to);
       };
       const install = async (box: Box) => {
@@ -413,6 +413,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
         return { ...run, down: steps.slice(stop, start).join("\n") };
       };
       const checked = async (box: Box) => {
+        box.asJob();
         expect(await box.official(["prepare", NEW.fork])).toMatchObject({ code: 0 });
         const run = await box.official(["check"]);
         expect(run, run.out).toMatchObject({ code: 0 });
@@ -432,6 +433,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
         const backup = backupOf(box);
         expect(wordsIn(backup)).toEqual(["m1"]);
         expect(NodeFS.statSync(backup).mode & 0o777).toBe(0o600);
+        expect(box.has("home/.t3/fork-install/cloned")).toBe(false);
         // The next install's is looked at again.
         expect(box.has("home/.t3/fork-install/checked")).toBe(false);
       });
@@ -456,7 +458,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
         expect(wordsIn(backupOf(clean))).toContain("folded");
       });
 
-      it("is sqlite's own, checked with T3 stopped, when another still reads the log or writes", async () => {
+      it("is sqlite's own, checked with T3 stopped, when another still reads the log", async () => {
         const box = made.box();
         await checked(box);
         const reader = new NodeSqlite.DatabaseSync(`${box.root}/${live}`);
@@ -474,20 +476,38 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
         expect(wordsIn(backupOf(box))).toEqual(
           expect.arrayContaining(["before the read", "after the read"]),
         );
+      });
 
-        // One that writes in the very moment of the clone.
-        const other = made.box();
-        await checked(other);
-        other.on(
+      // Its words could be missing from the clone, or half in it, with nothing left in the log to tell.
+      it.each([
+        ["leaves its words in the log", '-cmd ".dbconfig no_ckpt_on_close on"'],
+        ["folds them into the database", ""],
+      ])("lets nobody write from the fold to the clone: one that %s", async (_, how) => {
+        const box = made.box();
+        await checked(box);
+        box.on(
           "cp",
           `case "$1 $3" in "-c "*/unchecked)
-             /usr/bin/sqlite3 -cmd ".dbconfig no_ckpt_on_close on" "$HOME/.t3/userdata/statev2.sqlite" "${saying("as it was cloned")}" >/dev/null ;; esac`,
+             /usr/bin/sqlite3 ${how} "$HOME/.t3/userdata/statev2.sqlite" "${saying("too late")}" 2>"$HOME/refused" >/dev/null ;; esac`,
         );
-        const run = await install(other);
+        const run = await install(box);
+        expect(run, run.out).toMatchObject({ code: 0 });
+        expect(box.read("home/refused")).toContain("database is locked");
+        expect(run.down).not.toMatch(SLOW);
+        expect(wordsIn(backupOf(box))).toEqual(["m1"]);
+      });
+
+      it("is sqlite's own when the clone fails and leaves an empty file", async () => {
+        const box = made.box();
+        await checked(box);
+        box.on("cp", `case "$1 $3" in "-c "*/unchecked) : >"$3"; exit 1 ;; esac`);
+        // What an install killed right after its clone left.
+        box.file(".t3/fork-install/cloned");
+        const run = await install(box);
         expect(run, run.out).toMatchObject({ code: 0 });
         expect(run.down).toContain(".backup");
         expect(run.down).toContain("integrity_check");
-        expect(wordsIn(backupOf(other))).toContain("as it was cloned");
+        expect(wordsIn(backupOf(box))).toEqual(["m1"]);
       });
 
       const cannotClone = (box: Box) =>
@@ -546,7 +566,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
       ])("is checked with T3 stopped when the look could not clone the %s", async (_, file) => {
         const box = made.box();
         write(box, saying("in the log"));
-        box.on("cp", `case "$*" in *check/${file}) exit 1 ;; esac`);
+        // An empty database passes every check, whatever its log says.
+        box.on("cp", `case "$*" in *check/${file}) : >"$3"; exit 1 ;; esac`);
         expect((await checked(box)).out).toContain("with T3 stopped");
         expect(box.has("home/.t3/fork-install/checked")).toBe(false);
         const run = await install(box);
@@ -564,16 +585,92 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
         expect(run.down).toContain("integrity_check");
       });
 
-      it("refuses a damaged database with nothing stopped, by hand and by the job's check", async () => {
+      it("is checked with T3 stopped, and the reason is said, when the look finds the database busy", async () => {
+        const box = made.box();
+        box.on(
+          "sqlite3",
+          `case "$*" in *check/db*) echo "Error: database is locked (5)" >&2; exit 5 ;; esac`,
+        );
+        const { out } = await checked(box);
+        expect(out).toContain("database is locked");
+        expect(out).toContain("with T3 stopped");
+        const run = await install(box);
+        expect(run, run.out).toMatchObject({ code: 0 });
+        expect(run.down).toContain("integrity_check");
+      });
+
+      it("counts as checked only for the job that looked, and not after a repair", async () => {
+        const box = made.box();
+        await checked(box);
+        // By hand, once that job has ended.
+        box.endJob();
+        const run = await install(box);
+        expect(run, run.out).toMatchObject({ code: 0 });
+        expect(run.down).toContain("integrity_check");
+
+        const left = made.box();
+        await checked(left);
+        left.file(".t3/fork-install/check/db");
+        expect(await left.official(["repair"])).toMatchObject({ code: 0 });
+        expect(left.has("home/.t3/fork-install/checked")).toBe(false);
+        expect(left.has("home/.t3/fork-install/check")).toBe(false);
+      });
+
+      it("is looked at anew, before the stop, once an unfinished install was put right", async () => {
+        const box = made.box();
+        box.asJob();
+        box.on("t3", `case "$1" in service) rm "$HOME/on/t3"; ${cut} ;; esac`);
+        expect((await box.official(["install", NEW.fork])).code).toBe(null);
+        expect(box.has("home/.t3/fork-install/run")).toBe(true);
+        // A look of this job's own, at the database the repair may replace.
+        box.file(".t3/fork-install/checked", NodeFS.readlinkSync(box.lock));
+        const run = await box.official(["install", NEW.fork, "--prepared"], { STEP_HOW: "count" });
+        expect(run, run.out).toMatchObject({ code: 0 });
+        const steps = box.steps();
+        const looks = steps.flatMap((step, at) => (step.includes("integrity_check") ? [at] : []));
+        expect(looks).toHaveLength(1);
+        const stop = steps.findLastIndex((step) => step.includes("launchctl bootout --wait"));
+        expect(looks[0]).toBeLessThan(stop);
+      });
+
+      it("is not looked at again by the same job for half an hour", async () => {
+        const box = made.box();
+        await checked(box);
+        const looks = async () => {
+          box.remove("home/steps.log");
+          expect(await box.official(["check"], { STEP_HOW: "count" })).toMatchObject({ code: 0 });
+          return box.steps().filter((step) => step.includes("integrity_check")).length;
+        };
+        expect(await looks()).toBe(0);
+        const mark = `${box.work}/checked`;
+        const old = NodeFS.statSync(mark).mtimeMs / 1000 - 31 * 60;
+        NodeFS.utimesSync(mark, old, old);
+        expect(await looks()).toBe(1);
+      });
+
+      it("stops nothing when an app was opened during the look, by hand", async () => {
+        const box = made.box();
+        box.on("sqlite3", `case "$*" in *integrity_check*) touch "$HOME/app-running" ;; esac`);
+        const run = await box.official(["install", NEW.fork]);
+        expect(run.code).toBe(1);
+        expect(run.out).toContain("was opened during the look");
+        expect(stops(box)).toEqual([]);
+      });
+
+      it.each([
+        ["a page", 4100],
+        ["the schema's page", 100],
+        ["the file's header", 0],
+      ])("refuses a database damaged in %s with nothing stopped", async (_, at) => {
         const box = made.box();
         write(box, "pragma wal_checkpoint(truncate)", true);
-        damage(`${box.root}/${live}`);
+        damage(`${box.root}/${live}`, at);
         const by_hand = await box.official(["install", NEW.fork]);
         expect(by_hand.code).toBe(1);
         expect(by_hand.out).toContain("failed its integrity check; nothing was installed");
         expect(stops(box)).toEqual([]);
         // What an earlier look found does not stand for this one.
-        box.file(".t3/fork-install/checked");
+        box.file(".t3/fork-install/checked", "1 of another job");
         expect((await box.official(["check"])).code).toBe(1);
         expect(box.has("home/.t3/fork-install/checked")).toBe(false);
         expect(box.has("home/.t3/fork-install/check")).toBe(false);
@@ -1660,7 +1757,8 @@ esac
         const run = await job(box);
         expect(run, run.out).toMatchObject({ code: 0 });
         expect(box.read("home/at-quit")).toBe("late completed\n");
-        expect((box.read("home/checks") ?? "").split("\n").slice(0, 2)).toEqual(["open", "open"]);
+        // Once: the look still stands when that run has ended.
+        expect(box.read("home/checks")).toBe("open\n");
       });
 
       it("ends with the reason, nothing quit or stopped, when the database is damaged", async () => {
@@ -2050,10 +2148,7 @@ else exec /bin/date "$@"; fi
         box.file("quit-refusals", "x\n");
         box.on("sleep", deadlineIn(box, 99));
         // The second try's look, after the refusal: the deadline comes in the wait right after it.
-        box.on(
-          "sqlite3",
-          `case "$*" in *integrity_check*) [ -s "$HOME/quit-refusals" ] || { touch "$HOME/past"; ${begin("late")}; } ;; esac`,
-        );
+        box.on("find", `case "$*" in *checked*) touch "$HOME/past"; ${begin("late")} ;; esac`);
         const run = await job(box, until);
         expect(run.code).toBe(1);
         expect(run.out).toContain(refusal);

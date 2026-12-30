@@ -52,6 +52,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
       beforeAll(async () => {
         const first = made.box();
         change(first);
+        first.asJob();
         expect(await first.official(["prepare", NEW.fork, ...args])).toMatchObject({ code: 0 });
         // As the job does; without it the backup is checked in the install, with T3 stopped.
         if (!name.includes("never answers")) {

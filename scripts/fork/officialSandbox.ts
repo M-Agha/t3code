@@ -169,12 +169,15 @@ export class Box {
   readonly home: string;
   readonly t3: string;
   readonly work: string;
+  readonly lock: string;
+  job: Record<string, string> = {};
   constructor(root: string, repo: string) {
     this.root = root;
     this.repo = repo;
     this.home = `${root}/home`;
     this.t3 = `${this.home}/.t3`;
     this.work = `${this.t3}/fork-install`;
+    this.lock = `${this.home}/Library/Logs/T3 Code (Fork)/auto-install.lock`;
   }
   file(name: string, text = "") {
     put(`${this.home}/${name}`, text);
@@ -246,6 +249,26 @@ export class Box {
     NodeFS.rmSync(`${this.work}/job-proved`, { force: true });
     this.settings({ customFrontend: undefined });
   }
+  // Makes the test the job: it holds the install lock, and the scripts it runs go on under it.
+  asJob() {
+    const began = NodeChildProcess.execFileSync(
+      "/bin/ps",
+      ["-o", "lstart=", "-p", `${process.pid}`],
+      {
+        encoding: "utf8",
+        env: { LC_ALL: "C", TZ: "UTC" },
+      },
+    );
+    NodeFS.mkdirSync(NodePath.dirname(this.lock), { recursive: true });
+    NodeFS.rmSync(this.lock, { force: true });
+    const holder = `${process.pid} ${began.trim().replace(/\s+/g, " ")}`;
+    NodeFS.symlinkSync(holder, this.lock);
+    this.job = { T3_FORK_LOCK: holder };
+  }
+  endJob() {
+    NodeFS.rmSync(this.lock);
+    this.job = {};
+  }
   run(script: string, args: ReadonlyArray<string>, env: Record<string, string> = {}) {
     // The script in a group of its own, named in a file, for `step`'s kill.
     const own = 'setpgrp(0, 0); open(F, ">", "$ENV{HOME}/pgid"); print F $$; close(F); exec @ARGV';
@@ -269,6 +292,7 @@ export class Box {
             T3_FORK_LOOK_WAIT: "0",
             T3_FORK_REPAIR_WAIT: "0",
             T3_FORK_SPARE_KB: "0",
+            ...this.job,
             ...env,
           },
         },
@@ -405,6 +429,7 @@ export const template = () => {
     const made = new Box(to, repo);
     // The one file that names the box: the app wants the folder's real path.
     made.settings({ customFrontend: { directory: `${made.t3}/fork-web` } });
+    made.job = of.job;
     return made;
   };
   return {

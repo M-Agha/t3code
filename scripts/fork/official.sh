@@ -10,7 +10,8 @@
 #                                               everything that can be refused, with nothing stopped;
 #                                               --older, by a person only: a build of an older Nightly
 #        official.sh check                      the whole look at the database, with T3 running, so that
-#                                               `install` need not do it with T3 stopped
+#                                               the same job's `install --prepared` need not do it
+#                                               with T3 stopped
 #        official.sh install <version> [--prepared] [--older] [--role <r>]
 #                                               every T3 app closed: stops the service and swaps
 #        official.sh again <version>            the app once more from the same zip (--switch's proof)
@@ -319,40 +320,65 @@ clones() {
   [ "$(stat -f %d "$db")" = "$(stat -f %d "$work")" ] && [ -n "$(find "$db" -maxdepth 0 -fstype apfs)" ]
 }
 whole() { [ "$(sqlite3 "$1" 'pragma integrity_check' 2>&1)" = ok ]; } # <database>
+# Whether `check` found it whole under this very lock: another job's look, or one by hand before this,
+# may be of a database that has changed since.
+checked() { [ "$(cat "$work/checked" 2>/dev/null)" = "$T3_FORK_LOCK" ]; }
 # integrity_check reads every page: about a minute for the owner's 3 GB, over 8 in one install, and
 # quick_check no less, as the reading is what takes the time (2026-12-30). So it is done here, with T3
-# running, on a clone, and a damaged database is refused with nothing stopped. The database and its log
-# are cloned inside one read: while one reads, sqlite neither starts the log over nor folds in what is
-# newer, so the two go together whatever the server writes. Only inside it can `both` be told: as the last
-# one to close, sqlite empties the log. `checked` tells `install`, once.
+# running, on a clone, and a damaged database is refused with nothing stopped. A job that is held up
+# comes back here within a minute, so a look stands for half an hour: at the worst that is 8 minutes of
+# reading in each 38, not reading all night.
+# The database and its log are cloned inside one read, which keeps them a pair whatever the server
+# writes: what is folded into the database meanwhile is in the log too, and where the log may start over,
+# as all of it was folded before, the database cannot change. `both` is told only by what cloned them:
+# an empty file is whole to integrity_check, and as the last one to close, sqlite empties the log.
 check() {
-  local look="$work/check" ok=""
-  rm -f "$work/checked"
-  remove_in "$work" check
+  local look="$work/check" found="" status=0
+  if checked && [ -n "$(find "$work/checked" -mmin -30)" ]; then
+    echo "The database was whole at this job's last look, under half an hour ago."
+    return 0
+  fi
+  forget_look
   if clones; then
     mkdir "$look"
     sqlite3 -cmd ".timeout 5000" "$db" begin "SELECT count(*) FROM sqlite_master" \
-      ".shell cp -c '$db' '$look/db'" \
-      ".shell [ ! -e '$db-wal' ] || cp -c '$db-wal' '$look/db-wal' && touch '$look/both'" >/dev/null || true
-    if [ -e "$look/db" ] && [ -e "$look/both" ]; then
-      ! whole "$look/db" || ok=yes
-      remove_in "$work" check
-      [ -n "$ok" ] || fail "$db failed its integrity check; nothing was installed."
-      : >"$work/checked"
-      echo "The database is whole."
-      return 0
+      ".shell cp -c '$db' '$look/db' && { [ ! -e '$db-wal' ] || cp -c '$db-wal' '$look/db-wal'; } && touch '$look/both'" \
+      >/dev/null || status=$?
+    if [ -e "$look/both" ]; then
+      if whole "$look/db"; then found=whole; else found=damaged; fi
     fi
+    # "malformed" and "not a database": the schema's own page is broken, so the read found it.
+    case "$status" in 11 | 26) found=damaged ;; esac
     remove_in "$work" check
   fi
-  echo "The database could not be cloned, so its backup is checked with T3 stopped."
+  case "$found" in
+    damaged) fail "$db failed its integrity check; nothing was installed." ;;
+    whole)
+      printf '%s\n' "$T3_FORK_LOCK" >"$work/checked"
+      echo "The database is whole."
+      ;;
+    *) echo "The database could not be read or cloned with T3 running, so its backup is checked with T3 stopped." ;;
+  esac
+}
+forget_look() {
+  rm -f "$work/checked"
+  remove_in "$work" check
 }
 # With the service stopped. A server that ended well left no log, a killed one did: folded in first, so
-# that the one file is all of it. A log with words after the clone was not folded, or was written since:
-# something else has the database open. Then sqlite makes the copy, page by page, as it does where
-# the disk cannot clone.
+# that the one file is all of it (opening it also rolls back a journal a kill left hot). The clone is
+# made under the write lock and only while the log is empty: one who wrote and folded in between could
+# leave it torn, with no trace. A log that cannot be folded means that something else reads it. Then
+# sqlite makes the copy, page by page, as it does where the disk cannot clone.
 back_up() { # <to>
-  if clones && sqlite3 -cmd ".timeout 5000" "$db" 'pragma wal_checkpoint(truncate)' >/dev/null &&
-    cp -c "$db" "$1" && [ ! -s "$db-wal" ]; then return 0; fi
+  rm -f "$work/cloned"
+  if clones; then
+    sqlite3 -cmd ".timeout 5000" "$db" 'pragma wal_checkpoint(truncate)' 'begin immediate' \
+      ".shell [ ! -s '$db-wal' ] && cp -c '$db' '$1' && touch '$work/cloned'" >/dev/null || true
+    if [ -e "$work/cloned" ]; then
+      rm -f "$work/cloned"
+      return 0
+    fi
+  fi
   # A copy written out is not what `check` looked at.
   rm -f "$1" "$work/checked"
   sqlite3 "$db" ".backup '$1'" || fail "could not back up $db."
@@ -586,6 +612,8 @@ forward() {
 repair() { # [--unless-serving]
   local to limit=0
   rm -f "$work/undo-why"
+  # It may put another database in place.
+  forget_look
   # Not yet named: nothing had been touched.
   remove_in "$work" run.new
   if [ -d "$run" ] && [ -e "$run/started" ] && [ ! -e "$run/answered" ]; then
@@ -727,6 +755,7 @@ install() { # <version> [--prepared] [--older] [--role <r>]
     rm -f "$work/installed"
     prepare "$version" ${older:+--older}
     check
+    ! apps_running || fail "a T3 Code app was opened during the look at the database; quit it, then run this again."
   fi
   [ -e "$staged/$app_name" ] && [ -e "$web.new" ] || fail "nothing is prepared for $version."
   arm
@@ -747,7 +776,7 @@ install() { # <version> [--prepared] [--older] [--role <r>]
   remove_in "$work/backups" unchecked
   back_up "$work/backups/unchecked"
   chmod 600 "$work/backups/unchecked"
-  [ -e "$work/checked" ] || whole "file:$work/backups/unchecked?immutable=1" ||
+  checked || whole "file:$work/backups/unchecked?immutable=1" ||
     fail "the backup of $db failed its integrity check."
   rm -f "$work/checked"
   mv "$work/backups/unchecked" "$work/backups/$backup"
