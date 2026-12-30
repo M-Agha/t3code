@@ -185,6 +185,7 @@ reasons are the ones they accepted.
 | `(fork) official app: a look too old to stand is forgotten, and one without a log is none`            | The official app              |
 | `(fork) official app: the two swipes in the list of uses are read, and the app lacks nothing by them` | The official app              |
 | `(fork) upstream-sync: an error is told whole, and the same in every run`                             | Merging upstream, step 5      |
+| `(fork) verify: a failed step of a GitHub job always needs a rerun or its name`                       | Merging upstream, step 5      |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -5456,16 +5457,17 @@ it fails instead. The steps below are what the script encodes and what stays a p
      comes. That is also the answer to a job that "ended cancelled" because a landing by fast-forward
      started a second run of the commit, which cancels the first. When gh does not answer, no one can
      say that no job is red: `--resume` once it does, or `--dropped jobs`. Each package of a job is
-     judged by itself, by its exit code and its report, whatever another one failed on. One that wrote
-     no report, or failed and names no failure, fails `verify`; so do an error that names no test file
-     and a failed step beside the tests, unless the job said the same in GitHub's run of the old head.
-     Run the job again, or name it with `--dropped '<job>'`. A test that failed there and passes here
-     alone fails `verify`, since only GitHub can settle it: rerun its failed jobs (`gh run rerun <run>
-     --failed`), then `verify --resume`. One that failed in GitHub's run of the old head too, with the
-     same message (at the same line of a test file nobody edited in between), was red there before the
-     merge: it passes, on a list of its own. Both hold too for a test this Mac skips, here and at the
-     target. Without a readable run of the old head it cannot be told apart and fails: `gh run rerun
-     <old head's run>` makes one again.
+     judged by itself, by its exit code and its report, whatever another one failed on. One that
+     wrote no report, or failed and names no failure, fails `verify`; so does a failed step beside
+     the tests, whatever the old head's run said: what failed in it is in no report. An error that
+     names no test file does too, unless the job said the same in GitHub's run of the old head. Run
+     the job again, or name it with `--dropped '<job>'`. A test that failed there and passes here
+     alone fails `verify`, since only GitHub can settle it: rerun its failed jobs (`gh run rerun
+     <run> --failed`), then `verify --resume`. One that failed in GitHub's run of the old head too,
+     with the same message (at the same line of a test file nobody edited in between), was red there
+     before the merge: it passes, on a list of its own. Both hold too for a test this Mac skips,
+     here and at the target. Without a readable run of the old head it cannot be told apart and
+     fails: `gh run rerun <old head's run>` makes one again.
    - **The full suite, each test once** (without such a run): every workspace package's own `test`
      script side by side (`suiteWidth` in `scripts/fork/suite.ts` says how many), `t3` in four shards,
      and once from the root the test files no package runs.
