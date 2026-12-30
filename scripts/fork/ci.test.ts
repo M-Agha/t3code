@@ -297,7 +297,7 @@ describe("GitHub's jobs that no report is read of", () => {
 });
 
 describe("what GitHub leaves to the Mac", () => {
-  const none = { passed: [], skipped: [], failed: [], errors: [] };
+  const none = { passed: [], skipped: [], unrun: [], failed: [], errors: [] };
   it("is each file it skipped a test of, or never reported, by package", () => {
     const units = macUnits(
       {
@@ -329,6 +329,7 @@ describe("what GitHub leaves to the Mac", () => {
     expect(joinRuns(there, here)).toEqual({
       passed: ["x", "y", "z"],
       skipped: ["todo"],
+      unrun: [],
       failed: [...failed, { test: "w", message: "n" }],
       errors: [],
       // Once each, though `z` passed in one run and failed in the other.
@@ -337,6 +338,12 @@ describe("what GitHub leaves to the Mac", () => {
     expect(
       joinRuns({ ...none, errors: ["one", "two"] }, { ...none, errors: ["two", "three"] }).errors,
     ).toEqual(["one", "two", "three"]);
+    // What a broken hook keeps from running in one ran where the other ran it, and its author's skip stays one.
+    const kept = joinRuns(
+      { ...none, passed: ["x"], unrun: ["y", "z", "v"] },
+      { ...none, passed: ["y"], skipped: ["x", "z"] },
+    );
+    expect(kept).toMatchObject({ skipped: ["z"], unrun: ["v"], ran: ["x", "y"] });
     // Two runs that fail on different tests, or on one for two reasons, keep each.
     expect(
       joinRuns(there, {

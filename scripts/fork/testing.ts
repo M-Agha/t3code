@@ -279,7 +279,7 @@ if (args[0] === "i") {
     const shared = fs.existsSync(also) ? fs.readFileSync(also, "utf8").trim().split("\\n").map((file) => path.join(root, file)) : [];
     const homeless = [];
     const files = (given.length > 0 ? named : [...tests(path.join(root, "pkgs", pkg)), ...shared]).map((file) => {
-      const run = { file, passed: [], skipped: [], failed: [], errors: [] };
+      const run = { file, passed: [], skipped: [], unrun: [], failed: [], errors: [] };
       // A file that starts with a throw ends before its first test; \`throw crowded\`, only among others,
       // \`throw unmended\` unless mended, and \`throw why\` with the words of why.txt.
       const text = fs.readFileSync(file, "utf8");
@@ -488,6 +488,7 @@ export const fakeGitHub = (
           file: `/home/runner/work/fork/fork/${file}`,
           passed: named("passed"),
           skipped: named("skipped"),
+          unrun: named("unrun"),
           failed: said("failed"),
           errors:
             typeof tests === "string"

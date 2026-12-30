@@ -131,12 +131,20 @@ export const runChild = (
 
 /** Test files by their path from the repo root. */
 export type Report = Readonly<Record<string, FileRun>>;
-/** Every test a run names: those that ran and those it skipped. */
-export const known = (run: FileRun | null): string[] => [...ran(run), ...(run?.skipped ?? [])];
+/** What ran, and what only a broken hook kept from it: its author did not take it away. */
+export const has = (run: FileRun | null | undefined): string[] => [
+  ...ran(run),
+  ...(run?.unrun ?? []),
+];
+/** Every test a run names: those, and the ones it skipped. */
+export const known = (run: FileRun | null): string[] => [...has(run), ...(run?.skipped ?? [])];
+/** The tests a run names and did not run. */
+export const idle = (run: FileRun): string[] => [...run.skipped, ...run.unrun];
 /**
  * Two runs of one file as one, which has every failure of either. A test one of them skipped and the
  * other ran did run: so this Mac answers for what GitHub skipped. One that passed in one and failed in
- * the other is one test, and two of a name are two only where one run has both.
+ * the other is one test, and two of a name are two only where one run has both. One that its author skips
+ * in either and that ran in neither is skipped, though a hook above it broke in the other.
  */
 export const joinRuns = (one: FileRun | undefined, other: FileRun): FileRun => {
   if (one === undefined) return other;
@@ -148,9 +156,12 @@ export const joinRuns = (one: FileRun | undefined, other: FileRun): FileRun => {
     ),
   ];
   const both = union(ran(one), ran(other));
+  const not = lost(union(known(one), known(other)), both);
+  const skipped = inBoth(not, union(one.skipped, other.skipped));
   return {
     passed: union(one.passed, other.passed),
-    skipped: lost(union(known(one), known(other)), both),
+    skipped,
+    unrun: lost(not, skipped),
     failed,
     ran: both,
     errors: [...new Set([...one.errors, ...other.errors])],
@@ -393,6 +404,7 @@ export const countOf = (run: FileRun | null | undefined, test: string): number =
   [
     ...(run?.passed ?? []),
     ...(run?.failed ?? []).map(({ test }) => test),
+    ...(run?.unrun ?? []),
     ...(run?.skipped ?? []),
   ].filter((one) => one === test).length;
 /** Said of what a commit had, where the name is there more than once. */
@@ -505,11 +517,11 @@ export const looseEnds = (run: Omit<UnitRun, "seconds"> | undefined): string[] =
   run === undefined ? ["did not run"] : [...run.homeless.map(homelessLine), ...unexplained(run)];
 
 /**
- * Whether a GitHub run leaves a file to this machine: it did not report it, or skipped a test of it
+ * Whether a GitHub run leaves a file to this machine: it did not report it, or did not run a test of it
  * (macOS's own, by the test's word and no list kept here).
  */
 const isLeftBy = (there: FileRun | undefined): boolean =>
-  there === undefined || there.skipped.length > 0;
+  there === undefined || idle(there).length > 0;
 /** What a GitHub run leaves to this machine, one unit a package. */
 export const macUnits = (
   there: Report,

@@ -16,6 +16,7 @@ import {
 import type { FileRun } from "./report.ts";
 import {
   countOf,
+  idle,
   keyOf,
   known,
   passesIn,
@@ -98,7 +99,7 @@ export const stoppedTests = async (options: {
       allThere(titles, known(run)) &&
       // Where GitHub's run names the tests of before, `lost` below settles it by name.
       (known(seen).length > 0 || !hasTwins(titles, known(run))) &&
-      run.skipped.length === 0 &&
+      idle(run).length === 0 &&
       !options.changed.has(file) &&
       lost(known(seen), head).length === 0;
     if (isWhole && halves.length === 0) return [];
@@ -141,7 +142,7 @@ export const stoppedTests = async (options: {
     const target = ran(there);
     // When GitHub has no run of HEAD, a skip here does not say that a test which ran there has stopped.
     const onLinux = ran(seen).filter(
-      (test) => options.github !== null || !run.skipped.includes(test),
+      (test) => options.github !== null || !idle(run).includes(test),
     );
     const before = union(onLinux, ran(here));
     // One side alone has it: whether the other took it away is for the base to say.

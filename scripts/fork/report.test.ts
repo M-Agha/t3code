@@ -18,10 +18,11 @@ const report = (files: Readonly<Record<string, string>>) => {
   );
   try {
     NodeFS.mkdirSync(NodePath.join(root, "node_modules"));
-    NodeFS.symlinkSync(
-      NodePath.join(REPO, "node_modules/vite-plus"),
-      NodePath.join(root, "node_modules/vite-plus"),
-    );
+    for (const name of ["vite-plus", "effect", "@effect"])
+      NodeFS.symlinkSync(
+        NodePath.join(REPO, "scripts/node_modules", name),
+        NodePath.join(root, "node_modules", name),
+      );
     for (const [name, text] of Object.entries({
       "package.json": '{"type":"module"}',
       "vite.config.ts": "export default {};",
@@ -159,11 +160,12 @@ it("passes", async () => {
   ${LATER}
 });`,
     });
-    const none = { passed: [], skipped: [], failed: [], errors: [] };
+    const none = { passed: [], skipped: [], unrun: [], failed: [], errors: [] };
     expect(files).toEqual({
       "all.test.ts": {
         passed: ["passes", "leaves two behind"],
-        skipped: ["group > waits", "is skipped", "is todo"],
+        skipped: ["is skipped", "is todo"],
+        unrun: ["group > waits"],
         failed: [
           {
             test: "checks twice",
@@ -193,7 +195,7 @@ it("passes", async () => {
       "broken.test.ts": { ...none, errors: ["Error: it does not load (line 1)"] },
       "hook.test.ts": {
         ...none,
-        skipped: ["waits"],
+        unrun: ["waits"],
         errors: ["Error: the file's hook (line 2)"],
       },
       "skipped.test.ts": { ...none, skipped: ["waits"] },
@@ -202,6 +204,53 @@ it("passes", async () => {
     // Vitest names no file for a rejected text.
     expect(homeless).toEqual(["{ type: 'Unhandled Rejection', message: 'just text' }"]);
     expect(status).toBe(1);
+  });
+  it("tells a test that a broken hook or layer kept from running from one its author skipped", () => {
+    const imports = `import { aroundAll, beforeAll, describe, it } from "vite-plus/test";
+const breaks = () => { throw new Error("breaks"); };`;
+    // Vitest calls each of them skipped.
+    const skips = `it.skip("skipped", () => {});
+it.todo("todo");
+it.skipIf(true)("gated", () => {});
+describe.skip("none", () => { it("of it", () => {}); });`;
+    const { files } = report({
+      "file.test.ts": `${imports}\nbeforeAll(breaks);\nit("meant", () => {});\n${skips}`,
+      "around.test.ts": `${imports}\naroundAll(breaks);\nit("meant", () => {});\n${skips}`,
+      "group.test.ts": `${imports}
+it("beside", () => {});
+it("itself", (test) => test.skip());
+describe("group", () => { beforeAll(breaks); describe("deep", () => { it("meant", () => {}); }); ${skips} });`,
+      "layer.test.ts": `import { it } from "@effect/vitest";
+import { Effect, Layer } from "effect";
+it("beside", () => {});
+it.layer(Layer.effectDiscard(Effect.die("breaks")))("layer", (it) => {
+  it.effect("meant", () => Effect.void);
+  it.effect.skip("skipped", () => Effect.void);
+});`,
+      "only.test.ts": `${imports}\nit.only("meant", () => {});\nit("beside", () => {});`,
+    });
+    const told = Object.entries(files ?? {}).map(
+      ([file, { passed, skipped, unrun, failed, errors }]) =>
+        [file, { passed, skipped, unrun, broken: failed.length + errors.length }] as const,
+    );
+    const skipped = ["skipped", "todo", "gated", "none > of it"];
+    expect(Object.fromEntries(told)).toEqual({
+      "file.test.ts": { passed: [], skipped, unrun: ["meant"], broken: 1 },
+      "around.test.ts": { passed: [], skipped, unrun: ["meant"], broken: 1 },
+      "group.test.ts": {
+        passed: ["beside"],
+        skipped: ["itself", ...skipped.map((test) => `group > ${test}`)],
+        unrun: ["group > deep > meant"],
+        broken: 1,
+      },
+      "layer.test.ts": {
+        passed: ["beside"],
+        skipped: ["layer > skipped"],
+        unrun: ["layer > meant"],
+        broken: 1,
+      },
+      "only.test.ts": { passed: ["meant"], skipped: ["beside"], unrun: [], broken: 0 },
+    });
   });
   it("tells any two failures apart, and says one the same wherever it is thrown", () => {
     const imports = `import { beforeEach, describe, it } from "vite-plus/test";
@@ -298,7 +347,7 @@ it("runs a command", () => { execFileSync("false"); });`,
 it("passes", () => {});`,
     });
     expect(files).toEqual({
-      "a.test.ts": { passed: ["passes"], skipped: [], failed: [], errors: [] },
+      "a.test.ts": { passed: ["passes"], skipped: [], unrun: [], failed: [], errors: [] },
     });
     // Vitest called the file, and its own places are left out: they are another version's elsewhere.
     expect(homeless).toEqual([
@@ -335,13 +384,15 @@ it("passes", () => {});`,
 it("never ends", async () => {
   process.kill(process.pid, "SIGKILL");
   ${LATER}
-});`,
+});
+it.skip("is skipped", () => {});`,
     });
     expect(status).toBe(1);
     expect(files).toEqual({
       "killed.test.ts": {
         passed: [],
-        skipped: ["never ends"],
+        skipped: ["is skipped"],
+        unrun: ["never ends"],
         failed: [],
         errors: ["nothing says why the file is pending"],
       },
