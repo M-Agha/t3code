@@ -8,7 +8,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { fail, git, lines, ROOT_DIR } from "./git.ts";
-import { ran, union } from "./losses.ts";
+import { lost, ran, union } from "./losses.ts";
 import { FORMAT, type FileRun, type Written } from "./report.ts";
 
 const WEB = "@t3tools/web";
@@ -131,9 +131,12 @@ export const runChild = (
 
 /** Test files by their path from the repo root. */
 export type Report = Readonly<Record<string, FileRun>>;
+/** Every test a run names: those that ran and those it skipped. */
+export const known = (run: FileRun | null): string[] => [...ran(run), ...(run?.skipped ?? [])];
 /**
  * Two runs of one file as one, which has every failure of either. A test one of them skipped and the
- * other ran did run: so this Mac answers for what GitHub skipped.
+ * other ran did run: so this Mac answers for what GitHub skipped. One that passed in one and failed in
+ * the other is one test, and two of a name are two only where one run has both.
  */
 export const joinRuns = (one: FileRun | undefined, other: FileRun): FileRun => {
   if (one === undefined) return other;
@@ -144,12 +147,12 @@ export const joinRuns = (one: FileRun | undefined, other: FileRun): FileRun => {
         !one.failed.some((had) => had.test === test && had.message === message),
     ),
   ];
-  const passed = union(one.passed, other.passed);
-  const ran = new Set([...passed, ...failed.map(({ test }) => test)]);
+  const both = union(ran(one), ran(other));
   return {
-    passed,
-    skipped: union(one.skipped, other.skipped).filter((test) => !ran.has(test)),
+    passed: union(one.passed, other.passed),
+    skipped: lost(union(known(one), known(other)), both),
     failed,
+    ran: both,
     errors: [...new Set([...one.errors, ...other.errors])],
   };
 };
@@ -384,7 +387,11 @@ export const saidOf = (run: FileRun | null | undefined, test: string | null): st
     : (run?.failed ?? []).filter((one) => one.test === test).map(({ message }) => message);
 /** How many tests of a file have the name. With two, no run says which of them did what. */
 export const countOf = (run: FileRun | null | undefined, test: string): number =>
-  [...ran(run), ...(run?.skipped ?? [])].filter((one) => one === test).length;
+  [
+    ...(run?.passed ?? []),
+    ...(run?.failed ?? []).map(({ test }) => test),
+    ...(run?.skipped ?? []),
+  ].filter((one) => one === test).length;
 /** A failure the target has too, with the message it has there. */
 export interface Otherwise extends Sorted {
   readonly there: string;
@@ -399,8 +406,9 @@ export const sortFailures = (
   failing: ReadonlyArray<TestFile & { readonly run: FileRun }>,
   alone: Readonly<Record<string, FileRun | null>>,
   atTarget: Readonly<Record<string, FileRun | null>>,
-  /** GitHub's run of HEAD, by file. */
+  /** GitHub's run of HEAD, by file, and this Mac's packages'. */
   github: Report,
+  here: Report,
 ): {
   readonly fresh: Sorted[];
   readonly upstream: Sorted[];
@@ -429,9 +437,10 @@ export const sortFailures = (
         test === null
           ? again !== null && again.errors.length === 0 && again.passed.length > 0
           : again !== null && passesIn(again, test);
-      // Neither lone run ran the test, or for the file any of its tests and an error of its own.
+      // No run here says it, and neither lone one ran the test, or for the file any of its tests.
       const notHere =
         again !== null &&
+        saidOf(here[file], test).length === 0 &&
         [again, target].every((one) =>
           test === null
             ? ran(one).length + saidOf(one, null).length === 0
@@ -742,9 +751,14 @@ export const suiteOf = async (options: {
       atTarget[keyOf(its)] = await options.atTarget(its);
   const files = new Map<string, FileRun>();
   for (const { run, ...its } of runs) {
-    // One that broke outside its tests named none of them; the run alone does.
-    const again = run.errors.length === 0 ? null : (alone[keyOf(its)] ?? null);
-    files.set(its.file, joinRuns(files.get(its.file), again === null ? run : joinRuns(run, again)));
+    const again = alone[keyOf(its)] ?? null;
+    // What the lone run fails or skips says so of the file too. What it passes stands in for the others'
+    // word only where they broke outside their tests, and may have named none.
+    const lone =
+      again === null || run.errors.length > 0
+        ? again
+        : { ...again, passed: [], ran: again.failed.map(({ test }) => test) };
+    files.set(its.file, joinRuns(files.get(its.file), lone === null ? run : joinRuns(run, lone)));
   }
   // Two packages can run one file, each with tests that the other does not have.
   const again = joinReports(
@@ -754,7 +768,7 @@ export const suiteOf = async (options: {
     }),
   );
   return {
-    sorted: sortFailures(failing, alone, atTarget, github),
+    sorted: sortFailures(failing, alone, atTarget, github, reported),
     files,
     here: joinReports([reported, again]),
     alone: again,

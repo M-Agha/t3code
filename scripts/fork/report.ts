@@ -15,6 +15,8 @@ export interface FileRun {
   readonly failed: ReadonlyArray<{ readonly test: string; readonly message: string }>;
   /** Each error outside every test: the file's own, a `describe`'s, and one that nothing caught. */
   readonly errors: ReadonlyArray<string>;
+  /** Only of several runs joined (`joinRuns`): each test that ran, as often as in the run with most of it. */
+  readonly ran?: ReadonlyArray<string>;
 }
 /** What it writes. A file that two projects of one config run is in it twice. */
 export interface Written {

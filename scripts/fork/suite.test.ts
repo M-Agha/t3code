@@ -5,10 +5,12 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { ran } from "./losses.ts";
 import { FORMAT, type FileRun } from "./report.ts";
 import {
   freshProgress,
   inSlots,
+  joinRuns,
   looseEnds,
   macUnits,
   nodeEnv,
@@ -49,6 +51,7 @@ describe("the reporter's report", () => {
           skipped: [],
           failed: [{ test: "t", message: "Error: no a.txt" }],
           errors: ["loose\n  cwd: '<root>'"],
+          ran: ["t"],
         },
       },
       homeless: ["just text"],
@@ -148,6 +151,7 @@ describe("whose failure it is", () => {
       { "a: f": again },
       there === null ? {} : { "a: f": there },
       github === null ? {} : { f: github },
+      github === null ? { f: first } : {},
     );
     return {
       fresh: sorted.fresh.map(({ test }) => test),
@@ -313,14 +317,14 @@ describe("whose failure it is", () => {
 });
 
 describe("this Mac's runs of HEAD", () => {
+  const run = (more: Partial<FileRun>): FileRun => ({
+    passed: [],
+    skipped: [],
+    failed: [],
+    errors: [],
+    ...more,
+  });
   it("have every package's run of a file and every lone one, each with tests that another lacks", async () => {
-    const run = (more: Partial<FileRun>): FileRun => ({
-      passed: [],
-      skipped: [],
-      failed: [],
-      errors: [],
-      ...more,
-    });
     const red = { test: "both", message: "m" };
     const alone: Readonly<Record<string, FileRun>> = {
       a: run({ passed: ["a's", "both"] }),
@@ -337,7 +341,8 @@ describe("this Mac's runs of HEAD", () => {
       alone: async ({ pkg }) => alone[pkg ?? ""] ?? null,
       atTarget: async () => null,
     });
-    expect(lone).toEqual({ f: run({ passed: ["a's", "both", "b's"], failed: [red] }) });
+    const tests = ["a's", "both", "b's"];
+    expect(lone).toEqual({ f: run({ passed: tests, failed: [red], ran: tests }) });
     expect(here.f?.passed.toSorted()).toEqual([
       "a's",
       "a's, not alone",
@@ -346,6 +351,20 @@ describe("this Mac's runs of HEAD", () => {
       "both",
     ]);
     expect(here.f?.failed).toEqual([red]);
+  });
+  it("count no test for run that the lone run alone passed, in a file two Vitest projects include", async () => {
+    const red = { test: "fails", message: "m" };
+    const lone = joinRuns(run({ passed: ["alone"], failed: [red] }), run({ passed: ["alone"] }));
+    const files = { f: run({ failed: [red] }) };
+    const { files: found } = await suiteOf({
+      units: [{ id: "a", pkg: "a", run: { exit: 1, seconds: 1, files, homeless: [] } }],
+      github: null,
+      expected: ["f"],
+      packageOf: () => "a",
+      alone: async () => lone,
+      atTarget: async () => null,
+    });
+    expect(ran(found.get("f"))).toEqual(["fails"]);
   });
 });
 
