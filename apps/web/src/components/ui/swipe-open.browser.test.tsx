@@ -253,16 +253,17 @@ it.each([
   expect(view.said()).toEqual([`open ${side}`, `opened ${side}`]);
 });
 
-/** How many elements each style recalculation touched while `run` ran, in order, from the browser. */
+/** What lies at `path` in an event of the trace, whose arguments the protocol's types call a string. */
+const partOf = (event: unknown, ...path: readonly string[]) =>
+  path.reduce<unknown>(
+    (part, key) => (part instanceof Object ? Reflect.get(part, key) : undefined),
+    event,
+  );
+
+/** How many elements each style recalculation of this page touched while `run` ran, in order. */
 async function restyled(run: () => Promise<void>) {
-  const counts: number[] = [];
-  // The protocol's types call each field of an event a string; the arguments are an object.
-  const hear = ({ value }: { value: readonly { readonly [field: string]: unknown }[] }) => {
-    for (const { name, args } of value) {
-      if (name !== "UpdateLayoutTree" || typeof args !== "object" || args === null) continue;
-      if ("elementCount" in args) counts.push(Number(args.elementCount));
-    }
-  };
+  const events: unknown[] = [];
+  const hear = ({ value }: { value: readonly unknown[] }) => void events.push(...value);
   const session = cdp();
   session.on("Tracing.dataCollected", hear);
   // Not `once`: Vitest takes that listener off twice, and the second time is an error of the run.
@@ -270,6 +271,9 @@ async function restyled(run: () => Promise<void>) {
   const complete = new Promise<void>((resolve) => (finish = resolve));
   session.on("Tracing.tracingComplete", finish);
   await session.send("Tracing.start", { categories: "-*,devtools.timeline" });
+  // The trace is the whole browser's, where other files' pages work beside this one: a stamp names ours.
+  const stamp = "restyled";
+  console.timeStamp(stamp);
   try {
     await run();
   } finally {
@@ -278,7 +282,19 @@ async function restyled(run: () => Promise<void>) {
     session.off("Tracing.dataCollected", hear);
     session.off("Tracing.tracingComplete", finish);
   }
-  return counts;
+  const page = partOf(
+    events.find((event) => partOf(event, "args", "data", "message") === stamp),
+    "args",
+    "data",
+    "frame",
+  );
+  return events
+    .filter(
+      (event) =>
+        partOf(event, "name") === "UpdateLayoutTree" &&
+        partOf(event, "args", "beginData", "frame") === page,
+    )
+    .map((event) => Number(partOf(event, "args", "elementCount")));
 }
 
 it("a move of the finger and its lift restyle the sheet, not the hundreds of things in it", async () => {

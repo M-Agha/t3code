@@ -186,6 +186,7 @@ reasons are the ones they accepted.
 | `(fork) phone: a sheet pulled open no longer restyles all it holds at every move`                     | Tundra on the phone           |
 | `(fork) tests: a pulled sheet's lift restyles the sheet alone too, and the run ends clean`            | Tundra on the phone           |
 | `(fork) phone: the finger's place has no type, so that no transition can take it`                     | Tundra on the phone           |
+| `(fork) tests: the pulled sheet's count leaves out the pages beside it`                               | Tundra on the phone           |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
