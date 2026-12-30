@@ -6,7 +6,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import { checkChanged } from "./checks.ts";
-import { readCi, type LeftJob } from "./ci.ts";
+import { readCi } from "./ci.ts";
 import { DIFF, diffBodies, git, gitTry, lines, ROOT_DIR } from "./git.ts";
 import {
   droppedBy,
@@ -20,7 +20,6 @@ import {
 } from "./losses.ts";
 import { conflictsOf, GENERATED, withDrivers } from "./merge.ts";
 import type { FileRun } from "./report.ts";
-import { lostFixes, stoppedTests } from "./stopped.ts";
 import {
   asker,
   cleanUpOnExit,
@@ -29,17 +28,14 @@ import {
   requireVp,
   runChild,
   runSuite,
-  saidOf,
-  sameWords,
   togetherAsker,
   savedProgress,
   saveProgress,
   undoneOnExit,
-  withoutLines,
   worktrees,
   type Elsewhere,
-  type Sorted,
 } from "./suite.ts";
+import { jobLine, todo, verdictOf } from "./verdict.ts";
 
 /**
  * Fork tests that guard a break nothing else reports: the merge is clean, the types hold, and the
@@ -255,15 +251,10 @@ const lossProblems = (sides: {
   ];
 };
 
-const todo = (items: ReadonlyArray<string>): string =>
-  items.map((item) => `\n  - [ ] ${item.replaceAll("\n", "\n      ")}`).join("");
 const acceptedReport = ({ accepted }: Dropped): string =>
   accepted().length === 0
     ? ""
     : `\n== Accepted with --dropped: say why in the upgrade's report${todo(accepted())}\n`;
-const jobLine = ({ name, said }: LeftJob): string => `GitHub's ${name} ${said}`;
-const failureLine = ({ pkg, file, test, message }: Sorted): string =>
-  `${pkg ?? "root"}: ${file}${test === null ? "" : ` > ${test}`}: ${message}`;
 
 export const verifyMerge = async (options: {
   readonly target: string;
@@ -490,7 +481,7 @@ export const verifyMerge = async (options: {
   );
   for (const one of ci.left)
     if (one.todo === null) console.log(`${jobLine(one)}: not read, its files run here.`);
-  const { sorted, files, packageOf, unread, neverRan } = await runSuite({
+  const suite = await runSuite({
     packages: options.packages,
     github: ci.kind === "run" ? ci.files : null,
     expected: now,
@@ -499,7 +490,6 @@ export const verifyMerge = async (options: {
     progress,
     save,
   });
-  const notRun = mustRunProblems(files);
 
   console.log("\n== Tests that ran before the merge or run at the target, and not here");
   const old = readCi(before);
@@ -508,157 +498,25 @@ export const verifyMerge = async (options: {
       ? `The old head's tests are read from ${old.what}; files with a sign of a stopped test are asked here too.`
       : `The old head is asked here, about files with a skipped test, a changed fork patch or a title without a test alone: ${old.why}.`,
   );
-  const was = old.kind === "run" ? old.files : null;
-  const { stopped, mute } = await stoppedTests({
-    now: files,
-    packageOf,
-    was,
-    onGitHub: ci.kind === "run",
+  const { sorted, broken } = await verdictOf({
+    suite,
+    target,
+    mustRun: mustRunProblems(suite.files),
+    steps: progress,
+    ci,
+    old,
     changed: new Set(changed.map((change) => change.path).filter(isTestFile)),
     oldPath,
     textNow: (file) => NodeFS.readFileSync(NodePath.join(ROOT_DIR, file), "utf8"),
     textAt,
     at: elsewhere,
-    askAll: togetherAsker(progress, save, beside, ask),
-  });
-  const fixes = await lostFixes({
-    failures: sorted.upstream,
-    onGitHub: { before: was ?? {}, head: ci.kind === "run" ? ci.files : {} },
-    oldPath,
-    textAt,
-    at: elsewhere,
     ask,
+    askAll: togetherAsker(progress, save, beside, ask),
+    dropped,
   });
   beside.close();
-  /** Whether `--dropped` names a failure: one outside every test, by its file. */
-  const isDropped = ({ file, test }: Sorted, what: string): boolean =>
-    test === null ? dropped.path(file, what) : dropped.test(file, test, what);
-  const unanswered = mute
-    .filter(({ file, where }) => !dropped.path(file, `${where} gave no report of it`))
-    .map(({ file, where }) => `${file}: ${where} gave no report of it to compare`);
-  const notRunning = stopped
-    .filter(({ file, test }) => !dropped.test(file, test, "it does not run"))
-    .map(({ file, test, where }) => `${file}::${test}: ${where}`);
-  const otherwise = sorted.otherwise.filter(
-    (one) => !isDropped(one, "it fails at the target for another reason"),
-  );
-  const doubted = fixes.doubted.filter((one) => !isDropped(one, one.why));
-  const doubtedSteps = progress.doubted.filter(
-    (name) => !dropped.path(name, "the step fails as at the target, and did not before the merge"),
-  );
-
-  // Red there before the merge, in the same words: the merge did not make it, and a rerun changes nothing.
-  const thereBefore = ({ file, test }: Sorted) => saidOf(was?.[oldPath(file)], test);
-  // Where upstream or the merge edited the file, its lines have other numbers: only the words compare.
-  const wasRed = (one: Sorted) => {
-    const isEdited = textAt(before, oldPath(one.file)) !== textAt("HEAD", one.file);
-    const words = (message: string) => (isEdited ? withoutLines(message) : message);
-    return thereBefore(one).some((said) => sameWords(words(said), words(one.message)));
-  };
-  const redBefore = sorted.onlyGitHub.filter(wasRed);
-  const redNow = sorted.onlyGitHub.filter((one) => !wasRed(one));
-  const wasSaid = (one: LeftJob) =>
-    one.comparable === true &&
-    old.kind === "run" &&
-    old.left.some(
-      (had) => had.comparable === true && had.name === one.name && sameWords(had.said, one.said),
-    );
-
-  /** As `--dropped` takes it. */
-  const nameOf = ({ file, test }: Sorted) => (test === null ? file : `${file}::${test}`);
-  const list = (
-    what: string,
-    failures: ReadonlyArray<Sorted>,
-    more: ReadonlyArray<string> = [],
-  ) => {
-    const all = [...failures.map(failureLine), ...more];
-    console.log(`- ${all.length} ${what}${todo(all)}`);
-  };
-  console.log(`\n== The suite, sorted`);
-  if (progress.excused.length > 0)
-    console.log(
-      `- ${progress.excused.length} steps of check:changed that fail at ${target} the same way, upstream's own:${todo(progress.excused)}`,
-    );
-  list(
-    `new failures: each failed at HEAD twice and passes at ${target}, or is not there.`,
-    sorted.fresh,
-  );
-  list(
-    `of upstream's own: each fails at HEAD and at ${target}, and no run shows that the fork had mended it.`,
-    fixes.upstreams,
-  );
-  list("unsteady: each failed once and passed alone.", sorted.unsteady);
-  if (otherwise.length > 0)
-    console.log(
-      `- ${otherwise.length} that fail at ${target} too, for another reason, which can hide what the fork broke. Fix it, or name it with --dropped '<path>::<test>'.${todo(otherwise.map((one) => `${nameOf(one)}: ${one.message} (there: ${one.there})`))}`,
-    );
-  if (doubted.length > 0)
-    console.log(
-      `- ${doubted.length} that fail at ${target} too, where the fork's fix may be what the merge lost: put it back, or name each with --dropped '<path>::<test>'.${todo(doubted.map((one) => `${nameOf(one)}: ${one.message} (${one.why})`))}`,
-    );
-  const jobsBefore = ci.left.filter(wasSaid).map(jobLine);
-  if (redBefore.length + jobsBefore.length > 0)
-    list(
-      "red on GitHub before this merge too: each was said there of the old head in the same words, and no test of it fails here.",
-      redBefore,
-      jobsBefore,
-    );
-  const untold =
-    old.kind === "run"
-      ? ""
-      : ` Whether one was red there before the merge cannot be told: ${old.why}.`;
-  if (redNow.length > 0)
-    list(
-      `that failed on GitHub and passed alone here or are skipped here: its runner's or Linux's own, or ours. Rerun its failed jobs there, then verify --resume; one that fails again is fixed in a commit.${untold}`,
-      redNow.map((one) => {
-        const [said] = thereBefore(one);
-        return said === undefined
-          ? one
-          : { ...one, message: `${one.message} (before the merge: ${said})` };
-      }),
-    );
-  const broken = [
-    ...(progress.checked ? [] : ["check:changed failed (its output is above)"]),
-    ...(sorted.fresh.length > 0 ? [`${sorted.fresh.length} new failures`] : []),
-    ...(redNow.length > 0 ? [`${redNow.length} failures only GitHub saw`] : []),
-    ...unread.flatMap(({ id, said }) =>
-      dropped.path(id, said)
-        ? []
-        : [
-            `${id}: ${said}: read its output above, then verify --resume, or name it with --dropped '${id}'.`,
-          ],
-    ),
-    ...ci.left.flatMap((one) =>
-      one.todo === null || wasSaid(one) || dropped.path(one.name, `GitHub's job ${one.said}`)
-        ? []
-        : [
-            `${jobLine(one)}: ${one.todo}, or name it with --dropped '${one.name}'.${one.comparable === true ? untold : ""}`,
-          ],
-    ),
-    ...(neverRan.length > 0 ? [`${neverRan.length} test files never ran:${todo(neverRan)}`] : []),
-    ...notRun.map((line) => `must run, and did not: ${line}`),
-    ...(otherwise.length > 0
-      ? [`${otherwise.length} failures the target has for another reason`]
-      : []),
-    ...(doubted.length > 0
-      ? [`${doubted.length} failures that may be the fork's fix gone, listed above`]
-      : []),
-    ...(doubtedSteps.length > 0
-      ? [
-          `${doubtedSteps.length} steps of check:changed fail as at the target, and did not before the merge: put the fork's fix back or, where upstream broke it, name the step with --dropped '<step>':${todo(doubtedSteps)}`,
-        ]
-      : []),
-    ...(notRunning.length > 0
-      ? [
-          `${notRunning.length} tests stopped running: put each back, or name it in full with --dropped '<path>::<test>':${todo(notRunning)}`,
-        ]
-      : []),
-    ...(unanswered.length > 0
-      ? [
-          `${unanswered.length} files whose tests cannot be compared: read the output above, or name each with --dropped <path>:${todo(unanswered)}`,
-        ]
-      : []),
-  ];
+  console.log("\n== The suite, sorted");
+  for (const { line } of sorted) console.log(`- ${line}`);
   console.log(
     `${acceptedReport(dropped)}\n== Still owed by a person (FORK.md)
 - Read what the merge left to read, listed at the top.
@@ -667,7 +525,7 @@ export const verifyMerge = async (options: {
 ${
   broken.length === 0
     ? "- Build with scripts/fork/build.sh; once all of this is done, push: git push origin fork/main"
-    : `\nverify FAILED:\n${broken.map((line) => `- [ ] ${line}`).join("\n")}`
+    : `\nverify FAILED:\n${broken.map(({ line }) => `- [ ] ${line}`).join("\n")}`
 }`,
   );
   return broken.length === 0;
