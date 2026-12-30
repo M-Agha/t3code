@@ -17,6 +17,7 @@ import type { FileRun } from "./report.ts";
 import {
   countOf,
   keyOf,
+  passesIn,
   saidOf,
   sameWords,
   type Ask,
@@ -46,8 +47,9 @@ export const stoppedTests = async (options: {
   readonly packageOf: (file: string) => string | null;
   /** GitHub's run of the old head, for what only Linux runs; null when there is none to read. */
   readonly was: Report | null;
-  /** This Mac's lone runs of what failed at HEAD. */
+  /** This Mac's runs of HEAD, and the lone one of each file that failed. */
   readonly here: Report;
+  readonly alone: Report;
   /** GitHub's run of HEAD. Without it, a test skipped now may be one this Mac never runs. */
   readonly github: Report | null;
   /** Test files whose fork patch the merge or a commit after it changed. */
@@ -69,71 +71,94 @@ export const stoppedTests = async (options: {
     const seen = was?.[old] ?? null;
     const titles = testTitles(options.textNow(file));
     // They fail on this Mac or on GitHub, and do not run on the other, which may have had their green run.
+    // One that passed alone here has a green run.
+    const lone = options.alone[file];
     const halves = run.failed
       .map(({ test }) => test)
-      .filter((test) => [options.here, options.github].some((now) => lacks(now, file, test)));
-    if (
+      .filter(
+        (test) =>
+          !(lone !== undefined && passesIn(lone, test)) &&
+          [options.here, options.github].some((now) => lacks(now, file, test)),
+      );
+    // No other sign of a test that stopped.
+    const isWhole =
       !broke(run) &&
       allThere(titles, known(run)) &&
       // Where GitHub's run names the tests of before, `lost` below settles it by name.
       (known(seen).length > 0 || !hasTwins(titles, known(run))) &&
-      run.skipped.length + halves.length === 0 &&
+      run.skipped.length === 0 &&
       !options.changed.has(file) &&
-      lost(known(seen), head).length === 0
-    )
-      return [];
+      lost(known(seen), head).length === 0;
+    if (isWhole && halves.length === 0) return [];
     const texts = {
       base: textAt(at.base.sha, old),
       before: textAt(at.before.sha, old),
       target: textAt(at.target.sha, file),
     };
-    return [{ file, old, pkg: options.packageOf(file), run, head, halves, seen, texts }];
+    return [{ file, old, pkg: options.packageOf(file), run, head, halves, isWhole, seen, texts }];
   });
   const mute: Array<Omit<Stopped, "test">> = [];
-
-  const atTarget = await askAll(at.target, suspects);
-  const half = suspects.flatMap((one) => {
-    const { file, run, seen, texts } = one;
-    const there = atTarget.get(file) ?? null;
-    // What a file broke with can be upstream's own, or GitHub's before the merge too, and then passes:
-    // its tests are compared all the same, but not with a target that gave no report of them.
-    if (texts.target !== null && !answers(there) && (there === null || !broke(run))) {
-      mute.push({ file, where: at.target.name });
-      return [];
-    }
-    // When GitHub has no run of HEAD, a skip here does not say that a test which ran there has stopped.
-    const before = ran(seen).filter(
-      (test) => options.github !== null || !run.skipped.includes(test),
-    );
-    return [{ ...one, target: ran(there), before }];
-  });
 
   const atOld = ({ pkg, old }: { readonly pkg: string | null; readonly old: string }) => ({
     pkg,
     file: old,
   });
-  const atBefore = await askAll(at.before, half.map(atOld));
-  const compared = half.flatMap((one) => {
-    const here = atBefore.get(one.old) ?? null;
-    if (one.texts.before !== null && !answers(here) && (here === null || !broke(one.run))) {
-      mute.push({ file: one.file, where: at.before.name });
-      return [];
-    }
+  const atTarget = await askAll(at.target, suspects);
+  const atBefore = await askAll(at.before, suspects.map(atOld));
+  const compared = suspects.flatMap((one) => {
+    const { file, run, seen, texts } = one;
+    const [there, here] = [atTarget.get(file) ?? null, atBefore.get(one.old) ?? null];
     // A failure on one of the two does not stand for the other's run.
     const lostHalf = one.halves.filter((test) =>
-      [[here, options.here] as const, [one.seen, options.github] as const].some(
-        ([was, now]) => ran(was).includes(test) && lacks(now, one.file, test),
+      [[here, options.here] as const, [seen, options.github] as const].some(
+        ([was, now]) => ran(was).includes(test) && lacks(now, file, test),
       ),
     );
+    // A file that broke before its first test ran none of them. One without a report may have.
+    const isTold =
+      (there !== null || texts.target === null) && (here !== null || texts.before === null);
+    if (one.isWhole && lostHalf.length === 0 && isTold) return [];
+    // What a file broke with can be upstream's own, or GitHub's before the merge too, and then passes:
+    // its tests are compared all the same, but not with a commit that gave no report of them.
+    const isMute = (that: FileRun | null, text: string | null): boolean =>
+      text !== null && !answers(that) && (that === null || !broke(run));
+    const silent = isMute(there, texts.target)
+      ? at.target
+      : isMute(here, texts.before)
+        ? at.before
+        : null;
+    if (silent !== null) {
+      mute.push({ file, where: silent.name });
+      return [];
+    }
     const head = lost(one.head, lostHalf);
-    const before = union(one.before, ran(here));
-    const both = inBoth(before, one.target);
+    const target = ran(there);
+    // When GitHub has no run of HEAD, a skip here does not say that a test which ran there has stopped.
+    const onLinux = ran(seen).filter(
+      (test) => options.github !== null || !run.skipped.includes(test),
+    );
+    const before = union(onLinux, ran(here));
+    const both = inBoth(before, target);
     // One side alone has it: whether the other took it away is for the base to say.
-    const oneSided = lost(union(before, one.target), union(both, head)).length > 0;
-    return [{ ...one, head, before, both, oneSided }];
+    const oneSided = lost(union(before, target), union(both, head)).length > 0;
+    return [{ ...one, head, target, before, both, oneSided }];
   });
 
   const atBase = await askAll(at.base, compared.filter(({ oneSided }) => oneSided).map(atOld));
+  /** Who fails a test at HEAD that the other of the two does not run, and why it does not. */
+  const halfSaid = (file: string, test: string): string => {
+    const [by, there, run] =
+      saidOf(options.github?.[file], test).length > 0
+        ? ["GitHub", "here", options.here[file]]
+        : ["this Mac", "on GitHub", options.github?.[file]];
+    const why =
+      run === undefined
+        ? `no run ${there} gave a report of it`
+        : answers(run)
+          ? `does not run ${there}`
+          : `its file breaks before its first test ${there}`;
+    return `at HEAD fails on ${by} and ${why}`;
+  };
   const stopped = compared.flatMap(
     ({ file, old, head, halves, texts, before, target, both, oneSided }) => {
       const base = atBase.get(old) ?? null;
@@ -148,11 +173,7 @@ export const stoppedTests = async (options: {
         where: [
           ...(before.includes(test) ? ["ran before the merge"] : []),
           ...(target.includes(test) ? ["runs at the target"] : []),
-          ...(halves.includes(test)
-            ? [
-                `at HEAD fails on ${lacks(options.here, file, test) ? "GitHub and does not run here" : "this Mac and does not run on GitHub"}`,
-              ]
-            : []),
+          ...(halves.includes(test) ? [halfSaid(file, test)] : []),
         ].join(" and "),
       }));
     },
@@ -175,14 +196,19 @@ const passedAlone = (run: FileRun, test: string): boolean =>
  */
 export const lostFixes = async (options: {
   readonly failures: ReadonlyArray<Sorted>;
-  /** GitHub's runs of HEAD and of the old head, for what fails on Linux; empty where there is none. */
-  readonly onGitHub: Pick<Sides<Report>, "before" | "head">;
+  /** GitHub's runs of the old head, empty without one, and of HEAD, for what fails on Linux. */
+  readonly onGitHub: { readonly before: Report; readonly head: Report | null };
   readonly oldPath: (file: string) => string;
   /** Null when the commit has no such file. */
   readonly textAt: (sha: string, file: string) => string | null;
   readonly at: Pick<Sides<Elsewhere>, "base" | "before">;
   readonly ask: Ask;
-}): Promise<{ readonly upstreams: Sorted[]; readonly doubted: Doubted[] }> => {
+}): Promise<{
+  readonly upstreams: Sorted[];
+  /** Upstream's own too, but GitHub had them green before the merge, and has no run of HEAD. */
+  readonly unseen: Sorted[];
+  readonly doubted: Doubted[];
+}> => {
   const { onGitHub, at } = options;
   // A commit is asked once about a file, also when it gives no report. Undefined: it has no such file.
   const asked = new Map<string, FileRun | null | undefined>();
@@ -196,19 +222,23 @@ export const lostFixes = async (options: {
     return asked.get(key);
   };
   const upstreams: Sorted[] = [];
+  const unseen: Sorted[] = [];
   const doubted: Doubted[] = [];
   for (const failure of options.failures) {
     const { pkg, file, test, message } = failure;
     const old = { pkg, file: options.oldPath(file) };
     const here = await runAt(at.before, old);
     // What this Mac never passed may have passed on Linux, where it now fails too.
-    const there = saidOf(onGitHub.head[file], test).length > 0 ? onGitHub.before[old.file] : null;
+    const wasThere = onGitHub.before[old.file];
+    const there = saidOf(onGitHub.head?.[file], test).length > 0 ? wasThere : null;
     // Another error of the file does not say that the fork had not mended this one.
-    const before = [here, there].find((run) =>
+    const wasFree = (run: FileRun | null | undefined): boolean =>
       test === null
         ? run?.errors.some((said) => sameWords(said, message)) === false
-        : run?.passed.includes(test),
-    );
+        : run?.passed.includes(test) === true;
+    const before = [here, there].find(wasFree);
+    const isUnseen = onGitHub.head === null && wasFree(wasThere);
+    const passing = isUnseen ? unseen : upstreams;
     if (before === undefined || before === null) {
       // A file that broke does not say what its tests would have done.
       const isMute =
@@ -217,7 +247,7 @@ export const lostFixes = async (options: {
       const isNamed = test === null || countOf(here, test) + countOf(there, test) > 0;
       const missing = here === undefined ? "file" : isNamed ? null : "test";
       if (isMute) doubted.push({ ...failure, why: `${at.before.name} gave no report of it` });
-      else if (missing === null) upstreams.push(failure);
+      else if (missing === null || isUnseen) passing.push(failure);
       else
         upstreams.push({
           ...failure,
@@ -232,7 +262,7 @@ export const lostFixes = async (options: {
         ? base?.errors.length === 0
         : base !== undefined && passedAlone(before, test) && passedAlone(base, test)
     )
-      upstreams.push({
+      passing.push({
         ...failure,
         message: `${message} (not so at the base or before the merge: upstream broke it)`,
       });
@@ -247,5 +277,5 @@ export const lostFixes = async (options: {
               : "it passed before the merge, and not at the base",
       });
   }
-  return { upstreams, doubted };
+  return { upstreams, unseen, doubted };
 };
