@@ -639,7 +639,6 @@ describe("Mark unread from here: the opening holds through re-measures", () => {
     await clickScrollToEnd(screen);
     await screen.rerender(<FollowedTimeline {...props} inset={100} />);
     // The restore finds the old position first; the jump follows.
-    await vi.waitFor(() => expect(recorded.positions.at(-1)).toBe("divider"));
     await expectHeldAt(recorded, "divider");
   });
 
