@@ -5333,7 +5333,9 @@ it fails instead. The steps below are what the script encodes and what stays a p
      script side by side (`suiteWidth` in `scripts/fork/suite.ts` says how many), `t3` in four shards,
      and once from the root the test files no package runs. One that wrote no report, failed and names
      no failure, or left an error that names no test file fails `verify`: `--resume` runs it again, or
-     name it with `--dropped '<package>'`, as its line does. It is not compared with the target.
+     name it with `--dropped '<package>'`, as its line does. The name does not stand for test files:
+     those of a package that wrote no report never ran, and fail `verify` until they do. It is not
+     compared with the target.
    - **Whose failure it is.** Each file that failed runs again alone; what fails twice runs once more
      at the target, in a worktree beside the checkout that it makes and removes. _New_ failures (fail
      twice here, pass there or are not there) fail `verify`: fix each in a commit and run it again. So
