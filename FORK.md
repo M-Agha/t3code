@@ -193,6 +193,7 @@ reasons are the ones they accepted.
 | `(fork) verify: files of a package without a report never ran, also where GitHub skipped them`        | Merging upstream, step 5      |
 | `(fork) upstream-sync: a process, a port and a system's number do not make two failures of one`       | Merging upstream, step 5      |
 | `(fork) verify: a failure only GitHub saw can be named, unless it was green there before`             | Merging upstream, step 5      |
+| `(fork) verify: the tests of a file that breaks here as before are compared like any other's`         | Merging upstream, step 5      |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
