@@ -1,7 +1,7 @@
 // What the runs come to: whose each failure is, what stopped running, and what of it fails `verify`. It
 // runs, reads and prints nothing itself, so a test can put every state of a test through it.
 import type { CiRead, LeftJob } from "./ci.ts";
-import type { Dropped, Sides } from "./losses.ts";
+import { ran, type Dropped, type Sides } from "./losses.ts";
 import { broke, lostFixes, stoppedTests } from "./stopped.ts";
 import {
   saidOf,
@@ -98,6 +98,18 @@ export const verdictOf = async (options: {
   const otherwise = suite.sorted.otherwise.filter(
     (one) => !isDropped(one, "it fails at the target for another reason"),
   );
+  // Nobody ran these at HEAD, and this Mac cannot say whether Linux still would.
+  const untold = [...suite.files].flatMap(([file, run]) => {
+    const tests =
+      ci.kind === "run"
+        ? []
+        : ran(was?.[oldPath(file)]).filter(
+            (test) =>
+              run.skipped.includes(test) &&
+              !stopped.some((one) => one.file === file && one.test === test),
+          );
+    return tests.length === 0 ? [] : [{ file, tests }];
+  });
   const doubted = fixes.doubted.filter((one) => !isDropped(one, one.why));
   const doubtedSteps = steps.doubted.filter(
     (name) => !dropped.path(name, "the step fails as at the target, and did not before the merge"),
@@ -133,7 +145,7 @@ export const verdictOf = async (options: {
       (had) => had.comparable === true && had.name === one.name && sameWords(had.said, one.said),
     );
   const jobsBefore = ci.left.filter(wasSaid);
-  const untold =
+  const noOldRun =
     old.kind === "run"
       ? ""
       : ` Whether one was red there before the merge cannot be told: ${old.why}.`;
@@ -181,12 +193,17 @@ export const verdictOf = async (options: {
       newRed.map(failureLine),
     ),
     ...say(
-      `that failed on GitHub and passed alone here or are skipped here, and that no run there shows green before the merge: rerun its failed jobs there, then verify --resume, or name one that fails again with --dropped '<path>::<test>'.${untold}`,
+      `that failed on GitHub and passed alone here or are skipped here, and that no run there shows green before the merge: rerun its failed jobs there, then verify --resume, or name one that fails again with --dropped '<path>::<test>'.${noOldRun}`,
       unsettled.map(nameOf),
       unsettled.map((one) => {
         const [said] = thereBefore(one);
         return `${failureLine(one)}${said === undefined ? "" : ` (before the merge: ${said})`}`;
       }),
+    ),
+    ...say(
+      "tests that this Mac skips ran on GitHub before the merge, and no run of this commit there says whether they still do. This does not fail verify; to settle it, push the commit to upgrade/<n>, then verify --resume:",
+      untold.flatMap(({ file, tests }) => tests.map((test) => nameOf({ file, test }))),
+      untold.map(({ file, tests }) => `${file}: ${tests.length}`),
     ),
   ];
 
@@ -202,7 +219,13 @@ export const verdictOf = async (options: {
         ? []
         : [{ line: "check:changed failed (its output is above)", names: ["check:changed"] }],
     ),
-    ...fails("commit", count("new failures", fresh)),
+    ...fails(
+      "commit",
+      count(
+        "new failures: fix each in a commit, also one that was red here before the merge",
+        fresh,
+      ),
+    ),
     ...fails("rerun", count("failures only GitHub saw, green there before or new", newRed)),
     ...fails("dropped", count("failures only GitHub saw, listed above", unsettled)),
     ...fails(
@@ -221,7 +244,7 @@ export const verdictOf = async (options: {
           ? []
           : [
               {
-                line: `${jobLine(one)}: ${one.todo}, or name it with --dropped '${one.name}'.${one.comparable === true ? untold : ""}`,
+                line: `${jobLine(one)}: ${one.todo}, or name it with --dropped '${one.name}'.${one.comparable === true ? noOldRun : ""}`,
                 names: [one.name],
               },
             ],
