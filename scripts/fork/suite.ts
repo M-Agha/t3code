@@ -691,7 +691,7 @@ export interface SuiteResult {
   /** The package that ran a file. */
   readonly packageOf: (file: string) => string | null;
   /** What of this Mac's runs no sorting answers for. */
-  readonly unread: ReadonlyArray<string>;
+  readonly unread: ReadonlyArray<{ readonly id: string; readonly said: string }>;
   /** Test files of `expected` that no run reported. */
   readonly neverRan: ReadonlyArray<string>;
 }
@@ -778,7 +778,7 @@ export const runSuite = async (options: {
     sorted: sortFailures(failing, progress.alone, progress.asked[target.sha] ?? {}, github),
     files,
     packageOf: (file) => runs.find((one) => one.file === file)?.pkg ?? null,
-    unread: all.flatMap(({ id }) => looseEnds(progress.units[id]).map((said) => `${id}: ${said}`)),
+    unread: all.flatMap(({ id }) => looseEnds(progress.units[id]).map((said) => ({ id, said }))),
     neverRan: options.expected.filter((file) => !files.has(file)),
   };
 };
