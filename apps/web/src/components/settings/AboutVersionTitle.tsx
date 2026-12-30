@@ -36,7 +36,8 @@ export function AboutVersionTitle() {
       <span>
         <T>Version</T>
       </span>
-      <code className="text-2xs font-medium">
+      {/* Fork (FORK.md, "Tundra on the phone"): our version is longer than a phone is wide, so it wraps. */}
+      <code className="text-2xs font-medium break-all [--inline-button-text-align:start] [--inline-button-white-space:normal]">
         <SharedTooltipTrigger
           render={
             <InlineButton

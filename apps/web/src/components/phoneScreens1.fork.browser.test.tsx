@@ -1,4 +1,5 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- the whole app over a fake socket, the one layer mocked, as in ChatView.fork.browser.test.tsx.
+import "../../test/longVersion";
 import type * as Context from "effect/Context";
 import { vi } from "vite-plus/test";
 

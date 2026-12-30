@@ -152,6 +152,7 @@ reasons are the ones they accepted.
 | `(fork) unread: the tests hold the divider and the menu button to the exact role`                     | Mark unread from here         |
 | `(fork) artifacts, parked: one strip draws the actions of both panels' rows`                          | Artifacts                     |
 | `(fork) phone: in Artifacts and Parked a tap on a row's action no longer hits its neighbour`          | Tundra on the phone           |
+| `(fork) settings: on a phone About's version wraps inside its card`                                   | Tundra on the phone           |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
@@ -4007,6 +4008,13 @@ Safari: what only a device can show is in each item.
     the web tests on every push (`phoneScreens1.fork.browser.test.tsx` and `phoneScreens2…`);
     `phoneRules.fork.browser.test.ts` breaks each rule on a page of its own, one step past its limit, and
     steps outside each kind of exception, since the screens would also pass a rule that finds nothing.
+  - _Settings._ Our version has 40 characters where upstream's has 28, and on a phone it ran past its card
+    and made About scroll sideways (seen on the owner's phone). `AboutVersionTitle.tsx` lets it wrap,
+    so it can be read whole and tapped on either line; a wide screen shows it as upstream does. The
+    screens' build has a version of that length (`longVersion.ts`), and About is one of them. Every other
+    section is opened once, 360 px wide with long names, for the sideways rule alone (`phoneCheck.ts`):
+    more rules there would mostly judge upstream's rows. `UNSEEN` names the one that reaches past a box
+    of its own out of sight. Secrets is left out: without a server flag its address opens General.
   - _A new screen_ is one entry in `PHONE_SCREENS`: what its thread holds, how to open it, and what it
     `promises`. A control under 44 px by design goes into `SMALL` with its reason, the width it starts
     at (`from`) and the screen that has it at its smallest (`at`): a floor over 2 px under what that

@@ -33,6 +33,7 @@ import {
 import { openApp } from "./forkApp";
 import { answerStreamRpc, threadWithQuestion } from "./forkEnvironment";
 import { machineNamed, type ForkFakeThread } from "./forkFixtures";
+import { LONG_VERSION } from "./longVersion";
 import { act } from "./render";
 import { emulateDevice, IPAD_PORTRAIT, PHONE } from "./touchDevice";
 
@@ -288,6 +289,10 @@ export const SMALL: ReadonlyArray<{
   {
     because: "upstream's settings search is a line of text in a taller box",
     controls: [{ names: /^Search settings$/, least: [44, 24], at: "settings-list" }],
+  },
+  {
+    because: "the version is upstream's line of text in the row's title",
+    controls: [{ names: /^Copy version /, least: [44, 16], at: "settings-about" }],
   },
   {
     because: "on a phone the panel's row of tabs leaves it this much",
@@ -633,6 +638,16 @@ export const PHONE_SCREENS: ReadonlyArray<PhoneScreen> = [
       button("Close"),
       button("Add environment"),
       ...(isPhone(at) ? [button("Back to all settings")] : [button("How to use the map")]),
+    ],
+  },
+  {
+    name: "settings-about",
+    path: "/settings/about",
+    promises: (at) => [
+      button("Close"),
+      // All of it: the owner reads it out.
+      button(`Copy version ${LONG_VERSION}`, { name: { of: LONG_VERSION, least: Infinity } }),
+      ...(isPhone(at) ? [button("Back to all settings")] : []),
     ],
   },
   {

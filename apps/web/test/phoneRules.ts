@@ -415,13 +415,13 @@ function gapFaults({ closer, notBeside }: Exceptions, smallest: Smallest): Reado
 }
 
 /** The page, or any box that fills most of it, is wider inside than out. 2 px are a sheet's borders. */
-const sidewaysFaults = (): ReadonlyArray<Fault> =>
+export const sidewaysFaults = (past = 2): ReadonlyArray<Fault> =>
   [...document.querySelectorAll("html, body, body *")]
     .filter(
       (box) =>
         box.clientWidth >= innerWidth * 0.6 &&
         box.clientHeight >= innerHeight * 0.4 &&
-        box.scrollWidth > box.clientWidth + 2 &&
+        box.scrollWidth > box.clientWidth + past &&
         shown(box),
     )
     .slice(-1)
