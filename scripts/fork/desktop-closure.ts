@@ -64,7 +64,7 @@ export const ALLOWED: Record<string, readonly [changeId: string, why: string]> =
     "Two commands the app is never sent (forwardedProblems); it would refuse the whole list for one.",
   ],
   "packages/contracts/src/orchestrationV2.ts": ["ab6c25e64c52", SCREENS],
-  "packages/contracts/src/phoneAlerts.ts": ["87f985d77f8a", SCREENS],
+  "packages/contracts/src/phoneAlerts.ts": ["fb543b4ff18d", SCREENS],
   "packages/contracts/src/rpc.ts": ["5e6f346141bc", SCREENS],
   "packages/contracts/src/settings.ts": [
     "37cc2e250974",
