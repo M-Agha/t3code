@@ -225,6 +225,7 @@ reasons are the ones they accepted.
 | `(fork) verify: a name that is there twice may be one test that two runs differ on, and it says so`   | Merging upstream, step 5      |
 | `(fork) verify: a test that fails with two messages when it runs alone counts once`                   | Merging upstream, step 5      |
 | `(fork) report: a test that a broken hook or layer kept from running is told from a skipped one`      | Merging upstream, step 5      |
+| `(fork) verify: a loss that any run shows is named, also where a hook above the test broke`           | Merging upstream, step 5      |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -5563,27 +5564,34 @@ it fails instead. The steps below are what the script encodes and what stays a p
      alone here, as often as beside the others, is unsteady instead; what fails or is skipped only
      there counts like the package's. Only a file with a sign of it (a name that ran before, a skip,
      such a failure, a changed fork patch, a title with no test of its own, a file that breaks
-     before its first test, and, where GitHub's run of the old head does not name its tests, two
-     titles that one name fits) is asked about: at the target, then at the old head, then at the
+     before its first test, a run of the target or the old head, made for a failure, that has a test
+     this one lacks, and, where GitHub's run of the old head does not name its tests, two titles that
+     one name fits) is asked about: at the target, then at the old head, then at the
      base for a test that one side alone ran, each in a worktree of its own. A package runs its
      files together, `t3` in four shards, and one that fails there again alone. Where one of the
      three has the file and gives no report of it, `verify` says so and fails. A file that breaks
      there before its first test counts as that too. At the target or the old head it is only
      listed, and fails nothing, where the file breaks here too, or where such a failure is the only
      sign of it and no run of that very test is lost. The comparison goes on either way, by name: at
-     the one that did not answer, what the base ran counts as there, unless the file breaks here as
-     well. GitHub keeps a run's reports for a week: without the old head's, a row that is gone from
-     a table shows only in a file with another sign. Without GitHub's run of HEAD, the tests it ran
-     before the merge and this Mac skips are counted by file, and what it had green then and fails
-     here as at the target is listed with its words. Neither fails `verify`: only a push to
-     `upgrade/<n>` says whether they still pass. What can still pass in silence, each with its
-     reason, is listed in `scripts/fork/tables.test.ts`, which tries every combination.
+     the one that did not answer, what the base ran counts as there, and so does, at any of the three,
+     a test that a broken hook or layer kept from running: that commit did not take it away. Where the
+     file or the hook broke there, though not where there was no report, a test that a break keeps from
+     running here too is no new loss. The line of that failure then says how many of the file's tests
+     do not run here, and how many ran before the merge. It excuses none that GitHub ran before the
+     merge and does not run now, unless a break keeps it from running there as well. GitHub keeps a
+     run's reports for a week: without the old head's, a row that is gone from a table shows only in
+     a file with another sign. Without GitHub's run of HEAD, the tests it ran before the merge and
+     this Mac skips are counted by file, and what it had green then and fails here as at the target
+     is listed with its words. Neither fails `verify`: only a push to `upgrade/<n>` says whether
+     they still pass. What can still pass in silence, each with its reason, is listed in
+     `scripts/fork/tables.test.ts`, which tries every combination.
      `scripts/fork/verdict.test.ts` holds the whole verdict to what this step promises, for the
      states of a test and of an error beside it, for fewer of a second test and of two of one name,
      and for random ones of two tests. It lists where a choice breaks a promise. On each push its
-     tables leave out a failure or a skip beside an error at the commits that HEAD is held against;
-     only the random states have those. After a change to `verdict.ts`, `stopped.ts`, `suite.ts` or
-     `losses.ts` there, run it with every state too, some three minutes:
+     tables leave out a failure or a skip beside an error at the commits that HEAD is held against, and
+     a broken hook at the base and in GitHub's old run; only the random states and a few cases by name
+     have those. After a change to `verdict.ts`, `stopped.ts`, `suite.ts` or `losses.ts` there, run
+     it with every state too, some six minutes:
      `T3_FORK_EVERY_STATE=1 vp test run scripts/fork/verdict.test.ts`.
    - **Tests that must run:** `MUST_RUN` in `scripts/fork/verify.ts` names the fork tests that guard
      what breaks in silence, and `verify` fails when one of them did not run or was skipped. Add a
