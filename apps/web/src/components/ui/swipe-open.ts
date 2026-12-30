@@ -70,8 +70,7 @@ const focusInto = (popup: HTMLElement | null) => {
   const control = [...popup.querySelectorAll<HTMLElement>("*")].find(
     (it) => it.tabIndex >= 0 && !it.matches(":disabled") && it.checkVisibility(),
   );
-  // Still sliding in: scrolled to, it would jump.
-  (control ?? popup).focus({ preventScroll: true });
+  (control ?? popup).focus();
 };
 
 /** The phase of a sheet's pull, for its popup, whose own slide ends it. */
@@ -171,29 +170,23 @@ interface Opener {
   readonly owner?: string | undefined;
 }
 
-/** From the move that decided: the sheet follows the finger pressed at `from` until it lifts. */
-function follow(
-  event: TouchEvent,
-  from: PointerEvent,
-  { side, open }: Opener,
-  isSameOwner: () => boolean,
-) {
+/** From the move that decided: the sheet follows this finger until it lifts. */
+function follow(event: TouchEvent, { side, open }: Opener, isSameOwner: () => boolean) {
   const [finger] = event.changedTouches;
   const [target] = event.composedPath();
   if (!finger || !target) return;
   const startedAt = event.timeStamp;
-  const pulledBy = (touch: Touch, start: { readonly clientX: number } = finger) =>
-    (touch.clientX - start.clientX) * (side === "left" ? 1 : -1);
+  const pulledBy = (touch: Touch) => (touch.clientX - finger.clientX) * (side === "left" ? 1 : -1);
   // No popup yet while the panel is still being drawn for the first time.
   const width = () => popupAt(side)?.offsetWidth || window.innerWidth;
   const sameFinger = ({ changedTouches }: TouchEvent) =>
     [...changedTouches].find(({ identifier }) => identifier === finger.identifier);
 
   show({ "--pull": 0, "--pull-rest": 1 });
-  // Said first, or the sheet would take the focus and a history step as it opens.
-  const pull: Pull = { side, phase: "following", close: () => opened.undo() };
-  usePullStore.setState({ pull });
   const opened = open();
+  // In the same turn: the sheet is not drawn open before it knows that a finger has it.
+  const pull: Pull = { side, phase: "following", close: opened.undo };
+  usePullStore.setState({ pull });
 
   // On what was touched, not on the page: once React takes that away, its events go nowhere else.
   const gesture = new AbortController();
@@ -216,8 +209,8 @@ function follow(
     const distance = pulledBy(touch);
     const speed = distance / (end.timeStamp - startedAt);
     const isFarOrFast = distance > width() / 2 || (speed >= FLICK && distance >= width() * LEAST);
-    // The whole way from the press: a thumb's arc is a swipe, a scroll that began sideways is none.
-    const isSideways = pulledBy(touch, from) > Math.abs(touch.clientY - from.clientY);
+    // The whole pull: a thumb's arc is a swipe, a scroll that began sideways is none.
+    const isSideways = distance > Math.abs(touch.clientY - finger.clientY);
     // The system takes a finger for its own gesture with a touchcancel: then nothing opens.
     const stays = end.type === "touchend" && isFarOrFast && isSideways;
     if (stays) show({ "--pull-rest": 1 - Math.min(0.9, distance / width()) });
@@ -290,7 +283,7 @@ export function useSwipeOpensSheet(
       // Here, not only where the touch landed: that may be the page itself, whose listeners are set.
       event.preventDefault();
       const owner = currentOwner();
-      follow(event, from, { side, open: () => open() }, () => currentOwner() === owner);
+      follow(event, { side, open: () => open() }, () => currentOwner() === owner);
     };
     page.addEventListener("pointerdown", onDown, { capture: true, passive: true });
     page.addEventListener("touchmove", onMove, { capture: true, passive: false });

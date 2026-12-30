@@ -2468,7 +2468,7 @@ it.each([
 
 // With a slide the first thread's sheet is still there when the next one's opens, in the same place.
 it.each([0, 300])(
-  "a thread left under the finger loses the panel the swipe opened, and the next keeps its own (slides of %s ms)",
+  "a thread left in the middle of a swipe leaves the next one its own open panel (slides of %s ms)",
   async (panelAnimationDurationMs) => {
     using _styles = injectAppCss();
     await using view = await openSecondThread(PHONE);
@@ -2492,6 +2492,7 @@ it.each([0, 300])(
         },
       },
     );
+    // Closed by leaving its thread, as any panel over the chat.
     expect(isRightPanelOpen(view.secondRef)).toBe(false);
     expect(isRightPanelOpen(firstRef)).toBe(true);
     await vi.waitFor(() => expect(openedSheet()).not.toBeNull());

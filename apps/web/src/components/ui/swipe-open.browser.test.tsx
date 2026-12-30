@@ -1,6 +1,6 @@
 // Fork (Tundra on the phone), "A swipe opens a sheet" (FORK.md): whose finger it is. Real touches
 // through CDP, so the browser's own scrolling and pointer cancels take part.
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page } from "vite-plus/test/browser";
 
@@ -18,12 +18,14 @@ function TestSheet({
   keepMounted,
   isDrawn,
   durationMs,
+  content,
 }: {
   side: SwipeSide;
   heard: Heard;
   keepMounted: boolean;
   isDrawn: boolean;
   durationMs: number | undefined;
+  content: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const change = (next: boolean) => {
@@ -56,6 +58,7 @@ function TestSheet({
           >
             <SheetTitle>{side}</SheetTitle>
             <div className="h-40" />
+            {content}
           </SheetPopup>
         )}
       </Sheet>
@@ -75,6 +78,7 @@ function TestPage({
   keepMounted: boolean;
   drawsLate: boolean;
   durationMs: number | undefined;
+  content: ReactNode;
 }) {
   const [isDrawn, setDrawn] = useState(!drawsLate);
   return (
@@ -129,6 +133,8 @@ async function openPage(
     /** The sheets are drawn only once "Draw" is pressed, as a panel still being loaded. */
     readonly drawsLate?: boolean;
     readonly durationMs?: number;
+    /** In each sheet. */
+    readonly content?: ReactNode;
   } = {},
 ) {
   const stack = new AsyncDisposableStack();
@@ -147,6 +153,7 @@ async function openPage(
         keepMounted={options.keepMounted ?? false}
         drawsLate={options.drawsLate ?? false}
         durationMs={options.durationMs}
+        content={options.content}
       />,
     ),
   );
@@ -264,7 +271,8 @@ it.each([
 it.each([
   ["a thumb's arc opens", 240, 150, ["open left", "opened left"]],
   ["one that turns to a scroll does not", 114, 244, ["open left", "close left"]],
-])("the finger's whole way decides: %s", async (_, dx, up, said) => {
+  ["nor one past the sheet's middle", 200, 250, ["open left", "close left"]],
+])("the whole pull decides: %s", async (_, dx, up, said) => {
   await using view = await openPage();
   await using fingers = fingersDown();
   const at = (x: number, y: number) => ({ id: 0, x, y });
@@ -320,6 +328,26 @@ it("let go short before the sheet is drawn, it is closed, and opens by its butto
   await view.press("open-left");
   await view.expectOpen();
   expect(view.said()).toEqual(["open left", "close left", "open left"]);
+});
+
+it("a sheet that stays open has the focus on its first control that can take it", async () => {
+  const content = (
+    <>
+      <button type="button" className="hidden">
+        Unseen
+      </button>
+      <button type="button" disabled>
+        Dead
+      </button>
+      <button type="button" data-testid="first">
+        First
+      </button>
+    </>
+  );
+  await using view = await openPage({ content });
+  await view.move("chat", 240, 0, { stepMs: 8 });
+  await view.expectOpen();
+  expect(document.activeElement).toBe(view.popup()!.querySelector('[data-testid="first"]'));
 });
 
 it("a sheet with nothing to press takes the focus itself, once it stays open", async () => {

@@ -158,6 +158,7 @@ reasons are the ones they accepted.
 | `(fork) phone: a scroll, a jab, a zoomed page and a second finger open no sheet`                      | Tundra on the phone           |
 | `(fork) phone: a swipe leaves an open panel, its Back and the message box's focus alone`              | Tundra on the phone           |
 | `(fork) tests: the opening swipe's last unheld checks have a case each`                               | Tundra on the phone           |
+| `(fork) phone: the opening swipe measures the pull alone, and a sheet takes the focus plainly`        | Tundra on the phone           |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
@@ -3731,9 +3732,8 @@ Safari: what only a device can show is in each item.
   threads on the phone, and if we swipe from right to left, we open the side panel on the right". The
   closing swipe backwards, from anywhere on the page: the sheet follows the finger from where it
   turned sideways, opens past its middle or on a flick (the same 0.5 px/ms, and an eighth of the sheet
-  at least), else springs back. It springs back too when the finger's whole way from the press went
-  further up or down than sideways: a sheet that opens by mistake is worse than a swipe that does
-  nothing. To the
+  at least), else springs back. It springs back too when the whole pull went further up or
+  down than sideways: a sheet that opens by mistake is worse than a swipe that does nothing. To the
   right it does what "Toggle main sidebar" does, wherever that button can be pressed: not on Settings
   or Usage, which are dialogs over the page, nor on Wrapped. To the left, on a thread whose right panel
   is a sheet, it does what "Toggle right panel" does, on the surface that button would show. The
@@ -3747,8 +3747,9 @@ Safari: what only a device can show is in each item.
     the phone its keyboard. A sheet that stays open takes it as its button would have it.
   - The panel's swipe starts in the chat the panel belongs to and needs that chat's own button. So it
     does nothing on the threads beside the chat (an upright iPad), over a side chat, which is drawn in
-    its parent's panel, or over an open panel. A thread left under the finger (`owner`) loses the panel
-    the swipe opened, and the next one's panel is let be.
+    its parent's panel, or over an open panel. At the lift a pull whose
+    sheet has gone is undone, and the open panel of the thread that came under the finger meanwhile
+    (`owner`) is let be.
   - A finger is the swipe's when it goes sideways at least twice as far as up or down
     (`HistorySwipeNavigation`'s rule) at its first real move. That is decided once: a scroll that turns
     sideways stays a scroll. The chat hears nothing of a swipe, or it would stop following a reply, and
