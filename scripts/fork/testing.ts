@@ -442,6 +442,7 @@ export const fakeGitHub = (
             conclusion: job.failedStep ? "failure" : "success",
           },
           { name: "Test", conclusion: conclusion(job) },
+          { name: "Test on a schedule", conclusion: "skipped" },
           ...(job.openStep === undefined ? [] : [{ name: job.openStep, conclusion: null }]),
         ],
   }));
