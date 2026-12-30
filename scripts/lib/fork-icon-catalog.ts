@@ -1,8 +1,18 @@
 // Fork-only: FORK.md, "Tundra branding".
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+export class IconCatalogRenamedError extends Schema.TaggedError<IconCatalogRenamedError>()(
+  "IconCatalogRenamedError",
+  { problem: Schema.String },
+) {
+  override get message(): string {
+    return `Upstream's Mac config no longer names its icon catalog as it did, so it would ship T3 Code's icon in Tundra: ${this.problem} (FORK.md, "Tundra branding").`;
+  }
+}
+
 const rest = [Schema.Record(Schema.String, Schema.Unknown)] as const;
-const decodeMac = Schema.decodeUnknownSync(
+const decodeMac = Schema.decodeUnknownEffect(
   Schema.StructWithRest(
     Schema.Struct({
       extraResources: Schema.Array(
@@ -19,12 +29,14 @@ const decodeMac = Schema.decodeUnknownSync(
  * in place of the Tundra .icns. Only the catalog goes, so another resource upstream adds stays. A build
  * stops here if upstream comes to name the catalog another way.
  */
-export const withoutIconCatalog = (upstreamMac: unknown) => {
-  const { extraResources, extendInfo, ...mac } = decodeMac(upstreamMac);
+export const withoutIconCatalog = Effect.fn("withoutIconCatalog")(function* (upstreamMac: unknown) {
+  const { extraResources, extendInfo, ...mac } = yield* decodeMac(upstreamMac).pipe(
+    Effect.mapError((cause) => new IconCatalogRenamedError({ problem: cause.message })),
+  );
   const { CFBundleIconName: _, ...info } = extendInfo;
   return {
     ...mac,
     extraResources: extraResources.filter(({ to }) => to !== "Assets.car"),
     extendInfo: info,
   };
-};
+});

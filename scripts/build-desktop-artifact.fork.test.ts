@@ -14,6 +14,7 @@ import {
   validateMacPackagedPayload,
 } from "./build-desktop-artifact.ts";
 import { resolveWebIconOverrides } from "./lib/brand-assets.ts";
+import { IconCatalogRenamedError, withoutIconCatalog } from "./lib/fork-icon-catalog.ts";
 import { PackagedKeychainNameError } from "./lib/fork-keychain-name.ts";
 
 /** A packaged Mac app with this package.json. */
@@ -99,6 +100,19 @@ it.layer(NodeServices.layer)("build-desktop-artifact, the fork's build", (it) =>
         const nightly = yield* macOf("0.1.19-nightly.20261229.6992");
         assert.include(nightly, "assets/nightly/Assets.car");
         assert.include(nightly, "CFBundleIconName");
+      }),
+  );
+
+  it.effect(
+    "stops the build and says what upstream renamed when its icon catalog has another name",
+    () =>
+      Effect.gen(function* () {
+        const error = yield* withoutIconCatalog({
+          extraResources: [{ from: "assets/prod/Assets.car", to: "Assets.car" }],
+          extendInfo: { CFBundleIconFile: "AppIcon" },
+        }).pipe(Effect.flip);
+        assert.instanceOf(error, IconCatalogRenamedError);
+        assert.include(error.message, 'at ["extendInfo"]["CFBundleIconName"]');
       }),
   );
 
