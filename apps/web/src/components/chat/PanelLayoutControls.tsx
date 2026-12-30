@@ -14,7 +14,6 @@ import { useOwnerWindow } from "~/lib/ownerWindow";
 import { requestWorkspaceContentFocus } from "~/lib/workspaceFocus";
 
 import type { ThreadPanelPresentation } from "../../rightPanelLayout";
-import { Button } from "../ui/button";
 import { Menu, MenuCheckboxItem, MenuGroup, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { PopoverCreateHandle, PopoverTrigger } from "../ui/popover";
 import { useMobileSidebarSheetMounted } from "../ui/sidebar";
@@ -111,7 +110,18 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
       <span className="hidden shrink-0 pointer-coarse:max-sm:flex">
         <Menu>
           <MenuTrigger
-            render={<Button variant="ghost" size="icon-sm" aria-label={gt`More actions`} />}
+            // It stands for two toggles, so it is dressed as one: a theme fills the header's buttons
+            // and menu triggers and leaves its toggles plain (index.css, by `data-slot`).
+            data-slot="toggle"
+            render={
+              <Toggle
+                pressed={false}
+                aria-pressed={undefined} // A menu's button is open or closed, never pressed.
+                aria-label={gt`More actions`}
+                variant="ghost"
+                size="sm"
+              />
+            }
           >
             <EllipsisIcon className="size-4" />
           </MenuTrigger>

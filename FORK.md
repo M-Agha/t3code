@@ -144,6 +144,7 @@ reasons are the ones they accepted.
 | `(fork) phone: the Cite bar stays under a finger, whatever the turn, the chat or the page does`       | Tundra on the phone           |
 | `(fork) phone: a quote's comment box follows a composer that closes under it`                         | Tundra on the phone           |
 | `(fork) phone: the comment box follows a closing composer when its quote is gone`                     | Tundra on the phone           |
+| `(fork) phone: with a theme the header's menu button is as plain as its neighbours`                   | Tundra on the phone           |
 | `(fork) alerts: Chrome beta, dev and canary can turn alerts on`                                       | Phone alerts                  |
 | `(fork) ci: the test suites run on GitHub's standard runners`                                         | Rebasing, step 5              |
 | `(fork) budget: the fork's share of the agent context budget has its own file`                        | Rebasing, step 3              |
@@ -3781,13 +3782,17 @@ Safari: what only a device can show is in each item.
   (`PanelLayoutControls.tsx`; Thread details is a plain item, since the press that opens the menu
   dismisses the details' popover, so a check there would never show). Each item has its toggle's icon
   (the owner, 2026-12-27: "Why don't you add the icons to them nonetheless?"); the Terminal's check
-  goes last, so the two icons and labels line up. Two targets fit the reserve, and the title loses
+  goes last, so the two icons and labels line up. The menu's button is dressed as a toggle, its
+  `data-slot` included: a theme fills the header's buttons and menu triggers and leaves the toggles
+  plain (`index.css`), so "…" stood in a grey box between two that had none (the owner's picture,
+  2026-12-29). Two targets fit the reserve, and the title loses
   only the sidebar toggle's 6 px. _Rejected:_ four 44 px toggles, which leave a 360 px phone's title
   about 70 px. The Tracker's toggle stays out, being the one a question sends the owner to. A mouse,
   and any window 640 px or wider, keep the row; the menu's labels reuse catalog strings. Tests:
   `ChatView.fork.browser.test.tsx`, "… phone's touch screen the header's toggles are 44 px targets, clear of the title"
   (360, 412 and 639 px), "on a phone's touch screen the header's menu opens the thread details and
   closes", "on a phone's touch screen the header's menu opens the terminal, closes, …" (the Terminal item is `closeOnClick`, which Base UI's checkbox items are not by default),
+  "… a theme leaves the header's menu button as plain as the toggle beside it" (at rest, open, closed again),
   "with no project, the header's menu offers no terminal", and "… the header keeps its toggles as they are" (a mouse in the desktop and in a phone-width window,
   an upright iPad's touch screen, a 640 px touch screen).
 - **The title beside the origin chip.** The owner (2026-12-29), of the thread title's menu: "That menu

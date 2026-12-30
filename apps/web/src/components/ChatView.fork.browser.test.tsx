@@ -74,6 +74,7 @@ import {
   type FakeDriver,
   type FakeThread,
 } from "../../test/fakeEnvironment";
+import { applyThemePalette } from "~/themePalette";
 import { __resetLaunchThreadForTests } from "~/lastShownThread";
 import { openApp } from "../../test/forkApp";
 import {
@@ -2690,6 +2691,45 @@ it("on a phone's touch screen the header's menu opens the terminal, closes, and 
   await expect
     .element(page.getByRole("menuitemcheckbox", { name: "Terminal" }))
     .toHaveAttribute("aria-checked", "true");
+});
+
+it("on a phone's touch screen a theme leaves the header's menu button as plain as the toggle beside it", async () => {
+  await using _header = await openHeader(PHONE, true);
+  onTestFinished(() => applyThemePalette("system"));
+  applyThemePalette("ember", "dark");
+  const more = page.getByRole("button", { name: "More actions", exact: true });
+  const ink = (button: Element) => {
+    const { backgroundColor, borderColor, borderRadius, color } = getComputedStyle(button);
+    const icon = getComputedStyle(button.querySelector("svg")!);
+    const { width, height } = button.getBoundingClientRect();
+    // Every size is 44 px here, but a smaller one's highlight has a tighter corner.
+    const shape = { width, height, borderRadius };
+    const { color: iconColor, opacity } = icon;
+    return { backgroundColor, borderColor, color, iconColor, opacity, ...shape };
+  };
+  const paint = (token: string) => {
+    const probe = more.element().closest("header")!.appendChild(document.createElement("i"));
+    probe.style.background = `var(${token})`;
+    const { backgroundColor } = getComputedStyle(probe);
+    probe.remove();
+    return backgroundColor;
+  };
+  expect(paint("--toolbar-control"), "the theme fills its toolbar's buttons").not.toBe(
+    paint("--toolbar-background"),
+  );
+  const rest = ink(page.getByRole("button", { name: "Toggle right panel" }).element());
+  expect(rest.backgroundColor).toBe("rgba(0, 0, 0, 0)");
+  expect(ink(more.element()), "at rest").toEqual(rest);
+  expect(more.element().hasAttribute("aria-pressed"), "a menu's button, not a toggle").toBe(false);
+  // The second tap leaves the browser's hover on it.
+  for (const close of [() => userEvent.click(more), () => userEvent.keyboard("{Escape}")]) {
+    await userEvent.click(more);
+    await expect.element(page.getByRole("menuitem", { name: "Thread details" })).toBeVisible();
+    expect(ink(more.element()).backgroundColor, "while open").toBe(paint("--color-accent"));
+    await close();
+    await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+    expect(ink(more.element()), "closed again").toEqual(rest);
+  }
 });
 
 it("on a phone's touch screen, with no project, the header's menu offers no terminal", async () => {
