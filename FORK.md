@@ -4649,7 +4649,8 @@ owner's accounts are switched outside T3 within minutes of a limit; the reset is
 - A folder whose settings carry a Claude token of its own has no room before its reset: its turns run on
   that token (`usageLimitKeyForCwd`), no usage check reads it, and a refusal there would hold the machine
   login's other threads for 30 minutes. `cwd` is the thread's checkout, else its project's folder, from the
-  candidates query.
+  candidates query. Such a thread still counts as waiting, so the machine login's usage is read every
+  5 minutes for it.
 - Through a hub (a login with an endpoint) a refusal holds that one model, and an open usage report does
   not lift it: only the hub naming an open route, a finished turn on that model, another login or the
   reset does (read in the code, not tried on a hub).
@@ -4688,7 +4689,9 @@ owner's accounts are switched outside T3 within minutes of a limit; the reset is
   The query and the decider ask one thing, whether the resume ended before the reset the thread was
   armed with (`endedBeforeReset`; in SQL in `refusedContinuation`). A limit after that reset is a new
   one, and the choice does not cover it. Upstream carries it only over its own timed retries, and never
-  resumes a workflow step nobody asked to resume.
+  resumes a workflow step nobody asked to resume. Where the armed reset is itself a retry time (2, 5 or
+  15 minutes after a refusal), an early resume refused before it keeps the choice for the reset that
+  refusal names.
 - Known limit, once per thread: a server before 7058 stored no `explicitResume`. A workflow step whose
   early resume it had already seen refused and armed again is read as armed by the server, so the
   user's choice is lost at the first start on 7058.

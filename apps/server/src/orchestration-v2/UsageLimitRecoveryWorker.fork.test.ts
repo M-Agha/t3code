@@ -857,32 +857,42 @@ describe("early resume when the account has room", () => {
     ),
   );
 
-  it.effect.each([{ sent: "at the reset" }, { sent: "early" }])(
-    "a resume sent $sent that a limit stops after the reset leaves the user's choice behind",
-    ({ sent }) =>
-      withArmedThreads(1, {}, ({ threadIds, room, providerChanged, sweep, resumes, stopAgain }) =>
-        Effect.gen(function* () {
-          const threadId = threadIds[0]!;
-          const { limitRecovery: asked } = yield* askToResume(threadId, false);
-          assert.isTrue(asked?.explicitResume);
-          if (sent === "early") {
-            room.current = "account";
-            yield* providerChanged;
+  // Stopped at the very moment of the armed reset: the first one that no longer counts as refused.
+  it.effect.each([
+    { sent: "at the reset", setting: "on" },
+    { sent: "early", setting: "on" },
+    { sent: "early", setting: "off" },
+  ])(
+    "a resume sent $sent that a limit stops at the reset leaves the user's choice behind, the setting $setting",
+    ({ sent, setting }) =>
+      withArmedThreads(
+        1,
+        { autoResume: setting === "on" },
+        ({ threadIds, room, providerChanged, sweep, resumes, stopAgain }) =>
+          Effect.gen(function* () {
+            const threadId = threadIds[0]!;
+            const { limitRecovery: asked } = yield* askToResume(threadId, false);
+            assert.isTrue(asked?.explicitResume);
+            if (sent === "early") {
+              room.current = "account";
+              yield* providerChanged;
+              yield* sweep;
+              assert.equal(yield* resumes(threadId), 1);
+            }
+            yield* TestClock.setTime(3 * HOUR_MS);
             yield* sweep;
             assert.equal(yield* resumes(threadId), 1);
-          }
-          yield* TestClock.setTime(3 * HOUR_MS + 60_000);
-          yield* sweep;
-          assert.equal(yield* resumes(threadId), 1);
-          yield* stopAgain(threadId);
-          room.current = undefined;
-          yield* sweep;
-          // Armed again, but by the setting.
-          const { limitRecovery } = yield* threadNow(threadId);
-          assert.notEqual(limitRecovery?.runId, asked?.runId);
-          assert.isTrue(limitRecovery?.autoResume);
-          assert.isFalse(limitRecovery?.explicitResume);
-        }),
+            yield* stopAgain(threadId);
+            room.current = undefined;
+            yield* sweep;
+            const { limitRecovery } = yield* threadNow(threadId);
+            // With the setting off the new limit is not armed: the query finds nothing to carry.
+            if (setting === "off") return assert.deepEqual(limitRecovery, asked);
+            // Armed again, but by the setting.
+            assert.notEqual(limitRecovery?.runId, asked?.runId);
+            assert.isTrue(limitRecovery?.autoResume);
+            assert.isFalse(limitRecovery?.explicitResume);
+          }),
       ),
   );
 
