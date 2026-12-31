@@ -89,31 +89,43 @@ it.for([
   expect(releaseOf(version)).toBe(release);
 });
 
+const showsTooltip = async (
+  half: ReturnType<typeof page.getByRole>,
+  label: string,
+  tabs: number,
+) => {
+  const tooltip = page.getByText(label, { exact: true });
+  for (let tab = 0; tab < tabs; tab++) await userEvent.tab();
+  await expect.element(half).toHaveFocus();
+  await expect.element(tooltip).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(tooltip).not.toBeInTheDocument();
+  await half.hover();
+  await expect.element(tooltip).toBeVisible();
+};
+
+it("the title's link says where it goes in a tooltip, by keyboard and by mouse", async () => {
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <VersionTitle upstream={<AboutVersionTitle />} />
+    </SharedTooltipProvider>,
+  );
+  await showsTooltip(screen.getByRole("link"), "View release on GitHub", 1);
+});
+
 it("the title's button keeps what upstream hangs on it: its tooltip, by keyboard and by mouse", async () => {
   await using screen = await render(
     <SharedTooltipProvider>
       <VersionTitle upstream={<AboutVersionTitle />} />
     </SharedTooltipProvider>,
   );
-  for (const [half, label] of [
-    [screen.getByRole("link"), "View release on GitHub"],
-    [screen.getByRole("button", { name: /^Copy version / }), "Copy version"],
-  ] as const) {
-    const tooltip = page.getByText(label, { exact: true });
-    await userEvent.tab();
-    await expect.element(half).toHaveFocus();
-    await expect.element(tooltip).toBeVisible();
-    await userEvent.keyboard("{Escape}");
-    await expect.element(tooltip).not.toBeInTheDocument();
-    await half.hover();
-    await expect.element(tooltip).toBeVisible();
-  }
+  await showsTooltip(screen.getByRole("button", { name: /^Copy version / }), "Copy version", 2);
 });
 
 it("in a browser the title names no app, and its button lets the text wrap, which Safari asks for and Chromium does not", async () => {
   await using screen = await render(<VersionTitle upstream={<AboutVersionTitle />} />);
   expect(screen.container.textContent).toBe(`Version${LONG_VERSION}`);
-  // The version is an InlineButton drawn as a link.
-  const button = screen.container.querySelector("a")!;
-  expect(getComputedStyle(button).whiteSpace).toBe("normal");
+  // The title's "button" is the version's link, an InlineButton drawn as one.
+  const link = screen.container.querySelector("a")!;
+  expect(getComputedStyle(link).whiteSpace).toBe("normal");
 });
