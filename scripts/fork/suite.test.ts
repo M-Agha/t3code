@@ -9,6 +9,7 @@ import { ran } from "./losses.ts";
 import { FORMAT, type FileRun } from "./report.ts";
 import {
   askedOf,
+  asker,
   freshProgress,
   inSlots,
   joinRuns,
@@ -480,6 +481,57 @@ describe("the saved run", () => {
     });
     expect(asked(at, "x.test.ts")).toEqual([one, other]);
     expect(asked({ ...at, sha: "none" }, "x.test.ts")).toEqual([]);
+  });
+  it("asks a commit again about a file it gave no report of, and never about one it did", async () => {
+    const dir = NodeFS.realpathSync(
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "upstream-sync-asker-")),
+    );
+    const put = (name: string, text: string, mode = 0o644) => {
+      NodeFS.mkdirSync(NodePath.dirname(NodePath.join(dir, name)), { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(dir, name), text, { mode });
+    };
+    const file = "scripts/fork/suite.ts";
+    const run = { passed: ["a"], skipped: [], unrun: [], failed: [], errors: [] };
+    const report = { format: FORMAT, files: [{ file: `${dir}/${file}`, ...run }], homeless: [] };
+    // It counts its runs, and reports only once `answers` is there.
+    put(
+      "node_modules/.bin/vp",
+      `#!/bin/sh
+[ "$1" != --version ] || exit 0
+echo run >> "${dir}/runs"
+[ ! -f "${dir}/answers" ] || cp "${dir}/answers" "$FORK_REPORT"
+`,
+      0o755,
+    );
+    const saved = NodePath.join(dir, "verify.json");
+    saveProgress(saved, freshProgress("c", "t"));
+    const at = { sha: "HEAD", dir, name: "the target", where: "at the target" };
+    const runs = () =>
+      NodeFS.readFileSync(NodePath.join(dir, "runs"), "utf8").split("\n").length - 1;
+    /** One run of verify's, which goes on with what the one before it saved. */
+    const resumed = () => {
+      const progress = savedProgress(saved, "c", "t");
+      if (typeof progress === "string") throw new Error(progress);
+      const worktrees = { open: async () => undefined, close: () => undefined };
+      return asker(
+        progress,
+        () => saveProgress(saved, progress),
+        worktrees,
+      )(at, { pkg: "p", file });
+    };
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    try {
+      expect(await resumed()).toBeNull();
+      expect(await resumed()).toBeNull();
+      expect(runs()).toBe(2);
+      put("answers", JSON.stringify(report));
+      expect(await resumed()).toMatchObject({ passed: ["a"] });
+      expect(await resumed()).toMatchObject({ passed: ["a"] });
+      expect(runs()).toBe(3);
+    } finally {
+      log.mockRestore();
+      NodeFS.rmSync(dir, { recursive: true, force: true });
+    }
   });
   it("goes on only with this version's run of the same commit onto the same target", () => {
     const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "upstream-sync-saved-"));

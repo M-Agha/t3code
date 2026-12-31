@@ -351,6 +351,7 @@ reasons are the ones they accepted.
 | `(fork) verify: a Linux-only test that upstream renames or removes is no loss`                        | Merging upstream, step 5      |
 | `(fork) migrate-dev-db: a copy of the live database holds no push address`                            | Phone alerts                  |
 | `(fork) verify: checks the commit checked out, on any branch, and names it for the push`              | Merging upstream, step 5      |
+| `(fork) verify: a test holds that --resume asks again only where no report came`                      | Merging upstream, step 5      |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
