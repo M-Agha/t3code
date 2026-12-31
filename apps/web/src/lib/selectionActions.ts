@@ -35,7 +35,7 @@ export function resolveSelectionToolbarPosition(
     size: { width: number; height: number };
   },
 ) {
-  if (options.touch) return touchToolbarPosition(options); // Fork (Cite with a finger)
+  if (options.touch) return touchToolbarPosition(options, SELECTION_TOOLBAR_MARGIN); // Fork (Cite with a finger)
   const { bounds, selection, anchorLeft, releaseX, size, viewport } = options;
   const minLeft = Math.max(bounds.left, 0) + SELECTION_TOOLBAR_MARGIN;
   const maxLeft = Math.min(bounds.right, viewport.width) - SELECTION_TOOLBAR_MARGIN - size.width;

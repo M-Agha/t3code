@@ -1,4 +1,4 @@
-// oxlint-disable t3code/no-mock-soup-in-tests -- a fork test from before upstream banned mocks in new tests (6068); upstream grandfathers its own the same way (legacy-mock-soup-allowlist.json).
+// oxlint-disable t3code/no-mock-soup-in-tests -- upstream's hook is private: to compare ours with it, all that useThreadActions.ts imports is stubbed here.
 // Fork (Mark unread from here). FORK.md, "Mark unread from here".
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
@@ -20,7 +20,9 @@ vi.mock("../state/use-atom-command", async () => {
   return {
     useAtomCommand: (command: unknown, options: unknown) => (request: object) => {
       requests.push(
-        command === threadEnvironment.markUnread ? request : { command, options, request },
+        command === threadEnvironment.markUnread
+          ? { request, options }
+          : { command, request, options },
       );
       const answer = Promise.resolve(
         server.answer === "success"
@@ -80,9 +82,17 @@ it("sends the message's time to a server that tracks visits, and none for the th
   const markUnreadFrom = useMarkUnreadFrom();
   await markUnreadFrom(target, "2026-11-21T10:00:04.000Z");
   await markUnreadFrom(target);
+  // The hook toasts a failure itself, so the command does not report it as well.
+  const options = { reportFailure: false };
   expect(requests).toEqual([
-    { environmentId: "env", input: { threadId: "thread", from: "2026-11-21T10:00:04.000Z" } },
-    { environmentId: "env", input: { threadId: "thread" } },
+    {
+      request: {
+        environmentId: "env",
+        input: { threadId: "thread", from: "2026-11-21T10:00:04.000Z" },
+      },
+      options,
+    },
+    { request: { environmentId: "env", input: { threadId: "thread" } }, options },
   ]);
 });
 
@@ -119,6 +129,7 @@ it.each([
   ["a read-only client", { operates: false }, "nothing"],
   ["a server with no visits", { thread: { latestRun: { completedAt: "T" } } }, "local"],
   ["a server with no visits and a thread that never ran", { thread: {} }, "local"],
+  ["a read-only client of a server with no visits", { operates: false, thread: {} }, "local"],
   ["a server whose config is not read yet", { configLoaded: false }, "local"],
 ] as const)("without a message it does what upstream's does: %s", async (_, state, does) => {
   const target = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };

@@ -37,3 +37,22 @@ it.each([
   });
   expect(x).toBe(left);
 });
+
+// touchSelection.ts repeats upstream's four limits. A change of theirs that ours lacks fails here.
+it.each([
+  ["near the chat's right side", 380, 700],
+  ["left of the chat", -20, 700],
+  ["in a chat lower than the bar", 16, 100],
+])("keeps a finger's bar as far inside the chat as a mouse's: %s", (_, anchorLeft, bottom) => {
+  const place = (touch: boolean) =>
+    resolveSelectionToolbarPosition({
+      bounds: { left: 0, top: 50, right: 400, bottom },
+      // No room under it nor over it, so both stand at a limit.
+      selection: { top: 60, bottom: 900 },
+      anchorLeft,
+      touch,
+      size: { width: 300, height: 54 },
+      viewport: { width: 400, height: 1000 },
+    });
+  expect(place(true)).toEqual(place(false));
+});

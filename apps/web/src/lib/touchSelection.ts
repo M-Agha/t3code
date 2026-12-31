@@ -3,29 +3,30 @@
 /** The room a touch browser's own bar takes above a selection, and its handles under each end. */
 const BROWSER_BAR = 64;
 const HANDLE = 36;
-/** Upstream's SELECTION_TOOLBAR_MARGIN. */
-const MARGIN = 8;
 
 type Rect = { left: number; top: number; right: number; bottom: number };
 
 /** Below the selection's handles, or above the browser's own bar, or else at the foot of `bounds`. */
-export const touchToolbarPosition = ({
-  bounds,
-  selection,
-  anchorLeft,
-  size,
-  viewport,
-}: {
-  bounds: Rect;
-  selection: { top: number; bottom: number };
-  anchorLeft: number;
-  size: { width: number; height: number };
-  viewport: { width: number; height: number };
-}) => {
-  const minLeft = Math.max(bounds.left, 0) + MARGIN;
-  const maxLeft = Math.min(bounds.right, viewport.width) - MARGIN - size.width;
-  const minTop = Math.max(bounds.top, 0) + MARGIN;
-  const maxTop = Math.min(bounds.bottom, viewport.height) - MARGIN - size.height;
+export const touchToolbarPosition = (
+  {
+    bounds,
+    selection,
+    anchorLeft,
+    size,
+    viewport,
+  }: {
+    bounds: Rect;
+    selection: { top: number; bottom: number };
+    anchorLeft: number;
+    size: { width: number; height: number };
+    viewport: { width: number; height: number };
+  },
+  margin: number,
+) => {
+  const minLeft = Math.max(bounds.left, 0) + margin;
+  const maxLeft = Math.min(bounds.right, viewport.width) - margin - size.width;
+  const minTop = Math.max(bounds.top, 0) + margin;
+  const maxTop = Math.min(bounds.bottom, viewport.height) - margin - size.height;
   const x = Math.max(minLeft, Math.min(anchorLeft, maxLeft));
   const under = Math.min(selection.bottom, bounds.bottom) + HANDLE;
   const over = Math.max(selection.top, bounds.top) - BROWSER_BAR - size.height;

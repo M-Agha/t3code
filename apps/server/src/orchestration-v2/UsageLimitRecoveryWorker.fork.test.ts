@@ -40,7 +40,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
-import { earlyResumeSince, isArmSnooze, limitRecoveryCommand } from "./earlyResume.ts";
+import { earlyResumeSince, isArmSnooze, limitRecoveryCommand, stoppedAt } from "./earlyResume.ts";
 import * as UsageLimitRecovery from "./usageLimitRecovery.ts";
 
 // Fork-only: an early resume of a thread a usage limit stopped, once its account has room.
@@ -104,6 +104,27 @@ describe("earlyResumeSince", () => {
       snoozedUntil: DateTime.makeUnsafe(nowMs + HOUR_MS),
     });
     assert.isNull(earlyResumeSince(elsewhere, nowMs));
+  });
+
+  // stoppedAt repeats upstream's expression. A change of theirs that ours lacks fails here.
+  const at = (agoMs: number) => DateTime.makeUnsafe(nowMs - agoMs);
+  it.each([
+    ["completed", { latestRunCompletedAt: at(2_000), latestRunRequestedAt: at(3_000) }],
+    ["only requested", { latestRunCompletedAt: null, latestRunRequestedAt: at(3_000) }],
+    ["only updated", { latestRunCompletedAt: null, latestRunRequestedAt: null }],
+  ])("a run stopped when upstream says it did: %s", (_, run) => {
+    const thread = { ...failedThread(0, 0), ...run, updatedAt: at(1_000) };
+    const resetAfterStop = (ms: number) =>
+      UsageLimitRecovery.limitRecoveryCommand(
+        {
+          ...thread,
+          usageLimitResetAt: DateTime.formatIso(DateTime.makeUnsafe(stoppedAt(thread) + ms)),
+        },
+        true,
+        nowMs,
+      );
+    assert.isNull(resetAfterStop(0));
+    assert.isNotNull(resetAfterStop(1));
   });
 
   it("an early resume has its own command id, so its refusal cannot refuse the reset's", () => {

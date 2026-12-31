@@ -270,6 +270,7 @@ reasons are the ones they accepted.
 | `(fork) decisions: a test names the content drawn in place of a stack item's title`                   | Questions and decisions       |
 | `(fork) cite: a comment stands above the function it describes again`                                 | Tundra on the phone           |
 | `(fork) measure: knip follows measure.ts to its config, its page and its test`                        | Before a change goes out      |
+| `(fork) seams: what we copied of upstream's is its own now, or held to it by a test`                  | Merging upstream              |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -4664,7 +4665,8 @@ owner's accounts are switched outside T3 within minutes of a limit; the reset is
   - `apps/server/src/orchestration-v2/UsageLimitRecoveryWorker.ts`, which takes `limitRecoveryCommand`
     from the fork's `earlyResume.ts`: upstream's own (`usageLimitRecovery.ts`, untouched), and with room
     the resume it would send at the reset, under the id `limit-early:`. `Orchestrator.ts` takes
-    `isArmSnooze` from there.
+    `isArmSnooze` from there, by an import beside `threadGroups.ts`'s: right above the one of
+    `usageLimitRecovery.ts`, which upstream changes, mergiraf kept that one twice.
   - `apps/server/src/orchestration-v2/runtimeLayer.ts`: `layerUsageLimitRecoveryWorker`, given
     the same `DelegateLaunches.layer` the run path observes through.
 - **Conflict guidance:** if upstream restores a reset check in that decider branch, early resumes
