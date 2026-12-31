@@ -184,7 +184,7 @@ const ending = Effect.fn(function* (
       workflows
         .waitFor(runId, ({ status }) => ["completed", "stopped", "paused"].includes(status))
         // Before the runner's own 60 s, so a run that hangs is reported with the state it hangs in.
-        .pipe(Effect.timeoutOption("50 seconds"))
+        .pipe(Effect.timeoutOption("45 seconds"))
     ),
   );
   if (run?.status !== "completed") return `it is ${run?.status}: ${run?.detail}`;
@@ -491,7 +491,7 @@ test("reads a risky change with both reviewers every round, past round 3", async
 });
 
 test("treats a change as risky once a reviewer calls it that", async () => {
-  const { steps, turn, result, heads, base } = await play({
+  const { steps, turn, result, heads, base, tags } = await play({
     review: (round, step) =>
       round === 1 ? TWO_ROUNDS(round, step) : report({ kind: "risky", earlier: resolved("P1") }),
   });
@@ -515,6 +515,7 @@ test("treats a change as risky once a reviewer calls it that", async () => {
   expect(turn("gate-2").prompt).toContain("called the change risky");
   expect(turn("gate-2").prompt).not.toContain("git diff");
   expect(result.result).toBe("passed");
+  expect(tags).toEqual(["review", "risky", "passed"]);
 });
 
 test("does not call a real fault closed that was fixed and never read again", async () => {
@@ -584,6 +585,65 @@ test("does not pass on an open finding under a label no finding has", async () =
   });
 });
 
+test("lists a reopened fault that was fixed again as not read again", async () => {
+  const { turn, result } = await play({
+    input: { kind: "risky" },
+    review: (round, step) => {
+      const mythos = [{}, { findings: [REAL] }, { earlier: resolved("M1") }][round - 1];
+      const more = [
+        { findings: [REAL] },
+        { earlier: resolved("P1") },
+        // Not asked about in round 3, under the name brief.md writes, and all that this report holds.
+        { verdict: "CHANGES", earlier: [{ id: "Opus P1", status: "open", why: "it is back" }] },
+      ][round - 1];
+      return report({ kind: "risky", ...(opus(step) ? more : mythos) });
+    },
+    gate: (repo, round) => ({
+      decision: round === 3 ? "stop" : "go",
+      head: git(repo, "rev-parse", "HEAD"),
+      evidence: "",
+    }),
+  });
+  expect(turn("fix-3").prompt).toContain("P1 [blocker]");
+  expect(result.why).toBe("the lead stopped it");
+  const told = turn("report").prompt;
+  expect(told).toMatch(/nobody read again:\n- P1 [^\n]*\n\nClosed:\n- M1 /);
+  expect(told).not.toContain("listed none");
+});
+
+test("asks the builder once about a finding both reviewers report open", async () => {
+  const { turn } = await play({
+    input: { kind: "risky" },
+    review: (round, step) => {
+      if (round === 1) return report({ kind: "risky", findings: opus(step) ? [REAL] : [] });
+      return report({ kind: "risky", ...(round === 2 ? STILL : { earlier: resolved("P1") }) });
+    },
+  });
+  expect(turn("fix-2").prompt.match(/^- P1 \[/gm)).toHaveLength(1);
+});
+
+test("does not pass, or ask the builder again, on an old bug reported open unasked", async () => {
+  const { steps, result } = await play({
+    review: (round, step) => {
+      if (round === 1) {
+        return report({ findings: opus(step) ? [REAL, finding("pre-existing")] : [] });
+      }
+      return round === 2
+        ? report({ earlier: resolved("P1"), findings: [REAL] })
+        : report({
+            earlier: [...resolved("P3"), { id: "P2", status: "open", why: "still there" }],
+          });
+    },
+    answers: (ids) =>
+      ids.map((id) => ({ id, outcome: id === "P2" ? "follow-up" : "fixed", note: "" })),
+  });
+  expect(steps).not.toContain("fix-3");
+  expect(result).toMatchObject({
+    result: "incomplete",
+    why: "Opus, round 3, has P2 open: still there",
+  });
+});
+
 test("logs a fault open that was answered fixed and found open again", async () => {
   const { result } = await play({
     review: (round, step) => (round === 1 ? TWO_ROUNDS(round, step) : report(STILL)),
@@ -650,7 +710,14 @@ test("leaves a finding answered wrong to a re-review or the lead, never to the b
     why: "waiting on your ruling: P1",
   });
   expect(alone.turn("report").prompt).toMatch(/for your ruling:\n- P1 .*OPEN: wrong it/);
-  const accepted = await play({ review: TWO_ROUNDS, answers: answered("wrong") });
+  const accepted = await play({
+    review: TWO_ROUNDS,
+    answers: answered("wrong"),
+    build: (repo) => git(repo, "rev-parse", "HEAD"),
+  });
+  // Nothing was committed, and an answer to judge is no reason to read the whole change again.
+  const { heads } = accepted;
+  expect(accepted.turn("review-2-Opus").prompt).toContain(`git diff ${heads[0]}..${heads[0]}`);
   expect(accepted.result.result).toBe("passed");
   expect(accepted.turn("report").prompt).toMatch(/for your ruling:\n- P1 .*wrong: wrong it/);
 });
@@ -740,6 +807,14 @@ test("has Fable stand in for a reviewer at its usage limit, and says so", async 
   expect(result.result).toBe("passed");
   expect(result.rounds[0]).toBe("round 1, Fable for Mythos: no findings");
   expect(turn("report").prompt).toContain("Mythos was not reached in round 1");
+});
+
+test("passes a re-review by the stand-in, after a first round by both", async () => {
+  const { steps, result } = await play({
+    review: (round, step) => (step === "review-2-Opus" ? undefined : TWO_ROUNDS(round, step)),
+  });
+  expect(steps).toContain("review-2-Opus-stand-in");
+  expect(result).toMatchObject({ result: "passed", why: "passed in 2 rounds" });
 });
 
 test("does not pass on two reviews that are both the stand-in's", async () => {
