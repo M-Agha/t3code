@@ -356,6 +356,7 @@ reasons are the ones they accepted.
 | `(fork) plan and merge: a clone without upstream/main is told how to fetch it`                        | Merging upstream              |
 | `(fork) merge: ends with the typecheck of the files mergiraf wrote`                                   | Merging upstream              |
 | `(fork) verify: GitHub's run of the old head stands in for a run here, where it is whole`             | Merging upstream, step 5      |
+| `(fork) verify: gives its verdict first, and removes its worktrees after`                             | Merging upstream, step 5      |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.

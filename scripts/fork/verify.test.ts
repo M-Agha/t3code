@@ -367,6 +367,25 @@ describe("verify, in a repo of its own", () => {
       expect(out).not.toContain("push: git push");
     });
   });
+  it("gives its verdict before it removes a worktree, and passes where one cannot be removed", () => {
+    mergedRepo(
+      ({ git, verify }) => {
+        const { status, stdout } = verify([]);
+        expect(status, stdout).toBe(0);
+        const verdict = stdout.indexOf("push: git push origin");
+        expect(verdict).toBeGreaterThan(0);
+        expect(stdout.indexOf("Could not remove ")).toBeGreaterThan(verdict);
+        expect(stdout).toMatch(/Could not remove [^\n]*-verify-6952 \([^\n]*locked/);
+        // The other one goes all the same.
+        expect(git("worktree", "list").split("\n")).toHaveLength(2);
+      },
+      {
+        upstream: {
+          "pkgs/b/theirs.test.ts": 'it("never worked", "fail");\nit("locks", "locks");\n',
+        },
+      },
+    );
+  });
   it("does not ask for a test file the fork had dropped before the merge", () => {
     mergedRepo(({ dir, git, write, commit, sync, verify }) => {
       git("reset", "-q", "--hard", "HEAD^1");

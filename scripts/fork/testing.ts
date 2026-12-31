@@ -305,6 +305,8 @@ if (args[0] === "i") {
         const fails = ["fail", "vanishes", "why"].includes(how) || how === (alone ? "lonely" : "crowded") || (how === "strays" && !alone) || (how === "unmended" && !mended) || (/^[ab]$/.test(how) && how !== pkg);
         // Each passes, beside an error of its \`describe\`'s hook, or one that no test caught.
         if (how === "hook") run.errors.push('in "group": Error: ' + title);
+        // The target's worktree cannot be removed after.
+        if (how === "locks" && at === " at the target") require("node:child_process").execFileSync("git", ["worktree", "lock", root]);
         // Someone commits in the checkout while its tests run.
         if (how === "commits") require("node:child_process").execFileSync("git", ["commit", "-q", "--allow-empty", "-m", "meanwhile"]);
         if (how === "outside") run.errors.push("outside every test: Error: " + title);

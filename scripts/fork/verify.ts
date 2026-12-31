@@ -529,7 +529,6 @@ export const verifyMerge = async (options: {
     askAll: togetherAsker(progress, save, beside, ask),
     dropped,
   });
-  beside.close();
   // The push line names a commit, and half an hour is long enough for the checkout to move on.
   const isMoved = git("rev-parse", "HEAD") !== head || gitTry("diff", "--quiet", "HEAD") === null;
   const { sorted } = verdict;
@@ -564,5 +563,7 @@ ${
     : `\nverify FAILED:\n${broken.map((line) => `- [ ] ${line}`).join("\n")}`
 }`,
   );
+  // Last: three folders with their packages take a while to remove, and nothing waits for it.
+  beside.close();
   return broken.length === 0;
 };

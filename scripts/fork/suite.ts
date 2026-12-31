@@ -7,7 +7,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { fail, git, lines, ROOT_DIR } from "./git.ts";
+import { fail, git, gitRun, lines, ROOT_DIR } from "./git.ts";
 import { inBoth, lost, ran, union } from "./losses.ts";
 import { FORMAT, type FileRun, type Written } from "./report.ts";
 
@@ -587,7 +587,7 @@ export interface Elsewhere {
 export interface Worktrees {
   /** Checks it out and installs it, once. */
   readonly open: (at: Elsewhere) => Promise<void>;
-  /** Removes those that were opened, and those a killed run left. */
+  /** Removes those that were opened, and those a killed run left. One that stays is said, and fails nothing. */
   readonly close: () => void;
 }
 /**
@@ -644,8 +644,13 @@ export const worktrees = (all: ReadonlyArray<Elsewhere>): Worktrees => {
       opened.add(dir);
     },
     close: () => {
-      for (const dir of new Set([...opened, ...leftovers.map(({ dir }) => dir)]))
-        git("worktree", "remove", "--force", dir);
+      for (const dir of new Set([...opened, ...leftovers.map(({ dir }) => dir)])) {
+        const { status, stderr } = gitRun("worktree", "remove", "--force", dir);
+        if (status !== 0)
+          console.log(
+            `\nCould not remove ${dir} (${stderr.trim()}). That changes nothing above; it is yours to remove: git worktree remove -f -f ${dir}`,
+          );
+      }
       opened.clear();
     },
   };
