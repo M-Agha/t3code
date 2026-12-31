@@ -2,7 +2,7 @@
 // Fork: a production build, as full as the owner's, on a phone's screen with the processor slowed four
 // times. FORK.md, "Before a change goes out". It measures GESTURES; what else moves gets a line there.
 //   node scripts/fork/measure.ts build <dir>       builds this checkout for it, into a new or empty folder
-//   node scripts/fork/measure.ts <dir> [<dir>…]    measures builds in turns, --rounds 5 --settings '{"panelAnimationDurationMs":200}'
+//   node scripts/fork/measure.ts <dir> [<dir>…]    measures builds in turns, --rounds 5 --only card --settings '{"panelAnimationDurationMs":200}'
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -19,7 +19,8 @@ const PHONE = { width: 412, height: 915 };
 
 /**
  * A finger from one x to another, halfway up the page, or the name of the button it taps. Each starts
- * where the one before it ended; what a tap opened is closed by Back, unmeasured.
+ * where the one before it ended; what a tap opened is closed by Back, unmeasured, or by its own button
+ * where that has another name once it `leaves` (the question card).
  */
 const GESTURES = {
   "threads open": [60, 370],
@@ -28,7 +29,12 @@ const GESTURES = {
   "panel close": [90, 400],
   "threads tap": "Toggle main sidebar",
   "panel tap": "Toggle right panel",
+  "card open": { tap: "Show Q1", leaves: "Hide Q1" },
+  "card close": { tap: "Hide Q1", leaves: "Show Q1" },
 } as const;
+
+type Way = (typeof GESTURES)[keyof typeof GESTURES];
+const isDrag = (way: Way): way is Extract<Way, readonly [number, number]> => Array.isArray(way);
 
 interface TraceEvent {
   readonly name: string;
@@ -45,11 +51,14 @@ const { values, positionals } = NodeUtil.parseArgs({
   options: {
     settings: { type: "string", default: "{}" },
     rounds: { type: "string", default: "5" },
+    only: { type: "string", default: "" },
   },
 });
 if (!/^[1-9]\d*$/.test(values.rounds)) {
   throw new Error(`--rounds takes a whole number from 1 up, not "${values.rounds}".`);
 }
+const gestures = Object.entries(GESTURES).filter(([name]) => name.startsWith(values.only));
+if (gestures.length === 0) throw new Error(`No gesture starts with "${values.only}".`);
 const median = (list: ReadonlyArray<number>) =>
   list.toSorted((a, b) => a - b)[Math.floor((list.length - 1) / 2)] ?? Number.NaN;
 
@@ -131,11 +140,20 @@ function read(events: ReadonlyArray<TraceEvent>, isTap: boolean) {
   const drawn = main.filter(({ name }) => name === "Commit").map(({ ts, dur = 0 }) => ts + dur);
   const frames = drawn.map((at, n) => busy(drawn[n - 1] ?? first.ts, at));
   const styled = main.filter(({ name }) => name === "UpdateLayoutTree");
+  // Drawn by the compositor's thread, so what glides without the page's thread counts as well.
+  const shown = events
+    .filter(({ name, pid, ts }) => name === "DrawFrame" && pid === first.pid && ts >= first.ts)
+    .map(({ ts }) => (ts - first.ts) / 1000)
+    .toSorted((a, b) => a - b);
   return {
     first: ((drawn[0] ?? Number.NaN) - first.ts) / 1000,
     worst: Math.max(...frames),
+    later: Math.max(0, ...frames.slice(1)),
     late: frames.filter((ms) => ms > BUDGET_MS).length,
     total: frames.reduce((sum, ms) => sum + ms, 0),
+    shown: shown.length,
+    held: Math.max(...shown.map((at, n) => at - (shown[n - 1] ?? 0))),
+    renders: main.filter(({ name }) => name === "ChatView renders").length,
     elements: styled.reduce((sum, { args }) => sum + (args.elementCount ?? 0), 0),
   };
 }
@@ -188,6 +206,8 @@ async function measure(dirs: ReadonlyArray<string>) {
       await page.getByRole("dialog").getByText("Artifacts", { exact: true }).first().tap();
       await page.getByRole("dialog").getByRole("button", { name: "Close Artifacts" }).waitFor();
       await drag(cdp, GESTURES["panel close"]);
+      // Closed and at rest: a sheet on its way out keeps the next finger.
+      await NodeTimersPromises.setTimeout(600);
       builds.push({
         dir,
         page,
@@ -202,7 +222,12 @@ async function measure(dirs: ReadonlyArray<string>) {
       tracing.on("Tracing.dataCollected", collect);
       await tracing.send("Tracing.start", {
         traceConfig: {
-          includedCategories: ["devtools.timeline", "disabled-by-default-devtools.timeline"],
+          includedCategories: [
+            "devtools.timeline",
+            "disabled-by-default-devtools.timeline",
+            "disabled-by-default-devtools.timeline.frame",
+            "blink.user_timing",
+          ],
         },
       });
       await run();
@@ -214,24 +239,28 @@ async function measure(dirs: ReadonlyArray<string>) {
     };
     // The first round is not counted: it loads what a first opening loads.
     for (let round = 0; round <= Number(values.rounds); round += 1) {
-      for (const [name, way] of Object.entries(GESTURES)) {
+      for (const [name, way] of gestures) {
         for (const at of builds.keys()) {
           const build = builds[(at + round) % builds.length]!;
           await build.page.bringToFront();
           await build.cdp.send("Emulation.setCPUThrottlingRate", { rate: SLOWED });
           const events = await traced(async () => {
-            if (typeof way === "string") await tap(build, way);
-            else await drag(build.cdp, way);
+            if (isDrag(way)) await drag(build.cdp, way);
+            else await tap(build, typeof way === "string" ? way : way.tap);
             await NodeTimersPromises.setTimeout(600);
           });
           await build.cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
-          await expectSheet(build, !name.endsWith("close"), name);
+          if (typeof way === "object" && !isDrag(way)) {
+            await build.page.getByRole("button", { name: way.leaves }).waitFor({ timeout: 1_000 });
+            // A closed card's inside is made anew a second later; the next opening finds it so.
+            await NodeTimersPromises.setTimeout(1_000);
+          } else await expectSheet(build, !name.endsWith("close"), name);
           if (typeof way === "string") {
             await build.page.goBack();
             await NodeTimersPromises.setTimeout(600);
             await expectSheet(build, false, `Back after ${name}`);
           }
-          const got = read(events, typeof way === "string");
+          const got = read(events, !isDrag(way));
           if (round > 0) build.got.set(name, [...(build.got.get(name) ?? []), got]);
         }
       }
@@ -239,16 +268,17 @@ async function measure(dirs: ReadonlyArray<string>) {
     console.log(
       "Lowest / median of the rounds, the page's thread; the ms are at a quarter of this speed.",
     );
-    for (const name of Object.keys(GESTURES)) {
+    for (const [name] of gestures) {
       for (const { dir, got } of builds) {
         const runs = got.get(name) ?? [];
-        const of = (key: "first" | "worst" | "late" | "total" | "elements") => {
+        const of = (key: keyof ReturnType<typeof read>) => {
           const all = runs.map((run) => run[key]);
           return `${Math.min(...all).toFixed(0)} / ${median(all).toFixed(0)}`.padStart(9);
         };
         console.log(
-          `${name.padEnd(13)} ${NodePath.basename(dir).padEnd(10)} first frame after ${of("first")} ms, worst ${of("worst")} ms, ` +
-            `${of("late")} over ${BUDGET_MS} ms, in all ${of("total")} ms, ${of("elements")} elements restyled`,
+          `${name.padEnd(13)} ${NodePath.basename(dir).padEnd(10)} first frame after ${of("first")} ms, worst ${of("worst")} ms, worst after the first ${of("later")} ms, ` +
+            `${of("late")} over ${BUDGET_MS} ms, in all ${of("total")} ms, ${of("elements")} elements restyled, ` +
+            `${of("shown")} frames shown, held for ${of("held")} ms, ${of("renders")} renders of ChatView`,
         );
       }
     }

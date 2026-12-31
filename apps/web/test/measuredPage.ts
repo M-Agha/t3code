@@ -2,10 +2,13 @@
 // with as many threads, agents and artifacts as the owner has, every name invented.
 import "../src/browserPolyfills";
 import "../src/i18n/initializeI18n";
-import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import type { ThreadDecisionsSnapshot } from "@t3tools/contracts/threadDecisions";
+import type {
+  ThreadDecisionQuestion,
+  ThreadDecisionsSnapshot,
+} from "@t3tools/contracts/threadDecisions";
 
 import { CODEX_PROVIDER, installFakeEnvironment, threadWithHistory } from "./fakeEnvironment";
 import { answerStreamRpc } from "./forkEnvironment";
@@ -61,11 +64,36 @@ installFakeEnvironment(
   ],
   { acceptCommands: true, extraProjects: projects, providers: [CODEX_PROVIDER] },
 );
+/** One open question with all a card can hold, as long as the owner's are. */
+const QUESTION: ThreadDecisionQuestion = {
+  label: "Q1",
+  keyWords: title(4),
+  question: `The export cannot carry the **archive**. Which way should I build into the daily \`sync\`: ${title(11)} (a trial now, for everyone next year), ${title(17)} (paid, and it lists the archive), or ${title(23)}, which works today?`,
+  pick: title(11),
+  reason: title(6),
+  sourceMessageId: MessageId.make("measured-ask"),
+  askedAt: "2026-03-17T19:12:28.000Z",
+  state: "open",
+  answerText: null,
+  answerMessageId: null,
+  resolvedAt: null,
+  settledByAgent: false,
+  origin: "tool",
+  options: [11, 17, 23].map((n) => ({ label: title(n), detail: answer(n).split("\n")[2] })),
+  context: answer(3),
+  blocks: `The ${title(8)}`,
+  oneWay: false,
+  matchedOption: null,
+  askedInRun: null,
+  askedInRunReply: null,
+  settledHow: null,
+  staleAfter: null,
+};
 answerStreamRpc<ThreadDecisionsSnapshot>(WS_METHODS.threadDecisionsSubscribe, {
   threadId: ThreadId.make("measured-0"),
-  questions: [],
+  questions: [QUESTION],
   decidedWithoutAsking: [],
-  openCount: 0,
+  openCount: 1,
   parked: [],
   parkedOpenCount: 0,
   artifacts: Array.from({ length: ARTIFACTS }, (_, n) => ({

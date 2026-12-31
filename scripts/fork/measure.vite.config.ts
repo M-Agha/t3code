@@ -28,6 +28,16 @@ const plugin = {
       return DRIVER;
     if (/^\.\/main(\.tsx)?$/.test(id) && from !== page) return page;
   },
+  // A mark each time the chat is drawn anew, for measure.ts to count.
+  transform(code: string, id: string) {
+    if (!id.endsWith("/src/components/ChatView.tsx")) return;
+    const start = /export default function ChatView\([^)]*\) \{/;
+    if (!start.test(code)) throw new Error("ChatView.tsx starts another way: count it anew.");
+    return {
+      code: code.replace(start, (found) => `${found} performance.mark("ChatView renders");`),
+      map: null,
+    };
+  },
   load(id: string) {
     if (id === TEST) return "export const vi = {};";
     if (id === DRIVER)

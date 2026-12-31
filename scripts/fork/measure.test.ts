@@ -102,6 +102,12 @@ it.skipIf(!hasBrowser).each([
   expect({ status, stdout }).toEqual({ status: 1, stdout: "" });
 });
 
+it("measure.ts refuses an --only that no gesture starts with", () => {
+  const { status, stderr } = run(["a-build", "--only=cart"]);
+  expect(status).toBe(1);
+  expect(stderr).toContain('No gesture starts with "cart".');
+});
+
 it.each(["0", "x", "2.5", "-1", ""])("measure.ts refuses --rounds=%s", (rounds) => {
   const { status, stderr } = run(["a-build", `--rounds=${rounds}`]);
   expect(status).toBe(1);

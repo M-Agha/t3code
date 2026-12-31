@@ -279,6 +279,7 @@ reasons are the ones they accepted.
 | `(fork) usage limits: more than three accounts keep their names on a wide page`                       | Usage limits of many accounts |
 | `(fork) phone: a closing sheet's height restyles the sheet alone`                                     | Tundra on the phone           |
 | `(fork) phone: the sheets glide`                                                                      | Tundra on the phone           |
+| `(fork) measure: the question card, frames shown and ChatView renders`                                | Before a change goes out      |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -5281,6 +5282,8 @@ them locally from now on?").
      the owner's (64 threads, 1,176 agents, a chat of 100 turns), a phone's screen, the processor
      slowed four times. A new gesture is a line in `GESTURES`. Give it the build before and the build
      after together: it takes them in turns, so what else the computer does falls on both.
+     `--only card` measures the gestures whose name starts so. Beside the page's thread it prints the
+     frames shown, the longest time without one and how often ChatView was drawn anew.
    - The aim is 8.3 ms of the page's thread a frame (the owner's phone draws 120 a second under a
      finger), and the shortest time to the first frame: that one mounts what opens, and is felt as lag.
      A change stays only if it beats the spread the script prints.
