@@ -88,6 +88,10 @@ it("lists every commit once, in the group that says what it is for the owner", (
       ["docs: shorter (#22)", "apps/web/README.md"],
       ["chore: vouch (#23)", ".github/VOUCHED.td"],
       ["docs: a picture (#24)", "docs/ü.png"],
+      ["feat(marketing): Swedish (#28)", "apps/marketing/src/home.astro"],
+      ["feat: a chart of the builds (#29)", "scripts/chart.ts"],
+      ["feat(web): a pane for docs (#30)", "apps/web/src/components/docs/pane.tsx"],
+      ["feat(server): agents ask first (#33)", "apps/server/src/prompts/system.md"],
     ]);
     // Signed commits, and a git that writes its check of each between two of them.
     const key = NodePath.join(repo.dir, "../key");
@@ -110,11 +114,15 @@ it("lists every commit once, in the group that says what it is for the owner", (
     });
     const { status, text, groups, listed } = read(repo).list(from, "fork/main");
     expect(groups).toEqual({
+      "New / the server": ["Agents ask first"],
+      "New / the app": ["A pane for docs"],
       "New / chat": ["Send a queued skill"],
       "Changed / general": ["Fix/clone url", "Upstream two"],
       "Changed / settings": ["Labs has a new name"],
       "Our own / pins": ["A jump goes there"],
       "Our own / Tundra on the phone": ["The sheets glide"],
+      // With a file that is as neither side had it.
+      "Our own / general": [`Merge upstream ${NEW}`],
       "Fixed / the app": ["Redo works", "The cursor stays"],
       "Fixed / composer": ["A key"],
       "Fixed / claude": ["A login"],
@@ -125,24 +133,27 @@ it("lists every commit once, in the group that says what it is for the owner", (
       "Only in the phone apps, not in use here / phone apps": ["A row"],
       "Under the hood / docs": ["Rows"],
       "Under the hood / verify": ["One more case"],
-      "Under the hood / general": [`Merge upstream ${NEW}`, "A picture", "Vouch", "Shorter"],
+      "Under the hood / general": ["A chart of the builds", "A picture", "Vouch", "Shorter"],
+      "Under the hood / marketing": ["Swedish"],
       "Under the hood / test": ["A slow case"],
     });
     expect(listed).toEqual(repo.git("rev-list", `${from}..fork/main`).split("\n").toSorted());
     expect(text).toBe(
       [
-        "T3 Code build 6952 (before: 6872): 17 changes from T3, 5 changes of our own",
+        "T3 Code build 6952 (before: 6872): 21 changes from T3, 5 changes of our own",
         "",
         "**New**",
+        `- Agents ask first (${link(repo, "(#33)")})`,
+        `- A pane for docs (${link(repo, "(#30)")})`,
         `- Send a queued skill (${link(repo, "(#11)")})`,
         "",
         "**The rest, counted**",
         "- Changed: 3 (general 2, settings 1)",
-        "- Our own: 2 (pins 1, Tundra on the phone 1)",
+        "- Our own: 3 (pins 1, Tundra on the phone 1, general 1)",
         "- Fixed: 7 (the app 2, composer 1, claude 1, github 1, phone apps, the app 1, other 1)",
         "- Faster: 1",
         "- Only in the phone apps, not in use here: 1",
-        "- Under the hood: 7",
+        "- Under the hood: 8",
         "",
       ].join("\n"),
     );
@@ -168,12 +179,14 @@ it("tells of what a revert left, and marks a commit with its revert as a pair", 
       ["revert(web): half and an old one (#2, #35) (#36)", "apps/web/src/d2.ts"],
       ["revert(web): old one", "apps/web/src/one.ts"],
       ["fix(web): follows #31 (#38)", "apps/web/src/e.ts"],
+      ["fix(web): the same as #31", "apps/web/src/g.ts"],
+      ["revert(web): a part of #34 (#44)", "apps/web/src/c2.ts"],
     ]);
     const { groups, listed } = read(repo).list(from, "fork/main");
     expect(groups).toEqual({
       "New / the app": ["In after all", "Back in"],
-      "Taken back / the app": ["Old one", "Half and an old one"],
-      "Fixed / the app": ["Follows #31"],
+      "Taken back / the app": ["A part of #34", "Old one", "Half and an old one"],
+      "Fixed / the app": ["The same as #31", "Follows #31"],
       "Added and taken back again / the app": [
         "Half",
         "Its revert",
@@ -188,6 +201,38 @@ it("tells of what a revert left, and marks a commit with its revert as a pair", 
       "Under the hood / general": [`Merge upstream ${NEW}`],
     });
     expect(listed).toEqual(repo.git("rev-list", `${from}..fork/main`).split("\n").toSorted());
+  });
+});
+
+it("reads a revert of a revert first, whatever the clock of its author said", () => {
+  forkRepo((repo) => {
+    const from = repo.git("rev-parse", "fork/main");
+    repo.git("switch", "-q", "main");
+    commits(repo, [
+      ["feat(web): in after all (#51)", "apps/web/src/a.ts"],
+      ["revert(web): in after all (#51) (#52)", "apps/web/src/a2.ts"],
+    ]);
+    repo.git("switch", "-qc", "side");
+    repo.write("apps/web/src/a3.ts", "");
+    repo.git("add", "-A");
+    NodeChildProcess.execFileSync("git", ["commit", "-qm", "revert(web): its revert (#52) (#53)"], {
+      cwd: repo.dir,
+      env: { ...process.env, GIT_COMMITTER_DATE: "2001-01-01T00:00:00Z" },
+    });
+    repo.git("switch", "-q", "main");
+    repo.commit("fix(web): a key (#54)", { [APP]: "" });
+    repo.git("merge", "-q", "-m", "Merge side", "side");
+    // Two Nightlies more on this commit: the last is the build that runs.
+    for (const tag of [NEW, `${NEW.slice(0, -4)}6960`, `${NEW.slice(0, -4)}6955`])
+      repo.git("tag", "-f", tag);
+    repo.git("switch", "-q", "fork/main");
+    repo.git("merge", "-q", "-X", "ours", "-m", "(fork) merge", "main");
+    const { groups, text } = read(repo).list(from, "fork/main");
+    expect(groups).toMatchObject({
+      "New / the app": ["In after all"],
+      "Added and taken back again / the app": ["Its revert", "In after all"],
+    });
+    expect(text).toContain("T3 Code build 6960 (before: 6872): ");
   });
 });
 
@@ -218,8 +263,8 @@ it("takes an agent's lines only when each names commits of the list, and counts 
       "",
       "**The rest, counted**",
       "- Changed: 1",
+      "- Our own: 1",
       "- Added and taken back again: 2",
-      "- Under the hood: 1",
       "",
     ]);
     expect(good.status).toBe(0);
@@ -234,6 +279,61 @@ it("takes an agent's lines only when each names commits of the list, and counts 
       stdout: "",
       stderr: `no commit at the end of: - Everything is better\n${before} is not in the list\n${undone} was taken back again\n`,
     });
+    const problems = (...said: ReadonlyArray<string>) =>
+      summary(from, "fork/main", [`- One (${one})`, ...said].join("\n"))
+        .stderr.trimEnd()
+        .split("\n");
+    expect(problems("**All of it is faster**")).toEqual([
+      "no commit at the end of: **All of it is faster**",
+    ]);
+    expect(problems("**Fixed**", "", "**New**", `- Skills (${skill})`, "", "**Changed**")).toEqual([
+      "no line below **Fixed**",
+      "no line below **Changed**",
+    ]);
+    expect(problems(`- (${skill})`)).toEqual([`no words in: - (${skill})`]);
+    const all = Array.from({ length: 6 }, () => skill).join(", ");
+    expect(problems(`- Skills (${all})`)).toEqual([
+      `6 commits, and five are the most in: - Skills (${all})`,
+    ]);
+    const foreign = [
+      "- ![Pins](https://example.com/x.png)",
+      "- Your pins: //example.com",
+      "- Your pins: www.example.com",
+      "- [Your pins](x)",
+      `- Your pins (${before})`,
+    ];
+    expect(problems(...foreign.map((line) => `${line} (${two})`))).toEqual(
+      foreign.map((line) => `a link or a commit among the words of: ${line} (${two})`),
+    );
+    for (const line of foreign)
+      expect(problems("**Checked, still works**", line)).toEqual([
+        `a link or a commit among the words of: ${line}`,
+      ]);
+    expect(problems("**Checked, still works**", "- 1")).toEqual(["no words in: - 1"]);
+  });
+});
+
+it("takes no commit's name that is short enough to be two", () => {
+  forkRepo((repo) => {
+    const script = "scripts/fork/changes.ts";
+    const source = NodeFS.readFileSync(NodePath.join(import.meta.dirname, "changes.ts"), "utf8");
+    // One digit names two of 17 commits for sure; seven digits do so once in years.
+    repo.write(script, source.replaceAll("{7,40}", "{1,40}"));
+    repo.git("commit", "-qam", "(fork) short names");
+    const from = upgrade(
+      repo,
+      Array.from({ length: 16 }, (_, n) => [`feat: ${n} more`, `apps/web/src/${n}.ts`] as const),
+    );
+    const firsts = repo
+      .git("rev-list", `${from}..fork/main`)
+      .split("\n")
+      .map((one) => one.charAt(0));
+    const two = firsts.find((one, at) => firsts.indexOf(one) !== at) ?? "";
+    expect(read(repo).summary(from, "fork/main", `- More (${two})`)).toEqual({
+      status: 1,
+      stdout: "",
+      stderr: `${two} is not in the list\n`,
+    });
   });
 });
 
@@ -247,7 +347,7 @@ it("takes ten lines at most, of which two may say what was tried and still works
         from,
         "fork/main",
         [
-          "**New**",
+          ...(told === 0 ? [] : ["**New**"]),
           ...Array.from({ length: told }, () => `- One (${one})`),
           "",
           "**Checked, still works**",
@@ -270,7 +370,9 @@ it("takes ten lines at most, of which two may say what was tried and still works
     );
     expect(problems(0, 1).stderr).toBe("no line tells of a change\n");
     expect(summary(from, "fork/main", "").stderr).toBe("no line tells of a change\n");
-    expect(problems(1, 1, "**More**\n- Better").stderr).toBe("no commit at the end of: - Better\n");
+    expect(problems(1, 1, "**Fixed**\n- Better").stderr).toBe(
+      "no commit at the end of: - Better\n",
+    );
     // The script's own list is the report when no agent's is taken: it is never cut.
     const many = upgrade(
       repo,
@@ -286,10 +388,14 @@ it("says so when nothing changed, when something is gone, and when it cannot kno
     const same = list("fork/main", "fork/main");
     expect(same.text).toBe("T3 Code build 6872 (as before): nothing changed\n");
     expect(same.status).toBe(0);
-    const from = upgrade(repo, [["feat: a <b>bold</b> & [link](x) (#11)", APP]]);
+    const from = upgrade(repo, [
+      ["feat: a <b>bold</b> & [link](x) (#11)", APP],
+      ['fix(**loud**): a "word" (#12)', "apps/web/src/1.ts"],
+      ["fix(<i>): one (#13)", "apps/web/src/2.ts"],
+    ]);
     const back = list("fork/main", from);
     expect(back.text).toBe(
-      "T3 Code build 6872 (before: 6952): 3 changes no longer in it\n\n**Counted**\n- No longer in it: 3\n",
+      "T3 Code build 6872 (before: 6952): 5 changes no longer in it\n\n**Counted**\n- No longer in it: 5 (general 3, \\<i> 1, \\*\\*loud\\*\\* 1)\n",
     );
     expect(back.groups).toEqual({
       "No longer in it / general": [
@@ -297,6 +403,8 @@ it("says so when nothing changed, when something is gone, and when it cannot kno
         "A &#60;b&#62;bold&#60;/b&#62; &#38; [link](x)",
         "Upstream two",
       ],
+      "No longer in it / &#60;i&#62;": ["One"],
+      "No longer in it / **loud**": ["A &#34;word&#34;"],
     });
     expect(run(from, "fork/main").stdout).toContain("- A \\<b>bold\\</b> & \\[link\\](x) ([");
     expect(run("fork/main", "nowhere")).toEqual({

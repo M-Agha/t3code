@@ -317,6 +317,7 @@ reasons are the ones they accepted.
 | `(fork) trial: a new build starts on a copy of the database before T3 is stopped for it`              | Merging upstream              |
 | `(fork) trial: a copy that came out short is no trial, and a thread passed over is named`             | Merging upstream              |
 | `(fork) trial: a build that lost a thread or its messages fails, and a trial leaves nothing behind`   | Merging upstream              |
+| `(fork) changes: an agent's line has words, and a heading no claim of its own`                        | Merging upstream              |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -5532,11 +5533,15 @@ script can; run it with node under the target's Node. Its `USAGE` line names the
 - `scripts/fork/changes.ts <from> <to>`, a script of its own, prints what an upgrade added or changed,
   for the owner: what is new, and the rest as counts. `--page` writes every commit of the range, linked
   and grouped, and compares the finished page with git's own list: one commit off, and both say
-  "incomplete". `--summary` takes an agent's lines in place of what is new: ten at most, headings
-  aside, each ending with its commits in brackets. One that names none, or none of the range, is
-  refused; only under the heading "Checked, still works" two lines at most need none. A commit whose
-  files change nothing that runs is under the hood, whatever its subject says. Our own are listed by
-  the feature their row under "The changes" names, or without a row by the word after "(fork)".
+  "incomplete". `--summary` takes an agent's lines in place of what is new: ten at most, each of words
+  and then its commits in brackets, five at most. One that names none, or none of the range, is refused,
+  and so is a link or an address among the words. Headings are the groups' names, each with a line below
+  it; only under "Checked, still works" two lines at most need no commit. A commit whose files change
+  nothing that runs is under the hood, whatever its subject says; a merge is shown if a file in it is as
+  neither side had it. Our own are listed by the feature their row under "The changes" names, or without
+  a row by the word after "(fork)". A revert is paired with what it names by the numbers in brackets at
+  the subjects' ends. One that takes back a commit from before the range, and is itself taken back in it,
+  is still listed twice: as taken back, and as new.
 - `scripts/fork/trial.ts <archive> <a night's folder in ~/.t3/fork-night>` starts a build on a clone of
   the running T3's database, before anything is stopped for it. It passes when the build answers with
   its own version, lists every thread that T3 shows, shows a message of five of the newest, and no thread

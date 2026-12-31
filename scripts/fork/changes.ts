@@ -44,9 +44,12 @@ const AREAS: Readonly<Record<string, string>> = {
   mobile: "phone apps",
   "mobile-nitro": "phone apps",
 };
-/** Files that change nothing in what runs. A commit of these alone is under the hood, whatever its word. */
+/**
+ * Files that change nothing in what runs. A commit of these alone is under the hood, whatever its word.
+ * Under a `src/` a folder named docs is a part of the app, and an .md file can be an agent's prompt.
+ */
 const UNSEEN =
-  /\.(?:test|spec|story)\.|\.mdx?$|(?:^|\/)(?:docs|scripts|stories|fixtures|tests?|__tests__)\/|^(?:\.|evals\/|apps\/marketing\/)/;
+  /\.(?:test|spec|story)\.|^(?!(?:.*\/)?src\/).*\.mdx?$|(?:^|\/)(?:stories|fixtures|tests?|__tests__)\/|^(?:\.|docs\/|scripts\/|evals\/|apps\/marketing\/)/;
 
 interface Commit {
   readonly sha: string;
@@ -69,7 +72,9 @@ interface Changes {
   readonly all: ReadonlyArray<Change>;
 }
 
-const numbersIn = (subject: string): string[] => subject.match(/#\d+/g) ?? [];
+/** The brackets that end a subject: its own number in the last, and before it those that a revert names. */
+const ENDING = /(?: \((?:#\d+(?:, )?)+\))+$/;
+const numbersIn = (subject: string): string[] => ENDING.exec(subject)?.[0].match(/#\d+/g) ?? [];
 const commitsOf = (range: string): Commit[] =>
   git(
     // The user's config must not quote a path, nor put a signature's check between two commits.
@@ -78,6 +83,8 @@ const commitsOf = (range: string): Commit[] =>
     "log",
     "--no-show-signature",
     "--topo-order",
+    // A merge has the files that are as neither side had them, else none: what came in is listed itself.
+    "--diff-merges=combined",
     "--name-only",
     // A message holds no NUL, and the blank before each part keeps two of them apart.
     "--format=%x00%x00%m%H%x00 %s%x00 %b%x00",
@@ -128,7 +135,13 @@ const featuresAt = (ref: string): Map<string, string> =>
   );
 
 const count = (n: number, what: string): string => `${n} ${what}${n === 1 ? "" : "s"}`;
-const buildOf = (tag: string): string => tag.split(".").at(-1) ?? tag;
+/** The number of a Nightly. Of two on one commit git names either, and the newer is the one that runs. */
+const buildOf = (tag: string): number =>
+  Math.max(
+    ...lines(git("tag", "--list", "v*-nightly.*", "--points-at", `${tag}^{commit}`)).map((one) =>
+      Number(one.split(".").at(-1)),
+    ),
+  );
 const changesBetween = (from: string, to: string): Changes => {
   const [old, base] = [baseTagOf(from), baseTagOf(to)];
   const range = `${from}...${to}`;
@@ -144,7 +157,7 @@ const changesBetween = (from: string, to: string): Changes => {
     const [, word = "", own = subject.replace(/^\(fork\) /, "")] =
       /^\(fork\) ([^:]+): (.+)$/.exec(subject) ?? [];
     const isOurs = ours.has(sha);
-    const text = (isOurs ? own : said).replace(/(?: \((?:#\d+(?:, )?)+\))+$/, "");
+    const text = (isOurs ? own : said).replace(ENDING, "");
     const areas = new Set(scopes.split(",").map((scope) => AREAS[scope] ?? scope));
     const area = isOurs ? (features.get(subject) ?? word) : [...areas].join(", ");
     const groupOf = (): Group => {
@@ -215,35 +228,57 @@ const pageOf = ({ title, all }: Changes): string =>
 
 /** A line's commits, in the brackets at its end: `… (d9936e98250, ebfba787919)`. */
 const CITED = / \(([0-9a-f]{7,40}(?:, [0-9a-f]{7,40})*)\)$/;
+/** What the words of a line may not hold: a link, an address, a commit that nobody looked up. */
+const FOREIGN = /\]\(|\/\/|\bwww\.|\([0-9a-f]{7,40}\b/i;
 /** The heading over what an agent tried of the fork's own: no commit made that work. */
 const TRIED = "**Checked, still works**";
+/** A line in bold is no claim of its own, so these are all there are. */
+const HEADINGS = new Set([...Object.values(GROUPS).map((label) => `**${label}**`), TRIED]);
 /** An agent's lines with their commits as links, and what is wrong with them: each names what it tells of. */
 const citedIn = (summary: string, all: ReadonlyArray<Change>) => {
   const cited = new Set<Change>();
   const problems: string[] = [];
-  const told: string[] = [];
-  const tried: string[] = [];
+  let [told, tried] = [0, 0];
   let heading = "";
+  let empty = false;
+  const closeHeading = (): void => {
+    if (empty) problems.push(`no line below ${heading}`);
+  };
   const said = lines(summary.trim()).map((line) => {
     if (line.trim() === "") return line;
-    if (/^\*\*[^*]+\*\*$/.test(line)) return (heading = line);
-    (heading === TRIED ? tried : told).push(line);
-    if (heading === TRIED) return line;
-    const [ending, shas = ""] = CITED.exec(line) ?? [];
-    if (ending === undefined) {
+    if (HEADINGS.has(line)) {
+      closeHeading();
+      empty = true;
+      return (heading = line);
+    }
+    empty = false;
+    const [ending = "", shas = ""] = (heading === TRIED ? null : CITED.exec(line)) ?? [];
+    const words = line.slice(0, line.length - ending.length);
+    if (!/\p{L}{2}/u.test(words)) problems.push(`no words in: ${line}`);
+    if (FOREIGN.test(words)) problems.push(`a link or a commit among the words of: ${line}`);
+    if (heading === TRIED) {
+      tried += 1;
+      return line;
+    }
+    told += 1;
+    if (ending === "") {
       problems.push(`no commit at the end of: ${line}`);
       return line;
     }
-    const links = shas.split(", ").map((sha) => {
+    const names = shas.split(", ");
+    if (names.length > 5)
+      problems.push(`${names.length} commits, and five are the most in: ${line}`);
+    const links = names.map((sha) => {
       const [change, second] = all.filter((one) => one.sha.startsWith(sha));
       if (change === undefined || second !== undefined) problems.push(`${sha} is not in the list`);
       else if (change.group === "undone") problems.push(`${sha} was taken back again`);
       else cited.add(change);
       return change === undefined ? sha : `[${sha.slice(0, 7)}](${urlOf(change)})`;
     });
-    return `${line.slice(0, -ending.length)} (${links.join(", ")})`;
+    return `${words} (${links.join(", ")})`;
   });
-  return { said, cited, problems, told: told.length, tried: tried.length };
+  closeHeading();
+  return { said, cited, problems, told, tried };
 };
 /** What is wrong with the size of an agent's lines: the owner reads them on a phone, and reads little. */
 const sizeProblems = (told: number, tried: number): string[] => [
@@ -261,11 +296,12 @@ const textOf = ({ title, all }: Changes, summary: string | null) => {
   const news = fresh.map(({ text, sha }) => `- ${markdown(text)} (${sha})`);
   const own = summary ?? (news.length === 0 ? "" : ["**New**", ...news].join("\n"));
   const { said, cited, told, tried, ...found } = citedIn(own, all);
-  const problems = [...found.problems, ...(summary === null ? [] : sizeProblems(told, tried))];
+  // Upstream's own words are no claim of an agent's: they are escaped, and not held to its rules.
+  const problems = summary === null ? [] : [...found.problems, ...sizeProblems(told, tried)];
   const rest = groupsOf(all.filter((change) => !cited.has(change))).map(
     ({ group, label, changes }) => {
       const areas = byArea(changes);
-      const top = areas.slice(0, TOP).map(([area, some]) => `${area} ${some.length}`);
+      const top = areas.slice(0, TOP).map(([area, some]) => `${markdown(area)} ${some.length}`);
       const other = areas.slice(TOP).flatMap(([, some]) => some).length;
       const split = [...top, ...(other === 0 ? [] : [`other ${other}`])].join(", ");
       return `- ${label}: ${changes.length}${areas.length === 1 || group === "hood" ? "" : ` (${split})`}`;
