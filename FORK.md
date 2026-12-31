@@ -394,6 +394,7 @@ reasons are the ones they accepted.
 | `(fork) overnight: a look that failed is no answer, and a misspelt day is told instead of never due`  | Merging upstream              |
 | `(fork) overnight: a night does not push while the switch file has a word that is no day`             | Merging upstream              |
 | `(fork) test: the gate's two conditions that no case named`                                           | Merging upstream              |
+| `(fork) overnight: what checks a merge is a rule, and a test holds it to every Vitest config`         | Merging upstream              |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -6855,8 +6856,10 @@ call of `scripts/fork/overnight.ts`. The second is `scripts/fork/morning.ts`, ru
   one that upstream has and the fork never changed. What the gate cannot place is the owner's.
   `join` refuses what the gate could not see: a change to fork/main before the merge, what others landed
   since merged other than git merges it, and reviewed commits that a mend made anew.
-  No script watches tests, `package.json` files, `pnpm-workspace.yaml`, `.pnpmfile.cjs`, `patches/`,
-  `knip.jsonc` or tsconfigs; the reviewers are told to.
+  `CHECKS` has each file that a Vitest config runs before its tests, and gate.test.ts fails at one that it
+  lacks: a Nightly that brings one ends the night, and a session by day adds it.
+  No script watches tests, the scripts that only build the app, `package.json` files,
+  `pnpm-workspace.yaml`, `.pnpmfile.cjs`, `patches/`, `knip.jsonc` or tsconfigs; the reviewers are told to.
 - **The claim** is the daily workflow's ("The claim between machines"), so a night and a run by hand never
   upgrade at once. Its line `unproven` names what a night pushed and this Mac does not run yet: the other
   Mac's scheduled run does not offer to build that for a week.

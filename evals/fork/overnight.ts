@@ -162,6 +162,10 @@ const RESULT = [
   WHEN_DONE,
 ].join("\n");
 
+/** `CHECKS` of gate.ts, in words. */
+const CHECKS =
+  "`.github/`, `oxlint-plugin-t3code/`, `packages/shared/src/testing/`, `apps/server/src/testUtils/`, every `vite*` and `vitest*` config with the files that it names as `setupFiles` or `globalSetup`, and the `scripts/` folder of the root and of each app and package, without `scripts/scenarios/` and what only builds the app (`build-*`, `lib/brand-assets.ts`, `lib/fork-*`)";
+
 const mergeBrief = ({ target, branch }: Night, night: string) =>
   [
     `Merge upstream's ${target} into the owner's T3 Code fork, in ${CLONE}. The owner turned these nightly merges on (${NIGHTS}/on), which covers your pushes of the night's branch. Nobody answers you before the morning.`,
@@ -171,7 +175,7 @@ const mergeBrief = ({ target, branch }: Night, night: string) =>
     "In these points the night differs from FORK.md:",
     `- The branch of step 5 is \`${branch}\`: \`git push origin HEAD:refs/heads/${branch}\`. It is the only ref you push, by a plain push on top of what is there, and it stays: the push of fork/main that \`verify\` ends with, and the end of the branch in FORK.md, are the night's.`,
     "- Your first commit is the merge, and your fixes come after it. If fork/main moves on GitHub meanwhile, the night takes that in after you.",
-    "- What checks the merge stays as the two sides have it: `scripts/fork/`, `.github/`, `oxlint-plugin-t3code/`, `packages/shared/src/testing/`, `apps/web/test/browserSetup.ts`, every `vite*.config.ts`, and in `scripts/` `check-changed*.ts`, `test-cached.ts`, `lib/cached-tests.ts` and `lib/cli-test-files.ts`. Yours to change in there are the tests, and the lines `base`, `mergiraf` and `git` of `CEILING` in `scripts/fork/surface.ts`, which at your last commit are exactly what `surface` counts. Where one of the others has to change, the outcome is failed.",
+    `- What checks the merge stays as the two sides have it: ${CHECKS}. Yours to change in there are the \`.test.ts\` files, and the lines \`base\`, \`mergiraf\` and \`git\` of \`CEILING\` in \`scripts/fork/surface.ts\`, which at your last commit are exactly what \`surface\` counts. Where one of the others has to change, the outcome is failed.`,
     "- Steps 6 and 7, the build, the install and the reviews are the night's.",
     `- Heavy commands (vp i, surface, verify, a test run) go one at a time through \`${LEASE} <command>\`, and none starts from 03:25 to 03:36 or from 06:25 to 06:36.`,
     `- Notes of your own go to ${night}/merge/. All work is in this one checkout: a worktree that is left stops the next night.`,
@@ -210,7 +214,8 @@ const reviewBrief = (now: Night, night: string, why: string) =>
     `In ${CLONE}: ${now.commit} is under review. ${now.merged} is the merge; its first parent is the fork as it was, on ${now.base}. You only read: the clone, GitHub and ~/.t3 stay as they are, and nothing is installed or run in the clone, which the other reviewer reads too and the build is made from. What you would want to see run goes into a finding.`,
     `- How each conflict was settled: \`git show --remerge-diff ${now.merged}\`. The fixes after it: \`git log -p ${now.merged}..${now.commit}\`.`,
     `- \`verify\` has passed; ${night}/verify.txt has what it says. Read every file that it lists under "What the merge of ${now.target} left to read", with the command it prints there: a hunk that was lost from a file no test reads passes every check.`,
-    "- No script watches these, so you do: what the merge or a fix changed in tests, `package.json` files, `pnpm-workspace.yaml`, `.pnpmfile.cjs`, `patches/`, `knip.jsonc` and tsconfigs. Look for a test that asks less than before, and for a rule or a check that was turned off.",
+    `- A script held what checks the merge to the two sides: ${CHECKS}.`,
+    "- No script watches these, so you do: what the merge or a fix changed in tests, the scripts that only build the app, `package.json` files, `pnpm-workspace.yaml`, `.pnpmfile.cjs`, `patches/`, `knip.jsonc` and tsconfigs. Look for a test that asks less than before, and for a rule or a check that was turned off.",
     "- FORK.md says what each of the fork's features needs from upstream's code (step 3 of \"Merging upstream\").",
     "",
     `The merge's agent says of it: ${why}`,

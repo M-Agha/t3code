@@ -388,6 +388,12 @@ describe("the gate", () => {
       "apps/web/test/browserSetup.ts",
       "packages/shared/src/testing/workerLimit.ts",
       "scripts/fork/verdicts/v1.json",
+      "scripts/lib/sharded-tests.ts",
+      "apps/web/scripts/verify-eager-chunks.ts",
+      // Vitest reads this one before a `vite.config.ts` beside it.
+      "apps/web/vitest.config.mts",
+      "apps/web/vite.config.js",
+      "apps/server/src/testUtils/weightedShardSequencer.ts",
     ].map((path): [string, Record<string, string>, string] => [path, { [path]: "" }, path]),
     [
       "what the replay is held against",
@@ -409,9 +415,44 @@ describe("the gate", () => {
     expect([one.refs(), ran(one)]).toEqual([before, []]);
   });
 
-  it("lets its agent write a test, and take either side of what both changed", () => {
+  it("watches whatever a Vitest config of this repository runs before its tests", () => {
+    const repo = NodePath.join(import.meta.dirname, "../..");
+    const setups = gitIn(repo)("ls-files", ":!.repos")
+      .split("\n")
+      .filter((path) => /(?:^|\/)vi(?:te|test)[^/]*\.config\.\w+$/.test(path))
+      .flatMap((path) => {
+        const text = NodeFS.readFileSync(NodePath.join(repo, path), "utf8");
+        return [...text.matchAll(/\b(?:setupFiles|globalSetup)\b:?\s*(\[[^\]]*\]|\w*)/g)].map(
+          ([said, value = ""]) => {
+            const list = value.startsWith("[")
+              ? value
+              : new RegExp(`const ${value} = (\\[[^\\]]*\\])`).exec(text)?.[1];
+            const files = [...(list ?? "").matchAll(/"([^"]+)"/g)].map(([, file = ""]) =>
+              NodePath.join(NodePath.dirname(path), file),
+            );
+            // Else a way of writing it that this case cannot read would pass.
+            expect(files, `${path}: ${said}`).not.toEqual([]);
+            return files;
+          },
+        );
+      })
+      .flat();
+    const files = [...new Set(setups)].toSorted();
+    expect(files).not.toEqual([]);
+    const held = gate(working(Object.fromEntries(files.map((file) => [file, ""]))));
+    const named = /^the merge changed what checks it: (.*)\. An upgrade/.exec(String(held["why"]));
+    expect(named?.[1]?.split(", ").toSorted()).toEqual(files);
+  });
+
+  it("lets its agent write a test, settle what only builds the app, and take either side", () => {
     for (const files of [
-      { "scripts/fork/a.test.ts": "" },
+      {
+        "scripts/fork/a.test.ts": "",
+        "scripts/scenarios/a.e2e.ts": "",
+        "scripts/build-desktop-artifact.ts": "",
+        "scripts/lib/brand-assets.ts": "",
+        "scripts/lib/fork-icon-catalog.ts": "",
+      },
       { "vite.config.ts": "upstream's\n\n\n\nits last\nthe fork's\n" },
       { "vite.config.ts": "upstream's new\n\n\n\nits last\n" },
     ]) {

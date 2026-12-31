@@ -31,14 +31,15 @@ import {
 
 const SURFACE = "scripts/fork/surface.ts";
 /**
- * What says what passes: the fork's tools, GitHub's, the lint, check:changed, and what decides which tests
- * run, how often and how long. The tests are the reviewers', and so is every other setting.
+ * What says what passes: GitHub's own, the lint, every Vite and Vitest config with what it runs before the
+ * tests (gate.test.ts reads them all for that), and the scripts, but for those that only build the app or
+ * show it at work. The `.test.ts` files are the reviewers', and so is every other setting.
  */
 const CHECKS = [
-  /^(?:scripts\/fork|\.github|oxlint-plugin-t3code|packages\/shared\/src\/testing)\//,
-  /^scripts\/(?:check-changed(?:-command)?|test-cached|lib\/cached-tests|lib\/cli-test-files)\.ts$/,
-  /(?:^|\/)vite(?:\.[\w-]+)*\.config\.ts$/,
-  /^apps\/web\/test\/browserSetup\.ts$/,
+  /^(?:\.github|oxlint-plugin-t3code|packages\/shared\/src\/testing|apps\/server\/src\/testUtils)\//,
+  /^(?:(?:apps|packages|infra)\/[^/]+\/)?scripts\/(?!scenarios\/|build-|lib\/(?:brand-assets|fork-))/,
+  /(?:^|\/)vi(?:te|test)(?:\.[\w-]+)*\.config\.[cm]?[jt]s$/,
+  /^apps\/(?:web\/test\/(?:browserSetup|i18n)|mobile\/src\/i18n\/testing)\.ts$/,
 ];
 const isCheck = (path: string): boolean =>
   CHECKS.some((check) => check.test(path)) && !path.endsWith(".test.ts");
