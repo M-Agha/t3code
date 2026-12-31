@@ -131,12 +131,25 @@ export const commitOf = (version: string): string | undefined =>
     .findLast((line) => line.startsWith(`${version} `))
     ?.split(" ")[1];
 
-/** Whether an install waits or works, by the lock of auto-install.sh. */
+/** Whether an install waits or works, by the lock of auto-install.sh, read as install-common.sh's `alive` reads it. */
 export const installerRuns = (): boolean => {
-  const lock = NodePath.join(HOME, "Library/Logs/T3 Code (Fork)/auto-install.lock");
-  if (NodeFS.lstatSync(lock, { throwIfNoEntry: false }) === undefined) return false;
-  const [, pid, start] = /^(\d+) (.+)$/.exec(NodeFS.readlinkSync(lock)) ?? [];
-  return pid !== undefined && beganAt(Number(pid)).replace(/ +/g, " ") === start;
+  let holder = "";
+  try {
+    holder = NodeFS.readlinkSync(
+      NodePath.join(HOME, "Library/Logs/T3 Code (Fork)/auto-install.lock"),
+    );
+  } catch (error) {
+    // No lock, or one that went since a look at the folder.
+    if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+  }
+  // A lock of an older checkout names the process alone.
+  const [, pid, start] = /^(\d+)(?: (.+))?$/.exec(holder) ?? [];
+  if (pid === undefined) return false;
+  const began = beganAt(Number(pid)).replace(/ +/g, " ");
+  if (began !== "") return start === undefined || began === start;
+  // What a holder started works on under its name when it is gone, for as long as its group lives.
+  const groups = NodeChildProcess.spawnSync("/bin/ps", ["-A", "-o", "pgid="], { encoding: "utf8" });
+  return groups.stdout.split("\n").some((group) => group.trim() === pid);
 };
 export const sha256Of = (file: string): string =>
   NodeCrypto.createHash("sha256").update(NodeFS.readFileSync(file)).digest("hex");
@@ -162,9 +175,13 @@ export const PUSH = ["push", "--quiet", "--no-follow-tags"];
 export const FORK_MAIN = "refs/remotes/origin/fork/main";
 export const isIn = (commit: string, ref: string): boolean =>
   gitTry("merge-base", "--is-ancestor", commit, ref) !== null;
-/** Asks GitHub where fork/main is; false: it did not answer. */
+/** Asks GitHub where fork/main is; false: it did not answer, or not in two minutes (T3_FORK_FETCH_LIMIT, in ms, for a test). */
 export const fetchForkMain = (): boolean =>
-  gitTry("fetch", "--quiet", "origin", `+refs/heads/fork/main:${FORK_MAIN}`) !== null;
+  NodeChildProcess.spawnSync(
+    "git",
+    ["fetch", "--quiet", "origin", `+refs/heads/fork/main:${FORK_MAIN}`],
+    { stdio: "ignore", timeout: Number(process.env["T3_FORK_FETCH_LIMIT"] ?? 120_000) },
+  ).status === 0;
 
 export const t3 = (args: ReadonlyArray<string>, input = "") =>
   NodeChildProcess.spawnSync(NodePath.join(HOME, ".t3/bin/t3"), args, {
@@ -181,10 +198,11 @@ export const show = <A>(kind: "thread" | "workflow", id: string, ...more: string
   if (said.includes(`${id} was not found.`)) return null;
   throw new Error(`T3 did not say how ${id} stands: ${said.trim()}`);
 };
-/** Starts a thread for the owner in the nights' project; the text is its first message. */
-export const startThread = (text: string) => {
+/** Starts a thread for the owner in the nights' project; the text is its first message, whose first line names it unless `title` does. */
+export const startThread = (text: string, title?: string) => {
   const model = ["--provider", "claudeAgent", "--model", "opus"];
-  return t3(["thread", "start", "--json", "--local", ...model, CLONE, "-"], text);
+  const named = title === undefined ? [] : ["--title", title];
+  return t3(["thread", "start", "--json", "--local", ...model, ...named, CLONE, "-"], text);
 };
 /** The T3 project of the nights' clone, by its id. */
 export const project = (): string | undefined => {

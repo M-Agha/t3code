@@ -17,13 +17,16 @@ import { NEW, OLD, template } from "./officialSandbox.ts";
 const RUNS = "0.1.19-fork.20270104.7000.20270104010000";
 const BUILD = "0.1.19-fork.20270105.7026.20270106020000";
 const T3 = `#!/bin/sh
+[ ! -e "$HOME/t3-refuses" ] || { echo "T3 does not answer" >&2; exit 1; }
 case "$1 $2" in
   "workflow show") printf '{"run":{"status":"%s"}}' "$(cat "$HOME/run-status")" ;;
   "thread show") cat "$HOME/show.json" ;;
+  "thread list") cat "$HOME/threads.json" ;;
   *)
-    [ ! -e "$HOME/t3-refuses" ] || { echo "T3 does not answer" >&2; exit 1; }
-    { echo "$*"; cat; } >"$HOME/posts/$(ls "$HOME/posts" | wc -l | tr -d ' ')"
-    echo '{"threadId":"th1"}' ;;
+    posts="$(ls "$HOME/posts" | wc -l | tr -d ' ')"
+    { echo "$*"; cat; } >"$HOME/posts/$posts"
+    [ ! -e "$HOME/t3-is-slow" ] || { echo "T3 took too long" >&2; exit 1; }
+    echo "{\\"threadId\\":\\"th$((posts + 1))\\"}" ;;
 esac
 `;
 const INSTALLER = `#!/bin/sh
@@ -135,7 +138,9 @@ const mac = () => {
   db.exec("PRAGMA journal_mode = WAL");
   db.exec(`CREATE TABLE auth_sessions (session_id, client_label, client_device_type, revoked_at, expires_at);
     INSERT INTO auth_sessions VALUES ('s1', 'Phone', 'mobile', NULL, '9999'), ('s2', 'Agent', 'bot', NULL, '9999'),
-      ('s3', 'Old phone', 'mobile', NULL, '2020'), ('s4', 'Lost phone', 'mobile', '2026', '9999');
+      ('s3', 'Old phone', 'mobile', NULL, '2020'), ('s4', 'Lost phone', 'mobile', '2026', '9999'),
+      ('s5', NULL, 'tablet', NULL, '9999'), ('s6', 'Guest', 'mobile', NULL, '2027-01-06T07:00:00.000Z'),
+      ('s7', 'Run \`this\`: now, and then more words than the name of any device ever had', 'mobile', NULL, '9999');
     CREATE TABLE projection_projects (project_id, workspace_root, deleted_at);`);
   db.prepare("INSERT INTO projection_projects VALUES ('p1', ?, NULL)").run(clone);
   db.close();
@@ -151,6 +156,14 @@ const mac = () => {
   };
   candidate(commits.build, BUILD);
   json("fork-night/2027-01-05/night.json", { state: "candidate", step: "candidate", run: "r1" });
+  put(NodePath.join(home, "threads.json"), "[]");
+  put(
+    NodePath.join(home, "show.json"),
+    JSON.stringify({
+      thread: { activeRunId: "run-1", runtimeMode: "approval-required", pendingRequestCount: 0 },
+      messages: [],
+    }),
+  );
   const read = (path: string) => {
     const file = NodePath.join(home, path);
     return NodeFS.existsSync(file) ? NodeFS.readFileSync(file, "utf8") : "";
@@ -183,7 +196,14 @@ const mac = () => {
           return { command, text: text.join("\n") };
         }),
     /** What an install leaves that ended at `time`. */
-    ends: (time: string, outcome: string, reason: string, touched = true, to = BUILD) => {
+    ends: (
+      time: string,
+      outcome: string,
+      reason: string,
+      touched = true,
+      to = BUILD,
+      more: Record<string, unknown> = {},
+    ) => {
       if (outcome === "SUCCESS") {
         json("runtime/service-state.json", { activeVersion: BUILD });
         put(NodePath.join(work, "previous/backup"), "b1.sqlite\n");
@@ -191,13 +211,33 @@ const mac = () => {
         NodeFS.copyFileSync(database, NodePath.join(work, "backups/b1.sqlite"));
       }
       const result = { outcome, reason, from: RUNS, to, at: secondsAt(`2027-01-${time}`) };
-      json("fork-install/result.json", { ...result, touched, notes: [] });
+      json("fork-install/result.json", { ...result, touched, notes: [], ...more });
     },
-    /** What the report's agent said last. */
-    says: (text: string, activeRunId: string | null = null, role = "assistant") =>
+    /** The installers' lock, as `holder` would have made it. */
+    holds: (holder: string) => {
+      const lock = NodePath.join(home, "Library/Logs/T3 Code (Fork)/auto-install.lock");
+      NodeFS.rmSync(lock, { force: true });
+      NodeFS.mkdirSync(NodePath.dirname(lock), { recursive: true });
+      if (holder !== "") NodeFS.symlinkSync(holder, lock);
+    },
+    /** What a thread's agent said last, and how T3 shows the thread. */
+    says: (
+      text: string,
+      activeRunId: string | null = null,
+      role = "assistant",
+      thread: Record<string, unknown> = {},
+    ) =>
       put(
         NodePath.join(home, "show.json"),
-        JSON.stringify({ thread: { activeRunId }, messages: [{ role, text }] }),
+        JSON.stringify({
+          thread: {
+            activeRunId,
+            runtimeMode: "approval-required",
+            pendingRequestCount: 0,
+            ...thread,
+          },
+          messages: [{ role, text }],
+        }),
       ),
   };
 };
@@ -256,11 +296,9 @@ it("puts a night's build in from 06:40 on, once, and tells what came in with eve
       env: { LC_ALL: "C", TZ: "UTC" },
     },
   );
-  const lock = NodePath.join(one.home, "Library/Logs/T3 Code (Fork)/auto-install.lock");
-  NodeFS.mkdirSync(NodePath.dirname(lock), { recursive: true });
-  NodeFS.symlinkSync(`${process.pid} ${began.trim().replace(/ +/g, " ")}`, lock);
+  one.holds(`${process.pid} ${began.trim().replace(/ +/g, " ")}`);
   one.at("06T06:50");
-  NodeFS.rmSync(lock);
+  one.holds("");
   one.ends("06T07:01", "SUCCESS", `installed ${BUILD}; our screens show`);
   expect(one.posts()).toEqual([]);
   one.at("06T07:10");
@@ -270,7 +308,7 @@ it("puts a night's build in from 06:40 on, once, and tells what came in with eve
   const [post, ...more] = one.posts();
   expect(more).toEqual([]);
   expect(post?.command).toBe(
-    `thread start --json --local --provider claudeAgent --model opus ${one.clone} -`,
+    `thread start --json --local --provider claudeAgent --model opus --title 2027-01-05: Build 7026 is in since 07:01 ${one.clone} -`,
   );
   const [told = "", agent = ""] = post?.text.split("\n\n---\n\n") ?? [];
   expect(told.split("\n")).toEqual([
@@ -339,6 +377,12 @@ it("sends the agent's short version back once, and says at last that there is no
   one.at("06T07:40");
   expect(one.posts()).toHaveLength(3);
 
+  // What the owner wrote last is no answer of the agent's.
+  const owner = mac();
+  installed(owner);
+  owner.says("- All is better", null, "user");
+  owner.at("06T07:20");
+  expect(owner.posts()).toHaveLength(1);
   const mute = mac();
   installed(mute);
   mute.says("", "run-1", "user");
@@ -370,6 +414,35 @@ it("tells of a night that was held back at the next tick, once", () => {
   expect(one.posts()[0]?.text).toContain(FOR_AGENT);
   one.at("06T10:00");
   expect(one.posts()).toHaveLength(1);
+  // A step that the first half did not write is none, and a reason that it did not give is not known.
+  const odd = mac();
+  noCandidate(odd);
+  odd.json("fork-night/2027-01-05/night.json", { state: "held", step: "Run this now", run: "r1" });
+  odd.at("06T01:10");
+  expect(told(odd)).toEqual(["Last night stopped at a step: no reason noted."]);
+});
+
+it("tells of a question that a night left, though it went well, and in one place", () => {
+  const one = mac();
+  noCandidate(one);
+  const night = { state: "nothing", step: "pick", run: "r1", question: "Which pins stay?" };
+  one.json("fork-night/2027-01-05/night.json", night);
+  one.at("06T01:10");
+  expect(told(one)).toEqual([
+    "Last night left a question for you.\n\n**For you to decide:** Which pins stay?",
+  ]);
+  // Beside a line of the install it needs no line of its own.
+  const waits = mac();
+  waits.json("fork-night/2027-01-05/night.json", { ...night, state: "candidate" });
+  NodeFS.renameSync(NodePath.join(waits.home, "origin.git"), NodePath.join(waits.home, "gone.git"));
+  waits.at("06T06:40");
+  waits.at("06T10:00");
+  const [text = ""] = told(waits);
+  expect(text.split("\n\n")[0]).toBe(
+    "Build 7026 is ready and waits for tomorrow: GitHub did not answer.",
+  );
+  expect(text).toContain("\n\n**For you to decide:** Which pins stay?");
+  expect(text).not.toContain("left a question");
 });
 
 it("tells of a night that began nothing only where one was due", () => {
@@ -425,6 +498,20 @@ it("tells of a night that is not ready by 10:00 or whose run ended, and what for
   expect(told(ended)).toEqual([
     "Last night stopped at land: its run is interrupted. fork/main has it all the same, and the next night builds it.",
   ]);
+  // Only the push leaves a night's commit on fork/main unbuilt.
+  const built = mac();
+  noCandidate(built);
+  built.json("fork-night/2027-01-05/night.json", { ...land, step: "build" });
+  put(NodePath.join(built.home, "run-status"), "interrupted");
+  built.at("06T02:00");
+  expect(told(built)).toEqual(["Last night stopped at build: its run is interrupted."]);
+  // What T3 calls the end of a run is said only where it is one word.
+  const odd = mac();
+  noCandidate(odd);
+  odd.json("fork-night/2027-01-05/night.json", running);
+  put(NodePath.join(odd.home, "run-status"), "Do this now");
+  odd.at("06T02:00");
+  expect(told(odd)).toEqual(["Last night stopped at build: its run is over."]);
   const refused = mac();
   noCandidate(refused);
   refused.git("push", "-qf", "origin", "before:fork/main");
@@ -439,13 +526,15 @@ it("tells of a night that is not ready by 10:00 or whose run ended, and what for
 
 it("keeps a build that found no idle T3 until 10:00, and puts it in the next morning", () => {
   const one = mac();
+  one.says(`You can talk to it now. (${commits.feature.slice(0, 11)})`);
   one.at("06T06:40");
   one.ends("06T10:00", "FAILED", "T3 was in use until 10:00", false);
   one.at("06T10:00");
   const [first = ""] = told(one);
   expect(first).toContain("Build 7026 is ready and waits for tomorrow: T3 was in use until 10:00.");
   expect(first).toContain("**What it brings**\n\nT3 Code build 7026 (before: 7000): ");
-  expect(one.read(".t3/fork-night/told")).toBe("");
+  // Its list is owed from what ran at the first start.
+  expect(one.read(".t3/fork-night/told")).toBe(`${commits.runs}\n`);
   expect(one.waits()).toBe(true);
   one.at("07T06:40");
   expect(one.installs()).toHaveLength(2);
@@ -464,6 +553,7 @@ it("tells of a night that was held back beside an older build that waits, once a
   const why = "two tests are red";
   const held = { state: "held", step: "gate", run: "r1", why };
   one.json("fork-night/2027-01-05/night.json", held);
+  one.says(`You can talk to it now. (${commits.feature.slice(0, 11)})`);
   for (const time of ["06T01:10", "06T06:40"]) one.at(time);
   one.ends("06T10:00", "FAILED", "T3 was in use until 10:00", false);
   expect(one.posts()).toEqual([]);
@@ -478,9 +568,10 @@ it("tells of a night that was held back beside an older build that waits, once a
 
 it("tells that this Mac slept through the morning, and that its installer never began", () => {
   const asleep = mac();
+  asleep.at("06T05:00");
   asleep.at("06T12:00");
   expect(told(asleep)[0]).toContain(
-    "waits for tomorrow: this Mac was off or asleep from 06:40 to 10:00.",
+    "waits for tomorrow: this job did not run from 06:40 to 10:00, as this Mac was off or asleep, the nights were off, or it broke.",
   );
   const one = mac();
   put(NodePath.join(one.home, "installer-refuses"), "");
@@ -490,9 +581,7 @@ it("tells that this Mac slept through the morning, and that its installer never 
   const killed = mac();
   killed.at("06T06:40");
   // Its lock names a process that is another one by now.
-  const lock = NodePath.join(killed.home, "Library/Logs/T3 Code (Fork)/auto-install.lock");
-  NodeFS.mkdirSync(NodePath.dirname(lock), { recursive: true });
-  NodeFS.symlinkSync(`${process.pid} Mon Jan 1 00:00:00 2024`, lock);
+  killed.holds(`${process.pid} Mon Jan 1 00:00:00 2024`);
   killed.at("06T06:50");
   expect(killed.installs()).toHaveLength(2);
   killed.at("06T10:00");
@@ -504,26 +593,36 @@ it("starts an install again that was cut off, at any hour but the quiet ones, an
   one.at("06T09:50");
   put(NodePath.join(one.work, "run/to"), `${BUILD}\n`);
   one.at("06T10:00");
-  const again = (time: string) =>
-    `--official --version ${BUILD} --until ${secondsAt(`2027-01-${time}`)}`;
   expect(one.installs().slice(1)).toEqual([again("06T13:00")]);
-  expect(told(one)[0]).toBe(
-    "Build 7026 was cut off on its way in; that is put right as soon as no agent works.\n\n" +
-      (told(one)[0]?.split("\n\n").slice(1).join("\n\n") ?? ""),
-  );
+  expect(told(one)).toEqual([
+    "Build 7026 was cut off on its way in; that is put right as soon as no agent works.",
+  ]);
   one.at("07T03:30");
   expect(one.installs()).toHaveLength(2);
   one.at("07T03:40");
   expect(one.installs().slice(2)).toEqual([again("07T06:40")]);
   one.at("07T06:30");
   expect(one.installs()).toHaveLength(3);
+  // With T3 half in it is told at once, whatever is known of the night.
+  const early = mac();
+  early.json("fork-night/2027-01-05/night.json", { state: "running", step: "build", run: "r1" });
+  put(NodePath.join(early.home, "run-status"), "running");
+  early.at("06T06:40");
+  put(NodePath.join(early.work, "run/to"), `${BUILD}\n`);
+  early.at("06T06:50");
+  expect(told(early)).toEqual([
+    "Build 7026 was cut off on its way in; that is put right as soon as no agent works.",
+  ]);
   // The same thread hears how it ended, if it is still that night.
   const same = mac();
   same.at("06T09:50");
   put(NodePath.join(same.work, "run/to"), `${BUILD}\n`);
   same.at("06T10:00");
   NodeFS.rmSync(NodePath.join(same.work, "run"), { recursive: true });
-  same.ends("06T10:20", "SUCCESS", `installed ${BUILD}; our screens show`);
+  // A job that finds its build in already names that build as what ran before.
+  same.ends("06T10:20", "SUCCESS", `installed ${BUILD}; our screens show`, true, BUILD, {
+    from: BUILD,
+  });
   same.at("06T10:30");
   const [, second] = same.posts();
   expect(second?.command).toBe("thread send th1 -");
@@ -578,6 +677,9 @@ it("puts no older build in on the morning that one went back", () => {
   for (const time of ["06T07:10", "06T07:20", "06T09:50"]) one.at(time);
   const started = one.installs().map((line) => line.split(" ")[2]);
   expect([started, one.waits()]).toEqual([[version], true]);
+  // Nor is it said to wait: the morning's news is the build that went back.
+  one.at("06T10:00");
+  expect(one.posts()).toHaveLength(1);
   one.at("07T06:40");
   expect(one.installs()[1]).toContain(BUILD);
 });
@@ -591,7 +693,7 @@ it("tells at once of an install that could not put T3 right, and starts it no se
   put(NodePath.join(one.home, "t3-refuses"), "");
   one.at("06T07:10");
   expect(one.read(".t3/fork-night/t3-down")).toBe(
-    "Build 7026 is half in, and an agent must put that right now: T3 needs you: its new version does not answer\nT3 does not answer\n",
+    "Build 7026 is half in, and an agent must put that right now: T3 needs you: its new version does not answer.\nT3 does not answer\n",
   );
   one.at("06T07:20");
   expect(one.installs()).toHaveLength(1);
@@ -600,9 +702,30 @@ it("tells at once of an install that could not put T3 right, and starts it no se
   one.at("07T06:40");
   one.at("07T10:00");
   expect(one.installs()).toHaveLength(1);
-  expect(told(one)[0]).toContain(
-    `An install of ${BUILD} is unfinished, and no night puts that right.`,
+  // What T3 did not take is told a day late.
+  expect(told(one)).toEqual([
+    "Build 7026 is half in, and an agent must put that right now: T3 needs you: its new version does not answer.",
+    "Last night did not start: workflows are on and its file is there, so its list of runs may say why.",
+  ]);
+  // The night after says it once more, for as long as it is so.
+  one.at("07T22:00");
+  expect(told(one)[2]).toBe(
+    `An install of ${BUILD} is unfinished, and no night puts that right. When no agent works, run: ~/repos/t3code/scripts/fork/official.sh repair`,
   );
+  expect(one.posts().map(({ command }) => command.split(" ").slice(0, 3))).toEqual([
+    ["thread", "start", "--json"],
+    ["thread", "send", "th1"],
+    ["thread", "start", "--json"],
+  ]);
+  // Half in is said only of its own build: an install that was stopped before that names none.
+  const stopped = mac();
+  stopped.at("06T06:40");
+  put(NodePath.join(stopped.work, "stopped"), "");
+  stopped.ends("06T07:01", "FAILED", "an install was stopped half way");
+  stopped.at("06T07:10");
+  expect(told(stopped)).toEqual([
+    "Build 7026 did not go in, and T3 is not as it was: an agent must put that right now: an install was stopped half way.",
+  ]);
 });
 
 it("leaves what it could not tell for the Board, and tells it at the next tick", () => {
@@ -613,9 +736,33 @@ it("leaves what it could not tell for the Board, and tells it at the next tick",
     "Build 7026 is in since 07:01.\nT3 does not answer\n",
   );
   NodeFS.rmSync(NodePath.join(one.home, "t3-refuses"));
+  const open = one.read(".t3/fork-night/install.json");
+  expect(JSON.parse(open)).toMatchObject({ ended: { kind: "in", night: "2027-01-05", gone: [] } });
   one.at("06T07:20");
   expect(told(one)).toHaveLength(1);
   expect(NodeFS.existsSync(NodePath.join(one.nights, "t3-down"))).toBe(false);
+  // Killed between the note of the letter and the end of the file: the end is not told twice.
+  put(NodePath.join(one.nights, "install.json"), open);
+  one.at("06T07:30");
+  expect(one.posts()).toHaveLength(1);
+  expect(one.read(".t3/fork-night/install.json")).toBe("");
+  // A message that T3 did not take into the thread there is, is sent again: a line of the install, and
+  // the word that there is no short version.
+  put(NodePath.join(one.work, "stopped"), "");
+  put(NodePath.join(one.home, "t3-is-slow"), "");
+  one.at("06T07:40");
+  expect(one.read(".t3/fork-night/t3-down")).toContain("is unfinished");
+  NodeFS.rmSync(NodePath.join(one.home, "t3-is-slow"));
+  one.at("06T07:50");
+  expect(
+    one.posts().map(({ command, text }) => `${command.split(" ")[1]} ${text.slice(0, 13)}`),
+  ).toEqual([
+    "start Build 7026 is",
+    "send An install of",
+    "send There is no s",
+    "send An install of",
+    "send There is no s",
+  ]);
 });
 
 it("leaves no tick when it broke, and says so for the Board", () => {
@@ -670,6 +817,19 @@ describe("puts nothing in, and tells why,", () => {
       "it lacks changes that build 7000 has",
     ],
     [
+      "whose archive is gone",
+      (one: Mac) =>
+        NodeFS.rmSync(
+          NodePath.join(
+            one.nights,
+            "candidates",
+            commits.build,
+            `release/t3-${BUILD}-darwin-arm64.tar.gz`,
+          ),
+        ),
+      "its archive is not there",
+    ],
+    [
       "whose archive is another than was tried",
       (one: Mac) => one.candidate(commits.build, BUILD, "another build"),
       "its archive is not the one that was tried",
@@ -704,12 +864,24 @@ it("asks for the word to go where the nights stop before the push", () => {
   one.git("push", "-qf", "origin", "fork/main");
   one.at("06T06:40");
   expect(one.installs()).toHaveLength(1);
+  // Not before the night is known: what only waits goes with how the night went, in one message.
+  const early = mac();
+  early.git("push", "-qf", "origin", "before:fork/main");
+  early.git("update-ref", "refs/remotes/origin/fork/main", "fork/main");
+  put(NodePath.join(early.nights, "on"), "");
+  early.json("fork-night/2027-01-05/night.json", { state: "running", step: "build", run: "r1" });
+  put(NodePath.join(early.home, "run-status"), "running");
+  early.at("06T04:00");
+  expect(early.posts()).toEqual([]);
 });
 
 it("names what is gone since the install first, and asks about it", () => {
   const one = mac();
+  // No key: its loss is none.
+  put(NodePath.join(one.t3, "userdata/secrets/scratch.tmp"), "");
   one.at("06T06:40");
   one.ends("06T07:01", "SUCCESS", `installed ${BUILD}; our screens do not show`);
+  NodeFS.rmSync(NodePath.join(one.t3, "userdata/secrets/scratch.tmp"));
   NodeFS.rmSync(NodePath.join(one.t3, "userdata/secrets/peer-link-1.bin"));
   one.json("userdata/settings.json", {
     projectSettingsOverrides: { p1: { defaultRuntimeMode: "approval-required" } },
@@ -719,7 +891,7 @@ it("names what is gone since the install first, and asks about it", () => {
   db.close();
   one.at("06T07:10");
   expect(told(one)[0]).toMatch(
-    /^Gone since the install: the setting workflowsEnabled, the key peer-link-1\.bin, the sign-in of Phone s1\. Build 7026 is in since 07:01\. The installer says: installed \S+; our screens do not show\.\n/,
+    /^Gone since the install: the setting workflowsEnabled, the key peer-link-1\.bin, the sign-in of Phone s1, the sign-in of tablet s5, the sign-in of Run \?this\?\? now\? and then more words than the name of any de s7\. Build 7026 is in since 07:01\. The installer says: installed \S+; our screens do not show\.\n/,
   );
   expect(told(one)[0]).toMatch(
     /\*\*For you to decide:\*\* Something is gone since the install\. Shall an agent look into it now\?$/,
@@ -734,7 +906,8 @@ it("gives no list to an agent that may act unasked, and owes it to the next one"
     `Build 7026 is in since 07:01.\n\nNo list: the project of ${one.clone} is not on Supervised, and its agent must not read upstream's words otherwise.`,
   ]);
   expect(one.posts()[0]?.text).toContain(FOR_AGENT);
-  expect(one.read(".t3/fork-night/told")).toBe("");
+  // The next list begins at what ran before this build.
+  expect(one.read(".t3/fork-night/told")).toBe(`${commits.runs}\n`);
   const mode = (defaultRuntimeMode: string) => ({ defaultRuntimeMode });
   const list = (settings: Record<string, unknown>) => {
     const other = mac();
@@ -758,6 +931,11 @@ it("tells of a build that went in by hand, with its changes since the last list"
     /^Build 7026 went in by hand, before the morning did it\.\n\nT3 Code build 7026 \(before: 7000\): /,
   );
   expect(one.waits()).toBe(false);
+  // A list that changes.ts refuses is none, and what it said is told.
+  const lost = mac();
+  put(NodePath.join(lost.nights, "told"), "0".repeat(40));
+  installed(lost);
+  expect(told(lost)[0]).toMatch(/^Build 7026 is in since 07:01\.\n\nNo list: .*0000000/);
 });
 
 it("clears what killed trials left, but not under a night that runs, and nights of a month ago", () => {
@@ -790,6 +968,804 @@ it("clears what killed trials left, but not under a night that runs, and nights 
   expect(NodeFS.readdirSync(one.nights)).not.toContain("2026-12-03");
 });
 
+/** When a process began, as the installers' lock names it. */
+const beganOf = (pid: number): string =>
+  NodeChildProcess.execFileSync("/bin/ps", ["-o", "lstart=", "-p", String(pid)], {
+    encoding: "utf8",
+    env: { LC_ALL: "C", TZ: "UTC" },
+  })
+    .trim()
+    .replace(/ +/g, " ");
+const again = (time: string) =>
+  `--official --version ${BUILD} --until ${secondsAt(`2027-01-${time}`)}`;
+const IN = `installed ${BUILD}; our screens show`;
+const REPAIR = "When no agent works, run: ~/repos/t3code/scripts/fork/official.sh repair";
+const stateOf = (one: Mac, name: string) => one.read(`.t3/fork-night/${name}`);
+
+it("settles and tells after 22:00 what ended while this Mac slept", () => {
+  const failed = mac();
+  failed.at("06T09:50");
+  failed.ends("06T09:58", "FAILED", "the server did not answer");
+  failed.at("06T22:10");
+  expect(told(failed)).toEqual([
+    "Build 7026 did not go in: the server did not answer. Build 7000 runs as before.",
+  ]);
+  expect(stateOf(failed, "undone")).toBe(`${commits.build}\n`);
+  expect(failed.waits()).toBe(false);
+  expect(stateOf(failed, "install.json")).toBe("");
+  failed.at("07T06:40");
+  expect(failed.installs()).toHaveLength(1);
+
+  const went = mac();
+  went.at("06T09:50");
+  expect(JSON.parse(stateOf(went, "install.json"))).toMatchObject({
+    build: { commit: commits.build, version: BUILD },
+    from: { version: RUNS, commit: commits.runs },
+    tries: 1,
+    old: null,
+  });
+  went.ends("06T09:58", "SUCCESS", IN);
+  went.at("06T22:10");
+  expect(told(went)[0]).toMatch(
+    /^Build 7026 is in since 09:58\.\n\nT3 Code build 7026 \(before: 7000\): /,
+  );
+  expect(went.posts()[0]?.command).toContain("--title 2027-01-06: Build 7026 is in since 09:58 ");
+  expect(stateOf(went, "last")).toBe(`${BUILD}\n`);
+  expect(stateOf(went, "install.json")).toBe("");
+});
+
+it("names what an install lost, though it was started again in between and ended in another night", () => {
+  const one = mac();
+  one.at("06T09:50");
+  put(NodePath.join(one.work, "run/to"), `${BUILD}\n`);
+  NodeFS.rmSync(NodePath.join(one.t3, "userdata/secrets/peer-link-1.bin"));
+  one.at("06T10:00");
+  expect(one.installs()).toHaveLength(2);
+  NodeFS.rmSync(NodePath.join(one.work, "run"), { recursive: true });
+  one.ends("06T22:20", "SUCCESS", IN, true, BUILD, { pid: 7 });
+  one.at("06T22:30");
+  expect(told(one)[1]).toMatch(
+    /^Gone since the install: the key peer-link-1\.bin\. Build 7026 is in since 22:20\.\n/,
+  );
+});
+
+it("puts nothing in after the owner went back, though no tick saw the newer build run", () => {
+  const one = mac();
+  one.at("06T06:40");
+  one.ends("06T07:01", "SUCCESS", IN);
+  // Back on the old build before the next tick.
+  one.json("runtime/service-state.json", { activeVersion: RUNS });
+  one.at("06T07:10");
+  expect(one.installs()).toHaveLength(1);
+  expect(told(one)[0]).toMatch(/^Build 7026 went in at 07:01, and build 7000 runs now\.\n/);
+  expect(stateOf(one, "last")).toBe(`${BUILD}\n`);
+  expect(one.waits()).toBe(false);
+
+  // A build of the owner's own ran, and they went back from it: the installer keeps its name.
+  const hand = mac();
+  put(NodePath.join(hand.work, "previous/from"), "0.1.19-fork.20270105.7030.20270106020000\n");
+  hand.at("06T06:40");
+  hand.at("06T10:00");
+  expect(hand.installs()).toEqual([]);
+  expect(told(hand)[0]).toContain(
+    "waits for tomorrow: you went back to build 7000, so no night puts anything in until you install a newer one by hand.",
+  );
+});
+
+it("tells how an install ended at once, whatever is known of the night", () => {
+  const one = mac();
+  one.json("fork-night/2027-01-05/night.json", {
+    state: "running",
+    step: "build",
+    run: "r1",
+    notes: ["A note of the night."],
+  });
+  put(NodePath.join(one.home, "run-status"), "running");
+  one.at("06T06:40");
+  put(NodePath.join(one.work, "run/to"), `${BUILD}\n`);
+  one.ends("06T07:01", "FAILED", "T3 needs you: its new version does not answer");
+  one.at("06T07:10");
+  expect(told(one)).toEqual([
+    "Build 7026 is half in, and an agent must put that right now: T3 needs you: its new version does not answer.",
+  ]);
+  expect(NodeFS.existsSync(NodePath.join(one.nights, "t3-down"))).toBe(false);
+  // The night's own line follows when it is known, in the same thread.
+  one.at("06T07:20");
+  one.at("06T10:00");
+  expect(one.posts().slice(1)).toEqual([
+    {
+      command: "thread send th1 -",
+      text: expect.stringMatching(
+        /^Last night was not ready by 10:00, at build\.\n\nA note of the night\.\n\nNights: /,
+      ),
+    },
+  ]);
+});
+
+it("tells of an install that was cut off and does not start again, and leaves it after two more tries", () => {
+  const one = mac();
+  one.at("06T09:50");
+  put(NodePath.join(one.work, "run/to"), `${BUILD}\n`);
+  put(NodePath.join(one.home, "installer-refuses"), "");
+  one.at("06T10:00");
+  expect(told(one)).toEqual([
+    "Build 7026 was cut off on its way in, and its installer did not start again: another one runs.",
+  ]);
+  one.at("06T10:10");
+  expect(one.posts()).toHaveLength(1);
+  one.at("06T10:20");
+  expect(told(one)[1]).toBe(
+    `Build 7026 was cut off on its way in, and two more tries did not put it in: another one runs. No night tries it again. T3 is not as it was, and an agent must put that right now. ${REPAIR}`,
+  );
+  expect(stateOf(one, "undone")).toBe(`${commits.build}\n`);
+  expect([one.installs().length, one.waits()]).toEqual([1, false]);
+  one.at("06T10:30");
+  expect(one.posts()).toHaveLength(2);
+  // A start that comes about after all is no longer one that did not.
+  const later = mac();
+  later.at("06T09:50");
+  put(NodePath.join(later.work, "run/to"), `${BUILD}\n`);
+  put(NodePath.join(later.home, "installer-refuses"), "");
+  later.at("06T10:00");
+  NodeFS.rmSync(NodePath.join(later.home, "installer-refuses"));
+  later.at("06T10:10");
+  expect([later.installs().length, JSON.parse(stateOf(later, "install.json")).stuck]).toEqual([
+    2,
+    undefined,
+  ]);
+});
+
+it("starts again what a signal ended, twice at most, and holds nothing against the build until then", () => {
+  const one = mac();
+  one.at("06T06:40");
+  const stopped = (time: string, pid: number) =>
+    one.ends(time, "FAILED", "stopped before it finished; read the log", true, BUILD, {
+      signal: "TERM",
+      pid,
+    });
+  stopped("06T06:45", 11);
+  one.at("06T06:50");
+  expect(one.installs().slice(1)).toEqual([again("06T09:50")]);
+  expect([stateOf(one, "undone"), one.posts(), one.waits()]).toEqual(["", [], true]);
+  stopped("06T06:55", 12);
+  one.at("06T07:00");
+  expect(one.installs()).toHaveLength(3);
+  stopped("06T07:05", 13);
+  one.at("06T07:10");
+  one.at("06T07:20");
+  expect(one.installs()).toHaveLength(3);
+  expect(told(one)).toEqual([
+    "Build 7026 was cut off on its way in, and two more tries did not put it in. No night tries it again. Build 7000 runs as before.",
+  ]);
+  expect(stateOf(one, "undone")).toBe(`${commits.build}\n`);
+});
+
+it("takes a result for its own by its job and not by the clock, and no result of another build", () => {
+  // The clock was set back: the result is older than the start, and of another job than lay there.
+  const one = mac();
+  one.ends("05T07:00", "FAILED", "an older try", true, BUILD, { pid: 5 });
+  one.at("06T06:40");
+  one.at("06T06:50");
+  // What lay there at the start is not this start's.
+  expect([stateOf(one, "undone"), one.installs().length]).toEqual(["", 2]);
+  one.ends("06T06:30", "FAILED", "the server did not answer", true, BUILD, { pid: 99 });
+  one.at("06T07:00");
+  expect(told(one)).toEqual([
+    "Build 7026 did not go in: the server did not answer. Build 7000 runs as before.",
+  ]);
+  const other = mac();
+  other.at("06T06:40");
+  other.ends("06T07:01", "FAILED", "the server did not answer", true, RUNS.replace("7000", "7001"));
+  other.at("06T07:10");
+  expect([stateOf(other, "undone"), other.waits(), other.posts()]).toEqual(["", true, []]);
+  // Nor is what lay there the next start's, after a cut.
+  const cut = mac();
+  cut.at("06T06:40");
+  cut.ends("06T06:50", "FAILED", "T3 was in use", false, BUILD, { pid: 5 });
+  cut.at("06T07:00");
+  put(NodePath.join(cut.work, "run/to"), `${BUILD}\n`);
+  cut.at("06T07:10");
+  cut.at("06T07:20");
+  expect([cut.installs().length, told(cut)]).toEqual([
+    4,
+    ["Build 7026 was cut off on its way in; that is put right as soon as no agent works."],
+  ]);
+});
+
+it("ends an install that was started again and could not put T3 right, and one whose folder is gone", () => {
+  const one = mac();
+  one.at("06T09:50");
+  put(NodePath.join(one.work, "run/to"), `${BUILD}\n`);
+  one.at("06T10:00");
+  // The second job's repair failed: it touched nothing more, and T3 is still half in.
+  one.ends("06T10:05", "FAILED", "T3 needs you: its new version does not answer", false, BUILD, {
+    pid: 7,
+  });
+  one.at("06T10:10");
+  one.at("06T10:20");
+  expect(one.installs()).toHaveLength(2);
+  expect(told(one)[1]).toBe(
+    "Build 7026 is half in, and an agent must put that right now: T3 needs you: its new version does not answer.",
+  );
+  expect(stateOf(one, "undone")).toBe(`${commits.build}\n`);
+
+  const gone = mac();
+  gone.at("06T09:50");
+  gone.ends("06T09:55", "FAILED", "stopped before it finished", true, BUILD, { signal: "TERM" });
+  NodeFS.rmSync(NodePath.join(gone.nights, "candidates", commits.build, "candidate.json"));
+  gone.at("06T10:00");
+  expect(gone.installs()).toHaveLength(1);
+  expect(told(gone)).toEqual([
+    "Build 7026 was cut off on its way in and did not go in after that: the folder of the build is gone. Build 7000 runs as before.",
+  ]);
+});
+
+it("ends an install that was cut off as it finds T3: another's unfinished, or its own build in after all", () => {
+  const stopped = (one: Mac) => {
+    one.at("06T09:50");
+    one.ends("06T09:55", "FAILED", "stopped before it finished", true, BUILD, { signal: "TERM" });
+  };
+  const other = mac();
+  stopped(other);
+  put(NodePath.join(other.work, "run/to"), `${RUNS.replace("7000", "7001")}\n`);
+  other.at("06T10:00");
+  expect(other.installs()).toHaveLength(1);
+  expect(told(other)).toEqual([
+    `Build 7026 was cut off on its way in and did not go in after that: an install of build 7001 is unfinished. T3 is not as it was, and an agent must put that right now. ${REPAIR}`,
+  ]);
+  expect([stateOf(other, "undone"), other.waits()]).toEqual(["", true]);
+  // It ran, and the owner went on to another build: nothing is started over that.
+  const moved = mac();
+  stopped(moved);
+  put(NodePath.join(moved.work, "previous/from"), `${BUILD}\n`);
+  moved.at("06T10:00");
+  expect(moved.installs()).toHaveLength(1);
+  expect(told(moved)[0]).toMatch(
+    /^Build 7026 went in, though its installer did not finish it, and build 7000 runs now\.\n/,
+  );
+  expect([stateOf(moved, "last"), moved.waits()]).toEqual([`${BUILD}\n`, false]);
+  // It runs: one more start opens the app, whatever GitHub says, and a job that fails then ends it as found.
+  const runs = mac();
+  stopped(runs);
+  runs.json("runtime/service-state.json", { activeVersion: BUILD });
+  NodeFS.renameSync(NodePath.join(runs.home, "origin.git"), NodePath.join(runs.home, "gone.git"));
+  runs.at("06T10:00");
+  expect(runs.installs()).toHaveLength(2);
+  runs.ends("06T10:05", "FAILED", "its server does not answer now", false, BUILD, { pid: 8 });
+  runs.at("06T10:10");
+  expect(told(runs).at(-1)).toMatch(
+    /^Build 7026 runs, though its installer did not finish it\. Open the app if it is closed\. The installer says: its server does not answer now\.\n/,
+  );
+  // A first job that changed nothing left it to a hand.
+  const hand = mac();
+  hand.at("06T06:40");
+  hand.ends("06T06:50", "FAILED", "T3 was in use", false);
+  hand.json("runtime/service-state.json", { activeVersion: BUILD });
+  hand.at("06T07:00");
+  expect(told(hand)[0]).toMatch(/^Build 7026 went in by hand, before the morning did it\.\n/);
+  // A second one that changed nothing leaves the build to wait.
+  const idle = mac();
+  stopped(idle);
+  idle.at("06T10:00");
+  idle.ends("06T13:00", "FAILED", "T3 was in use until 13:00", false, BUILD, { pid: 8 });
+  idle.at("06T13:10");
+  expect(told(idle).at(-1)).toBe(
+    "Build 7026 was cut off on its way in and did not go in after that: T3 was in use until 13:00. Build 7000 runs as before.",
+  );
+  expect([stateOf(idle, "undone"), idle.waits()]).toEqual(["", true]);
+  // One that is not started again names what it lost all the same.
+  const lost = mac();
+  stopped(lost);
+  NodeFS.rmSync(NodePath.join(lost.t3, "userdata/secrets/peer-link-1.bin"));
+  NodeFS.renameSync(NodePath.join(lost.home, "origin.git"), NodePath.join(lost.home, "gone.git"));
+  lost.at("06T10:00");
+  expect(told(lost)[0]).toMatch(
+    /^Gone since the install: the key peer-link-1\.bin\. Build 7026 was cut off on its way in and did not go in after that: GitHub did not answer\. Build 7000 runs as before\.\n/,
+  );
+});
+
+it("drops no file outside the folder of the builds, whatever its own state names", () => {
+  const one = mac();
+  const install = {
+    build: { commit: "../../userdata", version: BUILD, sha256: "" },
+    from: { version: RUNS },
+    kept: [],
+    tries: 1,
+    at: 1,
+    old: null,
+    ended: { kind: "back", at: 1, night: "2027-01-05", gone: [] },
+  };
+  put(NodePath.join(one.t3, "userdata/candidate.json"), "the owner's");
+  put(NodePath.join(one.nights, "install.json"), JSON.stringify(install));
+  one.at("06T07:00");
+  expect(one.read(".t3/userdata/candidate.json")).toBe("the owner's");
+});
+
+it("names no build by a version that it cannot read, and keeps none as the newest that ran", () => {
+  const one = mac();
+  one.json("runtime/service-state.json", { activeVersion: "dev" });
+  one.at("06T06:40");
+  expect([one.installs(), stateOf(one, "last")]).toEqual([[], ""]);
+  one.at("06T10:00");
+  expect(told(one)).toEqual([
+    "Build 7026 is ready and waits for tomorrow: no clone noted the commit that dev was built from.\n\nNo list: nobody noted what ran before.",
+  ]);
+  const other = mac();
+  other.at("06T06:40");
+  other.ends("06T07:01", "FAILED", "the server did not answer");
+  other.json("runtime/service-state.json", { activeVersion: "dev" });
+  other.at("06T07:10");
+  expect(told(other)).toEqual([
+    "Build 7026 did not go in: the server did not answer. A build that nothing names runs now.",
+  ]);
+});
+
+it("starts no build again that went back, though its folder is there once more", () => {
+  const one = mac();
+  one.at("06T06:40");
+  one.ends("06T07:01", "FAILED", "the server did not answer");
+  one.at("06T07:10");
+  // As a kill between the note of the end and the drop would leave it.
+  one.candidate(commits.build, BUILD);
+  one.at("07T06:40");
+  one.at("07T10:00");
+  expect(one.installs()).toHaveLength(1);
+  expect(told(one)[1]).toContain(
+    "Build 7026 is ready and waits for tomorrow: no night puts it in again.",
+  );
+});
+
+it("says why a build waits only as far as a tick saw it", () => {
+  const busy = mac();
+  busy.holds(`${process.pid} ${beganOf(process.pid)}`);
+  busy.at("06T06:40");
+  busy.at("06T09:50");
+  busy.holds("");
+  busy.at("06T10:00");
+  expect(told(busy)[0]).toContain("waits for tomorrow: another install was at work.");
+  // A lock of an older checkout names the process alone.
+  const bare = mac();
+  bare.holds(`${process.pid}`);
+  bare.at("06T06:40");
+  expect(bare.installs()).toEqual([]);
+  // One that nobody can read is no leave to start.
+  const odd = mac();
+  put(NodePath.join(odd.home, "Library/Logs/T3 Code (Fork)/auto-install.lock"), "");
+  expect(tick(odd.home, "2027-01-06T06:40").status).toBe(1);
+  expect([odd.installs(), stateOf(odd, "t3-down")]).toEqual([
+    [],
+    expect.stringContaining("The job that reports the nights broke: "),
+  ]);
+  const late = mac();
+  noCandidate(late);
+  late.at("06T09:50");
+  late.candidate(commits.build, BUILD);
+  late.at("06T10:10");
+  expect(told(late)[0]).toContain(
+    "waits for tomorrow: it was not started, and no reason was noted.",
+  );
+  const unnamed = mac();
+  put(NodePath.join(unnamed.work, "stopped"), "");
+  unnamed.at("06T06:40");
+  expect(told(unnamed)[0]).toBe(
+    `An install of a build that nothing names is unfinished, and no night puts that right. ${REPAIR}`,
+  );
+  // A reason ends with the start that it kept back.
+  const freed = mac();
+  NodeFS.renameSync(NodePath.join(freed.home, "origin.git"), NodePath.join(freed.home, "gone.git"));
+  freed.at("06T06:40");
+  NodeFS.renameSync(NodePath.join(freed.home, "gone.git"), NodePath.join(freed.home, "origin.git"));
+  freed.at("06T06:50");
+  expect([
+    freed.installs().length,
+    JSON.parse(stateOf(freed, "2027-01-05/morning.json")).why,
+  ]).toEqual([1, undefined]);
+  // While an installer works, what it left half done is its own to end.
+  const working = mac();
+  working.holds(`${process.pid} ${beganOf(process.pid)}`);
+  put(NodePath.join(working.work, "run/to"), "0.1.19-fork.20270104.7001.1\n");
+  working.at("06T06:40");
+  expect([working.installs(), working.posts()]).toEqual([[], []]);
+});
+
+it("counts an install as running while a process of its dead holder's group lives", () => {
+  const one = mac();
+  const left = NodeChildProcess.spawnSync(
+    "/usr/bin/perl",
+    [
+      "-e",
+      'setpgrp(0, 0); my $kid = fork(); if ($kid) { print "$$ $kid"; exit 0 } close(STDOUT); sleep 60',
+    ],
+    { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+  );
+  const [leader = "", kid = ""] = left.stdout.split(" ");
+  one.holds(`${leader} Thu Jan 1 00:00:00 1970`);
+  one.at("06T06:40");
+  expect(one.installs()).toEqual([]);
+  process.kill(Number(kid), "SIGKILL");
+  NodeChildProcess.spawnSync("/bin/sh", [
+    "-c",
+    `while kill -0 ${Number(kid)} 2>/dev/null; do /bin/sleep 0.05; done`,
+  ]);
+  one.at("06T06:50");
+  expect(one.installs()).toHaveLength(1);
+});
+
+it("drops in silence an older build that what runs has, and tells no hand of it", () => {
+  const one = mac();
+  const older = RUNS.replace(/\d+$/, "20270104005900");
+  one.candidate(commits.runs, older);
+  one.at("06T01:00");
+  expect(
+    NodeFS.existsSync(NodePath.join(one.nights, "candidates", commits.runs, "candidate.json")),
+  ).toBe(false);
+  expect([one.posts(), one.waits()]).toEqual([[], true]);
+});
+
+it("gives an agent that may act unasked none of the words that this script did not write", () => {
+  const one = mac();
+  one.json("userdata/settings.json", { workflowsEnabled: true });
+  one.json("fork-night/2027-01-05/night.json", {
+    state: "held",
+    step: "gate",
+    run: "r1",
+    why: "two tests are red",
+    notes: ["A note of the night."],
+    question: "Which pins stay?",
+  });
+  one.at("06T06:40");
+  one.ends("06T07:01", "FAILED", "the server did not answer", true, BUILD, {
+    notes: ["A workflow was not copied."],
+  });
+  one.at("06T07:10");
+  const file = "~/.t3/fork-night/2027-01-05/night.json";
+  expect(told(one)[0]?.split("\n\n")).toEqual([
+    "Build 7026 did not go in: see ~/.t3/fork-install/result.json. Build 7000 runs as before. It notes: see ~/.t3/fork-install/result.json.",
+    `Last night stopped at gate: see ${file}.`,
+    `The night left notes: see ${file}.`,
+    `The night left a question for you: see ${file}.`,
+  ]);
+  expect(one.posts()[0]?.text).toContain(FOR_AGENT);
+  expect(one.posts()[0]?.text).not.toMatch(
+    /t3_question|two tests|A note|Which pins|did not answer|not copied/,
+  );
+  // On Supervised, all of them.
+  const full = mac();
+  full.json("fork-night/2027-01-05/night.json", {
+    state: "held",
+    step: "gate",
+    run: "r1",
+    why: "two tests are red",
+    notes: ["A note of the night."],
+    question: "Which pins stay?",
+  });
+  full.at("06T06:40");
+  full.ends("06T07:01", "FAILED", "the server did not answer", true, BUILD, {
+    notes: ["A workflow was not copied."],
+  });
+  full.at("06T07:10");
+  expect(told(full)[0]?.split("\n\n")).toEqual([
+    "Build 7026 did not go in: the server did not answer. Build 7000 runs as before. It notes: A workflow was not copied.",
+    "Last night stopped at gate: two tests are red.",
+    "A note of the night.",
+    "**For you to decide:** Which pins stay?",
+  ]);
+  // A refused start's words too, and the file that holds them.
+  const refused = mac();
+  refused.json("userdata/settings.json", { workflowsEnabled: true });
+  put(NodePath.join(refused.home, "installer-refuses"), "");
+  refused.at("06T09:50");
+  refused.at("06T10:00");
+  expect(told(refused)[0]?.split("\n\n")[0]).toBe(
+    "Build 7026 is ready and waits for tomorrow: see ~/.t3/fork-night/2027-01-05/morning.json.",
+  );
+  expect(JSON.parse(stateOf(refused, "2027-01-05/morning.json")).why.more).toBe("another one runs");
+  // A project that T3 deleted asks for nothing.
+  const deleted = mac();
+  const db = new NodeSqlite.DatabaseSync(deleted.database);
+  db.exec("UPDATE projection_projects SET deleted_at = '2026'");
+  db.close();
+  installed(deleted);
+  expect(told(deleted)[0]).toContain("No list: the project of ");
+});
+
+it("makes a new thread for someone else's words where the night's was not made on Supervised, or waits for an answer", () => {
+  const one = mac();
+  one.json("userdata/settings.json", { workflowsEnabled: true });
+  one.git("push", "-qf", "origin", "before:fork/main");
+  put(NodePath.join(one.nights, "on"), "nights: tue wed\n");
+  one.at("06T04:00");
+  expect(told(one)).toEqual([
+    `Build 7026 is ready, say go: fork/main is not pushed yet.\n\nNo list: the project of ${one.clone} is not on Supervised, and its agent must not read upstream's words otherwise.`,
+  ]);
+  // The owner puts the project on Supervised and pushes; the thread keeps the mode it was made with.
+  one.json("userdata/settings.json", {
+    workflowsEnabled: true,
+    defaultRuntimeMode: "approval-required",
+  });
+  one.says("Noted.", null, "assistant", { runtimeMode: "full-access" });
+  one.git("push", "-qf", "origin", "fork/main");
+  one.at("06T06:40");
+  one.ends("06T10:00", "FAILED", "T3 was in use until 10:00", false);
+  one.at("06T10:00");
+  const [, second, ...more] = one.posts();
+  expect(more).toEqual([]);
+  expect(second?.command).toContain("thread start ");
+  // What changed since it was told is told once more, now with its reason and the list.
+  expect(second?.text).toMatch(
+    /^Build 7026 is ready and waits for tomorrow: T3 was in use until 10:00\.\n\n\*\*What it brings\*\*\n\nT3 Code build 7026 /,
+  );
+  // Make looks for the owner's answer in the first.
+  expect(JSON.parse(stateOf(one, "2027-01-05/morning.json")).thread).toBe("th1");
+
+  // One that was made on Supervised takes it.
+  const same = mac();
+  same.git("push", "-qf", "origin", "before:fork/main");
+  put(NodePath.join(same.nights, "on"), "nights: tue wed\n");
+  same.at("06T04:00");
+  same.says(`You can talk to it now. (${commits.feature.slice(0, 11)})`);
+  same.git("push", "-qf", "origin", "fork/main");
+  same.at("06T06:40");
+  same.ends("06T10:00", "FAILED", "T3 was in use until 10:00", false);
+  same.at("06T10:00");
+  expect(same.posts()[1]?.command).toBe("thread send th1 -");
+
+  // A thread that was made otherwise heard of a cut; then the night ends with `more`.
+  const commands = (one: Mac) => one.posts().map(({ command }) => command.split(" ")[1]);
+  const then = (more: object, settings?: object) => {
+    const held = mac();
+    if (settings !== undefined) held.json("userdata/settings.json", settings);
+    const night = { state: "running", step: "build", run: "r1" };
+    held.json("fork-night/2027-01-05/night.json", night);
+    put(NodePath.join(held.home, "run-status"), "running");
+    held.at("06T06:40");
+    put(NodePath.join(held.work, "run/to"), `${BUILD}\n`);
+    held.at("06T06:50");
+    held.says("Noted.", null, "assistant", { runtimeMode: "full-access" });
+    held.json("fork-night/2027-01-05/night.json", { ...night, ...more });
+    held.at("06T07:00");
+    return commands(held);
+  };
+  // A reason alone is someone else's words, and so are a note and a question alone.
+  for (const more of [
+    { state: "held", why: "two tests are red" },
+    { state: "held", notes: ["A note of the night."] },
+    { state: "nothing", question: "Which pins stay?" },
+  ])
+    expect(then(more)).toEqual(["start", "start"]);
+  // Where the project is not on Supervised either, a new thread would be no better.
+  expect(then({ state: "held", why: "two tests are red" }, { workflowsEnabled: true })).toEqual([
+    "start",
+    "send",
+  ]);
+  // And so is a list alone.
+  const listed = mac();
+  noCandidate(listed);
+  listed.git("push", "-qf", "origin", "before:fork/main");
+  put(NodePath.join(listed.nights, "on"), "nights: tue wed\n");
+  listed.json("fork-night/2027-01-05/night.json", { state: "running", step: "build", run: "r1" });
+  put(NodePath.join(listed.home, "run-status"), "interrupted");
+  listed.at("06T04:00");
+  listed.says("Noted.", null, "assistant", { runtimeMode: "full-access" });
+  listed.candidate(commits.build, BUILD);
+  listed.at("06T04:10");
+  expect(commands(listed)).toEqual(["start", "start"]);
+  expect(told(listed)[1]).toMatch(/^Build 7026 is ready, say go: .*\n\n\*\*What it brings\*\*\n/);
+
+  const waiting = mac();
+  installed(waiting);
+  // Its agent asked with a question of its own, which a message would answer.
+  waiting.says("", "run-1", "assistant", { pendingRequestCount: 1 });
+  for (const time of ["06T07:20", "06T07:30", "06T07:40"]) waiting.at(time);
+  expect(waiting.posts()).toHaveLength(1);
+  put(NodePath.join(waiting.work, "stopped"), "");
+  waiting.at("06T07:50");
+  expect(waiting.posts()).toHaveLength(2);
+  expect(waiting.posts()[1]?.command).toContain("thread start ");
+  // A thread that T3 does not show any more gets none either.
+  const shown = mac();
+  installed(shown);
+  NodeFS.rmSync(NodePath.join(shown.home, "show.json"));
+  put(NodePath.join(shown.work, "stopped"), "");
+  shown.at("06T07:20");
+  expect(shown.posts()[1]?.command).toContain("thread start ");
+});
+
+it("holds the short version to the list in a thread of an earlier night, and quotes it only on Supervised", () => {
+  const one = mac();
+  one.at("06T09:50");
+  one.ends("06T21:40", "SUCCESS", IN);
+  one.at("06T21:50");
+  one.says("- All is better");
+  one.at("06T22:00");
+  expect(one.posts()[1]).toEqual({
+    command: "thread send th1 -",
+    text: expect.stringMatching(/^This does not hold against the list:\n\nno commit at the end of/),
+  });
+  const open = mac();
+  installed(open);
+  open.says("- All is better", null, "assistant", { runtimeMode: "full-access" });
+  open.at("06T07:20");
+  expect(open.posts()[1]?.text).toBe(
+    "There is no short version: the agent's did not hold against the list, and this thread is not on Supervised. The list in the first message stands.\n\nFor the agent: answer only that it is noted.",
+  );
+});
+
+it("tells of a night that was held back, with its question, though this Mac slept until the next one", () => {
+  const one = mac();
+  one.json("fork-night/2027-01-05/night.json", {
+    state: "held",
+    step: "gate",
+    run: "r1",
+    why: "two tests are red",
+    question: "Which pins stay?",
+  });
+  one.at("06T02:00");
+  expect(one.posts()).toEqual([]);
+  one.at("06T23:00");
+  expect(told(one)).toEqual([
+    "The night of 2027-01-05 stopped at gate: two tests are red.\n\n**For you to decide:** Which pins stay?",
+  ]);
+  expect(one.posts()[0]?.command).toContain(
+    "--title 2027-01-05: The night of 2027-01-05 stopped at gate ",
+  );
+  // The first half looks there for the owner's answer.
+  expect(JSON.parse(stateOf(one, "2027-01-05/morning.json")).thread).toBe("th1");
+  one.at("06T23:10");
+  expect(one.posts()).toHaveLength(1);
+});
+
+it("makes no second thread for a message that T3 took and did not answer in time", () => {
+  const one = mac();
+  put(NodePath.join(one.home, "t3-is-slow"), "");
+  installed(one);
+  expect(stateOf(one, "t3-down")).toBe("Build 7026 is in since 07:01.\nT3 took too long\n");
+  NodeFS.rmSync(NodePath.join(one.home, "t3-is-slow"));
+  put(
+    NodePath.join(one.home, "threads.json"),
+    JSON.stringify([
+      { threadId: "th8", title: "2027-01-05: Build 7026 went in by hand" },
+      { threadId: "th9", title: "2027-01-05: Build 7026 is in since 07:01" },
+    ]),
+  );
+  one.at("06T07:20");
+  expect(one.posts()).toHaveLength(1);
+  expect(JSON.parse(stateOf(one, "2027-01-05/morning.json"))).toMatchObject({
+    thread: "th9",
+    asked: { thread: "th9", from: commits.runs, to: commits.build },
+  });
+  expect([stateOf(one, "t3-down"), stateOf(one, "install.json")]).toEqual(["", ""]);
+});
+
+it("ends a fetch that GitHub does not answer, and goes on", () => {
+  const one = mac();
+  const bin = NodePath.join(one.home, "bin");
+  put(NodePath.join(bin, "ssh"), `#!/bin/sh\n/bin/sleep 20\n: >"$HOME/ssh-ended"\n`, 0o755);
+  one.git("remote", "set-url", "origin", "ssh://nowhere.invalid/fork.git");
+  // No night's claim to ask GitHub for.
+  NodeFS.rmSync(NodePath.join(one.night, "night.json"));
+  const env = { PATH: `${bin}:${process.env["PATH"]}`, T3_FORK_FETCH_LIMIT: "500" };
+  expect(tick(one.home, "2027-01-06T06:40", env)).toEqual({ status: 0, stderr: "" });
+  expect(NodeFS.existsSync(NodePath.join(one.home, "ssh-ended"))).toBe(false);
+  expect(one.installs()).toEqual([]);
+  expect(JSON.parse(stateOf(one, "2027-01-05/morning.json")).why).toEqual({
+    own: "GitHub did not answer",
+    build: commits.build,
+  });
+});
+
+it("clears nothing while a trial holds the nights, and breaks on a lock that nobody can take", () => {
+  const one = mac();
+  const folder = NodePath.join(one.night, "trial");
+  NodeFS.mkdirSync(folder, { recursive: true });
+  // A trial's server, which this must not end.
+  const server = NodeChildProcess.spawn("/bin/sleep", ["60"], { stdio: "ignore" });
+  const pid = server.pid ?? 0;
+  try {
+    put(NodePath.join(folder, "pid"), `${pid} ${beganOf(pid)}`);
+    const lock = new NodeSqlite.DatabaseSync(NodePath.join(one.nights, "trial.lock"));
+    lock.exec("BEGIN EXCLUSIVE");
+    one.at("06T10:00");
+    lock.close();
+    expect(NodeFS.existsSync(folder)).toBe(true);
+    expect(NodeChildProcess.spawnSync("/bin/kill", ["-0", String(pid)]).status).toBe(0);
+  } finally {
+    server.kill("SIGKILL");
+  }
+  // No trial holds a lock that is no database: SQLite says so with another code than busy.
+  const broken = mac();
+  put(NodePath.join(broken.nights, "trial.lock"), "no database ".repeat(400));
+  expect(tick(broken.home, "2027-01-06T10:00").status).toBe(1);
+  expect(stateOf(broken, "t3-down")).toContain("The job that reports the nights broke: ");
+  expect(stateOf(broken, "tick")).toBe("");
+});
+
+describe("the claim between the Macs", () => {
+  /** Puts a claim on the made-up GitHub, as a night or the other Mac would. */
+  const claims = (one: Mac, ...lines: string[]) => {
+    const tree = one.git("hash-object", "-w", "-t", "tree", "/dev/null").trim();
+    const message = ["upgrade-claim", "", ...lines].join("\n");
+    const commit = one.git("commit-tree", tree, "-m", message).trim();
+    one.git("push", "-qf", "origin", `${commit}:refs/fork/upgrade-claim`);
+  };
+  const claimOf = (one: Mac): string => {
+    const shown = NodeChildProcess.spawnSync(
+      "git",
+      ["log", "-1", "--format=%b", "refs/fork/upgrade-claim"],
+      { cwd: NodePath.join(one.home, "origin.git"), encoding: "utf8" },
+    );
+    return shown.status === 0 ? shown.stdout.trim() : "none";
+  };
+  const upgrade = ["base: v1", "fork-main: abc", "target: v2", "role: upgrader"];
+
+  it("ends with the night that took it, and names what is not proved until a build with it runs", () => {
+    const one = mac();
+    const unproven = `unproven: ${commits.build} ${secondsAt("2027-01-06T01:00")}`;
+    one.json("fork-night/2027-01-05/night.json", { state: "running", step: "build", run: "r1" });
+    put(NodePath.join(one.home, "run-status"), "running");
+    claims(one, ...upgrade, "run: r1", unproven);
+    one.at("06T02:00");
+    expect(claimOf(one)).toContain("target: v2");
+    one.json("fork-night/2027-01-05/night.json", {
+      state: "candidate",
+      step: "candidate",
+      run: "r1",
+    });
+    one.at("06T02:10");
+    expect(claimOf(one)).toBe(`run: r1\n${unproven}`);
+    expect(JSON.parse(stateOf(one, "2027-01-05/morning.json")).released).toBe(RUNS);
+    // GitHub is asked once for a night and a version.
+    claims(one, ...upgrade, "run: r1", unproven);
+    one.at("06T02:20");
+    expect(claimOf(one)).toContain("target: v2");
+    // The build goes in, and what the night pushed is proved.
+    put(
+      NodePath.join(one.home, "repos/t3code/.git/fork-builds"),
+      `${RUNS} ${commits.runs}\n${BUILD} ${commits.build}\n`,
+    );
+    one.at("06T06:40");
+    expect(claimOf(one)).toContain("target: v2");
+    one.ends("06T07:01", "SUCCESS", IN);
+    one.at("06T07:10");
+    expect(claimOf(one)).toBe("none");
+    expect(JSON.parse(stateOf(one, "2027-01-05/morning.json")).released).toBe(BUILD);
+  });
+
+  it("is never another Mac's to end, nor a night's that still runs, and is asked for again where GitHub refused", () => {
+    const other = mac();
+    claims(other, ...upgrade, "run: r9");
+    other.at("06T02:00");
+    expect(claimOf(other)).toContain("run: r9");
+    const runs = mac();
+    runs.json("fork-night/2027-01-05/night.json", { state: "running", step: "build", run: "r1" });
+    put(NodePath.join(runs.home, "run-status"), "waiting");
+    claims(runs, ...upgrade, "run: r1");
+    runs.at("06T02:00");
+    expect(claimOf(runs)).toContain("target: v2");
+    // By 10:00 it is over, whatever it says.
+    runs.at("06T10:00");
+    expect(claimOf(runs)).toBe("none");
+
+    const refused = mac();
+    claims(refused, ...upgrade, "run: r1");
+    NodeFS.renameSync(
+      NodePath.join(refused.home, "origin.git"),
+      NodePath.join(refused.home, "gone.git"),
+    );
+    refused.at("06T02:00");
+    expect(
+      JSON.parse(stateOf(refused, "2027-01-05/morning.json") || "{}").released,
+    ).toBeUndefined();
+    expect(stateOf(refused, "tick")).not.toBe("");
+    NodeFS.renameSync(
+      NodePath.join(refused.home, "gone.git"),
+      NodePath.join(refused.home, "origin.git"),
+    );
+    refused.at("06T02:10");
+    expect(claimOf(refused)).toBe("none");
+  });
+});
+
 it("installs with the real installer, from a candidate's folder laid out like a checkout", async () => {
   const made = template();
   try {
@@ -809,6 +1785,10 @@ it("installs with the real installer, from a candidate's folder laid out like a 
     );
     put(NodePath.join(clone, ".git/fork-builds"), `${OLD.fork} ${commits.runs}\n`);
     NodeFS.mkdirSync(NodePath.join(box.t3, "userdata/secrets"));
+    NodeChildProcess.execFileSync("/usr/bin/sqlite3", [
+      `${box.t3}/userdata/statev2.sqlite`,
+      "CREATE TABLE auth_sessions (session_id, client_label, client_device_type, revoked_at, expires_at)",
+    ]);
     const env = {
       PATH: `${box.repo}/bin:${process.env["PATH"]}`,
       T3_FORK_TOOLS_DIR: `${box.repo}/bin`,
