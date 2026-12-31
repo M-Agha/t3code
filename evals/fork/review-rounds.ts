@@ -279,10 +279,15 @@ export default workflow(
           : !risky && round > 1 && entry.answeredIn === round - 1,
       );
       const highest = entries.filter((entry) => entry.reviewer === reviewer).length;
+      // With nothing fixed or answered since its last read, there is no fix range: the whole change.
+      const from =
+        last === undefined || (last.head === head && carried.length === 0)
+          ? change.base
+          : last.head;
       const rounds =
         last === undefined && carried.length === 0
           ? "none"
-          : roundsText(round, reviewer, `${last?.head ?? change.base}..${head}`, highest, carried);
+          : roundsText(round, reviewer, `${from}..${head}`, highest, carried);
       const values: Record<string, string> = {
         ROUNDS: rounds,
         BASE: change.base,
@@ -343,9 +348,11 @@ export default workflow(
         returns: Gate,
         quiet: "6 hours",
         brief: [
-          `Review of "${change.title}", round ${round}: the fixes are in, and ${next.join(" and ")} read${next.length === 1 ? "s" : ""} next. Your word first.`,
+          `Review of "${change.title}", round ${round}: ${last.length === 0 ? "" : "the fixes are in, and "}${next.join(" and ")} read${next.length === 1 ? "s" : ""} next. Your word first.`,
           "",
-          `Fix range: \`git diff ${from}..${head}\` in ${change.repo}. Workflow run ${run.id}.`,
+          last.length === 0
+            ? `Nothing was found or fixed in this round. A reviewer called the change risky, so it needs a round of both, at ${head} in ${change.repo}. Workflow run ${run.id}.`
+            : `Fix range: \`git diff ${from}..${head}\` in ${change.repo}. Workflow run ${run.id}.`,
           "",
           ...last.map((entry) => `- ${stateOf(entry)}`),
           "",
@@ -444,6 +451,9 @@ export default workflow(
           notes.push(
             `${by}, round ${round}: ${report.verdict}, thread ${thread}, ${kept.outcome === "done" ? path : `not written: ${kept.reason}`}`,
           );
+          if (kept.outcome === "failed") {
+            gaps.push(`${by}'s report of round ${round} is in no file, only in its thread`);
+          }
           for (const text of report.other) gaps.push(`${by}, round ${round}, wrote: ${text}`);
           if (report.kind === "risky" && !risky) {
             risky = true;
@@ -497,6 +507,9 @@ export default workflow(
           if (entry === undefined || entry.finding.level === "pre-existing") {
             gaps.push(`${by}, round ${round}, has ${id} open: ${why}`);
           } else if (!open.includes(entry)) reopen(entry, why);
+        }
+        if (reviews.length > 1 && reviews.every(({ reviewer, by }) => by !== reviewer)) {
+          gaps.push(`both reviews of round ${round} are Fable's, one opinion twice`);
         }
         if (reviews.every(({ report }) => report === undefined)) {
           return end("incomplete", `no reviewer was reached in round ${round}`);
@@ -584,7 +597,9 @@ export default workflow(
             `the input ends it after round 1's fixes; real faults: ${real.map(({ id }) => id).join(", ") || "none"}`,
           );
         }
-        next = risky ? REVIEWERS : [change.rereader ?? heaviest(real)];
+        // Round 3 is round 2's reader again: another would be asked about what round 2 closed.
+        if (risky) next = REVIEWERS;
+        else if (round === 1) next = [change.rereader ?? heaviest(real)];
         const stopped = yield* gate(round, from, next);
         if (stopped !== undefined) return stopped;
       }
@@ -597,8 +612,11 @@ export default workflow(
     );
     const list = (lines: ReadonlyArray<string>) =>
       lines.length === 0 ? ["- none"] : lines.map((line) => `- ${line}`);
-    // A run nobody hears of is the lost handoff this replaces, so every ending is told.
-    yield* agent.try("report", {
+    // Every ending returns, so `t3 workflow list` shows each as completed; the tag says which it was.
+    yield* tags(["review", risky ? "risky" : "ordinary", ended.result]);
+    // A run nobody hears of is the lost handoff this replaces: not `agent.try`, so a report that does
+    // not arrive leaves the run paused, where the list shows it and `resume` sends it again.
+    yield* agent("report", {
       thread: { threadId: change.lead },
       brief: [
         `Review of "${change.title}": ${ended.result}. ${ended.why}`,

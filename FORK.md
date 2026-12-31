@@ -2359,9 +2359,8 @@ instead of the lead thread starting and closing each review by hand.
 - **Raising its version** strands an open run at the next server start: see the header.
 - **Tests:** `evals/fork/review-rounds.test.ts` drives it in the real engine, through
   `evals/workflow-authoring/grade.ts`, with real git and stand-in agents. A builder whose own turn is still running
-  is covered where the message is queued, on the real thread store: `runtimeLayer.test.ts` (server),
-  "queues steps behind their thread's own running turn, and collects a result", a fork case in an
-  upstream file. Not covered: every `quiet`, which the stand-ins never see; without it, an agent that
+  is covered where the message is queued, on the real thread store: `runtimeLayer.fork.test.ts` (server),
+  "queues steps behind their thread's own running turn, and collects a result". Not covered: every `quiet`, which the stand-ins never see; without it, an agent that
   ends a turn to wait is asked for its result at once.
 - **One open run per lead**, while on trial: see the header. Keeping it for more needs a gate that can
   tell two runs' answers apart.

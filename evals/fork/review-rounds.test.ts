@@ -9,7 +9,7 @@ import * as NodePath from "node:path";
 
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { afterAll, expect, it } from "vite-plus/test";
+import { afterAll, expect, it, vi } from "vite-plus/test";
 
 import {
   BUNDLED_CLAUDE_MODEL_CATALOG,
@@ -24,8 +24,9 @@ const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "review-rounds-")
 afterAll(() => NodeFS.rmSync(root, { recursive: true, force: true }));
 // A restarted engine finds its open runs at its next look at its messages, 10 seconds apart on a server.
 process.env.ENTITY_MESSAGE_POLL_INTERVAL = "200 millis";
-// Each case waits on git and the engine, not the processor, so they run side by side; only the one
-// that changes the environment runs alone.
+// Two at once take no longer in all than the runner's five, and each case then ends in 2 s in place
+// of 6, far from the runner's limit on a busy Mac. The one that changes the environment runs alone.
+vi.setConfig({ maxConcurrency: 2 });
 const test = it.concurrent;
 
 const git = (cwd: string, ...args: ReadonlyArray<string>) =>
@@ -89,6 +90,8 @@ interface Scenario {
   readonly fails?: (nth: number) => Partial<AgentResult> | undefined;
   /** The lead's word before a re-review, over "go" at the head it was given. */
   readonly gate?: ((repo: string, round: number) => object | undefined) | undefined;
+  /** How the lead's turn on the last message ends, when not well. */
+  readonly told?: Partial<AgentResult>;
 }
 const BRIEF = "{{BASE}}...{{HEAD}} is {{KIND}}.\nEarlier rounds: {{ROUNDS}}";
 const answered = (outcome: string) => (ids: ReadonlyArray<string>) =>
@@ -109,7 +112,7 @@ const change = (scenario: Scenario) => {
     const said = (output: object | undefined): Partial<AgentResult> =>
       // The schema of the workflow is what checks these plain objects.
       output === undefined ? LIMIT : { output: output as NonNullable<AgentResult["output"]> };
-    if (job === "report") return { reply: "noted" };
+    if (job === "report") return scenario.told ?? { reply: "noted" };
     if (job === "review") return said(scenario.review(round, turn.origin.step));
     if (job === "gate") {
       const go = { decision: "go", head: git(repo, "rev-parse", "HEAD"), evidence: "my faults" };
@@ -166,6 +169,7 @@ interface Seen {
   /** The steps that ran an agent, by round; a step tried twice is there twice. */
   readonly steps: ReadonlyArray<string>;
   readonly turn: (step: string) => AgentTurnInput;
+  readonly tags: ReadonlyArray<string> | undefined;
   readonly result: { result: string; why: string; head: string; rounds: ReadonlyArray<string> };
 }
 /** The run's end, read once it has ended; the problem when it does not end by completing. */
@@ -176,16 +180,21 @@ const ending = Effect.fn(function* (
   one: Change,
 ) {
   const run = Option.getOrUndefined(
-    yield* workflows
-      .waitFor(runId, ({ status }) => ["completed", "stopped", "paused"].includes(status))
-      .pipe(Effect.timeoutOption("45 seconds")),
+    yield* (
+      workflows
+        .waitFor(runId, ({ status }) => ["completed", "stopped", "paused"].includes(status))
+        // Before the runner's own 60 s, so a run that hangs is reported with the state it hangs in.
+        .pipe(Effect.timeoutOption("50 seconds"))
+    ),
   );
   if (run?.status !== "completed") return `it is ${run?.status}: ${run?.detail}`;
   const turns = world.turns.filter(one.owns);
+  const { run: ended } = yield* workflows.get(runId);
   const seen: Seen = {
     steps: turns.map((turn) => turn.origin.step).toSorted(byRound),
     turn: (name) => turns.find((turn) => turn.origin.step === name)!,
-    result: (yield* workflows.get(runId)).run.result as Seen["result"],
+    result: ended.result as Seen["result"],
+    tags: ended.tags,
   };
   return seen;
 });
@@ -230,24 +239,22 @@ const play = async (scenario: Scenario) => {
 const PASSED_AT_ONCE = ["review-1-Mythos", "review-1-Opus", "report"];
 
 test("passes a change with no findings after one round, and tells the lead once", async () => {
-  const { steps, turn, result, base, heads, repo } = await play({ review: () => report() });
+  const { steps, turn, result, base, heads, repo, tags } = await play({ review: () => report() });
   expect(steps).toEqual(PASSED_AT_ONCE);
   expect(result).toMatchObject({ result: "passed", why: "passed in 1 rounds", head: heads[0] });
   expect(turn("review-1-Mythos").model?.model).toBe("claude-mythos-5-2");
+  // By an alias, which the server's catalog resolves to its newest Opus.
+  expect(
+    resolveClaudeModelSlug(BUNDLED_CLAUDE_MODEL_CATALOG, turn("review-1-Opus").model!.model),
+  ).toMatch(/^claude-opus-/);
   expect(turn("review-1-Opus").project).toBe("/project");
+  expect(tags).toEqual(["review", "ordinary", "passed"]);
   const { prompt } = turn("review-1-Opus");
   expect(prompt).toContain(`${base}...${heads[0]} is ordinary.\nEarlier rounds: none\n`);
   expect(prompt).toContain("Work in a clone of your own.");
   expect(prompt).toContain("Your labels are P1, P2");
   expect(turn("report").thread).toBe(`lead-${repo}`);
   expect(turn("report").prompt).toContain(`Review of "${repo}": passed.`);
-});
-
-test("asks for the newest Opus, which the server's catalog knows by that alias", async () => {
-  const { turn } = await play({ review: () => report() });
-  expect(
-    resolveClaudeModelSlug(BUNDLED_CLAUDE_MODEL_CATALOG, turn("review-1-Opus").model!.model),
-  ).toMatch(/^claude-opus-/);
 });
 
 test("fixes findings that are no real fault and starts no new round", async () => {
@@ -301,6 +308,56 @@ test("sends an ordinary change's fixes back to one reviewer, with both reviewers
   expect(again).toContain("P1 [blocker] file:1: a blocker here. Fix: mend it. Outcome: fixed");
   expect(again).toMatch(/M1 \[should\].*\(Mythos's finding\)/);
   expect(result.why).toBe("passed in 2 rounds");
+});
+
+test.each([
+  ["Opus with more of them", 1, 2, "review-2-Opus"],
+  ["Mythos on a tie", 1, 1, "review-2-Mythos"],
+])("sends real faults without a blocker back to %s", async (_, mythos, opuses, reader) => {
+  const { steps } = await play({
+    review: (round, step) =>
+      round === 1
+        ? report({ findings: Array(opus(step) ? opuses : mythos).fill(finding("should")) })
+        : report({ earlier: resolved("M1", "P1", "P2") }),
+  });
+  expect(steps.filter((step) => step.startsWith("review-2"))).toEqual([reader]);
+});
+
+test("keeps round 2's reader for round 3, whoever wrote what is still open", async () => {
+  const { steps, turn, result } = await play({
+    // Opus has more real faults in round 1; only Mythos's is open after round 2.
+    review: (round, step) => {
+      if (round === 1) return report({ findings: opus(step) ? [REAL, REAL] : [REAL] });
+      return round === 2
+        ? report({
+            verdict: "CHANGES",
+            earlier: [...resolved("P1", "P2"), { id: "M1", status: "open", why: "half done" }],
+          })
+        : report({ earlier: resolved("M1") });
+    },
+  });
+  expect(steps.filter((step) => step.startsWith("review-3"))).toEqual(["review-3-Opus"]);
+  expect(turn("review-3-Opus").prompt).not.toContain("P1 [");
+  // The finding is Mythos's; the line is the one reader's.
+  expect(result.rounds[2]).toBe("round 2, Opus: M1 blocker fixed");
+  // `CHANGES` for a finding still open is no gap.
+  expect(result.why).toBe("passed in 3 rounds");
+});
+
+test("reads the commit a branch stood at, not where the fixes move it", async () => {
+  const { turn, heads } = await play({ input: { head: "main" }, review: TWO_ROUNDS });
+  expect(turn("review-2-Opus").prompt).toContain(`git diff ${heads[0]}..${heads[1]}`);
+});
+
+test("tells a reviewer that joins in round 2 what was found before it", async () => {
+  const { turn, base, heads } = await play({
+    input: { rereader: "Mythos" },
+    review: (round, step) => (round === 1 && !opus(step) ? undefined : TWO_ROUNDS(round, step)),
+  });
+  const { prompt } = turn("review-2-Mythos");
+  expect(prompt).toContain(`git diff ${base}..${heads[1]}`);
+  expect(prompt).toContain("Your highest label so far is none.");
+  expect(prompt).toContain("P1 [blocker]");
 });
 
 test("lets the input name who reads again", async () => {
@@ -357,6 +414,14 @@ test.each<[string, Scenario["gate"], string]>([
   [
     "names a commit the checkout is not at",
     (repo) => ({ decision: "go", head: git(repo, "rev-parse", "HEAD~1"), evidence: "" }),
+    "the lead's head",
+  ],
+  [
+    "names a head that dropped the fixes",
+    (repo) => {
+      git(repo, "reset", "-q", "--hard", "HEAD~1");
+      return { decision: "go", head: git(repo, "rev-parse", "HEAD"), evidence: "" };
+    },
     "the lead's head",
   ],
 ])("reads nothing again when the lead %s", async (_, gate, why) => {
@@ -426,7 +491,7 @@ test("reads a risky change with both reviewers every round, past round 3", async
 });
 
 test("treats a change as risky once a reviewer calls it that", async () => {
-  const { steps, turn, result, heads } = await play({
+  const { steps, turn, result, heads, base } = await play({
     review: (round, step) =>
       round === 1 ? TWO_ROUNDS(round, step) : report({ kind: "risky", earlier: resolved("P1") }),
   });
@@ -445,6 +510,10 @@ test("treats a change as risky once a reviewer calls it that", async () => {
   expect(turn("review-3-Mythos").prompt).toContain("is risky.");
   // From the head Mythos last read, in round 1, not from round 2's.
   expect(turn("review-3-Mythos").prompt).toContain(`git diff ${heads[0]}..${heads[1]}`);
+  // Opus has read up to this head and was told of no fix since, so it reads the whole change.
+  expect(turn("review-3-Opus").prompt).toContain(`git diff ${base}..${heads[1]}`);
+  expect(turn("gate-2").prompt).toContain("called the change risky");
+  expect(turn("gate-2").prompt).not.toContain("git diff");
   expect(result.result).toBe("passed");
 });
 
@@ -673,6 +742,39 @@ test("has Fable stand in for a reviewer at its usage limit, and says so", async 
   expect(turn("report").prompt).toContain("Mythos was not reached in round 1");
 });
 
+test("does not pass on two reviews that are both the stand-in's", async () => {
+  const { result } = await play({
+    review: (_, step) => (step.endsWith("stand-in") ? report() : undefined),
+  });
+  expect(result).toMatchObject({
+    result: "incomplete",
+    why: "both reviews of round 1 are Fable's, one opinion twice",
+  });
+});
+
+test("does not pass when a report could not be written", async () => {
+  const { result, tags } = await play({
+    input: { reports: "/dev/null/reports" },
+    review: () => report(),
+  });
+  expect(result.result).toBe("incomplete");
+  expect(result.why).toContain("Mythos's report of round 1 is in no file");
+  expect(tags).toContain("incomplete");
+});
+
+test("stays paused, for all to see, when its last message does not reach the lead", async () => {
+  const one = change({ review: () => report(), told: DIED });
+  await drive([one], (world) =>
+    world.server((workflows) =>
+      Effect.gen(function* () {
+        const ended = yield* ending(workflows, world, yield* one.start(workflows), one);
+        expect(ended).toMatch(/^it is paused: /);
+        return [];
+      }),
+    ),
+  );
+});
+
 test("never passes with a reviewer nobody stood in for", async () => {
   const one = await play({
     review: (_, step) => (step.includes("Mythos") ? undefined : report()),
@@ -684,6 +786,15 @@ test("never passes with a reviewer nobody stood in for", async () => {
   const none = await play({ review: () => undefined });
   expect(none.result.why).toBe("no reviewer was reached in round 1");
   expect(none.steps).toContain("report");
+});
+
+test("passes on a nit left as it is, with nothing to commit", async () => {
+  const { result, heads } = await play({
+    review: (_, step) => report({ findings: opus(step) ? [finding("nit")] : [] }),
+    answers: answered("left"),
+    build: (repo) => git(repo, "rev-parse", "HEAD"),
+  });
+  expect(result).toMatchObject({ result: "passed", head: heads[0] });
 });
 
 const ONE_CHECK = (round: number, step: string) =>
