@@ -7,7 +7,7 @@ import * as NodeURL from "node:url";
 
 import { expect, it } from "vite-plus/test";
 
-import { commits, gitIn, nightOf, put, TARGET } from "./overnight.testing.ts";
+import { commits, gitIn, nightOf, ORIGIN, put, TARGET } from "./overnight.testing.ts";
 
 const SETUP = NodeURL.fileURLToPath(new URL("./nights-setup.ts", import.meta.url));
 const LAUNCHCTL = `#!/bin/sh
@@ -32,6 +32,7 @@ const freshMac = () => {
   const upstream = NodePath.join(home, "upstream.git");
   gitIn(home)("clone", "-q", "--bare", main, upstream);
   gitIn(main)("remote", "set-url", "upstream", upstream);
+  gitIn(NodePath.join(home, ORIGIN))("symbolic-ref", "HEAD", "refs/heads/main");
   NodeFS.rmSync(nights, { recursive: true });
   NodeFS.mkdirSync(nights);
   const file = NodePath.join(home, ".t3/userdata/statev2.sqlite");
@@ -92,6 +93,7 @@ it("makes the clone, its project, the workflow and the morning's job, and leaves
   expect(mac.read(".t3/workflows/overnight.ts")).toBe("the workflow\n");
   // The job runs what fork/main has, before any night has passed its own on.
   const script = NodePath.join(nights, "bin/scripts/fork/morning.ts");
+  expect(NodeFS.existsSync(script)).toBe(true);
   expect(NodeFS.realpathSync(script)).toBe(
     NodePath.join(nights, "setup/bin/scripts/fork/morning.ts"),
   );

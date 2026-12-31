@@ -7,6 +7,7 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
 import { BUILD, commits, HEAD, nightOf, passed, put, secondsAt } from "./overnight.testing.ts";
+import { beganAt } from "./trial.ts";
 
 const BRANCH = "upgrade/7026-2027-01-05";
 const ARCHIVE = `release/t3-${BUILD}-darwin-arm64.tar.gz`;
@@ -128,6 +129,7 @@ describe("candidate", () => {
       "release",
       "scripts",
     ]);
+    expect(NodeFS.readdirSync(NodePath.join(folder, "release"))).toContain("upstream");
     expect(has("release/upstream/app.zip")).toBe("upstream's app\n");
     expect(has("scripts/fork/surface.ts")).toBe(
       `${one.git("show", `${commits.commit}:scripts/fork/surface.ts`)}\n`,
@@ -144,10 +146,17 @@ describe("candidate", () => {
   });
 
   it("leaves the older one while an install may read from it", () => {
-    const one = cleared();
-    put(NodePath.join(one.home, ".t3/fork-install/run/to"), "");
-    expect(one.step("candidate")).toMatchObject({ state: "candidate" });
-    expect(candidates(one)).toContain(OLDER);
+    const cut = cleared();
+    put(NodePath.join(cut.home, ".t3/fork-install/run/to"), "");
+    const waits = cleared();
+    const logs = NodePath.join(waits.home, "Library/Logs/T3 Code (Fork)");
+    NodeFS.mkdirSync(logs, { recursive: true });
+    const holder = `${process.pid} ${beganAt(process.pid).replace(/ +/g, " ")}`;
+    NodeFS.symlinkSync(holder, NodePath.join(logs, "auto-install.lock"));
+    for (const one of [cut, waits]) {
+      expect(one.step("candidate")).toMatchObject({ state: "candidate" });
+      expect(candidates(one)).toContain(OLDER);
+    }
   });
 
   it("is none where a step was left out, or the archive changed since its trial", () => {

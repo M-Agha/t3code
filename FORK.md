@@ -386,6 +386,7 @@ reasons are the ones they accepted.
 | `(fork) upstream-upgrade: the 08:00 run leaves the upgrade to the nights, and waits for their proof`  | Merging upstream              |
 | `(fork) official: an install keeps the nights' workflow up to date, and never brings it`              | Merging upstream              |
 | `(fork) overnight: one command sets a Mac up for the nights, and names what is left to a person`      | Merging upstream              |
+| `(fork) overnight: a Mac without a network blames no hook, and each condition of a night has a case`  | Merging upstream              |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -6824,7 +6825,9 @@ call of `scripts/fork/overnight.ts`. The second is `scripts/fork/morning.ts`, ru
 - **What may be pushed:** from the clone `~/repos/t3code-night`, which no other session works in, only the
   night's branch `upgrade/<n>-<date>`, the claim, and in `land` the one commit that passed the gate, the
   reviews, the build and the trial, on top of the fork/main it was tested with. The clone's `pre-push`
-  refuses the rest, and `ready` proves each night that it does.
+  refuses the rest, and `ready` proves each night that it does. After "say go" a session of the day pushes it
+  there: `T3_FORK_LAND=<commit> git push --no-follow-tags origin <commit>:refs/heads/fork/main`, with `cleared`
+  of `night.json` as the commit, and only if fork/main is still at its `start`.
 - **The gate** is `verify` and what `verify` cannot see: a merge that changes what checks it (`scripts/fork/`,
   `.github/`, the lint plugin, a ceiling) ends the night, and so does a loss that only the owner may accept.
   No script watches tests, `package.json` files, `knip.jsonc` or tsconfigs; the reviewers are told to.

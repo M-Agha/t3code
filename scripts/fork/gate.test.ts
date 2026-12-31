@@ -140,11 +140,9 @@ describe("join", () => {
       }
       const said = join(one);
       expect(said).toMatchObject({ state: "running", start: theirs, merged: commits.merged });
-      expect(one.git("rev-parse", "HEAD", "HEAD^1", "HEAD^2").split("\n")).toEqual([
-        said["commit"],
-        commits.commit,
-        theirs,
-      ]);
+      expect(one.git("log", "-1", "--format=%H %P")).toBe(
+        `${String(said["commit"])} ${commits.commit} ${theirs}`,
+      );
     }
   });
 
@@ -279,7 +277,7 @@ describe("the gate", () => {
     ["check:changed", { "scripts/check-changed.ts": "" }, "scripts/check-changed.ts"],
     [
       "what the replay is held against",
-      { "scripts/fork/surface.ts": ceiling(TARGET, 8, 11).replace('    "v0",\n', "") },
+      { "scripts/fork/surface.ts": ceiling(TARGET, 8, 11).replace('"v0"', '"v1"') },
       "scripts/fork/surface.ts",
     ],
     [
@@ -376,8 +374,13 @@ describe("the gate and GitHub", () => {
 
   const ONLY = "1 failures only GitHub saw, green there before or new";
   it("runs its failed jobs once more where only GitHub saw a failure, and then asks verify again", () => {
-    for (const waits of [false, true]) {
+    for (const [waits, isSlow] of [
+      [false, false],
+      [true, false],
+      [false, true],
+    ]) {
       const one = joined();
+      if (isSlow) one.put("slow", "");
       one.onGitHub([{ ...GREEN[0]!, attempt: 2 }], {}, waits ? "waits" : "again");
       one.onGitHub([{ name: "Server 1", files: { "a.test.ts": { adds: "failed" } } }]);
       one.put("verify", said([], [ONLY]));
@@ -385,6 +388,7 @@ describe("the gate and GitHub", () => {
       one.put("verify-again", said());
       expect(gate(one)).toMatchObject({ state: "running", gated: commits.commit });
       expect(ran(one).filter((line) => line === VERIFY)).toHaveLength(2);
+      expect(one.read("gh").match(/^run list/gm)).toHaveLength(isSlow ? 3 : 2);
       expect(
         one
           .read("gh")
@@ -415,6 +419,7 @@ describe("the gate and GitHub", () => {
       ...HELD,
       why: "GitHub did not run its failed jobs again: it cannot be rerun",
     });
+    expect(stuck.read("gh").match(/^run rerun/gm)).toHaveLength(11);
     expect(ran(stuck).filter((line) => line === VERIFY)).toHaveLength(1);
   });
 });

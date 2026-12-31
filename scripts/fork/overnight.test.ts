@@ -37,6 +37,8 @@ describe("land", () => {
       [CLAIM]: expect.any(String),
     });
     expect(one.claim()).toEqual(linesOf(`unproven: ${commits.commit} ${secondsAt("06T02:00")}`));
+    // What it writes may quote the owner's words.
+    expect(NodeFS.statSync(NodePath.join(one.night, "night.json")).mode & 0o777).toBe(0o600);
   });
 
   it.each([
@@ -181,15 +183,16 @@ it("waits for a step that T3's end left at work, and goes on from what that one 
 });
 
 describe("claim", () => {
-  it("claims the upgrade in the daily workflow's words, once", () => {
+  it("claims the upgrade in the daily workflow's words, and again in a second run of the step", () => {
     const one = nightOf();
     const before = one.refs();
     expect(one.step("claim")).toMatchObject({ state: "running", step: "claim" });
     expect(one.claim()).toEqual(linesOf());
     expect(one.refs()).toEqual({ ...before, [CLAIM]: expect.any(String) });
-    const sha = one.refs()[CLAIM];
-    one.step("claim");
-    expect(one.refs()[CLAIM]).toBe(sha);
+    // As it is an hour later.
+    one.claimed(linesOf());
+    expect(one.step("claim")["state"]).toBe("running");
+    expect(one.claim()).toEqual(linesOf());
   });
 
   it.each([
@@ -268,6 +271,12 @@ describe("ready", () => {
     expect(one.refs()[HEAD]).toBe(theirs);
   });
 
+  it("has fork/main itself to build where there is nothing to merge", () => {
+    expect(nightOf().step("ready")["commit"]).toBeUndefined();
+    const quiet = nightOf({ target: undefined });
+    expect(quiet.step("ready")["commit"]).toBe(commits.start);
+  });
+
   it("leaves a hook that lets out an upgrade's branch and the claim, and fork/main only by land", () => {
     const one = passed();
     one.step("ready");
@@ -306,7 +315,7 @@ describe("ready", () => {
     one.git("remote", "set-url", "--push", "origin", "/nowhere");
     expect(one.step("ready")).toMatchObject({
       state: "held",
-      why: expect.stringMatching(/^the clone would let any|^this Mac cannot push to GitHub: /),
+      why: expect.stringMatching(/^this Mac cannot push to GitHub: /),
     });
   });
 
@@ -372,6 +381,7 @@ describe("pick", () => {
       second: "fable",
     });
     // The morning's job goes on with the scripts of this night.
+    expect(NodeFS.readdirSync(one.nights)).toContain("bin");
     expect(NodeFS.realpathSync(NodePath.join(one.nights, "bin"))).toBe(
       NodePath.join(one.night, "bin"),
     );
@@ -386,6 +396,11 @@ describe("pick", () => {
     expect(told).toMatchObject({ state: "running", start, base: BASE });
     expect(told).not.toHaveProperty("target");
     expect(one.step("ready")).toMatchObject({ state: "running", start, commit: start });
+    // Upstream took back its newest ones.
+    const back = evening();
+    back.someone();
+    back.put("releases.json", JSON.stringify([release("v0.1.19-nightly.20270103.6980")]));
+    expect(pick(back)).not.toHaveProperty("target");
   });
 
   it("has nothing to do where that runs, waits or went back already", () => {
@@ -437,7 +452,9 @@ describe("pick", () => {
     gone.put("gh-fails", "99");
     const why = "GitHub did not list upstream's releases: no network";
     expect(pick(gone)).toMatchObject({ state: "held", why });
-    expect(gone.read("gh").match(/releases/g)).toHaveLength(8);
+    // Once an hour, the last time at 05:00.
+    const hours = Array.from({ length: 8 }, (_, hour) => secondsAt("05T22:00") + hour * 3600);
+    expect(gone.read("gh-at").trim().split("\n").map(Number)).toEqual(hours);
   });
 
   it("says itself that the morning's job does not run, and spends no agent on a night nobody would tell of", () => {
@@ -448,11 +465,23 @@ describe("pick", () => {
     expect(one.read("said")).toMatch(
       `thread start --json --local --provider claudeAgent --model opus ${one.clone} -\nTonight nothing runs: ${why}.`,
     );
-    // After a sleep both come at once, so it waits some minutes; a tick of 21:45 is not old by then.
-    const late = evening();
-    late.put(".t3/fork-night/tick", String(secondsAt("05T21:45")));
-    expect(pick(late)).toMatchObject({ state: "running" });
-    expect(late.read("said")).toBe("");
+  });
+
+  it("waits for the morning's job, as after a sleep both begin at once", () => {
+    const one = evening();
+    const tick = NodePath.join(one.nights, "tick");
+    // It is old when it is first read, and new a minute later.
+    NodeFS.rmSync(tick);
+    NodeChildProcess.execFileSync("mkfifo", [tick]);
+    const script = 'echo "$2" >"$1"; sleep 0.3; echo "$3" >"$1"';
+    const times = ["05T10:00", "05T22:00"].map((time) => String(secondsAt(time)));
+    const job = NodeChildProcess.spawn("sh", ["-c", script, "sh", tick, ...times]);
+    try {
+      expect(pick(one)).toMatchObject({ state: "running", began: secondsAt("05T22:00") });
+    } finally {
+      job.kill();
+    }
+    expect(one.read("said")).toBe("");
   });
 
   it("ends an earlier night that still stands somewhere, and tells of it", () => {
@@ -519,6 +548,11 @@ describe("pick", () => {
     expect(pick(elsewhere)["why"]).toBe(
       `this Mac lacks a T3 project of ${elsewhere.clone} on Supervised`,
     );
+    for (const key of ["author.email", "committer.email"]) {
+      const other = evening();
+      other.git("config", key, "me@home");
+      expect(pick(other)["why"]).toBe("this Mac lacks the address that fork/main's commits have");
+    }
   });
 
   it("does not build on what no clone knows, nor back from what runs", () => {

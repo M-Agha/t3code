@@ -34,7 +34,6 @@ import {
   readJson,
   running,
   startThread,
-  switchFile,
   t3,
   UNDONE,
   USERDATA,
@@ -145,14 +144,16 @@ const openQuestion = (): string | null => {
 };
 /** Without the job that reports, a night would end in silence. After a sleep it needs some minutes. */
 const requireMorning = (): void => {
-  const isStale = () => now() - Number(read(NIGHTS, "tick")) > 30 * 60;
-  for (let n = 0; n < 15 && isStale(); n++) pause(60);
-  if (!isStale()) return;
-  const why = "the job that reports the nights has not run for 30 minutes";
-  startThread(
-    `Tonight nothing runs: ${why}. An agent of the day must look into it (FORK.md, "The overnight run").\n\n---\n\nFor the agent of this thread: answer only that it is noted. Run nothing and change nothing.`,
-  );
-  hold(why);
+  for (let minute = 0; now() - Number(read(NIGHTS, "tick")) > 30 * 60; minute++) {
+    if (minute === 15) {
+      const why = "the job that reports the nights has not run for 30 minutes";
+      startThread(
+        `Tonight nothing runs: ${why}. An agent of the day must look into it (FORK.md, "The overnight run").\n\n---\n\nFor the agent of this thread: answer only that it is noted. Run nothing and change nothing.`,
+      );
+      hold(why);
+    }
+    pause(60);
+  }
 };
 /** What there is to do tonight, against what runs and what waits. */
 const pick = (): void => {
@@ -222,8 +223,8 @@ const tryPush = (commit: string, env: Record<string, string> = {}) =>
  * worth is on its branch on GitHub. Then it proves that no step but `land` can push fork/main.
  */
 const ready = (): void => {
-  // Else git would clean whatever repository the folder lies in.
-  if (git("rev-parse", "--show-toplevel") !== CLONE) hold(`${CLONE} is no clone of its own`);
+  // It asks the `.git` in the folder. Without one the night ends here, before git would clean whatever
+  // repository the folder lies in.
   const start = forkMain();
   // Those that a killed `verify` left; this clone has no other.
   for (const [, path = ""] of git("worktree", "list", "--porcelain").matchAll(/^worktree (.+)$/gm))
@@ -237,10 +238,11 @@ const ready = (): void => {
   if (!read(exclude).includes("/.vite-hooks/pre-push"))
     NodeFS.appendFileSync(exclude, "/.vite-hooks/pre-push\n");
   const probe = git("commit-tree", `${start}^{tree}`, "-p", start, "-m", "a probe, never pushed");
-  if (!tryPush(probe).stderr.includes(REFUSED))
-    hold("the clone would let any step push fork/main: its pre-push hook does not run");
+  // First: git asks the hook only once GitHub has answered.
   const { status, stderr } = tryPush(probe, { T3_FORK_LAND: probe });
   if (status !== 0) hold(`this Mac cannot push to GitHub: ${stderr.trim()}`);
+  if (!tryPush(probe).stderr.includes(REFUSED))
+    hold("the clone would let any step push fork/main: its pre-push hook does not run");
   // Where nothing is to be merged, this is what the night builds.
   note({ start, ...(made.target === undefined ? { commit: start } : {}) });
 };
@@ -355,9 +357,8 @@ const main = (): void => {
     return fail(`usage: overnight.ts ${Object.keys(STEPS).join("|")} <the workflow's run>`);
   if (NodePath.dirname(night) !== NIGHTS) return fail(`${night} is no night's folder in ${NIGHTS}`);
   process.umask(0o077);
-  // Off, or a night that is not due: nothing runs, and nothing is told.
-  if (!NodeFS.existsSync(switchFile) || !isDue(evening))
-    return console.log(JSON.stringify({ state: "off" }));
+  // Without the switch file no night is due. Nothing runs then, and nothing is told.
+  if (!isDue(evening)) return console.log(JSON.stringify({ state: "off" }));
   begin(name, run);
   try {
     requireTime();

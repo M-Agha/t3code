@@ -158,7 +158,10 @@ describe("a night", () => {
         expect(turn).toMatchObject({ project: one.clone, launch: { runtimeMode: "full-access" } });
         expect(turn.prompt).not.toMatch(/undefined|null/);
       }
+      expect(briefOf(ended, "merge")).toContain(`git push origin HEAD:refs/heads/${BRANCH}`);
       expect(night(one)).toMatchObject({ state: "candidate", commit: commits.commit });
+      // What lies in there may quote the owner's words.
+      expect(NodeFS.statSync(NodePath.join(one.night, "bin")).mode & 0o777).toBe(0o700);
       expect(one.refs()[HEAD]).toBe(commits.commit);
       expect(one.refs()[`refs/heads/${BRANCH}`]).toBeUndefined();
       expect(one.read(`.t3/fork-night/candidates/${commits.commit}/candidate.json`)).toContain(

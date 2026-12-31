@@ -42,16 +42,20 @@ esac
 `;
 export const GH = `#!/bin/sh
 echo "$*" >>"$HOME/gh"
+echo "$T3_FORK_NOW" >>"$HOME/gh-at"
 runs="$HOME/repos/github"
+next() { [ ! -e "$HOME/again" ] || { rm -r "$runs/8" && mv "$HOME/again" "$runs/8"; }; }
 case "$*" in
   "auth "*) exit 0 ;;
   "run rerun "*)
     [ -e "$HOME/again" ] || { echo "it cannot be rerun" >&2; exit 1; }
-    rm -r "$runs/8"
-    mv "$HOME/again" "$runs/8"
+    [ -e "$HOME/slow" ] || next
     exit 0 ;;
   "run cancel "*) [ ! -e "$HOME/waits" ] || mv "$HOME/waits" "$HOME/again"; exit 0 ;;
-  "run list "*) [ "$(grep -c "^run list" "$HOME/gh")" -gt "$(cat "$HOME/gh-late" 2>/dev/null || echo 0)" ] || { echo "[]"; exit 0; } ;;
+  "run list "*)
+    # A slow GitHub shows the old attempt once more.
+    if grep -q "^run rerun" "$HOME/gh"; then rm "$HOME/slow" 2>/dev/null || next; fi
+    [ "$(grep -c "^run list" "$HOME/gh")" -gt "$(cat "$HOME/gh-late" 2>/dev/null || echo 0)" ] || { echo "[]"; exit 0; } ;;
 esac
 case "$*" in "run "* | *repos/someone/fork/*) exec "$runs/gh" "$@" ;; esac
 [ "$(grep -c releases "$HOME/gh")" -gt "$(cat "$HOME/gh-fails" 2>/dev/null || echo 0)" ] || { echo "no network" >&2; exit 1; }

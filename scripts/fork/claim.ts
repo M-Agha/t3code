@@ -73,7 +73,6 @@ const linesOf = ({ run, base, target, start }: Upgrade, unproven: string): strin
 /** Claims the upgrade. Gives back who holds it instead, or null. `ours`: the runs of this Mac's nights. */
 export const takeClaim = (upgrade: Upgrade, ours: ReadonlyArray<string>): string | null => {
   const claim = readClaim();
-  if (claim?.run === upgrade.run) return null;
   if (
     claim !== null &&
     !ours.includes(claim.run) &&

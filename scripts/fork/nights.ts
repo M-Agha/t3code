@@ -61,11 +61,12 @@ export const write = (file: string, text: string): void => {
   NodeFS.renameSync(`${file}.new`, file);
 };
 
-let set = process.env["T3_FORK_NOW"];
-export const now = (): number => Number(set ?? Math.floor(Date.now() / 1000));
-/** Waits, or in a test moves its clock on. */
+export const now = (): number =>
+  Number(process.env["T3_FORK_NOW"] ?? Math.floor(Date.now() / 1000));
+/** Waits, or in a test moves its clock on, for what it starts too. */
 export const pause = (seconds: number): void => {
-  if (set !== undefined) set = String(now() + seconds);
+  if (process.env["T3_FORK_NOW"] !== undefined)
+    process.env["T3_FORK_NOW"] = String(now() + seconds);
   else Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, seconds * 1000);
 };
 export const at = (hour: number, minute = 0): number => hour * 60 + minute;
