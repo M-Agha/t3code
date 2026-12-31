@@ -400,6 +400,8 @@ const glides = new Map<
  */
 const startGlide = (popup: HTMLElement, side: SwipeSide, shape: Glide, landed: () => void) => {
   const before = glides.get(side);
+  // Turned round on its way out: that way's end (`leave`) never comes.
+  if (before?.to === 0 && shape.to !== 0) endLeaving(popup, side);
   const parts = glide(popup, side, shape);
   if (parts) glides.set(side, { to: shape.to, parts });
   else glides.delete(side);
@@ -529,10 +531,14 @@ const leave = (popup: HTMLElement, side: SwipeSide, speed: number | null) => {
   const since = speed === null ? Number(document.timeline.currentTime) : null;
   dim(side, 0);
   startGlide(popup, side, { from, to: 0, speed, since }, () => {
-    popup.removeAttribute(GLIDES_OUT);
-    backdrop?.style.removeProperty("transition");
+    endLeaving(popup, side);
     dim(side, null);
   });
+};
+/** Its way out is over, or a glide in has taken it over: it eases and fades as Base UI has it again. */
+const endLeaving = (popup: HTMLElement, side: SwipeSide) => {
+  popup.removeAttribute(GLIDES_OUT);
+  backdropAt(side)?.style.removeProperty("transition");
 };
 
 /** Whether a press has a glide to start (`glideByPress`): asked before Base UI is kept waiting for one. */
@@ -581,7 +587,6 @@ export const glideByPress = (side: SwipeSide, open: boolean): boolean => {
   // What holds once the glide is over, should its owner not have opened it by then.
   popup.style.setProperty(KEPT_PULL, "1");
   dim(side, 1);
-  popup.removeAttribute(GLIDES_OUT);
   startGlide(
     popup,
     side,

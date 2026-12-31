@@ -3900,7 +3900,7 @@ is not Safari: what only a device can show is in each item.
   speed of 0.5 px/ms over the gesture, Base UI's rule, so a slow drag that ends in a flick springs
   back), else springs back. The gesture is Base UI's own `Drawer`, the same dialog underneath:
   `ui/sheet.tsx` is upstream's but for the import of its primitive, which is `SheetPrimitive` from
-  `ui/swipe-sheet.tsx`. Each part of that is the dialog's own until a sheet asks for `swipeToClose` on
+  `ui/swipe-sheet.tsx`, and for a rule cut from `SheetHeader`'s class ("The sheets glide"). Each part of that is the dialog's own until a sheet asks for `swipeToClose` on
   a touch screen; then the root, viewport and popup are the drawer's and the backdrop follows the
   finger. The pointer is read once, when the sheet mounts: the drawer is
   another component, so a later change would remount the panel. With a mouse alone the sheet is
@@ -4118,31 +4118,37 @@ is not Safari: what only a device can show is in each item.
   3,194 → 3,570, more. A tap on the page restyles 90 elements before and now and draws in 11 ms
   before and now; a scroll's start 282, in 8.
 
-  What the screen draws (the browser's `DrawFrame`, a scratch script, 6 rounds). In the 400 ms
-  after the finger lets go: the threads' swipe 7 frames with a wait of 171 to 199 ms between two →
-  18 to 23 frames, the longest wait 25 to 29 ms; the panel's 4 to 5 frames and 197 to 223 ms → 13
-  to 23 and 25 to 32; the closes 5 to 11 frames → 15 to 24, the wait about 30 ms as it was. Under
-  the finger the longest wait is 34 to 42 ms before and 34 to 41 now, for each of the four.
+  Frames the browser drew (its `DrawFrame`, a scratch script, 6 rounds). In the 400 ms after the
+  finger lets go: the threads' swipe 7 frames with a wait of 171 to 199 ms between two → 18 to 23
+  frames, the longest wait 25 to 29 ms; the panel's 4 to 5 frames and 197 to 223 ms → 13 to 23 and
+  25 to 32; the closes 5 to 11 frames → 15 to 24, the wait about 30 ms as it was. Under the finger
+  the longest wait is 34 to 42 ms before and 34 to 41 now, for each of the four. A drawn frame says
+  that something moved, not what. The sheet's own edge, followed through the pictures the browser
+  shows (17 to 33 ms apart, a scratch script of the speed work's, 3 to 4 rounds): the longest it
+  stood still after the finger let go was 50, 50, 100 and 50 ms for the threads' swipe, 33 to 50 for
+  their close, 33 to 34 for the panel's swipe and 34 to 50 for its close. Open: the threads' sheet
+  still stands about 50 ms after the lift, as it did before the change (50, 33, 100, 50), and why
+  is not found.
 
   `measure.ts`'s "worst" is the page's thread, not the screen: the threads' button 91 to 95 → 38 ms,
   the panel's swipe 157 to 159 → 103 to 105, its button 174 to 181 → 60, the threads' close 65 to 69
   → 45 to 48, the panel's 55 to 58 → 35 to 36; the threads' swipe 50 to 65 → 78 to 86, longer. That
   one is a single task after the finger lets go, in which the sidebar opens its sheet (about 1,185
-  elements restyled, and React); the glide runs off the page's thread through it, as the frames
-  above show. Leaving the threads' sheet drawn at all times (no `content-visibility`, a layer of
-  its own) took the wake off the first move and left this task as long as it was, with a longer
-  wait under the finger (45 to 49 ms): not taken.
+  elements restyled, and React). Leaving the threads' sheet drawn at all times (no
+  `content-visibility`, a layer of its own) took the wake off the first move and left this task as
+  long as it was, with a longer wait between drawn frames under the finger (45 to 49 ms): not taken.
 
-  The panel restyles whole at each node put into it or taken out, about 850 elements a time: at its
-  button's click (the chat puts the panel's controls in) and a frame later (Base UI's focus guards
-  among them), and at a pull likewise. The cause is upstream's: `SheetHeader`'s class
-  `in-[[data-slot=sheet-popup]:has([data-slot=sheet-panel])]:pb-3` (`ui/sheet.tsx`) makes the popup
+  The panel restyled whole at each node put into it or taken out, about 850 elements a time: at
+  its button's click (the chat puts the panel's controls in) and a frame later (Base UI's focus
+  guards among them), and at a pull likewise. The cause was upstream's: `SheetHeader`'s class
+  `in-[[data-slot=sheet-popup]:has([data-slot=sheet-panel])]:pb-3` (`ui/sheet.tsx`) made the popup
   the anchor of a `:has()`, and Chrome restyles an anchor's whole subtree when anything in it
-  changes; `RightPanelSheet.tsx` has such a header, read by screen readers only. With that one rule
-  cut from the served stylesheet, the same build: the panel's button 66 / 70 → 44 / 50 ms to the
-  first frame (lowest / median, a finger resting 80 ms, twice over), 1,853 → 441 elements after the
-  click; its swipe 3,565 → 2,160 elements and 66 to 81 → 54 to 66 ms. Left as it is: taking it out
-  needs a seam in upstream's `ui/sheet.tsx` or `RightPanelSheet.tsx`.
+  changes. The rule matched nothing: no part of the app is a `sheet-panel`, and both headers are
+  read by screen readers only. So it is cut from the class, a seam in `ui/sheet.tsx`. The numbers above are from before
+  that cut. With it (`measure.ts`, 6 rounds twice, the two medians, the commit before → this): the
+  panel by its button 54 to 57 → 36 to 38 ms to the first frame and 1,853 → 443 elements after the
+  click; by a swipe 66 to 67 → 55 to 56, its worst 97 to 101 → 75 to 78, and 3,568 → 2,162
+  elements. The threads and the closes are within the spread between runs.
 
   Limits: a sheet that still glides out covers the page where it is, and a finger that lands on it
   there catches nothing; one a button has sent out, pulled back from beside it before it is gone,
@@ -5690,7 +5696,7 @@ it fails instead. The steps below are what the script encodes and what stays a p
        and for Android's Enter `apps/web/src/composer-logic.ts` and
        `apps/web/src/components/ComposerPromptEditorTiptap.tsx` (`browserClientOs`).
        For the swipe, `apps/web/src/components/ui/sheet.tsx` (the import of `SheetPrimitive` from the
-       fork's `ui/swipe-sheet.tsx`), with `swipeToClose` in
+       fork's `ui/swipe-sheet.tsx`, and `SheetHeader`'s class without its `:has()` rule), with `swipeToClose` in
        `apps/web/src/components/RightPanelSheet.tsx` (and `restsClosed` on the line after it) and
        `ui/sidebar.tsx`: after a Base UI
        upgrade rerun `ui/swipe-*.test.tsx`, as they rest on the drawer's behaviour, and look whether

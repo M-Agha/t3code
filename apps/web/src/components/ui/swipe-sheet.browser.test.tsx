@@ -412,6 +412,8 @@ it.each([
   await vi.waitFor(() => expect(sheet.popup.hasAttribute("data-closed")).toBe(true));
   expect(sheet.popup.getAnimations().map((it) => it.effect)).toEqual([slide]);
   expect(getComputedStyle(sheet.popup)).toMatchObject({ opacity: "1", translate: "none" });
+  // The page behind clears with the sheet's edge: Base UI's own fade is not run over that either.
+  expect(sheet.backdrop.getAnimations().map((it) => it instanceof CSSTransition)).toEqual([false]);
 });
 
 /** Spark's drawer: what a touch screen's sheet glides on where "Panel animations" is 0. */
@@ -507,6 +509,9 @@ it("opened again while it glides out, the sheet turns round where it is", async 
   expect(sheet.popup.hasAttribute("data-open")).toBe(true);
   expect(sheet.moved()).toBe(0);
   expect(sheet.onClose.mock.calls).toEqual([["escape-key"]]);
+  // What its way out put on it is off again: open, it eases and fades as any sheet.
+  expect(sheet.popup.hasAttribute("data-glides-out")).toBe(false);
+  expect(sheet.backdrop.style.transition).toBe("");
 });
 
 it("closed while it glides in and opened again while it glides out, the sheet turns round each time", async () => {

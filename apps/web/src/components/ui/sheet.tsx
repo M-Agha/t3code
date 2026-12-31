@@ -161,7 +161,8 @@ function SheetHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       className={cn(
-        "flex flex-col gap-2 p-6 in-[[data-slot=sheet-popup]:has([data-slot=sheet-panel])]:pb-3 max-sm:pb-4",
+        // Fork (Tundra on the phone): no `:has()` on the popup, which restyled a sheet whole at each change in it.
+        "flex flex-col gap-2 p-6 max-sm:pb-4",
         className,
       )}
       data-slot="sheet-header"

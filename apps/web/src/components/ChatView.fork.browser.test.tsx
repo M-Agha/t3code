@@ -3251,6 +3251,8 @@ it.each(["a tap beside it", "Back", "a swipe"] as const)(
     await sheetGone();
     expect(moving.fromGlideTo("the chat")).toContain("frame");
     expect(moving.glides()).toHaveLength(1);
+    // What its way out put on the sheet is off again.
+    expect(document.querySelector("[data-glides-out]")).toBeNull();
   },
 );
 
