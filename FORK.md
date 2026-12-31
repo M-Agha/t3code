@@ -272,6 +272,7 @@ reasons are the ones they accepted.
 | `(fork) measure: knip follows measure.ts to its config, its page and its test`                        | Before a change goes out      |
 | `(fork) seams: what we copied of upstream's is its own now, or held to it by a test`                  | Merging upstream              |
 | `(fork) pins: a jump to a message goes there at once, also to one not loaded yet`                     | Pinned messages               |
+| `(fork) usage limits: more than three accounts keep their names on a wide page`                       | Usage limits of many accounts |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -4961,6 +4962,18 @@ telemetry: the counts stay in one file beside the server's logs, and nothing sen
 - **Seams in upstream files:** `ThreadDetailsUsage.tsx` (one line in the Cache row's tooltip, and its
   import, each marked `Fork (use counter)`).
 
+### Usage limits of many accounts
+
+Usage → Limits lists an account's name and what is left under its number once a provider has more than
+three accounts, on a wide page too. Upstream writes them into the bar's own pieces there, beside the
+percentage and the reset. In the narrowest wide bar (672 px) three names of some 15 letters fit whole;
+with eleven accounts a piece shows none.
+
+- **Where it lives:** one class in `PoolBar` (`UsageLimitsPooled.tsx`), marked `Fork (Usage limits of
+  many accounts)`: without the container's name upstream's own narrow form stays.
+- **Tests:** `UsageLimitsPooled.fork.browser.test.tsx`.
+- **Goes when** upstream shows the names of that many by itself.
+
 ## Before a change goes out
 
 Upstream's bots hold each pull request to written rules. Check them here first, for a fork change as
@@ -5457,6 +5470,7 @@ it fails instead. The steps below are what the script encodes and what stays a p
        needs `cache`, so an upstream test that renders it gets `cache={null}`).
      - The use counter (its section): `apps/web/src/components/chat/ThreadDetailsUsage.tsx`
        (`CountShown` in the Cache row's tooltip).
+     - Usage limits of many accounts (its section): `apps/web/src/components/usage/UsageLimitsPooled.tsx`
      - The catch-up page (its section, "Seams in upstream files"), where the RPC files above do not
        cover it: `apps/server/src/mcp/McpHttpServer.ts`,
        `apps/server/src/mcp/toolkits/pullRequests/tools.ts`,

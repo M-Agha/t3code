@@ -649,7 +649,8 @@ function PoolBar({
   const restores = new Map(pool.resets.map((reset) => [reset.member.account.key, reset]));
   const gt = useGT();
   return (
-    <div className="@container/pool min-w-0">
+    // Fork (Usage limits of many accounts): over three, a wide bar has no room for whole names either.
+    <div className={cn("min-w-0", pool.columns.length <= 3 && "@container/pool")}>
       <div
         className="grid gap-x-1 gap-y-1"
         style={{ gridTemplateColumns: `repeat(${pool.columns.length}, minmax(0, 1fr))` }}
