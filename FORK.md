@@ -4980,9 +4980,9 @@ owner's accounts are switched outside T3 within minutes of a limit; the reset is
   query reaches it, it is logged once with its thread's id until it reads again (upstream's #65251,
   in 6859, warns on every sweep). With auto-resume and snooze both off the query's own filters drop
   a thread row that is not JSON before the decode, so it is left out silently. A provider session
-  whose payload is not JSON reads as no last error rather than failing the sweep. Left as it was: a
-  failed run whose own payload is not JSON still fails the whole sweep, through `json_extract` on
-  the run's payload in the same query.
+  whose payload is not JSON reads as no last error rather than failing the sweep. Since 7085, as upstream
+  has it (#66019): a thread with any run or error whose payload is not JSON is left out too, logged once,
+  since resuming reads them all; and the query hands over only the thread's fields it needs (#69480).
 - A resume the user asked for (`limitRecovery.explicitResume`) outlives a refused early resume, whatever
   reset the refusal names: none, the same, or another (a new login's own, a gateway's "in 1 h 2 m").
   The query and the decider ask one thing, whether the resume ended before the reset the thread was

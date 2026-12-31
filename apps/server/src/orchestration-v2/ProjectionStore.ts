@@ -15796,7 +15796,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         forkLimitRecoveryCandidates(getLimitRecoveryCandidates, {
           sql,
           getThreadRecords,
-          decodeThreadRow,
+          unusedThreadPaths,
+          overlayThreadUpdatedAt,
           decodeTurnItemPayload,
           setupError: (cause) => new ProjectionStoreSetupError({ cause }),
         }),

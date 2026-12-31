@@ -1,7 +1,7 @@
 import { RunId } from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2AppThread,
-  OrchestrationV2TurnItem,
+import {
+  OrchestrationV2AppThreadJson,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import {
   threadErrorSummary,
@@ -10,7 +10,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import type * as Schema from "effect/Schema";
+import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 
 import type { ProjectionStoreSetupError, ProjectionStoreV2Shape } from "./ProjectionStore.ts";
@@ -29,6 +29,34 @@ type Candidates = ProjectionStoreV2Shape["getLimitRecoveryCandidates"];
 type Options = Parameters<Candidates>[0];
 type Row = Effect.Success<ReturnType<Candidates>>[number];
 
+/** Upstream's `LimitRecoveryThread`, with the two fields the fork's columns are read from. */
+const CandidateThread = OrchestrationV2AppThreadJson.mapFields(
+  ({
+    id,
+    lineage,
+    providerInstanceId,
+    updatedAt,
+    archivedAt,
+    settledOverride,
+    limitRecovery,
+    snoozedUntil,
+    modelSelection,
+    worktreePath,
+  }) => ({
+    id,
+    lineage,
+    providerInstanceId,
+    updatedAt,
+    archivedAt,
+    settledOverride,
+    limitRecovery,
+    snoozedUntil,
+    modelSelection,
+    worktreePath,
+  }),
+);
+const decodeCandidateThread = Schema.decodeUnknownEffect(Schema.fromJsonString(CandidateThread));
+
 const booleanInt = (value: boolean): 0 | 1 => (value ? 1 : 0);
 
 /**
@@ -42,16 +70,18 @@ export const forkLimitRecoveryCandidates = (
   {
     sql,
     getThreadRecords,
-    decodeThreadRow,
+    unusedThreadPaths,
+    overlayThreadUpdatedAt,
     decodeTurnItemPayload,
     setupError,
   }: {
     readonly sql: SqlClient.SqlClient;
     readonly getThreadRecords: ProjectionStoreV2Shape["getThreadRecords"];
-    readonly decodeThreadRow: (row: {
-      readonly payload_json: string;
-      readonly updated_at: string;
-    }) => Effect.Effect<OrchestrationV2AppThread, Schema.SchemaError>;
+    readonly unusedThreadPaths: (used: object) => string;
+    readonly overlayThreadUpdatedAt: <T extends { readonly updatedAt: DateTime.Utc }>(
+      thread: T,
+      updatedAtColumn: string,
+    ) => T;
     readonly decodeTurnItemPayload: (
       payload: string,
     ) => Effect.Effect<OrchestrationV2TurnItem, Schema.SchemaError>;
@@ -64,8 +94,9 @@ export const forkLimitRecoveryCandidates = (
   // that worked is remembered; one that failed is tried again and logged once per run.
   const refusedRetryAtByRun = new Map<string, string | null>();
   const unreadableRuns = new Set<string>();
-  // Threads whose row or failure item did not decode, logged once until they read or leave the query.
+  // Threads whose row, failure item or history is damaged, logged once until they read or leave the query.
   const unreadableThreads = new Set<string>();
+  const unusedPaths = sql.literal(unusedThreadPaths(CandidateThread.fields));
 
   // Older servers did not record who asked. Arming the thread again reads that from its runs.
   const mayBeExplicitResume = sql`COALESCE(json_extract(t.payload_json, '$.limitRecovery.explicitResume'), 1) = 1`;
@@ -100,15 +131,28 @@ export const forkLimitRecoveryCandidates = (
       readonly failure_payload_json: string;
       readonly continuation_of_run_id: string | null;
       readonly refused: number;
+      readonly damaged_history: number;
       readonly run_model: string;
       readonly last_error: string | null;
       readonly workspace_root: string | null;
     }>`
-        SELECT t.thread_id, t.payload_json, t.updated_at, r.run_id, r.completed_at, r.requested_at,
+        SELECT t.thread_id, json_remove(t.payload_json, ${unusedPaths}) AS payload_json,
+          t.updated_at, r.run_id, r.completed_at, r.requested_at,
           json_extract(r.payload_json, '$.modelSelection.model') AS run_model,
           item.payload_json AS failure_payload_json,
           json_extract(r.payload_json, '$.usageLimitContinuationOfRunId') AS continuation_of_run_id,
           ${refusedContinuation} AS refused,
+          -- Resuming decodes every run and error of the thread, so one damaged row refuses it.
+          (
+            EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runs damaged
+              WHERE damaged.thread_id = t.thread_id AND NOT json_valid(damaged.payload_json)
+            ) OR EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_turn_items damaged
+              WHERE damaged.thread_id = t.thread_id AND damaged.type = 'error'
+                AND NOT json_valid(damaged.payload_json)
+            )
+          ) AS damaged_history,
           (
             SELECT CASE WHEN json_valid(session.payload_json)
               THEN json_extract(session.payload_json, '$.lastError') END
@@ -145,7 +189,7 @@ export const forkLimitRecoveryCandidates = (
           ORDER BY latest.completed_at IS NULL DESC, latest.completed_at DESC,
             latest.ordinal DESC, latest.run_id DESC
           LIMIT 1
-        ) AND r.status = 'failed'
+        ) AND r.status = 'failed' AND json_valid(r.payload_json)
         INNER JOIN orchestration_v2_projection_turn_items item ON item.turn_item_id = (
           SELECT error.turn_item_id FROM orchestration_v2_projection_turn_items error
           WHERE error.thread_id = t.thread_id AND error.run_id = r.run_id
@@ -244,22 +288,32 @@ export const forkLimitRecoveryCandidates = (
     const candidates: Array<Row> = [];
     const seenRefusedRuns = new Set<string>();
     const undecoded = new Set<string>();
+    const warnOnce = (threadId: string, message: string, cause?: unknown) => {
+      undecoded.add(threadId);
+      if (unreadableThreads.has(threadId)) return Effect.void;
+      unreadableThreads.add(threadId);
+      return Effect.logWarning(message, { threadId, ...(cause === undefined ? {} : { cause }) });
+    };
     for (const row of rows) {
+      if (!options.activeLimitsOnly && row.damaged_history === 1) {
+        yield* warnOnce(row.thread_id, "Skipped usage-limit recovery for damaged thread history");
+        continue;
+      }
       // One undecodable thread must not hide the others' limits, or stop the server from starting.
       const decoded = yield* Effect.all([
         // A payload that is not JSON came back as null, which does not decode either.
-        decodeThreadRow({ ...row, payload_json: row.payload_json ?? "null" }),
+        decodeCandidateThread(row.payload_json ?? "null").pipe(
+          Effect.map((thread) => overlayThreadUpdatedAt(thread, row.updated_at)),
+        ),
         decodeTurnItemPayload(row.failure_payload_json),
       ]).pipe(
-        Effect.tapError((cause) => {
-          undecoded.add(row.thread_id);
-          if (unreadableThreads.has(row.thread_id)) return Effect.void;
-          unreadableThreads.add(row.thread_id);
-          return Effect.logWarning("Skipped an unreadable thread during usage-limit recovery", {
-            threadId: row.thread_id,
+        Effect.tapError((cause) =>
+          warnOnce(
+            row.thread_id,
+            "Skipped an unreadable thread during usage-limit recovery",
             cause,
-          });
-        }),
+          ),
+        ),
         Effect.option,
       );
       if (Option.isNone(decoded)) continue;

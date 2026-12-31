@@ -405,6 +405,50 @@ it.layer(layerTest)("a refused continuation's retry time", (it) => {
       }),
   );
 
+  it.effect("a damaged earlier run leaves out only its thread, logged once, until it reads", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const damaged = yield* limitChain("damaged-run", 60, []);
+      const beside = yield* limitChain("beside-damaged", 60, []);
+      const earlier = RunId.make("run:damaged-run:earlier");
+      yield* (yield* ProjectionStore.ProjectionStoreV2).apply(
+        runEvent(
+          "event:damaged-run:earlier",
+          "run.created",
+          makeRun(damaged.threadId, earlier, damaged.minutes(-90), {
+            ordinal: 2,
+            status: "completed",
+            completedAt: damaged.minutes(-80),
+          }),
+          damaged.minutes(-90),
+        ),
+      );
+      const [row] = yield* sql<{ readonly payload_json: string }>`SELECT payload_json
+        FROM orchestration_v2_projection_runs WHERE run_id = ${earlier}`;
+      const store = (payload: string) =>
+        sql`UPDATE orchestration_v2_projection_runs SET payload_json = ${payload}
+          WHERE run_id = ${earlier}`;
+      const lines: Array<string> = [];
+      const logger = Logger.make(({ message }) => {
+        const text = NodeUtil.inspect(message, { depth: null });
+        if (text.includes("damaged thread history")) lines.push(text);
+      });
+      assert.isDefined(yield* damaged.candidate);
+      yield* store("{");
+      yield* Effect.provide(
+        Effect.gen(function* () {
+          assert.isUndefined(yield* damaged.candidate);
+          assert.isUndefined(yield* damaged.candidate);
+          assert.isDefined(yield* beside.candidate);
+        }),
+        Logger.layer([logger], { mergeWithExisting: false }),
+      );
+      assert.lengthOf(lines, 1);
+      yield* store(row!.payload_json);
+      assert.isDefined(yield* damaged.candidate);
+    }),
+  );
+
   it.effect("a provider session whose payload is not JSON leaves its thread a candidate", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -482,6 +526,6 @@ it.effect("upstream's candidates query is the one the fork's copy was made from"
       Digest.sha256,
       new TextEncoder().encode(text.slice(from, to)),
     );
-    assert.strictEqual(Hex.encode(hash).slice(0, 16), "1f06cb950506acff");
+    assert.strictEqual(Hex.encode(hash).slice(0, 16), "a2476cd4034cbb77");
   }).pipe(Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))),
 );
