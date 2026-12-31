@@ -346,6 +346,8 @@ export function fingersDown() {
       await send("touchStart", [finger]);
     },
     move: (...fingers: readonly Finger[]) => send("touchMove", fingers),
+    /** The fingers stay where they are for so long, on their own clock. */
+    rest: (ms: number) => void (timestamp += ms / 1000),
     lift: async (finger: Finger) => {
       await send("touchEnd", [finger]);
       down.delete(finger.id);

@@ -66,7 +66,8 @@ function TestSheet({
         restsClosed={restsClosed}
         onOpenChange={(next, details) => {
           if (refuses) {
-            onRefuse(details.reason);
+            // Whether it could still ask where the event went: a turn later that path is empty.
+            onRefuse(details.reason, details.event.composedPath().length > 0);
             return details.cancel();
           }
           onClose(details.reason);
@@ -415,6 +416,8 @@ const SPARK = { duration: 350, easing: "cubic-bezier(0.15, 0.4, 0.3, 1)" };
 
 it("with panel animations off a touch screen's sheet still glides, by a swipe and by its button", async () => {
   await using sheet = await openSheet("right", { durationMs: 0 });
+  // Base UI's backdrop dims a sheet that is not inside another one: it gets no dim of the fork's.
+  expect(document.querySelector('[data-slot="sheet-dim"]')).toBeNull();
   await swipe(sheet.on("plain"), sheet.on("plain", 70), { stepMs: 40 });
   await vi.waitFor(() => expect(slideOf(sheet.popup).getTiming().duration).toBe(200));
   await vi.waitFor(() => expect(sheet.moved()).toBe(0));
@@ -590,7 +593,9 @@ it.each([
   await using sheet = await openSheet("right", { durationMs: 0, refuses: true, closeButton: true });
   const moving = sheetMotion();
   await close();
-  await vi.waitFor(() => expect(sheet.onRefuse.mock.calls).toEqual([[reason]]));
+  // In the event's own turn, where its path can be read: the panel's sheet asks whether an Escape
+  // came from the code's search box (RightPanelSheet.tsx).
+  await vi.waitFor(() => expect(sheet.onRefuse.mock.calls).toEqual([[reason, true]]));
   expect(moving.started()).toEqual([]);
   expect(sheet.moved()).toBe(0);
   expect(sheet.popup.hasAttribute("data-open")).toBe(true);
@@ -641,8 +646,12 @@ it("a sheet that rests closed runs no effect of what it holds until it is shown,
   expect(sheet.part("held").isConnected).toBe(true);
   expect(isSheetClosed(sheet.popup)).toBe(true);
   expect(ran).not.toHaveBeenCalled();
+  const moving = sheetMotion();
+  ran.mockImplementation((state) => moving.note(state));
   await sheet.openAgain();
   expect(ran.mock.calls).toEqual([["on"]]);
+  // Shown with the glide's start, not a frame later as Base UI opens the sheet: it would glide in empty.
+  expect(moving.fromGlideTo("on")).toEqual([]);
   await userEvent.keyboard("{Escape}");
   await vi.waitFor(() => expect(ran.mock.calls).toEqual([["on"], ["off"]]));
   expect(isSheetClosed(sheet.popup)).toBe(true);

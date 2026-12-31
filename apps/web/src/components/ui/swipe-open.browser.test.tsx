@@ -39,6 +39,7 @@ function TestSheet({
   content,
   startsOpen,
   closesAtOnce,
+  owner,
 }: {
   side: SwipeSide;
   heard: Heard;
@@ -48,6 +49,7 @@ function TestSheet({
   content: ReactNode;
   startsOpen: boolean;
   closesAtOnce: boolean;
+  owner: string;
 }) {
   const [open, setOpen] = useState(startsOpen);
   const change = (next: boolean) => {
@@ -57,6 +59,7 @@ function TestSheet({
   useSwipeOpensSheet(
     {
       side,
+      owner,
       open: () => {
         change(true);
         return {
@@ -111,6 +114,7 @@ function TestPage({
 }) {
   const [isDrawn, setDrawn] = useState(!drawsLate);
   const [hasLeft, setHasLeft] = useState(false);
+  const [owner, setOwner] = useState("one thread");
   return (
     <div data-slot="sidebar-wrapper" className="flex h-dvh flex-col gap-2">
       <div data-testid="chat" className="min-h-0 flex-1 overflow-y-auto">
@@ -152,12 +156,16 @@ function TestPage({
       <button type="button" data-testid="leave" onClick={() => setHasLeft(true)}>
         To a page whose left sheet is open
       </button>
+      <button type="button" data-testid="hand-over" onClick={() => setOwner("another thread")}>
+        To another thread, whose sheets these now are
+      </button>
       {(["left", "right"] as const).map((side) => (
         <TestSheet
           key={`${side} ${hasLeft}`}
           side={side}
           isDrawn={isDrawn}
           startsOpen={hasLeft && side === "left"}
+          owner={owner}
           {...props}
         />
       ))}
@@ -349,10 +357,35 @@ it("a move of the finger and its lift restyle the sheet, not the hundreds of thi
   });
   expect(view.said()).toEqual(["open left", "opened left"]);
   // The popup, its backdrop, and what the browser adds: not the 300.
-  for (const [when, counts] of Object.entries({ moved, lifted })) {
-    expect(Math.max(...counts), `elements restyled at once, ${when}`).toBeGreaterThan(0);
-    expect(Math.max(...counts), `elements restyled at once, ${when}`).toBeLessThan(20);
+  expect(Math.max(...moved), "elements restyled at once, moved").toBeGreaterThan(0);
+  expect(Math.max(...moved), "elements restyled at once, moved").toBeLessThan(20);
+  // Once, as Base UI opens the sheet a frame behind the glide's start, React takes `inert` off all it
+  // holds. Taken off earlier, that was paid at every tap, or in the frame of the finger's first move.
+  expect(lifted.filter((count) => count >= 20)).toHaveLength(1);
+});
+
+// Before a finger has decided for a sheet, the two kept beside the page cost a touch nothing: once
+// each landing drew all they hold and each lift left it out again, at every tap and every scroll.
+it.each([
+  ["a tap", [] as readonly number[]],
+  ["a scroll's start", [20, 40, 60]],
+] as const)("%s restyles nothing of the sheets drawn ahead", async (_, ups) => {
+  await using view = await openPage({
+    keepMounted: true,
+    content: Array.from({ length: 300 }, (_, row) => <i key={row}>{row}</i>),
+  });
+  const y = view.part("chat").getBoundingClientRect().bottom - 60;
+  await using hand = fingersDown();
+  const counts = await restyled(async () => {
+    await hand.put({ id: 0, x: 200, y });
+    for (const up of ups) await hand.move({ id: 0, x: 200, y: y - up });
+    await hand.lift({ id: 0, x: 200, y: y - (ups.at(-1) ?? 0) });
+  });
+  expect(Math.max(0, ...counts), "elements restyled at once").toBeLessThan(20);
+  for (const sheet of document.querySelectorAll('[data-slot="sheet-popup"]')) {
+    expect(sheet.hasAttribute("data-kept-awake")).toBe(false);
   }
+  view.expectUntouched();
 });
 
 it("in development, where React takes each new ref off and on again, it opens as well", async () => {
@@ -518,7 +551,6 @@ it("a sheet taken off the page while open leaves the next one there closed and a
   }
   await using view = await openPage({ keepMounted: true });
   const box = view.part("chat").getBoundingClientRect();
-  // A finger that is no swipe wakes the sheets for its touch, and they rest again as it lifts.
   await tap({ x: PHONE.width / 2, y: box.bottom - 60 });
   await vi.waitFor(() => expect(view.shown()).toEqual([]));
   for (const sheet of document.querySelectorAll('[data-slot="sheet-popup"]')) {
@@ -1080,6 +1112,10 @@ it('a sheet given no length of its own glides for the length of "Panel animation
   await vi.waitFor(() => expect(view.shown()).toEqual([]));
   // In, by its button; out, by a slow finger, which hurries nothing.
   expect(moving.glides().map((glide) => glide.effect!.getTiming().duration)).toEqual([200, 200]);
+  // Reachable while it was open, by a press that took `inert` off itself; closed, out of reach again.
+  for (const sheet of document.querySelectorAll<HTMLElement>('[data-slot="sheet-popup"]')) {
+    expect(sheet.inert).toBe(true);
+  }
 });
 
 // The owner's opening is the page's heaviest moment: the glide's first frame is out before it.
@@ -1096,7 +1132,7 @@ it("let go of open, a sheet drawn ahead glides a frame before its owner opens it
 // What the owner felt as smooth: the sheet goes on at the speed it was let go of.
 it("let go of open fast, a sheet drawn ahead is there sooner than let go of slowly, each from where the finger left it", async () => {
   const moving = sheetMotion();
-  const letGo = async (step: number) => {
+  const letGo = async (step: number, restsMs = 0) => {
     await using view = await openPage({ keepMounted: true, durationMs: 2000 });
     const y = view.part("chat").getBoundingClientRect().bottom - 60;
     await using hand = fingersDown();
@@ -1106,6 +1142,14 @@ it("let go of open fast, a sheet drawn ahead is there sooner than let go of slow
     for (let x = 60 + step; x <= 300; x += step) await hand.move(at(x));
     await vi.waitFor(() => expect(view.popup()).toBeDefined());
     const left = view.drawn().left;
+    // In the lift's own turn, after the sheet's listener: where the glide starts, and the frame that is on.
+    const lifted = { startTime: undefined as Animation["startTime"] | undefined, frame: 0 };
+    const onLift = () => {
+      lifted.startTime = moving.glides().at(-1)?.startTime;
+      lifted.frame = Number(document.timeline.currentTime);
+    };
+    document.addEventListener("touchend", onLift, { once: true });
+    hand.rest(restsMs);
     await hand.lift(at(300));
     const running = moving.glides().at(-1)!;
     const glide = running.effect;
@@ -1116,14 +1160,89 @@ it("let go of open fast, a sheet drawn ahead is there sooner than let go of slow
     const [from, to] = glide
       .getKeyframes()
       .map((frame) => new DOMMatrix(String(frame.transform)).e);
-    return { left, from, to, duration: Number(glide.getTiming().duration) };
+    return { left, from, to, duration: Number(glide.getTiming().duration), lifted };
   };
   const slow = await letGo(12);
   const fast = await letGo(40);
-  for (const pull of [slow, fast]) {
+  // 56 ms after its last move: the three moves before are still within the 100 ms the speed is taken over.
+  const stopped = await letGo(40, 40);
+  for (const pull of [slow, fast, stopped]) {
     expect(pull.from).toBeCloseTo(pull.left, 0);
     expect(pull.to).toBe(0);
   }
   expect(slow.duration).toBeLessThan(2000);
   expect(fast.duration).toBeLessThan(slow.duration / 2);
+  // Thrown as hard as this, it is still not there sooner than Spark's shortest.
+  expect(fast.duration).toBe(150);
+  // A finger that stopped before it lifted throws nothing: the whole length, from the next frame.
+  expect(stopped.duration).toBe(2000);
+  expect(stopped.lifted.startTime).toBeNull();
+  // A moving finger's glide is set on its way at the lift, from the frame its last place is drawn
+  // in: left to the browser, it would start a frame late, and the sheet stand still for one.
+  for (const { lifted } of [slow, fast]) {
+    expect(Number(lifted.startTime)).toBeGreaterThanOrEqual(lifted.frame);
+    expect(Number(lifted.startTime)).toBeLessThanOrEqual(lifted.frame + 1000 / 60 + 0.01);
+  }
+});
+
+it("a sheet drawn ahead that the finger brings back to where it was is at rest at the lift, with no glide", async () => {
+  await using view = await openPage({ keepMounted: true });
+  const y = view.part("chat").getBoundingClientRect().bottom - 60;
+  await using hand = fingersDown();
+  const at = (x: number) => ({ id: 0, x, y });
+  const moving = sheetMotion();
+  await hand.put(at(60));
+  for (let x = 72; x <= 132; x += 12) await hand.move(at(x));
+  await vi.waitFor(() => expect(view.popup()).toBeDefined());
+  const sheet = view.popup()!;
+  for (let x = 120; x >= 48; x -= 12) await hand.move(at(x));
+  await vi.waitFor(() => expect(isSheetClosed(sheet)).toBe(true));
+  await hand.lift(at(48));
+  expect(sheet.hasAttribute("data-kept-awake")).toBe(false);
+  expect(moving.started()).toEqual([]);
+  view.expectUntouched();
+});
+
+// Its button, a shortcut or an agent may open the sheet a finger is pulling: that glide has it.
+it.each([
+  ["moves on and lifts", true],
+  ["lifts", false],
+] as const)(
+  "a sheet drawn ahead that its button opens under the finger stays open as that finger %s",
+  async (_, movesOn) => {
+    await using view = await openPage({ keepMounted: true, durationMs: 5000 });
+    const y = view.part("chat").getBoundingClientRect().bottom - 60;
+    await using hand = fingersDown();
+    const at = (x: number) => ({ id: 0, x, y });
+    await hand.put(at(60));
+    for (let x = 72; x <= 132; x += 12) await hand.move(at(x));
+    await vi.waitFor(() => expect(view.popup()).toBeDefined());
+    const sheet = view.popup()!;
+    const moving = sheetMotion();
+    await view.press("open-left");
+    const pulled = sheet.style.getPropertyValue("--kept-pull");
+    if (movesOn) await hand.move(at(160));
+    expect(sheet.style.getPropertyValue("--kept-pull")).toBe(pulled);
+    // Short of the middle, and slowly: let go of like this, a sheet no button opened springs back.
+    await hand.lift(at(160));
+    const [glide, ...others] = moving.glides();
+    expect(others).toEqual([]);
+    glide!.finish();
+    await view.expectOpen();
+    expect(view.said()).toEqual(["open left"]);
+  },
+);
+
+// The owner's opening waits a frame for the glide: by then the sheet may be another thread's.
+it("a sheet drawn ahead that is another's a moment after it was let go of open is closed and at rest at once", async () => {
+  await using view = await openPage({ keepMounted: true, durationMs: 5000 });
+  const sheet = document.querySelector<HTMLElement>('[data-slot="sheet-popup"]')!;
+  // In the lift's own turn, before the frame the opening waits for.
+  document.addEventListener("touchend", () => void view.press("hand-over"), { once: true });
+  await view.move("chat", 250, 0, { stepMs: 8 });
+  await vi.waitFor(() => expect(sheet.getAnimations()).toEqual([]));
+  expect(sheet.hasAttribute("data-kept-awake")).toBe(false);
+  expect(isSheetClosed(sheet)).toBe(true);
+  expect(sheet.inert).toBe(true);
+  view.expectUntouched();
 });

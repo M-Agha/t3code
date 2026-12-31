@@ -231,24 +231,15 @@ interface Opener {
 }
 
 /**
- * A closed sheet is kept drawn beside the page, so that a finger moves it in the frame of its first
- * move. What it holds is left out (`content-visibility`, forkTouch.css) until a finger lands on the
- * page or its button sends it in.
+ * A closed sheet is kept drawn beside the page, and what it holds is left out (`content-visibility`,
+ * forkTouch.css) until a finger's move has decided for it or its button sends it in. Not from the
+ * finger's landing, which drew it all at every tap. `inert` (`keptReady`) goes at a press, else with React.
  */
 const KEPT_AWAKE = "data-kept-awake";
+const wakeKept = (side: SwipeSide) => popupAt(side)?.setAttribute(KEPT_AWAKE, "");
 /**
- * `inert` goes with the sleep and not with the close: taken off as the sheet opens, it restyles all
- * the sheet holds, in the frame a finger lets go or a press has just started the glide. Here that is
- * part of drawing what was left out. Awake and closed it lasts a touch, and stays `aria-hidden`.
- */
-const wakeKept = (side: SwipeSide) => {
-  const popup = popupAt(side);
-  popup?.setAttribute(KEPT_AWAKE, "");
-  if (popup?.hasAttribute(KEPT_MARK)) popup.removeAttribute("inert");
-};
-/**
- * The closed sheet a finger has begun to pull: one that draws none of what it holds while closed
- * (`restsClosed`) shows it from here on.
+ * The closed sheet a finger has begun to pull or a press has sent in: one that draws none of what it
+ * holds while closed (`restsClosed`) shows it from here on, in the glide's first frame.
  */
 const useKeptStore = create<{
   readonly shown: SwipeSide | null;
@@ -270,7 +261,6 @@ export const restKept = (side: SwipeSide) => {
   const popup = popupAt(side);
   popup?.removeAttribute(KEPT_AWAKE);
   popup?.style.removeProperty(KEPT_PULL);
-  if (popup?.hasAttribute(KEPT_MARK)) popup.setAttribute("inert", "");
   // What it holds may stay in the page, hidden (`restsClosed`), and a hidden sound plays on.
   for (const playing of popup?.querySelectorAll<HTMLMediaElement>("audio, video") ?? [])
     playing.pause();
@@ -314,6 +304,8 @@ const placeAt = (side: SwipeSide, pull: number, width: number) =>
  * end. `least`: a sheet thrown hard is not there sooner than this.
  */
 const SPARK = { ms: 350, least: 150, x1: 0.15, y1: 0.4, end: "0.3, 1" } as const;
+/** For the setting that says so (AppearanceSettingsPanel.tsx). */
+export const GLIDE_MS = SPARK.ms;
 /**
  * How long a sheet glides: its own duration where its owner gave one (swipe-sheet.tsx's variable),
  * else T3 Code's "Panel animations" (the threads' sheet is given none), and Spark's where that is 0.
@@ -498,9 +490,8 @@ export const glideClosed = (side: SwipeSide, liftedAt: number) => {
   const places = (fingers.get(side) ?? []).map(
     ([heardAt, x]) => [heardAt, (x / width) * (side === "left" ? 1 : -1)] as const,
   );
-  // Away from the open place only: a finger that turned back at the last moment still closes it.
-  const speed = Math.min(0, speedOf(places, liftedAt, 6 / width));
-  leave(popup, side, speed);
+  // A finger that turned back at the last moment still closes it: `glide` counts a speed only towards its end.
+  leave(popup, side, speedOf(places, liftedAt, 6 / width));
 };
 /** From where it is to its closed place. Over, it lies where Base UI's own rule has a closed sheet. */
 const leave = (popup: HTMLElement, side: SwipeSide, speed: number | null) => {
@@ -539,11 +530,12 @@ export const glidesByPress = (side: SwipeSide, open: boolean): boolean => {
 export const glideByPress = (side: SwipeSide, open: boolean): boolean => {
   const popup = popupAt(side);
   if (!popup || !glidesByPress(side, open)) return false;
-  if (glides.get(side)?.to === (open ? 1 : 0)) return true;
   // Its owner hears a frame before Base UI does. What goes from the page or the sheet with that (the
   // button pressed, the sheet's own) leaves the focus on nothing for that frame, which
   // workspaceFocus.ts and Base UI each take for a loss and make good, in the sheet.
   if (!open) {
+    // On its way out already: an owner may hear of a close a frame behind its glide (ForkChatRightPanel.tsx).
+    if (glides.get(side)?.to === 0) return true;
     const active = document.activeElement;
     // On nothing already: React has taken the sheet's button off before this runs.
     if (active === document.body || popup.contains(active)) popup.focus({ preventScroll: true });
@@ -552,7 +544,10 @@ export const glideByPress = (side: SwipeSide, open: boolean): boolean => {
   }
   const from = placeOf(popup);
   wakeKept(side);
-  markOut(side);
+  // It opens for certain: reachable from here on, or the phone's sheet could not take the focus below.
+  popup.removeAttribute("inert");
+  // Shown at once: a sheet that holds nothing drawn until Base UI opens it glides in empty for a frame.
+  useKeptStore.setState({ shown: side, out: side });
   // Where Base UI then finds it: on a phone the sheet itself (swipe-sheet.tsx, `initialFocus`).
   if (focusRaisesKeyboard()) popup.focus({ preventScroll: true });
   // What holds once the glide is over, should its owner not have opened it by then.
@@ -594,6 +589,9 @@ function followReady(
     popup.style.setProperty(KEPT_PULL, `${pull}`);
     dim(side, pull);
   };
+  // Its button, or whoever else, has opened it under the finger: that glide has the sheet, and the
+  // finger lets go of nothing. No glide is on otherwise: this finger stopped the one it caught.
+  const isTaken = () => popup.isConnected && (glides.has(side) || !popup.hasAttribute(KEPT_MARK));
   const samples: Array<readonly [number, number]> = [];
   // The frame a move was heard in, and the screen's own frame: the shortest step between two such.
   let heardIn: number | null = null;
@@ -609,6 +607,7 @@ function followReady(
   const onMove = (move: TouchEvent) => {
     if (move.cancelable) move.preventDefault();
     move.stopPropagation();
+    if (isTaken()) return gesture.abort();
     const touch = sameFinger(move);
     if (!touch) return;
     const pull = Math.max(0, Math.min(1, caughtAt + pulledBy(touch) / width));
@@ -622,6 +621,7 @@ function followReady(
     const touch = sameFinger(end);
     if (!touch) return;
     gesture.abort();
+    if (isTaken()) return;
     const distance = pulledBy(touch);
     const mean = distance / (end.timeStamp - startedAt);
     const isFar = caughtAt * width + distance > width / 2;
@@ -643,7 +643,11 @@ function followReady(
     if (!stays) return;
     // The owner's opening is the page's heaviest moment here: after the glide's first frame is out.
     afterFrame(() => {
-      if (!popup.isConnected || !isSameOwner()) return place(0);
+      // Another thread's by now: it was never open, and is at rest at once, not at this glide's end.
+      if (!popup.isConnected || !isSameOwner()) {
+        stopGlide(side);
+        return restKept(side);
+      }
       const opened = open();
       markOut(side);
       usePullStore.setState({ pull: { side, phase: "landing", close: opened.undo } });
@@ -757,18 +761,9 @@ export function useSwipeOpensSheet(
     const page = document.querySelector('[data-slot="sidebar-wrapper"]');
     if (!listening || !page) return;
     let pressed: PointerEvent | null = null;
-    let followed = false;
     const onDown = (event: Event) => {
       if (!(event instanceof PointerEvent) || !(event.target instanceof Node)) return;
       pressed = isFree(event, page) && offered(page, event.target) ? event : null;
-      followed = false;
-      if (pressed) wakeKept(side);
-    };
-    // A finger that was no swipe has lifted, or the browser took it for a scroll.
-    // Not a sheet that is out or on a glide: that one rests when it has closed.
-    const onUp = () => {
-      const isHeld = glides.has(side) || useKeptStore.getState().out === side;
-      if (!followed && !isHeld) restKept(side);
     };
     const onMove = (event: Event) => {
       if (!pressed || !(event instanceof TouchEvent)) return;
@@ -784,7 +779,6 @@ export function useSwipeOpensSheet(
       if (!isOneFinger || along < DOMINANCE * across) return;
       if (event.timeStamp - from.timeStamp > HELD_MS) return;
       if (isTextSelected()) return;
-      followed = true;
       releasePointer(event.composedPath()[0] ?? page, from);
       // Here, not only where the touch landed: that may be the page itself, whose listeners are set.
       event.preventDefault();
@@ -793,11 +787,7 @@ export function useSwipeOpensSheet(
     };
     page.addEventListener("pointerdown", onDown, { capture: true, passive: true });
     page.addEventListener("touchmove", onMove, { capture: true, passive: false });
-    page.addEventListener("pointerup", onUp, { capture: true, passive: true });
-    page.addEventListener("pointercancel", onUp, { capture: true, passive: true });
     return () => {
-      page.removeEventListener("pointerup", onUp, { capture: true });
-      page.removeEventListener("pointercancel", onUp, { capture: true });
       page.removeEventListener("pointerdown", onDown, { capture: true });
       page.removeEventListener("touchmove", onMove, { capture: true });
     };

@@ -39,6 +39,7 @@ import { PanelAnimationsPreview } from "./PanelAnimationsPreview";
 import { TypographySection } from "./TypographySettings";
 import { ThreadDetailsItemsRow } from "./ThreadDetailsItemsRow";
 import { SidebarRowLayoutRow } from "./SidebarRowLayoutRow";
+import { GLIDE_MS } from "../ui/swipe-open"; // Fork (Tundra on the phone)
 
 const ENVIRONMENT_IDENTIFICATION_LABELS: Record<EnvironmentIdentificationMode, string> = {
   artwork: msg("Artwork"),
@@ -434,7 +435,7 @@ export function AppearanceSettingsPanel() {
         >
           <SettingsRow
             {...searchableSetting("panel-animations")}
-            description={`${gt`Set how fast panels open and close.`} ${gt`On a touch screen a sheet glides for 350 ms at 0.`}`} // Fork (Tundra on the phone): the second sentence
+            description={gt`Set how fast panels open and close. On a touch screen a sheet glides for ${{ ms: GLIDE_MS }} ms at 0.`} // Fork (Tundra on the phone): the second sentence
             control={
               <div className="grid w-full grid-cols-[5rem_minmax(0,1fr)] items-center gap-3 sm:w-auto sm:grid-cols-[7rem_13rem] sm:gap-4">
                 <PanelAnimationsPreview durationMs={settings.panelAnimationDurationMs} />

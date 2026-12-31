@@ -13,7 +13,7 @@ import { isSheetStep, useBackClosesSheet } from "../../hooks/useBackClosesSheet"
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useRightPanelSheetLayout } from "../../hooks/useRightPanelSheetLayout";
 import type { RightPanelSurface } from "../../rightPanelStore";
-import { useSheetOut } from "../ui/swipe-open";
+import { afterFrame, glideByPress, useSheetOut } from "../ui/swipe-open";
 import { ChatRightPanel } from "./ChatRightPanel";
 
 export { useForkPanelPresence } from "./useForkPanelPresence";
@@ -43,7 +43,13 @@ export const ForkChatRightPanel = (props: ComponentProps<typeof ChatRightPanel>)
   const coversChat = useRightPanelSheetLayout();
   // A closed panel is still drawn while it slides out: its step goes at once.
   const open = props.open === true && coversChat;
-  useBackClosesSheet(open, props.onCloseSheet, "right");
+  // Its sheet asks, having refused what it refuses (RightPanelSheet.tsx), and so does Back: the glide
+  // first, and the chat's own close, which renders the whole chat, a frame behind it.
+  const closeSheet = () => {
+    if (props.sheet && glideByPress("right", false)) afterFrame(props.onCloseSheet);
+    else props.onCloseSheet();
+  };
+  useBackClosesSheet(open, closeSheet, "right");
   useCloseOnNavigation(open, props.onCloseSheet);
   const showing = props.surfaces.find(({ id }) => id === props.activeSurfaceId);
   // Where the closed panel is kept ahead (`useForkPanelPresence`): a sheet a finger can pull. A
@@ -54,7 +60,7 @@ export const ForkChatRightPanel = (props: ComponentProps<typeof ChatRightPanel>)
   const isAway = props.sheet && coarsePointer && props.open !== true && !isOut;
   const isMade = !isAway || !showing || isMadeAhead(showing);
   return (
-    <HeldPanel {...props} rests={isAway} isMade={isMade}>
+    <HeldPanel {...props} onCloseSheet={closeSheet} rests={isAway} isMade={isMade}>
       {isMade ? props.children : null}
     </HeldPanel>
   );
@@ -118,9 +124,9 @@ const isSame = (was: unknown, next: unknown): boolean => {
   if (typeof was !== "object" || typeof next !== "object" || was === null || next === null) {
     return false;
   }
-  const keys = Object.keys(was);
-  return (
-    keys.length === Object.keys(next).length &&
-    keys.every((key) => Object.is(Reflect.get(was, key), Reflect.get(next, key)))
-  );
+  const [before, now] = [partsOf(was), partsOf(next)];
+  return before.length === now.length && before.every((part, at) => Object.is(part, now[at]));
 };
+// The terminals' names are a Map and the files still loading a Set: neither has keys of its own.
+const partsOf = (thing: object): ReadonlyArray<unknown> =>
+  (thing instanceof Map || thing instanceof Set ? [...thing] : Object.entries(thing)).flat();

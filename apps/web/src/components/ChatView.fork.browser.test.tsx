@@ -19,6 +19,7 @@ import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3to
 import { CatchUpError, CatchUpReading, type CatchUpSendInput } from "@t3tools/contracts/catchUp";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { VcsStatusStreamEvent } from "@t3tools/contracts/git";
+import type { TerminalMetadataStreamEvent } from "@t3tools/contracts/terminal";
 import {
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2ProviderThread,
@@ -50,6 +51,7 @@ import { startMainAppLocationTracking } from "~/components/sidebar/mainAppLocati
 import { __setClientSettingsForTests, getClientSettings } from "~/hooks/useSettings";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { serverEnvironment } from "~/state/server";
+import { terminalEnvironment } from "~/state/terminal";
 import { environmentSession, readEnvironmentScope } from "~/state/session";
 import { composerTargetKey, DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { chatThreadOf } from "~/pushAlerts/phoneAlerts.logic";
@@ -63,6 +65,7 @@ import { UNDO_MS, usePressedActions } from "~/components/catchUp/pressedActions"
 import { armFreshSession, disarmFreshSession } from "~/components/chat/freshSessionArms";
 import { ChatRightPanel } from "~/components/chat/ChatRightPanel";
 import { useForkChatView } from "~/components/chat/useForkChatView";
+import { useForkPanelPresence } from "~/components/chat/useForkPanelPresence";
 import { pendingDraftWork } from "~/components/chat/pendingDraftWork";
 import { useDecisionsPanelTab } from "~/components/chat/decisionsPanelTabStore";
 import { usePinnedJumpStore } from "~/components/chat/pinnedJumpStore";
@@ -3230,6 +3233,26 @@ it.each(["threads", "panel"] as const)(
   },
 );
 
+// Asked first, the chat closed its panel inside the tap, and rendered itself before the sheet moved.
+it.each(["a tap beside it", "Back"] as const)(
+  "closed by %s, the panel glides a frame before the chat hears of it, on one glide",
+  async (closer) => {
+    await using open = await openMessageBox();
+    await panelMadeAhead();
+    await openSheetBy["its button"]("panel");
+    await restingSheet();
+    const moving = sheetMotion();
+    const heard = useRightPanelStore.subscribe(() => {
+      if (!isRightPanelOpen(open.view.secondRef)) moving.note("the chat");
+    });
+    onTestFinished(heard);
+    await closeSheetBy[closer]("panel", open.view);
+    await sheetGone();
+    expect(moving.fromGlideTo("the chat")).toContain("frame");
+    expect(moving.glides()).toHaveLength(1);
+  },
+);
+
 /** What the panel's sheet holds of the tab it shows: nothing, where that tab is made only once open. */
 const heldInPanel = (sheet: HTMLElement) =>
   sheet.querySelector("[data-right-panel-surface-content]")?.childElementCount ?? 0;
@@ -3349,6 +3372,72 @@ it("a closed panel is made ahead with a file of text or a picture, and not with 
   await sheetGone();
   expect(heldInPanel(sheet)).toBe(0);
 });
+
+// The chat makes the terminals' names anew at each render, in a Map, which has no keys to compare.
+it("a closed panel made ahead takes a terminal's new name", async () => {
+  using names = answerStreamRpc<TerminalMetadataStreamEvent>(WS_METHODS.subscribeTerminalMetadata, {
+    type: "snapshot",
+    terminals: [],
+  });
+  // The registry outlives a test's app: an earlier test's subscription would go on, and hear nothing.
+  appAtomRegistry.refresh(
+    terminalEnvironment.metadata({ environmentId: ENVIRONMENT_ID, input: null }),
+  );
+  using _styles = injectAppCss();
+  await using view = await openSecondThread(PHONE, { second: "thread-terminal-named" });
+  using left = new DisposableStack();
+  left.defer(() => useRightPanelStore.getState().removeThread(view.secondRef));
+  const named = (label: string): TerminalMetadataStreamEvent => ({
+    type: "upsert",
+    terminal: {
+      threadId: view.secondRef.threadId,
+      terminalId: "terminal-named",
+      cwd: "/workspace",
+      worktreePath: null,
+      status: "running",
+      pid: 1,
+      exitCode: null,
+      exitSignal: null,
+      hasRunningSubprocess: true,
+      label,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    },
+  });
+  await names.push(named("pnpm dev"));
+  await act(() => {
+    useRightPanelStore.getState().openTerminal(view.secondRef, "terminal-named");
+    useRightPanelStore.getState().open(view.secondRef, "decisions");
+    useRightPanelStore.getState().close(view.secondRef);
+  });
+  const sheet = await panelMadeAhead();
+  const tabs = () => sheet.querySelector("[data-right-panel-tab-list]")?.textContent;
+  await vi.waitFor(() => expect(tabs()).toContain("pnpm dev"));
+  await names.push(named("pnpm test"));
+  await vi.waitFor(() => expect(tabs()).toContain("pnpm test"));
+  expect(isSheetClosed(sheet)).toBe(true);
+});
+
+// Where a closed panel is kept ahead: a sheet that a finger can pull. A mouse's panel is upstream's,
+// in a narrow window too, and waits for nothing.
+it.each([
+  ["on a phone", 1, PHONE, true],
+  ["with a mouse in a narrow window", 0, { width: 800, height: 900 }, false],
+  ["with a mouse in a wide one", 0, DESKTOP, false],
+] as const)(
+  "%s a closed panel's thread is waited on to rest %i time",
+  async (_, waits, size, touch) => {
+    await using _device = await emulateDevice(size, { touch });
+    const timers = vi.spyOn(window, "setTimeout");
+    onTestFinished(() => timers.mockRestore());
+    const Closed = () => {
+      const { present } = useForkPanelPresence(false, {}, false, "a thread", 0);
+      return <output>{String(present)}</output>;
+    };
+    await using _view = await render(<Closed />);
+    // The wait before the closed panel is made (`AT_REST_MS`).
+    expect(timers.mock.calls.filter(([, ms]) => ms === 1000)).toHaveLength(waits);
+  },
+);
 
 // Maximized, the panel is no sheet: made ahead, a closed one would be drawn in the page.
 it("a closed panel that was left maximized is not made ahead", async () => {
