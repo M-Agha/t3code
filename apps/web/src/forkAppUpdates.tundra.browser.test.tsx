@@ -10,6 +10,7 @@ import { render } from "../test/render";
 const app = updatingAppBridge("Tundra");
 Reflect.set(window, "desktopBridge", app.bridge);
 
+const { APP_VERSION } = await import("./branding");
 const { AboutSettingsPanel } = await import("./components/settings/SettingsPanels");
 const { searchSettings } = await import("./components/settings/settingsSearch");
 const { SidebarProvider } = await import("./components/ui/sidebar");
@@ -34,6 +35,22 @@ it("About keeps the update, the track and the t3 command", async () => {
     .getByRole("button", { name: `Copy version ${downloadedUpdate.currentVersion}` })
     .click();
   await expect.poll(() => writeText.mock.calls).toEqual([[downloadedUpdate.currentVersion]]);
+});
+
+it("About shows a version of ours by our own title, with the app's name, and upstream's by upstream's", async () => {
+  await using screen = await render(<AboutSettingsPanel />);
+  const title = () => screen.container.querySelector("#app-version h3")!;
+  // Where our title lets a version break.
+  const breaks = () => title().querySelectorAll("wbr").length;
+  await expect.poll(() => title().textContent).toContain(downloadedUpdate.currentVersion);
+  expect(breaks()).toBe(0);
+  const ours = "0.1.19-fork.20261230.7032.20261231020206";
+  app.push({ ...downloadedUpdate, currentVersion: ours });
+  await expect
+    .poll(() => title().textContent)
+    .toBe(`Version${ours}Tundra (Nightly), screens ${APP_VERSION}`);
+  expect(breaks()).toBeGreaterThan(0);
+  app.push(downloadedUpdate);
 });
 
 it("the sidebar keeps the update button", async () => {

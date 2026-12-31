@@ -60,6 +60,7 @@ import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { TraitsPicker } from "../chat/TraitsPicker";
 import { isElectron } from "../../env";
 import { IN_UPSTREAMS_APP } from "../../forkAppUpdates";
+import { VersionTitle } from "./VersionTitle"; // Fork (The official app)
 import { OfficialAppNote } from "./RunningAppNote";
 import { buildHostedChannelSelectionUrl, type HostedAppChannel } from "../../hostedPairing";
 import {
@@ -342,7 +343,7 @@ function AboutVersionSection() {
     <>
       <SettingsRow
         id={setting("app-version").id}
-        title={<AboutVersionTitle />}
+        title={<VersionTitle upstream={<AboutVersionTitle />} />}
         description={description}
         managed={updatesDenial}
         control={
@@ -2880,7 +2881,7 @@ export function AboutSettingsPanel() {
           <>
             <SettingsRow
               id={setting("app-version").id}
-              title={<AboutVersionTitle />}
+              title={<VersionTitle upstream={<AboutVersionTitle />} />}
               description={gt`Current version of the application.`}
               {...(IN_UPSTREAMS_APP ? { description: <OfficialAppNote /> } : {})}
             />

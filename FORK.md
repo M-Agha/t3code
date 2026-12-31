@@ -296,6 +296,7 @@ reasons are the ones they accepted.
 | `(fork) decisions: two presses at once turn the question card round from where it is seen`            | Questions and decisions       |
 | `(fork) phone: the glide's and the card's commits have their rows`                                    | Tundra on the phone           |
 | `(fork) test: a glide that starts with its frame passes, however the browser rounds`                  | Tundra on the phone           |
+| `(fork) about: upstream's version title is upstream's again, and ours stands around it`               | The official app              |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -3627,6 +3628,13 @@ The work Mac stays on Tundra, so both ways must keep working.
   `build.sh --official` and as `desktop-closure.test.ts`, on every Mac: a fix put in such a file
   works in Tundra only. A new entry needs the reason the official app does without it; else put the
   change in the web app or the server.
+- **The version row's title** is ours where the version is (`isForkVersion`), and in upstream's app, where
+  "Copy version" gives the app's version and the screens': `VersionTitle.tsx`, which `SettingsPanels.tsx`
+  puts around upstream's title in both its rows. Any other version has upstream's `AboutVersionTitle.tsx`,
+  which has no line of ours; carry a new look of it over to ours by hand. The import of upstream's stays as
+  it is: swapping it conflicts whenever the line beside it changes. Tests:
+  `AboutVersionTitle.fork.browser.test.tsx`, and "About …" in `forkAppUpdates.official.browser.test.tsx` and
+  `forkAppUpdates.tundra.browser.test.tsx`.
 - **In the web app, on both:** the version line names the running app and its version
   (`RunningAppNote.tsx`), and no screen of ours offers "Restore bundled frontend"
   (`forkFrontendChoice.ts`), which would show upstream's screens; the app's menu still does.
@@ -4619,7 +4627,7 @@ is not Safari: what only a device can show is in each item.
     `phoneRules.fork.browser.test.ts` breaks each rule on a page of its own, one step past its limit, and
     steps outside each kind of exception, since the screens would also pass a rule that finds nothing.
   - _Settings._ Our version has 40 characters where upstream's has 28, and on a phone it ran past its card
-    and made About scroll sideways (seen on the owner's phone). `AboutVersionTitle.tsx` lets it wrap,
+    and made About scroll sideways (seen on the owner's phone). `VersionTitle.tsx` lets it wrap,
     after a dot and never inside a number (`forkVersion.tsx`), so it can be read whole and tapped on either
     line; a wide screen shows it as upstream does. That rule covers About alone, with the notes of
     `RunningAppNote.tsx`: Connections, the environments map and the triage page show a server's version

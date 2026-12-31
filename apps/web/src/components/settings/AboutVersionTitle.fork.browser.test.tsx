@@ -3,11 +3,13 @@ import { expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
+import "../../../test/longVersion";
 import { render } from "../../../test/render";
 import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { AboutVersionTitle } from "./AboutVersionTitle";
 import { VersionText } from "./forkVersion";
 import { RunningAppNote } from "./RunningAppNote";
+import { VersionTitle } from "./VersionTitle";
 
 const version = "0.1.19-fork.20261230.7032.20261231020206";
 
@@ -70,7 +72,7 @@ it("breaks the screens' version beside the app's name after a dot too", async ()
 it("the title's button keeps what upstream hangs on it: its tooltip, by keyboard and by mouse", async () => {
   await using screen = await render(
     <SharedTooltipProvider>
-      <AboutVersionTitle />
+      <VersionTitle upstream={<AboutVersionTitle />} />
     </SharedTooltipProvider>,
   );
   const button = screen.getByRole("button", { name: /^Copy version / });
@@ -85,7 +87,7 @@ it("the title's button keeps what upstream hangs on it: its tooltip, by keyboard
 });
 
 it("the title's button lets its text wrap, which Safari asks for and Chromium does not", async () => {
-  await using screen = await render(<AboutVersionTitle />);
+  await using screen = await render(<VersionTitle upstream={<AboutVersionTitle />} />);
   const button = screen.container.querySelector("button")!;
   expect(getComputedStyle(button).whiteSpace).toBe("normal");
 });
