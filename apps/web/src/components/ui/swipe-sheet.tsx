@@ -346,9 +346,12 @@ const POPUP_SIDE_CLASS: Record<SwipeSide, string> = {
   left: "data-swipe-dismiss:[transform:translateX(-100%)]",
   right: "data-swipe-dismiss:[transform:translateX(100%)]",
 };
-/** `outline-none`: on a phone the popup itself has the focus. */
+/**
+ * `outline-none`: on a phone the popup itself has the focus. `data-glides-out` (swipe-open.ts): on
+ * its glide out a sheet is closed for Base UI, which would fade and shift it under the glide.
+ */
 const POPUP_CLASS =
-  "outline-none transition-[opacity,translate,transform] motion-reduce:transition-none duration-[calc(var(--drawer-swipe-strength,1)*var(--sheet-duration,200ms))] data-swipe-dismiss:translate-none! data-swipe-dismiss:opacity-100! data-swipe-dismiss:ease-out";
+  "outline-none transition-[opacity,translate,transform] motion-reduce:transition-none duration-[calc(var(--drawer-swipe-strength,1)*var(--sheet-duration,200ms))] data-swipe-dismiss:translate-none! data-swipe-dismiss:opacity-100! data-swipe-dismiss:ease-out data-glides-out:translate-none! data-glides-out:opacity-100! data-glides-out:transition-none!";
 const BACKDROP_CLASS =
   "opacity-[calc(1-var(--drawer-swipe-progress,0))] motion-reduce:transition-none duration-[var(--sheet-duration,200ms)] data-swiping:transition-none data-swipe-dismiss:opacity-0!";
 

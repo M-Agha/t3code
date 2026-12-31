@@ -3234,7 +3234,8 @@ it.each(["threads", "panel"] as const)(
 );
 
 // Asked first, the chat closed its panel inside the tap, and rendered itself before the sheet moved.
-it.each(["a tap beside it", "Back"] as const)(
+// Swiped out, the panel came back and glided out again as the chat heard of it.
+it.each(["a tap beside it", "Back", "a swipe"] as const)(
   "closed by %s, the panel glides a frame before the chat hears of it, on one glide",
   async (closer) => {
     await using open = await openMessageBox();

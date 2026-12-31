@@ -314,6 +314,8 @@ for (const [name, syntax, initialValue] of [
 export const KEPT_MARK = "data-kept-ready";
 /** Its place while closed: 0 beside the page, 1 where it is when open. Registered in forkTouch.css. */
 const KEPT_PULL = "--kept-pull";
+/** On a sheet while it glides out (`leave`): whole and where its glide has it (swipe-sheet.tsx). */
+const GLIDES_OUT = "data-glides-out";
 
 /** In px: Chrome runs no animation off the page's thread whose transform depends on the box (a %). */
 const placeAt = (side: SwipeSide, pull: number, width: number) =>
@@ -518,13 +520,17 @@ const leave = (popup: HTMLElement, side: SwipeSide, speed: number | null) => {
   const from = placeOf(popup);
   // On its way out, it is no longer on its way in: a press that opens it again turns it round.
   endPull(side);
-  // No slide or fade of Base UI's under the glide: a transition is above an animation.
+  // No slide or fade of Base UI's under the glide: a transition is above an animation. The sheet by
+  // an attribute (swipe-sheet.tsx): Base UI puts a swiped sheet's own `transition` back as it was,
+  // and its closed look, faded and shifted, would show at once where nothing eases into it.
   const backdrop = backdropAt(side);
-  for (const part of [popup, backdrop]) part?.style.setProperty("transition", "none", "important");
+  popup.setAttribute(GLIDES_OUT, "");
+  backdrop?.style.setProperty("transition", "none", "important");
   const since = speed === null ? Number(document.timeline.currentTime) : null;
   dim(side, 0);
   startGlide(popup, side, { from, to: 0, speed, since }, () => {
-    for (const part of [popup, backdrop]) part?.style.removeProperty("transition");
+    popup.removeAttribute(GLIDES_OUT);
+    backdrop?.style.removeProperty("transition");
     dim(side, null);
   });
 };
@@ -538,8 +544,10 @@ export const glidesByPress = (side: SwipeSide, open: boolean): boolean => {
   // frame more, and a glide that was short would be over before Base UI has the sheet open.
   const { pull } = usePullStore.getState();
   if (pull?.side === side && (open || pull.phase !== "landing")) return false;
-  // Open and at rest already, or not made yet: nothing to bring in.
-  return !open || glides.has(side) || popup.hasAttribute(KEPT_MARK);
+  // Open and at rest already, or not made yet: nothing to bring in. Closed already, as a sheet swiped
+  // out is when its owner hears of it: nothing to send out, and a glide would bring it back first.
+  if (glides.has(side)) return true;
+  return popup.hasAttribute(open ? KEPT_MARK : "data-open");
 };
 /**
  * A button, Back, Escape or a tap beside, on a touch screen: the sheet glides first, from where it
@@ -573,7 +581,7 @@ export const glideByPress = (side: SwipeSide, open: boolean): boolean => {
   // What holds once the glide is over, should its owner not have opened it by then.
   popup.style.setProperty(KEPT_PULL, "1");
   dim(side, 1);
-  popup.style.removeProperty("transition");
+  popup.removeAttribute(GLIDES_OUT);
   startGlide(
     popup,
     side,

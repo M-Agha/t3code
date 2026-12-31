@@ -4057,7 +4057,13 @@ is not Safari: what only a device can show is in each item.
     glide took a refused sheet out whole, and it jumped back. Asked first, an owner that closes
     renders inside the key or the tap, ahead of the glide's first frame: so the panel's own close,
     which renders the whole chat, comes a frame behind the glide, below its sheet's refusal
-    (`closeSheet` in `chat/ForkChatRightPanel.tsx`, for a tap beside, Escape and Back). The
+    (`closeSheet` in `chat/ForkChatRightPanel.tsx`, for a tap beside, Escape and Back). A sheet
+    swiped out is closed for Base UI when its owner hears of it, at the glide's end: a press has
+    nothing to send out then (`glidesByPress`), where a second glide brought the panel back first.
+    On its glide out a sheet is closed for Base UI a frame behind the glide's start, and Base UI's
+    closed look, faded and shifted, would show at once or ease in under the glide where "Panel
+    animations" is above 0; a swiped sheet's own `transition` Base UI puts back as it was. So the
+    sheet carries `data-glides-out` for the glide, whole and unshifted (`swipe-sheet.tsx`). The
     threads' owner is upstream's sidebar, whose close is about a frame later than it was. For that
     frame the two disagree, which the focus would show: the button pressed, left out by the page
     beside its open sheet, loses it, and upstream's search for a lost control and Base UI's own each

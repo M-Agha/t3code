@@ -407,8 +407,11 @@ it.each([
   expect(way * new DOMMatrix(String(from!.transform)).e).toBeGreaterThan(150);
   // Its whole width, in px: the browser runs no glide off the page's thread whose end is a part of the box.
   expect(to!.transform).toBe(`translateX(${way * 320}px)`);
-  // It slides away whole; the plain close's fade and shift are not run.
+  // It slides away whole. Base UI has it closed a frame behind the glide: its fade and shift are not
+  // run then, and their end, a sheet no longer seen, is not shown at once either.
+  await vi.waitFor(() => expect(sheet.popup.hasAttribute("data-closed")).toBe(true));
   expect(sheet.popup.getAnimations().map((it) => it.effect)).toEqual([slide]);
+  expect(getComputedStyle(sheet.popup)).toMatchObject({ opacity: "1", translate: "none" });
 });
 
 /** Spark's drawer: what a touch screen's sheet glides on where "Panel animations" is 0. */
