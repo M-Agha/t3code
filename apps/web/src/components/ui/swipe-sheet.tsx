@@ -25,6 +25,7 @@ import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
 import {
   afterFrame,
   endLanding,
+  endLeaving,
   endPull,
   followPull,
   followDim,
@@ -115,6 +116,8 @@ function SwipeRoot<Payload>({
             afterFrame(() => setLeaving(eventDetails));
           }}
           onOpenChangeComplete={(next) => {
+            // Before its owner hears: a sheet swiped out is closed, and no longer on its way.
+            if (!next) endLeaving(side);
             if (leaving) onOpenChange?.(false, leaving);
             if (!next) endPull(side);
             if (!next) restKept(side);

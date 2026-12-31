@@ -7,13 +7,13 @@ import {
   isWorkspaceVideoPreviewPath,
 } from "@t3tools/shared/filePreview";
 import { useRouter } from "@tanstack/react-router";
-import { type ComponentProps, memo, useEffect, useEffectEvent } from "react";
+import { type ComponentProps, memo, useEffect, useEffectEvent, useState } from "react";
 
 import { isSheetStep, useBackClosesSheet } from "../../hooks/useBackClosesSheet";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useRightPanelSheetLayout } from "../../hooks/useRightPanelSheetLayout";
 import type { RightPanelSurface } from "../../rightPanelStore";
-import { afterFrame, glideByPress, useSheetOut } from "../ui/swipe-open";
+import { afterFrame, glideBack, glideByPress, useSheetOut } from "../ui/swipe-open";
 import { ChatRightPanel } from "./ChatRightPanel";
 
 export { useForkPanelPresence } from "./useForkPanelPresence";
@@ -45,10 +45,23 @@ export const ForkChatRightPanel = (props: ComponentProps<typeof ChatRightPanel>)
   const open = props.open === true && coversChat;
   // Its sheet asks, having refused what it refuses (RightPanelSheet.tsx), and so does Back: the glide
   // first, and the chat's own close, which renders the whole chat, a frame behind it.
+  const [asked, setAsked] = useState(0);
   const closeSheet = () => {
-    if (props.sheet && glideByPress("right", false)) afterFrame(props.onCloseSheet);
-    else props.onCloseSheet();
+    if (!props.sheet || !glideByPress("right", false)) return props.onCloseSheet();
+    afterFrame(() => {
+      props.onCloseSheet();
+      setAsked((times) => times + 1);
+    });
   };
+  // Rendered with the chat's answer or after it. Kept open (no thread to close it for), the sheet is
+  // out of sight by now, and only this brings it back.
+  const answered = useEffectEvent(() => {
+    if (props.open === true) glideBack("right");
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the browser's own animation once the chat has answered, which has no event
+  useEffect(() => {
+    if (asked > 0) answered();
+  }, [asked]);
   useBackClosesSheet(open, closeSheet, "right");
   useCloseOnNavigation(open, props.onCloseSheet);
   const showing = props.surfaces.find(({ id }) => id === props.activeSurfaceId);

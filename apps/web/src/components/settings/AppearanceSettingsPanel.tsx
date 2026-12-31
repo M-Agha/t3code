@@ -435,7 +435,13 @@ export function AppearanceSettingsPanel() {
         >
           <SettingsRow
             {...searchableSetting("panel-animations")}
-            description={gt`Set how fast panels open and close. On a touch screen a sheet glides for ${{ ms: GLIDE_MS }} ms at 0.`} // Fork (Tundra on the phone): the second sentence
+            description={
+              <>
+                {gt`Set how fast panels open and close.`}
+                {/* Fork (Tundra on the phone): a message of its own, so upstream's keeps its translations. */}{" "}
+                {gt`On a touch screen a sheet glides for ${{ ms: GLIDE_MS }} ms at 0.`}
+              </>
+            }
             control={
               <div className="grid w-full grid-cols-[5rem_minmax(0,1fr)] items-center gap-3 sm:w-auto sm:grid-cols-[7rem_13rem] sm:gap-4">
                 <PanelAnimationsPreview durationMs={settings.panelAnimationDurationMs} />

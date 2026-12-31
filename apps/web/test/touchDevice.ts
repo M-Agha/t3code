@@ -169,8 +169,8 @@ export function sheetMotion() {
   document.addEventListener("transitionrun", onRun, true);
   watching.defer(() => document.removeEventListener("transitionrun", onRun, true));
   // In the order they happen, and not by the clock: "glide" as a script starts to move a sheet,
-  // "frame" as the browser runs a frame's callbacks, "open" and "closed" as Base UI marks a sheet,
-  // and what a case notes itself.
+  // "frame" as the browser runs a frame's callbacks, "task" as the first task after them starts (the
+  // frame is handed over by then), "open" and "closed" as Base UI marks a sheet, and what a case notes.
   const order: Array<string> = [];
   const run = Element.prototype.animate;
   const animate = vi.spyOn(Element.prototype, "animate").mockImplementation(function (
@@ -185,6 +185,8 @@ export function sheetMotion() {
   const frames = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) =>
     nextFrame((time) => {
       order.push("frame");
+      // Before the callback: what that leaves for a task of its own comes after this one.
+      setTimeout(() => order.push("task"));
       callback(time);
     }),
   );
@@ -202,6 +204,12 @@ export function sheetMotion() {
     attributeOldValue: true,
   });
   watching.defer(() => marks.disconnect());
+  const between = (mark: string): ReadonlyArray<string> => {
+    const from = order.lastIndexOf("glide");
+    const to = order.indexOf(mark, from);
+    return from === -1 || to === -1 ? ["neither"] : order.slice(from + 1, to);
+  };
+  const isNoTask = (noted: string) => noted !== "task";
   const scripted = () =>
     animate.mock.contexts.flatMap((part, at) => {
       const made = animate.mock.results[at];
@@ -219,16 +227,64 @@ export function sheetMotion() {
     /** The same of what is behind a sheet: its dim, or Base UI's backdrop. */
     fades: (): ReadonlyArray<Animation> =>
       scripted().flatMap(({ part, animation }) => (part.matches(BEHIND) ? [animation] : [])),
-    /** What happened between the last "glide" and the first `mark` after it. */
-    fromGlideTo: (mark: string): ReadonlyArray<string> => {
-      const from = order.lastIndexOf("glide");
-      const to = order.indexOf(mark, from);
-      return from === -1 || to === -1 ? ["neither"] : order.slice(from + 1, to);
+    /** What happened between the last "glide" and the first `mark` after it, tasks aside. */
+    fromGlideTo: (mark: string): ReadonlyArray<string> => between(mark).filter(isNoTask),
+    /** Whether the glide's first frame was out before `mark`: a frame's callbacks, then a task. */
+    frameOutBefore: (mark: string): boolean => {
+      const since = between(mark);
+      const frame = since.indexOf("frame");
+      return frame !== -1 && since.includes("task", frame);
     },
     /** For the order: something a case sees happen itself. */
     note: (mark: string) => void order.push(mark),
     forget: () => void order.splice(0),
   };
+}
+
+/**
+ * The page's frames kept waiting until `run`, as a busy page keeps them: what the browser animates
+ * by itself goes on, and ends, meanwhile. Until the case ends.
+ */
+export function heldFrames() {
+  const waiting = new Map<number, FrameRequestCallback>();
+  let isHeld = true;
+  let last = 0;
+  const frames = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+    if (!isHeld) return nextFrame(callback);
+    // Below zero: no frame of the browser's own has such a number.
+    waiting.set(--last, callback);
+    return last;
+  });
+  const cancel = window.cancelAnimationFrame.bind(window);
+  const cancels = vi
+    .spyOn(window, "cancelAnimationFrame")
+    .mockImplementation((frame) => void (waiting.delete(frame) || cancel(frame)));
+  onTestFinished(() => {
+    frames.mockRestore();
+    cancels.mockRestore();
+  });
+  return {
+    run: () => {
+      isHeld = false;
+      for (const callback of waiting.values()) nextFrame(callback);
+      waiting.clear();
+    },
+  };
+}
+
+/** What `look` sees at each frame the browser makes from here on, until `stop` or the case's end. */
+export function eachFrame<Seen>(look: () => Seen) {
+  const seen: Array<Seen> = [];
+  let isOn = true;
+  const stop = () => void (isOn = false);
+  onTestFinished(stop);
+  const tick = () => {
+    if (!isOn) return;
+    seen.push(look());
+    nextFrame(tick);
+  };
+  nextFrame(tick);
+  return { seen, stop };
 }
 
 type Point = { readonly x: number; readonly y: number };

@@ -66,6 +66,7 @@ import { armFreshSession, disarmFreshSession } from "~/components/chat/freshSess
 import { ChatRightPanel } from "~/components/chat/ChatRightPanel";
 import { useForkChatView } from "~/components/chat/useForkChatView";
 import { useForkPanelPresence } from "~/components/chat/useForkPanelPresence";
+import { RENDER_MARKDOWN_STORAGE_KEY } from "~/components/files/filePreviewMode";
 import { pendingDraftWork } from "~/components/chat/pendingDraftWork";
 import { useDecisionsPanelTab } from "~/components/chat/decisionsPanelTabStore";
 import { usePinnedJumpStore } from "~/components/chat/pinnedJumpStore";
@@ -100,11 +101,13 @@ import { saveMachine } from "../../test/savedMachine";
 import {
   alsoAtTestEnd,
   DESKTOP,
+  eachFrame,
   emulateDevice,
   emulateInstalledApp,
   emulateIpadMouse,
   emulateIpad,
   emulateMouseBesideTouch,
+  heldFrames,
   IPAD_PORTRAIT,
   isOnScreen,
   isSheetClosed,
@@ -3247,14 +3250,110 @@ it.each(["a tap beside it", "Back", "a swipe"] as const)(
       if (!isRightPanelOpen(open.view.secondRef)) moving.note("the chat");
     });
     onTestFinished(heard);
+    const sheet = openedSheet()!;
+    const kept = new MutationObserver(() => {
+      if (sheet.hasAttribute("data-kept-ready")) moving.note("kept");
+    });
+    kept.observe(sheet, { attributeFilter: ["data-kept-ready"] });
+    onTestFinished(() => kept.disconnect());
     await closeSheetBy[closer]("panel", open.view);
     await sheetGone();
-    expect(moving.fromGlideTo("the chat")).toContain("frame");
+    expect(moving.frameOutBefore("the chat")).toBe(true);
     expect(moving.glides()).toHaveLength(1);
+    // Swiped out, the sheet is closed as the chat hears, in the same turn: its close waits for no frame.
+    expect(moving.fromGlideTo("the chat")).not.toContain("kept");
     // What its way out put on the sheet is off again.
     expect(document.querySelector("[data-glides-out]")).toBeNull();
   },
 );
+
+/** "Panel animations" at so many ms, until the case ends. */
+const panelAnimationsAt = (ms: number) => {
+  const settings = getClientSettings();
+  onTestFinished(() => __setClientSettingsForTests(settings));
+  return act(() => __setClientSettingsForTests({ ...settings, panelAnimationDurationMs: ms }));
+};
+
+// Base UI hears of a close a frame or more behind the glide. A glide shorter than that was over
+// first, and the sheet came back whole until Base UI took it away. At the default too, for a fast
+// finger: its glide is as short as its speed makes it.
+it.each([
+  ...(["threads", "panel"] as const).flatMap((which) =>
+    (["a tap beside it", "Back", "its button"] as const).flatMap((closer) =>
+      [20, 100].map((ms) => ({ which, closer, ms })),
+    ),
+  ),
+  { which: "threads", closer: "a swipe", ms: 0 },
+  { which: "panel", closer: "a swipe", ms: 0 },
+] as const)(
+  "the $which closed by $closer at $ms ms, out before the page has closed them, are never in sight again",
+  async ({ which, closer, ms }) => {
+    await using open = await openMessageBox();
+    await panelAnimationsAt(ms);
+    if (which === "panel") await panelMadeAhead();
+    await openSheetBy["its button"](which);
+    await restingSheet();
+    const sheet = openedSheet()!;
+    const moving = sheetMotion();
+    // From the lift on, for a swipe: Base UI follows the finger by frames.
+    let frames: ReturnType<typeof heldFrames> | undefined;
+    const hold = () => void (frames = heldFrames());
+    if (closer === "a swipe") {
+      const [from, to] = which === "panel" ? [90, 400] : [280, 20];
+      await swipe({ x: from, y: 500 }, { x: to, y: 500 }, { stepMs: 8, during: hold });
+    } else {
+      hold();
+      await closeSheetBy[closer](which, open.view);
+    }
+    await vi.waitFor(() => expect(moving.glides()).toHaveLength(1));
+    await moving.glides()[0]!.finished;
+    const inSight = eachFrame(() => isOnScreen(sheet));
+    expect(isOnScreen(sheet)).toBe(false);
+    frames!.run();
+    await sheetGone();
+    inSight.stop();
+    expect(inSight.seen.length).toBeGreaterThan(0);
+    expect(inSight.seen).not.toContain(true);
+    // On one glide; what its way out put on the sheet is off again, and nothing holds it out.
+    expect(moving.glides()).toHaveLength(1);
+    expect(document.querySelector("[data-glides-out]")).toBeNull();
+    expect(sheet.getAnimations()).toEqual([]);
+  },
+);
+
+it("a panel its chat keeps open glides out at a tap beside it, and is back once the chat has answered", async () => {
+  await using _open = await openMessageBox();
+  await panelAnimationsAt(20);
+  await panelMadeAhead();
+  await openSheetBy["its button"]("panel");
+  const rest = await restingSheet();
+  const sheet = openedSheet()!;
+  // The chat's close that does nothing, as with no thread to close the panel of.
+  const { close } = useRightPanelStore.getState();
+  // Put back before the thread is left, which closes its panel.
+  using asking = new DisposableStack();
+  asking.defer(() => useRightPanelStore.setState({ close }));
+  const asked = vi.fn();
+  useRightPanelStore.setState({ close: asked });
+  const frames = heldFrames();
+  await closeSheetBy["a tap beside it"]();
+  const glide = await vi.waitFor(() => {
+    const [moving] = sheet.getAnimations();
+    expect(moving).toBeDefined();
+    return moving!;
+  });
+  await glide.finished;
+  expect(isOnScreen(sheet)).toBe(false);
+  expect(asked).not.toHaveBeenCalled();
+  frames.run();
+  await vi.waitFor(() => expect(asked).toHaveBeenCalledTimes(1));
+  await vi.waitFor(() => expect(sheet.hasAttribute("data-glides-out")).toBe(false));
+  expect(await restingSheet()).toEqual(rest);
+  expect(sheet.hasAttribute("data-open")).toBe(true);
+  // Its own dim, beside it: the threads' closed sheet has one too.
+  const dim = sheet.parentElement!.querySelector('[data-slot="sheet-dim"]')!;
+  expect(getComputedStyle(dim).opacity).toBe("1");
+});
 
 /** What the panel's sheet holds of the tab it shows: nothing, where that tab is made only once open. */
 const heldInPanel = (sheet: HTMLElement) =>
@@ -3277,14 +3376,20 @@ it("with no idle callback, as on an iPhone, a thread can be left, and its closed
 
 // A desktop's panel is upstream's: closing, it keeps what it shows while it slides away.
 it.each([
-  ["a wide window", DESKTOP],
-  ["a narrow window, where the panel is a sheet", { width: 800, height: 900 }],
+  ["with a mouse in a wide window", DESKTOP, false],
+  [
+    "with a mouse in a narrow window, where the panel is a sheet",
+    { width: 800, height: 900 },
+    false,
+  ],
+  // An iPad on its side: no sheet, so nothing of it is kept ahead or left out while closed.
+  ["by touch on a screen wide enough for the panel beside the chat", DESKTOP, true],
 ] as const)(
-  "with a mouse in %s a closing panel keeps its terminal while it slides away",
-  async (_, size) => {
+  "%s a closing panel keeps its terminal while it slides away",
+  async (_, size, touch) => {
     using _styles = injectAppCss();
     await using view = await openSecondThread(size, {
-      touch: false,
+      touch,
       second: "thread-terminal-stays",
     });
     using left = new DisposableStack();
@@ -3367,6 +3472,25 @@ it("a closed panel is made ahead with a file of text or a picture, and not with 
       expect([path, heldInPanel(sheet) > 0]).toEqual([path, made]);
     });
   }
+  // A message's own file is a text by its name, and may be anything: not made ahead either.
+  await show("notes/plan.md");
+  await vi.waitFor(() => expect(heldInPanel(sheet)).toBeGreaterThan(0));
+  await act(() => {
+    useRightPanelStore.getState().openAttachment(view.secondRef, {
+      type: "file",
+      id: "attachment-sent",
+      name: "sent-notes.md",
+      mimeType: "text/markdown",
+      sizeBytes: 12,
+    });
+    useRightPanelStore.getState().close(view.secondRef);
+  });
+  await vi.waitFor(() => {
+    expect(sheet.querySelector("[data-right-panel-tab-list]")?.textContent).toContain(
+      "sent-notes.md",
+    );
+    expect(heldInPanel(sheet)).toBe(0);
+  });
   // Open, it is there; closed again, it is gone, and with it whatever it played.
   await openSheetBy["its button"]("panel");
   await restingSheet();
@@ -3417,6 +3541,49 @@ it("a closed panel made ahead takes a terminal's new name", async () => {
   await vi.waitFor(() => expect(tabs()).toContain("pnpm dev"));
   await names.push(named("pnpm test"));
   await vi.waitFor(() => expect(tabs()).toContain("pnpm test"));
+  expect(isSheetClosed(sheet)).toBe(true);
+});
+
+// The chat keeps the files with a save under way in a Set, which has no keys to compare either.
+it("a closed panel made ahead drops a file's mark once the save that outlived the panel has ended", async () => {
+  using _read = answerRpc(WS_METHODS.projectsReadFile, () =>
+    Effect.succeed({
+      relativePath: "notes/todo.md",
+      contents: "- [ ] water the plants\n",
+      byteLength: 23,
+      truncated: false,
+      exists: true,
+    }),
+  );
+  const save = Promise.withResolvers<{ relativePath: string }>();
+  using _write = answerRpc(WS_METHODS.projectsWriteFile, () => Effect.promise(() => save.promise));
+  using _styles = injectAppCss();
+  await using view = await openSecondThread(PHONE, { second: "thread-file-saving" });
+  using left = new DisposableStack();
+  left.defer(() => useRightPanelStore.getState().removeThread(view.secondRef));
+  await act(() => useRightPanelStore.getState().openFile(view.secondRef, "notes/todo.md"));
+  await restingSheet();
+  const sheet = openedSheet()!;
+  // Drawn as a page, its list can be ticked: a change, and a save of it.
+  left.defer(() => localStorage.removeItem(RENDER_MARKDOWN_STORAGE_KEY));
+  const found = <Found extends Element>(selector: string) =>
+    vi.waitFor(() => {
+      const part = sheet.querySelector<Found>(selector);
+      expect(part).not.toBeNull();
+      return part!;
+    });
+  await tap(centreOf(await found('[aria-label="Show rendered markdown"]')));
+  const box = await found('input[type="checkbox"]');
+  /** The dot on a tab whose file has a save under way. */
+  const mark = () => sheet.querySelector("[data-right-panel-tab-list] .rounded-full.bg-current");
+  expect(mark()).toBeNull();
+  await tap(centreOf(box));
+  await vi.waitFor(() => expect(mark()).not.toBeNull());
+  await act(() => useRightPanelStore.getState().close(view.secondRef));
+  await sheetGone();
+  expect(mark()).not.toBeNull();
+  save.resolve({ relativePath: "notes/todo.md" });
+  await vi.waitFor(() => expect(mark()).toBeNull());
   expect(isSheetClosed(sheet)).toBe(true);
 });
 

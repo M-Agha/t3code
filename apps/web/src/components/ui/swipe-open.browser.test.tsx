@@ -1139,7 +1139,7 @@ it("let go of open, a sheet drawn ahead glides a frame before its owner opens it
   await view.move("chat", 250, 0, { stepMs: 8 });
   await view.expectOpen();
   expect(view.said()).toEqual(["open left", "opened left"]);
-  expect(moving.fromGlideTo("open left")).toContain("frame");
+  expect(moving.frameOutBefore("open left")).toBe(true);
 });
 
 // What the owner felt as smooth: the sheet goes on at the speed it was let go of.

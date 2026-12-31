@@ -4043,8 +4043,9 @@ is not Safari: what only a device can show is in each item.
     finger's speed is the curve's first slope, so a thrown sheet is there sooner. It is the browser's
     own animation of a `transform` in px, which runs off the page's thread. Reduced motion has none,
     for the sheet or for the dim's way back, and a mouse alone keeps upstream's way. The setting's
-    description says so, in one message with the length as its variable (`GLIDE_MS`): that message
-    and its import are the seam in `settings/AppearanceSettingsPanel.tsx`.
+    description says so, in a message of its own after upstream's sentence, with the length as its
+    variable (`GLIDE_MS`): upstream's stays word for word, so its translations still apply. That
+    message and its import are the seam in `settings/AppearanceSettingsPanel.tsx`.
   - **The glide first, the page's work a frame later** (`SwipeRoot`, `afterFrame`). Base UI's own
     opening or closing is the heavy part: it hides or shows the whole page beside the sheet to
     screen readers. So it hears of a press a frame after the glide has started; what the sheet
@@ -4064,6 +4065,14 @@ is not Safari: what only a device can show is in each item.
     closed look, faded and shifted, would show at once or ease in under the glide where "Panel
     animations" is above 0; a swiped sheet's own `transition` Base UI puts back as it was. So the
     sheet carries `data-glides-out` for the glide, whole and unshifted (`swipe-sheet.tsx`). The
+    glide out has no end of its own: Base UI closes the sheet a frame or more behind it, and a glide
+    that is over first (a short "Panel animations", or a fast finger's at the default) would let
+    the sheet back in whole until Base UI took it away. So it stays on its glide's last frame, mark
+    and dim with it, until Base UI has closed it (`endLeaving`, from `onOpenChangeComplete`) or a
+    glide in takes it over; Base UI's own wait for the sheet's animations counts a finished one as
+    over. The panel's glide starts before its chat is asked, so a chat that keeps it open (no
+    thread to close it for) has the sheet glide back in once it has answered (`glideBack`): open
+    and out of sight, it would keep every touch from the page. The
     threads' owner is upstream's sidebar, whose close is about a frame later than it was. For that
     frame the two disagree, which the focus would show: the button pressed, left out by the page
     beside its open sheet, loses it, and upstream's search for a lost control and Base UI's own each
@@ -4126,9 +4135,12 @@ is not Safari: what only a device can show is in each item.
   that something moved, not what. The sheet's own edge, followed through the pictures the browser
   shows (17 to 33 ms apart, a scratch script of the speed work's, 3 to 4 rounds): the longest it
   stood still after the finger let go was 50, 50, 100 and 50 ms for the threads' swipe, 33 to 50 for
-  their close, 33 to 34 for the panel's swipe and 34 to 50 for its close. Open: the threads' sheet
-  still stands about 50 ms after the lift, as it did before the change (50, 33, 100, 50), and why
-  is not found.
+  their close, 33 to 34 for the panel's swipe and 34 to 50 for its close. The sheet rests as long as the
+  finger does: that script's finger, like `measure.ts`'s and the scratch script behind the drawn
+  frames above, waits for the page to answer each move before it lifts, so at four times slower it
+  rests 32 to 36 ms, and the sheet with it. Lifted 8 ms after its last move, the wait to the
+  glide's first picture is 0 in 10 of 11 rounds (14 in the other); the build without these sheets
+  stands as long (50, 33, 100, 50) under the same finger.
 
   `measure.ts`'s "worst" is the page's thread, not the screen: the threads' button 91 to 95 → 38 ms,
   the panel's swipe 157 to 159 → 103 to 105, its button 174 to 181 → 60, the threads' close 65 to 69
@@ -4171,16 +4183,22 @@ is not Safari: what only a device can show is in each item.
   glides out…" and "a finger put on a sheet that still glides in…"; `ChatView.fork.browser.test.tsx`,
   "what renders the chat… renders nothing of the closed panel made ahead", "a terminal stays
   drawn while its panel glides out…", "with reduced motion the … and the dim behind move with no
-  animation…", "with no idle callback, as on an iPhone…", "with a mouse in … a closing panel keeps
-  its terminal…", "a browser floated as its panel closed stays in sight…", "a closed panel is made
+  animation…", "with no idle callback, as on an iPhone…", "… a closing panel keeps its terminal
+  while it slides away" (a mouse, and touch on a screen wide enough for the panel beside the chat), "a browser floated as its panel closed stays in sight…", "a closed panel is made
   ahead with a file of text or a picture…", "a closed panel that was left maximized is not made
-  ahead", "closed by …, the panel glides a frame before the chat hears of it, on one glide", "a closed panel made ahead takes a terminal's new name", "… a closed panel's thread is
+  ahead", "closed by …, the panel glides a frame before the chat hears of it, on one glide", "the … closed
+  by … at … ms, out before the page has closed them, are never in sight again", "a panel its chat
+  keeps open glides out at a tap beside it, and is back once the chat has answered", "a closed
+  panel made ahead takes a terminal's new name", "a closed panel made ahead drops a file's mark
+  once the save that outlived the panel has ended", "… a closed panel's thread is
   waited on to rest … time" and "the page behind the … dims with the sheet's edge…"; a refused Android Back,
   `ui/swipe-sheet.android.browser.test.tsx`. A
   closed sheet is `isSheetClosed` in `test/touchDevice.ts`; "no animation" there is `sheetMotion`,
   which hears a CSS transition and a script's `animate` alike, since a transition's event alone says
-  nothing of the glide; "a frame before" is its `fromGlideTo`, the order of a glide's start, the
-  browser's frames and Base UI's marks, and no clock. Device only: whether the phone's own
+  nothing of the glide; "a frame before" is its `frameOutBefore`, the order of a glide's start, the
+  browser's frames, the first task after each and Base UI's marks, and no clock. A page slower than
+  the glide is `heldFrames`, which keeps the page's frames waiting while the glide runs to its end,
+  and `eachFrame` looks at every frame from there. Device only: whether the phone's own
   graphics keep 120 frames a second under it, Safari, and how it feels.
 
 - **No sheet brings the keyboard up.** The owner (2026-12-30): "when I swipe from right to left to open

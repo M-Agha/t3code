@@ -9,6 +9,7 @@ import {
   DESKTOP,
   emulateDevice,
   emulateIpadMouse,
+  heldFrames,
   isSheetClosed,
   PHONE,
   sheetMotion,
@@ -514,6 +515,38 @@ it("opened again while it glides out, the sheet turns round where it is", async 
   expect(sheet.backdrop.style.transition).toBe("");
 });
 
+it("opened again once it is out, before Base UI has closed it, the sheet comes in from the edge and stays", async () => {
+  await using sheet = await openSheet("right", { durationMs: 20 });
+  const moving = sheetMotion();
+  const frames = heldFrames();
+  await sheet.closeIt();
+  await vi.waitFor(() => expect(moving.glides()).toHaveLength(1));
+  await moving.glides()[0]!.finished;
+  // Out, and kept there: Base UI hears of the close a frame later, and has it open.
+  expect(sheet.moved()).toBe(sheet.popup.offsetWidth);
+  expect(sheet.popup.hasAttribute("data-open")).toBe(true);
+  expect(sheet.dimmed()).toBe(0);
+  const again = [...document.querySelectorAll("button")].find(
+    (button) => button.textContent === "Open again",
+  )!;
+  await act(() => again.click());
+  frames.run();
+  await vi.waitFor(() => expect(moving.glides()).toHaveLength(2));
+  const [from, to] = (moving.glides()[1]!.effect as KeyframeEffect)
+    .getKeyframes()
+    .map((frame) => new DOMMatrixReadOnly(String(frame.transform)).m41);
+  expect(from).toBe(sheet.popup.offsetWidth);
+  expect(to).toBe(0);
+  await vi.waitFor(() => {
+    expect(sheet.animating()).toEqual([]);
+    expect(sheet.popup.hasAttribute("data-open")).toBe(true);
+  });
+  expect(sheet.moved()).toBe(0);
+  expect(sheet.dimmed()).toBe(1);
+  expect(sheet.popup.hasAttribute("data-glides-out")).toBe(false);
+  expect(sheet.backdrop.style.transition).toBe("");
+});
+
 it("closed while it glides in and opened again while it glides out, the sheet turns round each time", async () => {
   await using sheet = await openSheet("right", { durationMs: 0 });
   await userEvent.keyboard("{Escape}");
@@ -626,10 +659,10 @@ it.each([
     const moving = sheetMotion();
     await close(sheet);
     await vi.waitFor(() => expect(isSheetClosed(sheet.popup)).toBe(true));
-    expect(moving.fromGlideTo("closed")).toContain("frame");
+    expect(moving.frameOutBefore("closed")).toBe(true);
     moving.forget();
     await sheet.openAgain();
-    expect(moving.fromGlideTo("open")).toContain("frame");
+    expect(moving.frameOutBefore("open")).toBe(true);
   },
 );
 

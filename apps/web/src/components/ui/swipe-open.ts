@@ -396,17 +396,24 @@ const glides = new Map<
 >();
 /**
  * Starts a sheet's glide in place of the one it was on. `landed` runs once it is over, or at once
- * where nothing glides (reduced motion, no way to go); never for a glide another one took over.
+ * where nothing glides (reduced motion, no way to go); never for a glide another one took over. With
+ * none, the glide has no end of its own: the sheet stays on its last frame until `stopGlide`.
  */
-const startGlide = (popup: HTMLElement, side: SwipeSide, shape: Glide, landed: () => void) => {
+const startGlide = (
+  popup: HTMLElement,
+  side: SwipeSide,
+  shape: Glide,
+  landed: (() => void) | null,
+) => {
   const before = glides.get(side);
-  // Turned round on its way out: that way's end (`leave`) never comes.
-  if (before?.to === 0 && shape.to !== 0) endLeaving(popup, side);
+  // Turned round on its way out: Base UI never closes it.
+  if (before?.to === 0 && shape.to !== 0) endLeaving(side);
   const parts = glide(popup, side, shape);
   if (parts) glides.set(side, { to: shape.to, parts });
   else glides.delete(side);
   for (const part of before?.parts ?? []) part.cancel();
   const [slide] = parts ?? [];
+  if (!landed) return;
   if (!parts || !slide) return landed();
   const done = () => {
     if (glides.get(side)?.parts !== parts) return;
@@ -416,7 +423,7 @@ const startGlide = (popup: HTMLElement, side: SwipeSide, shape: Glide, landed: (
   };
   void slide.finished.then(done, done);
 };
-/** A finger takes the sheet off its glide: it stays where it is drawn, and nothing lands. */
+/** Off its glide, as a finger takes it: it is where its own rules draw it, and nothing lands. */
 const stopGlide = (side: SwipeSide) => {
   const on = glides.get(side);
   glides.delete(side);
@@ -530,15 +537,34 @@ const leave = (popup: HTMLElement, side: SwipeSide, speed: number | null) => {
   backdrop?.style.setProperty("transition", "none", "important");
   const since = speed === null ? Number(document.timeline.currentTime) : null;
   dim(side, 0);
-  startGlide(popup, side, { from, to: 0, speed, since }, () => {
-    endLeaving(popup, side);
-    dim(side, null);
-  });
+  // With no end of its own (`endLeaving`): Base UI closes the sheet a frame or more behind, and a
+  // short glide is over first. Let go of there, the sheet was back whole until Base UI took it away.
+  startGlide(popup, side, { from, to: 0, speed, since }, null);
+  if (glides.has(side)) return;
+  // Nothing glides (reduced motion, out already): nothing to keep out.
+  endLeaving(side);
+  dim(side, null);
 };
-/** Its way out is over, or a glide in has taken it over: it eases and fades as Base UI has it again. */
-const endLeaving = (popup: HTMLElement, side: SwipeSide) => {
+/**
+ * Its way out is over: Base UI has closed it (swipe-sheet.tsx), or a glide in has taken it over. It
+ * eases and fades as Base UI has it again, and lies where its own rules put it.
+ */
+export const endLeaving = (side: SwipeSide) => {
+  const popup = popupAt(side);
+  if (!popup?.hasAttribute(GLIDES_OUT)) return;
   popup.removeAttribute(GLIDES_OUT);
   backdropAt(side)?.style.removeProperty("transition");
+  stopGlide(side);
+};
+/**
+ * Its owner has heard of a close that began with the glide (ForkChatRightPanel.tsx) and keeps the
+ * sheet open: it comes back in. Open and out of sight, it would keep every touch from the page.
+ */
+export const glideBack = (side: SwipeSide) => {
+  const popup = popupAt(side);
+  if (!popup) return;
+  dim(side, null);
+  startGlide(popup, side, { from: placeOf(popup), to: 1, speed: null, since: null }, () => {});
 };
 
 /** Whether a press has a glide to start (`glideByPress`): asked before Base UI is kept waiting for one. */
