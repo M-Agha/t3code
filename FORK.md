@@ -318,6 +318,7 @@ reasons are the ones they accepted.
 | `(fork) trial: a copy that came out short is no trial, and a thread passed over is named`             | Merging upstream              |
 | `(fork) trial: a build that lost a thread or its messages fails, and a trial leaves nothing behind`   | Merging upstream              |
 | `(fork) changes: an agent's line has words, and a heading no claim of its own`                        | Merging upstream              |
+| `(fork) trial: a build that lost messages fails, and one that hides what T3 hides does not`           | Merging upstream              |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -5543,27 +5544,30 @@ script can; run it with node under the target's Node. Its `USAGE` line names the
   the subjects' ends. One that takes back a commit from before the range, and is itself taken back in it,
   is still listed twice: as taken back, and as new.
 - `scripts/fork/trial.ts <archive> <a night's folder in ~/.t3/fork-night>` starts a build on a clone of
-  the running T3's database, before anything is stopped for it. It passes when the build answers with
-  its own version, lists every thread that T3 shows, shows a message of five of the newest, and no thread
-  of the database is gone, archived ones and subagents' included. Exit 0 with its line: passed. 3: the
+  the running T3's database, before anything is stopped for it. It passes when the build answers with its
+  own version, lists every thread that T3 shows, shows a message of five of the newest that have one to
+  show, and no thread of the database is gone or has fewer messages than before, archived ones and
+  subagents' included (their number is compared, not their words). Exit 0 with its line: passed. 3: the
   build failed. Any other: no trial, which says nothing of the build. A thread that does not open in 30 s
-  is passed over, up to the 25th. If fewer than five open, it is the build's fault only where the last
-  run of those passed over had succeeded: after another, `thread show` is slow with a good build too.
+  is passed over, up to the 25th. If fewer than five open, it is the build's fault only where the last run
+  of those passed over had succeeded: after another, `thread show` is slow with a good build too.
   - The build runs in a sandbox (`profileOf`), which alone keeps it from the owner's agents, phones and
     linked machines: the copy holds their queues as they were, and the one setting that the trial writes
     keeps it from the runs that a restart goes on with, no more. It starts no program, reaches its own
-    port only, writes only in its box, and opens nothing in the home, in the temporary folders and on
-    other disks. `trial-probe.ts` first tries each of these, outside the sandbox too, and one line off
-    means no trial. The keychain service, LaunchServices and Apple events are refused too, but not tried:
-    a try could open a window on the owner's screen. The names and sizes of files stay visible to it, and
-    so do other places, such as `/Users/Shared`; none of it can leave but into the log.
+    port only, writes only in its box, opens no terminal, and opens nothing in the home, in the temporary
+    folders and on other disks. `trial-probe.ts` first tries each of these, outside the sandbox too, and
+    one line off means no trial. The keychain service, LaunchServices and Apple events are refused too,
+    but not tried: a try could open a window on the owner's screen. The names and sizes of files stay
+    visible to it, and so do other places, such as `/Users/Shared`; none of it can leave but into the log.
   - One trial runs at a time (`trial.lock`, SQLite's own lock, which ends with its process). SIGTERM,
-    SIGINT and SIGHUP end one with its server and its copy. One that was killed leaves both, and the next
-    trial, of whichever night, ends the first and deletes the second.
+    SIGINT and SIGHUP end one with its server and its copy; what it could not clear it names. One that was
+    killed leaves both, and the next trial, of whichever night, ends the first and deletes the second.
   - `trial.log` stays, for its owner's eyes alone: the server's own output, which names threads and
     projects and can quote what it could not read. It goes with the night's folder.
   - A copy with another number of threads than the database is no trial, nor is one with less than 6 GB
     free. The database is not looked through for damage, as `official.sh` does that before an install.
+  - The port is chosen about a minute before the server listens. Another program that takes it then ends
+    the server, and that reads as the build's fault: one night lost.
 - `merge`, `preview`, `verify` and `surface` resolve text with [mergiraf](https://mergiraf.org)
   where it starts (`MERGIRAF` names it, else PATH) and answers a small known conflict rightly, for
   these commands only; else they say why, and git's own merge runs. A file it fails on gets git's

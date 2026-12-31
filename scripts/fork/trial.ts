@@ -46,9 +46,7 @@ const output = async (
   NodeChildProcess.execFile(command, args, options, (error, stdout, stderr) =>
     resolve({ error, stdout, stderr }),
   );
-  const result = await promise;
-  stop.signal.throwIfAborted();
-  return result;
+  return promise;
 };
 
 /** The one folder a trial uses and deletes: `trial`, in a folder that is itself directly in NIGHTS. */
@@ -104,7 +102,7 @@ const clearNights = async (): Promise<void> => {
 };
 
 /** Where the owner's files are: the home, what programs put aside, other disks. */
-const CLOSED = [HOME, "/private/tmp", "/private/var/folders", "/Volumes"];
+const CLOSED = [HOME, "/private/tmp", "/private/var/folders", "/private/var/tmp", "/Volumes"];
 const PLACES = CLOSED.map((path) => `(subpath ${JSON.stringify(path)})`).join(" ");
 /** What the build may do: the last rule that fits counts. trial-probe.ts tries all but the last two. */
 const profileOf = (box: string, port: number, program: string): string => `(version 1)
@@ -185,20 +183,29 @@ interface Thread {
   readonly project: string;
   /** In the list that T3 shows. */
   readonly listed: boolean;
+  /** Every one, also those that T3 hides. */
+  readonly messages: number;
+  /** Some that T3 shows: it hides those of a run that was taken back or never began. */
   readonly hasMessages: boolean;
   /** Its last run was open or did not succeed: slow to show, with a good build too. */
   readonly slow: boolean;
 }
 const KEPT = "FROM orchestration_v2_projection_threads AS thread WHERE deleted_at IS NULL";
+const ITEMS = "FROM orchestration_v2_projection_turn_items AS item";
+const SAID =
+  "item.thread_id = thread.thread_id AND item.type IN ('user_message', 'assistant_message')";
+/** Each thread with its number of messages: as the copy was made, and as the build left it. */
+const COUNTED = `SELECT thread_id AS id, (SELECT count(*) ${ITEMS} WHERE ${SAID}) AS messages`;
 /** Every thread, newest first. `listed` is isListedThreadLineage (packages/contracts/src/orchestrationV2.ts). */
-const THREADS = `SELECT thread_id AS id, project_id AS project,
+const THREADS = `${COUNTED}, project_id AS project,
     archived_at IS NULL
       AND json_extract(payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
       AND json_extract(payload_json, '$.lineage.sideChat') IS NOT 1
       AND json_extract(payload_json, '$.lineage.workflowStep') IS NOT 1 AS listed,
-    EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items AS item
-      WHERE item.thread_id = thread.thread_id
-        AND item.type IN ('user_message', 'assistant_message')) AS hasMessages,
+    EXISTS (SELECT 1 ${ITEMS}
+      LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
+      WHERE ${SAID}
+        AND (run.status IS NULL OR run.status NOT IN ('rolled_back', 'queued', 'cancelled'))) AS hasMessages,
     (SELECT status FROM orchestration_v2_projection_runs AS run
       WHERE run.thread_id = thread.thread_id ORDER BY ordinal DESC LIMIT 1) <> 'completed' AS slow
   ${KEPT} ORDER BY updated_at DESC`;
@@ -222,6 +229,7 @@ const copyDatabase = (to: string): Thread[] => {
       id: String(row["id"]),
       project: String(row["project"]),
       listed: row["listed"] === 1,
+      messages: Number(row["messages"]),
       hasMessages: row["hasMessages"] === 1,
       slow: row["slow"] === 1,
     }));
@@ -305,15 +313,17 @@ const trial = async (archive: string, version: string, folder: string): Promise<
   NodeFS.rmSync(logFile, { force: true });
   const log = NodeFS.openSync(logFile, "wx");
   const serve = ["serve", "--host", "127.0.0.1", "--port", String(port)];
-  const server = NodeChildProcess.spawn(
-    "/bin/sh",
-    ["-c", START, NodePath.join(folder, "pid"), ...t3, ...serve],
-    { ...options, stdio: ["ignore", log, log] },
-  );
+  const pid = NodePath.join(folder, "pid");
+  const server = NodeChildProcess.spawn("/bin/sh", ["-c", START, pid, ...t3, ...serve], {
+    ...options,
+    stdio: ["ignore", log, log],
+  });
   // Should it ever outlive its end, this script must still say so.
   server.unref();
   const began = performance.now();
   const ended = (): boolean => server.exitCode !== null || server.signalCode !== null;
+  // No signal ends this wait: `clear` takes a server that is not noted yet for none.
+  while (!NodeFS.existsSync(pid) && !ended()) await NodeTimersPromises.setTimeout(20);
   let answer: string | undefined;
   while (answer === undefined && !ended() && performance.now() - began < ANSWER_MS) {
     await NodeTimersPromises.setTimeout(500, undefined, { signal: stop.signal });
@@ -362,14 +372,14 @@ const trial = async (archive: string, version: string, folder: string): Promise<
     if (ids === null) throw failed(`${problem} in ${LIST_MS / 1000} s`);
     for (const id of ids) seen.add(id);
   }
-  const missingFrom = (ids: ReadonlySet<string>, all: ReadonlyArray<Thread>, does: string) => {
-    const missing = all.flatMap(({ id }) => (ids.has(id) ? [] : [id]));
+  const eachOf = (all: ReadonlyArray<Thread>, does: string, holds: (thread: Thread) => boolean) => {
+    const missing = all.flatMap((thread) => (holds(thread) ? [] : [thread.id]));
     if (missing.length > 0)
       throw failed(
         `it ${does} ${missing.length} of ${all.length} threads: ${missing.slice(0, 5).join(", ")}`,
       );
   };
-  missingFrom(seen, shown, "does not list");
+  eachOf(shown, "does not list", ({ id }) => seen.has(id));
   // After a run that did not succeed, `show` reads all of a thread for the reason, minutes for a long one.
   // Here each run that is queued or was open fails, as it cannot start. Such a thread is passed over.
   const talks = shown.filter(({ hasMessages }) => hasMessages).slice(0, 25);
@@ -396,9 +406,15 @@ const trial = async (archive: string, version: string, folder: string): Promise<
   }
   // No command tells of a thread outside the list. A table that is gone tells nothing: that is no trial.
   const after = new NodeSqlite.DatabaseSync(database, { readOnly: true, timeout: 5000 });
-  const kept = after.prepare(`SELECT thread_id AS id ${KEPT}`).all();
+  const kept = new Map(
+    after
+      .prepare(`${COUNTED} ${KEPT}`)
+      .all()
+      .map((row) => [String(row["id"]), Number(row["messages"])]),
+  );
   after.close();
-  missingFrom(new Set(kept.map(({ id }) => String(id))), threads, "has lost");
+  eachOf(threads, "has lost", ({ id }) => kept.has(id));
+  eachOf(threads, "has lost messages of", ({ id, messages }) => (kept.get(id) ?? 0) >= messages);
   const passed =
     late.length === 0 ? "" : `; ${late.length} passed over, not open in ${SHOW_MS / 1000} s`;
   return `${version} answered after ${seconds} s on a copy of the database, kept all ${threads.length} threads, lists the ${shown.length} that T3 shows and opened ${opened} of the newest with their messages${passed}.`;
@@ -413,7 +429,7 @@ const main = async (): Promise<void> => {
   if (version === undefined || night === undefined)
     return fail("usage: trial.ts <t3-<version>-darwin-arm64.tar.gz> <a night's folder>");
   for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const)
-    process.once(signal, () => stop.abort(new Error(`ended by ${signal}`)));
+    process.on(signal, () => stop.abort(new Error(`ended by ${signal}`)));
   try {
     const folder = folderIn(night);
     const lock = lockNights();
@@ -421,20 +437,27 @@ const main = async (): Promise<void> => {
     let line = "";
     try {
       line = await trial(archive, version, folder);
-    } finally {
+    } catch (error) {
+      const reason: unknown = stop.signal.aborted ? stop.signal.reason : error;
+      if (reason instanceof Error && reason.cause === FAILED) {
+        // Its own words may quote what it could not read, which is the owner's.
+        const brief = reason.message.replace(/\n[^]*/, "").slice(0, 300);
+        console.error(`${version} failed its trial: ${brief}`);
+        process.exitCode = 3;
+      } else console.error(`no trial: ${messageOf(reason)}`);
+    }
+    try {
       await clear(folder);
+    } catch (error) {
+      // Told whatever was told above: the owner's data may lie there still.
+      return console.error(`${folder} is left: ${messageOf(error)}`);
     }
     lock.close();
+    if (line === "") return;
     console.log(line);
     process.exitCode = 0;
   } catch (error) {
-    const reason: unknown = stop.signal.aborted ? stop.signal.reason : error;
-    if (reason instanceof Error && reason.cause === FAILED) {
-      // Its own words may quote what it could not read, which is the owner's.
-      const brief = reason.message.replace(/\n[^]*/, "").slice(0, 300);
-      console.error(`${version} failed its trial: ${brief}`);
-      process.exitCode = 3;
-    } else console.error(`no trial: ${messageOf(reason)}`);
+    console.error(`no trial: ${messageOf(error)}`);
   }
 };
 
