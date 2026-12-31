@@ -22,7 +22,7 @@ import { todo } from "./verdict.ts";
 import { SAYS } from "./verify.ts";
 
 const BRANCH = "upgrade/7026-2027-01-05";
-const MERGED = { outcome: "merged", why: "" };
+const MERGED = { outcome: "merged", why: "", thread: "up" };
 type Night = ReturnType<typeof nightOf>;
 /** A night whose agent left its work in the clone. */
 const worked = (made: Record<string, unknown> = {}): Night => {
@@ -62,6 +62,7 @@ describe("join", () => {
       commit: commits.commit,
       dropped: { "a.ts": "gone\nupstream" },
     });
+    expect(one.told("join")).toEqual(["The merge was made by claude-opus-5-6."]);
     const mended = commit(one, { "a.ts": "mended\n" });
     expect(join(one, { dropped: [{ name: "b.ts", why: "b" }] })).toMatchObject({
       commit: mended,
@@ -109,6 +110,15 @@ describe("join", () => {
         one.git("merge", "-q", "--no-ff", "-m", "merge", TARGET);
       },
       "its agent changed fork/main before the merge",
+    ],
+    [
+      "nothing new after a review",
+      (one) =>
+        one.json("2027-01-05/night.json", {
+          ...JSON.parse(one.read(".t3/fork-night/2027-01-05/night.json")),
+          gated: commits.commit,
+        }),
+      "its agent mended nothing of what the reviews found",
     ],
   ])("takes in no work with %s", (_, leave, why) => {
     const one = worked();
@@ -499,5 +509,94 @@ describe("what is heavy", () => {
     // 220 minutes, without the twelve of the window.
     expect(late.read("leased").match(/^run/gm)).toHaveLength(208);
     expect(ran(late)).toEqual([]);
+  });
+});
+
+describe("the reviews", () => {
+  const gated = (made: Record<string, unknown> = {}) =>
+    nightOf({ commit: commits.commit, gated: commits.commit, losses: [], ...made });
+  const review = (one: Night, ...reviews: ReadonlyArray<Record<string, unknown>>) =>
+    one.step("review", "06T02:00", { reviews });
+  const [P1, P2] = [
+    { level: "P1", text: "it loses\na message" },
+    { level: "P2", text: "a name" },
+  ];
+  const first = { reviewer: "first", thread: "r1", findings: [], agrees: true };
+  const second = { reviewer: "second", thread: "r2", findings: [], agrees: true };
+
+  it("let a commit through that nothing stops, and count what waits for a day", () => {
+    const one = gated({ losses: ["a.ts: gone"] });
+    const file = `${one.night}/reviews.md`;
+    expect(review(one, first, { ...second, findings: [P2, P2] })).toMatchObject({
+      state: "running",
+      blockers: [],
+      reviewed: commits.commit,
+      notes: [
+        `Reviewed by claude-opus-5-6 and claude-mythos-5-2: 2 smaller findings that wait for a day (${file}).`,
+      ],
+    });
+    expect(NodeFS.readFileSync(file, "utf8").split("\n")[0]).toBe(
+      `- P2, second review of ${commits.commit.slice(0, 11)}: a name`,
+    );
+  });
+
+  it("stop the night without both of them", () => {
+    const failed = { reviewer: "second", failed: "no quota" };
+    const why = "the second review gave no answer: no quota";
+    expect(review(gated(), first, failed)).toMatchObject({ state: "held", why });
+    const none = review(gated(), second);
+    expect(none).toMatchObject({ state: "held", why: "the first review was not made" });
+    expect(none["reviewed"]).toBeUndefined();
+  });
+
+  it("ask for a mend at a blocker, once, and only who raised it looks again", () => {
+    const one = gated();
+    const blocked = review(one, { ...first, findings: [P1, P2] }, second);
+    expect(blocked).toMatchObject({ state: "running", blockers: ["it loses\na message"] });
+    expect(blocked["reviewed"]).toBeUndefined();
+    // T3 ended before it noted the step's end, so the same step runs again.
+    expect(review(one, { ...first, findings: [P1, P2] }, second)).toEqual(blocked);
+    const later = { ...blocked, commit: "new", gated: "new" };
+    one.json("2027-01-05/night.json", later);
+    expect(review(one, second)).toMatchObject({
+      state: "held",
+      why: "the first review was not made",
+    });
+    one.json("2027-01-05/night.json", later);
+    expect(review(one, first)).toMatchObject({
+      state: "running",
+      reviewed: "new",
+      blockers: [],
+      notes: [
+        `Reviewed by claude-opus-5-6 and claude-mythos-5-2: 1 mended, 1 smaller findings that wait for a day (${one.night}/reviews.md).`,
+      ],
+    });
+    one.json("2027-01-05/night.json", later);
+    const again = review(one, { ...first, findings: [P1] });
+    expect(again).toMatchObject({
+      state: "held",
+      why: `the reviews found what one mend did not settle: it loses a message (${one.night}/reviews.md)`,
+    });
+    expect(again["reviewed"]).toBeUndefined();
+  });
+
+  it("take what the merge gives up only where both agree, and both have seen it", () => {
+    const one = gated({ losses: ["a.ts: gone"] });
+    const { agrees: _, ...silent } = second;
+    const blocked = review(one, first, silent);
+    expect(blocked).toMatchObject({
+      state: "running",
+      blockers: ["It does not agree with what the merge gives up: a.ts: gone"],
+    });
+    const later = { ...blocked, commit: "new", gated: "new" };
+    one.json("2027-01-05/night.json", later);
+    expect(review(one, second)).toMatchObject({ state: "running", reviewed: "new" });
+    one.json("2027-01-05/night.json", { ...later, losses: ["a.ts: gone", "b.ts: gone"] });
+    const unseen = review(one, second);
+    expect(unseen).toMatchObject({
+      state: "held",
+      why: "the mend gives up what only one review has seen: b.ts: gone",
+    });
+    expect(unseen["reviewed"]).toBeUndefined();
   });
 });

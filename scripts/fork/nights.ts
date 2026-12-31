@@ -3,12 +3,14 @@
 // switch, the clock, the builds that wait, and the git of the nights' own clone.
 // T3_FORK_NOW, in seconds since 1970, is for their tests: no wait then takes real time.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
 import { gitTry } from "./git.ts";
+import { beganAt } from "./trial.ts";
 
 export const HOME = NodeFS.realpathSync(NodeOS.homedir());
 export const NIGHTS = NodePath.join(HOME, ".t3/fork-night");
@@ -117,6 +119,16 @@ export const commitOf = (version: string): string | undefined =>
     .flatMap((clone) => read(clone, ".git/fork-builds").split("\n"))
     .findLast((line) => line.startsWith(`${version} `))
     ?.split(" ")[1];
+
+/** Whether an install waits or works, by the lock of auto-install.sh. */
+export const installerRuns = (): boolean => {
+  const lock = NodePath.join(HOME, "Library/Logs/T3 Code (Fork)/auto-install.lock");
+  if (NodeFS.lstatSync(lock, { throwIfNoEntry: false }) === undefined) return false;
+  const [, pid, start] = /^(\d+) (.+)$/.exec(NodeFS.readlinkSync(lock)) ?? [];
+  return pid !== undefined && beganAt(Number(pid)).replace(/ +/g, " ") === start;
+};
+export const sha256Of = (file: string): string =>
+  NodeCrypto.createHash("sha256").update(NodeFS.readFileSync(file)).digest("hex");
 
 /** Git in the nights' clone, with its files and its hooks, which `gitTry` does not see. */
 export const inClone = (args: ReadonlyArray<string>, env: Record<string, string> = {}) =>

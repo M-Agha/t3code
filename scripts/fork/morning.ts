@@ -4,7 +4,6 @@
 // and ends, so a kill, a restart or a sleep costs ten minutes. All it knows is on the disk.
 //   node scripts/fork/morning.ts
 import * as NodeChildProcess from "node:child_process";
-import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
@@ -28,6 +27,7 @@ import {
   isIn,
   isOlder,
   isQuiet,
+  installerRuns,
   isSupervised,
   LAST,
   mayLand,
@@ -40,6 +40,7 @@ import {
   read,
   readJson,
   running,
+  sha256Of,
   startThread,
   switchFile,
   t3,
@@ -48,7 +49,7 @@ import {
   WORK,
   write,
 } from "./nights.ts";
-import { beganAt, clearNights, lockNights } from "./trial.ts";
+import { clearNights, lockNights } from "./trial.ts";
 
 /** The commit whose list the owner got last. */
 const TOLD = NodePath.join(NIGHTS, "told");
@@ -116,12 +117,6 @@ let answered: boolean | undefined;
 /** Whether GitHub told where fork/main is; asked once a run. */
 const fetched = (): boolean => (answered ??= fetchForkMain());
 
-const installerRuns = (): boolean => {
-  const lock = NodePath.join(HOME, "Library/Logs/T3 Code (Fork)/auto-install.lock");
-  if (NodeFS.lstatSync(lock, { throwIfNoEntry: false }) === undefined) return false;
-  const [, pid, start] = /^(\d+) (.+)$/.exec(NodeFS.readlinkSync(lock)) ?? [];
-  return pid !== undefined && beganAt(Number(pid)).replace(/ +/g, " ") === start;
-};
 const resultOf = (): Result | null => readJson<Result>(WORK, "result.json");
 /** The version whose install was cut off, or is going on. */
 const unfinished = (): string | null => {
@@ -230,8 +225,7 @@ const refusal = (one: Candidate): string | null => {
     one.commit,
     `release/t3-${one.version}-darwin-arm64.tar.gz`,
   );
-  const sha256 = NodeCrypto.createHash("sha256").update(NodeFS.readFileSync(archive)).digest("hex");
-  return sha256 === one.sha256 ? null : "its archive is not the one that was tried";
+  return sha256Of(archive) === one.sha256 ? null : "its archive is not the one that was tried";
 };
 /** Starts what is due: once more an install that was cut off, else in the morning the newest build. */
 const begin = (): void => {

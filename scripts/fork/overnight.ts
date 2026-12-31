@@ -9,7 +9,8 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import { markUnproven, takeClaim } from "./claim.ts";
-import { gate } from "./gate.ts";
+import { build, candidate, trial } from "./candidate.ts";
+import { gate, review } from "./gate.ts";
 import { fail } from "./git.ts";
 import {
   candidates,
@@ -37,15 +38,18 @@ import {
   switchFile,
   t3,
   UNDONE,
+  USERDATA,
   WORK,
   write,
 } from "./nights.ts";
 import {
+  begin,
   evening,
   forkMain,
   hold,
   known,
   made,
+  modelOf,
   night,
   note,
   plain,
@@ -107,6 +111,20 @@ const lacks = (): string[] => {
     ...["mise", "jq", "cargo", "mergiraf"].filter((command) => !runs(command, "--version")),
     ...(runs("gh", "auth", "status") ? [] : ["a login of gh"]),
   ];
+};
+/** The model of the second review: the newest Mythos that T3 has, else Fable. */
+const secondModel = (): string => {
+  const { providerInstances: { claudeAgent } = {} } =
+    readJson<{
+      providerInstances?: { claudeAgent?: { config?: { customModels?: { slug: string }[] } } };
+    }>(USERDATA, "settings.json") ?? {};
+  const numbers = (slug: string): string => slug.replace(/\d+/g, (part) => part.padStart(4, "0"));
+  return (
+    (claudeAgent?.config?.customModels ?? [])
+      .map(({ slug }) => slug)
+      .filter((slug) => /^claude-mythos-\d+(?:-\d+)*$/.test(slug))
+      .toSorted((one, other) => (numbers(one) < numbers(other) ? 1 : -1))[0] ?? "fable"
+  );
 };
 /** The earlier nights, the last one first. */
 const earlier = (): string[] =>
@@ -205,7 +223,7 @@ const pick = (): void => {
   note(
     isDone
       ? { state: "nothing" }
-      : { start, base, ...(target === undefined ? {} : { target, branch }) },
+      : { start, base, ...(target === undefined ? {} : { target, branch, second: secondModel() }) },
   );
 };
 const claim = (): void => {
@@ -272,10 +290,12 @@ interface Upgraded {
   readonly why: string;
   readonly question?: string;
   readonly dropped?: ReadonlyArray<{ readonly name: string; readonly why: string }>;
+  readonly thread?: string;
 }
 /** Takes in what the agent left, on top of what others landed since; the gate then judges it. */
 const join = (input: string): void => {
-  const { outcome, why, question, dropped = [] }: Upgraded = JSON.parse(input);
+  const { outcome, why, question, dropped = [], thread }: Upgraded = JSON.parse(input);
+  tell(`The merge was made by ${modelOf(thread)}.`);
   if (outcome !== "merged")
     hold(
       plain(why),
@@ -300,35 +320,27 @@ const join = (input: string): void => {
       );
     }
   }
+  const commit = git("rev-parse", "HEAD");
+  if (commit === made.gated) hold("its agent mended nothing of what the reviews found");
   note({
     start: there,
     merged,
-    commit: git("rev-parse", "HEAD"),
+    commit,
     dropped: { ...made.dropped, ...Object.fromEntries(dropped.map((one) => [one.name, one.why])) },
   });
 };
 /** Pushes the merge to fork/main: the very commit that passed every step, on top of the fork/main it was tested with. */
-const land = (): void => {
-  // Without a merge there is nothing to push: fork/main has what was built.
-  if (made.target === undefined) return;
-  const commit = known(made.commit, "commit");
-  const { version, commit: built } = known(made.built, "build");
-  const proofs = { "the gate": made.gated, "the reviews": made.reviewed, "the build": built };
-  for (const [step, proved] of Object.entries(proofs))
-    if (proved !== commit)
-      return hold(`${short(commit)} is not what passed ${step}, so it was not pushed`);
-  if (made.tried !== version) return hold(`${version} has passed no trial, so nothing was pushed`);
-  if (!mayLand()) return;
+const push = (commit: string): void => {
   const there = forkMain();
   // A run that was cut off after its push.
   if (there === commit && made.pushing === commit) return;
   refuseEarly(known(made.merged, "merge"), there);
   if (there !== made.start)
-    return hold(
+    hold(
       `fork/main moved to ${short(there)} while the night tested its merge with ${short(known(made.start, "start"))}`,
     );
   if (!markUnproven(upgradeOf(), commit))
-    return hold("another run took the upgrade's claim, so nothing was pushed");
+    hold("another run took the upgrade's claim, so nothing was pushed");
   note({ pushing: commit });
   // Plain, so GitHub refuses it if fork/main moved since.
   const { status, stderr } = inClone([...PUSH, "origin", `${commit}:refs/heads/fork/main`], {
@@ -336,7 +348,24 @@ const land = (): void => {
   });
   // A lost answer is no refusal.
   if (status !== 0 && !(fetchForkMain() && isIn(commit, FORK_MAIN)))
-    return hold(`GitHub did not take the push of fork/main: ${stderr.trim()}`);
+    hold(`GitHub did not take the push of fork/main: ${stderr.trim()}`);
+};
+/** Holds the night to its order: what goes on was gated, reviewed, built and tried, and is one commit. */
+const land = (): void => {
+  const commit = known(made.commit, "commit");
+  const { version, commit: built } = known(made.built, "build");
+  // Without a merge there is nothing to review or to push: fork/main has what was built.
+  const isMerge = made.target !== undefined;
+  const proofs = {
+    ...(isMerge ? { "the gate": made.gated, "the reviews": made.reviewed } : {}),
+    "the build": built,
+  };
+  for (const [step, proved] of Object.entries(proofs))
+    if (proved !== commit)
+      hold(`${short(commit)} is not what passed ${step}, so it was not pushed`);
+  if (made.tried !== version) hold(`${version} has passed no trial, so nothing was pushed`);
+  if (isMerge && mayLand()) push(commit);
+  note({ cleared: commit });
 };
 
 const STEPS: Readonly<Record<string, (input: string) => void>> = {
@@ -345,7 +374,11 @@ const STEPS: Readonly<Record<string, (input: string) => void>> = {
   ready,
   join,
   gate,
+  review,
+  build,
+  trial,
   land,
+  candidate,
 };
 const main = (): void => {
   const [name = "", run = "", input = "{}"] = process.argv.slice(2);
@@ -357,7 +390,7 @@ const main = (): void => {
   // Off, or a night that is not due: nothing runs, and nothing is told.
   if (!NodeFS.existsSync(switchFile) || !isDue(evening))
     return console.log(JSON.stringify({ state: "off" }));
-  note({ state: "running", step: name, run });
+  begin(name, run);
   try {
     requireTime();
     step(input);

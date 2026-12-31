@@ -65,6 +65,15 @@ case "$*" in
   *"upstream-sync.ts verify "*)
     said="$HOME/verify"
     [ "$(grep -c "sync.ts verify" "$HOME/ran")" -lt 2 ] || said="$HOME/verify-again" ;;
+  *build.sh*)
+    said="$HOME/build"
+    if [ ! -e "$said.exit" ]; then
+      mkdir -p release/upstream
+      echo "upstream's app" >release/upstream/app.zip
+      echo "the build" >"release/t3-${BUILD}-darwin-arm64.tar.gz"
+      echo "${BUILD} $(git rev-parse HEAD)" >>.git/fork-builds
+    fi ;;
+  *trial.ts*) said="$HOME/trial" ;;
   *) said="$HOME/other" ;;
 esac
 cat "$said" 2>/dev/null
@@ -128,6 +137,7 @@ beforeAll(() => {
     "vite.config.ts": "upstream's\n\n\n\nits last\nthe fork's\n",
     "scripts/fork/surface.ts": ceiling(BASE, 7, 9),
     "scripts/fork/ci.ts": "what checks\n",
+    "evals/fork/overnight.ts": "the workflow\n",
   });
   git("clone", "-q", "--bare", "-b", "fork/main", ".", NodePath.join(home, ORIGIN));
   git("remote", "add", "origin", NodePath.join(home, ORIGIN));
@@ -162,6 +172,12 @@ beforeAll(() => {
     JSON.stringify({ defaultRuntimeMode: "approval-required" }),
   );
   put(NodePath.join(t3, "bin/t3"), T3, 0o755);
+  for (const [thread, model] of [
+    ["up", "claude-opus-5-6"],
+    ["r1", "claude-opus-5-6"],
+    ["r2", "claude-mythos-5-2"],
+  ] as const)
+    put(NodePath.join(home, "threads", thread), JSON.stringify({ thread: { model } }));
   put(NodePath.join(home, "bin/gh"), GH, 0o755);
   put(NodePath.join(home, "bin/mise"), MISE, 0o755);
   put(NodePath.join(home, ".dotfiles-bin/lease"), LEASE, 0o755);
@@ -232,6 +248,9 @@ export const nightOf = (made: Record<string, unknown> = {}) => {
       const file = NodePath.join(home, path);
       return NodeFS.existsSync(file) ? NodeFS.readFileSync(file, "utf8") : "";
     },
+    /** What a step has for the report. */
+    told: (step: string): unknown =>
+      JSON.parse(NodeFS.readFileSync(NodePath.join(night, "night.json"), "utf8")).told[step],
     /** Everything that GitHub has, by name. */
     refs: () =>
       Object.fromEntries(

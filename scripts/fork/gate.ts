@@ -1,15 +1,28 @@
 // oxlint-disable effecttsgo/node-builtin-import -- A one-shot fork tool; synchronous Node APIs keep it small.
-// What a night's merge must pass before anyone reviews it (overnight.ts): a script's findings, never the
-// word of the agent that made it. `verify` is the heart; around it stands what an agent could turn to
-// make `verify` pass.
+// What a night's merge must pass (overnight.ts). The gate is a script's findings, never the word of the
+// agent that made it: `verify` is its heart, and around it stands what an agent could turn to make `verify`
+// pass. Then the two reviews are held to one rule: a P1 stops the night, unless it is mended once.
 import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";
 
 import { readCi } from "./ci.ts";
 import { git, gitTry } from "./git.ts";
 import { treeOf } from "./merges.ts";
-import { inClone, pause, PUSH } from "./nights.ts";
-import { heavy, hold, known, made, night, note, plain, short, tell, upgradeOf } from "./tonight.ts";
+import { inClone, pause, PUSH, write } from "./nights.ts";
+import {
+  type Finding,
+  heavy,
+  hold,
+  known,
+  made,
+  modelOf,
+  night,
+  note,
+  plain,
+  short,
+  tell,
+  upgradeOf,
+} from "./tonight.ts";
 import { SAYS } from "./verify.ts";
 
 const SURFACE = "scripts/fork/surface.ts";
@@ -178,4 +191,67 @@ export const gate = (): void => {
       : []),
   );
   note({ gated: commit, losses: reviewers.map(({ item, why }) => `${item} (${why})`) });
+};
+
+/** What a reviewer gives back; `failed`: why it gave nothing. */
+interface Review {
+  readonly reviewer: string;
+  readonly thread?: string;
+  readonly failed?: string;
+  readonly findings?: ReadonlyArray<Pick<Finding, "level" | "text">>;
+  /** Whether it agrees with everything that the merge gives up. */
+  readonly agrees?: boolean;
+}
+/**
+ * Reads the reviews of the commit that passed the gate: both, or after a mend only those that asked for it.
+ * With no blocker left the commit counts as reviewed; else the agent mends them, once.
+ */
+export const review = (input: string): void => {
+  const { reviews }: { reviews: ReadonlyArray<Review> } = JSON.parse(input);
+  const commit = known(made.gated, "commit that passed the gate");
+  const { losses = [] } = made;
+  const before = (made.findings ?? []).filter((one) => one.commit !== commit);
+  const asked = before.filter(({ level }) => level === "P1");
+  const due =
+    asked.length === 0 ? ["first", "second"] : [...new Set(asked.map((one) => one.reviewer))];
+  const found = due.flatMap((reviewer): Finding[] => {
+    const { failed, findings, agrees } =
+      reviews.find((one) => one.reviewer === reviewer) ??
+      hold(`the ${reviewer} review was not made`);
+    if (findings === undefined)
+      return hold(`the ${reviewer} review gave no answer: ${plain(failed ?? "no reason noted")}`);
+    const doubts: Review["findings"] =
+      losses.length > 0 && agrees !== true
+        ? [
+            {
+              level: "P1",
+              text: `It does not agree with what the merge gives up: ${losses.join("; ")}`,
+            },
+          ]
+        : [];
+    return [...findings, ...doubts].map(({ level, text }) => ({ reviewer, commit, level, text }));
+  });
+  const findings = [...before, ...found];
+  const blockers = found.filter(({ level }) => level === "P1").map(({ text }) => text);
+  const file = NodePath.join(night, "reviews.md");
+  write(
+    file,
+    findings
+      .map((one) => `- ${one.level}, ${one.reviewer} review of ${short(one.commit)}: ${one.text}`)
+      .join("\n"),
+  );
+  const models = reviews.map(({ reviewer, thread }) => [reviewer, modelOf(thread)]);
+  note({ findings, blockers, reviewers: { ...made.reviewers, ...Object.fromEntries(models) } });
+  const smaller = findings.length - asked.length - blockers.length;
+  const mended = asked.length > 0 && blockers.length === 0 ? `${asked.length} mended, ` : "";
+  tell(
+    `Reviewed by ${Object.values(made.reviewers ?? {}).join(" and ")}: ${mended}${smaller} smaller findings that wait for a day (${file}).`,
+  );
+  if (blockers.length > 0 && asked.length > 0)
+    hold(`the reviews found what one mend did not settle: ${plain(blockers[0] ?? "")} (${file})`);
+  if (blockers.length > 0) return note({ seen: losses });
+  const unseen = asked.length === 0 ? [] : losses.filter((one) => !made.seen?.includes(one));
+  if (unseen.length > 0)
+    hold(`the mend gives up what only one review has seen: ${unseen.join("; ")}`);
+  note({ reviewed: commit });
 };

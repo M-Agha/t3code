@@ -4,6 +4,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
 
 import type { Upgrade } from "./claim.ts";
 import {
@@ -13,10 +14,12 @@ import {
   git,
   HOME,
   isQuiet,
+  NIGHTS,
   type Night,
   now,
   pause,
   readJson,
+  t3,
   write,
 } from "./nights.ts";
 
@@ -26,6 +29,13 @@ export const evening = new Date(`${NodePath.basename(night)}T12:00`);
 const ends = new Date(`${NodePath.basename(night)}T10:00`);
 ends.setDate(ends.getDate() + 1);
 
+/** What a reviewer found in one commit; only a P1 stops the night. */
+export interface Finding {
+  readonly reviewer: string;
+  readonly commit: string;
+  readonly level: "P1" | "P2" | "P3";
+  readonly text: string;
+}
 /** The night so far: what Morning reads, and what a later step goes by. */
 export interface Made extends Night {
   /** The Nightly that fork/main sits on, and the one to merge; none: fork/main only has to be built. */
@@ -39,8 +49,19 @@ export interface Made extends Night {
   readonly merged?: string;
   /** What the upgrade's agent gave up of the two sides, by the name that `verify` takes, and why. */
   readonly dropped?: Readonly<Record<string, string>>;
+  /** When it began, in seconds since 1970. */
+  readonly began?: number;
   /** Of these, what both reviewers have to agree with. */
   readonly losses?: ReadonlyArray<string>;
+  /** The model of the second review. */
+  readonly second?: string;
+  readonly findings?: ReadonlyArray<Finding>;
+  /** The model that each review ran on. */
+  readonly reviewers?: Readonly<Record<string, string>>;
+  /** Of these, what the agent has to mend before anything goes on; none: the reviews are through. */
+  readonly blockers?: ReadonlyArray<string>;
+  /** The losses that both reviewers had before them. */
+  readonly seen?: ReadonlyArray<string>;
   /** The commits that passed the gate and the reviews, and the one that `land` began to push. */
   readonly gated?: string;
   readonly reviewed?: string;
@@ -48,14 +69,25 @@ export interface Made extends Night {
   readonly built?: { readonly commit: string; readonly version: string; readonly sha256: string };
   /** The version that a trial passed. */
   readonly tried?: string;
+  /** The commit for which `land` found every step passed, whether or not it may push it. */
+  readonly cleared?: string;
   /** The notes by the step that made them. */
   readonly told?: Readonly<Record<string, ReadonlyArray<string>>>;
 }
 const file = NodePath.join(night, "night.json");
-export let made: Made = readJson<Made>(file) ?? { state: "running", step: "", run: "" };
+export let made: Made = { state: "running", step: "", run: "" };
 export const note = (change: Partial<Made>): void => {
   made = { ...made, ...change };
   write(file, JSON.stringify(made));
+};
+/** Kept open: closed, it would let the next one in. */
+let lock: NodeSqlite.DatabaseSync;
+/** Takes the night for one step, once no other works on it: T3's end leaves a step at work, and T3 starts it again. */
+export const begin = (step: string, run: string): void => {
+  lock = new NodeSqlite.DatabaseSync(NodePath.join(NIGHTS, "make.lock"), { timeout: 3 * 3600_000 });
+  lock.exec("BEGIN EXCLUSIVE");
+  made = readJson<Made>(file) ?? made;
+  note({ state: "running", step, run, began: made.began ?? now() });
 };
 /** What the report says besides. A step that runs again says it anew. */
 export const tell = (...lines: string[]): void => {
@@ -81,6 +113,11 @@ export const short = (commit: string): string => commit.slice(0, 11);
 export const plain = (words: string): string => {
   const line = words.replace(/\s+/g, " ").trim();
   return line.length > 400 ? `${line.slice(0, 399)}…` : line;
+};
+/** The model that an agent of the night really ran on, whatever was asked for. */
+export const modelOf = (thread = ""): string => {
+  const shown = t3(["thread", "show", thread, "--messages", "0", "--json"]);
+  return shown.status === 0 ? JSON.parse(shown.stdout).thread.model : "an unknown model";
 };
 export const forkMain = (): string =>
   fetchForkMain() ? git("rev-parse", FORK_MAIN) : hold("GitHub did not say where fork/main is");

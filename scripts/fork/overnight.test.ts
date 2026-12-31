@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- The script is run on a made-up home, as the workflow runs it.
 // Fork-only. overnight.ts step by step, at the hour a case names; a case reads GitHub's refs after each push.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
@@ -150,12 +151,33 @@ describe("land", () => {
     expect(one.refs()[HEAD]).toBe(commits.start);
   });
 
-  it("has nothing to push where the night merged nothing", () => {
-    const one = nightOf({ target: undefined, commit: commits.start });
+  it("has nothing to push where the night merged nothing, and still wants a build that was tried", () => {
+    const built = { commit: commits.start, version: BUILD };
+    const one = nightOf({ target: undefined, commit: commits.start, built, tried: BUILD });
     const before = one.refs();
-    expect(one.step("land")).toMatchObject({ state: "running" });
+    expect(one.step("land")).toMatchObject({ state: "running", cleared: commits.start });
     expect(one.refs()).toEqual(before);
+    const untried = nightOf({ target: undefined, commit: commits.start, built });
+    const held = untried.step("land");
+    expect(held).toMatchObject({ state: "held" });
+    expect(held["cleared"]).toBeUndefined();
   });
+});
+
+it("waits for a step that T3's end left at work, and goes on from what that one wrote", () => {
+  const one = passed();
+  const file = NodePath.join(one.night, "night.json");
+  const text = NodeFS.readFileSync(file, "utf8");
+  one.json("2027-01-05/night.json", { ...JSON.parse(text), gated: undefined });
+  const mark = NodePath.join(one.home, "holds");
+  const holder = `const fs = require("node:fs");
+    const db = new (require("node:sqlite").DatabaseSync)(${JSON.stringify(NodePath.join(one.nights, "make.lock"))});
+    db.exec("BEGIN EXCLUSIVE");
+    fs.writeFileSync(${JSON.stringify(mark)}, "");
+    setTimeout(() => { fs.writeFileSync(${JSON.stringify(file)}, ${JSON.stringify(text)}); db.close(); }, 1500);`;
+  NodeChildProcess.spawn(process.execPath, ["-e", holder], { stdio: "ignore" });
+  NodeChildProcess.execFileSync("sh", ["-c", `until [ -e '${mark}' ]; do sleep 0.05; done`]);
+  expect(one.step("land")).toMatchObject({ state: "running", cleared: commits.commit });
 });
 
 describe("claim", () => {
@@ -309,6 +331,19 @@ describe("pick", () => {
   const waits = (one: ReturnType<typeof evening>, commit: string, version = BUILD) =>
     one.json(`candidates/${commit}/candidate.json`, { version, sha256: "" });
 
+  it("has the second review made by the newest Mythos that T3 knows", () => {
+    const one = evening();
+    const slugs = ["mythos-5-2", "mythos-5-10", "mythos-next", "opus-9"].map((name) => ({
+      slug: `claude-${name}`,
+    }));
+    const settings = {
+      defaultRuntimeMode: "approval-required",
+      providerInstances: { claudeAgent: { config: { customModels: slugs } } },
+    };
+    one.put(".t3/userdata/settings.json", JSON.stringify(settings));
+    expect(pick(one)).toMatchObject({ state: "running", second: "claude-mythos-5-10" });
+  });
+
   it("takes the newest Nightly that has an app for the Mac, on fork/main as GitHub has it", () => {
     const one = evening();
     const start = one.someone();
@@ -327,12 +362,14 @@ describe("pick", () => {
       state: "running",
       step: "pick",
       run: RUN,
+      began: secondsAt("05T22:00"),
       told: { pick: [] },
       notes: [],
       start,
       base: BASE,
       target: newer,
       branch: "upgrade/7026-2027-01-05",
+      second: "fable",
     });
     // The morning's job goes on with the scripts of this night.
     expect(NodeFS.realpathSync(NodePath.join(one.nights, "bin"))).toBe(
