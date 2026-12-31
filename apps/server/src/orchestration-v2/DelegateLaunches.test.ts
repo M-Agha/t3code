@@ -188,6 +188,19 @@ it.effect("a limit observed after the check holds the account: the rest wait", (
   }),
 );
 
+it.effect("a hold on this model alone, observed after the check, is not room", () =>
+  Effect.gen(function* () {
+    const room = yield* roomWith(snapshot("a", limits(stopMs + 30_000, open)), (launches) =>
+      launches.observe(instanceId, refusal(stopMs + 40_000), {
+        timedRetries: new Map(),
+        model,
+        modelCooldown: { model, resetAt: resetsAt, accountResetAt: undefined },
+      }),
+    );
+    assert.isUndefined(room);
+  }),
+);
+
 it.effect("a hold on another model, or on another instance, leaves room", () =>
   Effect.gen(function* () {
     const checked = limits(stopMs + 30_000, open);

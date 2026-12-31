@@ -853,6 +853,35 @@ describe("early resume when the account has room", () => {
     ),
   );
 
+  it.effect.each([{ sent: "at the reset" }, { sent: "early" }])(
+    "a resume sent $sent that a limit stops after the reset leaves the user's choice behind",
+    ({ sent }) =>
+      withArmedThreads(1, {}, ({ threadIds, room, providerChanged, sweep, resumes, stopAgain }) =>
+        Effect.gen(function* () {
+          const threadId = threadIds[0]!;
+          const { limitRecovery: asked } = yield* askToResume(threadId, false);
+          assert.isTrue(asked?.explicitResume);
+          if (sent === "early") {
+            room.current = "account";
+            yield* providerChanged;
+            yield* sweep;
+            assert.equal(yield* resumes(threadId), 1);
+          }
+          yield* TestClock.setTime(3 * HOUR_MS + 60_000);
+          yield* sweep;
+          assert.equal(yield* resumes(threadId), 1);
+          yield* stopAgain(threadId);
+          room.current = undefined;
+          yield* sweep;
+          // Armed again, but by the setting.
+          const { limitRecovery } = yield* threadNow(threadId);
+          assert.notEqual(limitRecovery?.runId, asked?.runId);
+          assert.isTrue(limitRecovery?.autoResume);
+          assert.isFalse(limitRecovery?.explicitResume);
+        }),
+      ),
+  );
+
   it.effect("an early dispatch that dies frees the account; the thread resumes at its reset", () =>
     withArmedThreads(
       2,
