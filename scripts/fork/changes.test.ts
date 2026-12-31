@@ -237,6 +237,49 @@ it("takes an agent's lines only when each names commits of the list, and counts 
   });
 });
 
+it("takes ten lines at most, of which two may say what was tried and still works", () => {
+  forkRepo((repo) => {
+    const from = upgrade(repo, [["feat: one (#11)", APP]]);
+    const { summary } = read(repo);
+    const one = sha(repo, "(#11)").slice(0, 11);
+    const problems = (told: number, tried: number, then = "") =>
+      summary(
+        from,
+        "fork/main",
+        [
+          "**New**",
+          ...Array.from({ length: told }, () => `- One (${one})`),
+          "",
+          "**Checked, still works**",
+          ...Array.from({ length: tried }, () => "- Your pins"),
+          then,
+        ].join("\n"),
+      );
+    const full = problems(8, 2);
+    expect(full.stderr).toBe("");
+    expect(full.stdout).toContain(
+      "\n\n**Checked, still works**\n- Your pins\n- Your pins\n\n**The rest, counted**\n",
+    );
+    expect(problems(9, 2)).toEqual({
+      status: 1,
+      stdout: "",
+      stderr: "11 lines, and ten are the most\n",
+    });
+    expect(problems(1, 3).stderr).toBe(
+      "3 lines under **Checked, still works**, and two are the most\n",
+    );
+    expect(problems(0, 1).stderr).toBe("no line tells of a change\n");
+    expect(summary(from, "fork/main", "").stderr).toBe("no line tells of a change\n");
+    expect(problems(1, 1, "**More**\n- Better").stderr).toBe("no commit at the end of: - Better\n");
+    // The script's own list is the report when no agent's is taken: it is never cut.
+    const many = upgrade(
+      repo,
+      Array.from({ length: 11 }, (_, n) => [`feat: ${n} more`, `apps/web/src/${n}.ts`] as const),
+    );
+    expect(read(repo).run(many, "fork/main").status).toBe(0);
+  });
+});
+
 it("says so when nothing changed, when something is gone, and when it cannot know", () => {
   forkRepo((repo) => {
     const { list, run } = read(repo);

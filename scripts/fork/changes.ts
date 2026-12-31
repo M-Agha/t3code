@@ -215,12 +215,20 @@ const pageOf = ({ title, all }: Changes): string =>
 
 /** A line's commits, in the brackets at its end: `… (d9936e98250, ebfba787919)`. */
 const CITED = / \(([0-9a-f]{7,40}(?:, [0-9a-f]{7,40})*)\)$/;
+/** The heading over what an agent tried of the fork's own: no commit made that work. */
+const TRIED = "**Checked, still works**";
 /** An agent's lines with their commits as links, and what is wrong with them: each names what it tells of. */
 const citedIn = (summary: string, all: ReadonlyArray<Change>) => {
   const cited = new Set<Change>();
   const problems: string[] = [];
+  const told: string[] = [];
+  const tried: string[] = [];
+  let heading = "";
   const said = lines(summary.trim()).map((line) => {
-    if (line.trim() === "" || /^\*\*[^*]+\*\*$/.test(line)) return line;
+    if (line.trim() === "") return line;
+    if (/^\*\*[^*]+\*\*$/.test(line)) return (heading = line);
+    (heading === TRIED ? tried : told).push(line);
+    if (heading === TRIED) return line;
     const [ending, shas = ""] = CITED.exec(line) ?? [];
     if (ending === undefined) {
       problems.push(`no commit at the end of: ${line}`);
@@ -235,8 +243,14 @@ const citedIn = (summary: string, all: ReadonlyArray<Change>) => {
     });
     return `${line.slice(0, -ending.length)} (${links.join(", ")})`;
   });
-  return { said, cited, problems };
+  return { said, cited, problems, told: told.length, tried: tried.length };
 };
+/** What is wrong with the size of an agent's lines: the owner reads them on a phone, and reads little. */
+const sizeProblems = (told: number, tried: number): string[] => [
+  ...(told === 0 ? ["no line tells of a change"] : []),
+  ...(told + tried > 10 ? [`${told + tried} lines, and ten are the most`] : []),
+  ...(tried > 2 ? [`${tried} lines under ${TRIED}, and two are the most`] : []),
+];
 
 const markdown = (text: string): string => text.replace(/[\\[\]<*]/g, "\\$&");
 /** How many areas a count names on a phone. */
@@ -246,7 +260,8 @@ const textOf = ({ title, all }: Changes, summary: string | null) => {
   const fresh = all.filter(({ group }) => group === "new");
   const news = fresh.map(({ text, sha }) => `- ${markdown(text)} (${sha})`);
   const own = summary ?? (news.length === 0 ? "" : ["**New**", ...news].join("\n"));
-  const { said, cited, problems } = citedIn(own, all);
+  const { said, cited, told, tried, ...found } = citedIn(own, all);
+  const problems = [...found.problems, ...(summary === null ? [] : sizeProblems(told, tried))];
   const rest = groupsOf(all.filter((change) => !cited.has(change))).map(
     ({ group, label, changes }) => {
       const areas = byArea(changes);

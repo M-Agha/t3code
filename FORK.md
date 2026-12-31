@@ -313,6 +313,7 @@ reasons are the ones they accepted.
 | `(fork) about: the check after copying the version is upstream's green again`                         | The official app              |
 | `(fork) test: the title's link and its copy button each have a tooltip case of their own`             | The official app              |
 | `(fork) changes: what an upgrade added or changed, for the owner, every commit named or counted`      | Merging upstream              |
+| `(fork) changes: ten lines at most for the owner, two of them for what was tried and still works`     | Merging upstream              |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -5526,10 +5527,11 @@ script can; run it with node under the target's Node. Its `USAGE` line names the
   it anew: `verify` stops with the new base's numbers; write them in `CEILING` in a commit of their
   own. Any other raise needs its reason in this file.
 - `scripts/fork/changes.ts <from> <to>`, a script of its own, prints what an upgrade added or changed,
-  for the owner: what is new, and the rest as counts. `--page` writes every commit of the range,
-  linked and grouped, and compares the finished page with git's own list: one commit off, and both
-  say "incomplete". `--summary` takes an agent's lines in place of what is new; each must end with
-  its commits in brackets, and one that names none, or none of the range, is refused. A commit whose
+  for the owner: what is new, and the rest as counts. `--page` writes every commit of the range, linked
+  and grouped, and compares the finished page with git's own list: one commit off, and both say
+  "incomplete". `--summary` takes an agent's lines in place of what is new: ten at most, headings
+  aside, each ending with its commits in brackets. One that names none, or none of the range, is
+  refused; only under the heading "Checked, still works" two lines at most need none. A commit whose
   files change nothing that runs is under the hood, whatever its subject says. Our own are listed by
   the feature their row under "The changes" names, or without a row by the word after "(fork)".
 - `merge`, `preview`, `verify` and `surface` resolve text with [mergiraf](https://mergiraf.org)
