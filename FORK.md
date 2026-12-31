@@ -280,6 +280,7 @@ reasons are the ones they accepted.
 | `(fork) phone: a closing sheet's height restyles the sheet alone`                                     | Tundra on the phone           |
 | `(fork) phone: the sheets glide`                                                                      | Tundra on the phone           |
 | `(fork) measure: the question card, frames shown and ChatView renders`                                | Before a change goes out      |
+| `(fork) decisions: the question card glides open and closed`                                          | Questions and decisions       |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -1038,6 +1039,45 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   by a two-model council.) _Rejected:_ a two-line list (tall, three buttons per row); chips with
   popovers (hide the question); one banner per question; real radios with arrow-key selection (the
   native panel uses buttons too).
+- **The card glides.** The owner (2026-12-31), with a recording of the card opened and closed five times
+  on their phone: "Check the stutter that happens multiple times." Its panel's height was a CSS
+  transition, so every step of it was a new height of the composer's overlay, and at each ChatView
+  measured the overlay, drew the chat for the new room and scrolled it: 18 to 22 renders for one opening.
+  Now the card takes its height at once, ChatView hears it once, and card and chat are drawn from where
+  they were to where they are by a `transform`, which the browser moves without the page
+  (`apps/web/src/components/chat/cardGlide.ts`; `glideCard`, called by the card's toggle alone).
+  - The 200 ms are the transition's, the curve is the one the composer itself grows on
+    (`useComposerRestingTransition.ts`). A second press on the way turns the card round from where it
+    is seen, in the part of the time that way takes. With reduced motion nothing moves. "Panel
+    animations" has no say, as before.
+  - What moves with the card: all that stands over it above the composer (other banners), the chat where
+    its place changes, and "Scroll to end". The composer stays still and covers the card's lower part:
+    during a glide the card's place in the page is as tall as the open card and cut off below. A chat
+    scrolled up does not move.
+  - Only the toggle glides. A height that changes otherwise (the next question, Context, an answer, a
+    banner that comes or goes) is there at once, as before.
+  - What follows the chat by its scroll (a citation's comment, a selection's actions, the reading
+    position) hears that scroll while the chat is still on its way, so it is told once more at rest.
+  - **Its inside is made ahead** (`useMadeAhead` in `ThreadDecisions.tsx`), a second after the thread is
+    shown or the card has closed, in a React transition, which a tap or a key interrupts. Hidden, it is
+    laid out by nobody. It is made anew after each closing, so it opens at its top with its Context
+    closed, as when an opening made it.
+
+  _Rejected:_ fewer renders of ChatView at each step of the transition (the chat would still be laid out
+  anew at every step). Laying the closed
+  card's inside out ahead as well (not hidden, but unseen): it would save that layout, 6 to 9 ms of an opening at 4x,
+  for a card that then takes part in every layout of the chat's page. Numbers, on a production build as
+  full as the owner's with the processor slowed four times (`scripts/fork/measure.ts --only card`, 6
+  rounds, `7f10ea39a56` → this, median), opening and closing: ChatView renders 22 → 2 and 12 → 1; the
+  page's thread in all 243 → 111 ms and 209 → 49; the worst frame after the first 21 → 16 ms and 20 → 5.
+  On a desktop's screen: renders 16 → 2 and 9 → 1, in all 275 → 171 ms and 257 → 80, the worst frame
+  after the first 34 → 21 ms and 28 → 9. The longest wait between two steps of an opening, as the page
+  sees it: 26 → 21 ms, on a desktop's screen 36 → 19. What it costs: all the layout now comes before the
+  first step, so the card starts to move later, on the phone's screen 59 ms after the press where it was
+  35 (closing 40 for 22), on the desktop's 70 for 51 (closing 46 for 50). The glide starts one frame in for
+  that (`AHEAD_MS`), and ends no later than the transition did. A key in the composer costs the same with
+  the card's inside made. Not measured: the phone's own graphics, and Safari.
+
 - **Tracker:** the right-panel surface with the Questions, Decisions and Pinned tabs (Pinned: its own
   section, "Pinned messages"). Parked and Artifacts
   are right-panel surfaces of their own beside it (kinds and ids `parked` and `artifacts`,

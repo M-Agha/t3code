@@ -1,5 +1,5 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- a fork test from before upstream banned mocks in new tests (6068); upstream grandfathers its own the same way (legacy-mock-soup-allowlist.json).
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
@@ -11,7 +11,7 @@ import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { splitQuestion } from "@t3tools/shared/sessionKit/decisions";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { type Locator, page, userEvent } from "vite-plus/test/browser";
 
 // The live region's test reads computed styles.
@@ -37,6 +37,7 @@ import {
 } from "../../../test/fakeEnvironment";
 import { act, fakeTimers, render } from "../../../test/render";
 import { testHistory } from "../../../test/forkApp";
+import type { ForkFakeThread } from "../../../test/forkFixtures";
 import { recordUses } from "../../../test/forkUses";
 import {
   answerStreamRpc,
@@ -50,6 +51,7 @@ import {
   emulateDevice,
   IPAD_PORTRAIT,
   isSheetClosed,
+  reduceMotion,
   PHONE,
   swipe,
   tap,
@@ -57,6 +59,7 @@ import {
 } from "../../../test/touchDevice";
 import { toastManager } from "../ui/toast";
 import type { ChatComposerHandle } from "./ChatComposer";
+import { armFreshSession, disarmFreshSession } from "./freshSessionArms";
 import { useDraftActions } from "./ThreadDecisions";
 
 // The socket is the only fake layer; see test/appScenarios.renders.tsx.
@@ -196,6 +199,23 @@ const showCard = async (label: string) => {
   // On the label, at the toggle's start: its middle can lie under a control (a stale card's Keep).
   await option(`Show ${label}`).click({ position: { x: 24, y: 12 } });
   await expect.element(option(`Hide ${label}`)).toBeVisible();
+  // On its way a height reads a hair off (44.00006), and what is pressed is elsewhere a moment later.
+  await cardAtRest();
+};
+/**
+ * Q4's question in the closed card's row. A second after the thread has opened the card holds its inside
+ * as well, unseen, and with it the question, One-way and "stale?" once more: a case that is slow finds both.
+ */
+const rowQuestion = () => page.getByText("Settle Q4?", { exact: true }).first();
+/** Its glide is over: it is found twice in the same place, since a glide starts a frame after the press. */
+const cardAtRest = () => {
+  let last = Number.NaN;
+  return vi.waitFor(() => {
+    const now = document.querySelector("[data-thread-decision]")!.getBoundingClientRect().top;
+    const moved = now !== last;
+    last = now;
+    expect(moved).toBe(false);
+  });
 };
 const newer = (label: string, pick: string) => ({
   ...open(label, pick, "asked later"),
@@ -1400,7 +1420,7 @@ it("the question card's whole row is its one collapse control, with the chevron 
   expect(card.querySelectorAll("[aria-expanded]")).toHaveLength(1);
   await page.getByRole("button", { name: "Hide Q4", exact: true }).click();
   await expect.element(accept("Q4", "yes")).not.toBeInTheDocument();
-  await expect.element(page.getByText("Settle Q4?")).toBeVisible();
+  await expect.element(rowQuestion()).toBeVisible();
   expect(card.querySelectorAll("[aria-expanded]")).toHaveLength(1);
   // The controls above the trigger still answer their own clicks.
   await page.getByRole("button", { name: "Next question" }).click();
@@ -2372,7 +2392,7 @@ it("an open question past its staleAfter shows stale? on the card and its row; D
   const card = page.getByRole("group", { name: "Question Q4" });
   // Q4 on the card, which shows it first, and on its Tracker row.
   await vi.waitFor(() => expect(keep("Q4").elements()).toHaveLength(2));
-  await expect.element(card.getByText("stale?")).toBeVisible();
+  await expect.element(card.getByText("stale?").first()).toBeVisible();
   // Not before its time: Q5 turns stale once the clock passes its staleAfter.
   expect(keep("Q5").elements()).toHaveLength(0);
   await vi.advanceTimersByTimeAsync(61_000);
@@ -2406,7 +2426,7 @@ it("a thread opens with the question card closed on one row naming its question;
   const toggle = option("Show Q4");
   await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
   await expect.element(page.getByText("Q4 words")).toBeVisible();
-  await expect.element(page.getByText("Settle Q4?")).toBeVisible();
+  await expect.element(rowQuestion()).toBeVisible();
   await expect.element(page.getByText("1/3")).toBeVisible();
   await expect.element(accept("Q4", "yes")).not.toBeInTheDocument();
   (toggle.element() as HTMLElement).focus();
@@ -2599,7 +2619,7 @@ it.each([
   await using app = await openThread(thread, undefined, {
     questions: [asking, second],
   });
-  const question = page.getByText("Settle Q4?", { exact: true });
+  const question = rowQuestion();
   await expect.element(question).toBeVisible();
 
   const shown = question.element();
@@ -2607,14 +2627,15 @@ it.each([
   const card = page.getByRole("group", { name: "Question Q4" }).element();
   expectLabelClear(card);
   // One row, of a finger's height or a mouse's.
-  const topOf = (text: RegExp) => page.getByText(text).element().getBoundingClientRect().top;
+  const topOf = (text: RegExp) =>
+    page.getByText(text).first().element().getBoundingClientRect().top;
   // Upright, an iPad's card has no room for both, and a letter or two of key words says nothing.
   const keyWords = page.getByText(/^whether failed/);
   if (touch) await expect.element(keyWords).not.toBeVisible();
   else expect(topOf(/^whether failed/)).toBe(topOf(/^Q4$/));
   expect(topOf(/^Settle Q4/)).toBe(topOf(/^Q4$/));
   expect(card.getBoundingClientRect().height).toBe(touch ? 44 : 36);
-  await expect.element(page.getByText("One-way", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("One-way", { exact: true }).first()).toBeVisible();
   // The dot before the question keeps its own margins, as it always had here.
   const dots = [...card.querySelectorAll('[data-slot="composer-banner-separator"]')];
   expect(
@@ -2832,10 +2853,11 @@ it.each(
     expectLabelClear(card);
     // Under a scrolled list's edge an answer is not there to press, so the answers are not among these.
     await vi.waitFor(() => expectControlsInside(card));
+    // A closed card may hold its inside already, unseen.
     const targets = [
       ...partsOf(card, `${HEAD_CONTROLS} button`, `${FOOT} button`),
       ...contextLine(card),
-    ];
+    ].filter((button) => button.checkVisibility());
     // Closed with In draft it has none: its X would do nothing.
     if (state === "closed with In draft") expect(targets).toEqual([]);
     else expectTouchTargets(targets);
@@ -2943,7 +2965,7 @@ it("on a touch screen of 500 px the closed card of a stale question still shows 
   await expect.element(page.getByText("1/2")).toBeVisible();
   expect(arrows(), "closed").toBe(0);
   const content = card.querySelector("[data-slot=composer-banner-content]")!;
-  const question = page.getByText("Settle Q4?", { exact: true }).element();
+  const question = rowQuestion().element();
   // What shows of it: the row clips what runs past its end.
   const end = Math.min(
     question.getBoundingClientRect().right,
@@ -2965,16 +2987,15 @@ it("on a phone the foot stays whole while the card closes", async () => {
   const card = page.getByRole("group", { name: "Question Q4" }).element();
   const foot = () => partsOf(card, FOOT).flatMap(shownButtons).length;
   await vi.waitFor(() => expect(foot()).toBe(6));
-  // Read as the closing is drawn: the panel is gone 200 ms later.
-  const closing = new Promise<number>((resolve) => {
-    new MutationObserver((_, observer) => {
-      if (card.querySelector('[data-thread-decision-toggle="collapsed"]') === null) return;
-      observer.disconnect();
-      resolve(foot());
-    }).observe(card, { attributes: true, subtree: true });
-  });
-  await option("Hide Q4").click();
-  expect(await closing, "the foot's buttons as the card closes").toBe(6);
+  await cardAtRest();
+  // Read on its way out: the panel is gone once it has closed.
+  await pressCard("Hide Q4");
+  expect(foot(), "the foot's buttons as the card closes").toBe(6);
+  expect(partsOf(card, FOOT).every((part) => part.checkVisibility())).toBe(true);
+  await glided();
+  await vi.waitFor(() =>
+    expect(partsOf(card, FOOT).some((part) => part.checkVisibility())).toBe(false),
+  );
   await expect.element(option("Show Q4")).toBeVisible();
 });
 
@@ -3008,15 +3029,15 @@ it.each([
         .flatMap(shownButtons)
         .map((one) => one.ariaLabel?.split(" ")[0]),
     ).toEqual(foot);
-    // At rest: the panel grows for 200 ms.
     const middle = () => {
       const box = control.element().getBoundingClientRect();
       return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
     };
-    await vi.waitFor(() => expect(card.element().getAnimations({ subtree: true })).toHaveLength(0));
+    await cardAtRest();
     const point = middle();
     await option("Hide Q4").click();
     await expect.element(control).not.toBeInTheDocument();
+    await cardAtRest();
     const under = () => document.elementFromPoint(point.x, point.y)?.closest("button") ?? null;
     expect(under(), "the closed row, under the finger").toBe(option("Show Q4").element());
 
@@ -3073,23 +3094,16 @@ it("on a phone a key answers at once, also after a press that came with the card
   await showCard("Q4");
   const answerYes = accept("Q4", "yes");
   await expect.element(answerYes).toBeVisible();
-  await vi.waitFor(() =>
-    expect(
-      document.querySelector("[data-thread-decision]")!.getAnimations({ subtree: true }),
-    ).toEqual([]),
-  );
+  await cardAtRest();
   await option("Hide Q4").click();
   await expect.element(answerYes).not.toBeInTheDocument();
+  await cardAtRest();
   const row = option("Show Q4").element().getBoundingClientRect();
   const at = fingerClock();
   await tap({ x: row.left + 40, y: row.top + 22 }, at(0));
   await expect.element(answerYes).toBeVisible();
   // At rest first, or the press would miss it. A press the system takes over never becomes a click.
-  await vi.waitFor(() =>
-    expect(
-      document.querySelector("[data-thread-decision]")!.getAnimations({ subtree: true }),
-    ).toEqual([]),
-  );
+  await cardAtRest();
   const pressed = new Promise<EventTarget | null>((resolve) =>
     window.addEventListener("pointerdown", (event) => resolve(event.target), {
       capture: true,
@@ -3264,7 +3278,7 @@ it("with a mouse, a reply's actions and the card's controls keep their size and 
   expect(copy.element().getBoundingClientRect().height).toBeLessThan(32);
   expect(option("Open Tracker").element().getBoundingClientRect().height).toBeLessThan(32);
   // Closed and stale it still names its question: only the phone's row has no room for that.
-  await expect.element(page.getByText("Settle Q4?", { exact: true })).toBeVisible();
+  await expect.element(rowQuestion()).toBeVisible();
   await showCard("Q4");
   await expect.element(accept("Q4", "yes")).toBeVisible();
   expect(accept("Q4", "yes").element().getBoundingClientRect().height).toBeLessThan(44);
@@ -3389,4 +3403,369 @@ it("on a phone, a pinned row's Show closes the Tracker's sheet and leaves no ste
 
   await vi.waitFor(() => expect(sheetOpen()).toBe(false));
   await vi.waitFor(() => expect(app.router.state.location.state.__TSR_index).toBe(0));
+});
+
+// Fork (Questions and decisions, "The card glides"): the card's new height is laid out once, and card
+// and chat move there by the browser alone.
+const chatList = () => document.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+const chatContent = () =>
+  chatList().querySelector<HTMLElement>(":scope > :not([data-timeline-minimap-portal])")!;
+const cardPlace = () =>
+  document
+    .querySelector("[data-thread-decision]")!
+    .closest<HTMLElement>('[data-slot="composer-banner-attachment"]')!;
+const cardTop = () => cardPlace().firstElementChild!.getBoundingClientRect().top;
+const chatTop = () => chatContent().getBoundingClientRect().top;
+const composerTopNow = () =>
+  document.querySelector('[data-chat-composer-main-surface="true"]')!.getBoundingClientRect().top;
+/** How far below the composer's upper edge the page still draws the card, under the composer or past it. */
+const cardBelowComposer = () => {
+  const card = cardPlace().firstElementChild!;
+  const { left, width } = card.getBoundingClientRect();
+  const edge = composerTopNow();
+  const drawn = (y: number) =>
+    document.elementsFromPoint(left + width / 2, y).some((one) => card.contains(one));
+  expect(drawn(edge - 4), "the card is found right above the composer").toBe(true);
+  let below = 0;
+  for (let y = edge + 1; y < window.innerHeight; y += 4) if (drawn(y)) below = y - edge;
+  return below;
+};
+const fromEnd = () => chatList().scrollHeight - chatList().clientHeight - chatList().scrollTop;
+const glideOf = (element: Element | null | undefined) =>
+  (element?.getAnimations() ?? []).filter((one) => !(one instanceof CSSTransition));
+/** The card's glide and the chat's; the card's first. */
+const glides = () => [cardPlace().firstElementChild, chatContent()].flatMap(glideOf);
+/** And the "Scroll to end" button's, a banner's and an approval's, which go with them. */
+const allGlides = () => [
+  ...glides(),
+  ...glideOf(document.querySelector("[data-scroll-to-end]")?.parentElement),
+  ...glideOf(banner()),
+  ...glideOf(approval().query()?.parentElement),
+];
+const stopped = (ms: number) => {
+  for (const one of allGlides()) {
+    one.pause();
+    one.currentTime = ms;
+  }
+};
+/** A press of the card's toggle, and its glide held still at its start, before it is seen. */
+const pressCard = async (name: string) => {
+  const toggle = option(name).element() as HTMLElement;
+  toggle.click();
+  await vi.waitFor(() => expect(glides()).not.toHaveLength(0), { interval: 1 });
+  stopped(0);
+};
+const glided = async () => {
+  for (const one of allGlides()) one.finish();
+  await vi.waitFor(() => expect(allGlides()).toHaveLength(0));
+};
+const openLongChat = async (name: string, turns = 12, others: ReadonlyArray<FakeThread> = []) => {
+  const app = await openThread(
+    threadWithHistory(name, turns),
+    undefined,
+    { questions: [asked("Q4")] },
+    others,
+  );
+  await expect.element(option("Show Q4")).toBeVisible();
+  await vi.waitFor(() => expect(fromEnd()).toBeLessThan(2));
+  await cardAtRest();
+  return app;
+};
+
+it.each([
+  ["a phone", PHONE, true],
+  ["a desktop", DESKTOP, false],
+] as const)(
+  "on %s the card and the chat over it glide from where they were to a height laid out once",
+  async (_, size, touch) => {
+    await using _device = await emulateDevice(size, { touch });
+    await using _app = await openLongChat(`thread-card-glide-${size.width}`);
+    const overlay = cardPlace().closest('[data-chat-composer-overlay="true"]')!;
+    const heights: number[] = [];
+    const observer = new ResizeObserver(() => heights.push(overlay.getBoundingClientRect().height));
+    observer.observe(overlay);
+    onTestFinished(() => observer.disconnect());
+    await cardAtRest();
+    /** For each of the chat's scrolls, whether it was still on its way then. */
+    const scrolls: boolean[] = [];
+    const scrolled = () => scrolls.push(chatContent().getAnimations().length > 0);
+    chatList().addEventListener("scroll", scrolled);
+    onTestFinished(() => chatList()?.removeEventListener("scroll", scrolled));
+
+    for (const name of ["Show Q4", "Hide Q4"]) {
+      heights.length = 0;
+      scrolls.length = 0;
+      const before = { card: cardTop(), chat: chatTop(), composer: composerTopNow() };
+      await pressCard(name);
+      expect(glides(), "the card and the chat, together").toHaveLength(2);
+      expect(cardTop(), `${name}: the card starts where it was`).toBeCloseTo(before.card, 0);
+      expect(chatTop(), `${name}: and the chat`).toBeCloseTo(before.chat, 0);
+
+      stopped(100);
+      const half = { card: cardTop() - before.card, chat: chatTop() - before.chat };
+      expect(Math.abs(half.card), "half its time later both are on their way").toBeGreaterThan(20);
+      // ChatView rounds the room it leaves up to a whole pixel.
+      expect(Math.abs(half.chat - half.card), "as far as each other").toBeLessThan(1);
+      expect(composerTopNow(), "the composer stays").toBe(before.composer);
+      expect(cardBelowComposer(), "the card ends where the composer begins").toBe(0);
+      await vi.waitFor(() =>
+        expect(scrolls, "the chat's scroll is heard on its way").toContain(true),
+      );
+
+      await glided();
+      await cardAtRest();
+      const way = { card: cardTop() - before.card, chat: chatTop() - before.chat };
+      expect(Math.abs(way.chat - way.card), "and to the end").toBeLessThan(1);
+      expect(Math.abs(way.card)).toBeGreaterThan(Math.abs(half.card));
+      expect(heights, "the overlay's height, heard once").toHaveLength(1);
+      expect(cardPlace().style.cssText, "nothing of the glide stays").toBe("");
+      expect(fromEnd(), "the chat is still at its end").toBeLessThan(2);
+      expect(scrolls.at(-1), "what follows the chat looks again at its rest").toBe(false);
+    }
+  },
+);
+
+it("a second press on the way turns the card round from where it is seen", async () => {
+  await using _device = await emulateDevice(PHONE);
+  await using _app = await openLongChat("thread-card-glide-turn");
+  const closed = { card: cardTop(), chat: chatTop() };
+  await pressCard("Show Q4");
+  stopped(80);
+  const seen = { card: cardTop(), chat: chatTop() };
+  expect(closed.card - seen.card).toBeGreaterThan(20);
+
+  await pressCard("Hide Q4");
+  await vi.waitFor(() => expect(cardTop()).toBeCloseTo(seen.card, 0));
+  expect(chatTop()).toBeCloseTo(seen.chat, 0);
+  const length = Number(glides()[0]!.effect!.getComputedTiming().duration);
+  expect(length, "only the way it has come takes time").toBeLessThan(200);
+  await glided();
+  await cardAtRest();
+  expect(cardTop()).toBeCloseTo(closed.card, 0);
+  expect(chatTop()).toBeCloseTo(closed.chat, 0);
+  expect(cardPlace().style.cssText).toBe("");
+});
+
+/** A banner of the stack, which stands over the card: a fresh session, armed and undone. */
+const bannerOver = (thread: string) => {
+  const key = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, ThreadId.make(thread)));
+  const lower = () => act(() => disarmFreshSession(key));
+  onTestFinished(() => disarmFreshSession(key));
+  return { raise: () => act(() => armFreshSession(key)), lower };
+};
+const BANNER = "Your next message starts a fresh session";
+const banner = () =>
+  page
+    .getByText(BANNER, { exact: true })
+    .query()
+    ?.closest<HTMLElement>('[data-slot="composer-banner-attachment"]');
+const bannerTop = () => banner()?.getBoundingClientRect().top ?? Number.NaN;
+
+/** A subagent of `parent` that waits for an approval, which stands over the composer and its banners. */
+const askingSubagent = (parent: string): ForkFakeThread => {
+  const child = threadWithQuestion(`${parent}-child`, "May I?");
+  return {
+    ...child,
+    items: threadWithHistory(`${parent}-child`, 1).items,
+    delegateOf: ThreadId.make(parent),
+    runtimeRequests: child.runtimeRequests!.map((request) => ({ ...request, kind: "command" })),
+  };
+};
+const approval = () => page.getByRole("region", { name: /^Approval from/ });
+
+it.each([
+  ["a banner over the card glides", "banner"],
+  ["a subagent's approval over the composer glides", "approval"],
+] as const)("%s with it, both ways", async (_, what) => {
+  await using _device = await emulateDevice(PHONE);
+  const thread = `thread-card-glide-over-${what}`;
+  await using _app = await openLongChat(
+    thread,
+    12,
+    what === "approval" ? [askingSubagent(thread)] : [],
+  );
+  if (what === "banner") await bannerOver(thread).raise();
+  const over = what === "banner" ? page.getByText(BANNER, { exact: true }) : approval();
+  await expect.element(over).toBeVisible();
+  await cardAtRest();
+  const overTop = () => over.element().getBoundingClientRect().top;
+  for (const name of ["Show Q4", "Hide Q4"]) {
+    const before = { top: overTop(), gap: cardTop() - overTop() };
+    expect(before.gap).toBeGreaterThan(20);
+    await pressCard(name);
+    expect(overTop(), `${name}: it starts where it was seen`).toBeCloseTo(before.top, 0);
+
+    stopped(100);
+    expect(Math.abs(overTop() - before.top), "on its way").toBeGreaterThan(20);
+    expect(cardTop() - overTop(), "and still over the card").toBeCloseTo(before.gap, 0);
+
+    await glided();
+    await cardAtRest();
+    expect(Math.abs(overTop() - before.top)).toBeGreaterThan(100);
+    expect(cardTop() - overTop(), "at rest").toBeCloseTo(before.gap, 0);
+  }
+});
+
+it.each([
+  ["arrives", "opens", "Show Q4"],
+  ["arrives", "closes", "Hide Q4"],
+  ["goes", "opens", "Show Q4"],
+  ["goes", "closes", "Hide Q4"],
+] as const)(
+  "a banner that %s while the card %s leaves the page as one without a glide",
+  async (change, way, name) => {
+    await using _device = await emulateDevice(PHONE);
+    const thread = `thread-card-glide-${change}-${way}`;
+    await using _app = await openLongChat(thread);
+    const { raise, lower } = bannerOver(thread);
+    const [prepare, happen] = change === "arrives" ? [lower, raise] : [raise, lower];
+    const back = way === "opens" ? "Hide Q4" : "Show Q4";
+    const press = (which: string) => (option(which).element() as HTMLElement).click();
+    const places = () => ({
+      card: cardTop(),
+      banner: bannerTop(),
+      chat: chatTop(),
+      fromEnd: Math.round(fromEnd()),
+      overlay: cardPlace().closest('[data-chat-composer-overlay="true"]')!.getBoundingClientRect()
+        .height,
+      left: cardPlace().style.cssText,
+    });
+
+    const realMatchMedia = window.matchMedia.bind(window);
+    const still = vi
+      .spyOn(window, "matchMedia")
+      .mockImplementation((query: string) =>
+        realMatchMedia(query.includes("reduced-motion") ? "(min-width: 0px)" : query),
+      );
+    onTestFinished(() => still.mockRestore());
+    if (way === "closes") press("Show Q4");
+    await prepare();
+    await cardAtRest();
+    press(name);
+    await expect.element(option(back)).toBeVisible();
+    await happen();
+    await cardAtRest();
+    const without = places();
+    expect(without.fromEnd).toBeLessThan(2);
+    expect(without.left).toBe("");
+    press(back);
+    await prepare();
+    await cardAtRest();
+    still.mockRestore();
+
+    await pressCard(name);
+    stopped(100);
+    await happen();
+    await expect.poll(() => banner() != null).toBe(change === "arrives");
+    expect(glides(), "still in mid-glide").toHaveLength(2);
+    for (const one of allGlides()) one.play();
+    await vi.waitFor(() => expect(allGlides()).toHaveLength(0));
+    await cardAtRest();
+    expect(places()).toEqual(without);
+  },
+);
+
+/** Every glide of the card and of the chat from here on: how far into it each started, in ms. */
+const glideStarts = () => {
+  const started: Array<number> = [];
+  const animate = Element.prototype.animate;
+  const spy = vi.spyOn(Element.prototype, "animate").mockImplementation(function (
+    this: Element,
+    ...args
+  ) {
+    const moving = animate.apply(this, args);
+    if (this === cardPlace().firstElementChild || this === chatContent())
+      queueMicrotask(() => started.push(Number(moving.currentTime)));
+    return moving;
+  });
+  onTestFinished(() => spy.mockRestore());
+  return started;
+};
+
+it("the glide's first picture already shows the card on its way", async () => {
+  await using _device = await emulateDevice(PHONE);
+  await using _app = await openLongChat("thread-card-glide-first");
+  const started = glideStarts();
+  (option("Show Q4").element() as HTMLElement).click();
+  await vi.waitFor(() => expect(started).toHaveLength(2));
+  for (const ms of started) expect(ms).toBeCloseTo(1000 / 60, 1);
+  await cardAtRest();
+});
+
+it("two presses before the card is laid out leave it as it was, and start no glide", async () => {
+  await using _device = await emulateDevice(PHONE);
+  await using _app = await openLongChat("thread-card-glide-twice");
+  const closed = { card: cardTop(), chat: chatTop() };
+  const started = glideStarts();
+  const toggle = option("Show Q4").element() as HTMLElement;
+  // In one task, so that no frame comes between.
+  toggle.click();
+  await Promise.resolve();
+  expect(toggle.getAttribute("aria-label"), "the first is drawn").toBe("Hide Q4");
+  toggle.click();
+  await cardAtRest();
+  expect(started).toEqual([]);
+  expect({ card: cardTop(), chat: chatTop() }).toEqual(closed);
+  expect(cardPlace().style.cssText).toBe("");
+});
+
+it("with reduced motion the card is open at once, and nothing moves", async () => {
+  await using _device = await emulateDevice(PHONE);
+  await reduceMotion();
+  await using _app = await openLongChat("thread-card-glide-still");
+  const before = cardTop();
+  (option("Show Q4").element() as HTMLElement).click();
+  await vi.waitFor(() => expect(before - cardTop()).toBeGreaterThan(100));
+  const open = cardTop();
+  expect(glides()).toHaveLength(0);
+  await cardAtRest();
+  expect(cardTop()).toBe(open);
+  expect(fromEnd()).toBeLessThan(2);
+});
+
+it("a chat scrolled up stays where it is while the card opens and closes over it", async () => {
+  await using _device = await emulateDevice(PHONE);
+  await using _app = await openLongChat("thread-card-glide-reader");
+  // A finger's scroll, so the list lets go of its end.
+  await swipe({ x: 200, y: 300 }, { x: 200, y: 620 }, { restMs: 200 });
+  await expect.element(page.getByRole("button", { name: "Scroll to end" })).toBeVisible();
+  await cardAtRest();
+  const read = { top: chatTop(), scrolled: chatList().scrollTop };
+  expect(fromEnd()).toBeGreaterThan(200);
+  for (const name of ["Show Q4", "Hide Q4"]) {
+    await pressCard(name);
+    expect(glides(), "the card alone").toHaveLength(1);
+    const button = page.getByRole("button", { name: "Scroll to end" }).element();
+    expect(
+      button.getBoundingClientRect().bottom,
+      "the button stands over the card all the way",
+    ).toBeLessThanOrEqual(cardTop() + 1);
+    expect(chatTop()).toBeCloseTo(read.top, 0);
+    stopped(100);
+    expect(button.getBoundingClientRect().bottom).toBeLessThanOrEqual(cardTop() + 1);
+    await glided();
+    await cardAtRest();
+    expect(button.getBoundingClientRect().bottom).toBeLessThanOrEqual(cardTop() + 1);
+    expect({ top: chatTop(), scrolled: chatList().scrollTop }).toEqual(read);
+  }
+});
+
+it("the closed card's inside is made ahead, unseen, and anew after each closing", async () => {
+  await using _device = await emulateDevice(PHONE);
+  await using _app = await openLongChat("thread-card-made-ahead", 1);
+  const inside = () => document.querySelector("[data-thread-decision] [data-option-index]");
+  expect(inside(), "not with the thread itself").toBeNull();
+  await vi.waitFor(() => expect(inside()).not.toBeNull(), { timeout: 3_000 });
+  await expect.element(option("Show Q4")).toBeVisible();
+  expect(inside()!.checkVisibility(), "but not seen").toBe(false);
+  const ahead = inside();
+
+  await showCard("Q4");
+  expect(inside(), "an opening shows what is there").toBe(ahead);
+  await option("Context").click();
+  await expect.element(option("Context")).toHaveAttribute("aria-expanded", "true");
+  await option("Hide Q4").click();
+  await vi.waitFor(() => expect(inside()).not.toBe(ahead), { timeout: 3_000 });
+  await showCard("Q4");
+  await expect.element(option("Context")).toHaveAttribute("aria-expanded", "false");
 });

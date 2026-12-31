@@ -24,7 +24,13 @@ export function forkShellOf(
 ): Partial<
   Pick<
     OrchestrationV2ThreadShell,
-    "lineage" | "createdBy" | "creationSource" | "projectId" | "branch"
+    | "lineage"
+    | "createdBy"
+    | "creationSource"
+    | "projectId"
+    | "branch"
+    | "pendingRuntimeRequest"
+    | "status"
   >
 > {
   const place = {
@@ -32,8 +38,20 @@ export function forkShellOf(
     ...(thread.onBranch ? { branch: thread.onBranch } : {}),
   };
   if (thread.delegateOf) {
+    const request = thread.runtimeRequests?.[0];
     return {
       ...place,
+      // What a subagent waits for shows in its parent's chat, by its shell, while its run is live.
+      ...(request
+        ? {
+            status: "waiting" as const,
+            pendingRuntimeRequest: {
+              id: request.id,
+              kind: request.kind,
+              createdAt: request.createdAt,
+            },
+          }
+        : {}),
       lineage: {
         rootThreadId: thread.delegateOf,
         parentThreadId: thread.delegateOf,

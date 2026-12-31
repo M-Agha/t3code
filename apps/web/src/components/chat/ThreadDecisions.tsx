@@ -39,6 +39,7 @@ import { useShallow } from "zustand/react/shallow";
 import {
   createContext,
   Fragment,
+  startTransition,
   type ReactNode,
   type RefObject,
   type KeyboardEvent,
@@ -80,6 +81,7 @@ import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { ComposerBanner } from "./ComposerBanner";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
+import { glideCard } from "./cardGlide";
 import type { ChatComposerHandle, ChatComposerProps } from "./ChatComposer";
 import { OptionRadio } from "./ComposerPendingUserInputPanel";
 import { useDecisionsPanelTab } from "./decisionsPanelTabStore";
@@ -422,6 +424,28 @@ const NARROW_CARD_DOTS_GONE =
 const NARROW_CARD_SHOWN = "hidden pointer-coarse:@max-[36.5rem]:inline-flex";
 /** How long after the card opened a press still counts as the double tap's second, in ms: as long as a phone waits for one. */
 const OPENING_MS = 400;
+/** The closed card's inside is made this long after the thread has opened, or the card has closed, in ms. */
+const MADE_AHEAD_MS = 1000;
+
+/**
+ * Which making of the card's inside is in the page; 0 while there is none. Made ahead, an opening only
+ * lays it out; made anew after each closing, it opens at its top with its Context closed.
+ */
+const useMadeAhead = (collapsed: boolean): number => {
+  const [made, setMade] = useState(0);
+  if (!collapsed && made === 0) setMade(1);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- waits for the thread's opening or the card's glide to be over, which has no event
+  useEffect(() => {
+    if (!collapsed) return;
+    // A transition: a tap or a key that comes while it is being made goes first.
+    const timer = window.setTimeout(
+      () => startTransition(() => setMade((last) => last + 1)),
+      MADE_AHEAD_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [collapsed]);
+  return made;
+};
 
 /** The composer's open questions, one at a time, built like T3's AskUserQuestion panel. */
 function QuestionPanel(props: {
@@ -457,6 +481,7 @@ function QuestionPanel(props: {
         ? { ...stored, askedAt }
         : { askedAt, label: questions[0].label, collapsed: true };
   const collapsed = view.collapsed;
+  const made = useMadeAhead(collapsed);
   const setCurrentLabel = (label: string) => setView({ ...view, label });
   const setCollapsed = (next: boolean) => setView({ ...view, collapsed: next });
   // The open card's foot, or its last answer, stands where the closed row was, so a double tap's second
@@ -621,6 +646,7 @@ function QuestionPanel(props: {
           countUse("question-card-open");
           openedAt.current = event.timeStamp;
         }
+        if (toggleRef.current) glideCard(toggleRef.current);
         setCollapsed(!open);
       }}
       data-thread-decision={question.label}
@@ -747,6 +773,9 @@ function QuestionPanel(props: {
         </ComposerBanner.Actions>
       </ComposerBanner.Row>
       <CollapsiblePanel
+        // It glides instead (cardGlide.ts), and its inside stays in the page while closed (useMadeAhead).
+        animate={false}
+        keepMounted
         onPointerDownCapture={(event) => {
           pressCameWithOpening.current =
             event.pointerType !== "mouse" && event.timeStamp - openedAt.current < OPENING_MS;
@@ -757,72 +786,76 @@ function QuestionPanel(props: {
           event.stopPropagation();
         }}
       >
-        <ComposerBanner.Scroll>
-          <ComposerBanner.Body className="ps-6 pe-4 pb-1 wrap-anywhere sm:ps-5.5">
-            {/* Every question, context, detail, reason and choice the fork shows renders raw HTML as
+        {made === 0 ? null : (
+          <Fragment key={made}>
+            <ComposerBanner.Scroll>
+              <ComposerBanner.Body className="ps-6 pe-4 pb-1 wrap-anywhere sm:ps-5.5">
+                {/* Every question, context, detail, reason and choice the fork shows renders raw HTML as
                 written (parseRawHtml false): an agent's `feature/<key>-x` is text, not a tag to drop. */}
-            <ChatMarkdown
-              parseRawHtml={false}
-              text={question.question}
-              cwd={props.cwd}
-              threadRef={props.threadRef}
-              lineBreaks
-              className="pt-0.5 text-foreground/85"
-            />
-            <AskedDetails
-              question={question}
-              cwd={props.cwd}
-              threadRef={props.threadRef}
-              notes={
-                badgeLeaves || stale ? (
-                  <span
-                    className={cn(
-                      "me-2 items-center gap-2",
-                      phone ? "inline-flex" : NARROW_CARD_SHOWN,
-                    )}
-                  >
-                    {badgeLeaves ? <OneWayBadge /> : null}
-                    {stale ? <StaleNote /> : null}
-                  </span>
-                ) : null
-              }
-              contextEnd={phone ? tracker : null}
-            />
-            <div ref={optionsRef} className="-ms-2 mt-1.5 sm:-ms-1.5">
-              <QuestionChoices
-                question={question}
-                open={props.open}
-                actions={actions}
-                place="message"
-                onChosen={(moveOn) => {
-                  if (moveOn) advance();
-                }}
-                cwd={props.cwd}
-                threadRef={props.threadRef}
-              />
-            </div>
-          </ComposerBanner.Body>
-        </ComposerBanner.Scroll>
-        {phone && (several || stale || question.context === null) ? (
-          <div
-            data-thread-decision-foot
-            className={cn(
-              // One row; it wraps only where a large text, or every control at once, has no room.
-              "flex flex-wrap items-center ps-4 pe-4 pointer-coarse:pe-2",
-              COARSE_POINTER_BUTTON_TARGETS,
-            )}
-          >
-            {/* First, so that it does not slide under the finger once Drop has gone. */}
-            {answersInBulk}
-            {staleControls}
-            {/* The pager last, so that Next stays under the finger from question to question. */}
-            <span className="ms-auto flex">
-              {question.context === null ? tracker : null}
-              {previous}
-              {next}
-            </span>
-          </div>
-        ) : null}
+                <ChatMarkdown
+                  parseRawHtml={false}
+                  text={question.question}
+                  cwd={props.cwd}
+                  threadRef={props.threadRef}
+                  lineBreaks
+                  className="pt-0.5 text-foreground/85"
+                />
+                <AskedDetails
+                  question={question}
+                  cwd={props.cwd}
+                  threadRef={props.threadRef}
+                  notes={
+                    badgeLeaves || stale ? (
+                      <span
+                        className={cn(
+                          "me-2 items-center gap-2",
+                          phone ? "inline-flex" : NARROW_CARD_SHOWN,
+                        )}
+                      >
+                        {badgeLeaves ? <OneWayBadge /> : null}
+                        {stale ? <StaleNote /> : null}
+                      </span>
+                    ) : null
+                  }
+                  contextEnd={phone ? tracker : null}
+                />
+                <div ref={optionsRef} className="-ms-2 mt-1.5 sm:-ms-1.5">
+                  <QuestionChoices
+                    question={question}
+                    open={props.open}
+                    actions={actions}
+                    place="message"
+                    onChosen={(moveOn) => {
+                      if (moveOn) advance();
+                    }}
+                    cwd={props.cwd}
+                    threadRef={props.threadRef}
+                  />
+                </div>
+              </ComposerBanner.Body>
+            </ComposerBanner.Scroll>
+            {phone && (several || stale || question.context === null) ? (
+              <div
+                data-thread-decision-foot
+                className={cn(
+                  // One row; it wraps only where a large text, or every control at once, has no room.
+                  "flex flex-wrap items-center ps-4 pe-4 pointer-coarse:pe-2",
+                  COARSE_POINTER_BUTTON_TARGETS,
+                )}
+              >
+                {/* First, so that it does not slide under the finger once Drop has gone. */}
+                {answersInBulk}
+                {staleControls}
+                {/* The pager last, so that Next stays under the finger from question to question. */}
+                <span className="ms-auto flex">
+                  {question.context === null ? tracker : null}
+                  {previous}
+                  {next}
+                </span>
+              </div>
+            ) : null}
+          </Fragment>
+        )}
       </CollapsiblePanel>
     </Collapsible>
   );
