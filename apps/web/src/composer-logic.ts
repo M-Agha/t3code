@@ -16,7 +16,7 @@ import {
   type ComposerPromptSegment,
 } from "@t3tools/client-runtime/composer-editor/mentions";
 
-import { browserClientOs } from "./connection/clientMetadata";
+import { isAndroidPlainEnter } from "./androidEnter"; // Fork (Tundra on the phone)
 import {
   resolveShortcutCommand,
   type ShortcutEventLike,
@@ -107,13 +107,10 @@ export function composerSubmissionIntentForKey(input: {
   // resizes both viewports for the keyboard, which the viewport check reads as a window resize.
   // Dictation and macro tools on a computer inject Enter with an empty `code` too, and theirs sends.
   const isSoftwareKeyboardEnter =
-    input.isSoftwareKeyboardOpen ||
-    (input.hasSoftwareKeyboard && event.code === "") ||
-    // Fork (FORK.md, "Tundra on the phone"): an Android keyboard app may name a `code` as well, so
-    // there Enter alone never sends, a Bluetooth keyboard's included; Ctrl+Enter does.
-    browserClientOs(navigator) === "Android";
+    input.isSoftwareKeyboardOpen || (input.hasSoftwareKeyboard && event.code === "");
   if (isSoftwareKeyboardEnter && event.key === "Enter" && !event.metaKey && !event.ctrlKey)
     return null;
+  if (isAndroidPlainEnter(event)) return null; // Fork (Tundra on the phone)
   const command = resolveShortcutCommand(event, input.keybindings, {
     ...(input.platform === undefined ? {} : { platform: input.platform }),
     ...(event.key === "Enter"

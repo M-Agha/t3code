@@ -9609,6 +9609,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         const candidate = candidates.find((row) => row.id === threadId);
         if (lastErrorClass === "usage_limit") {
           assert.deepEqual(candidate, {
+            resumeModel: original.modelSelection.model,
+            latestRunContinuationOfRunId: null,
             id: sqlShell.id,
             providerInstanceId: sqlShell.providerInstanceId,
             status: sqlShell.status,
@@ -9616,8 +9618,6 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             usageLimitResetAt: sqlShell.usageLimitResetAt,
             latestRunId: sqlShell.latestRunId,
             latestRunModel: original.modelSelection.model,
-            resumeModel: original.modelSelection.model,
-            latestRunContinuationOfRunId: null,
             latestRunCompletedAt: sqlShell.latestRunCompletedAt,
             updatedAt: sqlShell.updatedAt,
             archivedAt: sqlShell.archivedAt,

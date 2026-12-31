@@ -266,6 +266,7 @@ reasons are the ones they accepted.
 | `(fork) docs: one note under the title of each telemetry page, and upstream's text below`             | Telemetry off by default      |
 | `(fork) tests: upstream's telemetry default is checked as upstream wrote it, ours in our file`        | Telemetry off by default      |
 | `(fork) seams: our panels come first in the switch, our touch CSS above Tailwind's import`            | Tundra on the phone           |
+| `(fork) phone: Android's Enter is a line of its own, and our two row fields go first`                 | Tundra on the phone           |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -4172,7 +4173,7 @@ is not Safari: what only a device can show is in each item.
   keyboard's Enter by its empty `code`, or by a keyboard it sees open, which it misses on Android; a
   keyboard app that names a `code` gets past both (inferred from Chromium's source, not seen on the
   phone). So in an Android browser (`browserClientOs`), Enter with neither Ctrl nor Meta never
-  sends, whatever its `code` (`composerSubmissionIntentForKey`, `composer-logic.ts`): the send
+  sends, whatever its `code` (the fork's `androidEnter.ts`, asked in `composer-logic.ts`): the send
   button does. A Bluetooth keyboard there sends with Ctrl+Enter, which in an idle thread also goes
   to the next one, as `mod+Enter` does everywhere; Meta+Enter sends and stays, if the phone passes
   it to the page. In Chrome on Android ProseMirror drops every real Enter and replays one for a
@@ -5475,7 +5476,7 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/web/src/components/settings/LinkedEnvironmentsSettings.tsx`.
      - Early resume on room (its section): `apps/server/src/orchestration-v2/UsageLimitRecoveryWorker.ts`,
        `apps/server/src/orchestration-v2/UsageLimitRecoveryWorker.test.ts` (`ProviderRegistry.layerEmpty`)
-       and `apps/server/src/orchestration-v2/ProjectionStore.test.ts` (two fields a candidate row has).
+       and `apps/server/src/orchestration-v2/ProjectionStore.test.ts` (two fields a candidate row has, first in it).
      - Tests on GitHub (no feature): `apps/web/src/components/chat/MessagesTimeline.browser.test.tsx`
        ("MessagesTimeline citations"): a slow page can scroll too late after one wheel, so the test sends more.
      - Tooling: `vite.config.ts` and `knip.jsonc` (rule 4's exemptions, `knip.jsonc`'s in the root `ignoreIssues`;
