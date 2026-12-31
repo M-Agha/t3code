@@ -263,7 +263,6 @@ reasons are the ones they accepted.
 | `(fork) cite: where a finger's bar goes is a file of ours, asked in one line`                         | Tundra on the phone           |
 | `(fork) unread: Mark unread from here has a hook of its own, held to upstream's by a test`            | Mark unread from here         |
 | `(fork) early resume: a wrapper asks for upstream's resume, whose file is upstream's again`           | Early resume on room          |
-| `(fork) docs: one note under the title of each telemetry page, and upstream's text below`             | Telemetry off by default      |
 | `(fork) tests: upstream's telemetry default is checked as upstream wrote it, ours in our file`        | Telemetry off by default      |
 | `(fork) seams: our panels come first in the switch, our touch CSS above Tailwind's import`            | Tundra on the phone           |
 | `(fork) phone: Android's Enter is a line of its own, and our two row fields go first`                 | Tundra on the phone           |
