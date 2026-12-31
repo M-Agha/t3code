@@ -333,6 +333,7 @@ reasons are the ones they accepted.
 | `(fork) measure: its test measures again where a busy machine left it too few pictures`               | Before a change goes out      |
 | `(fork) measure: made-up recordings test the numbers, and the last picture is waited for`             | Before a change goes out      |
 | `(fork) measure: recordings with a stamp before its frame, another thread and a half-busy wait`       | Before a change goes out      |
+| `(fork) measure: a push sees the trace, the clock and the kind of gesture of a real run`              | Before a change goes out      |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -5440,7 +5441,8 @@ them locally from now on?").
    - **A round that could not see is in no number, and the line says so.** The last number is the
      longest gap between two pictures of any round. Where it is over 40 ms, a stop may have gone unseen:
      that round is left out of what the pictures say. "None seen in 1 of 6 rounds" is a round that saw
-     no wait or no second movement. `NaN` is that in every round: measure again.
+     no wait or no second movement, as of a sheet that arrives in one. `NaN` is that in every round.
+     Measure again only where the line says so: there no round saw enough.
    - Of the two numbers judge by the lowest: other work on the computer adds to a time that was seen. A
      median far above it is that work, or a hitch that comes and goes: measure again. The counts of
      frames drawn read the other way round, for there the lowest is the worst round.

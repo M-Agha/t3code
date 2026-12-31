@@ -264,44 +264,44 @@ it.skipIf(!hasBrowser).concurrent.each<readonly [string, string, Record<string, 
 
 it
   .skipIf(!hasBrowser)
-  .concurrent.each<readonly [string, Record<string, Fault>, Record<string, boolean>]>([
-    [
-      "a finger and a button, a sheet that the pictures show late",
-      {
-        "threads open": {
-          lift: `await glide([[end, 300]]); sheets[id].style.clipPath = 'inset(0 100px 0 0)';
-          setTimeout(() => { sheets[id].style.clipPath = ''; }, 1500)`,
-        },
-      },
-      { "threads open": true, "threads close": true, "threads tap": true },
-    ],
-    ["the card", { card: {} }, { "card open": false, "card close": false }],
-  ])("measure.ts ends with a line for each gesture: %s", async (_, faults, hasPictures) => {
-  const only = Object.keys(hasPictures)[0]!.split(" ")[0]!;
-  const { status, stdout, stderr } = await measured(
-    sheetsPage(faults),
-    "--rounds=1",
-    `--only=${only}`,
-  );
-  const sum = (line: string, part: RegExp) =>
-    [...line.matchAll(part)].reduce((all, [, count]) => all + Number(count), 0);
-  const lines = stdout.trim().split("\n").slice(1);
+  .concurrent.each<readonly [string, Record<string, "swipe" | "tap" | "card">]>([
+    ["threads", { "threads open": "swipe", "threads close": "swipe", "threads tap": "tap" }],
+    ["card", { "card open": "card", "card close": "card" }],
+  ])("measure.ts ends with a line for each gesture: %s", async (only, kinds) => {
+  const { status, stdout, stderr } = await measured(sheetsPage({}), "--rounds=1", `--only=${only}`);
   expect({ status, stderr }).toEqual({ status: 0, stderr: "" });
+  const count = (text: string, what: string) =>
+    Number(new RegExp(`(\\d+) / +\\d+ ${what}`).exec(text)?.[1]);
+  const lines = stdout.trim().split("\n").slice(1);
   expect(
-    lines.map((line) => ({
-      name: line.slice(0, 13).trim(),
-      renders: sum(line, /(\d+) \/ +\d+ renders of ChatView/g),
-      isRestyled: sum(line, /(\d+) \/ +\d+ elements restyled/g) > 0,
-      isDrawn: sum(line, /(\d+) \/ +\d+ (?:frames under|in the 400)/g) > 0,
-      hasPictures: line.includes("in pictures the sheet's edge"),
-    })),
+    lines.map((line) => {
+      const [thread = "", screen = "", pictures] = line.split("; ");
+      return {
+        name: line.slice(0, 13).trim(),
+        renders: count(thread, "renders of ChatView"),
+        isRestyled: count(thread, "elements restyled") > 0,
+        // Without `Commit` in the trace there is no number, without `RunTask` each is 0.
+        isTimed: !/NaN|Infinity/.test(thread) && Number(/in all +(\d+) /.exec(thread)?.[1]) > 0,
+        isDrawn: screen.includes("under the finger")
+          ? count(screen, "frames under the finger") > 0
+          : count(screen, "in the 400 ms after the lift") > 0,
+        kind: !pictures ? "card" : screen.includes("under the finger") ? "swipe" : "tap",
+        // A time on another clock has more digits. A busy machine may leave the one round out.
+        isDated:
+          !pictures ||
+          pictures.includes("1 of 1 rounds left out") ||
+          /first moved after +\d{1,4} \//.test(pictures),
+      };
+    }),
   ).toEqual(
-    Object.entries(hasPictures).map(([name, has]) => ({
+    Object.entries(kinds).map(([name, kind]) => ({
       name,
       renders: 1,
       isRestyled: true,
+      isTimed: true,
       isDrawn: true,
-      hasPictures: has,
+      kind,
+      isDated: true,
     })),
   );
 });

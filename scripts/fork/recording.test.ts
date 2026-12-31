@@ -7,7 +7,7 @@ import {
   drag,
   type Film,
   filmed,
-  isEndShown,
+  filmToEnd,
   lineOf,
   type Look,
   type Picture,
@@ -164,7 +164,7 @@ const line = (name: string, rounds: ReadonlyArray<Round>) => {
     timed: all.map((round) => timed(traceOf(round, isDrag), !isDrag)),
     filmed: name.startsWith("card")
       ? null
-      : all.map((round) => filmed(filmOf(round, isDrag), isDrag, name)),
+      : all.map((round) => filmed(filmOf(round, isDrag), name)),
   });
 };
 const parts = (text: string) => text.replace(/ +/g, " ").split(/; |, (?!longest)/);
@@ -270,6 +270,25 @@ describe("the line of a gesture", () => {
       OPEN,
       [{ ...OPEN, stamped: [-190, 190] }],
       [],
+    ],
+    [
+      "the first six pictures stamped more than half a turn late, so that time steps back",
+      "threads open",
+      OPEN,
+      [OPEN, { ...OPEN, stamped: [...Array<number>(6).fill(230), ...Array<number>(80).fill(20)] }],
+      [
+        "then stood still for 0 / 0 ms under the finger and 0 / 0 ms after the lift, longest gap between two pictures 10 ms (1 of 2 rounds left out: too few pictures)",
+      ],
+    ],
+    [
+      "a sheet that every picture shows at its end",
+      "threads tap",
+      TAP,
+      [{ ...at([0, 380], [300, 380]), beside: [[0, 310]] }],
+      [
+        "in pictures the sheet's edge first moved after NaN / NaN ms",
+        "then stood still for NaN / NaN ms after the lift, longest gap between two pictures NaN ms (1 of 1 rounds left out: too few pictures). Measure again: no round saw enough",
+      ],
     ],
     [
       "a gap once the sheet is there",
@@ -536,17 +555,37 @@ describe("a recording that cannot be read", () => {
     expect(() => timed(events, false)).toThrow(`The page heard no ${what}.`);
   });
 
-  it("pictures that do not show the sheet where the page has it, till one does", () => {
-    const whole = filmOf(OPEN, true);
-    const upTo = (ms: number) => ({
-      ...whole,
-      pictures: whole.pictures.filter(({ at }) => at <= 5_015 + ms),
-    });
-    expect([300, 590, 600].map((ms) => isEndShown(upTo(ms)))).toEqual([false, false, true]);
-    expect(() => filmed(upTo(300), true, "threads open")).toThrow(
-      '"threads open" ended at 380 px, and its last picture shows 190 px.',
+  it("a page whose thread draws no frame: not the best there is", () => {
+    const events = traceOf(TAP, false).filter(({ name }) => name !== "Commit");
+    const none = Number.NaN;
+    expect(timed(events, true)).toMatchObject({ first: none, worst: none, later: none });
+  });
+
+  it.each([
+    ["at the first look", 1, 1],
+    ["late", 7, 7],
+    ["at the last look", 20, 20],
+    ["too late", 21, 20],
+  ])("till a picture shows the sheet where the page has it: %s", async (_, shown, wanted) => {
+    const { pictures, ...known } = filmOf(OPEN, true);
+    const end = pictures.findIndex(({ sheet }) => sheet === 380);
+    const [before, after] = [pictures.slice(0, end), pictures.slice(end)];
+    let [looks, waits] = [0, 0];
+    const film = await filmToEnd(
+      known,
+      async () => {
+        looks += 1;
+        return looks === shown ? after : looks === 1 ? before : [];
+      },
+      async () => void (waits += 1),
     );
-    expect(isEndShown({ ...whole, pictures: [] })).toBe(false);
+    expect({ looks, waits }).toEqual({ looks: wanted, waits: wanted });
+    if (shown > 20) {
+      expect(film.pictures).toEqual(before);
+      expect(() => filmed(film, "threads open")).toThrow(
+        /^"threads open" ended at 380 px, and its last picture shows 373\.\d+ px\.$/,
+      );
+    } else expect(film.pictures).toEqual(shown === 1 ? after : pictures);
   });
 });
 

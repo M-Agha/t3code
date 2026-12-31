@@ -13,9 +13,8 @@ import { type CDPSession, chromium, type Page } from "playwright-core";
 import {
   atRest,
   drag,
-  type Film,
   filmed,
-  isEndShown,
+  filmToEnd,
   lineOf,
   type Look,
   PHONE,
@@ -150,6 +149,8 @@ const LEGIBLE = `(() => {
     strip.remove();
     delete window.legible;
   } };
+  // Until then the browser may draw it as on its way, and once more from its start.
+  return clock.ready.then(() => {});
 })()`;
 /** Runs a gesture in front of the browser's pictures, and reads those in `reader`, a page beside it. */
 async function pictured(
@@ -173,22 +174,18 @@ async function pictured(
   const [down, lift, started, origin] = await page.evaluate<[number, number, number, number]>(
     "[legible.touchstart, legible.touchend, legible.clock.startTime, performance.timeOrigin]",
   );
-  // The page is there; the pictures of it are a few frames behind, on a busy machine a quarter of a second.
-  const pictures: Film["pictures"][number][] = [];
-  for (let looks = 1; ; looks += 1) {
-    await wait(100);
-    const more = taken.slice(pictures.length);
-    const read = await reader.evaluate<ReadonlyArray<Picture>>(
+  const read = async () => {
+    const more = taken.splice(0);
+    const seen = await reader.evaluate<ReadonlyArray<Picture>>(
       `(${READ_PICTURES})(${JSON.stringify(more.map(({ data }) => data))})`,
     );
-    pictures.push(...read.map((one, n) => ({ ...one, at: more[n]!.at - origin })));
-    const film = { pictures, started, down, lift, rest };
-    if (!isEndShown(film) && looks < 20) continue;
-    await cdp.send("Page.stopScreencast");
-    cdp.off("Page.screencastFrame", keep);
-    await page.evaluate("legible.remove()");
-    return film;
-  }
+    return seen.map((one, n) => ({ ...one, at: more[n]!.at - origin }));
+  };
+  const film = await filmToEnd({ started, down, lift, rest }, read, wait);
+  await cdp.send("Page.stopScreencast");
+  cdp.off("Page.screencastFrame", keep);
+  await page.evaluate("legible.remove()");
+  return film;
 }
 
 async function openPage(page: Page, dir: string) {
@@ -325,7 +322,7 @@ async function measure(dirs: ReadonlyArray<string>) {
             build.timed.get(name)!.push(timed(await traced(go), !isDrag(way)));
           } else if (movesSheet(way)) {
             const film = await pictured(build, reader, go);
-            build.filmed.get(name)!.push(filmed(film, isDrag(way), name));
+            build.filmed.get(name)!.push(filmed(film, name));
           } else await go();
           await build.cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
           // A closed card's inside is made anew a second later; the next opening finds it so.

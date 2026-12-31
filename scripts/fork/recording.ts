@@ -105,19 +105,32 @@ const wayOf = ({ pictures, started, rest }: Film) => {
   const landed = places.findLastIndex(({ place }) => Math.abs(place - end) > LANDED) + 1;
   return { places, end, landed };
 };
-/** On a busy machine the picture that shows the end comes late. */
-export const isEndShown = (film: Film) => {
-  const { places, landed } = wayOf(film);
-  return landed < places.length;
-};
+/**
+ * A film of a sheet at rest, once a picture shows it there: on a busy machine that one comes late, once a
+ * quarter of a second. `read` gives the pictures that came since it was last asked.
+ */
+export async function filmToEnd(
+  known: Omit<Film, "pictures">,
+  read: () => Promise<Film["pictures"]>,
+  wait: (ms: number) => Promise<unknown>,
+): Promise<Film> {
+  const pictures: Film["pictures"][number][] = [];
+  for (let looks = 1; ; looks += 1) {
+    await wait(100);
+    pictures.push(...(await read()));
+    const film = { ...known, pictures };
+    const { places, landed } = wayOf(film);
+    if (landed < places.length || looks === 20) return film;
+  }
+}
 
 /**
- * When the sheet's edge first moved, in ms from the finger's first move or the tap, and how long it then
- * stood still, by the part that ends in: from the picture that moved it to the last that has it there still.
+ * When the sheet's edge first moved, in ms from the touch, and how long it then stood still, by the part
+ * that ends in: from the picture that moved it to the last that has it there still.
  * A missing picture is no stand-still but may hide one (`BLIND_MS`); `gap` is the longest time between two.
  * In rounds of its own: taking pictures holds the browser up by about a frame.
  */
-export function filmed(film: Film, isDrag: boolean, by: string) {
+export function filmed(film: Film, by: string) {
   const { places, end, landed } = wayOf(film);
   if (landed === places.length)
     throw new Error(
@@ -135,11 +148,13 @@ export function filmed(film: Film, isDrag: boolean, by: string) {
   // What the edge did before its first movement is `first`.
   const stood = (some: typeof moves) => longest(some.map((move) => move.stood));
   const later = moves.slice(1);
+  const steps = places.slice(1, landed + 1).map(({ at }, n) => at - places[n]!.at);
   return {
-    first: (moves[0]?.at ?? Number.NaN) - film.down - (isDrag ? STEP_MS : 0),
+    first: (moves[0]?.at ?? Number.NaN) - film.down,
     finger: stood(later.filter(({ at }) => at <= film.lift)),
     lifted: stood(later.filter(({ at }) => at > film.lift)),
-    gap: longest(places.slice(1, landed + 1).map(({ at }, n) => at - places[n]!.at)),
+    // A step back is a stamp more than half a turn off: how long the gap was is not known.
+    gap: steps.some((ms) => ms < 0) ? Number.NaN : longest(steps),
   };
 }
 
@@ -186,8 +201,8 @@ export function timed(events: ReadonlyArray<TraceEvent>, isTap: boolean) {
     from <= end && busy(first.ts + from * 1000, first.ts + at * 1000) > 0.8 * wait;
   return {
     first: ((drawn[0] ?? Number.NaN) - first.ts) / 1000,
-    worst: Math.max(...frames),
-    later: Math.max(0, ...frames.slice(1)),
+    worst: longest(frames),
+    later: longest(frames.map((ms, n) => (n > 0 ? ms : 0))),
     late: frames.filter((ms) => ms > BUDGET_MS).length,
     total: frames.reduce((sum, ms) => sum + ms, 0),
     fingerFrames: shown.filter((at) => at <= lift).length,
@@ -252,6 +267,8 @@ export function lineOf(gesture: {
   const films = gesture.filmed?.slice(1);
   const sighted = films?.filter(({ gap }) => gap <= BLIND_MS) ?? [];
   const still = (key: keyof Filmed) => both(sighted.map((round) => round[key]));
+  // From the finger's first move, which comes a step after the touch.
+  const firsts = sighted.map(({ first }) => first - (isDrag ? STEP_MS : 0));
   const blind = (films?.length ?? 0) - sighted.length;
   const gaps = films?.map(({ gap }) => gap).filter((gap) => !Number.isNaN(gap)) ?? [];
   return (
@@ -263,7 +280,7 @@ export function lineOf(gesture: {
       : "") +
     `${of("liftedFrames")} in the ${AFTER_LIFT_MS} ms after the lift, longest wait ${of("liftedWait")} ms` +
     (films
-      ? `; in pictures the sheet's edge first moved after ${still("first")} ms, then stood still for ` +
+      ? `; in pictures the sheet's edge first moved after ${both(firsts)} ms, then stood still for ` +
         (isDrag ? `${still("finger")} ms under the finger and ` : "") +
         `${still("lifted")} ms after the lift, longest gap between two pictures ${longest(gaps).toFixed(0)} ms` +
         (blind ? ` (${blind} of ${films.length} rounds left out: too few pictures)` : "") +
