@@ -106,7 +106,7 @@ interface Args {
   readonly command: string;
   readonly target: string | null;
   readonly base: string | null;
-  /** plan reads HEAD without it, preview fork/main. */
+  /** plan reads HEAD without it, preview fork/main; verify refuses when it is not the commit checked out. */
   readonly head: string | null;
   readonly notes: boolean;
   /** surface's `--check`: exit 1 when the replayed conflicts pass their ceiling. */
@@ -128,13 +128,13 @@ const FLAGS: Readonly<Record<string, ReadonlyArray<string>>> = {
   plan: ["--target", "--base", "--head", "--nightly", "--notes"],
   preview: ["--target", "--head"],
   merge: ["--target"],
-  verify: ["--target", "--dropped", "--resume"],
+  verify: ["--target", "--head", "--dropped", "--resume"],
   surface: ["--check"],
 };
 /** Flags that stand alone; every other takes a value. */
 const SWITCHES = new Set(["--notes", "--check", "--resume"]);
 const USAGE =
-  "usage: upstream-sync.ts plan [--target <tag>] [--base <tag>] [--head <ref>] [--nightly <tag|none>] [--notes] | preview [--target <ref>] [--head <ref>] | merge --target <tag> | verify --target <tag> [--dropped <path>[::<test>]|<step>|<job>|<package>]… [--resume] | surface [--check]";
+  "usage: upstream-sync.ts plan [--target <tag>] [--base <tag>] [--head <ref>] [--nightly <tag|none>] [--notes] | preview [--target <ref>] [--head <ref>] | merge --target <tag> | verify --target <tag> [--head <ref>] [--dropped <path>[::<test>]|<step>|<job>|<package>]… [--resume] | surface [--check]";
 /** The command line read, or what is wrong with it: every word must be understood. */
 export const readArgs = (argv: ReadonlyArray<string>): Args | string => {
   const [command = "plan", ...rest] = argv;
@@ -1163,6 +1163,10 @@ const isDirty = (): boolean => git(...STATUS) !== "";
 // An explicit refspec: `git fetch origin fork/main` updates origin/fork/main only when the remote's
 // configured fetch refspec covers it, and a narrowed one leaves it stale.
 const FETCH_ORIGIN = ["fetch", "origin", "+refs/heads/fork/main:refs/remotes/origin/fork/main"];
+const fetchOrigin = (): void => {
+  if (spawnGit(FETCH_ORIGIN) !== 0)
+    fail("could not fetch origin's fork/main, so commits pushed from another machine are unknown");
+};
 const forkDocAt = (ref: string): string => gitTry("show", `${ref}:FORK.md`) ?? "";
 /** Read-only: how a merge of `--target` (upstream/main) into `--head` (fork/main) would go right now. */
 const preview = async (args: Args): Promise<void> => {
@@ -1189,8 +1193,7 @@ const merge = async (args: Args): Promise<void> => {
   const target = args.target ?? fail("merge needs --target <tag>; read plan's report first");
   const targetSha = requireTarget(target, baseTagOf("fork/main"));
   requireNode(target);
-  if (spawnGit(FETCH_ORIGIN) !== 0)
-    fail("could not fetch origin's fork/main, so commits pushed from another machine are unknown");
+  fetchOrigin();
   const refusal = mergeRefusal({
     rebasing: rebasing(),
     merging: gitStateExists("MERGE_HEAD"),
@@ -1285,18 +1288,28 @@ const surface = async (args: Args): Promise<void> => {
 
 const verify = async (args: Args): Promise<void> => {
   const target = args.target ?? fail("verify needs --target <tag>, the tag merge brought in");
+  const wanted =
+    args.head === null
+      ? null
+      : (gitTry("rev-parse", "--verify", "--quiet", `${args.head}^{commit}`) ??
+        fail(`no commit ${args.head} here`));
+  fetchOrigin();
   const refusal = verifyRefusal({
     rebasing: rebasing(),
     merging: gitStateExists("MERGE_HEAD"),
     dirty: isDirty(),
-    branch: gitTry("symbolic-ref", "--short", "HEAD") ?? "(detached)",
+    head: git("rev-parse", "HEAD"),
+    wanted,
+    lacks: ["refs/heads/fork/main", "refs/remotes/origin/fork/main"]
+      .filter((ref) => git("rev-list", "--count", `HEAD..${ref}`) !== "0")
+      .map((ref) => ref.replace(/^refs\/(?:heads|remotes)\//, "")),
   });
   if (refusal !== null) fail(refusal);
   if (!isFetchedTag(target))
     fail(`tag ${target} is not fetched here: is it the tag merge brought in?`);
   const merged =
     mergeOf(commitOf(target)) ??
-    fail(`fork/main holds no merge of ${target}: run merge --target ${target} first`);
+    fail(`the commit checked out holds no merge of ${target}: run merge --target ${target} first`);
   const targetSha = requireTarget(target, baseTagOf(`${merged}^1`));
   requireNode(target);
   const packages = testPackages(repo, "HEAD");

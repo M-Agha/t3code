@@ -305,6 +305,8 @@ if (args[0] === "i") {
         const fails = ["fail", "vanishes", "why"].includes(how) || how === (alone ? "lonely" : "crowded") || (how === "strays" && !alone) || (how === "unmended" && !mended) || (/^[ab]$/.test(how) && how !== pkg);
         // Each passes, beside an error of its \`describe\`'s hook, or one that no test caught.
         if (how === "hook") run.errors.push('in "group": Error: ' + title);
+        // Someone commits in the checkout while its tests run.
+        if (how === "commits") require("node:child_process").execFileSync("git", ["commit", "-q", "--allow-empty", "-m", "meanwhile"]);
         if (how === "outside") run.errors.push("outside every test: Error: " + title);
         // Alone it passes, with an error that names no file.
         if (how === "strays" && alone) homeless.push("Error: loose");
@@ -392,7 +394,13 @@ export const fakeGitHub = (
   const at = NodePath.join(github, String(runId));
   NodeFS.rmSync(at, { recursive: true, force: true });
   NodeFS.mkdirSync(at, { recursive: true });
-  git("config", "remote.origin.url", "https://github.com/someone/fork.git");
+  // A path that reads as GitHub's and is the local origin, as verify fetches from it.
+  const origin = NodePath.join(dir, "..", "github.com/someone/fork.git");
+  if (!NodeFS.existsSync(origin)) {
+    NodeFS.mkdirSync(NodePath.dirname(origin), { recursive: true });
+    NodeFS.symlinkSync(NodePath.join(dir, "..", "origin.git"), origin);
+  }
+  git("config", "remote.origin.url", origin);
   const put = (name: string, value: unknown) =>
     NodeFS.writeFileSync(
       NodePath.join(at, name),

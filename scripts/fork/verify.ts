@@ -86,20 +86,28 @@ export interface VerifyState {
   readonly merging: boolean;
   /** Tracked changes or untracked files git does not ignore: check:changed reads the working tree. */
   readonly dirty: boolean;
-  readonly branch: string;
+  /** The commit checked out: its files are what the tests read, so no other can be checked. */
+  readonly head: string;
+  /** The commit `--head` names; null without it. */
+  readonly wanted: string | null;
+  /** Which of fork/main here and origin's, just fetched, has commits that `head` lacks. */
+  readonly lacks: ReadonlyArray<string>;
 }
-/** Why `verify` must not run; null when it may. It checks fork/main, whole and committed. */
+/** Why `verify` must not run; null when it may. It checks one commit, on any branch or none. */
 export const verifyRefusal = (state: VerifyState): string | null => {
   if (state.rebasing) return "a rebase is in progress: finish or abort it before verifying";
   if (state.merging)
     return "the merge is not committed: resolve its conflicts, then git commit --no-verify --no-edit";
   if (state.dirty)
     return "the working tree has changes or untracked files: check:changed would check them, not the commits; commit or remove them first";
-  if (state.branch !== "fork/main")
-    return `HEAD is ${state.branch}, not fork/main: verify checks the merged fork/main; check it out`;
+  const head = state.head.slice(0, 11);
+  if (state.wanted !== null && state.wanted !== state.head)
+    return `--head is ${state.wanted.slice(0, 11)}, and ${head} is checked out: verify checks the files on disk; check that commit out`;
+  if (state.lacks.length > 0)
+    return `${state.lacks.join(" and ")} has commits that ${head} lacks: the push of ${head} would be refused or lose them; merge them in first`;
   return null;
 };
-/** The commit on fork/main's own line that merged `target`; null when there is none. */
+/** The commit on HEAD's own line that merged `target`; null when there is none. */
 export const mergeOf = (target: string): string | null => {
   const merges = lines(
     git("rev-list", "--first-parent", "--merges", "--parents", "HEAD", `^${target}`),
@@ -504,7 +512,7 @@ export const verifyMerge = async (options: {
           .join("")}`
       : `The old head is asked here, about files with a skipped test, a changed fork patch or a title without a test alone: ${old.why}.`,
   );
-  const { sorted, broken } = await verdictOf({
+  const verdict = await verdictOf({
     suite,
     target,
     mustRun: mustRunProblems(suite.files),
@@ -522,6 +530,17 @@ export const verifyMerge = async (options: {
     dropped,
   });
   beside.close();
+  // The push line names a commit, and half an hour is long enough for the checkout to move on.
+  const isMoved = git("rev-parse", "HEAD") !== head || gitTry("diff", "--quiet", "HEAD") === null;
+  const { sorted } = verdict;
+  const broken = [
+    ...verdict.broken.map(({ line }) => line),
+    ...(isMoved
+      ? [
+          `${head.slice(0, 11)} is no longer what is checked out, or its files changed while verify ran: what ran may be of other files. Check it out and start over, without --resume.`,
+        ]
+      : []),
+  ];
   console.log("\n== The suite, sorted");
   for (const { line } of sorted) console.log(`- ${line}`);
   console.log(
@@ -538,8 +557,8 @@ export const verifyMerge = async (options: {
 - Live check on an isolated .t3, after migrate-dev-db.
 ${
   broken.length === 0
-    ? "- Build with scripts/fork/build.sh; once all of this is done, push: git push origin fork/main"
-    : `\nverify FAILED:\n${broken.map(({ line }) => `- [ ] ${line}`).join("\n")}`
+    ? `- Build with scripts/fork/build.sh; once all of this is done, push: git push origin ${head}:refs/heads/fork/main`
+    : `\nverify FAILED:\n${broken.map((line) => `- [ ] ${line}`).join("\n")}`
 }`,
   );
   return broken.length === 0;

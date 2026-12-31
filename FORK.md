@@ -350,6 +350,7 @@ reasons are the ones they accepted.
 | `(fork) official app: a damaged database is known by what sqlite3 says, as macOS 27 asks`             | The official app              |
 | `(fork) verify: a Linux-only test that upstream renames or removes is no loss`                        | Merging upstream, step 5      |
 | `(fork) migrate-dev-db: a copy of the live database holds no push address`                            | Phone alerts                  |
+| `(fork) verify: checks the commit checked out, on any branch, and names it for the push`              | Merging upstream, step 5      |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -6433,7 +6434,10 @@ it fails instead. The steps below are what the script encodes and what stays a p
    `git push origin fork/main:refs/heads/upgrade/<n>`, where the fork's own test run
    (`.github/workflows/fork-tests.yml`, through `scripts/fork/ci-tests.sh`) takes about 8 minutes;
    `ci.yml` never runs on a push to `fork/main`. Then run
-   `node scripts/fork/upstream-sync.ts verify --target <tag>`. It must exit 0. Push and run it again
+   `node scripts/fork/upstream-sync.ts verify --target <tag>` with that commit checked out, on any
+   branch or none. The commit it tested is the commit its last line names for the push, and nothing
+   that `fork/main` has, here or at origin, is missing from it: it fetches origin's first, and refuses
+   when that fails. `--head <ref>` only asserts which commit is checked out. It must exit 0. Push and run it again
    after each fix, and delete the branch once `fork/main` is pushed
    (`git push origin --delete upgrade/<n>`). In order:
    - **What is lost fails it,** and so does what cannot be compared: nobody reads a list at night. Put
@@ -6622,7 +6626,7 @@ it fails instead. The steps below are what the script encodes and what stays a p
    an update to `t3@<fork version>`, which fails. If either is needed, map `-fork.` back to the base tag's
    `-nightly.` at those seams. A killed build can leave the stamped version in tracked `package.json`
    files (the build rewrites and restores them); `git checkout` them. Only after every check passes,
-   `git push origin fork/main`. Never force it: git refuses the push when origin holds a commit from
+   the push `verify` names (`git push origin <commit>:refs/heads/fork/main`). Never force it: git refuses the push when origin holds a commit from
    another machine, and that commit is then merged in (`git pull --no-rebase origin fork/main`) and
    `verify` run again.
 

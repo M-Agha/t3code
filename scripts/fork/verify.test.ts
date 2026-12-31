@@ -16,13 +16,26 @@ import {
 const read = (file: string) => NodeFS.readFileSync(file, "utf8");
 
 describe("what verify reads before it runs anything", () => {
-  it("refuses a rebase, an uncommitted merge, changes, and another branch", () => {
-    const ok: VerifyState = { rebasing: false, merging: false, dirty: false, branch: "fork/main" };
+  it("refuses a rebase, an uncommitted merge, changes, another commit than --head, and one fork/main is ahead of", () => {
+    const ok: VerifyState = {
+      rebasing: false,
+      merging: false,
+      dirty: false,
+      head: "a".repeat(40),
+      wanted: null,
+      lacks: [],
+    };
     expect(verifyRefusal(ok)).toBeNull();
     expect(verifyRefusal({ ...ok, rebasing: true })).toContain("a rebase is in progress");
     expect(verifyRefusal({ ...ok, merging: true })).toContain("the merge is not committed");
     expect(verifyRefusal({ ...ok, dirty: true })).toContain("untracked files");
-    expect(verifyRefusal({ ...ok, branch: "(detached)" })).toContain("HEAD is (detached)");
+    expect(verifyRefusal({ ...ok, wanted: ok.head })).toBeNull();
+    expect(verifyRefusal({ ...ok, wanted: "b".repeat(40) })).toContain(
+      "--head is bbbbbbbbbbb, and aaaaaaaaaaa is checked out",
+    );
+    expect(verifyRefusal({ ...ok, lacks: ["origin/fork/main"] })).toContain(
+      "origin/fork/main has commits that aaaaaaaaaaa lacks",
+    );
   });
   it("tells the fork's own changed lines from upstream's moving around them", () => {
     const before = new Map([
@@ -181,7 +194,9 @@ describe("verify, in a repo of its own", () => {
         const fixed = verify(["--resume"]);
         expect(fixed.out).toContain("Nothing to resume: the saved run is of");
         expect(fixed.status, fixed.out).toBe(0);
-        expect(fixed.out).toContain("push: git push origin fork/main");
+        expect(fixed.out).toContain(
+          `push: git push origin ${git("rev-parse", "HEAD")}:refs/heads/fork/main`,
+        );
       },
       {
         upstream: {
@@ -290,9 +305,66 @@ describe("verify, in a repo of its own", () => {
       expect(sync(["verify"]).out).toContain("verify needs --target <tag>");
       const absent = "v0.1.19-nightly.20261231.9999";
       expect(refused(absent)).toContain(`tag ${absent} is not fetched here`);
-      expect(refused(NEW)).toContain(`fork/main holds no merge of ${NEW}`);
+      expect(refused(NEW)).toContain(`the commit checked out holds no merge of ${NEW}`);
       expect(sync(["merge", "--target", NEW], { MERGIRAF: fakeMergiraf(dir) }).status).toBe(0);
       expect(refused(NEW)).toContain("found no workspace package with a test script");
+    });
+  });
+  it("checks the commit checked out, on any branch or none, that has all of fork/main here and at origin", () => {
+    mergedRepo(({ dir, git, commit, log, sync, verify }) => {
+      const refused = (...more: string[]) => {
+        const { status, out } = sync(["verify", "--target", NEW, ...more]);
+        expect(status, out).toBe(2);
+        return out;
+      };
+      const merged = git("rev-parse", "HEAD");
+      git("switch", "-qc", "upgrade/6952");
+      commit("(fork) a fix", { "other.ts": "" });
+      const head = git("rev-parse", "HEAD");
+      const push = `push: git push origin ${head}:refs/heads/fork/main`;
+      const branch = verify(["--head", "upgrade/6952"]);
+      expect(branch.status, branch.out).toBe(0);
+      expect(branch.out).toContain(push);
+      git("switch", "-q", "--detach");
+      const detached = verify(["--head", head, "--resume"]);
+      expect(detached.status, detached.out).toBe(0);
+      expect(detached.out).toContain(push);
+
+      // The files on disk are what runs, so another commit's name is refused and never checked out.
+      NodeFS.writeFileSync(log, "");
+      expect(refused("--head", "fork/main")).toContain(
+        `--head is ${merged.slice(0, 11)}, and ${head.slice(0, 11)} is checked out`,
+      );
+      expect(refused("--head", "no-such")).toContain("no commit no-such here");
+
+      // A commit on fork/main here, and then one only origin has, which this clone has not fetched.
+      git("switch", "-q", "fork/main");
+      commit("(fork) landed meanwhile", { "landed.ts": "" });
+      git("switch", "-q", "--detach", head);
+      expect(refused()).toContain(`: fork/main has commits that ${head.slice(0, 11)} lacks`);
+      git("push", "-q", "origin", "fork/main");
+      git("branch", "-qf", "fork/main", merged);
+      git("update-ref", "refs/remotes/origin/fork/main", merged);
+      expect(refused()).toContain(`: origin/fork/main has commits that ${head.slice(0, 11)} lacks`);
+
+      // An old origin/fork/main would pass: a fetch that fails is said, and nothing runs.
+      git("update-ref", "refs/remotes/origin/fork/main", merged);
+      NodeFS.renameSync(
+        NodePath.join(dir, "../origin.git"),
+        NodePath.join(dir, "../elsewhere.git"),
+      );
+      expect(refused("--resume")).toContain("could not fetch origin's fork/main");
+      expect(logged(log)).toEqual([]);
+    });
+  });
+  it("does not name for the push a commit whose files changed while it ran", () => {
+    mergedRepo(({ git, commit, verify }) => {
+      commit("(fork) a test that commits", { "pkgs/a/moves.test.ts": 'it("moves", "commits");\n' });
+      const head = git("rev-parse", "HEAD");
+      const { status, out } = verify([]);
+      expect(status, out).toBe(1);
+      expect(out).toContain(`${head.slice(0, 11)} is no longer what is checked out`);
+      expect(out).not.toContain("push: git push");
     });
   });
   it("does not ask for a test file the fork had dropped before the merge", () => {
