@@ -108,6 +108,8 @@ describe("merge, in a repo of its own", () => {
       git("reset", "-q", "--hard", before);
       const again = sync(["merge", "--target", NEW]);
       expect(again.status).toBe(1);
+      // git merged it, and git drops no line without a conflict.
+      expect(again.out).not.toContain("mergiraf wrote");
       expect(again.out).toContain("a.ts (FORK.md:2): git rerere filled in an earlier answer");
       expect(git("diff", "--name-only", "--diff-filter=U")).toBe("a.ts");
       expect(NodeFS.readFileSync(NodePath.join(dir, "a.ts"), "utf8")).toContain("'fork 2'");
@@ -156,6 +158,7 @@ describe("merge, in a repo of its own", () => {
       expect(out).toContain("Merged by mergiraf alone");
       expect(out).not.toContain("does not start");
       expect(out).toContain("  a.ts (FORK.md:2)");
+      expect(out).toContain("Then: vp i, then `vp run check --no-fmt a.ts` (mergiraf wrote this");
       expect(out).toContain(`git reset --hard ${before}`);
       // Nothing of the driver stays behind, nor does the branch move twice.
       expect(git("config", "--local", "--list")).not.toContain("mergiraf");
@@ -225,6 +228,8 @@ describe("merge, in a repo of its own", () => {
             "one\nfork\n\n\n\nend\n",
           );
           expect(out).toContain(`it writes ${TREE} again: commit that`);
+          // It wrote all of a.ts but the marks; the generated file is not its.
+          expect(out.includes("`vp run check --no-fmt a.ts`")).toBe("MERGIRAF" in env);
           git("merge", "--abort");
           expect(git("rev-parse", "HEAD")).toBe(before);
         }

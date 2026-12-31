@@ -354,6 +354,7 @@ reasons are the ones they accepted.
 | `(fork) verify: a test holds that --resume asks again only where no report came`                      | Merging upstream, step 5      |
 | `(fork) plan: reads upstream's lazy migration list, and prints no line of 50 KB`                      | Merging upstream              |
 | `(fork) plan and merge: a clone without upstream/main is told how to fetch it`                        | Merging upstream              |
+| `(fork) merge: ends with the typecheck of the files mergiraf wrote`                                   | Merging upstream              |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.

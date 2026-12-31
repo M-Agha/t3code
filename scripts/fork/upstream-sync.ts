@@ -1236,8 +1236,12 @@ const merge = async (args: Args): Promise<void> => {
       'FORK.md has no line "Today that is `<tag>`, whose last upstream migration is <n>" for the merge to move: put it back first',
     );
   let said = "";
+  let written: ReadonlyArray<string> = [];
   const stopped = await withDrivers(async (drivers) => {
-    const { solved } = await conflictsOf(before, targetSha, drivers);
+    const { solved, left } = await conflictsOf(before, targetSha, drivers);
+    // In a file it stopped on, it wrote all but the marks.
+    if (drivers.mergiraf !== null)
+      written = [...solved, ...left].filter((path) => /\.[cm]?tsx?$/.test(path));
     const merging = spawnGitRead([
       ...RERERE,
       ...(drivers.mergiraf?.options ?? drivers.plain),
@@ -1260,7 +1264,11 @@ const merge = async (args: Args): Promise<void> => {
     git("add", "FORK.md");
     return merging.status !== 0 || spawnGit(COMMIT_MERGE) !== 0;
   });
-  const next = `Then: vp i, \`vp test list --filesOnly\` (it writes ${GENERATED.join(", ")} again: commit that), the fixes the merge needs as commits of their own, and node scripts/fork/upstream-sync.ts verify --target ${target}`;
+  const check =
+    written.length === 0
+      ? ""
+      : `then \`vp run check --no-fmt ${written.join(" ")}\` (mergiraf wrote ${written.length === 1 ? "this" : "these"}, and can lose an import without a conflict: 7058's useQueuedRunEdit.ts), `;
+  const next = `Then: vp i, ${check}\`vp test list --filesOnly\` (it writes ${GENERATED.join(", ")} again: commit that), the fixes the merge needs as commits of their own, and node scripts/fork/upstream-sync.ts verify --target ${target}`;
   if (stopped) {
     const unmerged = unmergedFiles(
       said,
