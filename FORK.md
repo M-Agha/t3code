@@ -263,6 +263,7 @@ reasons are the ones they accepted.
 | `(fork) cite: where a finger's bar goes is a file of ours, asked in one line`                         | Tundra on the phone           |
 | `(fork) unread: Mark unread from here has a hook of its own, held to upstream's by a test`            | Mark unread from here         |
 | `(fork) early resume: a wrapper asks for upstream's resume, whose file is upstream's again`           | Early resume on room          |
+| `(fork) docs: one note under the title of each telemetry page, and upstream's text below`             | Telemetry off by default      |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -3265,8 +3266,9 @@ usage limits, MCP OAuth, speech and devices.
   token, so no relay trace is sent either way.
 - **Seams:** `packages/contracts/src/settings.ts` (`DEFAULT_TELEMETRY_TIER`, with a `Fork:` comment
   naming this section); `apps/web/src/components/onboarding/WelcomePage.tsx` (the notice reads
-  `useTelemetryOffMessage` where upstream finds no lock); the default lines of `docs/user/telemetry.md` and
-  `docs/internals/08_product-analytics.md`; `scripts/fork/build.sh` (the relay-token refusal).
+  `useTelemetryOffMessage` where upstream finds no lock); a note under the title of `docs/user/telemetry.md` and of
+  `docs/internals/08_product-analytics.md`, whose text below it is upstream's (when upstream writes of the
+  default or of relay traces anew, see that the note still covers it); `scripts/fork/build.sh` (the relay-token refusal).
 - **Tests:** `apps/server/src/telemetry/AnalyticsService.fork.test.ts` "(fork) sends nothing with no
   saved level, and sends once opted in"; upstream's `AnalyticsService.test.ts` saves Minimal for its
   own cases, which assume it as the default (a case's own saved level wins);
