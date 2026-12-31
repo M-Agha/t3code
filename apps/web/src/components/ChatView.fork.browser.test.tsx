@@ -2877,12 +2877,13 @@ it("a sheet opened with the focus nowhere leaves it nowhere, whatever had it bef
   await tap(centreOf(box.element()));
   await expect.element(box).toHaveFocus();
   using keyboard = recordKeyboard();
-  // The second time nothing has the focus. The box, still open here, had it last.
-  for (let time = 0; time < 2; time += 1) {
+  // From the second time on nothing has the focus. The box, still open here, had it last. After a key
+  // Base UI would go on to the page's first control.
+  for (const close of [view.back, view.back, () => userEvent.keyboard("{Escape}")]) {
     await swipe({ x: 780, y: 300 }, { x: 300, y: 300 }, { stepMs: 8 });
     await vi.waitFor(() => expect(openedSheet()?.contains(document.activeElement)).toBe(true));
     await restingSheet();
-    await view.back();
+    await close();
     await sheetGone();
     expect(document.activeElement).toBe(document.body);
   }
