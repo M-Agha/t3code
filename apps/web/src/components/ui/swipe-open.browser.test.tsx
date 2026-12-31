@@ -1193,7 +1193,8 @@ it("let go of open fast, a sheet drawn ahead is there sooner than let go of slow
   // A moving finger's glide is set on its way at the lift, from the frame its last place is drawn
   // in: left to the browser, it would start a frame late, and the sheet stand still for one.
   for (const { lifted } of [slow, fast]) {
-    expect(Number(lifted.startTime)).toBeGreaterThanOrEqual(lifted.frame);
+    // The browser hands both back rounded: 128664.29399999998 for 128664.294.
+    expect(Number(lifted.startTime)).toBeGreaterThanOrEqual(lifted.frame - 0.01);
     expect(Number(lifted.startTime)).toBeLessThanOrEqual(lifted.frame + 1000 / 60 + 0.01);
   }
 });

@@ -295,6 +295,7 @@ reasons are the ones they accepted.
 | `(fork) decisions: the question card turns round while it closes, and keeps the inside it opened`     | Questions and decisions       |
 | `(fork) decisions: two presses at once turn the question card round from where it is seen`            | Questions and decisions       |
 | `(fork) phone: the glide's and the card's commits have their rows`                                    | Tundra on the phone           |
+| `(fork) test: a glide that starts with its frame passes, however the browser rounds`                  | Tundra on the phone           |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
