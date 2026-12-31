@@ -779,6 +779,15 @@ it("clears what killed trials left, but not under a night that runs, and nights 
   expect(NodeFS.readdirSync(one.nights)).toContain("2026-12-07");
   expect(NodeFS.readdirSync(one.nights)).toContain("2026-12-01-mine");
   expect(NodeFS.readdirSync(one.nights)).not.toContain("2026-12-01");
+  // A night that nothing followed keeps the script that launchd starts, through the link.
+  const bin = NodePath.join(one.nights, "2026-12-02/bin");
+  NodeFS.cpSync(import.meta.dirname, NodePath.join(bin, "scripts/fork"), { recursive: true });
+  NodeFS.mkdirSync(NodePath.join(one.nights, "2026-12-03"));
+  NodeFS.symlinkSync("2026-12-02/bin", NodePath.join(one.nights, "bin"));
+  const script = NodePath.join(one.nights, "bin/scripts/fork/morning.ts");
+  expect(tick(one.home, "2027-01-06T10:10", {}, script)).toEqual({ status: 0, stderr: "" });
+  expect(NodeFS.existsSync(bin)).toBe(true);
+  expect(NodeFS.readdirSync(one.nights)).not.toContain("2026-12-03");
 });
 
 it("installs with the real installer, from a candidate's folder laid out like a checkout", async () => {

@@ -380,6 +380,7 @@ reasons are the ones they accepted.
 | `(fork) official app: a job after a killed one ends once the build is in, and says if T3 was stopped` | The official app              |
 | `(fork) morning: a night's build goes in before ten, and the owner is told what came with it`         | Merging upstream              |
 | `(fork) overnight: a night pushes to fork/main only the commit that passed, and only at its end`      | Merging upstream              |
+| `(fork) overnight: a night finds out what there is to do, and what it lacks, before any agent works`  | Merging upstream              |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
