@@ -137,7 +137,7 @@ const makeSweep = Effect.gen(function* () {
         const roomKey =
           failedUntil > nowMs
             ? undefined
-            : yield* launches.roomSince(instance, thread.resumeModel, stopMs).pipe(
+            : yield* launches.roomSince(instance, thread.resumeModel, stopMs, thread.cwd).pipe(
                 Effect.catchCause((cause) =>
                   Effect.logWarning("orchestration-v2.limit-recovery.room-check-failed", {
                     threadId: thread.id,

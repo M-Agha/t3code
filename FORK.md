@@ -4634,7 +4634,7 @@ A thread a usage limit stopped, armed to resume (`autoResumeLimitedThreads`), re
 account now signed in for its provider has room, not only at the reset it was stopped with. The
 owner's accounts are switched outside T3 within minutes of a limit; the reset is hours away.
 
-- One answer to "has room": `DelegateLaunches.roomSince(instance, model, since)` returns the login's
+- One answer to "has room": `DelegateLaunches.roomSince(instance, model, since, cwd)` returns the login's
   key (the instance's binding with the email, profile and workspace id of the login its complete
   report names) or nothing; a login switched under one instance is another key. A report that names
   a field it lacked before (a workspace id, say) is a new key too, one extra try; a report with no
@@ -4646,6 +4646,13 @@ owner's accounts are switched outside T3 within minutes of a limit; the reset is
   alone can leave `unknown`); and no hold left on the account or the model (read from the account
   itself: `quotaBlocks` names only the holds a new delegate would wait out, five minutes at most, and
   no Claude account). Anything else is no. A new login is not room: it can be full too.
+- A folder whose settings carry a Claude token of its own has no room before its reset: its turns run on
+  that token (`usageLimitKeyForCwd`), no usage check reads it, and a refusal there would hold the machine
+  login's other threads for 30 minutes. `cwd` is the thread's checkout, else its project's folder, from the
+  candidates query.
+- Through a hub (a login with an endpoint) a refusal holds that one model, and an open usage report does
+  not lift it: only the hub naming an open route, a finished turn on that model, another login or the
+  reset does (read in the code, not tried on a hub).
 - `UsageLimitRecoveryWorker` asks it for each armed thread before its reset (`earlyResumeSince` in
   the fork's `earlyResume.ts` says which), with the thread's own model. The candidates query passes
   `includePendingResumes`, or no armed thread is seen before its reset. An early resume has its
@@ -4713,7 +4720,7 @@ owner's accounts are switched outside T3 within minutes of a limit; the reset is
     count), and one condition where `thread.metadata.update` carries `explicitResume`
     (`endedBeforeReset`).
   - `apps/server/src/orchestration-v2/ProjectionStore.ts`: the candidates' row type
-    (`ForkLimitRecoveryRow`: `resumeModel` and `latestRunContinuationOfRunId`) and the service's
+    (`ForkLimitRecoveryRow`: `resumeModel`, `latestRunContinuationOfRunId` and `cwd`) and the service's
     `getLimitRecoveryCandidates` entry. The query and its loop are the fork's copy in
     `forkLimitRecoveryCandidates.ts`: refused continuations are timed by `usageLimitRecoveryResetAt`,
     not counted in SQL, and a damaged thread warns once. Upstream's own stays in place, unused, so git
@@ -4721,7 +4728,8 @@ owner's accounts are switched outside T3 within minutes of a limit; the reset is
     the one the fork's copy was made from" fails then: carry the change over, then take the new hash.
   - `packages/shared/src/orchestrationV2ThreadError.ts`: the kept reset and the chain's bound.
   - `apps/server/src/orchestration-v2/DelegateLaunches.ts`: `roomSince`, which reads
-    `accountSnapshots`, `launchKey`, `quotaDeadline`, `modelReset` and `exhaustedUsageWindow` as they are.
+    `accountSnapshots`, `accountKey`, `launchKey`, `quotaDeadline`, `modelReset` and
+    `exhaustedUsageWindow` as they are.
   - `apps/server/src/orchestration-v2/UsageLimitRecoveryWorker.ts`, which takes `limitRecoveryCommand`
     from the fork's `earlyResume.ts`: upstream's own (`usageLimitRecovery.ts`, untouched), and with room
     the resume it would send at the reset, under the id `limit-early:`. `Orchestrator.ts` takes

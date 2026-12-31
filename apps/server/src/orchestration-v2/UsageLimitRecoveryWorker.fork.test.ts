@@ -204,6 +204,8 @@ interface Room {
   current: string | undefined;
   /** When set, only this model has room. */
   model?: string;
+  /** When set, only a thread that runs in this folder has room. */
+  cwd?: string;
   /** Runs once as the next sweep reads its candidates: mid-sweep. */
   during?: Effect.Effect<void>;
   /** `roomSince` dies instead of answering. */
@@ -290,12 +292,14 @@ const withArmedThreads = <A, E>(
       DelegateLaunches.DelegateLaunches,
       DelegateLaunches.DelegateLaunches.of({
         quotaBlocks: Effect.succeed([]),
-        roomSince: (_, model) =>
+        roomSince: (_, model, _since, cwd) =>
           room.dies
             ? Effect.die("room check dies")
             : Effect.suspend(() => {
                 const answer =
-                  room.model === undefined || room.model === model ? room.current : undefined;
+                  (room.model ?? model) === model && (room.cwd ?? cwd) === cwd
+                    ? room.current
+                    : undefined;
                 const during = room.duringCheck;
                 delete room.duringCheck;
                 return Effect.as(during ?? Effect.void, answer);
@@ -1129,6 +1133,22 @@ describe("early resume when the account has room", () => {
         assert.isTrue(thread.thread.limitRecovery?.snooze);
         assert.isNotNull(thread.thread.snoozedUntil);
         room.current = "account";
+        yield* providerChanged;
+        yield* sweep;
+        assert.equal(yield* resumed, 1);
+      }),
+    ),
+  );
+
+  it.effect("room is asked for the folder the resume runs in", () =>
+    withArmedThreads(1, {}, ({ threadIds, room, providerChanged, sweep, resumed }) =>
+      Effect.gen(function* () {
+        room.cwd = "/elsewhere";
+        room.current = "account";
+        yield* providerChanged;
+        yield* sweep;
+        assert.equal(yield* resumed, 0);
+        room.cwd = (yield* threadNow(threadIds[0]!)).worktreePath!;
         yield* providerChanged;
         yield* sweep;
         assert.equal(yield* resumed, 1);

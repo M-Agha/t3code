@@ -372,11 +372,15 @@ export class DelegateLaunches extends Context.Service<
   DelegateLaunches,
   {
     readonly quotaBlocks: Effect.Effect<readonly [ProviderInstanceId, string | null][]>;
-    /** The login's key (the binding and the login on it), when a complete check of it after `since` shows room for `model`. */
+    /**
+     * The login's key (the binding and the login on it), when a complete check of it after `since`
+     * shows room for `model`. `cwd` is the folder the turn would run in.
+     */
     readonly roomSince: (
       instanceId: ProviderInstanceId,
       model: string,
       since: number,
+      cwd: string | null,
     ) => Effect.Effect<string | undefined>;
     readonly acquire: (
       instanceId: ProviderInstanceId,
@@ -901,7 +905,7 @@ const make = Effect.gen(function* () {
     }),
     // A new login is not room: it can be full too. Only a complete check of the login now
     // signed in, made after `since`, with no exhausted window for the model and no hold left.
-    roomSince: Effect.fn("DelegateLaunches.roomSince")(function* (instanceId, model, since) {
+    roomSince: Effect.fn("DelegateLaunches.roomSince")(function* (instanceId, model, since, cwd) {
       if (!providers) return;
       const now = yield* Clock.currentTimeMillis;
       const { sources, latest } = yield* accountSnapshots(yield* providers.getProviders);
@@ -930,6 +934,10 @@ const make = Effect.gen(function* () {
       const account = accounts.get(key);
       if (account && Math.max(quotaDeadline(account.quota), modelReset(account, model)) > now)
         return;
+      // A folder with a token of its own runs on that one, which no check here has read: its thread
+      // waits for the reset. Asked last, since it reads the folder's settings files.
+      const own = yield* accountKey(instanceId, undefined, Effect.succeed(cwd));
+      if ("workspaceKey" in own && own.key !== source.key) return;
       // The binding's key stays when the login under it changes; the login is what refuses.
       const auth = complete?.auth;
       return [key, auth?.email ?? "", auth?.profileId ?? "", auth?.workspaceId ?? ""].join("\0");

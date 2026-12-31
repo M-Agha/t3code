@@ -19,7 +19,7 @@ const sharedAuth: NonNullable<ProviderInstance["auth"]> = {
 };
 
 /**
- * Registered instances for code that lists them (`DelegateLaunches.quotaBlocks`).
+ * Registered instances for code that looks them up (`DelegateLaunches`' `accountSnapshots`).
  * `sharedLogin` puts them all on one sign-in.
  */
 export const fakeProviderInstanceRegistry = (
@@ -28,6 +28,8 @@ export const fakeProviderInstanceRegistry = (
     /** The snapshot read now; by default the one given. */
     readonly read?: (provider: ServerProvider) => Effect.Effect<ServerProvider>;
     readonly sharedLogin?: boolean;
+    /** Folders with a token of their own, by its key. An instance without a sign-in is not asked. */
+    readonly folderTokens?: ReadonlyMap<string, string>;
   } = {},
 ) => {
   const read = options.read ?? Effect.succeed;
@@ -54,6 +56,12 @@ export const fakeProviderInstanceRegistry = (
       applyUsageLimits: () => Effect.void,
     },
     ...(options.sharedLogin ? { auth: sharedAuth } : {}),
+    ...(options.folderTokens && {
+      usageLimitKeyForCwd: (cwd: string) => {
+        const key = options.folderTokens?.get(cwd);
+        return Effect.succeed(key === undefined ? undefined : { key, usageLimits: undefined });
+      },
+    }),
     // Neither is read through a listed instance.
     orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
     textGeneration: {} as ProviderInstance["textGeneration"],

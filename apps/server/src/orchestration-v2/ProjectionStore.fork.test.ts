@@ -257,6 +257,34 @@ it.layer(layerTest)("a refused continuation's retry time", (it) => {
     }),
   );
 
+  it.effect("names the folder a resume runs in: the thread's checkout, else its project's", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const chain = yield* limitChain("folder", 60, []);
+      const cwd = Effect.map(chain.candidate, (row) => row?.cwd);
+      assert.isNull(yield* cwd);
+      yield* sql`
+        INSERT INTO projection_projects
+          (project_id, title, workspace_root, scripts_json, created_at, updated_at)
+        VALUES ('project:folder', 'Folder', '/project', '[]', '2026-01-01', '2026-01-01')
+      `;
+      assert.equal(yield* cwd, "/project");
+      yield* sql`
+        UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.worktreePath', '/checkout')
+        WHERE thread_id = 'thread:folder'
+      `;
+      assert.equal(yield* cwd, "/checkout");
+      yield* sql`
+        UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.worktreePath', NULL)
+        WHERE thread_id = 'thread:folder'
+      `;
+      yield* sql`UPDATE projection_projects SET deleted_at = '2026-01-02' WHERE project_id = 'project:folder'`;
+      assert.isNull(yield* cwd);
+    }),
+  );
+
   it.effect("two sweeps over one unreadable history log one line", () =>
     Effect.gen(function* () {
       const broken = yield* limitChain("logged-once", 60, [30]);

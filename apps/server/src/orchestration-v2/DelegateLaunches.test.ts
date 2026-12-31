@@ -72,26 +72,26 @@ const snapshot = (
   ...(usageLimits && { usageLimits }),
 });
 
+type LaunchesOptions = NonNullable<Parameters<typeof layerFakeProviderInstances>[1]>;
+
 const roomWith = (
   providers: ServerProvider | ReadonlyArray<ServerProvider>,
   before: (launches: DelegateLaunches.DelegateLaunches["Service"]) => Effect.Effect<void> = () =>
     Effect.void,
-  options: { readonly sharedLogin?: boolean } = {},
+  options: LaunchesOptions & { readonly cwd?: string } = {},
 ) =>
   Effect.gen(function* () {
     yield* TestClock.setTime(stopMs + 60_000);
     const launches = yield* DelegateLaunches.DelegateLaunches;
     yield* before(launches);
-    return yield* launches.roomSince(instanceId, model, stopMs);
+    return yield* launches.roomSince(instanceId, model, stopMs, options.cwd ?? null);
   }).pipe(
-    Effect.provide(
-      launchesOver(Array.isArray(providers) ? providers : [providers], options.sharedLogin),
-    ),
+    Effect.provide(launchesOver(Array.isArray(providers) ? providers : [providers], options)),
   );
 
-const launchesOver = (providers: ReadonlyArray<ServerProvider>, sharedLogin = false) => {
+const launchesOver = (providers: ReadonlyArray<ServerProvider>, options: LaunchesOptions = {}) => {
   return DelegateLaunches.layer.pipe(
-    Layer.provide(layerFakeProviderInstances(providers, { sharedLogin })),
+    Layer.provide(layerFakeProviderInstances(providers, options)),
     Layer.provide(
       Layer.effect(
         ProviderRegistry.ProviderRegistry,
@@ -201,6 +201,32 @@ it.effect("a hold on this model alone, observed after the check, is not room", (
   }),
 );
 
+it.effect("a folder with a token of its own never has the machine login's room", () =>
+  Effect.gen(function* () {
+    const checked = snapshot("a", limits(stopMs + 30_000, open));
+    const folderTokens = new Map([
+      ["/own", "token:own"],
+      ["/same", "shared"],
+    ]);
+    const roomIn = (cwd: string) =>
+      roomWith(
+        checked,
+        // The refused turn ran in /own: its hold is on that token, not on the machine's login.
+        (launches) =>
+          launches.observe(instanceId, refusal(stopMs + 40_000), {
+            timedRetries: new Map(),
+            cwd: "/own",
+            isUsageReportCurrent: () => Effect.succeed(true),
+          }),
+        { sharedLogin: true, folderTokens, cwd },
+      );
+    assert.isUndefined(yield* roomIn("/own"));
+    assert.isDefined(yield* roomIn("/plain"));
+    // A folder that names the machine's own token runs on the login that was checked.
+    assert.isDefined(yield* roomIn("/same"));
+  }),
+);
+
 it.effect("a hold on another model, or on another instance, leaves room", () =>
   Effect.gen(function* () {
     const checked = limits(stopMs + 30_000, open);
@@ -272,8 +298,8 @@ const keyOf = (providers: ReadonlyArray<ServerProvider>, instance: typeof instan
   Effect.gen(function* () {
     yield* TestClock.setTime(stopMs + 60_000);
     const launches = yield* DelegateLaunches.DelegateLaunches;
-    return yield* launches.roomSince(instance, model, stopMs);
-  }).pipe(Effect.provide(launchesOver(providers, true)));
+    return yield* launches.roomSince(instance, model, stopMs, null);
+  }).pipe(Effect.provide(launchesOver(providers, { sharedLogin: true })));
 
 it.effect("the key is the login: two logins on one instance, two keys; one login on two, one", () =>
   Effect.gen(function* () {

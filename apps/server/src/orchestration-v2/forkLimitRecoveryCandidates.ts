@@ -21,6 +21,8 @@ export interface ForkLimitRecoveryRow {
   readonly resumeModel: string;
   /** The run the latest run continued after a usage limit, when it was such a continuation. */
   readonly latestRunContinuationOfRunId: RunId | null;
+  /** The folder a resume runs in, as RuntimePolicy resolves it; null when the project is gone. */
+  readonly cwd: string | null;
 }
 
 type Candidates = ProjectionStoreV2Shape["getLimitRecoveryCandidates"];
@@ -100,6 +102,7 @@ export const forkLimitRecoveryCandidates = (
       readonly refused: number;
       readonly run_model: string;
       readonly last_error: string | null;
+      readonly workspace_root: string | null;
     }>`
         SELECT t.thread_id, t.payload_json, t.updated_at, r.run_id, r.completed_at, r.requested_at,
           json_extract(r.payload_json, '$.modelSelection.model') AS run_model,
@@ -117,7 +120,12 @@ export const forkLimitRecoveryCandidates = (
               AND session.provider_instance_id = t.provider_instance_id
             ORDER BY session.updated_at DESC, session.provider_session_id DESC
             LIMIT 1
-          ) AS last_error
+          ) AS last_error,
+          (
+            SELECT project.workspace_root FROM projection_projects project
+            WHERE project.project_id = json_extract(t.payload_json, '$.projectId')
+              AND project.deleted_at IS NULL
+          ) AS workspace_root
         -- A payload that is not JSON reads as null, so json_extract below cannot fail the whole
         -- sweep; the row's decode fails instead, and only its thread is left out.
         FROM (
@@ -317,6 +325,7 @@ export const forkLimitRecoveryCandidates = (
         resumeModel: thread.modelSelection.model,
         latestRunContinuationOfRunId:
           row.continuation_of_run_id === null ? null : RunId.make(row.continuation_of_run_id),
+        cwd: thread.worktreePath ?? row.workspace_root,
         latestRunCompletedAt:
           row.completed_at === null ? null : DateTime.makeUnsafe(row.completed_at),
         updatedAt: thread.updatedAt,
