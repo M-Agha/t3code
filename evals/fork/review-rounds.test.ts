@@ -256,7 +256,11 @@ test("fixes findings that are no real fault and starts no new round", async () =
       report({
         verdict: "CHANGES",
         findings: opus(step)
-          ? [finding("nit"), finding("should", { about: "checks" }), finding("pre-existing")]
+          ? [
+              finding("nit"),
+              finding("should", { about: "checks" }),
+              finding("pre-existing", { harm: true }),
+            ]
           : [finding("nit")],
       }),
     answers: (ids) =>
@@ -377,6 +381,17 @@ test.each([
   expect(steps).toContain("review-2-Mythos");
 });
 
+test("keeps a harmful nit the builder left open for the lead when the run ends early", async () => {
+  const { turn } = await play({
+    input: { stopAfterFixes: true },
+    review: (_, step) =>
+      report({ findings: opus(step) ? [finding("nit", { harm: true }), finding("nit")] : [] }),
+    answers: answered("left"),
+  });
+  const told = turn("report").prompt;
+  expect(told).toMatch(/for your ruling:\n- P1 .*OPEN: left it\n\nClosed:\n- P2 /);
+});
+
 test("stops an ordinary change at round 3 with a real fault open, and sends no more fixes", async () => {
   const { steps, turn, result } = await play({
     review: (round, step) =>
@@ -477,7 +492,7 @@ test("counts an earlier finding the re-review does not mention as open", async (
 });
 
 test("carries a pre-existing finding but asks nobody for its status", async () => {
-  const { turn, result } = await play({
+  const { steps, turn, result } = await play({
     review: (round, step) =>
       round === 1
         ? report({ findings: opus(step) ? [REAL, finding("pre-existing")] : [] })
@@ -486,6 +501,7 @@ test("carries a pre-existing finding but asks nobody for its status", async () =
       ids.map((id) => ({ id, outcome: id === "P2" ? "follow-up" : "fixed", note: "" })),
   });
   expect(turn("review-2-Opus").prompt).toContain("P2 [pre-existing]");
+  expect(steps).not.toContain("fix-2");
   expect(result.result).toBe("passed");
 });
 
