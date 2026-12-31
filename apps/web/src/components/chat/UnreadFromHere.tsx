@@ -6,7 +6,7 @@ import { MailOpenIcon } from "lucide-react";
 import { type RefObject, use, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { countUse } from "../../forkUse";
-import { useMarkThreadUnread } from "../../hooks/useThreadActions";
+import { useMarkUnreadFrom } from "../../hooks/useMarkUnreadFrom";
 import { useQuietThreadShell } from "../../state/entities";
 import type { TimelineEntry } from "../../session-logic";
 import type { ChatMessage } from "../../types";
@@ -180,7 +180,7 @@ export const NewMessagesDivider = () => (
 /** Leaves this agent message and everything after it unread, as the thread menu's Mark unread does. */
 export const MarkUnreadFromHereButton = ({ message }: { readonly message: ChatMessage }) => {
   const { threadRef, canOperateThread } = use(TimelineRowCtx);
-  const markThreadUnread = useMarkThreadUnread();
+  const markUnreadFrom = useMarkUnreadFrom();
   const latestRun = useQuietThreadShell(threadRef)?.latestRun ?? null;
   // Not while the latest run is under way: the server refuses then, as for the thread menu's.
   if (threadRef === null || !canOperateThread || message.streaming || runUnderWay(latestRun)) {
@@ -189,7 +189,7 @@ export const MarkUnreadFromHereButton = ({ message }: { readonly message: ChatMe
   // A success is announced, since the click changes nothing on screen; the hook toasts a failure.
   const markUnread = async () => {
     countUse("mark-unread-from");
-    const result = await markThreadUnread(threadRef, message.createdAt);
+    const result = await markUnreadFrom(threadRef, message.createdAt);
     if (result === "skipped" || result?._tag === "Failure") return;
     toastManager.add({ type: "success", title: "Marked unread from here" });
   };

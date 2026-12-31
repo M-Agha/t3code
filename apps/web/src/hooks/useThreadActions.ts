@@ -77,7 +77,6 @@ import { showThreadUndoNotice } from "./showThreadUndoNotice";
 import { useAtomCommand } from "../state/use-atom-command";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
-import { earlierTime } from "../components/chat/unreadFromHere.logic"; // Fork (Mark unread from here)
 
 export class ThreadArchiveBlockedError extends Schema.TaggedError<ThreadArchiveBlockedError>()(
   "ThreadArchiveBlockedError",
@@ -264,31 +263,25 @@ export async function navigateAfterThreadDeletion(navigate: () => Promise<void>)
   }
 }
 
-// Fork (Mark unread from here): exported, and `from` (an agent message's createdAt) marks unread
-// from that message. Returns the server path's result (a failure, an interrupt included, is toasted
-// here), "skipped" when a read-only client sends nothing, and undefined for the local path.
-export function useMarkThreadUnread() {
+function useMarkThreadUnread() {
   const m = useMessages();
   const markThreadUnreadMutation = useAtomCommand(threadEnvironment.markUnread, {
     reportFailure: false,
   });
   const markThreadUnreadLocal = useUiStateStore((state) => state.markThreadUnread);
-  return (target: ScopedThreadRef, from?: string) => {
-    // Fork (Mark unread from here)
+  return (target: ScopedThreadRef) => {
     const thread = readThreadShell(target);
     if (
       readEnvironmentServerConfigLoaded(target.environmentId) &&
       (thread === null || thread.lastVisitedAt !== undefined)
     ) {
       // The server refuses a read-only client, whose row must not change and then go back.
-      if (!readEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope)) {
-        return "skipped" as const; // Fork (Mark unread from here)
-      }
-      return markThreadUnreadMutation({
+      if (!readEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope)) return;
+      void markThreadUnreadMutation({
         environmentId: target.environmentId,
-        input: { threadId: target.threadId, ...(from === undefined ? {} : { from }) }, // Fork (Mark unread from here)
+        input: { threadId: target.threadId },
       }).then((result) => {
-        if (result._tag === "Success") return result; // Fork (Mark unread from here)
+        if (result._tag === "Success") return;
         toastManager.add(
           stackedThreadToast({
             type: "error",
@@ -298,15 +291,10 @@ export function useMarkThreadUnread() {
               m(msg("An error occurred.")),
           }),
         );
-        return result; // Fork (Mark unread from here)
       });
+      return;
     }
-    // Fork (Mark unread from here)
-    markThreadUnreadLocal(
-      scopedThreadKey(target),
-      earlierTime(from, thread?.latestRun?.completedAt),
-    );
-    return undefined;
+    markThreadUnreadLocal(scopedThreadKey(target), thread?.latestRun?.completedAt);
   };
 }
 

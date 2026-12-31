@@ -261,6 +261,7 @@ reasons are the ones they accepted.
 | `(fork) catch up: the pop-out's key joins the loop, and upstream's list is upstream's again`          | The catch-up page             |
 | `(fork) decisions: a stack item's content is its first field, away from upstream's`                   | Questions and decisions       |
 | `(fork) cite: where a finger's bar goes is a file of ours, asked in one line`                         | Tundra on the phone           |
+| `(fork) unread: Mark unread from here has a hook of its own, held to upstream's by a test`            | Mark unread from here         |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -1967,11 +1968,10 @@ menu item" and answered Q64 "yes, with the divider" (2026-11-21; _rejected:_ the
   `packages/client-runtime/src/state/threadCommands.ts` (one line: since 6614 upstream shows a mark
   unread before the server answers, and the line names the fork's `markUnreadFrom` in
   `threadUnreadFrom.ts`, which wraps upstream's `markUnread` and clamps `from` as the server does,
-  so a thread reopened before the snapshot catches up shows the divider at the chosen message), `apps/web/src/hooks/useThreadActions.ts` (`useMarkThreadUnread` exported,
-  with `from`, returning the command's result; since 6614 upstream's hook toasts any failure itself,
-  an interrupted command included, so the fork's silence on an interrupt is gone, and it skips a
-  read-only client, for which the fork's hook returns "skipped"; the button announces only a
-  success), `packages/client-runtime/src/state/threadStatus.ts` (`hasUnseenCompletion`'s parameter
+  so a thread reopened before the snapshot catches up shows the divider at the chosen message), the fork's own `apps/web/src/hooks/useMarkUnreadFrom.ts` (no seam: upstream keeps its
+  `useMarkThreadUnread` private in `useThreadActions.ts`, so ours repeats it with `from` and returns the
+  command's result, "skipped" for a read-only client; the button announces only a success. Its test runs
+  both on the same thread: when it fails after an upgrade, carry upstream's change over), `packages/client-runtime/src/state/threadStatus.ts` (`hasUnseenCompletion`'s parameter
   narrowed to the run's status and end, the watermark and the shell's `source`, so the divider calls
   it and follows upstream's quiet-run rule: a scheduled run that said nothing shows no divider, as
   the sidebar shows it read),
@@ -1983,8 +1983,8 @@ menu item" and answered Q64 "yes, with the divider" (2026-11-21; _rejected:_ the
   which calls `useUnreadMarker`).
 - **Tests:** `apps/server/src/orchestration-v2/Orchestrator.markUnreadFrom.test.ts`,
   `packages/client-runtime/src/state/threadShellUpdates.markUnreadFrom.test.ts`,
-  `apps/web/src/hooks/useThreadActions.markUnreadFrom.test.ts` (its second case: a refused command
-  toasted once, a read-only client sends nothing), and `unreadFromHere.logic.test.ts`
+  `apps/web/src/hooks/useMarkUnreadFrom.test.ts` (a refused command toasted once, a read-only client
+  sends nothing, and our hook against upstream's), and `unreadFromHere.logic.test.ts`
   and `UnreadFromHere.browser.test.tsx` in `apps/web/src/components/chat/`. The browser test's
   "the opening holds through re-measures" cases wire the timeline to upstream's `useTimelineFollow`
   as ChatView does and switch threads, then record the position on every scroll: a card docking during
@@ -5353,7 +5353,7 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/desktop/src/app/DesktopPreReadyPlatform.test.ts`, `scripts/build-desktop-artifact.test.ts`.
      - Mark unread from here (its section above): `packages/contracts/src/orchestrationV2.ts`,
        `apps/server/src/orchestration-v2/Orchestrator.ts`,
-       `packages/client-runtime/src/operations/commands.ts`, `apps/web/src/hooks/useThreadActions.ts`,
+       `packages/client-runtime/src/operations/commands.ts`,
        `packages/client-runtime/src/state/threadStatus.ts`,
        `packages/client-runtime/src/state/threadCommands.ts`,
        `apps/web/src/components/chat/TimelineAssistantRows.tsx`,
