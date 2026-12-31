@@ -3245,7 +3245,7 @@ switched off by the dotfiles' environment instead.
   undecided answer (`window.ts`), and `DesktopShellEnvironment.ts`'s held-back cached and fallback
   opt-ins. Upstream's levels cover each (its desktop shell wait included), so those files are
   upstream's again.
-- **Inventory** (swept 2026-12-08 at 5864, again 2026-12-23 at 6683, 2026-12-25 at 6800, 2026-12-27 at 6872, 2026-12-29 at 6992 and 2026-12-30 at 7032: no new sender file; upstream's
+- **Inventory** (swept 2026-12-08 at 5864, again 2026-12-23 at 6683, 2026-12-25 at 6800, 2026-12-27 at 6872, 2026-12-29 at 6992, 2026-12-30 at 7032 and 2026-12-31 at 7058: no new sender file; upstream's
   new senders go through `AnalyticsService`):
 
 | Sender (where)                                                                                                                                                                                                           | Upstream's default                                        | The fork's                               | Turned on by                                                                    |
@@ -3748,6 +3748,8 @@ is not Safari: what only a device can show is in each item.
     on-screen keyboard. `focusRaisesKeyboardQuery` (`lib/focusKeyboard.ts`) asks for no `any-hover` too, on
     Apple's touch devices only: some Samsung phones report a mouse they do not have
     (https://www.ctrl.blog/entry/css-media-hover-samsung/). Every other touch device is as upstream has it.
+    Since 7058 (#69113) a thread opens with the cursor where you left it, and coming back to the window
+    still puts it at the end: `ChatView.tsx` has one guard for each.
   - Buttons that showed only on `hover:` and had no other way in show always on a touch screen
     (`pointer-coarse:`, upstream's own pattern): a linked pull request's menu
     (`ThreadPullRequestsPanel.tsx` is the file of our pull request upstream, #68784, line for line: once
@@ -5244,7 +5246,7 @@ it fails instead. The steps below are what the script encodes and what stays a p
        build only the split groups, so `ws.test.ts` and the benchmark need no fork mock. Since 6872 the
        fork's services reach `layerWsRpc` through one `Layer.provide(Layer.mergeAll(…))`: `pipe` takes
        at most 20 arguments, and one more breaks type inference across the whole server (194 errors,
-       none at the cause). Upstream's list has 19 at 6872, 6992 and 7032, and the fork's entry is the 20th. A new fork
+       none at the cause). Upstream's list has 19 at 6872, 6992, 7032 and 7058, and the fork's entry is the 20th. A new fork
        service goes in that `mergeAll`; when upstream adds one more, fold the fork's entry into one of
        upstream's `Layer.provide` calls. The MCP
        tests run on upstream's real service graph, `McpToolkitSupport.ts`'s
@@ -5665,7 +5667,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
      through upstream's `queuedMessageEdit.ts`, which the fork's
      `apps/web/src/components/chat/parkedQueuedEdit.ts` wraps: it loads a queued message's parked
      records, lists them with the draft's others and tells when they changed. `useQueuedRunEdit.ts`
-     imports the wrapper and writes them back with `setParkedContexts`; `canMoveEditToStash` still keeps an edit with a parked chip out of
+     imports the wrapper, `HydratedQueuedEditContext` too (since 7058, #69653, upstream's own no longer
+     needs it there, and mergiraf drops it), and writes them back with `setParkedContexts`; `canMoveEditToStash` still keeps an edit with a parked chip out of
      the stash. `ContextHandoffService.ts`'s `"payload" in record` test needs no `parked` exception:
      it reads only comments, annotations, elements and terminals.
    - Most conflicts are two lists growing at once (imports, surface kinds, layers, test cases):
