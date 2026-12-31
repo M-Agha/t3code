@@ -256,6 +256,7 @@ reasons are the ones they accepted.
 | `(fork) phone: our focus lines lie away from the ones upstream keeps changing`                        | Tundra on the phone           |
 | `(fork) phone: a real key after a finger shows the focus again, and a still page stops the measuring` | Tundra on the phone           |
 | `(fork) test: a sheet that a key closes leaves the focus nowhere, too`                                | Tundra on the phone           |
+| `(fork) phone: each search after a lost control knows its own area`                                   | Tundra on the phone           |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the

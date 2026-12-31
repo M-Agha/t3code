@@ -20,9 +20,10 @@ const TYPING_KEYS = ["Backspace", "Enter", "Unidentified", "Process"];
 /**
  * Whether the on-screen keyboard may have sent it: a key that types, into a text field. F6 or Escape is
  * a real keyboard's, and so is a shortcut, whose Control or Command comes before it as a key of its own.
+ * Chrome's autofill sends a keydown with no key at all.
  */
 const isTyped = ({ target, key }: KeyboardEvent) =>
-  isEditableFocused(target) && (key.length === 1 || TYPING_KEYS.includes(key));
+  isEditableFocused(target) && (!key || key.length === 1 || TYPING_KEYS.includes(key));
 
 let isFingerLast = false;
 if (typeof window !== "undefined") {
@@ -68,7 +69,7 @@ export const byKey = <Result>(run: () => Result): Result => {
 };
 
 let isBoxLost = false;
-/** Told as a control that had the focus goes, by the name of its area. */
+/** Told by each search for where the focus goes after a control that had it: the name of its area. */
 export const focusLostFrom = (area: string | undefined) => {
   isBoxLost = area === "composer";
 };

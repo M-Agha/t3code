@@ -337,7 +337,6 @@ export function createWorkspaceFocusController(doc: Document) {
     const pane = lost.closest("[data-side-chat-pane]");
     const inSameChat = (element: Element) => element.closest("[data-side-chat-pane]") === pane;
     const label = lost.getAttribute("aria-label");
-    focusLostFrom(areaName); // Fork
     // Removal fires focusout while the row is still laid out, so its list and place are known.
     const list = scrollingAncestors(lost)[0];
     const lostTop = lost.getBoundingClientRect().top;
@@ -371,6 +370,7 @@ export function createWorkspaceFocusController(doc: Document) {
       );
       const distance = (element: HTMLElement) =>
         Math.abs(element.getBoundingClientRect().top - lostTop);
+      focusLostFrom(areaName); // Fork: not as it was lost, since another may be before this looks
       const neighbour =
         !lost.isConnected && list?.isConnected && recoveryArea === areaName
           ? Array.from(list.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))

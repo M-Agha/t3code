@@ -83,6 +83,20 @@ it("a control taken away anywhere else brings no keyboard up, whatever was lost 
   expect(document.activeElement).not.toBe(panel.box);
 });
 
+it("two controls lost in one frame: the panel's own search brings no keyboard up", async () => {
+  await using _device = await emulateIpad({ mouse: false });
+  using composer = areaWithMessageBox("composer");
+  using panel = areaWithMessageBox();
+  panel.button?.focus();
+  panel.button?.remove();
+  composer.button?.focus();
+  composer.button?.remove();
+  await vi.waitFor(() =>
+    expect(document.activeElement?.closest("[data-workspace-area]")).toBe(panel.box?.parentElement),
+  );
+  expect(document.activeElement).not.toBe(panel.box);
+});
+
 /** A finger on the page, then a key, after which a browser draws the ring for a focus given by a script. */
 const fingerThenKey = async () => {
   document.body.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "touch" }));
@@ -90,6 +104,7 @@ const fingerThenKey = async () => {
   document.body.append(field);
   field.focus();
   await userEvent.keyboard("a");
+  field.dispatchEvent(new Event("keydown", { bubbles: true })); // As autofill sends it.
   field.remove();
 };
 

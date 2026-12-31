@@ -81,15 +81,21 @@ describe("measure.ts build", () => {
 });
 
 const hasBrowser = NodeFS.existsSync(chromium.executablePath());
-/** A page that looks as the app does while it is set up, whose sheet no finger moves. */
+/** A page that looks as the app does while it is set up, whose sheet no finger moves by itself. */
 const stillPage = (dialog: string) =>
   `<meta name="viewport" content="width=device-width"><p>A failed upload is kept</p>
-  <div role="dialog" ${dialog}><span>Artifacts</span><button aria-label="Close Artifacts">x</button></div>`;
+  <button aria-label="Toggle main sidebar" onclick="history.pushState(null, '')">=</button>
+  <div role="dialog" ${dialog}><span ontouchend="event.stopPropagation()">Artifacts</span>
+  <button aria-label="Close Artifacts">x</button></div>`;
+/** Every finger opens or closes that sheet, and Back does nothing. */
+const DEAF_TO_BACK = `<script>addEventListener("touchend", () =>
+  document.querySelector("[role=dialog]").toggleAttribute("data-open"))</script>`;
 it.skipIf(!hasBrowser).each([
   ["opens nothing", "", '"threads open" left 0 sheets open'],
   ["closes nothing", "data-open", '"threads close" left 1 sheets open'],
-])("measure.ts stops at a gesture that %s, and names it", (_, dialog, why) => {
-  NodeFS.writeFileSync(NodePath.join(temp, "index.html"), stillPage(dialog));
+  ["Back does not undo", "", '"Back after threads tap" left 1 sheets open', DEAF_TO_BACK],
+])("measure.ts stops at a gesture that %s, and names it", (_, dialog, why, script = "") => {
+  NodeFS.writeFileSync(NodePath.join(temp, "index.html"), stillPage(dialog) + script);
   const { status, stdout, stderr } = run([".", "--rounds=1"]);
   expect(stderr).toContain(why);
   expect({ status, stdout }).toEqual({ status: 1, stdout: "" });
