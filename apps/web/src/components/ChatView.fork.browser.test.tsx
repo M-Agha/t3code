@@ -3346,19 +3346,22 @@ it("a panel its chat keeps open glides out at a tap beside it, and is back once 
   asking.defer(() => useRightPanelStore.setState({ close }));
   const asked = vi.fn();
   useRightPanelStore.setState({ close: asked });
+  const moving = sheetMotion();
   const frames = heldFrames();
   await closeSheetBy["a tap beside it"]();
-  const glide = await vi.waitFor(() => {
-    const [moving] = sheet.getAnimations();
-    expect(moving).toBeDefined();
-    return moving!;
-  });
-  await glide.finished;
+  await vi.waitFor(() => expect(moving.glides()).toHaveLength(1));
+  await moving.glides()[0]!.finished;
   expect(isOnScreen(sheet)).toBe(false);
   expect(asked).not.toHaveBeenCalled();
   frames.run();
   await vi.waitFor(() => expect(asked).toHaveBeenCalledTimes(1));
   await vi.waitFor(() => expect(sheet.hasAttribute("data-glides-out")).toBe(false));
+  // In on a glide, from the edge it was held at: not at once.
+  expect(moving.glides()).toHaveLength(2);
+  const [from, to] = (moving.glides()[1]!.effect as KeyframeEffect)
+    .getKeyframes()
+    .map((frame) => new DOMMatrixReadOnly(String(frame.transform)).m41);
+  expect([from, to]).toEqual([sheet.offsetWidth, 0]);
   expect(await restingSheet()).toEqual(rest);
   expect(sheet.hasAttribute("data-open")).toBe(true);
   // Its own dim, beside it: the threads' closed sheet has one too.

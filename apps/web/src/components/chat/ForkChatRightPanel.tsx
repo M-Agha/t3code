@@ -47,7 +47,8 @@ export const ForkChatRightPanel = (props: ComponentProps<typeof ChatRightPanel>)
   // first, and the chat's own close, which renders the whole chat, a frame behind it.
   const [asked, setAsked] = useState(0);
   const closeSheet = () => {
-    if (!props.sheet || !glideByPress("right", false)) return props.onCloseSheet();
+    // No sheet (the panel beside the chat, or maximized): nothing is there to glide.
+    if (!glideByPress("right", false)) return props.onCloseSheet();
     afterFrame(() => {
       props.onCloseSheet();
       setAsked((times) => times + 1);
