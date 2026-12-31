@@ -262,6 +262,7 @@ reasons are the ones they accepted.
 | `(fork) decisions: a stack item's content is its first field, away from upstream's`                   | Questions and decisions       |
 | `(fork) cite: where a finger's bar goes is a file of ours, asked in one line`                         | Tundra on the phone           |
 | `(fork) unread: Mark unread from here has a hook of its own, held to upstream's by a test`            | Mark unread from here         |
+| `(fork) early resume: a wrapper asks for upstream's resume, whose file is upstream's again`           | Early resume on room          |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -4586,7 +4587,7 @@ owner's accounts are switched outside T3 within minutes of a limit; the reset is
   alone can leave `unknown`); and nothing for the instance and model in `quotaBlocks`. Anything else
   is no. A new login is not room: it can be full too.
 - `UsageLimitRecoveryWorker` asks it for each armed thread before its reset (`earlyResumeSince` in
-  `usageLimitRecovery.ts` says which), with the thread's own model. The candidates query passes
+  the fork's `earlyResume.ts` says which), with the thread's own model. The candidates query passes
   `includePendingResumes`, or no armed thread is seen before its reset. An early resume has its
   own command id (`limit-early:`), so its refused receipt cannot refuse the resume at the reset.
 - Pacing, in memory, by the login's key: the first early resume goes alone for a minute (again
@@ -4651,7 +4652,10 @@ owner's accounts are switched outside T3 within minutes of a limit; the reset is
   - `packages/shared/src/orchestrationV2ThreadError.ts`: the kept reset and the chain's bound.
   - `apps/server/src/orchestration-v2/DelegateLaunches.ts`: `roomSince`, which reads
     `accountSnapshots`, `launchKey`, `quotaBlocks` and `exhaustedUsageWindow` as they are.
-  - `apps/server/src/orchestration-v2/UsageLimitRecoveryWorker.ts`, `usageLimitRecovery.ts`.
+  - `apps/server/src/orchestration-v2/UsageLimitRecoveryWorker.ts`, which takes `limitRecoveryCommand`
+    from the fork's `earlyResume.ts`: upstream's own (`usageLimitRecovery.ts`, untouched), and with room
+    the resume it would send at the reset, under the id `limit-early:`. `Orchestrator.ts` takes
+    `isArmSnooze` from there.
   - `apps/server/src/orchestration-v2/runtimeLayer.ts`: `layerUsageLimitRecoveryWorker`, given
     the same `DelegateLaunches.layer` the run path observes through.
 - **Conflict guidance:** if upstream restores a reset check in that decider branch, early resumes
@@ -5464,7 +5468,7 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/web/src/components/settings/EnvironmentRow.tsx`,
        `apps/web/src/components/settings/SavedEnvironmentRows.tsx` and
        `apps/web/src/components/settings/LinkedEnvironmentsSettings.tsx`.
-     - Early resume on room (its section): `apps/server/src/orchestration-v2/usageLimitRecovery.ts`,
+     - Early resume on room (its section): `apps/server/src/orchestration-v2/UsageLimitRecoveryWorker.ts`,
        `apps/server/src/orchestration-v2/UsageLimitRecoveryWorker.test.ts` (`ProviderRegistry.layerEmpty`)
        and `apps/server/src/orchestration-v2/ProjectionStore.test.ts` (two fields a candidate row has).
      - Tests on GitHub (no feature): `apps/web/src/components/chat/MessagesTimeline.browser.test.tsx`

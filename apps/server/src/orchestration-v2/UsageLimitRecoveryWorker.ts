@@ -15,7 +15,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import { routineSpan } from "@t3tools/shared/observability";
-import { earlyResumeSince, limitRecoveryCommand, stoppedAt } from "./usageLimitRecovery.ts";
+import { earlyResumeSince, limitRecoveryCommand, stoppedAt } from "./earlyResume.ts"; // Fork (Early resume on room)
 
 // While a thread waits for its reset, its instance's usage is read this often even with
 // no client open, since nothing else looks then.

@@ -40,7 +40,8 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
-import { earlyResumeSince, isArmSnooze, limitRecoveryCommand } from "./usageLimitRecovery.ts";
+import { earlyResumeSince, isArmSnooze, limitRecoveryCommand } from "./earlyResume.ts";
+import * as UsageLimitRecovery from "./usageLimitRecovery.ts";
 
 // Fork-only: an early resume of a thread a usage limit stopped, once its account has room.
 
@@ -114,6 +115,52 @@ describe("earlyResumeSince", () => {
     assert(early?.type === "message.dispatch" && atReset?.type === "message.dispatch");
     assert.notEqual(early.messageId, atReset.messageId);
     assert.isNull(limitRecoveryCommand(armed(), true, nowMs, false, false));
+  });
+
+  // Each id stops a second command of its kind, so its text is part of what older servers stored.
+  it.each([
+    ["an arm", failedThread(60_000, -3 * HOUR_MS), nowMs, false, "limit-arm:", ""],
+    ["a resume at the reset", armed(), Date.parse(resetAt), false, "limit-resume:", ":legacy"],
+    ["an early resume", armed(), nowMs, true, "limit-early:", ":legacy"],
+    [
+      "an early resume of a request",
+      armed({
+        limitRecovery: {
+          requestId: CommandId.make("command:asked"),
+          runId: RunId.make("run:limited"),
+          resetAt,
+          autoResume: true,
+          snooze: true,
+        },
+        snoozedUntil: DateTime.makeUnsafe(Date.parse(resetAt)),
+      }),
+      nowMs,
+      true,
+      "limit-early:",
+      ":command:asked",
+    ],
+  ] as const)("%s keeps its command id", (_, thread, at, room, kind, request) => {
+    const command = limitRecoveryCommand(thread, true, at, false, room);
+    const id = `${kind}thread:limited:run:limited:${Date.parse(resetAt)}${request}`;
+    assert.equal(command?.commandId, id);
+    if (command?.type === "message.dispatch") assert.equal(command.messageId, id);
+  });
+
+  it("with no room every command is upstream's own", () => {
+    const threads = [failedThread(60_000, -3 * HOUR_MS), failedThread(60_000, 1_000), armed()];
+    const types = threads.flatMap((thread) =>
+      [nowMs, Date.parse(resetAt)].flatMap((at) =>
+        [true, false].map((autoResume) => {
+          const ours = limitRecoveryCommand(thread, autoResume, at, true);
+          assert.deepStrictEqual(
+            ours,
+            UsageLimitRecovery.limitRecoveryCommand(thread, autoResume, at, true),
+          );
+          return ours?.type;
+        }),
+      ),
+    );
+    assert.includeMembers(types, ["thread.metadata.update", "message.dispatch", undefined]);
   });
 });
 
