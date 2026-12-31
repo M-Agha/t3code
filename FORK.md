@@ -4614,8 +4614,9 @@ owner's accounts are switched outside T3 within minutes of a limit; the reset is
   keeps only that login's reports), checked after the stop; no exhausted window for the model in it
   or in any newer report, a running thread's partial one included (`exhaustedUsageWindow`, so an
   account limit and a model's own both count); a status other than `unauthenticated` (a usage read
-  alone can leave `unknown`); and nothing for the instance and model in `quotaBlocks`. Anything else
-  is no. A new login is not room: it can be full too.
+  alone can leave `unknown`); and no hold left on the account or the model (read from the account
+  itself: `quotaBlocks` names only the holds a new delegate would wait out, five minutes at most, and
+  no Claude account). Anything else is no. A new login is not room: it can be full too.
 - `UsageLimitRecoveryWorker` asks it for each armed thread before its reset (`earlyResumeSince` in
   the fork's `earlyResume.ts` says which), with the thread's own model. The candidates query passes
   `includePendingResumes`, or no armed thread is seen before its reset. An early resume has its
@@ -4666,7 +4667,7 @@ owner's accounts are switched outside T3 within minutes of a limit; the reset is
   failure item that does not decode, a row that is not JSON, and a thread that reads, then breaks
   again);
   `packages/shared/src/orchestrationV2ThreadError.test.ts` (the kept reset and the retries).
-  `apps/server/testkit/FakeProviderInstances.ts` registers instances for `quotaBlocks`;
+  `apps/server/testkit/FakeProviderInstances.ts` registers instances for `accountSnapshots`;
   `makeMcpTestBaseLayer` now hands `providerRegistry` to the runtime and takes `providerInstances`.
 - **Seams in upstream files:**
   - `apps/server/src/orchestration-v2/Orchestrator.ts`: the `usageLimitContinuationOfRunId`
@@ -4681,7 +4682,7 @@ owner's accounts are switched outside T3 within minutes of a limit; the reset is
     the one the fork's copy was made from" fails then: carry the change over, then take the new hash.
   - `packages/shared/src/orchestrationV2ThreadError.ts`: the kept reset and the chain's bound.
   - `apps/server/src/orchestration-v2/DelegateLaunches.ts`: `roomSince`, which reads
-    `accountSnapshots`, `launchKey`, `quotaBlocks` and `exhaustedUsageWindow` as they are.
+    `accountSnapshots`, `launchKey`, `quotaDeadline`, `modelReset` and `exhaustedUsageWindow` as they are.
   - `apps/server/src/orchestration-v2/UsageLimitRecoveryWorker.ts`, which takes `limitRecoveryCommand`
     from the fork's `earlyResume.ts`: upstream's own (`usageLimitRecovery.ts`, untouched), and with room
     the resume it would send at the reset, under the id `limit-early:`. `Orchestrator.ts` takes

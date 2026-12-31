@@ -870,7 +870,7 @@ const make = Effect.gen(function* () {
   });
   yield* dispatch.pipe(Effect.forever, Effect.forkScoped);
 
-  const service = DelegateLaunches.of({
+  return DelegateLaunches.of({
     quotaBlocks: Effect.gen(function* () {
       if (!accounts.size) return [];
       const now = yield* Clock.currentTimeMillis;
@@ -926,8 +926,9 @@ const make = Effect.gen(function* () {
         )
       )
         return;
-      const blocked = yield* service.quotaBlocks;
-      if (blocked.some(([id, held]) => id === instanceId && (held === null || held === model)))
+      // Not `quotaBlocks`: that names only the holds a new delegate would wait out in place.
+      const account = accounts.get(key);
+      if (account && Math.max(quotaDeadline(account.quota), modelReset(account, model)) > now)
         return;
       // The binding's key stays when the login under it changes; the login is what refuses.
       const auth = complete?.auth;
@@ -1248,7 +1249,6 @@ const make = Effect.gen(function* () {
       }
     }),
   });
-  return service;
 });
 
 export const layer = Layer.effect(DelegateLaunches, make);
