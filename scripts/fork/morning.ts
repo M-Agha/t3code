@@ -3,60 +3,57 @@
 // left, and tells the owner how the night went. launchd starts it every ten minutes; it does what is due
 // and ends, so a kill, a restart or a sleep costs ten minutes. All it knows is on the disk.
 //   node scripts/fork/morning.ts
-// T3_FORK_NOW, in seconds since 1970, is for its test.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeURL from "node:url";
 
-import { gitTry } from "./git.ts";
 import { lost } from "./losses.ts";
+import {
+  BEGINS,
+  between,
+  CANDIDATES,
+  type Candidate,
+  candidates,
+  CLONE,
+  CLOSES,
+  commitOf,
+  fetchForkMain,
+  FORK_MAIN,
+  HOME,
+  isDue,
+  isIn,
+  isOlder,
+  isQuiet,
+  LAST,
+  mayLand,
+  type Night,
+  nightlyOf,
+  NIGHTS,
+  nights,
+  now as nowIs,
+  OPENS,
+  read,
+  readJson,
+  running,
+  switchFile,
+  t3,
+  UNDONE,
+  USERDATA,
+  WORK,
+  write,
+} from "./nights.ts";
 import { beganAt, clearNights, lockNights } from "./trial.ts";
 
-const HOME = NodeFS.realpathSync(NodeOS.homedir());
-const NIGHTS = NodePath.join(HOME, ".t3/fork-night");
-const CANDIDATES = NodePath.join(NIGHTS, "candidates");
-const WORK = NodePath.join(HOME, ".t3/fork-install");
-const USERDATA = NodePath.join(HOME, ".t3/userdata");
 const DATABASE = NodePath.join(USERDATA, "statev2.sqlite");
-/** The nights' own clone, whose git this script asks. */
-const CLONE = NodePath.join(HOME, "repos/t3code-night");
-process.env["GIT_DIR"] = NodePath.join(CLONE, ".git");
-// A connection that stops answering ends, where git alone would wait for ever.
-process.env["GIT_SSH_COMMAND"] =
-  "ssh -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4";
 
 /** The commit whose list the owner got last. */
 const TOLD = NodePath.join(NIGHTS, "told");
-/** The last version that a night put in, and the commit of the last one that went back, which no night builds again. */
-const LAST = NodePath.join(NIGHTS, "last");
-const UNDONE = NodePath.join(NIGHTS, "undone");
 /** What the owner must know while T3 cannot say it; the Board reads it. */
 const DOWN = NodePath.join(NIGHTS, "t3-down");
 
-/** `night.json`: how far a night came, as the workflow writes it. */
-interface Night {
-  readonly state: "running" | "candidate" | "held" | "nothing";
-  readonly step: string;
-  /** Its workflow run in T3. */
-  readonly run: string;
-  readonly why?: string;
-  /** The merge that fork/main is to become. */
-  readonly commit?: string;
-  /** What only the owner can decide. */
-  readonly question?: string;
-  readonly notes?: ReadonlyArray<string>;
-}
-/** `candidate.json`, in a folder named by its commit and laid out like a checkout. */
-interface Candidate {
-  readonly commit: string;
-  readonly version: string;
-  /** Of the archive that was tried. */
-  readonly sha256: string;
-}
 /** auto-install.sh's `result.json`. */
 interface Result {
   readonly outcome: "RUNNING" | "SUCCESS" | "FAILED";
@@ -90,37 +87,14 @@ interface Morning {
     | undefined;
 }
 
-const read = (...path: string[]): string => {
-  const file = NodePath.join(...path);
-  return NodeFS.existsSync(file) ? NodeFS.readFileSync(file, "utf8").trim() : "";
-};
-const readJson = <A>(...path: string[]): A | null => JSON.parse(read(...path) || "null");
-/** In one step: a kill leaves the old text or the new one. */
-const write = (file: string, text: string): void => {
-  NodeFS.writeFileSync(`${file}.new`, `${text}\n`);
-  NodeFS.renameSync(`${file}.new`, file);
-};
-
-const now = Number(process.env["T3_FORK_NOW"] ?? Math.floor(Date.now() / 1000));
+const now = nowIs();
 const clock = new Date(now * 1000);
-const at = (hour: number, minute = 0): number => hour * 60 + minute;
-const minute = at(clock.getHours(), clock.getMinutes());
-const between = (from: number, to: number): boolean => minute >= from && minute < to;
-/** A night begins at 22:00. A build may go in from 06:40 to 10:00. */
-const [BEGINS, OPENS, CLOSES] = [at(22), at(6, 40), at(10)];
-/** Another job of this Mac's loses its answer when something heavy starts beside it. */
-const quiet = between(at(3, 25), at(3, 37)) || between(at(6, 25), at(6, 37));
 const over = between(CLOSES, BEGINS);
 const began = new Date(clock);
-if (minute < BEGINS) began.setDate(began.getDate() - 1);
+if (between(0, BEGINS)) began.setDate(began.getDate() - 1);
 const night = NodePath.join(NIGHTS, began.toLocaleDateString("sv-SE"));
 
-/** The switch: no file, and nothing runs and nothing is told. Its lines change what a night does. */
-const switchFile = NodePath.join(NIGHTS, "on");
-const DAYS = "mon tue wed thu fri sat sun";
-const settings = read(switchFile);
-const nights = /^nights: *(.+)$/m.exec(settings)?.[1] ?? DAYS;
-const land = /^land: *yes$/m.test(settings);
+const land = mayLand();
 
 /** Both read by `main`, so that one which nobody can read is told of too. */
 let make: Night | null = null;
@@ -131,46 +105,15 @@ const mark = (change: Morning): void => {
   write(NodePath.join(night, "morning.json"), JSON.stringify(morning));
 };
 
-/** The Nightly's number and the build's stamp, in that order of weight. */
-const numbersOf = (version: string): [number, number] => {
-  const [, nightly, stamp] = /\.(\d+)\.(\d+)$/.exec(version) ?? [];
-  return [Number(nightly), Number(stamp)];
-};
-const buildOf = (version: string): string => `build ${numbersOf(version)[0]}`;
-const isOlder = (one: string, other: string): boolean => {
-  const [[nightly, stamp], [than, its]] = [numbersOf(one), numbersOf(other)];
-  return nightly < than || (nightly === than && stamp < its);
-};
+const buildOf = (version: string): string => `build ${nightlyOf(version)}`;
 const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
-/** The builds that wait, the newest last. One without its file is none: it is not whole yet, or dropped. */
-const candidates = (): Candidate[] =>
-  (NodeFS.existsSync(CANDIDATES) ? NodeFS.readdirSync(CANDIDATES) : [])
-    .flatMap((commit) => {
-      const file = readJson<Omit<Candidate, "commit">>(CANDIDATES, commit, "candidate.json");
-      return file === null ? [] : [{ ...file, commit }];
-    })
-    .toSorted((one, other) => (isOlder(one.version, other.version) ? -1 : 1));
 const drop = ({ commit }: Candidate): void =>
   NodeFS.rmSync(NodePath.join(CANDIDATES, commit, "candidate.json"));
 
-/** The version that runs, and the commit a version was built from: each clone notes its own builds. */
-const running = (): string =>
-  readJson<{ activeVersion: string }>(HOME, ".t3/runtime/service-state.json")?.activeVersion ?? "";
-const commitOf = (version: string): string | undefined =>
-  candidates().find((one) => one.version === version)?.commit ??
-  [CLONE, NodePath.join(HOME, "repos/t3code")]
-    .flatMap((clone) => read(clone, ".git/fork-builds").split("\n"))
-    .findLast((line) => line.startsWith(`${version} `))
-    ?.split(" ")[1];
-const isIn = (commit: string, ref: string): boolean =>
-  gitTry("merge-base", "--is-ancestor", commit, ref) !== null;
-const FORK_MAIN = "refs/remotes/origin/fork/main";
 let answered: boolean | undefined;
 /** Whether GitHub told where fork/main is; asked once a run. */
-const fetched = (): boolean =>
-  (answered ??=
-    gitTry("fetch", "--quiet", "origin", `+refs/heads/fork/main:${FORK_MAIN}`) !== null);
+const fetched = (): boolean => (answered ??= fetchForkMain());
 
 const installerRuns = (): boolean => {
   const lock = NodePath.join(HOME, "Library/Logs/T3 Code (Fork)/auto-install.lock");
@@ -291,7 +234,7 @@ const refusal = (one: Candidate): string | null => {
 };
 /** Starts what is due: once more an install that was cut off, else in the morning the newest build. */
 const begin = (): void => {
-  if (quiet) return;
+  if (isQuiet()) return;
   const cut = unfinished();
   if (cut !== null) {
     const its = candidates().find(({ version }) => version === cut);
@@ -312,13 +255,6 @@ const begin = (): void => {
   else mark({ why });
 };
 
-const t3 = (args: ReadonlyArray<string>, input = "") =>
-  NodeChildProcess.spawnSync(NodePath.join(HOME, ".t3/bin/t3"), args, {
-    encoding: "utf8",
-    input,
-    maxBuffer: 256 * 1024 * 1024,
-    timeout: 120_000,
-  });
 const changes = (from: string, to: string, ...args: string[]) =>
   NodeChildProcess.spawnSync(
     process.execPath,
@@ -351,8 +287,7 @@ const installLine = (alive: boolean): Line => {
 };
 const nightLine = (): Line => {
   if (make === null) {
-    if (!nights.includes(began.toLocaleDateString("en", { weekday: "short" }).toLowerCase()))
-      return null;
+    if (!isDue(began)) return null;
     if (!over) return undefined;
     const on = readJson<{ workflowsEnabled?: boolean }>(USERDATA, "settings.json");
     const there = NodeFS.existsSync(NodePath.join(HOME, ".t3/workflows/overnight.ts"));
@@ -437,7 +372,7 @@ const report = (alive: boolean): string | null => {
     ...(thread === undefined ? (make?.notes ?? []) : []),
     list,
     ...questions.map((question) => `**For you to decide:** ${question}`),
-    `Nights: ${nights}; ${land ? "fork/main is pushed" : "they stop before the push"}. To turn them off: rm ~/.t3/fork-night/on`,
+    `Nights: ${nights() || "none"}; ${land ? "fork/main is pushed" : "they stop before the push"}. To turn them off: rm ~/.t3/fork-night/on`,
     "---",
     [
       "For the agent of this thread:",

@@ -395,6 +395,11 @@ it("tells of a night that began nothing only where one was due", () => {
   // The night of Thursday is none.
   off.at("08T10:00");
   expect(off.posts()).toEqual([]);
+  // Nor is any where the switch file names none.
+  put(NodePath.join(off.nights, "on"), "land: yes\n");
+  off.at("06T10:00");
+  expect(off.posts()).toEqual([]);
+  put(NodePath.join(off.nights, "on"), "nights: tue wed\nland: yes\n");
   off.at("07T10:00");
   expect(told(off)).toEqual([
     "Last night did not start: workflows are off in T3's settings, ~/.t3/workflows/overnight.ts is not there.",
@@ -694,7 +699,7 @@ it("asks for the word to go where the nights stop before the push", () => {
     /^Build 7026 is ready, say go: fork\/main is not pushed yet\.\n\n\*\*What it brings\*\*\n\n/,
   );
   expect(one.posts()[0]?.text).toContain(
-    "\n\nNights: mon tue wed thu fri sat sun; they stop before the push. To turn them off: rm ~/.t3/fork-night/on\n",
+    "\n\nNights: none; they stop before the push. To turn them off: rm ~/.t3/fork-night/on\n",
   );
   one.git("push", "-qf", "origin", "fork/main");
   one.at("06T06:40");

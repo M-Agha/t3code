@@ -379,6 +379,7 @@ reasons are the ones they accepted.
 | `(fork) verify: the way out also runs beside a remote called fork, and never moves a new fork/main`   | Merging upstream, step 5      |
 | `(fork) official app: a job after a killed one ends once the build is in, and says if T3 was stopped` | The official app              |
 | `(fork) morning: a night's build goes in before ten, and the owner is told what came with it`         | Merging upstream              |
+| `(fork) overnight: a night pushes to fork/main only the commit that passed, and only at its end`      | Merging upstream              |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -6797,9 +6798,9 @@ halves share the folder `~/.t3/fork-night` and nothing else, so each can be kill
 half is not built yet; what follows is the second, `scripts/fork/morning.ts`.
 
 - **The switch** is the file `~/.t3/fork-night/on`. Without it nothing runs and nothing is told. Its lines
-  are settings: `nights: tue wed` names the nights that are due (none: all), and `land: yes` lets them push
-  fork/main. Without `land: yes` a night stops before the push, and the report says "ready, say go". Each
-  report ends with both settings and with how to turn the nights off.
+  are settings: `nights: tue wed` names the nights that are due, and `land: yes` lets them push fork/main.
+  Without the first no night is due, and none runs. Without the second a night stops before the push, and
+  the report says "ready, say go". Each report ends with both settings and with how to turn the nights off.
 - **One tick every ten minutes** does what is due and ends. All it knows is on the disk, so a tick that was
   killed, a restart or a sleep costs ten minutes. The file `tick` is written last, by a tick that broke
   nothing. Nothing is started from 03:25 to 03:36 and from 06:25 to 06:36: another job of this Mac's
