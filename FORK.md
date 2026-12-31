@@ -384,6 +384,7 @@ reasons are the ones they accepted.
 | `(fork) overnight: a merge passes a gate and two reviews, and is built, tried and laid down`          | Merging upstream              |
 | `(fork) overnight: a T3 workflow runs the steps of a night, and has agents merge, mend and review`    | Merging upstream              |
 | `(fork) upstream-upgrade: the 08:00 run leaves the upgrade to the nights, and waits for their proof`  | Merging upstream              |
+| `(fork) official: an install keeps the nights' workflow up to date, and never brings it`              | Merging upstream              |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -6754,7 +6755,8 @@ run is active, quits every T3 Code app, stops the service, and runs install.sh, 
 again itself only when something failed and no T3 Code app runs. Its header says what counts as
 active (a workflow run only while code of it runs: `active_runs`), how long it waits, where it
 logs and how its last line reads, and why a launchd job rather than `nohup`.
-install.sh also copies the daily upgrade workflow into `~/.t3/workflows`.
+install.sh also copies the daily upgrade workflow into `~/.t3/workflows`. With upstream's own app
+official.sh does, and keeps the nights' workflow up to date on a Mac that has it ("The overnight run").
 
 **The first install names the machine's role** (the owner's Q77; "The daily upgrade workflow",
 Roles): `scripts/fork/auto-install.sh --role upgrader` on the personal Mac, `--role installer` on

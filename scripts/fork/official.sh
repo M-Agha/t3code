@@ -541,18 +541,23 @@ keep_runtime() { # <version> <folder in runtime/>
 copy_workflow() { # <role, or nothing>
   # install.sh's step, for a Mac whose role is recorded or named: a copy that differs goes to the trash
   # first. With no role there is no copy, and one from before roles, which upgrades without any, goes.
-  local flows="$t3_home/workflows" trash="$HOME/.claude/trash" flow="$repo/evals/fork/upstream-upgrade.ts" old
-  old="$trash/upstream-upgrade.ts_$(date +%Y%m%d_%H%M%S)"
+  local flows="$t3_home/workflows" trash="$HOME/.claude/trash" stamp name from to
+  stamp="$(date +%Y%m%d_%H%M%S)"
   mkdir -p "$flows" "$trash" || return 1
   [ -z "$1" ] || write_file "$flows/upstream-upgrade.role" 644 echo "$1"
   if [ ! -s "$flows/upstream-upgrade.role" ]; then
     note "No upgrade workflow role, so the workflow was not copied (--role)."
-    [ ! -e "$flows/upstream-upgrade.ts" ] || mv "$flows/upstream-upgrade.ts" "$old"
+    [ ! -e "$flows/upstream-upgrade.ts" ] || mv "$flows/upstream-upgrade.ts" "$trash/upstream-upgrade.ts_$stamp"
     return
   fi
-  cmp -s "$flow" "$flows/upstream-upgrade.ts" && return 0
-  [ ! -e "$flows/upstream-upgrade.ts" ] || cp -p "$flows/upstream-upgrade.ts" "$old" || return 1
-  cp "$flow" "$flows/upstream-upgrade.ts"
+  for name in upstream-upgrade overnight; do
+    from="$repo/evals/fork/$name.ts" to="$flows/$name.ts"
+    # The nights' own is only kept up to date: their setup puts it on the Mac that has them.
+    [ "$name" = upstream-upgrade ] || [ -e "$to" ] || continue
+    ! cmp -s "$from" "$to" || continue
+    [ ! -e "$to" ] || cp -p "$to" "$trash/$name.ts_$stamp" || return 1
+    cp "$from" "$to" || return 1
+  done
 }
 # The app, settings and `t3` command of the new version, which an undo that was cut off may have taken
 # out again. `run/new.app` is there only when it did.
@@ -606,7 +611,7 @@ forward() {
   fi
   remove_in "$t3_home" fork-web.old
   register
-  copy_workflow "$(cat "$run/role")" || note "The upgrade workflow was not copied to ~/.t3/workflows."
+  copy_workflow "$(cat "$run/role")" || note "A workflow was not copied to ~/.t3/workflows."
   trim
   # For the job: an install that failed and was finished by its repair is one that went in.
   cp "$run/to" "$work/installed"

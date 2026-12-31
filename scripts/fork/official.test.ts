@@ -281,6 +281,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
       // The copy it replaced may hold an edit of the owner's.
       const [kept_flow] = trashed(box);
       expect(box.read(`home/.claude/trash/${kept_flow}`)).toBe("// the old workflow\n");
+      // The nights' own is for the Mac that has them: an install keeps it up to date, and never brings it.
+      expect(box.has("home/.t3/workflows/overnight.ts")).toBe(false);
+      box.file(".t3/workflows/overnight.ts", "// the old nights\n");
 
       // The same build again is no way back, so the one before stays kept.
       box.remove("home/app-running");
@@ -289,6 +292,11 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
         `app ${OLD.app}`,
       );
       expect(box.has(`${work}/previous/fork-web/assets/${OLD.fork}.js`)).toBe(true);
+      expect(box.read("home/.t3/workflows/overnight.ts")).toBe("// the new nights\n");
+      const nights = trashed(box).filter((name) => name.startsWith("overnight.ts_"));
+      expect(nights.map((name) => box.read(`home/.claude/trash/${name}`))).toEqual([
+        "// the old nights\n",
+      ]);
     });
 
     it("says that a runtime is not kept, and takes away a workflow that has no role", async () => {

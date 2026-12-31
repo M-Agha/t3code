@@ -360,6 +360,7 @@ export const template = () => {
     put(to, NodeFS.readFileSync(`${repoRoot}scripts/fork/${file}`, "utf8"), 0o755);
   }
   put(`${repo}/evals/fork/upstream-upgrade.ts`, "// the new workflow\n");
+  put(`${repo}/evals/fork/overnight.ts`, "// the new nights\n");
   put(`${repo}/package.json`, '{"engines":{"node":"26.13.1"}}');
   for (const [name, body] of Object.entries(standIns)) {
     put(`${repo}/bin/${name}`, `#!/bin/bash\n${step}\n${hook}\n${body}\n`, 0o755);
