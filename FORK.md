@@ -306,6 +306,7 @@ reasons are the ones they accepted.
 | `(fork) about: our version links to the Nightly it stands on, with upstream's copy button beside it`  | The official app              |
 | `(fork) test: the title's two cases keep the names they had before it became a link`                  | The official app              |
 | `(fork) about: the version's link fits a phone, and always names upstream's repository`               | The official app              |
+| `(fork) about: the check after copying the version follows the theme`                                 | The official app              |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.

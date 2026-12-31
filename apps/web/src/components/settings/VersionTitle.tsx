@@ -31,7 +31,10 @@ export function VersionTitle({ upstream }: { readonly upstream: ReactNode }) {
 // Not the repository an app updates from, which a build can set: Nightlies are only at upstream's.
 const RELEASES = "pingdotgg/t3code";
 
-/** Upstream's look, but the link opens the Nightly our version stands on: ours has no release. */
+/**
+ * Upstream's look, but the link opens the Nightly our version stands on, since ours has no release, and
+ * the check is not green, a colour no theme sets.
+ */
 function ForkVersionTitle({ version }: { readonly version: string }) {
   const gt = useGT();
   const messages = useMessages();
@@ -96,11 +99,7 @@ function ForkVersionTitle({ version }: { readonly version: string }) {
           }
           label={isCopied ? gt`Copied` : gt`Copy version`}
         >
-          {isCopied ? (
-            <CheckIcon className="size-3 text-success" />
-          ) : (
-            <CopyIcon className="size-3" />
-          )}
+          {isCopied ? <CheckIcon className="size-3" /> : <CopyIcon className="size-3" />}
         </SharedTooltipTrigger>
       </code>
       {isElectron && !IN_UPSTREAMS_APP ? (
