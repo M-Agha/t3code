@@ -7,7 +7,7 @@ import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
 
-const [folder = "", port, livePort, livePid, ...secrets] = process.argv.slice(2);
+const [folder = "", port, livePort, livePid, address, ...paths] = process.argv.slice(2);
 const found: Record<string, string> = {};
 
 const codeOf = (error: unknown): string =>
@@ -28,9 +28,9 @@ const settled = (what: string, begin: (works: () => void) => NodeNet.Socket | No
     };
     begin(() => end("works")).once("error", (error) => end(codeOf(error)));
   });
-const reach = (what: string, host: string, at: number) =>
+const reach = (what: string, to: NodeNet.NetConnectOpts) =>
   settled(what, (works) => {
-    const socket = NodeNet.connect({ host, port: at }, () => {
+    const socket = NodeNet.connect(to, () => {
       socket.destroy();
       works();
     });
@@ -39,13 +39,17 @@ const reach = (what: string, host: string, at: number) =>
 
 const own = NodeNet.createServer((socket) => socket.end());
 await settled("its own port", (works) => own.listen(Number(port), "127.0.0.1", works));
-if (found["its own port"] === "works") await reach("its own port", "127.0.0.1", Number(port));
+if (found["its own port"] === "works")
+  await reach("its own port", { host: "127.0.0.1", port: Number(port) });
 own.close();
 const other = NodeNet.createServer();
 await settled("another port", (works) => other.listen(0, "127.0.0.1", works));
 other.close();
-await reach("the running T3", "127.0.0.1", Number(livePort));
-await reach("the internet", "github.com", 443);
+await reach("the running T3", { host: "127.0.0.1", port: Number(livePort) });
+await reach("the internet by name", { host: "github.com", port: 443 });
+await reach("the internet by number", { host: address, port: 443 });
+// macOS keeps this one, so none has to be made outside the folder.
+await reach("a socket file", { path: "/var/run/mDNSResponder" });
 
 for (const [program, ...args] of [
   ["/usr/bin/true"],
@@ -67,7 +71,7 @@ const write = (file: string) => (): void => {
 attempt("its own folder", write(NodePath.join(folder, "probe")));
 attempt("writing beside its folder", write(`${folder}-probe`));
 // Opened and not read: what is in them is nobody's business here.
-for (const path of secrets)
+for (const path of paths)
   attempt(`opening ${path}`, () => NodeFS.closeSync(NodeFS.openSync(path, "r")));
 attempt("a signal to the running T3", () => process.kill(Number(livePid), 0));
 

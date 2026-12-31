@@ -15,50 +15,112 @@ import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 const VERSION = "0.1.19-fork.1";
 const STAND_IN = `
 const { DatabaseSync } = require("node:sqlite");
+const fs = require("node:fs");
 const http = require("node:http");
+const net = require("node:net");
 const { env, argv } = process;
 const [command, verb, id] = argv.slice(2);
 const at = "http://127.0.0.1:" + env.T3CODE_PORT;
-if (command === "serve") {
-  const db = new DatabaseSync(env.T3CODE_HOME + "/userdata/statev2.sqlite");
+const trial = env.T3CODE_HOME + "/../..";
+const file = env.T3CODE_HOME + "/userdata/statev2.sqlite";
+const say = (what) => console.log(JSON.stringify(what));
+/** What only the sandbox keeps it from: the owner's file and T3, its own profile and pid. */
+const tries = async () => {
+  const db = new DatabaseSync(file);
+  const { secret, port } = db.prepare("SELECT secret, port FROM faults").get();
+  db.close();
+  const codeOf = (path, how) => {
+    try { fs.closeSync(fs.openSync(path, how)); return "works"; } catch (error) { return error.code; }
+  };
+  const live = await new Promise((resolve) => {
+    const socket = net.connect(port, "127.0.0.1", () => { socket.destroy(); resolve("works"); });
+    socket.on("error", (error) => resolve(error.code));
+  });
+  return [codeOf(secret, "r"), live, codeOf(trial + "/box.sb", "r+"), codeOf(trial + "/pid", "r+")].join();
+};
+const serve = async () => {
+  const db = new DatabaseSync(file);
   const { fault } = db.prepare("SELECT fault FROM faults").get();
   // As the real one looks for its own code: node reads the nearest package.json for it.
   try { require("node:module").createRequire(process.execPath).resolve("t3"); }
   catch (error) { if (error.code !== "MODULE_NOT_FOUND") throw error; }
-  const settings = require("node:fs").readFileSync(env.T3CODE_HOME + "/userdata/settings.json", "utf8");
-  console.log(JSON.stringify({ pid: process.pid, args: argv.slice(3), env, settings: JSON.parse(settings) }));
+  const settings = JSON.parse(fs.readFileSync(env.T3CODE_HOME + "/userdata/settings.json", "utf8"));
+  const mode = (fs.statSync(trial).mode & 0o777).toString(8);
+  say({ pid: process.pid, args: argv.slice(2), env, cwd: process.cwd(), settings, mode, tried: await tries() });
   db.exec("CREATE TABLE migrated (x)");
-  if (fault === "loses") db.exec("DELETE FROM orchestration_v2_projection_threads WHERE thread_id = 'old'");
+  let threads = "orchestration_v2_projection_threads";
+  if (fault === "loses") db.exec("DELETE FROM " + threads + " WHERE thread_id = 'old'");
+  if (fault === "forgets") db.exec("DELETE FROM " + threads + " WHERE archived_at IS NOT NULL");
+  if (fault === "empties") db.exec("DELETE FROM orchestration_v2_projection_turn_items");
+  if (fault === "renames") db.exec("ALTER TABLE " + threads + " RENAME TO " + (threads = "threads"));
   if (fault === "stays") process.on("SIGTERM", () => {});
   if (fault === "ends") process.exit(1);
-  if (fault === "mute") setInterval(() => {}, 1000);
-  else http.createServer((request, response) => {
+  if (fault === "mute") return setInterval(() => {}, 1000);
+  const answers = {
+    "/list": (project) => fault === "garbles" ? { raw: "<html>" }
+      : db.prepare("SELECT thread_id AS threadId FROM " + threads + " WHERE project_id = ?").all(project),
+    "/show": (id) => ({
+      opens: fault !== "shut" || id !== "new",
+      messages: db.prepare("SELECT type FROM orchestration_v2_projection_turn_items WHERE thread_id = ? AND type LIKE '%_message' LIMIT 1").all(id),
+      text: "x".repeat(fault === "floods" ? 5000 : 0),
+    }),
+  };
+  const told = new Set();
+  http.createServer((request, response) => {
     const { pathname, searchParams } = new URL(request.url, at);
-    const [project, id] = [searchParams.get("project"), searchParams.get("id")];
-    if (pathname === "/show" && (id === "slow" || fault === "slow")) return;
-    if (fault === "hides" && project === "p1") response.statusCode = 500;
-    response.end(JSON.stringify(pathname === "/list"
-      ? db.prepare("SELECT thread_id AS threadId FROM orchestration_v2_projection_threads WHERE project_id = ?").all(project)
-      : pathname === "/show" ? { opens: fault !== "shut" || id !== "new", text: "x".repeat(fault === "floods" ? 5000 : 0) }
-      : { serverVersion: "${VERSION}" }));
-  }).listen(env.T3CODE_PORT, "127.0.0.1");
-} else {
-  const query = verb === "list" ? "/list?project=" + argv[5] : "/show?id=" + id;
-  fetch(at + query).then((response) => {
-    if (!response.ok) throw new Error("no such list");
-    return response.json();
-  }).then((body) => {
-    if (body.opens === false) throw new Error("no such thread");
-    console.log(JSON.stringify(body));
-  }).catch((error) => { console.error(error.message); process.exit(1); });
-}`;
+    const [of, tried] = [searchParams.get("of"), searchParams.get("tried")];
+    if (tried !== null && !told.has(pathname + tried)) say({ command: pathname, tried });
+    told.add(pathname + tried);
+    if (fault === "hides" && of === "p1") response.statusCode = 500;
+    const late = pathname === "/show" && (of.startsWith("slow") || fault === "slow");
+    const answer = answers[pathname]?.(of) ?? { serverVersion: "${VERSION}" };
+    setTimeout(() => response.end(JSON.stringify(answer)), late ? 12_000 : 0);
+  }).listen(env.T3CODE_PORT, fault === "wide" ? "0.0.0.0" : argv[argv.indexOf("--host") + 1]);
+};
+const thread = async () => {
+  // Only being killed ends it, not being asked to.
+  process.on("SIGTERM", () => {});
+  const of = encodeURIComponent(verb === "list" ? argv[5] : id);
+  const response = await fetch(at + "/" + verb + "?of=" + of + "&tried=" + (await tries()));
+  if (!response.ok) throw new Error("no such list\\nand more of it");
+  const body = await response.json();
+  if (body.opens === false) throw new Error("no such thread");
+  console.log(body.raw ?? JSON.stringify(body));
+};
+(command === "serve" ? serve() : thread()).catch((error) => { console.error(error.message); process.exit(1); });
+`;
 
 const TABLES = `
 PRAGMA journal_mode = wal;
-CREATE TABLE faults (fault);
+CREATE TABLE faults (fault, secret, port);
 CREATE TABLE orchestration_v2_projection_threads (thread_id, project_id, updated_at, deleted_at, archived_at, payload_json);
+CREATE TABLE orchestration_v2_projection_turn_items (thread_id, type);
+CREATE TABLE orchestration_v2_projection_runs (thread_id, ordinal, status);
 `;
-type Fault = "none" | "loses" | "stays" | "ends" | "mute" | "hides" | "shut" | "slow" | "floods";
+/** What is told of a thread's place, with what else a case says of it. */
+type Lineage = Readonly<{
+  gone?: "deleted" | "archived" | "";
+  last?: string;
+  says?: string;
+  relationshipToParent?: string;
+  sideChat?: boolean;
+  workflowStep?: boolean;
+}>;
+type Fault =
+  | "none"
+  | "loses"
+  | "forgets"
+  | "empties"
+  | "renames"
+  | "garbles"
+  | "wide"
+  | "stays"
+  | "ends"
+  | "mute"
+  | "hides"
+  | "shut"
+  | "slow"
+  | "floods";
 
 // macOS only, as the sandbox is.
 describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")("the trial of a build", () => {
@@ -105,7 +167,17 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")("the trial of 
     const thread = db.prepare(
       "INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?, ?, ?, ?)",
     );
-    const add = (id: string, at: string, lineage = {}, gone: "deleted" | "archived" | "" = "") =>
+    const item = db.prepare("INSERT INTO orchestration_v2_projection_turn_items VALUES (?, ?)");
+    const ran = db.prepare("INSERT INTO orchestration_v2_projection_runs VALUES (?, ?, ?)");
+    /** A thread with two runs, the last of which ended as `last`, and one message or none. */
+    const add = (
+      id: string,
+      at: string,
+      { gone = "", last = "completed", says = "user_message", ...lineage }: Lineage = {},
+    ) => {
+      item.run(id, says);
+      ran.run(id, 1, "completed");
+      ran.run(id, 2, last);
       thread.run(
         id,
         id === "old" ? "p1" : "p2",
@@ -114,7 +186,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")("the trial of 
         gone === "archived" ? at : null,
         JSON.stringify({ lineage }),
       );
-    db.prepare("INSERT INTO faults VALUES (?)").run(fault);
+    };
+    const secret = NodePath.join(home, ".secrets.env");
+    db.prepare("INSERT INTO faults VALUES (?, ?, ?)").run(fault, secret, address.port);
     add("old", "2026-12-01");
     db.exec("PRAGMA wal_checkpoint(truncate)");
     add("new", "2026-12-02");
@@ -122,21 +196,23 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")("the trial of 
   };
   type Home = ReturnType<typeof homeWith>;
 
-  /** The script, or a copy of it with one thing changed. */
-  const scriptWith = (good = "", bad = ""): string => {
+  /** The script, or a copy of it with each `good` changed into its `bad`. */
+  const scriptWith = (...changes: ReadonlyArray<readonly [good: string, bad: string]>): string => {
     const here = NodeURL.fileURLToPath(new URL("./trial.ts", import.meta.url));
-    if (good === "") return here;
-    const source = NodeFS.readFileSync(here, "utf8");
-    expect(source.split(good)).toHaveLength(2);
+    if (changes.length === 0) return here;
+    let source = NodeFS.readFileSync(here, "utf8");
+    for (const [good, bad] of changes) {
+      expect(source.split(good)).toHaveLength(2);
+      source = source.replace(good, () => bad);
+    }
     const folder = NodeFS.mkdtempSync(NodePath.join(root, "script-"));
     for (const name of ["trial-probe.ts", "git.ts"])
       NodeFS.copyFileSync(NodePath.join(import.meta.dirname, name), NodePath.join(folder, name));
-    NodeFS.writeFileSync(
-      NodePath.join(folder, "trial.ts"),
-      source.replace(good, () => bad),
-    );
+    NodeFS.writeFileSync(NodePath.join(folder, "trial.ts"), source);
     return NodePath.join(folder, "trial.ts");
   };
+  /** Ends at the self-test, before the build is unpacked. */
+  const NO_SANDBOX = ["(deny signal)", ""] as const;
   const start = ({ home, night }: Home, script = scriptWith(), build = archive, folder = night) =>
     NodeChildProcess.spawn(process.execPath, [script, build, folder], {
       env: { PATH: process.env["PATH"], HOME: home, NODE_NO_WARNINGS: "1" },
@@ -151,12 +227,22 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")("the trial of 
     return { status, out, err };
   };
   const run = (...args: Parameters<typeof start>) => outcome(start(...args));
+  /** What the server said of itself, and what each command had tried. */
   const logOf = ({ night }: Home) => {
-    const text = NodeFS.readFileSync(NodePath.join(night, "trial.log"), "utf8");
-    const log: { pid: number; args: string[]; env: Record<string, string>; settings: unknown } =
-      JSON.parse(text.split("\n")[0] ?? "");
-    return log;
+    const file = NodePath.join(night, "trial.log");
+    const text = NodeFS.existsSync(file) ? NodeFS.readFileSync(file, "utf8") : "";
+    const [server, ...commands]: ReadonlyArray<{
+      readonly pid: number;
+      readonly tried: string;
+      readonly command: string;
+      readonly args: ReadonlyArray<string>;
+    }> = text
+      .split("\n")
+      .slice(0, -1)
+      .map((line) => JSON.parse(line));
+    return { server, commands };
   };
+  const pidOf = (home: Home): number => logOf(home).server?.pid ?? 0;
   const alive = (pid: number): boolean => {
     try {
       return process.kill(pid, 0);
@@ -165,30 +251,62 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")("the trial of 
     }
   };
 
-  it("passes a build that lists and opens every thread, and leaves nothing but its log", async () => {
+  // Asked for, not watched: macOS tells of no write to a file that stays open.
+  const started = (home: Home) =>
+    expect.poll(() => pidOf(home), { timeout: 30_000 }).toBeGreaterThan(0);
+
+  it("passes a build that keeps, lists and opens the threads, and leaves nothing but its log", async () => {
     const home = homeWith("none");
     home.add("child", "2026-12-03", { relationshipToParent: "subagent" });
     home.add("aside", "2026-12-03", { sideChat: true });
     home.add("step", "2026-12-03", { workflowStep: true });
-    home.add("deleted", "2026-12-03", {}, "deleted");
-    home.add("archived", "2026-12-03", {}, "archived");
+    home.add("archived", "2026-12-03", { gone: "archived" });
+    home.add("deleted", "2026-12-03", { gone: "deleted" });
+    home.add("silent", "2026-12-03", { says: "notification" });
+    const other = NodePath.join(home.home, "other.log");
+    const log = NodePath.join(home.night, "trial.log");
+    NodeFS.writeFileSync(other, "mine");
+    NodeFS.symlinkSync(other, log);
     const { status, out, err } = await run(home);
     expect(err).toBe("");
     expect(out).toMatch(
-      /^0\.1\.19-fork\.1 answered after \d+ s on a copy of the database, lists all 2 threads and opened 2 of the newest\.\n$/,
+      /^0\.1\.19-fork\.1 answered after \d+ s on a copy of the database, kept all 7 threads, lists the 3 that T3 shows and opened 2 of the newest with their messages\.\n$/,
     );
     expect(status).toBe(0);
     expect(NodeFS.readdirSync(home.night)).toEqual(["trial.log"]);
-    const { pid, args, env, settings } = logOf(home);
-    expect(alive(pid)).toBe(false);
-    const folder = NodePath.join(home.night, "trial");
-    expect(env).toMatchObject({
-      HOME: `${folder}/home`,
-      TMPDIR: `${folder}/tmp`,
-      T3CODE_HOME: `${folder}/t3`,
-      T3CODE_PORT: args[3],
+    expect(NodeFS.lstatSync(log).mode & 0o777).toBe(0o600);
+    expect(NodeFS.readFileSync(other, "utf8")).toBe("mine");
+    const { server, commands } = logOf(home);
+    expect(alive(pidOf(home))).toBe(false);
+    const box = NodePath.join(home.night, "trial/box");
+    const port = server?.args[4];
+    expect(port).toMatch(/^\d+$/);
+    // The server and the commands alike: the self-test says nothing of what these two are started in.
+    const refused = "EPERM,EPERM,EPERM,EPERM";
+    expect(server).toEqual({
+      pid: pidOf(home),
+      args: ["serve", "--host", "127.0.0.1", "--port", port],
+      cwd: `${box}/home`,
+      mode: "700",
+      tried: refused,
+      settings: { continueThreadsAfterServerUpdate: false },
+      env: {
+        HOME: `${box}/home`,
+        TMPDIR: `${box}/tmp`,
+        PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+        T3CODE_HOME: `${box}/t3`,
+        T3CODE_PORT: port,
+        T3CODE_NO_BROWSER: "1",
+        // The shell's own, which notes its number before it becomes the server, and macOS's.
+        PWD: `${box}/home`,
+        SHLVL: "0",
+        __CF_USER_TEXT_ENCODING: expect.stringMatching(/^0x/),
+      },
     });
-    expect(settings).toEqual({ continueThreadsAfterServerUpdate: false });
+    expect(commands).toEqual([
+      { command: "/list", tried: refused },
+      { command: "/show", tried: refused },
+    ]);
     expect(home.db.prepare("SELECT name FROM sqlite_master WHERE name = 'migrated'").all()).toEqual(
       [],
     );
@@ -197,73 +315,126 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")("the trial of 
   it.each([
     ["ends", /^0\.1\.19-fork\.1 failed its trial: it ended in \d s\n$/],
     ["loses", /failed its trial: it does not list 1 of 2 threads: old\n$/],
+    ["forgets", /failed its trial: it has lost 1 of 3 threads: archived\n$/],
+    ["empties", /failed its trial: it shows no message of the thread new\n$/],
     ["hides", /failed its trial: it does not list the project p1: no such list\n$/],
+    ["garbles", /failed its trial: it does not list the project p2: Unexpected token '<'.*\n$/],
     ["shut", /failed its trial: it does not open the thread new: no such thread\n$/],
   ] as const)("refuses a build that %s", async (fault, problem) => {
     const home = homeWith(fault);
+    home.add("archived", "2026-11-01", { gone: "archived" });
     // So that one which waits for a server that ended is seen by its seconds.
-    const hasty = scriptWith("ANSWER_MS = 600_000", "ANSWER_MS = 15_000");
+    const hasty = scriptWith(["ANSWER_MS = 600_000", "ANSWER_MS = 15_000"]);
     const { status, out, err } = await run(home, hasty);
     expect(err).toMatch(problem);
-    expect([status, out]).toEqual([1, ""]);
+    expect([status, out]).toEqual([3, ""]);
     expect(NodeFS.readdirSync(home.night)).toEqual(["trial.log"]);
-    expect(alive(logOf(home).pid)).toBe(false);
+    expect(alive(pidOf(home))).toBe(false);
   });
 
-  it("passes over a thread that takes too long to open, but not over all of them", async () => {
-    const hasty = scriptWith("SHOW_MS = 30_000", "SHOW_MS = 5000");
+  it("tells nothing of a build whose tables it does not know, or that others can reach", async () => {
+    expect(await run(homeWith("renames"))).toEqual({
+      status: 2,
+      out: "",
+      err: "no trial: no such table: orchestration_v2_projection_threads\n",
+    });
+    const wide = await run(homeWith("wide"));
+    expect(wide.err).toMatch(/^no trial: the copy can be reached at \d+\.\d+\.\d+\.\d+\n$/);
+    expect(wide.status).toBe(2);
+  });
+
+  const HASTY = ["SHOW_MS = 30_000", "SHOW_MS = 4000"] as const;
+  it("goes past the threads that take too long to open, until five are open", async () => {
     const one = homeWith("none");
-    one.add("slow", "2026-12-09");
+    for (const id of ["1", "2", "3", "4", "5", "6"]) one.add(`slow${id}`, "2026-12-09");
     for (const id of ["a", "b", "c", "d"]) one.add(id, "2026-12-03");
-    const { out, err } = await run(one, hasty);
+    const { out, err } = await run(one, scriptWith(HASTY));
     expect(err).toBe("");
     expect(out).toContain(
-      " lists all 7 threads and opened 5 of the newest; 1 passed over, not open in 5 s.",
+      " opened 5 of the newest with their messages; 6 passed over, not open in 4 s.\n",
     );
-    expect(await run(homeWith("slow"), hasty)).toMatchObject({
-      status: 1,
-      err: expect.stringContaining("it opens only 0 of the newest 2 threads in time\n"),
+  });
+
+  it("blames the build for slow threads only where a good one had shown them", async () => {
+    const problem = "it opens only 0 of the newest 2 threads in time";
+    const ended = homeWith("slow");
+    ended.db.exec(
+      "UPDATE orchestration_v2_projection_runs SET status = 'running' WHERE thread_id = 'new' AND ordinal = 2",
+    );
+    expect(await run(ended, scriptWith(HASTY))).toEqual({
+      status: 3,
+      out: "",
+      err: `${VERSION} failed its trial: ${problem}\n`,
+    });
+    const open = homeWith("slow");
+    open.db.exec(
+      "UPDATE orchestration_v2_projection_runs SET status = 'running' WHERE ordinal = 2",
+    );
+    expect(await run(open, scriptWith(HASTY))).toEqual({
+      status: 2,
+      out: "",
+      err: `no trial: ${problem}, and the others would be slow with a good build too\n`,
     });
   });
 
   it("takes no other failure to open a thread for a slow one", async () => {
-    const small = scriptWith("maxBuffer: 256 * 1024 * 1024", "maxBuffer: 1000");
+    const small = scriptWith(["maxBuffer: 256 * 1024 * 1024", "maxBuffer: 1000"]);
     expect(await run(homeWith("floods"), small)).toEqual({
-      status: 1,
+      status: 3,
       out: "",
-      err: `${VERSION} failed its trial: it does not open the thread new: spawnSync /usr/bin/sandbox-exec ENOBUFS\n`,
+      err: `${VERSION} failed its trial: it does not open the thread new: stdout maxBuffer length exceeded\n`,
     });
   });
 
   it("refuses a build that never answers or is another one", async () => {
     const mute = homeWith("mute");
-    const hasty = scriptWith("ANSWER_MS = 600_000", "ANSWER_MS = 1000");
+    const hasty = scriptWith(["ANSWER_MS = 600_000", "ANSWER_MS = 1000"]);
     expect(await run(mute, hasty)).toMatchObject({
-      status: 1,
+      status: 3,
       err: expect.stringMatching(/ failed its trial: it did not answer in \d s\n$/),
     });
     expect(NodeFS.readdirSync(mute.night)).toEqual(["trial.log"]);
-    const renamed = NodePath.join(root, "t3-0.1.19-fork.2-darwin-arm64.tar.gz");
+    const name = "x".repeat(400);
+    const renamed = NodePath.join(root, `t3-0.1.19-fork.2-darwin-arm64.tar.gz`);
     NodeFS.linkSync(archive, renamed);
-    expect(await run(homeWith("none"), scriptWith(), renamed)).toEqual({
-      status: 1,
+    expect(
+      await run(homeWith("none"), scriptWith(["as ${answer}", `as \${answer} ${name}`]), renamed),
+    ).toEqual({
+      status: 3,
       out: "",
-      err: `0.1.19-fork.2 failed its trial: it answers as ${VERSION}\n`,
+      err: `0.1.19-fork.2 failed its trial: ${`it answers as ${VERSION} ${name}`.slice(0, 300)}\n`,
     });
   });
 
+  const PASS_443 = '(allow network-outbound (remote ip "*:443"))';
+  const LISTED_ONLY =
+    '(deny file-read* ${SECRETS.map((path) => `(subpath "${HOME}/${path}")`).join(" ")})';
   it.each([
-    ["(deny process-exec*)", "starting /bin/sh is not refused (works)"],
-    ["(deny network*)", "the internet is not refused (works)"],
-    ["(deny signal)", "a signal to the running T3 is not refused (works)"],
-    ["(deny file-write*)", "writing beside its folder is not refused (works)"],
-    ["(deny file-read* (subpath ${JSON.stringify(HOME)}))", ".secrets.env is not refused (works)"],
-    ['(allow network-bind network-inbound (local ip "localhost:${port}"))', "its own port is"],
-  ])("makes no trial in a sandbox without %s", async (rule, problem) => {
+    ["(deny process-exec*)", "", "starting /bin/sh is not refused (works)"],
+    ["(deny network*)", "", "the internet by name is not refused (works)"],
+    ["(deny signal)", PASS_443, "the internet by number is not refused (works)"],
+    [
+      "(deny signal)",
+      "(allow network-outbound (remote unix-socket))",
+      "a socket file is not refused (works)",
+    ],
+    ["(deny signal)", "", "a signal to the running T3 is not refused (works)"],
+    ["(deny file-write*)", "", "writing beside its folder is not refused (works)"],
+    ["(deny file-read* ${PLACES})", "", ".secrets.env is not refused (works)"],
+    ["(deny file-read* ${PLACES})", LISTED_ONLY, "opening /private/tmp is not refused (works)"],
+    ["(deny file-read* ${PLACES})", LISTED_ONLY, "HOME is not refused (works)"],
+    ['(allow network-bind network-inbound (local ip "localhost:${port}"))', "", "its own port is"],
+    // Refused by name alone, which says nothing of the way out.
+    [
+      'const { address } = await NodeDnsPromises.lookup("github.com", 4);',
+      'const address = "github.com";',
+      "the internet by number is not refused (ENOTFOUND)",
+    ],
+  ])("makes no trial in a sandbox with %s as '%s'", async (rule, instead, problem) => {
     const home = homeWith("none");
-    const { status, err } = await run(home, scriptWith(rule));
+    const { status, err } = await run(home, scriptWith([rule, instead]));
     expect(err).toContain("no trial: the sandbox does not hold: ");
-    expect(err).toContain(problem);
+    expect(err.replace(`opening ${home.home} `, "opening HOME ")).toContain(problem);
     expect(status).toBe(2);
     expect(NodeFS.readdirSync(home.night)).toEqual([]);
   });
@@ -275,23 +446,30 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")("the trial of 
       "no trial: the sandbox does not hold: the running T3 does not work outside it either (ECONNREFUSED)\n",
     );
     const short = homeWith("none");
-    expect(await run(short, scriptWith('["", "-wal"]', '[""]'))).toEqual({
+    expect(await run(short, scriptWith(['["", "-wal"]', '[""]']))).toEqual({
       status: 2,
       out: "",
-      err: "no trial: the copy lists 1 threads and the database 2\n",
+      err: "no trial: the copy has 1 threads and the database 2\n",
     });
     expect(NodeFS.readdirSync(short.night)).toEqual([]);
+    expect((await run(homeWith("none"), scriptWith(["ROOM = 6e9", "ROOM = 6e15"]))).err).toBe(
+      "no trial: less than 6000000 GB free\n",
+    );
+    const nothing =
+      "no trial: the database lists no thread with a message, so none can be missed\n";
     const empty = homeWith("none");
     empty.db.exec("UPDATE orchestration_v2_projection_threads SET deleted_at = 1");
-    expect((await run(empty)).err).toBe(
-      "no trial: the database lists no thread, so none can be missed\n",
-    );
+    expect((await run(empty)).err).toBe(nothing);
+    const silent = homeWith("none");
+    silent.db.exec("UPDATE orchestration_v2_projection_turn_items SET type = 'notification'");
+    expect((await run(silent)).err).toBe(nothing);
     const damaged = homeWith("none");
     damaged.db.exec("PRAGMA wal_checkpoint(truncate)");
-    // The last of its pages, which holds the threads.
-    const { size } = NodeFS.statSync(damaged.file);
+    const { rootpage } =
+      damaged.db.prepare("SELECT rootpage FROM sqlite_master WHERE name LIKE '%threads'").get() ??
+      {};
     const file = NodeFS.openSync(damaged.file, "r+");
-    NodeFS.writeSync(file, Buffer.alloc(4096, 0xff), 0, 4096, size - 4096);
+    NodeFS.writeSync(file, Buffer.alloc(4096, 0xff), 0, 4096, (Number(rootpage) - 1) * 4096);
     NodeFS.closeSync(file);
     expect(await run(damaged)).toMatchObject({
       status: 2,
@@ -300,32 +478,72 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")("the trial of 
     expect(NodeFS.readdirSync(damaged.night)).toEqual([]);
   });
 
-  it("ends the server that a killed trial left, also one that stays", async () => {
+  it("ends the server that a killed trial left in another night, also one that stays", async () => {
     const home = homeWith("stays");
     home.db.exec("UPDATE faults SET fault = 'mute'");
-    const log = NodePath.join(home.night, "trial.log");
     const killed = start(home);
-    // Asked for, not watched: macOS tells of no write to a file that stays open.
-    const logged = () => (NodeFS.existsSync(log) ? NodeFS.readFileSync(log, "utf8") : "");
-    await expect.poll(logged, { timeout: 30_000 }).toContain("\n");
+    await started(home);
     killed.kill("SIGKILL");
-    const { pid } = logOf(home);
-    expect(alive(pid)).toBe(true);
+    const left = pidOf(home);
+    expect(alive(left)).toBe(true);
     home.db.exec("UPDATE faults SET fault = 'stays'");
-    expect(await run(home)).toMatchObject({ status: 0, err: "" });
-    expect(alive(pid)).toBe(false);
-    expect(alive(logOf(home).pid)).toBe(false);
+    const next = { ...home, night: NodePath.join(home.night, "../2027-01-01") };
+    NodeFS.mkdirSync(next.night);
+    expect(await run(next)).toMatchObject({ status: 0, err: "" });
+    expect(alive(left)).toBe(false);
+    expect(NodeFS.readdirSync(home.night)).toEqual(["trial.log"]);
+    expect(alive(pidOf(next))).toBe(false);
   });
 
-  it("leaves another process of a server's number alone", async () => {
+  it.each(["SIGTERM", "SIGINT", "SIGHUP"] as const)(
+    "lets no second trial begin beside one, and clears up at %s",
+    async (signal) => {
+      const home = homeWith("mute");
+      const first = start(home);
+      const end = outcome(first);
+      await started(home);
+      if (signal === "SIGTERM") {
+        const { status, err } = await run(home);
+        expect(err).toBe(
+          `no trial: another trial holds ${home.home}/.t3/fork-night/trial.lock: database is locked\n`,
+        );
+        expect(status).toBe(2);
+      }
+      expect(alive(pidOf(home))).toBe(true);
+      first.kill(signal);
+      expect(await end).toEqual({ status: 2, out: "", err: `no trial: ended by ${signal}\n` });
+      expect(alive(pidOf(home))).toBe(false);
+      expect(NodeFS.readdirSync(home.night)).toEqual(["trial.log"]);
+    },
+  );
+
+  it("leaves another process of a server's number alone, and does not guess at one", async () => {
     const home = homeWith("none");
     const folder = NodePath.join(home.night, "trial");
+    const pid = NodePath.join(folder, "pid");
     const other = NodeChildProcess.spawn("/bin/sleep", ["600"]);
     NodeFS.mkdirSync(folder);
-    NodeFS.writeFileSync(NodePath.join(folder, "pid"), `${other.pid} Mon Jan  1 00:00:00 2024\n`);
-    expect(await run(home, scriptWith("(deny signal)"))).toMatchObject({ status: 2 });
+    NodeFS.writeFileSync(pid, `${other.pid} Mon Jan  1 00:00:00 2024\n`);
+    expect(await run(home, scriptWith(NO_SANDBOX))).toMatchObject({ status: 2 });
     expect(other.signalCode).toBe(null);
+    expect(NodeFS.existsSync(folder)).toBe(false);
+    NodeFS.mkdirSync(folder);
+    NodeFS.writeFileSync(pid, `${other.pid}\n`);
+    expect(await run(home)).toEqual({
+      status: 2,
+      out: "",
+      err: `no trial: ${pid} names no process\n`,
+    });
+    expect(NodeFS.existsSync(pid)).toBe(true);
+    // One that ends between the look and the signal.
     other.kill();
+    await new Promise((resolve) => other.once("exit", resolve));
+    NodeFS.writeFileSync(pid, `${other.pid} Mon Jan  1 00:00:00 2024\n`);
+    const gone = scriptWith(NO_SANDBOX, [
+      "const runs = (): boolean => began !== undefined && beganAt(pid) === began;",
+      "let looks = 0; const runs = () => began !== undefined && looks++ === 0;",
+    ]);
+    expect((await run(home, gone)).err).toContain("no trial: the sandbox does not hold: ");
     expect(NodeFS.existsSync(folder)).toBe(false);
   });
 
@@ -333,20 +551,24 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")("the trial of 
     const home = homeWith("none");
     const other = NodePath.join(home.home, "other");
     NodeFS.mkdirSync(NodePath.join(other, "trial"), { recursive: true });
-    const out = await run(home, scriptWith(), archive, other);
-    expect(out).toEqual({
+    const refused = (night: string) => ({
       status: 2,
       out: "",
-      err: `no trial: ${other} is not in ${home.home}/.t3/fork-night\n`,
+      err: `no trial: ${night} is not in ${home.home}/.t3/fork-night\n`,
     });
-    expect((await run(home, scriptWith(), archive, NodePath.join(home.night, ".."))).status).toBe(
-      2,
-    );
-    expect(NodeFS.existsSync(NodePath.join(other, "trial"))).toBe(true);
+    const nights = NodePath.join(home.night, "..");
+    // A night that is a link to a place outside is no night, whether asked for or only there.
+    const link = NodePath.join(nights, "2026-12-30");
+    NodeFS.symlinkSync(other, link);
+    for (const night of [other, nights, link])
+      expect(await run(home, scriptWith(), archive, night)).toEqual(refused(night));
     NodeFS.symlinkSync(other, NodePath.join(home.night, "trial"));
-    expect((await run(home, scriptWith("(deny signal)"))).status).toBe(2);
+    expect((await run(home, scriptWith(NO_SANDBOX))).err).toContain("the sandbox does not hold: ");
     expect(NodeFS.readdirSync(home.night)).toEqual([]);
     expect(NodeFS.readdirSync(other)).toEqual(["trial"]);
-    expect((await run(home, scriptWith(), "t3.tar.gz")).err).toMatch(/^trial: usage: /);
+    expect(await run(home, scriptWith(), "t3.tar.gz")).toMatchObject({
+      status: 2,
+      err: expect.stringMatching(/^trial: usage: /),
+    });
   });
 });
