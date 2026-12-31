@@ -78,6 +78,7 @@ import {
 } from "../../test/fakeEnvironment";
 import { applyThemePalette } from "~/themePalette";
 import { useTerminalUiStateStore } from "~/terminalUiStateStore";
+import { openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
 import { getWorkspaceFocusRequestVersion, startWorkspaceFocus } from "~/lib/workspaceFocus";
 import { browserMiniPlayerSource, usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
 import { applyPreviewServerSnapshot, clearThreadPreviewState } from "~/previewStateStore";
@@ -968,6 +969,22 @@ it("a page load at / shows the catch-up page, and every later / opens a draft", 
   await userEvent.keyboard("{ControlOrMeta>}{Shift>}u{/Shift}{/ControlOrMeta}");
   await vi.waitFor(() => expect(router.state.location.pathname).toBe("/catch-up"));
   await vi.waitFor(() => expect(uses.counted()).toEqual({ "catch-up-open": 1 }));
+});
+
+it("the page's key pressed in a thread pop-out opens it in the main window", async () => {
+  const thread = threadWithHistory("thread-catch-up-popout", 1);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  using _environment = installFakeEnvironment([thread]);
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  expect(await openThreadPopout(threadRef, () => import("./threadPopoutChat"))).toBe(true);
+  const popout = threadPopoutWindow(threadRef) as typeof window;
+  await vi.waitFor(() => expect(popout.document.querySelector("[contenteditable]")).not.toBeNull());
+
+  const mod = navigator.platform.startsWith("Mac") ? "metaKey" : "ctrlKey";
+  const chord = { key: "u", code: "KeyU", shiftKey: true, [mod]: true, cancelable: true };
+  await act(() => void popout.dispatchEvent(new popout.KeyboardEvent("keydown", chord)));
+  await vi.waitFor(() => expect(app.router.state.location.pathname).toBe("/catch-up"));
 });
 
 const decodeReading = Schema.decodeUnknownSync(CatchUpReading);

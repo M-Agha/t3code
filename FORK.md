@@ -258,6 +258,7 @@ reasons are the ones they accepted.
 | `(fork) test: a sheet that a key closes leaves the focus nowhere, too`                                | Tundra on the phone           |
 | `(fork) phone: each search after a lost control knows its own area`                                   | Tundra on the phone           |
 | `(fork) settings: search finds our rows by a heading among their own words`                           | Workflow notifications        |
+| `(fork) catch up: the pop-out's key joins the loop, and upstream's list is upstream's again`          | The catch-up page             |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -4789,7 +4790,9 @@ speed up my flow"). One page answers it from stored data; it starts no agent tur
 - **Seams in upstream files:** `_chat.index.tsx`, `routeTree.gen.ts` (generated), `keybindings.ts` in
   contracts and shared, `promptLinks.ts`, `commandPaletteCommands.ts`, `CommandPalette.tsx`
   (one call: the rows are in the fork's `forkPaletteActions.tsx`), `KeybindingsSettings.logic.ts`,
-  `ThreadPopoutHost.tsx`, `SidebarChrome.tsx` (one line: the buttons are in the fork's
+  `ThreadPopoutHost.tsx` (`catchUp.open` in the loop over upstream's `MAIN_WINDOW_COMMANDS`, which stays
+  upstream's; held by "the page's key pressed in a thread pop-out …" in `ChatView.fork.browser.test.tsx`),
+  `SidebarChrome.tsx` (one line: the buttons are in the fork's
   `ForkUtilityItems.tsx`), `AppRoot.tsx`; `ws.ts`,
   `server.ts`, `RpcAuthorization.ts`, `RpcInstrumentation.ts`, `rpc.ts`, `clientRpcPermissions.ts`,
   `packages/contracts/package.json`, `packages/client-runtime/src/state/server.ts` and `src/rpc/client.ts`;

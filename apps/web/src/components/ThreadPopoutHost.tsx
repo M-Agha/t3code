@@ -76,7 +76,6 @@ const MAIN_WINDOW_COMMANDS = [
   "chat.newLocal",
   "chat.newWithoutProject",
   "usage.open",
-  "catchUp.open",
   "theme.select",
   "themeEditor.toggle",
 ] as const satisfies ReadonlyArray<KeybindingCommand>;
@@ -87,7 +86,8 @@ const MAIN_WINDOW_COMMANDS = [
  */
 function startPopoutWindow(view: Window): () => void {
   const commands: CommandHandlers = {};
-  for (const command of MAIN_WINDOW_COMMANDS) {
+  for (const command of [...MAIN_WINDOW_COMMANDS, "catchUp.open" as const]) {
+    // Fork (Catch up)
     commands[command] = (event) => {
       if (!runMainWindowCommand(command, event)) return false;
       void window.desktopBridge?.revealWindow();
