@@ -402,6 +402,7 @@ reasons are the ones they accepted.
 | `(fork) overnight: what lands while the gate waits is told as that, and not in verify's recipe`       | Merging upstream              |
 | `(fork) test: which side's edit went is held by a case, and so is a morning's job never loaded`       | Merging upstream              |
 | `(fork) morning: one pure function decides a tick, and an open install has a file of its own`         | Merging upstream              |
+| `(fork) morning: a walk test holds the rules over seeded random histories of a model Mac`             | Merging upstream              |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -6925,6 +6926,10 @@ call of `scripts/fork/overnight.ts`. The second is `scripts/fork/morning.ts`, ru
   the ticks told of it; the page of every change; and `trial.log`, which can quote the owner's words. It is
   deleted after 30 days. A trial's leftovers go at the next tick, but not under a night that still runs,
   nor while a trial holds the nights' lock.
+- **The walk test** (`morningWalk.test.ts`) runs the rules over seeded random histories of ticks, kills,
+  installers, an owner and a T3 that does not answer, against a small model of the Mac, and names the seed
+  of a failure: `MORNING_WALK_SEED=<n>` runs that one again, `MORNING_WALK_LOG=<lines>` shows more of it.
+  `morning.test.ts` holds the script to what the rules decide, in a sandbox home.
 
 | It fails or is killed at | What the morning does                                                                                                                   |
 | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |

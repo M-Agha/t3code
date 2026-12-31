@@ -1,0 +1,893 @@
+// Fork-only. morningRules.ts over long made-up histories of a Mac: ticks at any hour, sleeps, a kill
+// between any two writes, installers that end in every way, an owner, a T3 that takes no message, nights
+// and the claim. After every step the rules of FORK.md, "The overnight run", are held against what the
+// model knows to be so. A failure names its seed: MORNING_WALK_SEED=<seed> runs that history alone.
+import { expect, it } from "vite-plus/test";
+
+import {
+  type Facts,
+  type Install,
+  type Io,
+  isForeign,
+  type Letter,
+  type Morning,
+  plainOf,
+  type Result,
+  tick,
+} from "./morningRules.ts";
+import type { Night } from "./nights.ts";
+
+const SEEDS = 400;
+const STEPS = 300;
+const DAY = 86400;
+const at = (hour: number, minute = 0): number => hour * 3600 + minute * 60;
+const versionOf = (n: number): string => `0.1.19-fork.20270101.${7000 + n}.1`;
+const numberOf = (version: string): number => Number(version.split(".").at(-2)) - 7000;
+const commitOf = (n: number): string => `c${n}`;
+const FOREIGN = "0.1.19-fork.20270101.6000.1";
+
+/** How a try of an install ended, in the model's own knowledge. */
+interface Series {
+  /** Starts that were noted on the disk, the jobs that came of them, and those that a kill or a signal ended. */
+  attempts: number;
+  jobs: number;
+  cuts: number;
+  /** A job put the build in. */
+  wentIn: boolean;
+  /** How its last job ended where that says something of the build. */
+  final: "in" | "back" | "half" | "idle" | null;
+  /** What ran before it, and the names that its jobs lost. */
+  from: number;
+  lost: string[];
+  /** Nothing was half in when its end was noted, so what is gone could be read. */
+  calm: boolean;
+  told: number;
+  resent: number;
+}
+interface Thread {
+  supervised: boolean;
+  pending: boolean;
+  shown: boolean;
+}
+const KILL = new Error("killed");
+/** What the histories came to, counted: a walk that reaches nothing holds nothing. */
+const seen = new Map<string, number>();
+const count = (what: string): void => void seen.set(what, (seen.get(what) ?? 0) + 1);
+
+const walk = (seed: number, steps: number): void => {
+  // mulberry32.
+  let bits = seed;
+  const random = (): number => {
+    bits = (bits + 0x6d2b79f5) | 0;
+    let t = Math.imul(bits ^ (bits >>> 15), 1 | bits);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const chance = (share: number): boolean => random() < share;
+  const pick = <A>(items: ReadonlyArray<A>): A => items[Math.floor(random() * items.length)] as A;
+  const log: string[] = [];
+  const fail = (message: string): never => {
+    throw new Error(
+      `seed ${seed}: ${message}\n${log.slice(-Number(process.env["MORNING_WALK_LOG"] ?? 25)).join("\n")}`,
+    );
+  };
+  const hold = (holds: boolean, message: string): void => {
+    if (!holds) fail(message);
+  };
+
+  // The clock: a night is named by the day whose evening it begins on.
+  let clock = 10 * DAY + at(20);
+  const minute = (): number => clock % DAY;
+  const isQuiet = (): boolean =>
+    (minute() >= at(3, 25) && minute() < at(3, 37)) ||
+    (minute() >= at(6, 25) && minute() < at(6, 37));
+  const inWindow = (): boolean => minute() >= at(6, 40) && minute() < at(10);
+  const isOver = (): boolean => minute() >= at(10) && minute() < at(22);
+  const nightAt = (time: number): string =>
+    `n${String(Math.floor((time - at(22)) / DAY)).padStart(4, "0")}`;
+  const tonight = (): string => nightAt(clock);
+
+  // The disk of the nights.
+  const disk = {
+    install: null as Install | null,
+    last: "",
+    undone: "",
+    told: "",
+    mornings: {} as Record<string, Morning>,
+    down: null as string | null,
+    tickAt: null as number | null,
+  };
+  // T3, its installer, and who is signed in.
+  let running = 0;
+  let previous: number | null = null;
+  let maxRan = 0;
+  let run: string | null = null;
+  let stopped = false;
+  let unfinishedSince = 0;
+  let toldUnfinished = -1;
+  let result: Result | null = null;
+  let job: { n: number; pid: number } | null = null;
+  let pids = 100;
+  let names = ["the setting a", "the setting b", "the key k.bin", "the sign-in of Phone s1"];
+  const candidates = new Map<
+    number,
+    { pushed: boolean; archive: "same" | "gone"; side: boolean }
+  >();
+  let next = 3;
+  const series = new Map<number, Series>();
+  const owed = new Map<number, { kind: string; since: number }>();
+  const byHand = new Set<number>();
+  const barred = new Set<number>();
+  const handTold = new Map<number, { told: number; resent: number }>();
+  // T3's threads and what the owner set.
+  let t3up = true;
+  let githubUp = true;
+  let refuses = false;
+  let supervised = true;
+  let land = true;
+  const threads = new Map<string, Thread>();
+  // The nights and the claim on origin.
+  const nights = new Map<string, { night: Night | null; status: string; due: boolean }>();
+  let claim: { run: string; upgrading: boolean; unproven: number | null } | null = null;
+  let runs = 0;
+  /** The last tick that ran to its end between 06:40 and 10:00. */
+  let windowTick = -1;
+  /** The last tick that found an older build running than one that ran. */
+  let backTick = -1;
+
+  const unfinished = (): boolean => run !== null || stopped;
+  const calm = (): boolean => job === null && !unfinished();
+  const nightIsOver = (name: string): boolean => {
+    const one = nights.get(name);
+    return (
+      name !== tonight() ||
+      isOver() ||
+      (one?.night != null &&
+        (one.night.state !== "running" || !["running", "waiting"].includes(one.status)))
+    );
+  };
+  const oursOver = (): string[] =>
+    [...nights].flatMap(([name, { night }]) =>
+      night !== null && name <= tonight() && nightIsOver(name) ? [night.run] : [],
+    );
+
+  const factsOf = (): Facts => ({
+    now: clock,
+    quiet: isQuiet(),
+    window: inWindow(),
+    over: isOver(),
+    opens: clock - minute() + at(6, 40),
+    closes: clock - minute() + at(10),
+    lastTick: disk.tickAt,
+    land,
+    alive: job !== null,
+    result,
+    run,
+    stopped,
+    running: versionOf(running),
+    runningCommit: commitOf(running),
+    previous: previous === null ? "" : versionOf(previous),
+    previousCommit: previous === null ? undefined : commitOf(previous),
+    candidates: [...candidates]
+      .toSorted(([one], [other]) => one - other)
+      .map(([n, { pushed, archive, side }]) => ({
+        commit: commitOf(n),
+        version: versionOf(n),
+        sha256: "s",
+        pushed,
+        hasRunning: !side && n >= running,
+        inRunning: !side && n <= running,
+        archive,
+      })),
+    fetched: githubUp,
+    // With T3 half in, its database may be one that nobody can read.
+    get kept() {
+      if (unfinished()) fail("asks who is signed in while T3 is half in");
+      return names.map((name) => ({ name }));
+    },
+    get names() {
+      if (unfinished()) fail("asks who is signed in while T3 is half in");
+      return names;
+    },
+    supervised,
+    nights: [tonight()]
+      .concat(
+        [...new Set([...nights.keys(), ...Object.keys(disk.mornings)])]
+          .filter((name) => name < tonight())
+          .toSorted()
+          .toReversed(),
+      )
+      .map((name) => {
+        const one = nights.get(name);
+        const thread = threads.get(disk.mornings[name]?.thread ?? "");
+        return {
+          name,
+          current: name === tonight(),
+          due: one?.due ?? false,
+          night: one?.night ?? null,
+          runStatus: one?.status ?? "running",
+          moved: false,
+          off: [],
+          thread:
+            thread === undefined || !thread.shown
+              ? null
+              : { supervised: thread.supervised, pending: thread.pending },
+        };
+      }),
+  });
+
+  /** Holds a line that was said against what is so. */
+  const holdLine = (letter: Letter, kind: string, text: string, tail: string | undefined): void => {
+    const install = disk.install;
+    const n = install === null ? -1 : numberOf(install.build.version);
+    const its = series.get(n);
+    const names_ = `build ${7000 + running}`;
+    const said = `"${text}${tail === undefined ? "" : `. ${tail}`}"`;
+    const runsLine = (): void => {
+      if (unfinished()) return hold(tail?.includes("T3 is not as it was") === true, said);
+      hold(
+        tail?.includes(`${names_.replace("b", "B")} runs`) === true,
+        `${said}, but ${names_} runs`,
+      );
+      hold(
+        tail?.includes("as before") === (running === its?.from),
+        `${said}, with ${its?.from} before`,
+      );
+      hold(running !== n, `${said}, but it runs`);
+      hold(its?.wentIn !== true, `${said}, but it went in`);
+    };
+    switch (kind) {
+      case "in":
+        hold(its?.wentIn === true, `${said}, but no job put it in`);
+        return hold(text.includes("is in since") === (running === n), `${said}, with ${names_}`);
+      case "found":
+        hold(its?.wentIn === true || byHand.has(n), `${said}, but it never ran`);
+        return hold(text.includes("runs, though") === (running === n), `${said}, with ${names_}`);
+      case "hand":
+        return hold(byHand.has(n) && its?.wentIn !== true, `${said}, but no hand put it in`);
+      case "back":
+        hold(its?.final === "back" || its?.final === "half", `${said}, but it ended ${its?.final}`);
+        return runsLine();
+      case "half":
+        return hold(
+          its?.final === "half" || its?.final === "back",
+          `${said}, but it ended ${its?.final}`,
+        );
+      case "left":
+      case "kept":
+        hold((its?.cuts ?? 0) > 0 || (its?.attempts ?? 0) > 1, `${said}, but nothing cut it off`);
+        return runsLine();
+      case "gone":
+        return hold(
+          install !== null && install.ended?.gone.every((name) => !names.includes(name)) === true,
+          `${said}, but it is there`,
+        );
+      case "cut":
+      case "stuck":
+        hold((its?.cuts ?? 0) > 0 || (its?.attempts ?? 0) > 1, `${said}, but nothing cut it off`);
+        return hold(
+          its !== undefined && its.final !== "back" && its.final !== "idle",
+          `${said}, but it ended ${its?.final}`,
+        );
+      case "unfinished":
+        return hold(unfinished() && job === null, `${said}, but nothing is unfinished`);
+      case "go":
+      case "waits": {
+        const [newest = -1] = [...candidates.keys()].toSorted((one, other) => other - one);
+        hold(text.startsWith(`Build ${7000 + newest} `), `${said}, but ${newest} is the newest`);
+        if (kind === "go") return hold(!land && candidates.get(newest)?.pushed === false, said);
+        hold(isOver(), `${said}, before 10:00`);
+        if (text.includes("did not run from 06:40"))
+          hold(
+            windowTick < clock - minute() + at(6, 40),
+            `${said}, but a tick ran at ${windowTick}`,
+          );
+        // A reason is the morning's: what a tick found between 06:40 and 10:00.
+        if (text.includes("you went back"))
+          hold(backTick >= clock - minute() + at(6, 40), `${said}, but nobody went back`);
+        if (text.includes("no night puts it in again")) hold(barred.has(newest), said);
+        return;
+      }
+      case "night": {
+        const one = nights.get(letter.night);
+        if (text.includes("did not start"))
+          return hold(one?.night == null && one?.due === true && letter.night === tonight(), said);
+        if (text.includes("left a question")) return hold(one?.night?.question !== undefined, said);
+        hold(one?.night != null && !["candidate", "nothing"].includes(one.night.state), said);
+        if (text.includes("was not ready by 10:00"))
+          hold(one?.night?.state === "running" && nightIsOver(letter.night), said);
+        return;
+      }
+      default:
+        return;
+    }
+  };
+
+  // One tick, with a kill before its `budget`th write.
+  let budget = Infinity;
+  let refusedNow = 0;
+  let startedNow = false;
+  let askedToStart = false;
+  let lastSent: { resent: number } | null = null;
+  /** What GitHub was last asked to let go, once that is noted; and what it is asked in this tick. */
+  let released: string | null = null;
+  let releasing: string | null = null;
+  /** The kill comes before the note of the first letter that T3 takes. */
+  let killsAfterSend = false;
+  const step = (name: string): void => {
+    if (budget-- <= 0) {
+      if (lastSent !== null) lastSent.resent++;
+      count(lastSent === null ? "a kill" : "a kill between a letter and its note");
+      throw KILL;
+    }
+    if (name !== "writeMorning") lastSent = null;
+    log.push(`    ${name}`);
+  };
+  const io: Io = {
+    writeInstall: (install) => {
+      step("writeInstall");
+      if (install !== null && install.tries > 0) {
+        const n = numberOf(install.build.version);
+        const fresh: Series = {
+          attempts: 0,
+          jobs: 0,
+          cuts: 0,
+          wentIn: false,
+          final: null,
+          from: running,
+          lost: [],
+          calm: false,
+          told: 0,
+          resent: 0,
+        };
+        const was = disk.install;
+        const old = series.get(n);
+        // A first try, and not the same note written once more: another build, another moment, or a job
+        // of the old one that ended since.
+        const first =
+          install.tries === 1 &&
+          install.ended === undefined &&
+          (was === null ||
+            was.build.commit !== install.build.commit ||
+            was.at !== install.at ||
+            was.tries !== 1 ||
+            old === undefined ||
+            old.final !== null ||
+            old.cuts > 0);
+        if (first) series.set(n, fresh);
+        const its = series.get(n) ?? fail(`an install of ${n} that never began is noted`);
+        if (its === fresh || install.tries > (was?.tries ?? 0)) its.attempts++;
+        if (install.ended !== undefined && disk.install?.ended === undefined)
+          its.calm = !unfinished();
+      }
+      disk.install = install;
+    },
+    writeWord: (name, text) => {
+      step(`writeWord ${name} ${text}`);
+      if (name === "undone" && text !== disk.undone) {
+        const n = Number(text.slice(1));
+        const its = series.get(n);
+        hold(
+          its !== undefined && (its.final === "back" || its.final === "half" || its.attempts >= 3),
+          `${text} is barred, though its installs were cut off ${its?.cuts} times in ${its?.attempts} starts and ended ${its?.final}`,
+        );
+        barred.add(n);
+      }
+      disk[name] = text;
+    },
+    writeMorning: (night, morning) => {
+      step("writeMorning");
+      if (releasing !== null) released = releasing;
+      releasing = null;
+      lastSent = null;
+      disk.mornings[night] = morning;
+    },
+    writeDown: (text) => {
+      step(`writeDown ${text === null ? "null" : "…"}`);
+      if (text === null)
+        hold(
+          refusedNow === 0 && disk.install?.ended === undefined,
+          "t3-down went while something was owed",
+        );
+      disk.down = text;
+    },
+    drop: (commit) => {
+      step(`drop ${commit}`);
+      candidates.delete(Number(commit.slice(1)));
+    },
+    start: ({ build }) => {
+      step(`start ${build.version}`);
+      const n = numberOf(build.version);
+      const its = series.get(n) ?? fail(`${n} starts with no note of it on the disk`);
+      hold(!isQuiet(), `${n} starts in a quiet window`);
+      hold(!barred.has(n), `${n} starts, though no night puts it in again`);
+      hold(job === null, `${n} starts beside an installer`);
+      // One more start is for an install that was cut off, or whose last start never came about.
+      const again = its.final === null && (its.cuts > 0 || its.attempts - 1 > its.jobs);
+      if (!again) {
+        hold(inWindow(), `a first try of ${n} outside 06:40 to 10:00`);
+        hold(
+          running >= maxRan,
+          `${n} starts, though the owner went back from ${maxRan} to ${running}`,
+        );
+        hold(
+          candidates.get(n)?.pushed === true && githubUp,
+          `${n} starts, and fork/main has it not`,
+        );
+      } else
+        hold(
+          unfinished() || running === n || running >= maxRan,
+          `${n} starts again, though the owner went back`,
+        );
+      count(its.attempts === 1 ? "a first start" : "a start again");
+      askedToStart = true;
+      if (refuses) return "the installer refused";
+      job = { n, pid: pids++ };
+      its.jobs++;
+      startedNow = true;
+      return null;
+    },
+    send: (letter, to) => {
+      step(`send ${letter.kinds.join(",")} to ${to.thread ?? "a new thread"}`);
+      hold(
+        disk.down?.includes(plainOf(letter)) === true,
+        "a letter is sent that t3-down did not say first",
+      );
+      const thread = to.thread === null ? undefined : threads.get(to.thread);
+      if (to.thread !== null) {
+        hold(thread?.shown === true, `a letter to ${to.thread}, which T3 does not show`);
+        hold(thread?.pending === false, `a letter to ${to.thread}, which waits for an answer`);
+      }
+      const asks = thread?.supervised ?? supervised;
+      hold(!to.full || asks, "someone else's words for an agent that acts unasked");
+      hold(
+        thread === undefined || asks || !isForeign(letter) || !supervised,
+        "a thread that was not made on Supervised gets someone else's words",
+      );
+      if (!t3up) {
+        refusedNow++;
+        return { refused: "T3 does not answer" };
+      }
+      for (const line of [...letter.install, ...(letter.went === null ? [] : [letter.went])]) {
+        holdLine(letter, line.kind, line.text, line.tail);
+        count(line.kind);
+      }
+      if (letter.night !== tonight()) count("an earlier night");
+      if (to.thread === null && disk.mornings[letter.night]?.thread !== undefined)
+        count("a second thread");
+      if (
+        letter.install.some(({ kind }) =>
+          ["half", "cut", "stuck", "unfinished", "left", "kept", "back"].includes(kind),
+        )
+      )
+        toldUnfinished = clock;
+      if (letter.end) {
+        const install = disk.install ?? fail("an end is told with no install on the disk");
+        const n = numberOf(install.build.version);
+        if (install.ended === undefined) fail("an end is told that is not noted");
+        const ends = ["in", "hand", "found", "back", "half", "left", "kept"];
+        const kind = letter.install.find((line) => ends.includes(line.kind))?.kind ?? "";
+        const due = owed.get(n);
+        if (due !== undefined)
+          hold(due.kind === kind, `${n} ended ${due.kind} and is told as ${kind}`);
+        owed.delete(n);
+        const its = series.get(n);
+        if (kind === "hand") {
+          const hand = handTold.get(n) ?? { told: 0, resent: 0 };
+          handTold.set(n, hand);
+          hand.told++;
+          hold(hand.told <= 1 + hand.resent, `${n} by hand is told ${hand.told} times`);
+          lastSent = hand;
+        } else if (its !== undefined) {
+          its.told++;
+          hold(its.told <= 1 + its.resent, `the end of ${n} is told ${its.told} times`);
+          const gone = letter.install.find((line) => line.kind === "gone")?.text ?? "";
+          if (its.calm)
+            for (const name of its.lost)
+              hold(
+                gone.includes(name),
+                `${name} is gone since the install of ${n}, and nobody is told`,
+              );
+          lastSent = its;
+        }
+      }
+      if (killsAfterSend) budget = 0;
+      const id = to.thread ?? `t${threads.size + 1}`;
+      if (to.thread === null) threads.set(id, { supervised, pending: false, shown: true });
+      return { thread: id, listed: to.full && letter.range != null };
+    },
+    release: (ours, proof) => {
+      step(`release ${ours.join(",")} with ${proof}`);
+      const over = oursOver();
+      for (const one of ours)
+        hold(over.includes(one), `the claim of ${one} is let go, and its night is not over`);
+      hold(proof === "" || (proof === versionOf(running) && calm()), `${proof} proves nothing now`);
+      // Once for a night and a version: a second time only where the note of the first was lost.
+      const asked = `${ours.join(",")} with ${proof}`;
+      hold(asked !== released, `GitHub is asked a second time to let go ${asked}`);
+      if (!githubUp) return false;
+      releasing = asked;
+      if (claim !== null && ours.includes(claim.run)) count("a claim let go");
+      if (claim !== null && ours.includes(claim.run))
+        claim =
+          claim.unproven === null || (proof !== "" && claim.unproven <= running)
+            ? null
+            : { ...claim, upgrading: false };
+      return true;
+    },
+  };
+
+  const doTick = (kill: number): void => {
+    const began = { alive: job !== null, quiet: isQuiet(), down: disk.down };
+    if (running < maxRan) backTick = clock;
+    budget = kill;
+    refusedNow = 0;
+    startedNow = false;
+    askedToStart = false;
+    lastSent = null;
+    releasing = null;
+    const before = { ...disk, mornings: { ...disk.mornings } };
+    let ended = true;
+    try {
+      tick(factsOf(), before, io);
+    } catch (error) {
+      if (error !== KILL) throw error;
+      ended = false;
+      log.push("    killed");
+    }
+    hold(
+      disk.install?.ended === undefined || disk.down !== null,
+      "an end is noted and not told, and t3-down says nothing",
+    );
+    if (!ended) return;
+    disk.tickAt = clock;
+    if (inWindow()) windowTick = clock;
+    hold(
+      refusedNow > 0 === (disk.down !== null),
+      `t3-down is ${disk.down}, with ${refusedNow} letters refused`,
+    );
+    if (!t3up) return;
+    hold(disk.install?.ended === undefined, "T3 took messages, and an end is still not told");
+    if (!began.alive)
+      for (const [n, { kind, since }] of owed)
+        hold(since >= clock, `${n} ended ${kind}, T3 takes messages, and nobody is told`);
+    for (const [name, { night }] of nights)
+      if (name < tonight() && night?.state === "held")
+        hold(
+          disk.mornings[name]?.said?.includes("night") === true,
+          `${name} was held back, and nobody is told`,
+        );
+    // Each night says it once, however often it comes about.
+    const saidTonight = (disk.mornings[tonight()]?.said ?? []).some((kind) =>
+      ["cut", "stuck", "unfinished"].includes(kind),
+    );
+    if (unfinished() && !began.alive && !began.quiet && !startedNow)
+      hold(
+        toldUnfinished >= unfinishedSince || saidTonight,
+        "T3 is half in, no installer works, and nobody was told",
+      );
+    if (claim !== null && githubUp && oursOver().includes(claim.run)) {
+      hold(!claim.upgrading, `the night of ${claim.run} is over and holds its claim`);
+      hold(
+        // A tick that starts an install proves nothing, even where the installer refused.
+        claim.unproven === null || !calm() || askedToStart || claim.unproven > running,
+        `${claim.unproven} runs here and is still named as not proved`,
+      );
+    }
+  };
+
+  /** An installer's job ends, in one of the ways it can. */
+  const endJob = (): void => {
+    if (job === null) return;
+    const { n, pid } = job;
+    const its = series.get(n) ?? fail("a job without a series");
+    job = null;
+    const was = running;
+    const lose = (): void => {
+      const name = pick(names);
+      if (!chance(0.3) || names.length < 2) return;
+      names = names.filter((one) => one !== name);
+      its.lost.push(name);
+    };
+    const write = (outcome: Result["outcome"], more: Partial<Result> = {}): void => {
+      result = {
+        outcome,
+        reason: "it said so",
+        to: versionOf(n),
+        at: clock,
+        pid,
+        touched: true,
+        notes: [],
+        ...more,
+      };
+    };
+    const goIn = (): void => {
+      if (running !== n) previous = running;
+      running = n;
+      maxRan = Math.max(maxRan, n);
+      its.wentIn = true;
+      run = null;
+      stopped = false;
+    };
+    const half = (): void => {
+      if (!unfinished()) unfinishedSince = clock;
+      its.wentIn = false;
+      run = versionOf(n);
+      if (chance(0.5)) running = n;
+      else if (running === n) running = its.from;
+    };
+    const way = pick(["in", "in", "in", "back", "idle", "half", "kill", "kill", "term", "term"]);
+    log.push(`  the job of ${n} ends: ${way}`);
+    // One that finds T3 half in puts that right first, or fails at it.
+    const stuck = unfinished();
+    switch (way) {
+      case "in":
+        goIn();
+        lose();
+        write("SUCCESS", { reason: `installed ${versionOf(n)}; our screens show` });
+        its.final = "in";
+        owed.set(n, { kind: "in", since: clock });
+        return;
+      case "back":
+      case "idle":
+        if (stuck || way === "back") {
+          if (stuck && chance(0.5)) {
+            half();
+            write("FAILED");
+            its.final = "half";
+            owed.set(n, { kind: "half", since: clock });
+          } else {
+            run = null;
+            stopped = false;
+            if (running === n && !its.wentIn) running = its.from;
+            lose();
+            write("FAILED");
+            its.final = running === n ? "in" : "back";
+            owed.set(n, { kind: running === n ? "found" : "back", since: clock });
+          }
+          if (its.final !== "in") barred.add(n);
+          return;
+        }
+        write("FAILED", { reason: "T3 was in use", touched: false });
+        its.final = its.wentIn ? "in" : "idle";
+        return;
+      case "half":
+        half();
+        write("FAILED");
+        its.final = "half";
+        barred.add(n);
+        owed.set(n, { kind: "half", since: clock });
+        return;
+      case "kill": {
+        its.cuts++;
+        const point = pick(["nothing", "began", "middle", "end"]);
+        if (point === "nothing") return;
+        write("RUNNING", { reason: "" });
+        if (point === "middle") {
+          half();
+          lose();
+        } else if (point === "end") goIn();
+        return;
+      }
+      default:
+        its.cuts++;
+        write("FAILED", { reason: "stopped before it finished", signal: "TERM" });
+        if (chance(0.3)) half();
+        else if (stuck) {
+          run = null;
+          stopped = false;
+          if (running === n && !its.wentIn) running = was === n ? its.from : was;
+        }
+    }
+  };
+
+  const hour = (): string =>
+    `${nightAt(clock)} ${String(Math.floor(minute() / 3600)).padStart(2, "0")}:${String(Math.floor((minute() % 3600) / 60)).padStart(2, "0")}`;
+  const events: ReadonlyArray<readonly [number, () => void]> = [
+    [34, () => doTick(Infinity)],
+    [5, () => doTick(Math.floor(random() * 9))],
+    [
+      2,
+      () => {
+        killsAfterSend = true;
+        doTick(Infinity);
+        killsAfterSend = false;
+      },
+    ],
+    [
+      12,
+      () => {
+        clock += pick([600, 600, 600, 600, 600, 600, 1200, 3600, 3 * 3600, 9 * 3600, 26 * 3600]);
+        log.push(`  ${hour()}`);
+      },
+    ],
+    [
+      5,
+      () => {
+        // To the next morning, or to the end of the day.
+        const to = chance(0.8) ? at(6, 40) + pick([0, 0, 600, 3600]) : at(21, 50);
+        clock += ((to - minute() + DAY - 1) % DAY) + 1;
+        log.push(`  ${hour()}`);
+      },
+    ],
+    [10, endJob],
+    [
+      6,
+      () => {
+        // A night leaves a build, newer than all or, now and then, older than what runs, or off its line.
+        const older =
+          chance(0.12) && running > 0 && !candidates.has(running - 1) && !series.has(running - 1);
+        // Or the one that no night puts in again: its folder is there once more.
+        const undone = Number(disk.undone.slice(1));
+        const again = chance(0.15) && disk.undone !== "" && undone > maxRan;
+        const n = again ? undone : older ? running - 1 : (next += 3);
+        candidates.set(n, {
+          pushed: chance(0.9),
+          archive: chance(0.97) ? "same" : "gone",
+          side: !older && chance(0.05),
+        });
+        nights.set(tonight(), {
+          night: { state: "candidate", step: "candidate", run: `r${++runs}` },
+          status: "completed",
+          due: true,
+        });
+        log.push(`  a night leaves ${n}`);
+      },
+    ],
+    [
+      1,
+      () => {
+        // The owner installs by hand: a build that waits, or one of their own.
+        if (!calm()) return;
+        const waits = [...candidates.keys()].filter(
+          (n) => n > maxRan && candidates.get(n)?.side === false,
+        );
+        const n = waits.length > 0 && chance(0.6) ? pick(waits) : (next += 3);
+        if (candidates.has(n)) byHand.add(n);
+        if (owed.has(n)) owed.set(n, { kind: "found", since: clock });
+        previous = running;
+        running = n;
+        maxRan = Math.max(maxRan, n);
+        log.push(`  the owner installs ${n}`);
+      },
+    ],
+    [
+      2,
+      () => {
+        // The owner goes back to the build before, or forward to it again.
+        if (!calm() || previous === null) return;
+        [running, previous] = [previous, running];
+        log.push(`  the owner goes to ${running}`);
+      },
+    ],
+    [
+      4,
+      () => {
+        // What is off comes right again, more often than something goes off.
+        const what = pick([
+          "all",
+          "all",
+          "all",
+          "t3",
+          "t3",
+          "github",
+          "refuses",
+          "refuses",
+          "supervised",
+          "land",
+        ] as const);
+        if (what === "all") {
+          [t3up, githubUp, refuses, supervised, land] = [true, true, false, true, true];
+          for (const one of candidates.values()) one.pushed = true;
+        } else if (what === "t3") t3up = !t3up;
+        else if (what === "github") githubUp = !githubUp;
+        else if (what === "refuses") refuses = !refuses;
+        else if (what === "supervised") supervised = !supervised;
+        else land = !land;
+        log.push(
+          `  ${what}: T3 ${t3up}, GitHub ${githubUp}, installer refuses ${refuses}, Supervised ${supervised}, land ${land}`,
+        );
+      },
+    ],
+    [
+      3,
+      () => {
+        const thread = pick([...threads.values()]);
+        const what = pick(["pending", "shown", "supervised"] as const);
+        if (threads.size > 0) thread[what] = !thread[what];
+      },
+    ],
+    [
+      6,
+      () => {
+        // A night of now: none, one that runs, was held back, or found nothing; and its run in T3.
+        const name = tonight();
+        const was = nights.get(name);
+        // One that is over goes on now and then, as on the owner's answer, and a tick sees it run.
+        const goesOn = was?.night != null && nightIsOver(name);
+        if (goesOn && (isOver() || chance(0.85))) return;
+        const state = goesOn
+          ? "running"
+          : pick(["running", "running", "held", "nothing", null] as const);
+        const night: Night | null =
+          state === null && was?.night == null
+            ? null
+            : {
+                state: state ?? "running",
+                step: pick(["gate", "build", "land"]),
+                run: was?.night?.run ?? `r${++runs}`,
+                ...(state === "held" && chance(0.7) ? { why: "two tests are red" } : {}),
+                ...(state === "held" && chance(0.4) ? { question: "Which pins stay?" } : {}),
+              };
+        const status = goesOn ? "running" : pick(["running", "running", "waiting", "interrupted"]);
+        nights.set(name, { night, status, due: was?.due ?? chance(0.7) });
+        // It takes the claim, and may name what it pushes.
+        if (night?.state === "running" && (claim === null || chance(0.3)) && !nightIsOver(name))
+          claim = { run: night.run, upgrading: true, unproven: chance(0.5) ? (next += 3) : null };
+        log.push(`  the night ${name}: ${night?.state}, claim ${claim?.run}`);
+        // It may take the claim again, and is asked to let it go again when it is over.
+        if (goesOn) released = null;
+        if (goesOn) doTick(Infinity);
+      },
+    ],
+    [
+      1,
+      () => {
+        if (claim === null) claim = { run: "the other Mac", upgrading: true, unproven: null };
+      },
+    ],
+    [
+      1,
+      () => {
+        // Someone's own install is cut off, or put right.
+        if (job !== null) return;
+        if (!unfinished() && disk.install === null && chance(0.35)) {
+          unfinishedSince = clock;
+          if (chance(0.5)) stopped = true;
+          else run = chance(0.5) ? FOREIGN : "";
+          log.push(`  an install by hand is cut off: run ${run}, stopped ${stopped}`);
+        } else if (unfinished()) {
+          const n = run === null || run === FOREIGN || run === "" ? null : numberOf(run);
+          const its = n === null ? undefined : series.get(n);
+          if (n !== null && its !== undefined && chance(0.5)) {
+            if (running !== n) previous = running;
+            running = n;
+            maxRan = Math.max(maxRan, n);
+            // Its end was told, and its folder is there again: the repair is the hand that put it in.
+            if (candidates.has(n) && !owed.has(n)) byHand.add(n);
+            else its.wentIn = true;
+          } else if (n !== null && its !== undefined && running === n && !its.wentIn)
+            running = its.from;
+          run = null;
+          stopped = false;
+          if (n !== null && owed.has(n))
+            owed.set(n, { kind: running === n ? "found" : "back", since: clock });
+          log.push(`  a repair: ${running} runs`);
+        }
+      },
+    ],
+  ];
+  const total = events.reduce((sum, [weight]) => sum + weight, 0);
+  for (let n = 0; n < steps; n++) {
+    let at_ = random() * total;
+    const [, event] =
+      events.find(([weight]) => (at_ -= weight) < 0) ?? events[0] ?? fail("no event");
+    log.push(
+      `${n}: ${nightAt(clock)} ${Math.floor(minute() / 3600)}:${String(Math.floor((minute() % 3600) / 60)).padStart(2, "0")}`,
+    );
+    event();
+  }
+};
+
+it("holds its rules over long histories of ticks, kills, installers, an owner and a T3 that does not answer", () => {
+  const only = process.env["MORNING_WALK_SEED"];
+  const seeds =
+    only === undefined ? Array.from({ length: SEEDS }, (_, seed) => seed + 1) : [Number(only)];
+  for (const seed of seeds) walk(seed, STEPS);
+  if (only !== undefined) return;
+  const ends = ["in", "hand", "found", "back", "half", "left", "kept", "gone"];
+  const stands = ["cut", "stuck", "unfinished", "go", "waits", "night"];
+  const more = ["an earlier night", "a second thread", "a first start", "a start again", "a kill"];
+  const kinds = ends.concat(stands, more, "a kill between a letter and its note", "a claim let go");
+  expect(kinds.filter((kind) => (seen.get(kind) ?? 0) < 10)).toEqual([]);
+});
