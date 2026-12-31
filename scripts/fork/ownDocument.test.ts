@@ -16,6 +16,8 @@ const RUNS_THERE: Record<string, string> = {
   "apps/web/src/components/ui/swipe-open.ts":
     "It hears the main window's page alone, where no pop-out's chat lies.",
   "apps/web/src/components/ui/swipe-sheet.tsx": "A phone's sheet; no window of its own there.",
+  "apps/web/src/lib/focusKeyboard.ts":
+    "It hears the main window's fingers, and answers for that window's elements alone.",
   "apps/web/src/components/workflows/WorkflowNotificationCoordinator.tsx":
     "Mounted once, by the app.",
   "apps/web/src/pushAlerts/phoneAlerts.logic.ts": "A phone's browser; no window of its own there.",

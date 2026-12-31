@@ -1,7 +1,9 @@
 // Fork: FORK.md, "Tundra on the phone", "No sheet brings the keyboard up".
 import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 
 import { emulateIpad } from "../../test/touchDevice";
+import { focusOptions } from "./focusKeyboard";
 import { createWorkspaceFocusController } from "./workspaceFocus";
 
 /** An area with a control of its own and a message box, as a side chat's tab has. */
@@ -64,4 +66,46 @@ it("a control taken away from the message box leaves the phone's keyboard to who
   composer.button?.focus();
   composer.button?.remove();
   await vi.waitFor(() => expect(document.activeElement).toBe(composer.box));
+});
+
+/** A finger on the page, then a key, after which a browser draws the ring for a focus given by a script. */
+const fingerThenKey = async () => {
+  document.body.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "touch" }));
+  const field = document.createElement("textarea");
+  document.body.append(field);
+  field.focus();
+  await userEvent.keyboard("a");
+  field.remove();
+};
+
+it("a text field that gets the focus after a finger keeps its ring, a button has none", async () => {
+  await using _device = await emulateIpad({ mouse: true });
+  using panel = areaWithMessageBox();
+  await fingerThenKey();
+  expect(panel.controller.focus("panel", false)).toBe(true);
+  expect(document.activeElement).toBe(panel.box);
+  expect(panel.box?.matches(":focus-visible")).toBe(true);
+  panel.box?.remove();
+  expect(panel.controller.focus("panel", false)).toBe(true);
+  expect(document.activeElement).toBe(panel.button);
+  expect(panel.button?.matches(":focus-visible")).toBe(false);
+});
+
+it("a mouse is no finger: whoever types in a clicked field still sees where the focus goes next", async () => {
+  using panel = areaWithMessageBox();
+  await fingerThenKey();
+  await userEvent.click(panel.box!);
+  await userEvent.keyboard("a");
+  panel.box?.remove();
+  expect(panel.controller.focus("panel", false)).toBe(true);
+  expect(document.activeElement).toBe(panel.button);
+  expect(panel.button?.matches(":focus-visible")).toBe(true);
+});
+
+it("a finger on the main window's page takes no ring from a popped-out one", async () => {
+  await fingerThenKey();
+  const button = document.createElement("button");
+  expect(focusOptions(button)).toEqual({ preventScroll: true, focusVisible: false });
+  document.implementation.createHTMLDocument().adoptNode(button);
+  expect(focusOptions(button)).toEqual({ preventScroll: true });
 });

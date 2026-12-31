@@ -29,10 +29,11 @@ if (typeof document !== "undefined") {
 }
 /**
  * How a script gives `target` the focus. A browser draws a ring around it after any key, one of the
- * on-screen keyboard too, until the next tap; a swipe does not end that. A text field keeps its own.
+ * on-screen keyboard too, until the next tap; a swipe does not end that. A text field keeps its own,
+ * and so does a popped-out window, since only the main one's page is listened to above.
  */
 export const focusOptions = (target: HTMLElement): FocusOptions =>
-  isFingerLast && !isEditableFocused(target)
+  isFingerLast && target.ownerDocument === document && !isEditableFocused(target)
     ? { preventScroll: true, focusVisible: false }
     : { preventScroll: true };
 
