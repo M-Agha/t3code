@@ -301,10 +301,6 @@ describe("a test's state at the base, the fork, the target and HEAD", () => {
         (kind === FAR ? "U-".includes(at.head) : [NEAR, UNREAD].includes(kind) && at.head === "U"),
     },
     {
-      why: "A test that is no longer registered, in a file where a table's row has its very name: the row answers for the title.",
-      is: ({ kind, at, asked }) => !asked && kind === NAMESAKE && at.head === "U",
-    },
-    {
       why: "A row that only the target has, where another table's title fits the rows of its own: GitHub's run of the old head settles by name that the fork's side lost none, and to ask the target about each such file would cost every upgrade about 47 of them (2026-12-29).",
       is: ({ kind, at, asked, github }) =>
         !asked &&
@@ -312,6 +308,11 @@ describe("a test's state at the base, the fork, the target and HEAD", () => {
         [SAME, BLANK, WIDE, NARROW].includes(kind) &&
         at.target === "R" &&
         at.head === "U",
+    },
+    {
+      why: "A test that only the target has, where a table's row has its very name: the same, and some 30 files more (34 at the merge of 7058, by their names in GitHub's runs).",
+      is: ({ kind, at, asked, github }) =>
+        !asked && github === "whole" && kind === NAMESAKE && at.target === "R" && at.head === "U",
     },
   ];
   /**

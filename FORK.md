@@ -367,6 +367,7 @@ reasons are the ones they accepted.
 | `(fork) verify: HEAD is held to fork/main as it landed, and each merge since to its own two sides`    | Merging upstream, step 5      |
 | `(fork) verify: the smaller findings of the fixes' second review`                                     | Merging upstream, step 5      |
 | `(fork) verify: every old head comes from one list, and HEAD is held to what landed after the merge`  | Merging upstream, step 5      |
+| `(fork) verify: the list of what passes in silence has a test named like a table's row again`         | Merging upstream, step 5      |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
