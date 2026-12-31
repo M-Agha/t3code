@@ -4993,8 +4993,11 @@ owner's accounts are switched outside T3 within minutes of a limit; the reset is
   whose payload is not JSON reads as no last error rather than failing the sweep, and a subagent whose
   parent's row is not JSON is a candidate like any other: only a parent that reads as settled or archived,
   or is deleted, holds it back (upstream's query fails there). Since 7085, as upstream
-  has it (#66019): a thread with any run or error whose payload is not JSON is left out too, logged once,
-  since resuming reads them all; and the query hands over only the thread's fields it needs (#69480).
+  has it (#66019): a thread with an earlier run or error whose payload is not JSON is left out too, logged
+  once, since resuming reads them all; reads with `activeLimitsOnly` (which logins are limited) keep it.
+  Where the damaged one is the latest run itself, or its latest error, the query drops the thread and
+  nothing is logged. A cancelled run is never damaged so: an index of migration 084 reads the same field,
+  and SQLite stores no such row. The query hands over only the thread's fields it needs (#69480).
 - A resume the user asked for (`limitRecovery.explicitResume`) outlives a refused early resume, whatever
   reset the refusal names: none, the same, or another (a new login's own, a gateway's "in 1 h 2 m").
   The query and the decider ask one thing, whether the resume ended before the reset the thread was
@@ -5024,7 +5027,8 @@ owner's accounts are switched outside T3 within minutes of a limit; the reset is
   real candidates query and decider. `ProjectionStore.fork.test.ts`, "a refused continuation's retry
   time" (read once per run, a given-up thread, a history that does not read, a thread row or
   failure item that does not decode, a row that is not JSON, a parent's that is not, and a thread that
-  reads, then breaks again);
+  reads, then breaks again, a damaged earlier run, a cancelled run SQLite refuses to damage, and the
+  query's plan);
   `packages/shared/src/orchestrationV2ThreadError.test.ts` (the kept reset and the retries).
   `apps/server/testkit/FakeProviderInstances.ts` registers instances for `accountSnapshots`;
   `makeMcpTestBaseLayer` now hands `providerRegistry` to the runtime and takes `providerInstances`.
