@@ -58,7 +58,9 @@ interface Commit {
   readonly subject: string;
   /** Its own, the last in the brackets that end its subject; undefined: it has none. */
   readonly number: string | undefined;
-  /** What it says it takes back, each by its commit or its number. */
+  /** What a revert of it quotes: the subject without those brackets. */
+  readonly title: string;
+  /** What it says it takes back, each by its commit or its number; by its title where it names neither. */
   readonly reverts: ReadonlyArray<string>;
   readonly files: ReadonlyArray<string>;
 }
@@ -106,6 +108,13 @@ const commitsOf = (range: string): Commit[] =>
       const [head = "", subject = "", body = "", files = ""] = record.split("\0");
       const shas = [...body.matchAll(/^ ?This reverts commit ([0-9a-f]{40})/gm)];
       const number = numbersIn(subject).at(-1);
+      const title = subject.trim().replace(ENDING, "");
+      const named = [
+        ...shas.map(([, sha = ""]) => sha),
+        ...namedIn(subject).filter((one) => one !== number),
+      ];
+      const quoted = /^Revert "(.*)"$/.exec(title)?.[1];
+      if (named.length === 0 && quoted !== undefined) named.push(quoted);
       return {
         sha: head.slice(1),
         gone: head.startsWith("<"),
@@ -115,12 +124,8 @@ const commitsOf = (range: string): Commit[] =>
           .replace(/^Revert "(?:\w+(\([^)]*\))?!?: )?(.*)"/, "revert$1: $2")
           .replace(/^Reapply "(.*)"/, "$1"),
         number,
-        reverts: /^ (?:\(fork\) )?revert\b/i.test(subject)
-          ? [
-              ...shas.map(([, sha = ""]) => sha),
-              ...namedIn(subject).filter((named) => named !== number),
-            ]
-          : [],
+        title,
+        reverts: /^ (?:\(fork\) )?revert\b/i.test(subject) ? named : [],
         files: lines(files.trim()),
       };
     });
@@ -129,10 +134,14 @@ const commitsOf = (range: string): Commit[] =>
 const undoneIn = (commits: ReadonlyArray<Commit>): Set<string> => {
   const undone = new Set<string>();
   // Newest first: a revert that was taken back itself leaves its commit in.
-  for (const { sha, reverts } of commits) {
+  for (const [at, { sha, reverts }] of commits.entries()) {
     if (undone.has(sha)) continue;
     const found = reverts.map((name) =>
-      commits.find((one) => one.sha === name || one.number === name),
+      commits.find(
+        (one, n) =>
+          // Others may have the same title: it means the last one before the revert.
+          one.sha === name || one.number === name || (n > at && one.title === name),
+      ),
     );
     for (const one of found) if (one !== undefined) undone.add(one.sha);
     // One of several from before the range: the revert is a change of its own too.
@@ -245,9 +254,12 @@ const pageOf = ({ title, all }: Changes): string =>
 const CITED = / \(([0-9a-f]{7,40}(?:, [0-9a-f]{7,40})*)\)$/;
 /**
  * What the words of a line may not hold: a link in any of Markdown's forms, a tag, an address, a commit
- * that nobody looked up. The client takes `https:` without slashes too. Digits alone are a number.
+ * that nobody looked up. The client takes `https:` without slashes too, and `www\.` or `&#64;` for what
+ * they stand for. Digits alone are a number. `[…]:` gives a link its target only at a line's start, where
+ * its name may have begun on an earlier one.
  */
-const FOREIGN = /\][(:[]|<|https?:|\/\/\S|\bwww\.|\w@\w|\((?=\d*[a-f])[0-9a-f]{7,40}\b/i;
+const FOREIGN =
+  /\][([]|^(?:[\s\d>*+.)-]*\[)?(?:\\.|[^\\[\]])*\]:|<[a-z/!?]|https?:|\/\/\S|(?<![a-z0-9])www\.|[\w.+-]@[\w.-]*\.[\w-]*[a-z]|\((?=\d*[a-f])[0-9a-f]{7,40}\b|\\[.:/@]|&#?\w+;/i;
 /** The heading over what an agent tried of the fork's own: no commit made that work. */
 const TRIED = "**Checked, still works**";
 /** A line in bold is no claim of its own, so these are all there are. */
@@ -262,7 +274,9 @@ const citedIn = (summary: string, all: ReadonlyArray<Change>) => {
   const closeHeading = (): void => {
     if (empty) problems.push(`no line below ${heading}`);
   };
-  const said = lines(summary.trim()).map((line) => {
+  // The client ends a line at each of these.
+  const written = summary.trim().split(/\r\n?|\n/);
+  const said = written.map((line) => {
     if (line.trim() === "") return line;
     if (HEADINGS.has(line)) {
       closeHeading();
@@ -273,7 +287,9 @@ const citedIn = (summary: string, all: ReadonlyArray<Change>) => {
     const [ending = "", shas = ""] = (heading === TRIED ? null : CITED.exec(line)) ?? [];
     const words = line.slice(0, line.length - ending.length);
     if (!/\p{L}{2}/u.test(words)) problems.push(`no words in: ${line}`);
-    if (FOREIGN.test(words)) problems.push(`a link or a commit among the words of: ${line}`);
+    const foreign = FOREIGN.exec(words)?.[0];
+    if (foreign !== undefined)
+      problems.push(`a link, a tag or a commit ("${foreign}") among the words of: ${line}`);
     if (heading === TRIED) {
       tried += 1;
       return line;

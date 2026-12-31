@@ -215,6 +215,8 @@ it("pairs a revert in GitHub's form, and one whose number stands first", () => {
       ['Revert "light mode (#4)"', "apps/web/src/b2.ts"],
       ["feat(web): first (#50)", "apps/web/src/c.ts"],
       ["revert: #50 (the first one) (#51)", "apps/web/src/c2.ts"],
+      ["feat(web): second (#52)", "apps/web/src/c3.ts"],
+      ["revert(web): #52 (the second one) (#53)", "apps/web/src/c4.ts"],
       ["feat(web): still in (#60)", "apps/web/src/d.ts"],
       ["revert(web): the hover change from #60 (#61)", "apps/web/src/d2.ts"],
       ["revert: #60 left a gap (#62)", "apps/web/src/d3.ts"],
@@ -227,7 +229,14 @@ it("pairs a revert in GitHub's form, and one whose number stands first", () => {
       "New / the app": ["Back in", "Still in"],
       "Taken back / general": ["#60 left a gap"],
       "Taken back / the app": ["The hover change from #60"],
-      "Added and taken back again / the app": ["Back in", "First", "Quoted", "Quoted"],
+      "Added and taken back again / the app": [
+        "Back in",
+        "#52 (the second one)",
+        "Second",
+        "First",
+        "Quoted",
+        "Quoted",
+      ],
       "Added and taken back again / general": [
         "Revert &#34;feat(web): back in (#70)&#34;",
         "#50 (the first one)",
@@ -235,6 +244,56 @@ it("pairs a revert in GitHub's form, and one whose number stands first", () => {
         "Light mode",
       ],
     });
+  });
+});
+
+it("pairs a revert that quotes a title and names no number, as upstream merges them", () => {
+  forkRepo((repo) => {
+    upgrade(repo, [["feat(web): old (#2)", "apps/web/src/old.ts"]], OLD);
+    const from = upgrade(repo, [
+      ["feat(web): compaction (#8808)", "apps/web/src/a.ts"],
+      ['Revert "feat(web): compaction" (#9284)', "apps/web/src/a2.ts"],
+      ["Add onboarding (#3765)", "apps/web/src/b.ts"],
+      ['Revert "Add onboarding" (#3776)', "apps/web/src/b2.ts"],
+      ['Revert "Revert "Add onboarding"" (#3777)', "apps/web/src/b3.ts"],
+      // Twice under one title: each revert means the last one before it.
+      ["fix(web): a row (#11)", "apps/web/src/c.ts"],
+      ['Revert "fix(web): a row" (#12)', "apps/web/src/c2.ts"],
+      ["fix(web): a row (#13)", "apps/web/src/c3.ts"],
+      ["perf(web): lists (#14)", "apps/web/src/d.ts"],
+      ["perf(web): lists (#15)", "apps/web/src/d2.ts"],
+      ['Revert "perf(web): lists" (#16)', "apps/web/src/d3.ts"],
+      // A number says more than a title.
+      ["feat(web): twice (#21)", "apps/web/src/e.ts"],
+      ["feat(web): twice (#22)", "apps/web/src/e2.ts"],
+      ['Revert "feat(web): twice" (#21) (#23)', "apps/web/src/e3.ts"],
+      ['Revert "feat(web): old" (#24)', "apps/web/src/f.ts"],
+      ["revert(web): compaction, in words (#25)", "apps/web/src/g.ts"],
+    ]);
+    const { groups, html } = read(repo).list(from, "fork/main");
+    expect(groups).toMatchObject({
+      "New / the app": ["Twice"],
+      "Changed / general": ["Add onboarding"],
+      "Taken back / the app": ["Compaction, in words", "Old"],
+      "Fixed / the app": ["A row"],
+      "Faster / the app": ["Lists"],
+      "Added and taken back again / the app": [
+        "Twice",
+        "Twice",
+        "Lists",
+        "Lists",
+        "A row",
+        "A row",
+        "Compaction",
+        "Compaction",
+      ],
+      "Added and taken back again / general": ["Revert &#34;Add onboarding&#34;", "Add onboarding"],
+    });
+    const isIn = (subject: string) =>
+      html.indexOf(sha(repo, subject)) < html.indexOf("Added and taken back again");
+    const left = ["a row (#13)", "lists (#14)", "twice (#22)"];
+    const undone = ["a row (#11)", "lists (#15)", "twice (#21)"];
+    expect([...left, ...undone].map(isIn)).toEqual([true, true, true, false, false, false]);
   });
 });
 
@@ -295,6 +354,8 @@ it("takes an agent's lines only when each names commits of the list, and counts 
       "fork/main",
       `You will notice first: the cursor (one place) stays. (${one})\n\n**New**\n- Skills // of 2026: more (1000000 tokens) @ once (${[skill, one, two, three, four].join(", ")})\n`,
     );
+    const plain = `- In <1 s, <50 rows: [Cmd+K]: opens, on node@26, pnpm@12.3.1 & \\* and awww. (${one})`;
+    expect(summary(from, "fork/main", plain).stderr).toBe("");
     expect(good.stdout.split("\n").slice(1)).toEqual([
       "",
       `You will notice first: the cursor (one place) stays. (${link(repo, "(#12)")})`,
@@ -336,27 +397,47 @@ it("takes an agent's lines only when each names commits of the list, and counts 
     expect(problems(`- Skills (${all})`)).toEqual([
       `6 commits, and five are the most in: - Skills (${all})`,
     ]);
+    // Each with the piece of it that is told.
     const foreign = [
-      "- ![Pins](https://example.com/x.png)",
-      "- Your pins: //example.com",
-      "- Your pins: www.example.com",
-      "- [Your pins](x)",
-      "- ![Your pins][r]",
-      "- [r]: https:example.com/x.png",
-      "- [r]: data",
-      "- Your pins: https:example.com/x",
-      "- Your pins: <img src=x>",
-      "- Your pins: me@example.com",
-      "- Your pins, file://x",
-      `- Your pins (${before})`,
-    ];
-    const among = (line: string) => `a link or a commit among the words of: ${line}`;
-    const cited = foreign.map((line) => `${line} (${two})`);
-    expect(problems(...cited)).toEqual([...cited.map(among), "13 lines, and ten are the most"]);
-    expect(problems("**Checked, still works**", ...foreign)).toEqual([
+      ["](", "- ![Pins](https://example.com/x.png)"],
+      ["//e", "- Your pins: //example.com"],
+      ["www.", "- Your pins: www.example.com"],
+      ["WWW.", "- Your pins: _WWW.example.com/x_"],
+      ["](", "- [Your pins](x)"],
+      ["][", "- ![Your pins][r]"],
+      ["- [r]:", "- [r]: https:example.com/x.png"],
+      ["* + 1) [r]:", "* + 1) [r]: data"],
+      ["> 1. [your\\] pins]:", "> 1. [your\\] pins]: data"],
+      // Of a name that began on the line before.
+      ["pins]:", "pins]: data"],
+      ["https:", "- Your pins: https:example.com/x"],
+      ["http:", "- Your pins: http:x"],
+      ["<i", "- Your pins: <img src=x>"],
+      ["</", "- Your pins: </b>"],
+      ["<!", "- Your pins: <!-- x"],
+      ["<?", "- Your pins: <?x"],
+      ["e@example.com", "- Your pins: me@example.com"],
+      ["+@my-mail.example.com", "- Your pins: me+@my-mail.example.com"],
+      ["//x", "- Your pins, file://x"],
+      ["\\.", "- Your pins: www\\.example.com"],
+      ["\\@", "- Your pins: me\\@example.com"],
+      ["\\:", "- Your pins: https\\:example.com"],
+      ["\\/", "- Your pins: /\\/example.com"],
+      ["&#64;", "- Your pins: me&#64;example.com"],
+      ["&commat;", "- Your pins: me&commat;example.com"],
+      [`(${before}`, `- Your pins (${before})`],
+    ] as const;
+    const among = ([piece, line]: readonly [string, string]) =>
+      `a link, a tag or a commit ("${piece}") among the words of: ${line}`;
+    const cited = foreign.map(([piece, line]) => [piece, `${line} (${two})`] as const);
+    expect(problems(...cited.map(([, line]) => line))).toEqual([
+      ...cited.map(among),
+      "27 lines, and ten are the most",
+    ]);
+    expect(problems("**Checked, still works**", ...foreign.map(([, line]) => line))).toEqual([
       ...foreign.map(among),
-      "13 lines, and ten are the most",
-      "12 lines under **Checked, still works**, and two are the most",
+      "27 lines, and ten are the most",
+      "26 lines under **Checked, still works**, and two are the most",
     ]);
     expect(problems("**Checked, still works**", "- 1")).toEqual(["no words in: - 1"]);
   });
@@ -421,6 +502,14 @@ it("takes ten lines at most, of which two may say what was tried and still works
     expect(summary(from, "fork/main", "").stderr).toBe("no line tells of a change\n");
     expect(problems(1, 1, "**Fixed**\n- Better").stderr).toBe(
       "no commit at the end of: - Better\n",
+    );
+    // The client ends a line at each of the three.
+    const again = (end: string) =>
+      summary(from, "fork/main", Array.from({ length: 11 }, () => `- One (${one})`).join(end));
+    for (const end of ["\r\n", "\r", "\n"])
+      expect(again(end).stderr).toBe("11 lines, and ten are the most\n");
+    expect(summary(from, "fork/main", `**New**\r\n- One (${one})\r\n`)).toEqual(
+      summary(from, "fork/main", `**New**\n- One (${one})\n`),
     );
     // The script's own list is the report when no agent's is taken: it is never cut.
     const many = upgrade(

@@ -321,6 +321,7 @@ reasons are the ones they accepted.
 | `(fork) trial: a build that lost messages fails, and one that hides what T3 hides does not`           | Merging upstream              |
 | `(fork) changes: a revert in GitHub's form is paired, and no form of a link passes`                   | Merging upstream              |
 | `(fork) changes: a revert of a revert in GitHub's form leaves the first change in`                    | Merging upstream              |
+| `(fork) changes: a revert that quotes only a title is paired, and a refusal names the piece it met`   | Merging upstream              |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -5538,14 +5539,16 @@ script can; run it with node under the target's Node. Its `USAGE` line names the
   grouped, and compares the finished page with git's own list: one commit off, and both say "incomplete".
   `--summary` takes an agent's lines in place of what is new: ten at most, each of words and then its
   commits in brackets, five at most. One that names none, or none of the range, is refused, and so is a
-  link, a tag or an address among the words. Headings are the groups' names, each with a line below it;
-  only under "Checked, still works" two lines at most need no commit. A commit whose files change nothing
-  that runs is under the hood, whatever its subject says; a merge is shown if a file in it is as neither
-  side had it. Our own are listed by the feature their row under "The changes" names, or without a row by
-  the word after "(fork)". A revert is paired with what it names by the numbers in brackets at the
-  subjects' ends, in GitHub's quotes too, or by one that stands before its words: `revert: #15464 (…)`.
-  One that takes back a commit from before the range, and is itself taken back in it, is still listed
-  twice: as taken back, and as new.
+  link, a tag or an address among the words, with the piece it stumbled on. Headings are the groups' names,
+  each with a line below it; only under "Checked, still works" two lines at most need no commit. A commit
+  whose files change nothing that runs is under the hood, whatever its subject says; a merge is shown if a
+  file in it is as neither side had it. Our own are listed by the feature their row under "The changes"
+  names, or without a row by the word after "(fork)". A revert is paired with what it names by the numbers
+  in brackets at the subjects' ends, in GitHub's quotes too, or by one that stands before its words:
+  `revert: #15464 (…)`. One that names no number and no commit, as GitHub titles it, is paired by the title
+  it quotes, with the last such commit before it. One that tells of the change in words of its own is paired
+  with nothing. One that takes back a commit from before the range, and is itself taken back in it, is still
+  listed twice: as taken back, and as new.
 - `scripts/fork/trial.ts <archive> <a night's folder in ~/.t3/fork-night>` starts a build on a clone of
   the running T3's database, before anything is stopped for it. It passes when the build answers with its
   own version, lists every thread that T3 shows, shows a message of five of the newest that have one to
