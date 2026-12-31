@@ -1840,12 +1840,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
     if (opensAttempt) setExpandedAttemptIds((previous) => new Set(previous).add(attemptId));
     return opensRun || opensAttempt;
   };
-  // Fork (Pinned messages): a Pinned row's jump to a message of yours, scrolled as the minimap scrolls.
-  const scrollToRowIndex = (index: number) => {
+  // Fork (Pinned messages): the minimap's scroll, and a jump's to a message, which goes there at once.
+  const scrollToRowIndex = (index: number, atOnce = false) => {
     navigateTimeline();
     return listRef.current?.scrollToIndex({
       index,
-      animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+      animated: !atOnce && !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
       viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
     });
   };
@@ -1856,7 +1856,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     historyControls,
     // Fork (Message links): a link may open this thread before it has loaded.
     ready: findListReady && !restoringThreadPosition && !syncing,
-    scrollToRowIndex,
+    scrollToRowIndex: (index) => scrollToRowIndex(index, true),
     openFoldHolding,
   });
 

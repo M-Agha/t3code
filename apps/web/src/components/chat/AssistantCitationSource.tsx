@@ -209,7 +209,8 @@ function observeAssistantCitationSource(
       );
       if (Math.abs(offset - state.scroll) > 1) {
         scrolling = true;
-        void list.scrollToOffset({ offset, animated: !reducedMotion }).then(
+        // Fork (Pinned messages): at once, as a pin's jump.
+        void list.scrollToOffset({ offset, animated: false }).then(
           () => {
             scrolling = false;
             if (!stopped && !activation.dismissed) schedule();

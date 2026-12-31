@@ -271,6 +271,7 @@ reasons are the ones they accepted.
 | `(fork) cite: a comment stands above the function it describes again`                                 | Tundra on the phone           |
 | `(fork) measure: knip follows measure.ts to its config, its page and its test`                        | Before a change goes out      |
 | `(fork) seams: what we copied of upstream's is its own now, or held to it by a test`                  | Merging upstream              |
+| `(fork) pins: a jump to a message goes there at once, also to one not loaded yet`                     | Pinned messages               |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -2379,15 +2380,24 @@ The owner's parked note asked for a "pin messages panel"; they approved this des
   `pinnedJumpStore.ts`): as Find's paging (`useThreadFindNavigation`) does, it asks
   `historyControls.onLoadEarlier(messageId)` once per loaded page and waits for that page until the
   message is loaded, then opens the turn or superseded-attempt fold holding it (`openFoldHolding`,
-  as a citation does) and scrolls to its row (or to the fold, `rowHoldingEntry`, when none opens),
-  as the minimap does (`scrollToRowIndex`, which the minimap's `onSelect` now calls too), and once
-  history has run out it says the message is not in the chat. Since 5580 a jump loads the page
+  as a citation does) and goes to its row (or to the fold, `rowHoldingEntry`, when none opens),
+  where the minimap's scroll puts one (`scrollToRowIndex`, which the minimap's `onSelect` calls too),
+  and once history has run out it says the message is not in the chat. Since 5580 a jump loads the page
   around its target (`detach`), which can leave a gap with `hasMoreHistory` false, so the jump follows
   `useThreadFindNavigation`'s gap handling: a message is still unloaded while `historyControls.gaps`
   holds one, and a failed page is not asked again: the jump ends with its error, once that page
   has begun loading (an error from before it is not read as its). _Known limit:_ an agent's
   first line that occurs twice in its reply still scrolls there but shows T3's "The quoted text has
   changed", as Show in the chat does.
+- **No scroll on the way** (picked for speed, 2026-12-30): both jumps go to the message
+  with `animated: false`. The one through `usePinnedJump` (a pin of yours, a sent pin, a message
+  link, a send row's link) passes `atOnce` to `scrollToRowIndex`, whose minimap keeps its scroll. The
+  citation reveal (a reply's pin, Show in the chat, a quote) has its own, one line in
+  `AssistantCitationSource.tsx`. Read-aloud's return to a reply, upstream's, keeps its scroll too. The
+  mark on the message stays. The animation took about a second. On
+  a processor slowed four times it reached a message not loaded yet once in 7 tries: the list's
+  height fell from 269,000 to 104,000 px as the page's rows were measured, and the jump ended
+  61,000 px away with the mark off screen.
 - **Agents pin (2026-12-11, Q682–Q686, LEAD-183):** two routes, both built (Q682). `send_to_user`
   takes `pin: true`: the Tracker's artifact walk (`syncArtifacts`, which reads each finished item
   once past its watermark) inserts an agent pin of kind `sent` for each finished send_to_user item
@@ -2457,7 +2467,8 @@ The owner's parked note asked for a "pin messages panel"; they approved this des
   `packages/client-runtime/src/state/server.ts` (`setThreadMessagePinned`; its permission is held by
   `packages/client-runtime/src/state/commandPermissions.fork.test.ts`);
   `apps/web/src/components/chat/TimelineAssistantRows.tsx` (the button after Mark unread's),
-  `apps/web/src/components/chat/TimelineUserMessageRow.tsx` (two places, after Copy prompt link)
+  `apps/web/src/components/chat/TimelineUserMessageRow.tsx` (two places, after Copy prompt link),
+  `apps/web/src/components/chat/AssistantCitationSource.tsx` (the reveal's scroll, at once)
   and `apps/web/src/components/chat/MessagesTimeline.tsx` (`scrollToRowIndex`, taken out of the
   minimap's `onSelect`, and the `usePinnedJump` call before `useThreadFindNavigation`). Tests that
   build a snapshot carry `pinned: []`.
@@ -2466,8 +2477,10 @@ The owner's parked note asked for a "pin messages panel"; they approved this des
   message of another thread, …", "drops a rewound message's pin at the next sync, …" and the sweep
   cases ("a re-imported thread shows the rows its delete kept, …" among them); `apps/server/src/persistence/ForkMigrations.test.ts` "009 adds the pins table …";
   `apps/web/src/components/chat/ThreadPinned.browser.test.tsx` (the tab's rows and names, both jumps
-  and the history paging, Unpin's focus and its failure, and Pin and Unpin in the timeline). Not
-  covered: ChatView itself. Agent pins: `ThreadDecisions.test.ts` "pins a send_to_user message
+  and the history paging, Unpin's focus and its failure, and Pin and Unpin in the timeline);
+  `ChatView.fork.browser.test.tsx` "on a phone a tap on … pinned shows it from a maximized panel" and
+  "a tap on … pinned that is not loaded yet fetches it and shows it" (both: no scroll on the way);
+  `MessagesTimeline.fork.browser.test.tsx` "scrolls to a turn picked in the minimap, …". Agent pins: `ThreadDecisions.test.ts` "pins a send_to_user message
   whose call asked to, as the agent's, once: …" and "pins by a t3_thread_read item a user message,
   a reply and a send_to_user message, and refuses the rest", "refuses a side chat's inherited item,
   naming the parent thread that holds it", "pins no send_to_user message whose run was rewound before
@@ -2479,7 +2492,8 @@ The owner's parked note asked for a "pin messages panel"; they approved this des
 - **Conflict guidance:** if upstream moves a message's actions, put Pin with them. If upstream ships
   its own pinning or bookmarks, stop and ask the owner (step 4). If upstream's citation reveal starts
   taking user messages, send every pin through it and drop `usePinnedJump`. If upstream reworks the
-  minimap's scroll, keep `scrollToRowIndex` the minimap's scroll. `usePinnedJump`'s paging copies
+  minimap's scroll, keep `scrollToRowIndex` the minimap's scroll, at once for a jump. If upstream
+  reworks the citation reveal's scroll, keep it unanimated. `usePinnedJump`'s paging copies
   Find's (`useThreadFindNavigation`'s page requests): if upstream changes that loop's cursor or stop
   conditions, change the copy to match. `firstLineOf` follows `resolveTimelineMinimapPreview`'s
   steps before markdown: if upstream adds one, add it there. If upstream changes how a rewind
@@ -2534,10 +2548,9 @@ scrolled to one message, here or on a linked Mac.
   `tabIndex=-1` and focus without scrolling, and `data-jump-landed="highlight"` pulses its outline
   for `LANDED_HIGHLIGHT_MS` (`index.css`; with reduced motion the outline holds still), drawn inside
   the row: its wrappers paint nothing past its box (`contain: content`). The pulse starts once the
-  scroll has ended (`land`'s `arrived`): over a long thread a smooth scroll takes about 1.4 s, nearly
-  the whole pulse. A new jump clears the last landing. A message the thread does not hold says "This
-  message is not in the chat", after the jump has paged through the whole thread's history to look
-  for it.
+  scroll has ended (`land`'s `arrived`). A new jump clears the last landing. A message the thread does
+  not hold says "This message is not in the chat", after the jump has paged through the whole thread's
+  history to look for it.
 - **Sender and recipient (C), on upstream's links since 6683** (the owner's pick at the 6683
   upgrade, 2026-12-23: take upstream's and add only what the fork had beyond it). Upstream's
   2f1300481ed (#62957) names a folded message's sender as a link to its thread
@@ -5378,7 +5391,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/web/src/components/chat/MessagesTimeline.tsx`, and `apps/web/src/components/ChatView.tsx`.
      - Pinned messages (its section): the RPC files above, and
        `apps/web/src/components/chat/TimelineAssistantRows.tsx`,
-       `apps/web/src/components/chat/TimelineUserMessageRow.tsx` and
+       `apps/web/src/components/chat/TimelineUserMessageRow.tsx`,
+       `apps/web/src/components/chat/AssistantCitationSource.tsx` (one line) and
        `apps/web/src/components/chat/MessagesTimeline.tsx`.
      - Tracker rows on a handoff (its section, "Seams in upstream files"):
        `packages/contracts/src/environment.ts`, `packages/contracts/src/orchestratorMcp.ts`,

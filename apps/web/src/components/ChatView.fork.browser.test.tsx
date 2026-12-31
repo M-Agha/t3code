@@ -1851,7 +1851,7 @@ const expectShownInChat = async (pin: ThreadPinnedMessage) => {
         row?.querySelector("[data-citation-highlighted]");
       expect(outlined, "the message has its outline").toBeTruthy();
     },
-    // A smooth scroll up a long thread takes over a second.
+    // A page may have to come first, on a slow runner.
     { timeout: 5_000 },
   );
   const box = message()!.getBoundingClientRect();
@@ -1873,10 +1873,26 @@ const chatList = () => {
 };
 const maximized = () => chatColumn().width === 0;
 
+/** Animated, the way there takes about a second, and on a slow phone it may end far from the message. */
+const expectNoScrollOnTheWay = async (jump: () => Promise<void>) => {
+  using scrollTo = vi.spyOn(Element.prototype, "scrollTo");
+  await jump();
+  const list = chatList();
+  const asked = scrollTo.mock.calls
+    .filter((_, call) => scrollTo.mock.contexts[call] === list)
+    .map(([to]: ReadonlyArray<unknown>) =>
+      to instanceof Object && "behavior" in to ? to.behavior : undefined,
+    );
+  expect(asked, "the chat's list was scrolled").not.toHaveLength(0);
+  expect(asked, "the chat's list was scrolled at once").not.toContain("smooth");
+};
+
 it.each(PINS)("on a phone a tap on $of pinned shows it from a maximized panel", async (pin) => {
   const { view, row, shown } = await openMaximizedPins(PHONE);
-  await row(pin).click();
-  await shown(pin);
+  await expectNoScrollOnTheWay(async () => {
+    await row(pin).click();
+    await shown(pin);
+  });
   expect(isRightPanelOpen(view.secondRef)).toBe(false);
 });
 
@@ -1922,8 +1938,10 @@ it.each(ROOM.flatMap((device) => PINS.map((pin) => [device[0], pin.of, device, p
 it.each(PINS)("a tap on $of pinned that is not loaded yet fetches it and shows it", async (pin) => {
   const { view, threadId, row, shown } = await openMaximizedPins(PHONE, { kept: 12 });
   expect(view.paged()).toEqual([]);
-  await row(pin).click();
-  await shown(pin);
+  await expectNoScrollOnTheWay(async () => {
+    await row(pin).click();
+    await shown(pin);
+  });
   expect(view.paged()).toEqual([threadId]);
 });
 

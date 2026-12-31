@@ -92,8 +92,8 @@ export const foldsHolding = <Run extends string>(
 
 /**
  * Runs the open thread's pending Pinned jump: pages history back until the message is loaded, then
- * scrolls its row (or the fold that holds it) as the minimap does, and marks it landed. Gives up,
- * saying so, when the history runs out first.
+ * goes to its row (or the fold that holds it) at once, and marks it landed. Gives up, saying so, when
+ * the history runs out first.
  */
 export const usePinnedJump = (input: {
   readonly threadKey: string;
@@ -106,8 +106,8 @@ export const usePinnedJump = (input: {
    */
   readonly ready: boolean;
   /**
-   * The minimap's scroll to a row: releases follow, then brings the row near the top. Settles when it
-   * has ended.
+   * Goes to a row at once: releases follow, then brings the row near the top, where the minimap's
+   * scroll does. Settles when it is there.
    */
   readonly scrollToRowIndex: (index: number) => Promise<void> | void;
   /** Fork (Message links): opens the turn or attempt fold holding a message; false if none did. */

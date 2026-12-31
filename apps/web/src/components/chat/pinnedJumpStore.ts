@@ -17,8 +17,7 @@ interface PinnedJump {
 
 /**
  * Fork (Message links): the row a jump landed on. It keeps focus (`tabIndex`) until the next jump;
- * `highlight` is its outline pulse, from the scroll's end on for LANDED_HIGHLIGHT_MS: a smooth scroll
- * over a long thread takes nearly as long as the pulse.
+ * `highlight` is its outline pulse, from the scroll's end on for LANDED_HIGHLIGHT_MS.
  */
 interface LandedJump {
   readonly threadKey: string;

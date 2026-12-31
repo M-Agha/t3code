@@ -1,6 +1,6 @@
 // Fork (Message links): the fork's cases of MessagesTimeline.browser.test.tsx.
 import { RegistryContext } from "@effect/atom-react";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { type LegendListRef } from "@legendapp/list/react";
 import { createRef, type ComponentProps, type ReactElement } from "react";
 import * as DateTime from "effect/DateTime";
@@ -236,3 +236,45 @@ describe("MessagesTimeline work rows", () => {
     expect(usePinnedJumpStore.getState().jump).toBeNull();
   });
 });
+
+// Fork (Pinned messages): a jump to a message shares the minimap's scroll without its animation.
+it.each([
+  { reducedMotion: false, animated: true },
+  { reducedMotion: true, animated: false },
+])(
+  "scrolls to a turn picked in the minimap, animated $animated with reduced motion $reducedMotion",
+  async ({ reducedMotion, animated }) => {
+    const matchMedia = window.matchMedia.bind(window);
+    using _media = vi.spyOn(window, "matchMedia").mockImplementation((query) => {
+      const list = matchMedia(query);
+      return query.includes("prefers-reduced-motion")
+        ? Object.defineProperty(list, "matches", { value: reducedMotion })
+        : list;
+    });
+    const props = baseProps();
+    await using screen = await renderElement(
+      <MessagesTimeline
+        {...props}
+        timelineEntries={["First", "Second"].map((text) => ({
+          id: `entry-${text}`,
+          kind: "message",
+          createdAt: CREATED_AT,
+          message: {
+            id: MessageId.make(text),
+            role: "user",
+            text,
+            runId: null,
+            createdAt: CREATED_AT,
+            updatedAt: CREATED_AT,
+            streaming: false,
+          },
+        }))}
+      />,
+    );
+    const list = props.listRef.current;
+    if (!list) throw new Error("no list");
+    using scrollToIndex = vi.spyOn(list, "scrollToIndex");
+    await click(screen.button(/^Jump to message/));
+    expect(scrollToIndex).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ animated }));
+  },
+);
