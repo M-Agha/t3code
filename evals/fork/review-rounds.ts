@@ -247,7 +247,7 @@ const end = (result: Ended["result"], why: string): Ended => ({ result, why });
 
 export default workflow(
   "review-rounds",
-  { version: 1, payload: Payload },
+  { version: 2, payload: Payload },
   Effect.fn(function* (change, run) {
     yield* title(`Review: ${change.title}`);
     yield* tags(["review", change.kind]);
@@ -589,7 +589,7 @@ export default workflow(
           ];
           return short.length > 0
             ? end("incomplete", short.join("; "))
-            : end("passed", `passed in ${round} rounds`);
+            : end("passed", `passed in ${round} round${round === 1 ? "" : "s"}`);
         }
         if (round === 1 && change.stopAfterFixes === true) {
           return end(
@@ -610,6 +610,16 @@ export default workflow(
     const unread = entries.filter(
       (entry) => !contested.includes(entry) && isReal(entry.finding) && !entry.confirmed,
     );
+    // The lead rules on these too, so their notes stay whole. Of the rest a line is enough: its text
+    // is in the report the notes name.
+    const kept = entries.filter(
+      (entry) =>
+        !contested.includes(entry) && (entry.outcome === "left" || entry.outcome === "follow-up"),
+    );
+    const rest = entries.filter((entry) => ![contested, unread, kept].flat().includes(entry));
+    const brief = ({ id, finding }: Entry) =>
+      `${id} [${finding.level}, about ${finding.about}] ${finding.place}`;
+    const last = [...reads.values()].toSorted((a, b) => b.round - a.round)[0];
     const list = (lines: ReadonlyArray<string>) =>
       lines.length === 0 ? ["- none"] : lines.map((line) => `- ${line}`);
     // Every ending returns, so `t3 workflow list` shows each as completed; the tag says which it was.
@@ -622,6 +632,11 @@ export default workflow(
         `Review of "${change.title}": ${ended.result}. ${ended.why}`,
         "",
         `Head: ${head} in ${change.repo}. Kind: ${risky ? "risky" : "ordinary"}. Workflow run ${run.id}.`,
+        last === undefined
+          ? "No reviewer read it."
+          : last.head === head
+            ? `Round ${last.round} read this head.`
+            : `Commits came after the last reading, of round ${last.round}, and no reviewer saw them: \`git diff ${last.head}..${head}\`.`,
         "",
         "Open, or answered `wrong`, for your ruling:",
         ...list(contested.map(stateOf)),
@@ -629,12 +644,14 @@ export default workflow(
         "Real faults the builder fixed, and nobody read again:",
         ...list(unread.map(stateOf)),
         "",
-        "Closed:",
-        ...list(
-          entries
-            .filter((entry) => !contested.includes(entry) && !unread.includes(entry))
-            .map(stateOf),
-        ),
+        "Left as it is, or for a follow-up:",
+        ...list(kept.map(stateOf)),
+        "",
+        "Fixed and not read again, no real fault (whole in the reports below):",
+        ...list(rest.filter((entry) => !entry.confirmed).map(brief)),
+        "",
+        "Fixed, and closed by a re-review (whole in the reports below):",
+        ...list(rest.filter((entry) => entry.confirmed).map(brief)),
         "",
         "For the decision log:",
         ...list(log),

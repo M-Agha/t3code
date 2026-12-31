@@ -241,7 +241,7 @@ const PASSED_AT_ONCE = ["review-1-Mythos", "review-1-Opus", "report"];
 test("passes a change with no findings after one round, and tells the lead once", async () => {
   const { steps, turn, result, base, heads, repo, tags } = await play({ review: () => report() });
   expect(steps).toEqual(PASSED_AT_ONCE);
-  expect(result).toMatchObject({ result: "passed", why: "passed in 1 rounds", head: heads[0] });
+  expect(result).toMatchObject({ result: "passed", why: "passed in 1 round", head: heads[0] });
   expect(turn("review-1-Mythos").model?.model).toBe("claude-mythos-5-2");
   // By an alias, which the server's catalog resolves to its newest Opus.
   expect(
@@ -255,6 +255,7 @@ test("passes a change with no findings after one round, and tells the lead once"
   expect(prompt).toContain("Your labels are P1, P2");
   expect(turn("report").thread).toBe(`lead-${repo}`);
   expect(turn("report").prompt).toContain(`Review of "${repo}": passed.`);
+  expect(turn("report").prompt).toContain("\nRound 1 read this head.\n");
 });
 
 test("fixes findings that are no real fault and starts no new round", async () => {
@@ -284,6 +285,25 @@ test("fixes findings that are no real fault and starts no new round", async () =
     "round 1, Mythos: M1 nit fixed",
     "round 1, Opus: P1 nit left: why, P2 should fixed, P3 pre-existing follow-up",
   ]);
+  // What the lead still judges is whole; a fix is a line, and the message says nobody read it.
+  const told = turn("report").prompt;
+  expect(told).toContain(
+    `after the last reading, of round 1, and no reviewer saw them: \`git diff ${heads[0]}..${heads[1]}\`.`,
+  );
+  expect(told).toMatch(
+    /follow-up:\n- P1 [^\n]*Outcome: left: why\n- P3 [^\n]*Outcome: follow-up: why\n\n/,
+  );
+  expect(told).toContain(
+    [
+      "Fixed and not read again, no real fault (whole in the reports below):",
+      "- M1 [nit, about behaviour] file:1",
+      "- P2 [should, about checks] file:1",
+      "",
+      "Fixed, and closed by a re-review (whole in the reports below):",
+      "- none",
+      "",
+    ].join("\n"),
+  );
 });
 
 test("sends an ordinary change's fixes back to one reviewer, with both reviewers' findings", async () => {
@@ -455,7 +475,8 @@ test("keeps a harmful nit the builder left open for the lead when the run ends e
   });
   const told = turn("report").prompt;
   expect(told).toMatch(/for your ruling:\n- P1 .*OPEN: left it\n\n/);
-  expect(told).toMatch(/nobody read again:\n- none\n\nClosed:\n- P2 /);
+  expect(told).toMatch(/nobody read again:\n- none\n\nLeft [^\n]*:\n- P2 /);
+  expect(told).toMatch(/\nFixed and not read again[^\n]*:\n- none\n/);
 });
 
 test("stops an ordinary change at round 3 with a real fault open, and sends no more fixes", async () => {
@@ -523,9 +544,15 @@ test("does not call a real fault closed that was fixed and never read again", as
     input: { stopAfterFixes: true },
     review: (_, step) => report({ findings: opus(step) ? [REAL, finding("nit")] : [] }),
   });
-  expect(early.turn("report").prompt).toMatch(/nobody read again:\n- P1 [^\n]*\n\nClosed:\n- P2 /);
+  expect(early.turn("report").prompt).toMatch(
+    /nobody read again:\n- P1 [^\n]*Outcome: fixed[^\n]*\n\n/,
+  );
+  expect(early.turn("report").prompt).toMatch(/\nFixed and not read again[^\n]*:\n- P2 /);
   const read = await play({ review: TWO_ROUNDS });
-  expect(read.turn("report").prompt).toMatch(/nobody read again:\n- none\n\nClosed:\n- P1 /);
+  expect(read.turn("report").prompt).toMatch(/nobody read again:\n- none\n/);
+  expect(read.turn("report").prompt).toMatch(/\nFixed and not read again[^\n]*:\n- none\n/);
+  expect(read.turn("report").prompt).toMatch(/closed by a re-review[^\n]*:\n- P1 /);
+  expect(read.turn("report").prompt).toContain("\nRound 2 read this head.\n");
 });
 
 test("does not ask again about the other reviewer's finding once it is resolved", async () => {
@@ -607,7 +634,9 @@ test("lists a reopened fault that was fixed again as not read again", async () =
   expect(turn("fix-3").prompt).toContain("P1 [blocker]");
   expect(result.why).toBe("the lead stopped it");
   const told = turn("report").prompt;
-  expect(told).toMatch(/nobody read again:\n- P1 [^\n]*\n\nClosed:\n- M1 /);
+  expect(told).toMatch(/nobody read again:\n- P1 [^\n]*\n\n/);
+  expect(told).toMatch(/closed by a re-review[^\n]*:\n- M1 /);
+  expect(told).toContain("after the last reading, of round 3,");
   expect(told).not.toContain("listed none");
 });
 
@@ -861,6 +890,7 @@ test("never passes with a reviewer nobody stood in for", async () => {
   const none = await play({ review: () => undefined });
   expect(none.result.why).toBe("no reviewer was reached in round 1");
   expect(none.steps).toContain("report");
+  expect(none.turn("report").prompt).toContain("\nNo reviewer read it.\n");
 });
 
 test("passes on a nit left as it is, with nothing to commit", async () => {
