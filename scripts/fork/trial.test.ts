@@ -39,7 +39,7 @@ if (command === "serve") {
     if (fault === "hides" && project === "p1") response.statusCode = 500;
     response.end(JSON.stringify(pathname === "/list"
       ? db.prepare("SELECT thread_id AS threadId FROM orchestration_v2_projection_threads WHERE project_id = ?").all(project)
-      : pathname === "/show" ? { opens: fault !== "shut" || id !== "new" }
+      : pathname === "/show" ? { opens: fault !== "shut" || id !== "new", text: "x".repeat(fault === "floods" ? 5000 : 0) }
       : { serverVersion: "${VERSION}" }));
   }).listen(env.T3CODE_PORT, "127.0.0.1");
 } else {
@@ -58,7 +58,7 @@ PRAGMA journal_mode = wal;
 CREATE TABLE faults (fault);
 CREATE TABLE orchestration_v2_projection_threads (thread_id, project_id, updated_at, deleted_at, archived_at, payload_json);
 `;
-type Fault = "none" | "loses" | "stays" | "ends" | "mute" | "hides" | "shut" | "slow";
+type Fault = "none" | "loses" | "stays" | "ends" | "mute" | "hides" | "shut" | "slow" | "floods";
 
 // macOS only, as the sandbox is.
 describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")("the trial of a build", () => {
@@ -217,10 +217,21 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")("the trial of 
     for (const id of ["a", "b", "c", "d"]) one.add(id, "2026-12-03");
     const { out, err } = await run(one, hasty);
     expect(err).toBe("");
-    expect(out).toContain(" lists all 7 threads and opened 5 of the newest.");
+    expect(out).toContain(
+      " lists all 7 threads and opened 5 of the newest; 1 passed over, not open in 5 s.",
+    );
     expect(await run(homeWith("slow"), hasty)).toMatchObject({
       status: 1,
       err: expect.stringContaining("it opens only 0 of the newest 2 threads in time\n"),
+    });
+  });
+
+  it("takes no other failure to open a thread for a slow one", async () => {
+    const small = scriptWith("maxBuffer: 256 * 1024 * 1024", "maxBuffer: 1000");
+    expect(await run(homeWith("floods"), small)).toEqual({
+      status: 1,
+      out: "",
+      err: `${VERSION} failed its trial: it does not open the thread new: spawnSync /usr/bin/sandbox-exec ENOBUFS\n`,
     });
   });
 
@@ -263,6 +274,13 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")("the trial of 
     expect((await run(quiet)).err).toBe(
       "no trial: the sandbox does not hold: the running T3 does not work outside it either (ECONNREFUSED)\n",
     );
+    const short = homeWith("none");
+    expect(await run(short, scriptWith('["", "-wal"]', '[""]'))).toEqual({
+      status: 2,
+      out: "",
+      err: "no trial: the copy lists 1 threads and the database 2\n",
+    });
+    expect(NodeFS.readdirSync(short.night)).toEqual([]);
     const empty = homeWith("none");
     empty.db.exec("UPDATE orchestration_v2_projection_threads SET deleted_at = 1");
     expect((await run(empty)).err).toBe(

@@ -123,6 +123,12 @@ interface Thread {
   readonly id: string;
   readonly project: string;
 }
+/** The threads a list shows, as isListedThreadLineage has it (packages/contracts/src/orchestrationV2.ts). */
+const LISTED = `FROM orchestration_v2_projection_threads
+  WHERE deleted_at IS NULL AND archived_at IS NULL
+    AND json_extract(payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
+    AND json_extract(payload_json, '$.lineage.sideChat') IS NOT 1
+    AND json_extract(payload_json, '$.lineage.workflowStep') IS NOT 1`;
 /** Copies the running T3's database, and gives the threads that its own list shows, newest first. */
 const copyDatabase = (to: string): Thread[] => {
   const from = NodePath.join(USERDATA, "statev2.sqlite");
@@ -132,21 +138,17 @@ const copyDatabase = (to: string): Thread[] => {
   live.exec("BEGIN; SELECT count(*) FROM sqlite_master");
   for (const end of ["", "-wal"])
     NodeChildProcess.execFileSync("/bin/cp", ["-c", `${from}${end}`, `${to}${end}`]);
+  // Still in that read. One made while the two were cloned differs too, and then a second try is right.
+  const expected = Number(live.prepare(`SELECT count(*) AS n ${LISTED}`).get()?.["n"]);
   live.close();
   const copy = new NodeSqlite.DatabaseSync(to);
-  // As isListedThreadLineage has it (packages/contracts/src/orchestrationV2.ts).
   const threads = copy
-    .prepare(
-      `SELECT thread_id AS id, project_id AS project FROM orchestration_v2_projection_threads
-      WHERE deleted_at IS NULL AND archived_at IS NULL
-        AND json_extract(payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
-        AND json_extract(payload_json, '$.lineage.sideChat') IS NOT 1
-        AND json_extract(payload_json, '$.lineage.workflowStep') IS NOT 1
-      ORDER BY updated_at DESC`,
-    )
+    .prepare(`SELECT thread_id AS id, project_id AS project ${LISTED} ORDER BY updated_at DESC`)
     .all()
     .map(({ id, project }) => ({ id: String(id), project: String(project) }));
   copy.close();
+  if (threads.length !== expected)
+    throw new Error(`the copy lists ${threads.length} threads and the database ${expected}`);
   if (threads.length === 0) throw new Error("the database lists no thread, so none can be missed");
   return threads;
 };
@@ -240,8 +242,9 @@ const trial = async (archive: string, version: string, folder: string): Promise<
   const ids = threads.map(({ id }) => id);
   const listed = new Set<string>();
   for (const project of new Set(threads.map((thread) => thread.project))) {
-    const { status, stdout, stderr } = ask(LIST_MS, "list", "--project", project);
-    if (status !== 0) return `it does not list the project ${project}: ${stderr.trim()}`;
+    const { error, status, stdout, stderr } = ask(LIST_MS, "list", "--project", project);
+    if (error !== undefined || status !== 0)
+      return `it does not list the project ${project}: ${error?.message ?? stderr.trim()}`;
     const rows: ReadonlyArray<{ threadId: string }> = JSON.parse(stdout);
     for (const { threadId } of rows) listed.add(threadId);
   }
@@ -251,18 +254,23 @@ const trial = async (archive: string, version: string, folder: string): Promise<
   // After a run that failed, `show` reads all of a thread for the reason, minutes for a long one. Here
   // each run that is queued or was open fails, as it cannot start, so such a thread is passed over.
   const newest = ids.slice(0, 10);
-  let opened = 0;
+  let [opened, slow] = [0, 0];
   for (const id of newest) {
     const { error, status, stderr } = ask(SHOW_MS, "show", id, "--messages", "1");
-    if (error !== undefined) continue;
-    if (status !== 0) return `it does not open the thread ${id}: ${stderr.trim()}`;
+    if (error !== undefined && "code" in error && error.code === "ETIMEDOUT") {
+      slow += 1;
+      continue;
+    }
+    if (error !== undefined || status !== 0)
+      return `it does not open the thread ${id}: ${error?.message ?? stderr.trim()}`;
     opened += 1;
     if (opened === 5) break;
   }
   if (opened < Math.min(5, newest.length))
     return `it opens only ${opened} of the newest ${newest.length} threads in time`;
+  const passed = slow === 0 ? "" : `; ${slow} passed over, not open in ${SHOW_MS / 1000} s`;
   console.log(
-    `${version} answered after ${seconds} s on a copy of the database, lists all ${ids.length} threads and opened ${opened} of the newest.`,
+    `${version} answered after ${seconds} s on a copy of the database, lists all ${ids.length} threads and opened ${opened} of the newest${passed}.`,
   );
   return null;
 };

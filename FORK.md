@@ -315,6 +315,7 @@ reasons are the ones they accepted.
 | `(fork) changes: what an upgrade added or changed, for the owner, every commit named or counted`      | Merging upstream              |
 | `(fork) changes: ten lines at most for the owner, two of them for what was tried and still works`     | Merging upstream              |
 | `(fork) trial: a new build starts on a copy of the database before T3 is stopped for it`              | Merging upstream              |
+| `(fork) trial: a copy that came out short is no trial, and a thread passed over is named`             | Merging upstream              |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -5537,13 +5538,15 @@ script can; run it with node under the target's Node. Its `USAGE` line names the
   the feature their row under "The changes" names, or without a row by the word after "(fork)".
 - `scripts/fork/trial.ts <archive> <a night's folder in ~/.t3/fork-night>` starts a build on a clone of
   the running T3's database, before anything is stopped for it. It passes when the build answers with
-  its own version, lists every thread and opens five of the newest; exit 1 says what the build did
-  wrong, 2 why there was no trial. The build runs in a sandbox (`profileOf`): it starts no program,
-  reaches its own port only, writes only in its folder and reads nothing in the owner's home.
-  `trial-probe.ts` first tries each of these, outside the sandbox too, and one line off means no trial.
-  A trial that was killed leaves its server and the copy: the next one ends the first and deletes the
-  second. Only `trial.log` stays. The database is not looked through for damage, as `official.sh` does
-  that before an install.
+  its own version, lists every thread and opens five of the ten newest; its line names how many it
+  passed over, as not open in 30 s. Exit 1 says what the build did wrong, 2 why there was no trial. The
+  build runs in a sandbox (`profileOf`): it starts no program, reaches its own port only, writes only
+  in its folder and reads nothing in the owner's home. `trial-probe.ts` first tries each of these,
+  outside the sandbox too, and one line off means no trial. The keychain service, LaunchServices and
+  Apple events are refused too, but not tried: a try could open a window on the owner's screen. A trial
+  that was killed leaves its server and the copy: the next one ends the first and deletes the second.
+  Only `trial.log` stays. A copy that lists another number of threads than the database is no trial.
+  The database is not looked through for damage, as `official.sh` does that before an install.
 - `merge`, `preview`, `verify` and `surface` resolve text with [mergiraf](https://mergiraf.org)
   where it starts (`MERGIRAF` names it, else PATH) and answers a small known conflict rightly, for
   these commands only; else they say why, and git's own merge runs. A file it fails on gets git's
