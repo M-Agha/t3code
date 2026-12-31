@@ -269,15 +269,26 @@ it("pairs a revert that quotes a title and names no number, as upstream merges t
       ['Revert "feat(web): twice" (#21) (#23)', "apps/web/src/e3.ts"],
       ['Revert "feat(web): old" (#24)', "apps/web/src/f.ts"],
       ["revert(web): compaction, in words (#25)", "apps/web/src/g.ts"],
+      // Not all of it was taken back, whatever it quotes.
+      ["feat(web): side chats (#26)", "apps/web/src/h.ts"],
+      ['Revert "feat(web): side chats" for phones (#27)', "apps/web/src/h2.ts"],
+      // The other form that upstream writes.
+      ["feat(web): glide (#28)", "apps/web/src/i.ts"],
+      ['revert: "feat(web): glide" (#29)', "apps/web/src/i2.ts"],
+      ["feat(web): slide (#30)", "apps/web/src/j.ts"],
+      ['revert(web)!: "feat(web): slide" (#31)', "apps/web/src/j2.ts"],
     ]);
     const { groups, html } = read(repo).list(from, "fork/main");
     expect(groups).toMatchObject({
-      "New / the app": ["Twice"],
+      "New / the app": ["Side chats", "Twice"],
       "Changed / general": ["Add onboarding"],
-      "Taken back / the app": ["Compaction, in words", "Old"],
+      "Taken back / the app": ["Side chats for phones", "Compaction, in words", "Old"],
       "Fixed / the app": ["A row"],
       "Faster / the app": ["Lists"],
       "Added and taken back again / the app": [
+        "&#34;feat(web): slide&#34;",
+        "Slide",
+        "Glide",
         "Twice",
         "Twice",
         "Lists",
@@ -287,7 +298,11 @@ it("pairs a revert that quotes a title and names no number, as upstream merges t
         "Compaction",
         "Compaction",
       ],
-      "Added and taken back again / general": ["Revert &#34;Add onboarding&#34;", "Add onboarding"],
+      "Added and taken back again / general": [
+        "&#34;feat(web): glide&#34;",
+        "Revert &#34;Add onboarding&#34;",
+        "Add onboarding",
+      ],
     });
     const isIn = (subject: string) =>
       html.indexOf(sha(repo, subject)) < html.indexOf("Added and taken back again");
@@ -354,7 +369,7 @@ it("takes an agent's lines only when each names commits of the list, and counts 
       "fork/main",
       `You will notice first: the cursor (one place) stays. (${one})\n\n**New**\n- Skills // of 2026: more (1000000 tokens) @ once (${[skill, one, two, three, four].join(", ")})\n`,
     );
-    const plain = `- In <1 s, <50 rows: [Cmd+K]: opens, on node@26, pnpm@12.3.1 & \\* and awww. (${one})`;
+    const plain = `- In <1 s, <50 rows: [Cmd+K]: opens, on node@26, pnpm@12.3.1, effect@4.0.0-beta.12, react@19.2.0-rc.1 & \\* and awww. (${one})`;
     expect(summary(from, "fork/main", plain).stderr).toBe("");
     expect(good.stdout.split("\n").slice(1)).toEqual([
       "",
@@ -418,6 +433,21 @@ it("takes an agent's lines only when each names commits of the list, and counts 
       ["<?", "- Your pins: <?x"],
       ["e@example.com", "- Your pins: me@example.com"],
       ["+@my-mail.example.com", "- Your pins: me+@my-mail.example.com"],
+      ["-@example.com", "- Your pins: me-@example.com"],
+      [".@example.com", "- Your pins: a_b.@example.com"],
+      ["e@ex\\-ample.com", "- Your pins: me@ex\\-ample.com"],
+      ["e@my\\_mail.example.com", "- Your pins: me@my\\_mail.example.com"],
+      ["e@example.\\_com", "- Your pins: me@example.\\_com"],
+      // The address goes on after `com`, and ends in a letter.
+      ["e@example.com2x.org", "- Your pins: me@example.com2x.org"],
+      ["e@example.com", "- Your pins: me@example.com."],
+      ["e@example.com", "- Your pins: me@example.com._"],
+      ["e@example.com", "- Your pins: _me@example.com_"],
+      ["e@example.com", "- Your pins: me@example.com\\-2"],
+      ["8@8.0.0-beta", "- Your pins: node8@8.0.0-beta"],
+      ["<1@", "- Your pins: <1@b>"],
+      ["<007@", "- Your pins: <007@mi6>"],
+      ["<1.2@", "- Your pins: <1.2@3.4>"],
       ["//x", "- Your pins, file://x"],
       ["\\.", "- Your pins: www\\.example.com"],
       ["\\@", "- Your pins: me\\@example.com"],
@@ -432,12 +462,12 @@ it("takes an agent's lines only when each names commits of the list, and counts 
     const cited = foreign.map(([piece, line]) => [piece, `${line} (${two})`] as const);
     expect(problems(...cited.map(([, line]) => line))).toEqual([
       ...cited.map(among),
-      "27 lines, and ten are the most",
+      "41 lines, and ten are the most",
     ]);
     expect(problems("**Checked, still works**", ...foreign.map(([, line]) => line))).toEqual([
       ...foreign.map(among),
-      "27 lines, and ten are the most",
-      "26 lines under **Checked, still works**, and two are the most",
+      "41 lines, and ten are the most",
+      "40 lines under **Checked, still works**, and two are the most",
     ]);
     expect(problems("**Checked, still works**", "- 1")).toEqual(["no words in: - 1"]);
   });

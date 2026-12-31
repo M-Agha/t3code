@@ -323,6 +323,7 @@ reasons are the ones they accepted.
 | `(fork) changes: a revert of a revert in GitHub's form leaves the first change in`                    | Merging upstream              |
 | `(fork) changes: a revert that quotes only a title is paired, and a refusal names the piece it met`   | Merging upstream              |
 | `(fork) trial: a server that never starts blames no build, and no terminal can be read`               | Merging upstream              |
+| `(fork) changes: an escaped address is refused and a version no more, and revert: "…" is paired`      | Merging upstream              |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -5540,15 +5541,16 @@ script can; run it with node under the target's Node. Its `USAGE` line names the
   grouped, and compares the finished page with git's own list: one commit off, and both say "incomplete".
   `--summary` takes an agent's lines in place of what is new: ten at most, each of words and then its
   commits in brackets, five at most. One that names none, or none of the range, is refused, and so is a
-  link, a tag or an address among the words, with the piece it stumbled on. Headings are the groups' names,
-  each with a line below it; only under "Checked, still works" two lines at most need no commit. A commit
+  link, a tag or an address among the words, with the piece it stumbled on. A path of the Mac, `/tmp/x.md`,
+  passes: the client makes it a link to the owner's own file. A line that starts with `[beta]:` is refused
+  though it is good, as is one with `x<y`. Headings are the groups' names, each with a line below it; only under "Checked, still works" two lines at most need no commit. A commit
   whose files change nothing that runs is under the hood, whatever its subject says; a merge is shown if a
   file in it is as neither side had it. Our own are listed by the feature their row under "The changes"
   names, or without a row by the word after "(fork)". A revert is paired with what it names by the numbers
   in brackets at the subjects' ends, in GitHub's quotes too, or by one that stands before its words:
   `revert: #15464 (…)`. One that names no number and no commit, as GitHub titles it, is paired by the title
-  it quotes, with the last such commit before it. One that tells of the change in words of its own is paired
-  with nothing. One that takes back a commit from before the range, and is itself taken back in it, is still
+  it quotes, with the last such commit before it, and so is `revert: "…"`. With words after the quote, or
+  in words of its own, it is paired with nothing. One that takes back a commit from before the range, and is itself taken back in it, is still
   listed twice: as taken back, and as new.
 - `scripts/fork/trial.ts <archive> <a night's folder in ~/.t3/fork-night>` starts a build on a clone of
   the running T3's database, before anything is stopped for it. It passes when the build answers with its
@@ -5575,6 +5577,8 @@ script can; run it with node under the target's Node. Its `USAGE` line names the
     projects and can quote what it could not read. It goes with the night's folder.
   - A copy with another number of threads than the database is no trial, nor is one with less than 6 GB
     free. The database is not looked through for damage, as `official.sh` does that before an install.
+  - A start that hangs before its shell gave way to the server is ended by that shell alone: what the shell
+    had started (`/bin/ps`) can live on. Nothing of the build runs yet, and it holds none of the owner's data.
   - The port is chosen about a minute before the server listens. Another program that takes it then ends
     the server, and that reads as the build's fault: one night lost.
 - `merge`, `preview`, `verify` and `surface` resolve text with [mergiraf](https://mergiraf.org)

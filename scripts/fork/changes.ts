@@ -113,7 +113,7 @@ const commitsOf = (range: string): Commit[] =>
         ...shas.map(([, sha = ""]) => sha),
         ...namedIn(subject).filter((one) => one !== number),
       ];
-      const quoted = /^Revert "(.*)"$/.exec(title)?.[1];
+      const quoted = /^(?:Revert|revert(?:\([^)]*\))?!?:) "(.*)"$/.exec(title)?.[1];
       if (named.length === 0 && quoted !== undefined) named.push(quoted);
       return {
         sha: head.slice(1),
@@ -255,11 +255,11 @@ const CITED = / \(([0-9a-f]{7,40}(?:, [0-9a-f]{7,40})*)\)$/;
 /**
  * What the words of a line may not hold: a link in any of Markdown's forms, a tag, an address, a commit
  * that nobody looked up. The client takes `https:` without slashes too, and `www\.` or `&#64;` for what
- * they stand for. Digits alone are a number. `[…]:` gives a link its target only at a line's start, where
- * its name may have begun on an earlier one.
+ * they stand for, and an address with `\-` in it. One that ends in a digit, as `x@1.0.0-rc.1`, it leaves
+ * alone. `[…]:` gives a link its target only at a line's start, where its name may have begun on an earlier one.
  */
 const FOREIGN =
-  /\][([]|^(?:[\s\d>*+.)-]*\[)?(?:\\.|[^\\[\]])*\]:|<[a-z/!?]|https?:|\/\/\S|(?<![a-z0-9])www\.|[\w.+-]@[\w.-]*\.[\w-]*[a-z]|\((?=\d*[a-f])[0-9a-f]{7,40}\b|\\[.:/@]|&#?\w+;/i;
+  /\][([]|^(?:[\s\d>*+.)-]*\[)?(?:\\.|[^\\[\]])*\]:|<[a-z/!?]|<\S*@|https?:|\/\/\S|(?<![a-z0-9])www\.|[\w.+-]@[\w.\\-]*\.[\w\\-]*[a-z](?!\.?[a-z\d])|\((?=\d*[a-f])[0-9a-f]{7,40}\b|\\[.:/@]|&#?\w+;/i;
 /** The heading over what an agent tried of the fork's own: no commit made that work. */
 const TRIED = "**Checked, still works**";
 /** A line in bold is no claim of its own, so these are all there are. */
