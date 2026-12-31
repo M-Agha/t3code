@@ -304,6 +304,7 @@ reasons are the ones they accepted.
 | `(fork) judge: another model keeps an ACP provider choice, as in upstream's pickers`                  | Questions and decisions       |
 | `(fork) early resume: the candidates query takes upstream's damaged-history guard and smaller read`   | Early resume on room          |
 | `(fork) about: our version links to the Nightly it stands on, with upstream's copy button beside it`  | The official app              |
+| `(fork) test: the title's two cases keep the names they had before it became a link`                  | The official app              |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.

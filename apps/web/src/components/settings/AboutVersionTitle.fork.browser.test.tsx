@@ -89,7 +89,7 @@ it.for([
   expect(releaseOf(version)).toBe(release);
 });
 
-it("each half of the title keeps what upstream hangs on it: its tooltip, by keyboard and by mouse", async () => {
+it("the title's button keeps what upstream hangs on it: its tooltip, by keyboard and by mouse", async () => {
   await using screen = await render(
     <SharedTooltipProvider>
       <VersionTitle upstream={<AboutVersionTitle />} />
@@ -110,9 +110,10 @@ it("each half of the title keeps what upstream hangs on it: its tooltip, by keyb
   }
 });
 
-it("in a browser the title names no app, and its link lets the text wrap, which Safari asks for and Chromium does not", async () => {
+it("in a browser the title names no app, and its button lets the text wrap, which Safari asks for and Chromium does not", async () => {
   await using screen = await render(<VersionTitle upstream={<AboutVersionTitle />} />);
   expect(screen.container.textContent).toBe(`Version${LONG_VERSION}`);
-  const link = screen.container.querySelector("a")!;
-  expect(getComputedStyle(link).whiteSpace).toBe("normal");
+  // The version is an InlineButton drawn as a link.
+  const button = screen.container.querySelector("a")!;
+  expect(getComputedStyle(button).whiteSpace).toBe("normal");
 });
