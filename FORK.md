@@ -185,6 +185,8 @@ reasons are the ones they accepted.
 | `(fork) official app: a look too old to stand is forgotten, and one without a log is none`            | The official app              |
 | `(fork) official app: the two swipes in the list of uses are read, and the app lacks nothing by them` | The official app              |
 | `(fork) official app: About says who updates it, and our screens offer no update of it`               | The official app              |
+| `(fork) official app: a failed start's page is tested with an app that cannot name itself`            | The official app              |
+| `(fork) official app: each field of the app's update state and each way to an update is named`        | The official app              |
 | `(fork) phone: a sheet pulled open no longer restyles all it holds at every move`                     | Tundra on the phone           |
 | `(fork) tests: a pulled sheet's lift restyles the sheet alone too, and the run ends clean`            | Tundra on the phone           |
 | `(fork) phone: the finger's place has no type, so that no transition can take it`                     | Tundra on the phone           |
@@ -3565,13 +3567,21 @@ The work Mac stays on Tundra, so both ways must keep working.
   upstream's app by the name it gives itself (`IN_UPSTREAMS_APP`) and hands its update state on as
   "updates are off", which upstream's own code then follows. About, the settings search, the failed
   start's page (`bootError.ts`, by a check of its own: it may import nothing) and the note for a server
-  on the other track ask for themselves. A new place that reads or runs an update fails
-  `forkAppUpdates.test.ts` until it is off there too. About's `t3` row goes with it: the `t3` found
-  first is the fork's, and the row's advice is to remove it.
-- **The app still looks for updates by itself**, every hour. `updateChannel: latest` is what makes that
-  harmless: a Nightly refuses every Stable release until somebody confirms a track switch, and
-  `official.sh` notes any other value. On `nightly` it would download the next one by itself. The app's
-  menu keeps "Check for Updates", whose refusal names About's "Review", a row our screens no longer show.
+  on the other track ask for themselves. `forkAppUpdates.test.ts` counts, file by file, the web app's
+  lines that call the bridge's own update functions or name upstream's helpers for them: one line more
+  or less fails it, and a way that uses neither is not seen. About's `t3` row goes with it: the `t3`
+  found first is the fork's, and the row's advice is to remove it.
+- **Known cost: no button checks every machine for new agent versions.** About's "Check for Updates" and
+  the sidebar's retry did. The server looks by itself, at each provider health check, and asks for a
+  version at most once an hour. A signed-in Codex with no error is not in those checks
+  (`CodexProvider.ts`): it is looked up at the server's start and, with automatic updates of the provider CLIs on, every 30 minutes
+  while no agent works. By hand: "Refresh provider status" in Settings → Providers, one machine at a time.
+- **The app still looks for updates by itself**, every hour. Two keys of `desktop-settings.json` make that
+  harmless: `updateChannel: latest`, which counts only with `updateChannelConfiguredByUser: true`. A
+  Nightly then refuses every Stable release until somebody confirms a track switch, and `official.sh`
+  notes any other pair. On `nightly` it would download the next one by itself, on a Mac that is always on
+  and not on a metered network. The app's menu keeps "Check for Updates", whose refusal names About's
+  "Review", a row our screens no longer show.
 - **The way back:** `install.sh --back` opens Tundra when it is the build the server runs. Otherwise it
   changes nothing and prints the command: build Tundra, then `install.sh --tundra`, which leaves the
   official app only once Tundra is in place. One build back by hand: `~/.t3/fork-install/previous` holds

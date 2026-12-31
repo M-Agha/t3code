@@ -12,20 +12,24 @@ type UpdateStateBridge = Pick<DesktopBridge, "getUpdateState" | "onUpdateState">
 /** Known when the modules load: the app names itself, and upstream's is not Tundra. */
 export const IN_UPSTREAMS_APP: boolean = APP_BASE_NAME !== WEB_APP_BASE_NAME;
 
-/** The state upstream's own screens read as "this app cannot update itself". */
-const withoutUpdates = ({
-  trackMismatch: _trackMismatch,
-  notAppliedVersion: _notAppliedVersion,
-  ...state
-}: DesktopUpdateState): DesktopUpdateState => ({
-  ...state,
+/**
+ * The state upstream's own screens read as "this app cannot update itself". Each field by name: one
+ * that upstream adds is left out, or stops the type check, until somebody says what it is here.
+ */
+const withoutUpdates = (state: DesktopUpdateState): DesktopUpdateState => ({
   enabled: false,
   status: "disabled",
+  channel: state.channel,
+  currentVersion: state.currentVersion,
+  hostArch: state.hostArch,
+  appArch: state.appArch,
+  runningUnderArm64Translation: state.runningUnderArm64Translation,
   availableVersion: null,
   downloadedVersion: null,
   releaseNotes: [],
   omittedReleaseCount: 0,
   downloadPercent: null,
+  checkedAt: state.checkedAt,
   message: null,
   errorContext: null,
   canRetry: false,

@@ -3,7 +3,7 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
-import { downloadedUpdate, updatingAppBridge } from "../test/desktopUpdateBridge";
+import { downloadedUpdate, refusedUpdate, updatingAppBridge } from "../test/desktopUpdateBridge";
 import { render } from "../test/render";
 
 // The app names itself before our modules load, so each case shares this one.
@@ -28,21 +28,32 @@ it("reads as an app whose updates are off, at the first read and at each later o
   const probe = screen.container.querySelector("output")!;
   const readsAsOff = async (currentVersion: string) => {
     await expect.poll(() => probe.textContent).toContain(currentVersion);
-    const state = JSON.parse(probe.textContent);
-    expect(state).toMatchObject({
+    expect(JSON.parse(probe.textContent)).toEqual({
       enabled: false,
       status: "disabled",
+      channel: "latest",
       currentVersion,
+      hostArch: "arm64",
+      appArch: "arm64",
+      runningUnderArm64Translation: false,
       availableVersion: null,
       downloadedVersion: null,
+      releaseNotes: [],
+      omittedReleaseCount: 0,
+      downloadPercent: null,
+      checkedAt: downloadedUpdate.checkedAt,
+      message: null,
+      errorContext: null,
+      canRetry: false,
     });
-    expect(state).not.toHaveProperty("notAppliedVersion");
-    expect(state).not.toHaveProperty("trackMismatch");
   };
   await readsAsOff(downloadedUpdate.currentVersion);
   const later = "0.1.19-nightly.20261231.7100";
   app.push({ ...downloadedUpdate, currentVersion: later });
   await readsAsOff(later);
+  const refused = "0.1.19-nightly.20270101.7200";
+  app.push({ ...refusedUpdate, currentVersion: refused });
+  await readsAsOff(refused);
   app.push(downloadedUpdate);
 });
 
