@@ -214,7 +214,7 @@ export const verifiableFork = (): Files => {
 /**
  * A vp that starts no Vitest: it reports each test file as its text says. Every run is a line of the
  * log it returns. In the repo's parent folder, `hold` makes package b hang, in a child of its own,
- * `hold-list` the listing of the tests, and `no-install` fails every install.
+ * `hold-list` the listing of the tests, `adds-list` makes that add a file, and `no-install` fails every install.
  */
 export const fakeVp = (dir: string): string => {
   const parent = NodePath.dirname(dir);
@@ -255,6 +255,7 @@ if (args[0] === "i") {
   if (routes.includes("broken.tsx")) console.error("conflicting routes");
   else fs.writeFileSync(path.join(web, "routeTree.gen.ts"), routes.join("\\n") + "\\n");
   if (hold("hold-list")) { fs.writeFileSync(path.join(${JSON.stringify(parent)}, "held"), ""); setTimeout(() => {}, 60_000); }
+  if (hold("adds-list")) fs.writeFileSync(path.join(root, "added.ts"), "");
   if (hold("no-list")) { console.error("a config threw"); process.exit(1); }
   // No Vitest project includes a file under this folder.
   const files = tests(root).filter((file) => !file.includes("unlisted")).map((file) => ({ file }));
@@ -309,7 +310,9 @@ if (args[0] === "i") {
         if (how === "locks" && at === " at the target") require("node:child_process").execFileSync("git", ["worktree", "lock", root]);
         // Someone commits in the checkout while its tests run.
         if (how === "commits") require("node:child_process").execFileSync("git", ["commit", "-q", "--allow-empty", "-m", "meanwhile"]);
-        // Or edits a tracked file there, and commits nothing.
+        // Or edits a tracked file there, puts all back, or adds a file, and commits nothing.
+        if (how === "undoes") { require("node:child_process").execFileSync("sleep", ["1"]); require("node:child_process").execFileSync("git", ["checkout", "HEAD", "--", "."]); }
+        if (how === "adds") fs.writeFileSync(path.join(root, "added.ts"), "");
         if (how === "edits") fs.appendFileSync(file, "// meanwhile\\n");
         if (how === "outside") run.errors.push("outside every test: Error: " + title);
         // Alone it passes, with an error that names no file.

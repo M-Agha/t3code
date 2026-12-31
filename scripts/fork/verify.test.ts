@@ -86,18 +86,21 @@ describe("the tests that must run", () => {
   });
 });
 
-/** Sends verify a SIGTERM, to it alone, as `kill` does, once each file is there and holds its text. */
+/** Sends verify a SIGTERM, to it alone, as `kill` does, once each file holds its text and it said `says`. */
 const stopWhen = (
   dir: string,
   ready: ReadonlyArray<readonly [file: string, text: string]>,
+  says = "",
 ): unknown => {
   const script = NodePath.join(dir, "scripts/fork/upstream-sync.ts");
   const stop = `
     const fs = require("node:fs");
-    const child = require("node:child_process").spawn(process.execPath, ${JSON.stringify([script, "verify", "--target", NEW])}, { stdio: "ignore" });
+    const child = require("node:child_process").spawn(process.execPath, ${JSON.stringify([script, "verify", "--target", NEW])}, { stdio: ["ignore", "pipe", "ignore"] });
+    let said = "";
+    child.stdout.on("data", (chunk) => { said += chunk; });
     const has = ([file, text]) => fs.existsSync(file) && fs.readFileSync(file, "utf8").includes(text);
     const wait = setInterval(() => {
-      if (!${JSON.stringify(ready)}.every(has)) return;
+      if (!said.includes(${JSON.stringify(says)}) || !${JSON.stringify(ready)}.every(has)) return;
       clearInterval(wait);
       child.kill("SIGTERM");
     }, 50);
@@ -360,14 +363,58 @@ describe("verify, in a repo of its own", () => {
   it.each([
     ["the checkout moved to another commit", "commits"],
     ["a tracked file was edited", "edits"],
-  ])("does not name a commit for the push where %s while it ran", (_, how) => {
-    mergedRepo(({ git, commit, verify }) => {
-      commit("(fork) a test", { "pkgs/a/moves.test.ts": `it("moves", "${how}");\n` });
-      const head = git("rev-parse", "HEAD");
+    ["a file was added", "adds"],
+  ])(
+    "does not name a commit for the push where %s while it ran, nor resumes that run",
+    (_, how) => {
+      mergedRepo(({ git, commit, log, verify }) => {
+        commit("(fork) a test", { "pkgs/a/moves.test.ts": `it("moves", "${how}");\n` });
+        const head = git("rev-parse", "HEAD");
+        const { status, out } = verify([]);
+        expect(status, out).toBe(1);
+        expect(out).toContain(`the checkout did not stay at ${head.slice(0, 11)}`);
+        expect(out).not.toContain("push: git push");
+        // Put back as it was, the commit is the saved run's again.
+        git("reset", "-q", "--hard", head);
+        git("clean", "-qfd");
+        NodeFS.writeFileSync(log, "");
+        const again = verify(["--resume"]);
+        expect(again.out).toContain("Nothing to resume: no run is saved");
+        expect(again.out).not.toContain("push: git push");
+        expect(logged(log)).toContain("run a");
+      });
+    },
+  );
+  it("sees an edit put back before the end, and leaves nothing of a run killed after one to resume", () => {
+    mergedRepo(({ dir, git, commit, log, verify }) => {
+      const at = (name: string) => NodePath.join(dir, "..", name);
+      commit("(fork) a test", { "pkgs/a/moves.test.ts": 'it("moves", "edits");\n' });
+      NodeFS.writeFileSync(at("hold"), "");
+      const saved = NodePath.join(dir, ".git/upstream-sync/verify-6952.json");
+      // Package a's run edits the file and ends while b's hangs.
+      const stopped = stopWhen(dir, [[at("held"), ""]], "The checkout changed ( M pkgs/a/moves.");
+      expect(stopped).toEqual({ code: null, signal: "SIGTERM" });
+      expect(NodeFS.existsSync(saved)).toBe(false);
+      NodeFS.rmSync(at("hold"));
+
+      // Package b's run puts back what a's changed.
+      git("checkout", "-q", "HEAD", "--", ".");
+      commit("(fork) another", { "pkgs/b/undoes.test.ts": 'it("undoes", "undoes");\n' });
+      NodeFS.writeFileSync(log, "");
       const { status, out } = verify([]);
+      expect(git("status", "--porcelain")).toBe("");
       expect(status, out).toBe(1);
-      expect(out).toContain(`${head.slice(0, 11)} is no longer what is checked out`);
-      expect(out).not.toContain("push: git push");
+      expect(out).toContain("  - [ ]  M pkgs/a/moves.test.ts");
+      expect(NodeFS.existsSync(saved)).toBe(false);
+    });
+  });
+  it("sees a change made while a resumed run has nothing left to save", () => {
+    mergedRepo(({ dir, verify }) => {
+      expect(verify([]).status).toBe(0);
+      NodeFS.writeFileSync(NodePath.join(dir, "../adds-list"), "");
+      const { status, out } = verify(["--resume"]);
+      expect(status, out).toBe(1);
+      expect(out).toContain("  - [ ] ?? added.ts");
     });
   });
   it("gives its verdict before it removes a worktree, and passes where one cannot be removed", () => {

@@ -23,6 +23,12 @@ export const gitTry = (...args: string[]): string | null => {
   const result = gitRun(...args);
   return result.status === 0 ? result.stdout.trimEnd() : null;
 };
+/**
+ * What git says is changed or untracked here. status.showUntrackedFiles=no would hide untracked files from
+ * a bare `git status`; and it takes no lock, as it also runs beside the tests.
+ */
+export const statusNow = (): string[] =>
+  lines(git("--no-optional-locks", "status", "--porcelain", "--untracked-files=normal"));
 /** Ends the tool before it acted (exit 2): a precondition does not hold. */
 export const fail = (message: string): never => {
   console.error(`${NodePath.basename(process.argv[1] ?? "", ".ts")}: ${message}`);

@@ -7,7 +7,7 @@ import * as NodePath from "node:path";
 
 import { checkChanged } from "./checks.ts";
 import { readCi } from "./ci.ts";
-import { DIFF, diffBodies, git, gitTry, lines, ROOT_DIR } from "./git.ts";
+import { DIFF, diffBodies, git, gitTry, lines, ROOT_DIR, statusNow } from "./git.ts";
 import {
   droppedBy,
   filesLost,
@@ -452,7 +452,24 @@ export const verifyMerge = async (options: {
   }
   console.log("They pass.");
 
-  const save = () => saveProgress(path, progress);
+  // What git says is changed in the checkout since the start. What ran may then be of other files, though
+  // an edit is put back: so the saved run goes, and nothing of this one is saved again.
+  const moved: string[] = [];
+  const watchCheckout = (): void => {
+    if (moved.length > 0) return;
+    const at = git("rev-parse", "HEAD");
+    if (at !== head) moved.push(`${at.slice(0, 11)} is checked out`);
+    moved.push(...statusNow());
+    if (moved.length === 0) return;
+    NodeFS.rmSync(path, { force: true });
+    console.log(
+      `\nThe checkout changed (${moved[0]}): this run cannot pass. Stop it and start over.`,
+    );
+  };
+  const save = () => {
+    watchCheckout();
+    if (moved.length === 0) saveProgress(path, progress);
+  };
   const ask = asker(progress, save, beside);
   if (progress.checked !== true) {
     console.log("\n== check:changed");
@@ -529,14 +546,13 @@ export const verifyMerge = async (options: {
     askAll: togetherAsker(progress, save, beside, ask),
     dropped,
   });
-  // The push line names a commit, and half an hour is long enough for the checkout to move on.
-  const isMoved = git("rev-parse", "HEAD") !== head || gitTry("diff", "--quiet", "HEAD") === null;
+  watchCheckout();
   const { sorted } = verdict;
   const broken = [
     ...verdict.broken.map(({ line }) => line),
-    ...(isMoved
+    ...(moved.length > 0
       ? [
-          `${head.slice(0, 11)} is no longer what is checked out, or its files changed while verify ran: what ran may be of other files. Check it out and start over, without --resume.`,
+          `the checkout did not stay at ${head.slice(0, 11)} while verify ran, so what ran may be of other files. Check it out as committed and start over:${todo(moved.slice(0, 20))}`,
         ]
       : []),
   ];

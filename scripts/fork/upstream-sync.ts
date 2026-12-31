@@ -26,6 +26,7 @@ import {
   lines,
   ROOT_DIR,
   seamLines,
+  statusNow,
 } from "./git.ts";
 import {
   COMMIT_MERGE,
@@ -1180,9 +1181,7 @@ const rebasing = (): boolean =>
   ["rebase-merge", "rebase-apply"].some((name) =>
     NodeFS.existsSync(git("rev-parse", "--path-format=absolute", "--git-path", name)),
   );
-// status.showUntrackedFiles=no would hide untracked files from a bare `git status --porcelain`.
-const STATUS = ["status", "--porcelain", "--untracked-files=normal"];
-const isDirty = (): boolean => git(...STATUS) !== "";
+const isDirty = (): boolean => statusNow().length > 0;
 
 // An explicit refspec: `git fetch origin fork/main` updates origin/fork/main only when the remote's
 // configured fetch refspec covers it, and a narrowed one leaves it stale.

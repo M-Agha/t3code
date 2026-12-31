@@ -359,6 +359,7 @@ reasons are the ones they accepted.
 | `(fork) verify: gives its verdict first, and removes its worktrees after`                             | Merging upstream, step 5      |
 | `(fork) verify: what no package runs starts as soon as a slot is free, beside GitHub's run`           | Merging upstream, step 5      |
 | `(fork) verify: what GitHub's empty report and a file edited meanwhile do is held by tests`           | Merging upstream, step 5      |
+| `(fork) verify: a run whose checkout changed is never saved, and cannot be resumed`                   | Merging upstream, step 5      |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -6597,6 +6598,9 @@ it fails instead. The steps below are what the script encodes and what stays a p
    - **Tests that must run:** `MUST_RUN` in `scripts/fork/verify.ts` names the fork tests that guard
      what breaks in silence, and `verify` fails when one of them did not run or was skipped. Add a
      test there when nothing else would show the break.
+   - The checkout must stay as it was: at each save `verify` asks git for another commit, an edit or an
+     untracked file. After one it cannot pass, and what it had saved is gone, though the edit is put back.
+     One made and put back between two saves (minutes, in the suite) is not seen.
    - Each result is saved as it ends, in the git common dir. When a run is cut short, `--resume` goes
      on from there for the same commit, and runs again what ended red with no failure to name and is
      not named with `--dropped`; a new commit starts over. It also removes the worktrees that run left, and stops at one that is at
