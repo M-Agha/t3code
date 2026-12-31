@@ -245,6 +245,7 @@ reasons are the ones they accepted.
 | `(fork) phone: the question card's head is one row, as T3's own question's`                           | Tundra on the phone           |
 | `(fork) tests: the card's key case waits for the message box to take the focus before it moves it`    | Questions and decisions       |
 | `(fork) tracker: a typed key no longer renders the whole chat view`                                   | Questions and decisions       |
+| `(fork) tracker: focus stays in the Tracker after a veto on an older reply's choice`                  | Questions and decisions       |
 | `(fork) tests: the question card's cases hold in any font, and a refused Dismiss moves no focus`      | Questions and decisions       |
 | `(fork) phone: a sheet that opens or closes never brings the keyboard up`                             | Tundra on the phone           |
 | `(fork) measure: a phone's swipes are timed on a full production build before a review`               | Before a change goes out      |
