@@ -267,6 +267,7 @@ reasons are the ones they accepted.
 | `(fork) seams: our panels come first in the switch, our touch CSS above Tailwind's import`            | Tundra on the phone           |
 | `(fork) phone: Android's Enter is a line of its own, and our two row fields go first`                 | Tundra on the phone           |
 | `(fork) tests: the footer's buttons are upstream's count plus our one`                                | The catch-up page             |
+| `(fork) decisions: a test names the content drawn in place of a stack item's title`                   | Questions and decisions       |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -5490,9 +5491,10 @@ it fails instead. The steps below are what the script encodes and what stays a p
      original, usually the wrapper alone. When that test names a new importer, point it at the fork's
      module.
    - Seams the fork added to upstream files: `ComposerBannerStack.tsx`'s optional `content`, the
-     first field of a stack item, away from the ones upstream adds, drawn in place of the notice row inside the same card (the decisions panel uses it
-     so it keeps its place in the stack with no notice header; upstream's row is split out as
-     `NoticeRow`, which holds its own `useGT()`); and `ComposerPendingUserInputPanel.tsx`
+     first field of a stack item, away from the ones upstream adds, drawn in place of the notice row
+     inside the same card (the decisions panel uses it so it keeps its place in the stack with no notice
+     header; `ComposerBannerStack.fork.test.tsx` names it; upstream's row is split out as `NoticeRow`,
+     which holds its own `useGT()`); and `ComposerPendingUserInputPanel.tsx`
      exports `OptionRadio`, so the decisions panel's rows look like the native ones; and
      `ChatComposer.tsx`'s handle has `submit()` (the seam adds only `submissionBlocked` and
      `submitComposerStable` to its dependency list, as upstream already lists `voiceInputActive`),
