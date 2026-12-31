@@ -366,6 +366,7 @@ reasons are the ones they accepted.
 | `(fork) verify: git's own merge files are no change, and ten more conditions are held by tests`       | Merging upstream, step 5      |
 | `(fork) verify: HEAD is held to fork/main as it landed, and each merge since to its own two sides`    | Merging upstream, step 5      |
 | `(fork) verify: the smaller findings of the fixes' second review`                                     | Merging upstream, step 5      |
+| `(fork) verify: every old head comes from one list, and HEAD is held to what landed after the merge`  | Merging upstream, step 5      |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -6460,15 +6461,22 @@ it fails instead. The steps below are what the script encodes and what stays a p
      in the upgrade's report. A name that took nothing is said there too, and fails nothing. `verify`
      asks too often rather than too seldom: a change you made on purpose can be on its lists.
    - **What landed meanwhile.** When `fork/main` moved on, merge it into the upgrade (`git merge fork/main`)
-     and run `verify` again. The old head ("before the merge" below) is what landed: `fork/main` at
-     origin, or here where that is ahead; once the upgrade itself is on it, what this clone last saw at
-     origin before. HEAD is held to that one tree beside the target's: what a later landing took away is
-     not asked for, and a branch that never landed takes nothing away unnamed. What the upgrade had of its
-     own only a merge can lose in silence: each made on top of the target's, on whichever branch, is held
-     to both its sides, for what HEAD still lacks. A commit may take such a thing away, unnamed. Left
-     open: the old head is what the target was merged into where a clone never saw what landed before
-     the upgrade was pushed, and where `fork/main` here had commits origin lacked while origin moved on.
-     What landed is then held by the merges alone, not by what ran, nor against a commit after them.
+     and run `verify` again. The old head ("before the merge" below) is the newest `fork/main` without
+     the target: at origin, here, or wherever this clone saw origin's before, and at least what the
+     target was merged into. HEAD is held to that one tree beside the target's, and to each edit that
+     landed after the target's merge: what a later landing took away is not asked for, and a branch that
+     never landed takes nothing away unnamed. Of two old heads that lack each other, HEAD is held to
+     git's own merge of both, and the runs are compared with one, origin's first; `verify` names the
+     other. What the upgrade had of its own only a merge can lose in silence: each made on top of the
+     target's, on whichever branch, is held to both its sides, for what HEAD still lacks, but not for
+     what git's own merge of the two takes away without stopping. A commit may take such a thing away,
+     unnamed. Left open:
+     - A clone that never saw what landed before the upgrade was pushed holds it by the merges alone.
+     - An edit that a merge lost, in a file that a later commit then changed elsewhere, is not named.
+     - A merge of more than two heads is held to each of them by itself: it asks for what another took away.
+     - The runs look for the target's copy of a test file at HEAD's path: a table's row lost in a file
+       that the fork had moved is not seen.
+     - `--dropped <old path>` of a fork test file that got another name accepts any test lost in it.
    - **What to read.** Each conflicted file and any other in the merge commit, and how it was
      settled (by hand, by mergiraf alone, one side's whole); then each file whose fork patch differs
      before and after the merge, in the merge or in a commit after it. Read each with the commands
