@@ -71,6 +71,11 @@ if (!/^[1-9]\d*$/.test(values.rounds)) {
 }
 const gestures = Object.entries(GESTURES).filter(([name]) => name.startsWith(values.only));
 if (gestures.length === 0) throw new Error(`No gesture starts with "${values.only}".`);
+for (const [name] of gestures) {
+  const other = name.replace(/open$|close$/, (end) => (end === "open" ? "close" : "open"));
+  if (!gestures.some(([one]) => one === other))
+    throw new Error(`"${name}" starts where "${other}" ends: --only has to take both.`);
+}
 const median = (list: ReadonlyArray<number>) =>
   list.toSorted((a, b) => a - b)[Math.floor((list.length - 1) / 2)] ?? Number.NaN;
 
@@ -105,8 +110,10 @@ function build(dir: string) {
   process.exitCode = status ?? 1;
 }
 
+/** Between two moves of the finger: the phone's screen reports 120 a second. */
+const STEP_MS = 1000 / 120;
 /**
- * 120 moves a second, as the phone's screen reports them, over 0.3 s, and the lift one step after the last.
+ * A finger's moves over 0.3 s, and the lift one step after the last.
  * It does not wait for the page to have answered them: the finger would rest for that, and the sheet with it.
  */
 async function drag(cdp: CDPSession, [from, to]: readonly [number, number]) {
@@ -118,10 +125,10 @@ async function drag(cdp: CDPSession, [from, to]: readonly [number, number]) {
   const moves = 36;
   const sent = [send("touchStart", from)];
   for (let n = 1; n <= moves; n += 1) {
-    await NodeTimersPromises.setTimeout(1000 / 120);
+    await NodeTimersPromises.setTimeout(STEP_MS);
     sent.push(send("touchMove", from + ((to - from) * n) / moves));
   }
-  await NodeTimersPromises.setTimeout(1000 / 120);
+  await NodeTimersPromises.setTimeout(STEP_MS);
   sent.push(send("touchEnd"));
   await Promise.all(sent);
 }
@@ -133,19 +140,6 @@ async function tap({ page, cdp }: { page: Page; cdp: CDPSession }, name: string)
   await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at] });
   await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
 }
-
-/**
- * What the screen drew between two times, both in ms: how many frames, and the longest wait of one for the
- * next, by the part it ends in. Its limits: a frame says that something moved and not what, so a sheet can
- * stand still while something else is drawn, as the page's rubber band (`pictured` tells); a wait that
- * outlasts the part shows in the count alone; and rest before a late frame counts as a wait.
- */
-const drawnIn = (shown: ReadonlyArray<number>, from: number, to: number) => {
-  const waits = shown.flatMap((at, n) =>
-    at > from && at <= to ? [at - (shown[n - 1] ?? at)] : [],
-  );
-  return { frames: waits.length, wait: Math.max(0, ...waits) };
-};
 
 /**
  * What makes a sheet's place and the time legible in a picture: the sheets in one colour, and along the top
@@ -162,9 +156,14 @@ const LEGIBLE = `(() => {
   document.documentElement.append(strip);
   const clock = strip.lastElementChild.animate(
     { transform: ["none", "translateX(400px)"] }, { duration: 400, iterations: Infinity });
-  const lifted = () => { legible.lift = performance.now(); };
-  addEventListener("touchend", lifted, true);
-  window.legible = { lift: NaN, clock, remove() { strip.remove(); removeEventListener("touchend", lifted, true); } };
+  const heard = ({ type, timeStamp }) => { legible[type] = type === "touchend" ? performance.now() : timeStamp; };
+  for (const type of ["touchstart", "touchend"]) addEventListener(type, heard, true);
+  window.legible = { clock, remove() {
+    for (const type of ["touchstart", "touchend"]) removeEventListener(type, heard, true);
+    clock.cancel(); // Detached it would run on, and every later round restyle for it.
+    strip.remove();
+    delete window.legible;
+  } };
 })()`;
 /** Of each picture: the sheet's left and right edge in one number, and the mark's place; null: not there. */
 const READ_PICTURES = `(pictures) => Promise.all(pictures.map(async (data) => {
@@ -177,20 +176,29 @@ const READ_PICTURES = `(pictures) => Promise.all(pictures.map(async (data) => {
     const row = canvas.getImageData(0, Math.round(y), image.width, 1).data;
     const at = [];
     for (let x = 0; x < image.width; x += 1) if (isIt(row[x * 4], row[x * 4 + 1], row[x * 4 + 2])) at.push(x);
-    return at.length ? ((at[0] + at.at(-1)) * ${PHONE.width}) / image.width : null;
+    return at.length ? ((at[0] + at.at(-1) + 1) * ${PHONE.width}) / image.width : null;
   };
   const sheet = seen(image.height / 2, (red, green, blue) => red > 180 && green < 90 && blue > 180);
   const mark = seen(4, (red, green, blue) => red < 120 && green > 130 && blue < 120);
-  return [sheet, mark === null ? null : (mark - 3) / 2];
+  return [sheet, mark === null ? null : (mark - 4) / 2];
 }))`;
-/** This near its end a sheet creeps: a wait there is the glide's soft landing. In px, both edges together. */
+/** This near its end a sheet creeps: a stop there is the glide's soft landing. In px of the edge that moves. */
 const LANDED = 3;
+/** Less than this is no movement: the edge of a JPEG shifts by 1 px where the page behind it changes. */
+const MOVED = 2;
 
 /**
- * How long the sheet's edge stood still, in ms from a frame that moved it to the next that did, by the
- * part that ends in. In rounds of its own: taking pictures holds the browser up by about a frame.
+ * When the sheet's edge first moved, in ms from the finger's first move or the tap, and how long it then
+ * stood still, by the part that ends in: from the picture that moved it to the last that has it there still.
+ * So a missing picture is no stand-still; `gap` is the longest time between two. In rounds of its own:
+ * taking pictures holds the browser up by about a frame.
  */
-async function pictured({ page, cdp }: { page: Page; cdp: CDPSession }, run: () => Promise<void>) {
+async function pictured(
+  { page, cdp }: { page: Page; cdp: CDPSession },
+  name: string,
+  way: Way,
+  run: () => Promise<number | null>,
+) {
   const pictures: { readonly at: number; readonly data: string }[] = [];
   const keep = ({ data, metadata, sessionId }: PictureEvent) => {
     pictures.push({ at: (metadata.timestamp ?? Number.NaN) * 1000, data });
@@ -203,11 +211,13 @@ async function pictured({ page, cdp }: { page: Page; cdp: CDPSession }, run: () 
     maxWidth: PHONE.width,
     maxHeight: PHONE.height,
   });
-  await run();
+  const rest = await run();
+  // The page is there; the pictures of it are a few frames behind.
+  await NodeTimersPromises.setTimeout(100);
   await cdp.send("Page.stopScreencast");
   cdp.off("Page.screencastFrame", keep);
-  const [lift, started, origin] = await page.evaluate<[number, number, number]>(
-    "[legible.lift, legible.clock.startTime, performance.timeOrigin]",
+  const [down, lift, started, origin] = await page.evaluate<[number, number, number, number]>(
+    "[legible.touchstart, legible.touchend, legible.clock.startTime, performance.timeOrigin]",
   );
   await page.evaluate("legible.remove()");
   const reader = await page.context().newPage();
@@ -215,23 +225,39 @@ async function pictured({ page, cdp }: { page: Page; cdp: CDPSession }, run: () 
     `(${READ_PICTURES})(${JSON.stringify(pictures.map(({ data }) => data))})`,
   );
   await reader.close();
+  // A sheet that is gone has gone by the side it was nearest to: that is a place too.
+  const seen = read.map(([place]) => place).filter((place) => place !== null);
+  const sideOf = (place = 0) => (place < PHONE.width ? 0 : 2 * PHONE.width);
   const places = read.flatMap(([place, mark], n) => {
-    if (place === null || mark === null) return [];
+    if (mark === null) return [];
     // The mark starts over every 400 ms: the turn is the one nearest to when the picture was taken.
     const turn = Math.round((pictures[n]!.at - origin - started - mark) / 400);
-    return [{ place, at: started + mark + turn * 400 - lift }];
+    return [{ place: place ?? sideOf(seen.at(-1)), at: started + mark + turn * 400 }];
   });
-  const end = places.at(-1)?.place ?? Number.NaN;
+  const end = rest ?? sideOf(seen.at(-1));
   const landed = places.findLastIndex(({ place }) => Math.abs(place - end) > LANDED) + 1;
-  const moved = places
-    .filter(({ place }, n) => n > 0 && n <= landed && Math.abs(place - places[n - 1]!.place) >= 1)
-    .map(({ at }) => at);
-  const finger = drawnIn(moved, Number.NEGATIVE_INFINITY, 0);
-  const lifted = drawnIn(moved, 0, Number.POSITIVE_INFINITY);
-  // A sheet that no picture saw move has not stood still for 0 ms: it was not seen.
+  if (landed === places.length)
+    throw new Error(
+      `"${name}" ended at ${end} px, and its last picture shows ${places.at(-1)?.place} px.`,
+    );
+  const moves: { at: number; stood: number }[] = [];
+  let [from, last] = [places[0]!, places[0]!];
+  for (const one of places.slice(1, landed + 1)) {
+    if (Math.abs(one.place - from.place) >= MOVED) {
+      moves.push({ at: one.at, stood: last.at - from.at });
+      from = one;
+    }
+    last = one;
+  }
+  // What the edge did before its first movement is `first`. No stand-still seen is not one of 0 ms.
+  const stood = (some: typeof moves) =>
+    some.length ? Math.max(...some.map((move) => move.stood)) : Number.NaN;
+  const later = moves.slice(1);
   return {
-    finger: finger.frames ? finger.wait : Number.NaN,
-    lifted: lifted.frames ? lifted.wait : Number.NaN,
+    first: (moves[0]?.at ?? Number.NaN) - down - (isDrag(way) ? STEP_MS : 0),
+    finger: stood(later.filter(({ at }) => at <= lift)),
+    lifted: stood(later.filter(({ at }) => at > lift)),
+    gap: Math.max(...places.slice(1, landed + 1).map(({ at }, n) => at - places[n]!.at)),
   };
 }
 
@@ -264,20 +290,28 @@ function read(events: ReadonlyArray<TraceEvent>, isTap: boolean) {
     .map(({ ts }) => (ts - first.ts) / 1000)
     .toSorted((a, b) => a - b);
   // As the page hears it. A tap's finger is down for no time.
-  const end = isTap ? undefined : main.findLast(({ args }) => args.data?.type === "touchend");
-  const lift = end ? (end.ts - first.ts) / 1000 : 0;
-  const finger = drawnIn(shown, 0, lift);
-  const lifted = drawnIn(shown, lift, lift + AFTER_LIFT_MS);
+  const up = isTap
+    ? first
+    : main.findLast(({ name, args }) => name === "EventDispatch" && args.data?.type === "touchend");
+  if (!up) throw new Error("The page heard no finger lift.");
+  const lift = (up.ts - first.ts) / 1000;
+  const end = lift + AFTER_LIFT_MS;
+  // A frame says that something moved and not what (`pictured` tells); a wait is of the part it ends in.
+  // One that outlasts the 400 ms is rest, unless the page's thread was busy through it.
+  const waits = shown.slice(1).map((at, n) => ({ from: shown[n]!, at, wait: at - shown[n]! }));
+  const longest = (some: typeof waits) => Math.max(0, ...some.map(({ wait }) => wait));
+  const isStall = ({ from, at, wait }: (typeof waits)[number]) =>
+    from <= end && busy(first.ts + from * 1000, first.ts + at * 1000) > 0.8 * wait;
   return {
     first: ((drawn[0] ?? Number.NaN) - first.ts) / 1000,
     worst: Math.max(...frames),
     later: Math.max(0, ...frames.slice(1)),
     late: frames.filter((ms) => ms > BUDGET_MS).length,
     total: frames.reduce((sum, ms) => sum + ms, 0),
-    fingerFrames: finger.frames,
-    fingerWait: finger.wait,
-    liftedFrames: lifted.frames,
-    liftedWait: lifted.wait,
+    fingerFrames: shown.filter((at) => at <= lift).length,
+    fingerWait: longest(waits.filter(({ at }) => at <= lift)),
+    liftedFrames: shown.filter((at) => at > lift && at <= end).length,
+    liftedWait: longest(waits.filter((one) => one.at > lift && (one.at <= end || isStall(one)))),
     renders: main.filter(({ name }) => name === "ChatView renders").length,
     elements: styled.reduce((sum, { args }) => sum + (args.elementCount ?? 0), 0),
   };
@@ -300,15 +334,43 @@ async function openPage(page: Page, dir: string) {
     .waitFor();
 }
 
-/** A gesture the page did not take would else be timed as a fast one. */
-async function expectSheet(
+/** Of the sheets in view: how many say they are open, and both edges of the one that is, in one number. */
+const IN_VIEW = `(() => {
+  const inView = [...document.querySelectorAll("[role=dialog], [data-kept-ready]")].filter((sheet) => {
+    const { left, right } = sheet.getBoundingClientRect();
+    return right > left && right > 0 && left < innerWidth && sheet.checkVisibility({ visibilityProperty: true });
+  });
+  const { left = NaN, right = NaN } = inView[0]?.getBoundingClientRect() ?? {};
+  return { open: document.querySelectorAll("[role=dialog][data-open]").length, inView: inView.length,
+    place: left + right, isWhole: left > -1 && right < innerWidth + 1 };
+})()`;
+interface InView {
+  readonly open: number;
+  readonly inView: number;
+  readonly place: number;
+  readonly isWhole: boolean;
+}
+
+/**
+ * Waits until the sheet is where it belongs, whole on the screen or gone from it, and says where: null is
+ * gone. A gesture the page did not take, or a sheet stuck on its way, would else be timed as a fast one.
+ */
+async function atRest(
   { page, dir }: { page: Page; dir: string },
   isOpen: boolean,
   by: string,
-) {
-  const open = await page.locator('[role="dialog"][data-open]').count();
-  if (open === (isOpen ? 1 : 0)) return;
-  throw new Error(`"${by}" left ${open} sheets open in ${dir}, not ${isOpen ? "one" : "none"}.`);
+): Promise<number | null> {
+  for (let looks = 0; ; looks += 1) {
+    const { open, inView, place, isWhole } = await page.evaluate<InView>(IN_VIEW);
+    if (isOpen ? open === 1 && inView === 1 && isWhole : open === 0 && inView === 0)
+      return isOpen ? place : null;
+    if (looks === 20)
+      throw new Error(
+        `"${by}" left ${open} sheets open in ${dir}, not ${isOpen ? "one" : "none"}, and ${inView} in view` +
+          (inView ? `, its edges at ${place.toFixed(0)} px together.` : "."),
+      );
+    await NodeTimersPromises.setTimeout(100);
+  }
 }
 
 async function measure(dirs: ReadonlyArray<string>) {
@@ -341,7 +403,7 @@ async function measure(dirs: ReadonlyArray<string>) {
         stood: new Map<string, Awaited<ReturnType<typeof pictured>>[]>(),
       });
     }
-    const traced = async (run: () => Promise<void>) => {
+    const traced = async (run: () => Promise<unknown>) => {
       const events: TraceEvent[] = [];
       const collect = ({ value }: { value: object[] }) =>
         void events.push(...(value as TraceEvent[]));
@@ -375,6 +437,7 @@ async function measure(dirs: ReadonlyArray<string>) {
             if (isDrag(way)) await drag(build.cdp, way);
             else await tap(build, typeof way === "string" ? way : way.tap);
             await NodeTimersPromises.setTimeout(600);
+            return movesSheet(way) ? atRest(build, !name.endsWith("close"), name) : null;
           };
           await build.page.bringToFront();
           await build.cdp.send("Emulation.setCPUThrottlingRate", { rate: SLOWED });
@@ -382,7 +445,7 @@ async function measure(dirs: ReadonlyArray<string>) {
             const got = read(await traced(go), !isDrag(way));
             if (round > 0) build.got.set(name, [...(build.got.get(name) ?? []), got]);
           } else if (movesSheet(way)) {
-            const stood = await pictured(build, go);
+            const stood = await pictured(build, name, way, go);
             if (round > 0) build.stood.set(name, [...(build.stood.get(name) ?? []), stood]);
           } else await go();
           await build.cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
@@ -390,26 +453,34 @@ async function measure(dirs: ReadonlyArray<string>) {
             await build.page.getByRole("button", { name: way.leaves }).waitFor({ timeout: 1_000 });
             // A closed card's inside is made anew a second later; the next opening finds it so.
             await NodeTimersPromises.setTimeout(1_000);
-          } else await expectSheet(build, !name.endsWith("close"), name);
+          }
           if (typeof way === "string") {
             await build.page.goBack();
             await NodeTimersPromises.setTimeout(600);
-            await expectSheet(build, false, `Back after ${name}`);
+            await atRest(build, false, `Back after ${name}`);
           }
         }
       }
     }
     console.log(
       "Lowest / median of the rounds. The page's thread first, at a quarter of this speed; then the screen, " +
-        "which draws a glide off that thread on through a long task there.",
+        "which draws a glide off that thread on through a long task there. A wait or a stand-still counts " +
+        "for the part it ends in, and starts with the first frame or movement.",
     );
     for (const [name, way] of gestures) {
       for (const { dir, got, stood } of builds) {
-        const both = (all: ReadonlyArray<number>) =>
-          `${Math.min(...all).toFixed(0)} / ${median(all).toFixed(0)}`.padStart(9);
+        const both = (all: ReadonlyArray<number>) => {
+          const known = all.filter((ms) => !Number.isNaN(ms));
+          const lost = all.length - known.length;
+          const lowest = known.length ? Math.min(...known) : Number.NaN;
+          return (
+            `${lowest.toFixed(0)} / ${median(known).toFixed(0)}`.padStart(9) +
+            (lost ? ` (none seen in ${lost} of ${all.length} rounds)` : "")
+          );
+        };
         const of = (key: keyof ReturnType<typeof read>) =>
           both((got.get(name) ?? []).map((run) => run[key]));
-        const still = (key: "finger" | "lifted") =>
+        const still = (key: keyof Awaited<ReturnType<typeof pictured>>) =>
           both((stood.get(name) ?? []).map((run) => run[key]));
         console.log(
           `${name.padEnd(13)} ${NodePath.basename(dir).padEnd(10)} first frame after ${of("first")} ms, worst ${of("worst")} ms, worst after the first ${of("later")} ms, ` +
@@ -420,9 +491,9 @@ async function measure(dirs: ReadonlyArray<string>) {
               : "") +
             `${of("liftedFrames")} in the ${AFTER_LIFT_MS} ms after the lift, longest wait ${of("liftedWait")} ms` +
             (movesSheet(way)
-              ? `; in pictures the sheet's edge stood still for ` +
+              ? `; in pictures the sheet's edge first moved after ${still("first")} ms, then stood still for ` +
                 (isDrag(way) ? `${still("finger")} ms under the finger and ` : "") +
-                `${still("lifted")} ms after the lift`
+                `${still("lifted")} ms after the lift, longest gap between two pictures ${still("gap")} ms`
               : ""),
         );
       }

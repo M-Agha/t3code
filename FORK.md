@@ -328,6 +328,7 @@ reasons are the ones they accepted.
 | `(fork) test: a browser test's wait has five seconds where it names no limit`                         | Merging upstream              |
 | `(fork) measure: what the screen draws, under the finger and after the lift`                          | Before a change goes out      |
 | `(fork) measure: how long the sheet's edge stands still, and a finger that lifts on time`             | Before a change goes out      |
+| `(fork) measure: a sheet is waited for till it rests, and a missing picture is no stand-still`        | Before a change goes out      |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -5422,21 +5423,28 @@ them locally from now on?").
      the owner's (64 threads, 1,176 agents, a chat of 100 turns), a phone's screen, the processor
      slowed four times. A new gesture is a line in `GESTURES`. Give it the build before and the build
      after together: it takes them in turns, so what else the computer does falls on both.
-     `--only card` measures the gestures whose name starts so. Beside the page's thread it prints how
-     often ChatView was drawn anew, and what the screen drew: the frames and the longest wait between
-     two, under the finger and in the 400 ms after the lift. A long task on the page's thread is a hitch
-     only where that wait shows it.
-   - **A glide is judged by the last number: how long the sheet's edge stood still**, under the finger
-     and after the lift. A frame says that something was drawn, this that the sheet moved. It is read
-     from the browser's pictures, in rounds of their own, since taking them holds a swipe up by about
-     a frame. It counts in steps of a picture, 17 ms, so 17 is a sheet that never stood still. `NaN`:
-     no picture saw it move.
+     `--only card` measures the gestures whose name starts so; an open needs its close, which starts
+     where it ends. Beside the page's thread it prints how often ChatView was drawn anew, and what the
+     screen drew: the frames and the longest wait between two, under the finger and in the 400 ms after
+     the lift. A long task on the page's thread is a hitch only where that wait shows it. A wait that
+     outlasts the 400 ms counts where the page's thread was busy through it; else the glide was over.
+   - **A glide is judged by how long the sheet's edge stood still**, under the finger and after the
+     lift. A frame says that something was drawn, this that the sheet moved. It is read from the
+     browser's pictures, in rounds of their own, since taking them holds a swipe up by about a frame.
+     0 is a sheet that never stood still, 17 is one picture. It starts with the sheet's first movement;
+     how long that took, from the finger's first move or the tap, is printed before it.
+   - The last number is the longest gap between two pictures. Over 25 ms one is missing, and a stop
+     that short may be missing with it. "None seen in 1 of 6 rounds" is a round whose pictures saw no
+     second movement: it is in neither number, and `NaN` is that in every round.
+   - Of the two numbers judge by the lowest, since other work on the computer only adds. A median far
+     above it is that work, or a hitch that comes and goes: measure again.
+   - The script stops, and names the gesture, where a sheet does not come to rest, whole or gone.
    - The script's finger lifts 8 ms after its last move. Until 2026-12-31 it first waited for the page
      to answer its moves, rested about 35 ms for that at a quarter of the speed, and the sheet stood
-     still with it. Swipes measured before that do not compare with later ones.
+     still with it. Swipes measured before that do not compare with later ones; taps do.
    - The aim is 8.3 ms of the page's thread a frame (the owner's phone draws 120 a second under a
      finger), and the shortest time to the first frame: that one mounts what opens, and is felt as lag.
-     A change stays only if it beats the spread the script prints.
+     A change stays only if its lowest is the better one in two runs, by more than the two differ.
    - Leave a test that holds the main cost by counting it, not by time: elements restyled at a move
      ("restyle the sheet, not the hundreds of things in it"), rows asked whether they show ("asks no row").
    - Not measured: the phone's own graphics, Safari, and how it feels. Those need the phone.
