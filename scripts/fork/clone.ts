@@ -49,11 +49,17 @@ done
 /**
  * Leaves in the clone what its commit has, the packages that are installed, and the `.env` of the owner's
  * checkout. git's hooks run from an ignored folder too, which each install makes: it is made anew, whatever
- * an agent did to it or to git's setting.
+ * an agent did to it or to git's setting. `to`: what to check out; else it stays on its commit.
  */
-export const clean = (): void => {
+export const clean = (...to: string[]): void => {
+  // `git status` shows no edit under `--skip-worktree` or `--assume-unchanged`, and a checkout refuses to
+  // write over it. An index made anew has neither, and then git writes every file.
+  git("read-tree", "HEAD");
+  git("checkout", "--quiet", "--force", ...to);
   git("clean", "-ffdxq", "-e", "node_modules");
   NodeFS.copyFileSync(NodePath.join(MAIN, ".env"), NodePath.join(CLONE, ".env"));
+  // `vp` goes by the folder that it noted here. Without any note git ends with an error.
+  inClone(["config", "--local", "--remove-section", "vp.hooks"]);
   git("config", "core.hooksPath", ".vite-hooks/_");
   NodeChildProcess.execFileSync("node_modules/.bin/vp", ["hooks", "enable"], {
     cwd: CLONE,

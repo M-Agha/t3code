@@ -178,8 +178,7 @@ export const show = <A>(kind: "thread" | "workflow", id: string, ...more: string
   const { status, stdout, stderr } = t3([kind, "show", id, ...more, "--json"]);
   if (status === 0) return JSON.parse(stdout);
   const said = `${stderr}${stdout}`;
-  if (said.includes(`${id} was not found.`) || said.includes(`${id} is no longer available.`))
-    return null;
+  if (said.includes(`${id} was not found.`)) return null;
   throw new Error(`T3 did not say how ${id} stands: ${said.trim()}`);
 };
 /** Starts a thread for the owner in the nights' project; the text is its first message. */

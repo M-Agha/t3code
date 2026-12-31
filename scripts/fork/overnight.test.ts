@@ -279,6 +279,8 @@ describe("ready", () => {
     one.git("config", "core.hooksPath", "/dev/null");
     put(NodePath.join(one.clone, ".env.local"), "KEY=another\n");
     one.git("config", "vp.hooks.disabled", "true");
+    one.git("config", "vp.hooks.dir", "other");
+    one.git("config", "vp.hooks.prefix", "pkgs/");
     expect(one.step("ready")).toMatchObject({ state: "running", start: theirs });
     expect(one.git("rev-parse", "HEAD", "--abbrev-ref", "HEAD").split("\n")).toEqual([
       theirs,
@@ -294,6 +296,24 @@ describe("ready", () => {
     expect(one.read("repos/t3code-night/.env")).toBe("KEY=pk_live_1\n");
     expect(NodeFS.existsSync(NodePath.join(one.clone, ".git/MERGE_HEAD"))).toBe(false);
     expect(one.refs()[HEAD]).toBe(theirs);
+  });
+
+  it("takes back an edit that git was told not to show", () => {
+    const one = nightOf();
+    one.git("reset", "-q", "--hard", commits.commit);
+    for (const [flag, path] of [
+      ["--skip-worktree", "a.ts"],
+      ["--assume-unchanged", "fork.ts"],
+    ] as const) {
+      one.git("update-index", flag, path);
+      put(NodePath.join(one.clone, path), "hidden\n");
+    }
+    expect(one.git("status", "--porcelain")).toBe("");
+    expect(one.step("ready")["state"]).toBe("running");
+    for (const path of ["a.ts", "fork.ts"])
+      expect(one.read(`repos/t3code-night/${path}`)).toBe(`${one.git("show", `HEAD:${path}`)}\n`);
+    // Nor is the next one hidden.
+    expect(one.git("ls-files", "-v")).not.toMatch(/^[^H]/m);
   });
 
   it("removes what a killed verify left beside the clone, and no worktree of anyone else's", () => {

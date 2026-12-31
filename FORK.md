@@ -396,6 +396,7 @@ reasons are the ones they accepted.
 | `(fork) test: the gate's two conditions that no case named`                                           | Merging upstream              |
 | `(fork) overnight: what checks a merge is a rule, and a test holds it to every Vitest config`         | Merging upstream              |
 | `(fork) overnight: a loss is read whole, and two names for one do not end the night`                  | Merging upstream              |
+| `(fork) overnight: an edit that git was told to hide is in no build, and stops no later night`        | Merging upstream              |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -6831,7 +6832,9 @@ call of `scripts/fork/overnight.ts`. The second is `scripts/fork/morning.ts`, ru
 - **The night's steps**, in order: `open`, `pick`, `claim`, `ready`, an agent's merge, `join`, `gate`, two
   reviews, `review`, `build`, `trial`, `land`, `candidate`. Without a newer Nightly it only builds fork/main,
   and those from `claim` to `review` but `ready` fall away. One P1 sends the merge back to its agent, once.
-  None starts after 10:00, and a script ends after 12 hours, as T3 cancels no step that is at work.
+  None starts after 10:00, and a script ends after 12 hours, as T3 cancels no step that is at work. T3 runs
+  one night at a time and has no limit for the wait: one that it never ended would keep the next from
+  starting, which the report at 10:00 then says.
 - **The scripts are fork/main's**, fetched and copied into the night's folder when it begins, so neither the
   merge nor an install changes them under it. `bin` leads to the last night's copy, and the morning's job
   runs from there.
@@ -6848,9 +6851,10 @@ call of `scripts/fork/overnight.ts`. The second is `scripts/fork/morning.ts`, ru
   `T3_FORK_LAND=<commit> git push --no-follow-tags origin <commit>:refs/heads/fork/main`, with `cleared` of
   `night.json` as the commit, and only if fork/main is still at its `start`.
 - **What else is in the clone** (`clone.ts`) goes before the merge, before the gate installs and before the
-  build: it holds its commit, the installed packages and the `.env` of `~/repos/t3code`. What an agent
-  changed inside `node_modules` stays. A worktree that a killed `verify` left is removed; any other holds
-  the nights until a person removes it.
+  build: it holds its commit, the installed packages and the `.env` of `~/repos/t3code`. Every file of the
+  commit is written anew, as git can be told to show no edit of one. What an agent changed inside
+  `node_modules` stays. A worktree that a killed `verify` left is removed; any other holds the nights until
+  a person removes it.
 - **The gate** is `verify` and what `verify` cannot see: a merge that changes what checks it (`CHECKS` in
   `gate.ts`, and the ceiling) ends the night. So does what it gives up with `--dropped`, as the owner decides
   on that, but for two kinds that both reviewers must agree with: a job of GitHub's, and a file or a test in

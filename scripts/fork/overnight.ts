@@ -215,8 +215,7 @@ const ready = (): void => {
   // repository the folder lies in.
   const start = forkMain();
   removeWorktrees();
-  git("checkout", "--quiet", "--force", "-B", "fork/main", start);
-  clean();
+  clean("-B", "fork/main", start);
   requireHook(start);
   // Where nothing is to be merged, this is what the night builds.
   note({ start, ...(made.target === undefined ? { commit: start } : {}) });

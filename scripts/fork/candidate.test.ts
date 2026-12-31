@@ -51,9 +51,17 @@ describe("build", () => {
     const hidden = committed();
     put(NodePath.join(hidden.clone, ".env.local"), "KEY=another\n");
     hidden.put("meanwhile.at", "bash scripts/fork/build.sh");
-    hidden.put("meanwhile", 'cat .env* >"$HOME/seen"');
+    hidden.put("meanwhile", 'cat .env* a.ts fork.ts >"$HOME/seen"');
+    const its = `${hidden.git("show", "HEAD:a.ts")}\n${hidden.git("show", "HEAD:fork.ts")}\n`;
+    for (const [flag, path] of [
+      ["--skip-worktree", "a.ts"],
+      ["--assume-unchanged", "fork.ts"],
+    ] as const) {
+      hidden.git("update-index", flag, path);
+      put(NodePath.join(hidden.clone, path), "hidden\n");
+    }
     expect(hidden.step("build")["state"]).toBe("running");
-    expect(hidden.read("seen")).toBe("KEY=pk_live_1\n");
+    expect(hidden.read("seen")).toBe(`KEY=pk_live_1\n${its}`);
     // While it built.
     const late = committed();
     late.put("meanwhile.at", "bash scripts/fork/build.sh");
