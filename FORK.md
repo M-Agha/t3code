@@ -312,6 +312,7 @@ reasons are the ones they accepted.
 | `(fork) test: the pin on upstream's candidates query holds the thread fields it decodes too`          | Early resume on room          |
 | `(fork) about: the check after copying the version is upstream's green again`                         | The official app              |
 | `(fork) test: the title's link and its copy button each have a tooltip case of their own`             | The official app              |
+| `(fork) changes: what an upgrade added or changed, for the owner, every commit named or counted`      | Merging upstream              |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -5524,6 +5525,13 @@ script can; run it with node under the target's Node. Its `USAGE` line names the
   `CEILING` (`scripts/fork/surface.ts`). The count belongs to one base tag, so each upgrade records
   it anew: `verify` stops with the new base's numbers; write them in `CEILING` in a commit of their
   own. Any other raise needs its reason in this file.
+- `scripts/fork/changes.ts <from> <to>`, a script of its own, prints what an upgrade added or changed,
+  for the owner: what is new, and the rest as counts. `--page` writes every commit of the range,
+  linked and grouped, and compares the finished page with git's own list: one commit off, and both
+  say "incomplete". `--summary` takes an agent's lines in place of what is new; each must end with
+  its commits in brackets, and one that names none, or none of the range, is refused. A commit whose
+  files change nothing that runs is under the hood, whatever its subject says. Our own are listed by
+  the feature their row under "The changes" names, or without a row by the word after "(fork)".
 - `merge`, `preview`, `verify` and `surface` resolve text with [mergiraf](https://mergiraf.org)
   where it starts (`MERGIRAF` names it, else PATH) and answers a small known conflict rightly, for
   these commands only; else they say why, and git's own merge runs. A file it fails on gets git's

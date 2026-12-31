@@ -15,6 +15,7 @@ import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
 import {
+  baseTagOf,
   DIFF,
   diffBodies,
   escapeRegExp,
@@ -166,9 +167,6 @@ const parseArgs = (argv: ReadonlyArray<string>): Args => {
 };
 
 const buildNumber = (tag: string): number => Number(NIGHTLY_TAG.exec(tag)?.[1] ?? Number.NaN);
-const baseTagOf = (ref: string): string =>
-  gitTry("describe", "--tags", "--abbrev=0", "--match", "v*-nightly.*", ref) ??
-  fail(`no upstream Nightly tag below ${ref}; run git fetch upstream --tags`);
 /** A tag's commit: two tags on one commit are one build, whatever their numbers say. */
 const commitOf = (tag: string): string => git("rev-parse", `refs/tags/${tag}^{commit}`);
 const isFetchedTag = (tag: string): boolean =>

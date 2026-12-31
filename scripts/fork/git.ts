@@ -25,9 +25,13 @@ export const gitTry = (...args: string[]): string | null => {
 };
 /** Ends the tool before it acted (exit 2): a precondition does not hold. */
 export const fail = (message: string): never => {
-  console.error(`upstream-sync: ${message}`);
+  console.error(`${NodePath.basename(process.argv[1] ?? "", ".ts")}: ${message}`);
   process.exit(2);
 };
+/** The upstream Nightly a commit of the fork sits on. */
+export const baseTagOf = (ref: string): string =>
+  gitTry("describe", "--tags", "--abbrev=0", "--match", "v*-nightly.*", ref) ??
+  fail(`no upstream Nightly tag below ${ref}; run git fetch upstream --tags`);
 export const lines = (text: string): string[] => (text === "" ? [] : text.split("\n"));
 
 // Every patch these tools parse: prefixes, colour, external drivers and hunk merging pinned, whatever
