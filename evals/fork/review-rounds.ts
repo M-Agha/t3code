@@ -649,8 +649,9 @@ export default workflow(
     );
     const rest = entries.filter((entry) => ![contested, unread, kept].flat().includes(entry));
     const last = [...reads.values()].toSorted((a, b) => b.round - a.round)[0];
-    // Where the checkout is now, not where the last good answer left `head`: a builder whose turn
-    // died, or that named another commit, can have left work nobody read.
+    // Where the checkout is as the run ends, not where the last good answer left `head`: a builder
+    // whose turn died, or that named another commit, can have left work nobody read. Read once: a
+    // report sent again after a pause still speaks of that moment, so its words name it.
     const tree = yield* step.try(
       "checkout",
       { returns: Schema.Struct({ at: Schema.String, dirty: Schema.Boolean }) },
@@ -661,14 +662,14 @@ export default workflow(
     );
     const readState = (read: { readonly head: string; readonly round: number }) => {
       if (tree.outcome === "failed") {
-        return `Round ${read.round} read ${read.head}. Where the checkout is now could not be read: ${tree.reason}`;
+        return `Round ${read.round} read ${read.head}. Where the checkout was when the run ended could not be read: ${tree.reason}`;
       }
       const { at, dirty } = tree.value;
       const commits =
         at === read.head
-          ? `Round ${read.round} read the commit the checkout is at.`
-          : `No reviewer saw what came after round ${read.round}: \`git diff ${read.head}..${at}\`.`;
-      return `${commits}${dirty ? " The checkout also has changes in no commit." : ""}`;
+          ? `Round ${read.round} read ${at}, where the checkout was when the run ended.`
+          : `When the run ended, no reviewer had seen what came after round ${read.round}: \`git diff ${read.head}..${at}\`.`;
+      return `${commits}${dirty ? " The checkout also had changes in no commit then." : ""}`;
     };
     const whole = filed ? " (whole in the files the notes name)" : "";
     // Every ending returns, so `t3 workflow list` shows each as completed; the tag says which it was.

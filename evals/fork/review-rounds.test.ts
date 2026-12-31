@@ -255,7 +255,9 @@ test("passes a change with no findings after one round, and tells the lead once"
   expect(prompt).toContain("Your labels are P1, P2");
   expect(turn("report").thread).toBe(`lead-${repo}`);
   expect(turn("report").prompt).toContain(`Review of "${repo}": passed.`);
-  expect(turn("report").prompt).toContain("\nRound 1 read the commit the checkout is at.\n");
+  expect(turn("report").prompt).toContain(
+    `\nRound 1 read ${heads[0]}, where the checkout was when the run ended.\n`,
+  );
 });
 
 test("fixes findings that are no real fault and starts no new round", async () => {
@@ -288,7 +290,7 @@ test("fixes findings that are no real fault and starts no new round", async () =
   // What the lead still judges is whole; a fix is a line, and the message says nobody read it.
   const told = turn("report").prompt;
   expect(told).toContain(
-    `No reviewer saw what came after round 1: \`git diff ${heads[0]}..${heads[1]}\`.\n`,
+    `no reviewer had seen what came after round 1: \`git diff ${heads[0]}..${heads[1]}\`.\n`,
   );
   expect(told).toMatch(
     /an old bug fixed:\n- P1 [^\n]*Outcome: left: why\n- P3 [^\n]*Outcome: follow-up: why\n\n/,
@@ -556,7 +558,9 @@ test("does not call a real fault closed that was fixed and never read again", as
   expect(read.turn("report").prompt).toMatch(/nobody read again:\n- none\n/);
   expect(read.turn("report").prompt).toMatch(/\nFixed and not read again[^\n]*:\n- none\n/);
   expect(read.turn("report").prompt).toMatch(/closed by a re-review[^\n]*:\n- P1 /);
-  expect(read.turn("report").prompt).toContain("\nRound 2 read the commit the checkout is at.\n");
+  expect(read.turn("report").prompt).toContain(
+    `\nRound 2 read ${read.heads[1]}, where the checkout was when the run ended.\n`,
+  );
 });
 
 test("does not ask again about the other reviewer's finding once it is resolved", async () => {
@@ -640,7 +644,7 @@ test("lists a reopened fault that was fixed again as not read again", async () =
   const told = turn("report").prompt;
   expect(told).toMatch(/nobody read again:\n- P1 [^\n]*\n\n/);
   expect(told).toMatch(/closed by a re-review[^\n]*:\n- M1 /);
-  expect(told).toContain("No reviewer saw what came after round 3: ");
+  expect(told).toContain("no reviewer had seen what came after round 3: ");
   expect(told).not.toContain("listed none");
 });
 
@@ -1032,7 +1036,7 @@ test("tells the lead of work a builder left behind when its turn died", async ()
   });
   expect(result).toMatchObject({ result: "stopped", head: heads[0] });
   expect(turn("report").prompt).toContain(
-    `No reviewer saw what came after round 1: \`git diff ${heads[0]}..${left}\`. The checkout also has changes in no commit.\n`,
+    `no reviewer had seen what came after round 1: \`git diff ${heads[0]}..${left}\`. The checkout also had changes in no commit then.\n`,
   );
 });
 
@@ -1045,7 +1049,7 @@ test("says so when it cannot read where the checkout is", async () => {
     },
   });
   expect(turn("report").prompt).toContain(
-    `Round 1 read ${heads[0]}. Where the checkout is now could not be read: `,
+    `Round 1 read ${heads[0]}. Where the checkout was when the run ended could not be read: `,
   );
 });
 
