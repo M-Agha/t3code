@@ -2,6 +2,7 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ThreadDecisionsSnapshot, ThreadParkedItem } from "@t3tools/contracts/threadDecisions";
 import * as Cause from "effect/Cause";
+import { setLocale } from "gt-react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -475,7 +476,11 @@ it("leaves the page's focus alone once the user moved it out of the list", async
   setup([1, 2]);
   await using screen = await render(panel());
   await screen.getByRole("button", { name: "Actions for: item 2" }).click();
+  // An Escape before the menu listens leaves it open, over the field.
+  const action = screen.getByRole("menuitem", { name: "Mark done" });
+  await expect.element(action).toBeVisible();
   await userEvent.keyboard("{Escape}");
+  await expect.element(action).not.toBeInTheDocument();
   await screen.getByRole("textbox", { name: "Park something" }).click();
   await act(() => {
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
@@ -673,6 +678,8 @@ it("says when Copy text fails", async () => {
 // useMessages; the rest of the panel's own copy is English only (FORK.md, "Translation").
 it("says a status in the app's language when upstream's catalogs translate it", async () => {
   setup([], [done(4)]);
+  // The language outlives the unmount, into the next file of the same browser.
+  await using _english = { [Symbol.asyncDispose]: () => setLocale("en") };
   // French as the Language setting loads it: GT's provider renders that catalog.
   await using screen = await render(panel(), { locale: "fr" });
   await expect.element(screen.getByText("Terminé · for me")).toBeVisible();
