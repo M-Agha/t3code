@@ -279,7 +279,7 @@ The table names features; `docs:`, `surface:` (a ceiling measured anew) and `cho
 reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
 upstream release the fork sits on (`git merge-base fork/main upstream/main`). Today that is
-`v0.1.19-nightly.20261230.7032`, whose last upstream migration is 191.
+`v0.1.19-nightly.20261231.7058`, whose last upstream migration is 192.
 
 ### Questions and decisions
 
