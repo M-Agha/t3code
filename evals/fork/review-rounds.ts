@@ -23,6 +23,9 @@
 //
 // The change is committed and `repo` is clean, at the start and after each round's fixes.
 //
+// One open run per lead at a time: an answer from a later turn goes to the newest request on the
+// thread (`submitRunOutput`), so a second run's gate would take the first one's answer.
+//
 // The server loads this with type stripping and does not type-check it; evals' typecheck does, and
 // review-rounds.test.ts beside it drives it in the real engine. A changed body is a new `version`.
 // Raise it only with no run open (`t3 workflow list`): a running server holds the new file back until
@@ -124,6 +127,8 @@ interface Entry {
   outcome: typeof Outcome.Type | undefined;
   note: string;
   open: boolean;
+  /** A re-review called it resolved. */
+  confirmed: boolean;
 }
 
 /** The skill's "real fault": it starts another round and a change never passes with one open. */
@@ -173,6 +178,9 @@ const readFile = (path: string) =>
     catch: (error) => new Error(`could not read ${path}: ${String(error)}`),
   });
 
+/** The label in an id: brief.md has a reviewer write the other one's as `Mythos M1`. */
+const labelIn = (id: string) => /\b[MP]\d+\b/.exec(id)?.[0];
+
 const lineOf = ({ id, finding }: Entry) =>
   `${id} [${finding.level}] ${finding.place}: ${finding.scenario} Fix: ${finding.fix}`;
 
@@ -204,7 +212,7 @@ const returning = (reviewer: Reviewer) =>
     "- `findings`: the new ones only, in label order. A still-open one goes in `earlier`.",
     '  - `about`: "checks" when the finding is only about tests, checks or trailers; otherwise "behaviour".',
     "  - `harm`: true when it loses data, leaks, or gets past a login or permission, however rare the case and whatever its level.",
-    "- `other`: anything you found that fits none of these fields, in your own words. It is weighed, so nothing needs forcing into a field.",
+    "- `other`: a possible fault that fits none of these fields, in your own words. Any text here keeps the change from passing until the lead has ruled on it, so remarks and praise go in `text`, and with no such fault it is empty.",
   ].join("\n");
 
 const fixBrief = (change: string, repo: string, head: string, open: ReadonlyArray<Entry>) =>
@@ -392,7 +400,7 @@ export default workflow(
       if (opened.outcome === "failed") return end("stopped", opened.reason);
       head = opened.value.head;
 
-      // Rounds in a row in which a real fault was answered `wrong`.
+      // Rounds in a row whose answers left a real fault unfixed.
       let waved = 0;
       let next = REVIEWERS;
       for (let round = 1; ; round++) {
@@ -403,6 +411,15 @@ export default workflow(
           { concurrency: 2 },
         );
         const open: Array<Entry> = [];
+        const reopen = (entry: Entry, why: string) => {
+          entry.open = true;
+          // The builder's last answer no longer describes it.
+          entry.outcome = undefined;
+          entry.note = `still open: ${why}`;
+          open.push(entry);
+        };
+        const strays: Array<{ readonly by: string; readonly id: string; readonly why: string }> =
+          [];
         for (const { reviewer, by, carried, report, thread, unreached } of reviews) {
           if (unreached !== "") {
             notes.push(`${reviewer} was not reached in round ${round}: ${unreached}`);
@@ -433,12 +450,20 @@ export default workflow(
           }
           for (const entry of carried) {
             if (entry.finding.level === "pre-existing") continue;
-            const status = report.earlier.find(({ id }) => id === entry.id);
-            entry.open = status?.status !== "resolved";
-            if (!entry.open) continue;
-            entry.note = `still open: ${status?.why ?? "the re-review gave it no status"}`;
-            open.push(entry);
+            const said = report.earlier.filter(({ id }) => labelIn(id) === entry.id);
+            const against = said.find(({ status }) => status === "open");
+            if (said.length > 0 && against === undefined) {
+              entry.open = false;
+              entry.confirmed = true;
+            } else {
+              reopen(entry, against?.why ?? "the re-review gave it no status");
+            }
           }
+          const asked = new Set(carried.map(({ id }) => id));
+          const uncarried = report.earlier.filter(
+            ({ id, status }) => status === "open" && !asked.has(labelIn(id) ?? ""),
+          );
+          strays.push(...uncarried.map(({ id, why }) => ({ by, id, why })));
           const before = entries.filter((entry) => entry.reviewer === reviewer).length;
           report.findings.forEach((finding, at) => {
             const entry: Entry = {
@@ -449,6 +474,7 @@ export default workflow(
               outcome: undefined,
               note: "",
               open: true,
+              confirmed: false,
             };
             entries.push(entry);
             open.push(entry);
@@ -456,12 +482,20 @@ export default workflow(
           const stillOpen = carried.some((entry) => entry.open && open.includes(entry));
           if (
             report.verdict === "CHANGES" &&
-            report.findings.length + report.other.length === 0 &&
+            report.findings.length + report.other.length + uncarried.length === 0 &&
             !stillOpen
           ) {
             gaps.push(`${by} asked for changes in round ${round} and listed none`);
           }
           reads.set(reviewer, { head: reading, round });
+        }
+        // Reported open though this round did not ask about it. After every report is in, so the
+        // other reviewer's "resolved" does not hide it.
+        for (const { by, id, why } of strays) {
+          const entry = entries.find((one) => one.id === labelIn(id));
+          if (entry === undefined || entry.finding.level === "pre-existing") {
+            gaps.push(`${by}, round ${round}, has ${id} open: ${why}`);
+          } else if (!open.includes(entry)) reopen(entry, why);
         }
         if (reviews.every(({ report }) => report === undefined)) {
           return end("incomplete", `no reviewer was reached in round ${round}`);
@@ -513,19 +547,21 @@ export default workflow(
           head = moved.value;
           for (const entry of open) {
             const answer = fixed.value.answers.find(({ id }) => id === entry.id);
-            entry.answeredIn = round;
-            entry.outcome = answer?.outcome;
-            entry.note = answer?.note ?? "the builder gave no answer";
             // A fix with no commit behind it is a claim, not a fix.
-            entry.open = !settles(entry) || (entry.outcome === "fixed" && head === from);
+            const claimed = answer?.outcome === "fixed" && head === from;
+            entry.answeredIn = round;
+            entry.confirmed = false;
+            entry.outcome = claimed ? undefined : answer?.outcome;
+            entry.note = `${claimed ? "called fixed with no new commit: " : ""}${answer?.note ?? "the builder gave no answer"}`;
+            entry.open = !settles(entry);
           }
         }
         logRound();
-        waved = real.some(({ outcome }) => outcome === "wrong") ? waved + 1 : 0;
+        waved = real.some((entry) => entry.open) ? waved + 1 : 0;
         if (waved >= 2) {
           return end(
             "doubt theater",
-            "real faults were answered `wrong` two rounds running; both sides go to the owner",
+            "real faults were left unfixed two rounds running; both sides go to the owner",
           );
         }
         // A risky change passes only on a round both reviewers read.
@@ -555,6 +591,9 @@ export default workflow(
 
     const ended = yield* rounds;
     const contested = entries.filter((entry) => entry.open || entry.outcome === "wrong");
+    const unread = entries.filter(
+      (entry) => !contested.includes(entry) && isReal(entry.finding) && !entry.confirmed,
+    );
     const list = (lines: ReadonlyArray<string>) =>
       lines.length === 0 ? ["- none"] : lines.map((line) => `- ${line}`);
     // A run nobody hears of is the lost handoff this replaces, so every ending is told.
@@ -568,8 +607,15 @@ export default workflow(
         "Open, or answered `wrong`, for your ruling:",
         ...list(contested.map(stateOf)),
         "",
+        "Real faults the builder fixed, and nobody read again:",
+        ...list(unread.map(stateOf)),
+        "",
         "Closed:",
-        ...list(entries.filter((entry) => !contested.includes(entry)).map(stateOf)),
+        ...list(
+          entries
+            .filter((entry) => !contested.includes(entry) && !unread.includes(entry))
+            .map(stateOf),
+        ),
         "",
         "For the decision log:",
         ...list(log),

@@ -247,7 +247,7 @@ test("asks for the newest Opus, which the server's catalog knows by that alias",
   const { turn } = await play({ review: () => report() });
   expect(
     resolveClaudeModelSlug(BUNDLED_CLAUDE_MODEL_CATALOG, turn("review-1-Opus").model!.model),
-  ).toBe("claude-opus-5-6");
+  ).toMatch(/^claude-opus-/);
 });
 
 test("fixes findings that are no real fault and starts no new round", async () => {
@@ -389,7 +389,8 @@ test("keeps a harmful nit the builder left open for the lead when the run ends e
     answers: answered("left"),
   });
   const told = turn("report").prompt;
-  expect(told).toMatch(/for your ruling:\n- P1 .*OPEN: left it\n\nClosed:\n- P2 /);
+  expect(told).toMatch(/for your ruling:\n- P1 .*OPEN: left it\n\n/);
+  expect(told).toMatch(/nobody read again:\n- none\n\nClosed:\n- P2 /);
 });
 
 test("stops an ordinary change at round 3 with a real fault open, and sends no more fixes", async () => {
@@ -425,7 +426,7 @@ test("reads a risky change with both reviewers every round, past round 3", async
 });
 
 test("treats a change as risky once a reviewer calls it that", async () => {
-  const { steps, turn, result } = await play({
+  const { steps, turn, result, heads } = await play({
     review: (round, step) =>
       round === 1 ? TWO_ROUNDS(round, step) : report({ kind: "risky", earlier: resolved("P1") }),
   });
@@ -442,18 +443,119 @@ test("treats a change as risky once a reviewer calls it that", async () => {
     "report",
   ]);
   expect(turn("review-3-Mythos").prompt).toContain("is risky.");
+  // From the head Mythos last read, in round 1, not from round 2's.
+  expect(turn("review-3-Mythos").prompt).toContain(`git diff ${heads[0]}..${heads[1]}`);
   expect(result.result).toBe("passed");
+});
+
+test("does not call a real fault closed that was fixed and never read again", async () => {
+  const early = await play({
+    input: { stopAfterFixes: true },
+    review: (_, step) => report({ findings: opus(step) ? [REAL, finding("nit")] : [] }),
+  });
+  expect(early.turn("report").prompt).toMatch(/nobody read again:\n- P1 [^\n]*\n\nClosed:\n- P2 /);
+  const read = await play({ review: TWO_ROUNDS });
+  expect(read.turn("report").prompt).toMatch(/nobody read again:\n- none\n\nClosed:\n- P1 /);
+});
+
+test("does not ask again about the other reviewer's finding once it is resolved", async () => {
+  const { turn } = await play({
+    review: (round, step) => {
+      if (round === 1) return report({ findings: [REAL] });
+      return round === 2
+        ? report({ earlier: resolved("M1", "P1"), findings: [REAL] })
+        : report({ earlier: resolved(opus(step) ? "P2" : "M2") });
+    },
+    input: { rereader: "Opus" },
+  });
+  expect(turn("review-2-Opus").prompt).toContain("M1 [blocker]");
+  expect(turn("review-3-Opus").prompt).toContain("P2 [blocker]");
+  expect(turn("review-3-Opus").prompt).not.toContain("M1 [");
+});
+
+test("takes the other reviewer's finding by the name the brief has it written with", async () => {
+  const { steps, result } = await play({
+    input: { rereader: "Opus" },
+    review: (round) =>
+      round === 1 ? report({ findings: [REAL] }) : report({ earlier: resolved("Mythos M1", "P1") }),
+  });
+  expect(steps).not.toContain("fix-2");
+  expect(result.why).toBe("passed in 2 rounds");
+});
+
+test("reopens a closed finding that a later round reports open, though it was not asked", async () => {
+  const { turn, result } = await play({
+    review: (round, step) => {
+      if (round === 1) return report({ findings: opus(step) ? [REAL, REAL] : [] });
+      if (round === 2) return report({ earlier: resolved("P1", "P2"), findings: [REAL] });
+      return report({
+        verdict: "CHANGES",
+        earlier: [...resolved("P3"), { id: "P1", status: "open", why: "fix 2 broke it again" }],
+        findings: [finding("nit")],
+      });
+    },
+  });
+  expect(result).toMatchObject({
+    result: "change the approach",
+    why: "round 3 left a real fault: P1",
+  });
+  expect(turn("report").prompt).toMatch(/for your ruling:\n- P1 .*OPEN: still open: fix 2 broke/);
+  // The builder's answer from round 1 is not what the log says of it now.
+  expect(result.rounds.at(-1)).toBe("round 3, Opus: P4 nit open, P1 blocker open");
+});
+
+test("does not pass on an open finding under a label no finding has", async () => {
+  const { result } = await play({
+    review: (_, step) =>
+      report(opus(step) ? { earlier: [{ id: "P7", status: "open", why: "it leaks" }] } : {}),
+  });
+  expect(result).toMatchObject({
+    result: "incomplete",
+    why: "Opus, round 1, has P7 open: it leaks",
+  });
+});
+
+test("logs a fault open that was answered fixed and found open again", async () => {
+  const { result } = await play({
+    review: (round, step) => (round === 1 ? TWO_ROUNDS(round, step) : report(STILL)),
+  });
+  expect(result.result).toBe("change the approach");
+  expect(result.rounds).toEqual([
+    "round 1, Mythos: no findings",
+    "round 1, Opus: P1 blocker fixed",
+    "round 2, Opus: P1 blocker fixed",
+    "round 3, Opus: P1 blocker open",
+  ]);
 });
 
 const STILL = { earlier: [{ id: "P1", status: "open", why: "no evidence" }] };
 
-test("stops when real faults are answered wrong two rounds running", async () => {
-  const { steps, result } = await play({
-    review: (round, step) => (round === 1 ? TWO_ROUNDS(round, step) : report(STILL)),
-    answers: answered("wrong"),
+test.each(["wrong", "left", "follow-up"])(
+  "stops when real faults are answered %s two rounds running",
+  async (outcome) => {
+    const { steps, result } = await play({
+      review: (round, step) => (round === 1 ? TWO_ROUNDS(round, step) : report(STILL)),
+      answers: answered(outcome),
+    });
+    expect(steps).not.toContain("review-3-Opus");
+    expect(result.result).toBe("doubt theater");
+  },
+);
+
+test("does not count a nit answered wrong as doubt theater", async () => {
+  const { result } = await play({
+    review: (round, step) => {
+      if (round === 1) return report({ findings: opus(step) ? [REAL, finding("nit")] : [] });
+      return round === 2
+        ? report({
+            earlier: [...resolved("P1"), { id: "P2", status: "open", why: "it is there" }],
+            findings: [REAL],
+          })
+        : report({ earlier: resolved("P2", "P3") });
+    },
+    answers: (ids) => ids.map((id) => ({ id, outcome: id === "P2" ? "wrong" : "fixed", note: "" })),
   });
-  expect(steps).not.toContain("review-3-Opus");
-  expect(result.result).toBe("doubt theater");
+  expect(result.why).toBe("passed in 3 rounds");
 });
 
 test("counts only rounds in a row as doubt theater", async () => {

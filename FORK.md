@@ -2359,8 +2359,11 @@ instead of the lead thread starting and closing each review by hand.
 - **Raising its version** strands an open run at the next server start: see the header.
 - **Tests:** `evals/fork/review-rounds.test.ts` drives it in the real engine, through
   `evals/workflow-authoring/grade.ts`, with real git and stand-in agents. Not covered there: a builder
-  whose own turn is still running. The step queues behind it (`mode: "queue"` in
-  `apps/server/src/workflows/WorkflowAgentThreads.ts`).
+  whose own turn is still running (the step queues behind it, `mode: "queue"` in
+  `apps/server/src/workflows/WorkflowAgentThreads.ts`), and every `quiet`, which the stand-ins never
+  see: without it, an agent that ends a turn to wait is asked for its result at once.
+- **One open run per lead**, while on trial: see the header. Keeping it for more needs a gate that can
+  tell two runs' answers apart.
 
 ### Translation
 
