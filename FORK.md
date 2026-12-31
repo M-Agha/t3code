@@ -309,6 +309,7 @@ reasons are the ones they accepted.
 | `(fork) about: the check after copying the version follows the theme`                                 | The official app              |
 | `(fork) early resume: a parent thread that is not JSON no longer fails the limit sweep`               | Early resume on room          |
 | `(fork) test: the limit sweep's latest run stays on the index that takes no damaged cancelled run`    | Early resume on room          |
+| `(fork) test: the pin on upstream's candidates query holds the thread fields it decodes too`          | Early resume on room          |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -5043,7 +5044,8 @@ owner's accounts are switched outside T3 within minutes of a limit; the reset is
     `forkLimitRecoveryCandidates.ts`: refused continuations are timed by `usageLimitRecoveryResetAt`,
     not counted in SQL, and a damaged thread warns once. Upstream's own stays in place, unused, so git
     merges an edit to it without a word; `ProjectionStore.fork.test.ts` "upstream's candidates query is
-    the one the fork's copy was made from" fails then: carry the change over, then take the new hash.
+    the one the fork's copy was made from" fails then, as it does on an edit to `LimitRecoveryThread`, the
+    fields that query decodes: carry the change over, then take the new hash.
   - `packages/shared/src/orchestrationV2ThreadError.ts`: the kept reset and the chain's bound.
   - `apps/server/src/orchestration-v2/DelegateLaunches.ts`: `roomSince`, which reads
     `accountSnapshots`, `accountKey`, `launchKey`, `quotaDeadline`, `modelReset` and

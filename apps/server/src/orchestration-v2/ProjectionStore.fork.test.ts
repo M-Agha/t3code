@@ -550,14 +550,18 @@ it.effect("upstream's candidates query is the one the fork's copy was made from"
     const files = yield* FileSystem.FileSystem;
     const crypto = yield* Digest.Digest;
     const text = yield* files.readFileString(`${import.meta.dirname}/ProjectionStore.ts`);
-    const from = text.indexOf("\n    const mayBeExplicitResume = sql`");
-    const to = text.indexOf("\n    const getLimitRecoveryWakeAt = ");
-    assert.isAbove(from, 0);
-    assert.isAbove(to, from);
-    const hash = yield* crypto.digest(
-      Digest.sha256,
-      new TextEncoder().encode(text.slice(from, to)),
-    );
-    assert.strictEqual(Hex.encode(hash).slice(0, 16), "a2476cd4034cbb77");
+    const copied = [
+      // The thread's fields it decodes: `CandidateThread` in the copy.
+      ["\nconst LimitRecoveryThread = ", "\nconst decodeLimitRecoveryThread = "],
+      ["\n    const mayBeExplicitResume = sql`", "\n    const getLimitRecoveryWakeAt = "],
+    ].map(([start, end]) => {
+      const from = text.indexOf(start!);
+      const to = text.indexOf(end!);
+      assert.isAbove(from, 0);
+      assert.isAbove(to, from);
+      return text.slice(from, to);
+    });
+    const hash = yield* crypto.digest(Digest.sha256, new TextEncoder().encode(copied.join("")));
+    assert.strictEqual(Hex.encode(hash).slice(0, 16), "383e9ffa2dbfda19");
   }).pipe(Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))),
 );

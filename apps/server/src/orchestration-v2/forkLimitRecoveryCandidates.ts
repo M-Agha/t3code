@@ -29,7 +29,10 @@ type Candidates = ProjectionStoreV2Shape["getLimitRecoveryCandidates"];
 type Options = Parameters<Candidates>[0];
 type Row = Effect.Success<ReturnType<Candidates>>[number];
 
-/** Upstream's `LimitRecoveryThread`, with the two fields the fork's columns are read from. */
+/**
+ * Upstream's `LimitRecoveryThread`, with the two fields the fork's columns are read from. The test that
+ * pins upstream's query pins that text too.
+ */
 const CandidateThread = OrchestrationV2AppThreadJson.mapFields(
   ({
     id,
