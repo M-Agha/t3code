@@ -259,6 +259,7 @@ reasons are the ones they accepted.
 | `(fork) phone: each search after a lost control knows its own area`                                   | Tundra on the phone           |
 | `(fork) settings: search finds our rows by a heading among their own words`                           | Workflow notifications        |
 | `(fork) catch up: the pop-out's key joins the loop, and upstream's list is upstream's again`          | The catch-up page             |
+| `(fork) decisions: a stack item's content is its first field, away from upstream's`                   | Questions and decisions       |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -5478,8 +5479,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
      `apps/web/src/forkSwaps.test.tsx`, with the module to use and the files that may still import the
      original, usually the wrapper alone. When that test names a new importer, point it at the fork's
      module.
-   - Seams the fork added to upstream files: `ComposerBannerStack.tsx`'s optional `content` on a
-     stack item, drawn in place of the notice row inside the same card (the decisions panel uses it
+   - Seams the fork added to upstream files: `ComposerBannerStack.tsx`'s optional `content`, the
+     first field of a stack item, away from the ones upstream adds, drawn in place of the notice row inside the same card (the decisions panel uses it
      so it keeps its place in the stack with no notice header; upstream's row is split out as
      `NoticeRow`, which holds its own `useGT()`); and `ComposerPendingUserInputPanel.tsx`
      exports `OptionRadio`, so the decisions panel's rows look like the native ones; and

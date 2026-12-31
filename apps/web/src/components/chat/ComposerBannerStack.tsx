@@ -27,6 +27,8 @@ import { backgroundVoiceInput, hasPresentedActiveVoiceInput } from "~/speech/voi
 export type ComposerBannerGroup = "environment" | "attention";
 
 export interface ComposerBannerStackItem {
+  /** Fork: drawn in place of the icon/title row, in the same card and stack position. */
+  readonly content?: ReactNode;
   readonly id: string;
   readonly variant: ComposerBannerVariant;
   readonly group?: ComposerBannerGroup;
@@ -37,8 +39,6 @@ export interface ComposerBannerStackItem {
   readonly actions?: ReactNode;
   readonly dismissLabel?: string;
   readonly onDismiss?: () => void;
-  /** Fork: drawn in place of the icon/title row, in the same card and stack position. */
-  readonly content?: ReactNode;
   /** For a card the user opened: Escape dismisses it before reaching window shortcuts such as Stop. */
   readonly closesOnEscape?: boolean;
 }
