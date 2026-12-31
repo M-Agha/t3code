@@ -292,7 +292,7 @@ export const SMALL: ReadonlyArray<{
   },
   {
     because: "the version is upstream's line of text in the row's title",
-    controls: [{ names: /^Copy version /, least: [44, 16], at: "settings-about" }],
+    controls: [{ names: /^\d\S*, View release on /, least: [44, 16], at: "settings-about" }],
   },
   {
     because: "on a phone the panel's row of tabs leaves it this much",
@@ -649,7 +649,10 @@ export const PHONE_SCREENS: ReadonlyArray<PhoneScreen> = [
     promises: (at) => [
       button("Close"),
       // All of it: the owner reads it out.
-      button(`Copy version ${LONG_VERSION}`, { name: { of: LONG_VERSION, least: Infinity } }),
+      byRole("link")(`${LONG_VERSION}, View release on GitHub`, {
+        name: { of: LONG_VERSION, least: Infinity },
+      }),
+      button(`Copy version ${LONG_VERSION}`),
       ...(isPhone(at) ? [button("Back to all settings")] : []),
     ],
   },

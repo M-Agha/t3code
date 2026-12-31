@@ -28,11 +28,14 @@ export function VersionTitle({ upstream }: { readonly upstream: ReactNode }) {
   );
 }
 
+// Not the repository an app updates from, which a build can set: Nightlies are only at upstream's.
+const RELEASES = "pingdotgg/t3code";
+
 /** Upstream's look, but the link opens the Nightly our version stands on: ours has no release. */
 function ForkVersionTitle({ version }: { readonly version: string }) {
   const gt = useGT();
   const messages = useMessages();
-  const releaseUrl = getDesktopUpdateReleaseUrl(releaseOf(version));
+  const releaseUrl = getDesktopUpdateReleaseUrl(releaseOf(version), RELEASES);
   const [copiedVersion, setCopiedVersion] = useState<string | null>(null);
   const { copyToClipboard, isCopied: hasCopied } = useCopyToClipboard<string>({
     target: {
@@ -81,10 +84,12 @@ function ForkVersionTitle({ version }: { readonly version: string }) {
         )}
         <SharedTooltipTrigger
           render={
+            // Unlike upstream's, a finger's 44 px are centred and have room: beside our long version they
+            // would reach past the card.
             <Button
               size="icon-micro"
               variant="ghost-muted"
-              className="-mt-1 pointer-coarse:after:-start-1.5"
+              className="-mt-1 pointer-coarse:ms-1 pointer-coarse:me-3"
               aria-label={isCopied ? gt`Copied` : gt`Copy version ${{ version }}`}
               onClick={() => copyToClipboard(versionToCopy(version), version)}
             />

@@ -305,6 +305,7 @@ reasons are the ones they accepted.
 | `(fork) early resume: the candidates query takes upstream's damaged-history guard and smaller read`   | Early resume on room          |
 | `(fork) about: our version links to the Nightly it stands on, with upstream's copy button beside it`  | The official app              |
 | `(fork) test: the title's two cases keep the names they had before it became a link`                  | The official app              |
+| `(fork) about: the version's link fits a phone, and always names upstream's repository`               | The official app              |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -3640,8 +3641,8 @@ The work Mac stays on Tundra, so both ways must keep working.
   "Copy version" gives the app's version and the screens': `VersionTitle.tsx`, which `SettingsPanels.tsx`
   puts around upstream's title in both its rows. Any other version has upstream's `AboutVersionTitle.tsx`,
   which has no line of ours; carry a new look of it over to ours by hand. The version links to the release
-  it stands on (`releaseOf`), for one of ours the Nightly, since ours have no release. The import of
-  upstream's stays as it is: swapping it conflicts whenever the line beside it changes. Tests:
+  it stands on (`releaseOf`), for one of ours the Nightly, since ours have no release, and at upstream's
+  repository, whichever one the build updates from. The import of upstream's stays as it is: swapping it conflicts whenever the line beside it changes. Tests:
   `AboutVersionTitle.fork.browser.test.tsx`, and "About …" in `forkAppUpdates.official.browser.test.tsx` and
   `forkAppUpdates.tundra.browser.test.tsx`.
 - **In the web app, on both:** the version line names the running app and its version
