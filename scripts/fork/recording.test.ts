@@ -30,6 +30,8 @@ interface Round {
   readonly beside?: Spans;
   /** The pictures between these lack the mark that dates them, so that none of them counts. */
   readonly unseen?: Spans;
+  /** How long after its frame a picture is stamped, by turns. */
+  readonly stamped?: ReadonlyArray<number>;
 }
 const LIFT = 300;
 const isIn = (spans: Spans = [], ms: number) => spans.some(([from, to]) => ms > from && ms < to);
@@ -47,7 +49,7 @@ const seenAt = (way: Round["way"], ms: number) => {
   return place > 0 && place < 824 ? place : null;
 };
 
-/** As the browser's trace has it, beside what is not of the gesture: work before it, and frames of another page. */
+/** As the browser's trace has it, beside what is not of it: work before, another thread's, another page's frames. */
 const traceOf = ({ way, work = [], beside }: Round, isDrag: boolean): ReadonlyArray<TraceEvent> => {
   const event = (name: string, ms: number, more: Partial<TraceEvent> = {}): TraceEvent => ({
     name,
@@ -70,6 +72,9 @@ const traceOf = ({ way, work = [], beside }: Round, isDrag: boolean): ReadonlyAr
     ...task(-90, -40),
     event("UpdateLayoutTree", -50, { args: { elementCount: 999 } }),
     ...every10(-90, end).map((ms) => event("DrawFrame", ms + 5, { pid: 2 })),
+    ...[...task(40, 240), event("UpdateLayoutTree", 100, { args: { elementCount: 999 } })].map(
+      (other) => ({ ...other, tid: 2 }),
+    ),
     ...moves.flatMap((ms) => [
       heard(isDrag ? "touchmove" : "click", ms),
       event("UpdateLayoutTree", ms, { args: { elementCount: 3 } }),
@@ -85,13 +90,13 @@ const traceOf = ({ way, work = [], beside }: Round, isDrag: boolean): ReadonlyAr
   ];
 };
 
-/** As the browser's pictures have it: each says itself, by its mark, which frame it is of, and is taken 15 ms later. */
-const filmOf = ({ way, unseen }: Round, isDrag: boolean): Film => {
+/** As the browser's pictures have it: each says itself, by its mark, which frame it is of; its stamp is a little off. */
+const filmOf = ({ way, unseen, stamped = [15] }: Round, isDrag: boolean): Film => {
   const [zero, started] = [5_000, 4_870];
   const end = way.at(-1)![0];
   return {
-    pictures: every10(-50, end + 100).map((ms) => ({
-      at: zero + ms + 15,
+    pictures: every10(-50, end + 100).map((ms, n) => ({
+      at: zero + ms + stamped[n % stamped.length]!,
       sheet: seenAt(way, ms),
       mark: isIn(unseen, ms) ? null : (zero + ms - started) % 400,
     })),
@@ -260,6 +265,20 @@ describe("the line of a gesture", () => {
       ],
     ],
     [
+      "pictures stamped before their frame and after it, by nearly half a turn of the mark",
+      "threads open",
+      OPEN,
+      [{ ...OPEN, stamped: [-190, 190] }],
+      [],
+    ],
+    [
+      "a gap once the sheet is there",
+      "threads open",
+      OPEN,
+      [{ ...at(...OPEN.way, [900, 380]), unseen: [[620, 800]] }],
+      [],
+    ],
+    [
       "a sheet that swings past its place",
       "threads tap",
       TAP,
@@ -349,6 +368,31 @@ describe("the line of a gesture", () => {
       TAP,
       [{ ...TAP, beside: [[600, 900]] }],
       [],
+    ],
+    [
+      "a wait past the 400 ms, for three quarters of which the page works: rest",
+      "threads tap",
+      TAP,
+      [{ ...TAP, work: [[310, 685]], beside: [[790, 810]] }],
+      [
+        "worst 375 / 375 ms",
+        "worst after the first 375 / 375 ms",
+        "1 / 1 over 8.3 ms",
+        "in all 376 / 376 ms",
+      ],
+    ],
+    [
+      "and for more than four fifths: a stop",
+      "threads tap",
+      TAP,
+      [{ ...TAP, work: [[310, 735]], beside: [[790, 810]] }],
+      [
+        "worst 425 / 425 ms",
+        "worst after the first 425 / 425 ms",
+        "1 / 1 over 8.3 ms",
+        "in all 426 / 426 ms",
+        "the screen drew 30 / 30 in the 400 ms after the lift, longest wait 500 / 500 ms",
+      ],
     ],
     [
       "work that begins once the 400 ms are over",

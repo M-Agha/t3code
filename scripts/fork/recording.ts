@@ -62,7 +62,10 @@ export const READ_PICTURES = `(pictures) => Promise.all(pictures.map(async (data
   const mark = seen(4, (red, green, blue) => red < 120 && green > 130 && blue < 120);
   return { sheet, mark: mark === null ? null : (mark - 4) / 2 };
 }))`;
-/** This near its end a sheet creeps: a stop there is the glide's soft landing. In px of the edge that moves. */
+/**
+ * This near its end a sheet creeps: a stop there is the glide's soft landing. In px of the edge that moves.
+ * A stop just short of it is not seen either where the sheet then creeps on by less than `MOVED` a picture.
+ */
 const LANDED = 3;
 /** Less than this is no movement: the edge of a JPEG shifts by 1 px where the page behind it changes. */
 const MOVED = 2;

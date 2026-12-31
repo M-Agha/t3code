@@ -332,6 +332,7 @@ reasons are the ones they accepted.
 | `(fork) measure: a round that could not see is in no number, and the card is waited for too`          | Before a change goes out      |
 | `(fork) measure: its test measures again where a busy machine left it too few pictures`               | Before a change goes out      |
 | `(fork) measure: made-up recordings test the numbers, and the last picture is waited for`             | Before a change goes out      |
+| `(fork) measure: recordings with a stamp before its frame, another thread and a half-busy wait`       | Before a change goes out      |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
