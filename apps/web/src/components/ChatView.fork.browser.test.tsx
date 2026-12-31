@@ -4024,6 +4024,28 @@ it.each([
   },
 );
 
+it("with a mouse, a thread you come back to has its cursor where you left it", async () => {
+  const threads = [threadWithHistory("cursor-kept", 1), threadWithHistory("cursor-other", 1)];
+  using _environment = installFakeEnvironment(threads);
+  await using _device = await emulateIpad({ mouse: true });
+  const [kept, other] = threads.map((thread) => `/${ENVIRONMENT_ID}/${thread.id}`) as [
+    string,
+    string,
+  ];
+  await using app = await openApp(kept);
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toHaveFocus();
+  await userEvent.keyboard("first last");
+  for (let step = 0; step < 5; step += 1) await userEvent.keyboard("{ArrowLeft}");
+  await act(() => app.router.navigate({ to: other }));
+  await expect.element(page.getByText("Answer 0 for cursor-other.")).toBeVisible();
+  await act(() => app.router.navigate({ to: kept }));
+  await expect.element(page.getByText("Answer 0 for cursor-kept.")).toBeVisible();
+  await expect.element(editor).toHaveFocus();
+  await userEvent.keyboard("-");
+  await expect.element(editor).toHaveTextContent("first- last");
+});
+
 it.each([true, false])(
   "on an iPad (mouse: %s) the open thread's row and the model picker put the cursor to type",
   async (mouse) => {
