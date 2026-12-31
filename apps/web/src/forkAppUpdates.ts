@@ -48,6 +48,17 @@ export const forkUpdateBridge = (bridge: UpdateStateBridge): UpdateStateBridge =
 /** A version `scripts/fork/build.sh` gives: a Nightly's, with `-fork.` in place of `-nightly.`. */
 export const isForkVersion = (version: string): boolean => /^[^-+]+-fork\./.test(version);
 
+/**
+ * The upstream release `version` stands on: a Nightly for a version of ours, itself for upstream's own.
+ * Null for one that was never released, such as a preview's.
+ */
+export const releaseOf = (version: string): string | null => {
+  const release = version.replace(/^([^-+]+)-fork\.(\d+\.\d+)(?:\.\d+)?$/, "$1-nightly.$2");
+  return release !== "0.0.0" && /^\d+\.\d+\.\d+(-nightly\.\d+\.\d+)?$/.test(release)
+    ? release
+    : null;
+};
+
 /** What "Copy version" copies: a report from upstream's app needs both versions. */
 export const versionToCopy = (appVersion: string): string =>
   IN_UPSTREAMS_APP ? `${APP_DISPLAY_NAME} ${appVersion}, screens ${APP_VERSION}` : appVersion;

@@ -85,6 +85,9 @@ it("About says which versions run and who updates them, and offers nothing else"
   // The app's version is the row's title and the screens' stands below it.
   expect(row.querySelector("h3")!.textContent).toContain(downloadedUpdate.currentVersion);
   expect(row.querySelector("h3")!.textContent).not.toContain("T3 Code");
+  expect(row.querySelector<HTMLAnchorElement>("h3 a")!.href).toBe(
+    `https://github.com/pingdotgg/t3code/releases/tag/v${downloadedUpdate.currentVersion}`,
+  );
   expect(row.querySelectorAll("button")).toHaveLength(1);
   expect(screen.container.querySelector("#update-track")).toBeNull();
   expect(screen.container.querySelector("#cli-command")).toBeNull();

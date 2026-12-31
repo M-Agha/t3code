@@ -5,6 +5,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { LONG_VERSION } from "../../../test/longVersion";
 import { render } from "../../../test/render";
+import { releaseOf } from "../../forkAppUpdates";
 import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { AboutVersionTitle } from "./AboutVersionTitle";
 import { VersionText } from "./forkVersion";
@@ -69,26 +70,49 @@ it("breaks the screens' version beside the app's name after a dot too", async ()
   expect(shown).toEqual(["Tundra, screens", "0.1.19-fork.20261230.7032.", "20261231020206"]);
 });
 
-it("the title's button keeps what upstream hangs on it: its tooltip, by keyboard and by mouse", async () => {
+it("the version links to the Nightly it stands on, not to a release of ours, which there is none of", async () => {
+  await using screen = await render(<VersionTitle upstream={<AboutVersionTitle />} />);
+  expect(screen.container.querySelector("a")!.href).toBe(
+    "https://github.com/pingdotgg/t3code/releases/tag/v0.1.19-nightly.20261227.6872",
+  );
+});
+
+it.for([
+  ["0.1.19-fork.20261231.7085.20261231210000", "0.1.19-nightly.20261231.7085"],
+  ["0.1.19-nightly.20261231.7085", "0.1.19-nightly.20261231.7085"],
+  ["0.1.19", "0.1.19"],
+  // No release has these names.
+  ["0.1.19-fork.1", null],
+  ["0.1.19-pr.70119.3", null],
+  ["0.0.0", null],
+] as const)("%s stands on the release %s", ([version, release]) => {
+  expect(releaseOf(version)).toBe(release);
+});
+
+it("each half of the title keeps what upstream hangs on it: its tooltip, by keyboard and by mouse", async () => {
   await using screen = await render(
     <SharedTooltipProvider>
       <VersionTitle upstream={<AboutVersionTitle />} />
     </SharedTooltipProvider>,
   );
-  const button = screen.getByRole("button", { name: /^Copy version / });
-  const tooltip = page.getByText("Copy version", { exact: true });
-  await userEvent.tab();
-  await expect.element(button).toHaveFocus();
-  await expect.element(tooltip).toBeVisible();
-  await userEvent.keyboard("{Escape}");
-  await expect.element(tooltip).not.toBeInTheDocument();
-  await button.hover();
-  await expect.element(tooltip).toBeVisible();
+  for (const [half, label] of [
+    [screen.getByRole("link"), "View release on GitHub"],
+    [screen.getByRole("button", { name: /^Copy version / }), "Copy version"],
+  ] as const) {
+    const tooltip = page.getByText(label, { exact: true });
+    await userEvent.tab();
+    await expect.element(half).toHaveFocus();
+    await expect.element(tooltip).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(tooltip).not.toBeInTheDocument();
+    await half.hover();
+    await expect.element(tooltip).toBeVisible();
+  }
 });
 
-it("in a browser the title names no app, and its button lets the text wrap, which Safari asks for and Chromium does not", async () => {
+it("in a browser the title names no app, and its link lets the text wrap, which Safari asks for and Chromium does not", async () => {
   await using screen = await render(<VersionTitle upstream={<AboutVersionTitle />} />);
   expect(screen.container.textContent).toBe(`Version${LONG_VERSION}`);
-  const button = screen.container.querySelector("button")!;
-  expect(getComputedStyle(button).whiteSpace).toBe("normal");
+  const link = screen.container.querySelector("a")!;
+  expect(getComputedStyle(link).whiteSpace).toBe("normal");
 });
