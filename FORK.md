@@ -3382,7 +3382,7 @@ usage limits, MCP OAuth, speech and devices.
   saved level, and sends once opted in"; upstream's `AnalyticsService.test.ts` saves Minimal for its
   own cases, which assume it as the default (a case's own saved level wins);
   `packages/shared/src/otelEnvironment.fork.test.ts` "(fork) is off with no saved level and no opt-in"
-  and "(fork) uses the saved choice, with Off as the default"; upstream's `otelEnvironment.test.ts` runs at
+  and "(fork) uses the saved choice, with Off as the default"; upstream's `packages/shared/src/otelEnvironment.test.ts` runs at
   upstream's default through `otelEnvironment.fork.testkit.ts` (one import); `apps/server/src/serverSettings.test.ts`
   "reads telemetry as off from a settings file that exists but cannot be read" (a first run reads
   off); `apps/server/src/cloud/relayTracing.test.ts` "reports the server's relay tracing policy to
@@ -5868,6 +5868,12 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/web/src/components/settings/SidebarNavigationSettings.tsx`,
        `apps/web/src/components/settings/SettingsPanels.tsx`,
        `apps/web/src/components/settings/settingsSearch.ts`.
+     - The official app (its section): `apps/web/src/state/desktopUpdate.ts` (`forkUpdateBridge` around the
+       desktop bridge, which is what turns the app's own updates off in upstream's app),
+       `apps/web/src/components/ServerUpdateAction.tsx` (`OtherTrackNote` in place of the advice for a
+       server on the other track), `apps/web/src/lib/bootError.ts` (the failed start's page offers no
+       update there), and in `SettingsPanels.tsx` and `settingsSearch.ts`, listed above, the version's title
+       and the rows that upstream's app does without.
      - An iPad's mouse and keyboard, and touch ("Tundra on the phone"): `apps/web/src/env.ts`
        (`hasOwnAppWindow`), which these read for `isDesktop`: `apps/web/src/keybindings.ts`,
        `apps/web/src/components/ChatView.tsx`,
@@ -5879,8 +5885,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/web/src/components/chat/ProviderModelPicker.tsx` (as upstream's `isCoarsePointer`, whose
        new uses broke the merge under a name of ours),
        `apps/web/src/components/chat/useFocusComposerOnThreadOpen.ts`; `focusRaisesKeyboard` in
-       `focusActivePanelTerminal` (`apps/web/src/lib/terminalFocus.ts`, whose test stands in for the
-       window it asks), and what `apps/web/src/lib/workspaceFocus.ts`
+       `focusActivePanelTerminal` (`apps/web/src/lib/terminalFocus.ts`, whose test
+       `apps/web/src/lib/terminalFocus.test.ts` stands in for the window it asks), and what `apps/web/src/lib/workspaceFocus.ts`
        asks of `lib/focusKeyboard.ts` (ten marked places); `pointer-coarse`
        classes in `apps/web/src/components/chat/ModelListRow.tsx` and
        `apps/web/src/components/pullRequest/ThreadPullRequestsPanel.tsx` (`PreviewRecentUrlCard.tsx`'s
