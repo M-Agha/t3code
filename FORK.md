@@ -4100,16 +4100,32 @@ is not Safari: what only a device can show is in each item.
   _Rejected:_ the two other ways of the trial page (a spring, and the sheet glued to the finger with
   no glide). React's `startTransition` for Base UI's part: no gain past the spread between runs.
   Making the heavy tabs ahead as well: a terminal or a frame runs by being there. A blur behind a
-  moving sheet. Numbers, on a production build as full as the owner's with the processor slowed four
-  times (`scripts/fork/measure.ts`, 6 rounds, `c55a47fdb17` → this, median, with "Panel animations" at 0),
-  the first frame after the finger's first move or the press: the threads by a swipe 45 → 10 ms, by
-  their button 83 → 22; the panel by a swipe 155 → 63, by its button 145 → 25; closing by a swipe,
-  the threads 34 → 9 and the panel 28 → 4. The worst frame: the threads' swipe 45 → 47 ms, their
-  button 83 → 35, the panel's swipe 155 → 95, its button 145 → 81. Elements restyled in all: the
-  threads' swipe 1,691 → 1,455, their close 1,668 → 964, the panel's button 3,120 → 1,861, its close
-  1,446 → 719; the panel's swipe 3,197 → 3,568, more, and why was not looked for. At
-  200: the threads' button 70 → 21 ms, the panel's 137 → 22, its swipe 135 → 59; the closes are as
-  they were (34 → 34, 30 → 33).
+  moving sheet.
+
+  Numbers, on a production build as full as the owner's with the processor slowed four times
+  (`scripts/fork/measure.ts`, 6 rounds twice, `c55a47fdb17` → this, the two medians, "Panel
+  animations" at 0). The first frame after the finger's first move or the click: the threads by a
+  swipe 59 to 70 → 20 to 28 ms, by their button 100 to 113 → 28 to 30; the panel by a swipe 192 to
+  225 → 84 to 85, by its button 195 to 229 → 70 to 74. The worst frame: the threads' button 100 to
+  113 → 47 to 49, the panel's swipe 192 to 225 → 122 to 138, its button 195 to 229 → 70 to 73, the
+  threads' close 82 to 85 → 52 to 56, the panel's 63 to 69 → 42 to 44; the threads' swipe 59 to 70 →
+  99 to 103, worse: the sheet wakes at the deciding move, in the frame after the first, where a
+  wake at every landing made each tap and each scroll's start pay for it. The closes' first frame is
+  as it was (5 to 9 ms, or about 30 where the frame falls late). Elements restyled in all: the
+  threads' swipe 1,685 → 1,490, their close 1,666 → 960, the panel's button 3,120 → 1,855, its close
+  1,444 → 762; the panel's swipe 3,190 → 3,565, more. A tap on the page restyles 90 elements before
+  and now and draws in 10 → 8 ms; a scroll's start 282 before and now, in 7 → 13.
+
+  The panel restyles whole at each node put into it or taken out, about 850 elements a time: at its
+  button's click (the chat puts the panel's controls in) and a frame later (Base UI's focus guards
+  among them), and at a pull likewise. The cause is upstream's: `SheetHeader`'s class
+  `in-[[data-slot=sheet-popup]:has([data-slot=sheet-panel])]:pb-3` (`ui/sheet.tsx`) makes the popup
+  the anchor of a `:has()`, and Chrome restyles an anchor's whole subtree when anything in it
+  changes; `RightPanelSheet.tsx` has such a header, read by screen readers only. With that one rule
+  cut from the served stylesheet, the same build: the panel's button 66 / 70 → 44 / 50 ms to the
+  first frame (lowest / median, a finger resting 80 ms, twice over), 1,853 → 441 elements after the
+  click; its swipe 3,565 → 2,160 elements and 66 to 81 → 54 to 66 ms. Left as it is: taking it out
+  needs a seam in upstream's `ui/sheet.tsx` or `RightPanelSheet.tsx`.
 
   Limits: a sheet that still glides out covers the page where it is, and a finger that lands on it
   there catches nothing; one a button has sent out, pulled back from beside it before it is gone,
