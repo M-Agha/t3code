@@ -295,11 +295,11 @@ test("fixes findings that are no real fault and starts no new round", async () =
   );
   expect(told).toContain(
     [
-      "Fixed and not read again, no real fault (whole in the reports below):",
+      "Fixed and not read again, no real fault (whole in the files the notes name):",
       "- M1 [nit, about behaviour] file:1",
       "- P2 [should, about checks] file:1",
       "",
-      "Fixed, and closed by a re-review (whole in the reports below):",
+      "Fixed, and closed by a re-review (whole in the files the notes name):",
       "- none",
       "",
     ].join("\n"),
@@ -421,6 +421,9 @@ test("hands the lead the fix range before a re-review, which reads the head the 
   });
   expect(turn("gate-1").thread).toBe(`lead-${repo}`);
   expect(turn("gate-1").prompt).toContain(`git diff ${heads[0]}..${heads[1]}`);
+  expect(turn("gate-1").prompt).toMatch(
+    /settled:\n- none\n\nFixed \(each whole, with its answer, in [^\n]*-1-answers\.md\):\n- P1 \[blocker, about behaviour\] file:1\n/,
+  );
   expect(turn("review-2-Opus").prompt).toContain(`git diff ${heads[0]}..${added}`);
   // brief.md: a reviewer is never told that a fix was verified.
   expect(turn("review-2-Opus").prompt).not.toContain("8 faults caught");
@@ -797,6 +800,24 @@ test("carries a pre-existing finding but asks nobody for its status", async () =
   expect(result.result).toBe("passed");
 });
 
+test("gives the lead whole, before a re-review, what the builder did not fix", async () => {
+  const { turn } = await play({
+    review: (round, step) =>
+      round > 1
+        ? report({ earlier: resolved("P1", "P2", "P3") })
+        : report({ findings: opus(step) ? [REAL, REAL, finding("nit")] : [] }),
+    answers: (ids) =>
+      ids.map((id) => ({
+        id,
+        outcome: { P1: "fixed", P2: "wrong", P3: "left" }[id]!,
+        note: `why ${id}`,
+      })),
+  });
+  expect(turn("gate-1").prompt).toMatch(
+    /settled:\n- P2 .*Fix: mend it\. Outcome: wrong, OPEN: why P2\n- P3 .*Outcome: left: why P3\n\nFixed [^\n]*:\n- P1 \[blocker, about behaviour\] file:1\n\n/,
+  );
+});
+
 test("keeps every report whole in the folder the input names", async () => {
   const { repo, turn } = await play({
     review: (round, step) => ({ ...TWO_ROUNDS(round, step), text: `all of ${step}` }),
@@ -805,11 +826,18 @@ test("keeps every report whole in the folder the input names", async () => {
   expect(names.map((name) => name.replace(/^[^-]+-/, "")).toSorted()).toEqual([
     "1-Mythos.md",
     "1-Opus.md",
+    "1-answers.md",
     "2-Opus.md",
   ]);
   expect(
     names.map((name) => NodeFS.readFileSync(NodePath.join(`${repo}.reports`, name), "utf8")),
-  ).toContain("all of review-2-Opus\n");
+  ).toEqual(
+    expect.arrayContaining([
+      "all of review-2-Opus\n",
+      "P1 [blocker] file:1: a blocker here. Fix: mend it. Outcome: fixed: fixed it\n",
+    ]),
+  );
+  expect(turn("report").prompt).toMatch(/the builder's answers, round 1: [^\n]*-1-answers\.md\n/);
   expect(turn("report").prompt).toContain(`${repo}.reports/`);
 });
 
@@ -864,6 +892,32 @@ test("does not pass when a report could not be written", async () => {
   expect(result.result).toBe("incomplete");
   expect(result.why).toContain("Mythos's report of round 1 is in no file");
   expect(tags).toContain("incomplete");
+});
+
+test.each([
+  ["answers", "the builder's answers of round 1 are in no file"],
+  ["Opus", "Opus's report of round 1 is in no file"],
+])("gives a fix whole, and does not pass, with no file for the %s", async (what, why) => {
+  const one = change({ review: TWO_ROUNDS });
+  // The others go in, and a folder stands where this one would: only the run's id names it.
+  let seen: Seen | undefined;
+  await drive([one], (world) =>
+    world.server((workflows) =>
+      Effect.gen(function* () {
+        const runId = yield* one.start(workflows);
+        NodeFS.mkdirSync(`${one.repo}.reports/${runId}-1-${what}.md`, { recursive: true });
+        const ended = yield* ending(workflows, world, runId, one);
+        if (typeof ended === "string") return [ended];
+        seen = ended;
+        return [];
+      }),
+    ),
+  );
+  expect(seen!.result.result).toBe("incomplete");
+  expect(seen!.result.why).toContain(why);
+  const whole = "P1 [blocker] file:1: a blocker here. Fix: mend it. Outcome: fixed: fixed it";
+  expect(seen!.turn("gate-1").prompt).toContain(`:\n- ${whole}\n`);
+  expect(seen!.turn("report").prompt).toContain(whole);
 });
 
 test("stays paused, for all to see, when its last message does not reach the lead", async () => {

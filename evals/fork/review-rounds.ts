@@ -17,7 +17,8 @@
 // - `brief`: the skill's brief.md with every placeholder filled except BASE, HEAD, KIND and ROUNDS,
 //   which change by round and are filled here.
 // - `task`: the lead's own rules for a reviewer (its clone, its test runs), added after the brief.
-// - `reports`: every report is written there whole, outside `repo` or where git ignores it.
+// - `reports`: every report, and the builder's answers of each round, are written there whole. It is
+//   outside `repo` or where git ignores it.
 // - `rereader`: who reads an ordinary change from round 2 on; by default the one whose real faults
 //   weigh most. `stopAfterFixes`: end after round 1's fixes, for the lead to judge them itself.
 //
@@ -266,6 +267,31 @@ export default workflow(
     const stateOf = (entry: Entry) =>
       `${lineOf(entry)} Outcome: ${entry.outcome ?? "none"}${entry.open ? ", OPEN" : ""}: ${entry.note}`;
 
+    // Whether every report and answer so far is in its file.
+    let filed = true;
+    // A fix is one line in what the lead reads, as long as its finding and answer are whole in a file.
+    // What the lead may rule on is given whole, by `stateOf`.
+    const oneLine = (entry: Entry) =>
+      filed
+        ? `${entry.id} [${entry.finding.level}, about ${entry.finding.about}] ${entry.finding.place}`
+        : stateOf(entry);
+    const list = (lines: ReadonlyArray<string>) =>
+      lines.length === 0 ? ["- none"] : lines.map((line) => `- ${line}`);
+    const fileOf = (round: number, what: string) =>
+      NodePath.join(change.reports, `${run.id}-${round}-${what}.md`);
+    const keep = (round: number, what: string, text: string) =>
+      step.try(
+        `keep-${round}-${what}`,
+        { returns: Schema.Void },
+        Effect.tryPromise({
+          try: async () => {
+            await NodeFSP.mkdir(change.reports, { recursive: true });
+            await NodeFSP.writeFile(fileOf(round, what), `${text}\n`);
+          },
+          catch: (error) => new Error(String(error)),
+        }),
+      );
+
     const review = Effect.fn("review")(function* (
       reviewer: Reviewer,
       round: number,
@@ -343,6 +369,7 @@ export default workflow(
       next: ReadonlyArray<Reviewer>,
     ) {
       const last = entries.filter((entry) => entry.answeredIn === round);
+      const fixed = last.filter((entry) => !entry.open && entry.outcome === "fixed");
       const said = yield* agent.try(`gate-${round}`, {
         thread: { threadId: change.lead },
         returns: Gate,
@@ -354,7 +381,11 @@ export default workflow(
             ? `Nothing was found or fixed in this round. A reviewer called the change risky, so it needs a round of both, at ${head} in ${change.repo}. Workflow run ${run.id}.`
             : `Fix range: \`git diff ${from}..${head}\` in ${change.repo}. Workflow run ${run.id}.`,
           "",
-          ...last.map((entry) => `- ${stateOf(entry)}`),
+          "Not fixed, or not settled:",
+          ...list(last.filter((entry) => !fixed.includes(entry)).map(stateOf)),
+          "",
+          `Fixed${filed && fixed.length > 0 ? ` (each whole, with its answer, in ${fileOf(round, "answers")})` : ""}:`,
+          ...list(fixed.map(oneLine)),
           "",
           "Submit with `t3_submit_output`, from this turn or a later one:",
           "",
@@ -436,22 +467,12 @@ export default workflow(
             gaps.push(`${reviewer} was not reached in round ${round}`);
             continue;
           }
-          const path = NodePath.join(change.reports, `${run.id}-${round}-${reviewer}.md`);
-          const kept = yield* step.try(
-            `keep-${round}-${reviewer}`,
-            { returns: Schema.Void },
-            Effect.tryPromise({
-              try: async () => {
-                await NodeFSP.mkdir(change.reports, { recursive: true });
-                await NodeFSP.writeFile(path, `${report.text}\n`);
-              },
-              catch: (error) => new Error(String(error)),
-            }),
-          );
+          const kept = yield* keep(round, reviewer, report.text);
           notes.push(
-            `${by}, round ${round}: ${report.verdict}, thread ${thread}, ${kept.outcome === "done" ? path : `not written: ${kept.reason}`}`,
+            `${by}, round ${round}: ${report.verdict}, thread ${thread}, ${kept.outcome === "done" ? fileOf(round, reviewer) : `not written: ${kept.reason}`}`,
           );
           if (kept.outcome === "failed") {
+            filed = false;
             gaps.push(`${by}'s report of round ${round} is in no file, only in its thread`);
           }
           for (const text of report.other) gaps.push(`${by}, round ${round}, wrote: ${text}`);
@@ -569,6 +590,11 @@ export default workflow(
             entry.note = `${claimed ? "called fixed with no new commit: " : ""}${answer?.note ?? "the builder gave no answer"}`;
             entry.open = !settles(entry);
           }
+          const kept = yield* keep(round, "answers", open.map(stateOf).join("\n\n"));
+          if (kept.outcome === "failed") {
+            filed = false;
+            gaps.push(`the builder's answers of round ${round} are in no file: ${kept.reason}`);
+          } else notes.push(`the builder's answers, round ${round}: ${fileOf(round, "answers")}`);
         }
         logRound();
         waved = real.some((entry) => entry.open) ? waved + 1 : 0;
@@ -610,18 +636,13 @@ export default workflow(
     const unread = entries.filter(
       (entry) => !contested.includes(entry) && isReal(entry.finding) && !entry.confirmed,
     );
-    // The lead rules on these too, so their notes stay whole. Of the rest a line is enough: its text
-    // is in the report the notes name.
+    // The lead rules on these too, so their notes stay whole.
     const kept = entries.filter(
       (entry) =>
         !contested.includes(entry) && (entry.outcome === "left" || entry.outcome === "follow-up"),
     );
     const rest = entries.filter((entry) => ![contested, unread, kept].flat().includes(entry));
-    const brief = ({ id, finding }: Entry) =>
-      `${id} [${finding.level}, about ${finding.about}] ${finding.place}`;
     const last = [...reads.values()].toSorted((a, b) => b.round - a.round)[0];
-    const list = (lines: ReadonlyArray<string>) =>
-      lines.length === 0 ? ["- none"] : lines.map((line) => `- ${line}`);
     // Every ending returns, so `t3 workflow list` shows each as completed; the tag says which it was.
     yield* tags(["review", risky ? "risky" : "ordinary", ended.result]);
     // A run nobody hears of is the lost handoff this replaces: not `agent.try`, so a report that does
@@ -647,11 +668,11 @@ export default workflow(
         "Left as it is, or for a follow-up:",
         ...list(kept.map(stateOf)),
         "",
-        "Fixed and not read again, no real fault (whole in the reports below):",
-        ...list(rest.filter((entry) => !entry.confirmed).map(brief)),
+        "Fixed and not read again, no real fault (whole in the files the notes name):",
+        ...list(rest.filter((entry) => !entry.confirmed).map(oneLine)),
         "",
-        "Fixed, and closed by a re-review (whole in the reports below):",
-        ...list(rest.filter((entry) => entry.confirmed).map(brief)),
+        "Fixed, and closed by a re-review (whole in the files the notes name):",
+        ...list(rest.filter((entry) => entry.confirmed).map(oneLine)),
         "",
         "For the decision log:",
         ...list(log),

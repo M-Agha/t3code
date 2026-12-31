@@ -2354,8 +2354,9 @@ instead of the lead thread starting and closing each review by hand.
   `~/.t3/workflows`. If the owner keeps it, install.sh copies it as it does the upgrade workflow; if
   not, the file, its test and this section go.
 - **The lead's rulings (2026-12-31):** the builder's `wrong` never closes a finding, a re-review or the
-  lead does; the lead is asked before each re-review (`gate`); each report is written whole to a
-  folder of this machine, since a finding can quote what may not leave it.
+  lead does; the lead is asked before each re-review (`gate`); each report, and the builder's answers
+  of each round, are written whole to a folder of this machine, since a finding can quote what may
+  not leave it.
 - **Raising its version** strands an open run at the next server start: see the header.
 - **Tests:** `evals/fork/review-rounds.test.ts` drives it in the real engine, through
   `evals/workflow-authoring/grade.ts`, with real git and stand-in agents. A builder whose own turn is still running
