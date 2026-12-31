@@ -307,6 +307,7 @@ reasons are the ones they accepted.
 | `(fork) test: the title's two cases keep the names they had before it became a link`                  | The official app              |
 | `(fork) about: the version's link fits a phone, and always names upstream's repository`               | The official app              |
 | `(fork) about: the check after copying the version follows the theme`                                 | The official app              |
+| `(fork) early resume: a parent thread that is not JSON no longer fails the limit sweep`               | Early resume on room          |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -4988,7 +4989,9 @@ owner's accounts are switched outside T3 within minutes of a limit; the reset is
   query reaches it, it is logged once with its thread's id until it reads again (upstream's #65251,
   in 6859, warns on every sweep). With auto-resume and snooze both off the query's own filters drop
   a thread row that is not JSON before the decode, so it is left out silently. A provider session
-  whose payload is not JSON reads as no last error rather than failing the sweep. Since 7085, as upstream
+  whose payload is not JSON reads as no last error rather than failing the sweep, and a subagent whose
+  parent's row is not JSON is a candidate like any other: only a parent that reads as settled or archived,
+  or is deleted, holds it back (upstream's query fails there). Since 7085, as upstream
   has it (#66019): a thread with any run or error whose payload is not JSON is left out too, logged once,
   since resuming reads them all; and the query hands over only the thread's fields it needs (#69480).
 - A resume the user asked for (`limitRecovery.explicitResume`) outlives a refused early resume, whatever
@@ -5019,8 +5022,8 @@ owner's accounts are switched outside T3 within minutes of a limit; the reset is
   read, and one test on the runtime's own wiring (`layerUsageLimitRecoveryWorker`), all through the
   real candidates query and decider. `ProjectionStore.fork.test.ts`, "a refused continuation's retry
   time" (read once per run, a given-up thread, a history that does not read, a thread row or
-  failure item that does not decode, a row that is not JSON, and a thread that reads, then breaks
-  again);
+  failure item that does not decode, a row that is not JSON, a parent's that is not, and a thread that
+  reads, then breaks again);
   `packages/shared/src/orchestrationV2ThreadError.test.ts` (the kept reset and the retries).
   `apps/server/testkit/FakeProviderInstances.ts` registers instances for `accountSnapshots`;
   `makeMcpTestBaseLayer` now hands `providerRegistry` to the runtime and takes `providerInstances`.

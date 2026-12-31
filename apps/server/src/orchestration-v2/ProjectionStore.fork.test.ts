@@ -449,6 +449,28 @@ it.layer(layerTest)("a refused continuation's retry time", (it) => {
     }),
   );
 
+  it.effect("a parent whose row is not JSON leaves its subagent a candidate, and the others", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const parent = yield* limitChain("damaged-parent", 60, []);
+      const child = yield* limitChain("child-of-damaged", 60, []);
+      const beside = yield* limitChain("beside-parent", 60, []);
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.lineage.relationshipToParent', 'subagent',
+          '$.lineage.parentThreadId', ${parent.threadId})
+        WHERE thread_id = ${child.threadId}`;
+      const [row] = yield* sql<{ readonly payload_json: string }>`SELECT payload_json
+        FROM orchestration_v2_projection_threads WHERE thread_id = ${parent.threadId}`;
+      const store = (payload: string) =>
+        sql`UPDATE orchestration_v2_projection_threads SET payload_json = ${payload}
+          WHERE thread_id = ${parent.threadId}`;
+      yield* store("{");
+      assert.isDefined(yield* child.candidate);
+      assert.isDefined(yield* beside.candidate);
+      yield* store(row!.payload_json);
+    }),
+  );
+
   it.effect("a provider session whose payload is not JSON leaves its thread a candidate", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;

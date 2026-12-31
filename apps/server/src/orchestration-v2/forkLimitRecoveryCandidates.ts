@@ -267,7 +267,12 @@ export const forkLimitRecoveryCandidates = (
               )
               -- A subagent of a settled, archived or deleted parent is abandoned work.
               AND ((${carriesRecovery} AND ${mayBeExplicitResume}) OR NOT EXISTS (
-                SELECT 1 FROM orchestration_v2_projection_threads parent
+                -- As for t above: a parent that is not JSON must not fail the sweep.
+                SELECT 1 FROM (
+                  SELECT thread_id, deleted_at,
+                    CASE WHEN json_valid(payload_json) THEN payload_json END AS payload_json
+                  FROM orchestration_v2_projection_threads
+                ) parent
                 WHERE json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
                   AND parent.thread_id = json_extract(t.payload_json, '$.lineage.parentThreadId')
                   AND (
