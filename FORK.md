@@ -4647,6 +4647,10 @@ owner's accounts are switched outside T3 within minutes of a limit; the reset is
   whose payload is not JSON reads as no last error rather than failing the sweep. Left as it was: a
   failed run whose own payload is not JSON still fails the whole sweep, through `json_extract` on
   the run's payload in the same query.
+- A resume the user asked for (`limitRecovery.explicitResume`) outlives a refused early resume, with
+  the reset named again or not: the query counts "refused with the reset it was armed with" as a
+  refusal, and the decider carries the choice when the reset is the armed one. Upstream carries it only
+  over its own timed retries, and never resumes a workflow step nobody asked to resume.
 - Who looks while every thread is idle: the provider probes run only for a foreground client, so
   while a thread waits the worker calls `refreshUsageLimits(instance)` at most every 5 minutes.
   For Claude each call is a usage-only SDK probe (one process start and one usage request, no
@@ -4672,7 +4676,7 @@ owner's accounts are switched outside T3 within minutes of a limit; the reset is
 - **Seams in upstream files:**
   - `apps/server/src/orchestration-v2/Orchestrator.ts`: the `usageLimitContinuationOfRunId`
     check in the message decider (no refusal before the reset; an arm's own snooze does not
-    count).
+    count), and one condition where `thread.metadata.update` carries `explicitResume`.
   - `apps/server/src/orchestration-v2/ProjectionStore.ts`: the candidates' row type
     (`ForkLimitRecoveryRow`: `resumeModel` and `latestRunContinuationOfRunId`) and the service's
     `getLimitRecoveryCandidates` entry. The query and its loop are the fork's copy in

@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { CommandId, MessageId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, EventId, MessageId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -239,7 +239,7 @@ const withArmedThreads = <A, E>(
     /** Someone writes in the thread, and its turn starts. */
     readonly write: (threadId: ThreadId) => Effect.Effect<void>;
     readonly candidateReads: { count: number };
-  }) => Effect.Effect<A, E, Orchestrator.OrchestratorV2>,
+  }) => Effect.Effect<A, E, Orchestrator.OrchestratorV2 | EventSink.EventSinkV2>,
 ) =>
   Effect.gen(function* () {
     const driver = ProviderDriverKind.make("claudeAgent");
@@ -766,6 +766,59 @@ describe("early resume when the account has room", () => {
         assert.equal(yield* resumes(threadId), 2);
       }),
     ),
+  );
+
+  it.effect.each([
+    { named: "none" as const, refusal: "naming no reset" },
+    { named: undefined, refusal: "naming the same reset" },
+  ])(
+    "a workflow step's resume the user asked for outlives an early one refused $refusal",
+    ({ named }) =>
+      withArmedThreads(1, {}, ({ threadIds, room, providerChanged, sweep, resumes, stopAgain }) =>
+        Effect.gen(function* () {
+          const threadId = threadIds[0]!;
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const eventSink = yield* EventSink.EventSinkV2;
+          const threadNow = Effect.map(
+            orchestrator.getThreadProjection(threadId),
+            (projection) => projection.thread,
+          );
+          const thread = yield* threadNow;
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make("workflow-lineage"),
+                type: "thread.metadata-updated",
+                threadId,
+                occurredAt: yield* DateTime.now,
+                payload: { ...thread, lineage: { ...thread.lineage, workflowStep: true } },
+              },
+            ],
+          });
+          const { runId, resetAt } = thread.limitRecovery!;
+          yield* orchestrator.dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make("ask-to-resume"),
+            threadId,
+            limitRecovery: { runId, resetAt, autoResume: true },
+          });
+          room.current = "account";
+          yield* providerChanged;
+          yield* sweep;
+          assert.equal(yield* resumes(threadId), 1);
+          yield* stopAgain(threadId, named);
+          room.current = undefined;
+          yield* sweep;
+          const { limitRecovery } = yield* threadNow;
+          assert.notEqual(limitRecovery?.runId, runId);
+          assert.equal(limitRecovery?.resetAt, resetAt);
+          assert.isTrue(limitRecovery?.autoResume);
+          assert.isTrue(limitRecovery?.explicitResume);
+          yield* TestClock.setTime(181 * 60_000);
+          yield* sweep;
+          assert.equal(yield* resumes(threadId), 2);
+        }),
+      ),
   );
 
   it.effect("an early dispatch that dies frees the account; the thread resumes at its reset", () =>

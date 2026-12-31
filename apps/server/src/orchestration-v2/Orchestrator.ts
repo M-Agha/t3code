@@ -6608,7 +6608,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const carries =
           (previous.runId === run.id && previous.resetAt === resetAt) ||
           (previous.runId === run.usageLimitContinuationOfRunId &&
-            isRefusedContinuationRetry(run, resetAt));
+            // Fork (Early resume on room): one refused before the reset keeps that reset.
+            (previous.resetAt === resetAt || isRefusedContinuationRetry(run, resetAt)));
         explicitResume = carries && explicitLimitResume(previous, projection.runs);
       }
       if (thread.lineage.workflowStep && command.automaticLimitRecovery && !explicitResume) {
