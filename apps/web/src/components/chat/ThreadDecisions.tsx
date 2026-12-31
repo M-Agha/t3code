@@ -47,6 +47,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useReducer,
   useRef,
   useState,
 } from "react";
@@ -432,16 +433,15 @@ const MADE_AHEAD_MS = 1000;
  * lays it out; made anew after each closing, it opens at its top with its Context closed.
  */
 const useMadeAhead = (collapsed: boolean): number => {
-  const [made, setMade] = useState(0);
-  if (!collapsed && made === 0) setMade(1);
+  // Counted for a closed card alone, as it is when this is drawn: a making that a tap overtook would else
+  // throw away the inside of the card the tap has opened, in the middle of its glide.
+  const [made, make] = useReducer((last: number) => (collapsed ? last + 1 : Math.max(last, 1)), 0);
+  if (!collapsed && made === 0) make();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- waits for the thread's opening or the card's glide to be over, which has no event
   useEffect(() => {
     if (!collapsed) return;
     // A transition: a tap or a key that comes while it is being made goes first.
-    const timer = window.setTimeout(
-      () => startTransition(() => setMade((last) => last + 1)),
-      MADE_AHEAD_MS,
-    );
+    const timer = window.setTimeout(() => startTransition(make), MADE_AHEAD_MS);
     return () => window.clearTimeout(timer);
   }, [collapsed]);
   return made;

@@ -3525,26 +3525,34 @@ it.each([
   },
 );
 
-it("a second press on the way turns the card round from where it is seen", async () => {
-  await using _device = await emulateDevice(PHONE);
-  await using _app = await openLongChat("thread-card-glide-turn");
-  const closed = { card: cardTop(), chat: chatTop() };
-  await pressCard("Show Q4");
-  stopped(80);
-  const seen = { card: cardTop(), chat: chatTop() };
-  expect(closed.card - seen.card).toBeGreaterThan(20);
+it.each([
+  ["opening", "Show Q4", "Hide Q4"],
+  ["closing", "Hide Q4", "Show Q4"],
+])(
+  "a second press on the way turns the %s card round from where it is seen",
+  async (way, name, back) => {
+    await using _device = await emulateDevice(PHONE);
+    await using _app = await openLongChat(`thread-card-glide-turn-${way}`);
+    if (way === "closing") await showCard("Q4");
+    const before = { card: cardTop(), chat: chatTop() };
+    await pressCard(name);
+    stopped(80);
+    const seen = { card: cardTop(), chat: chatTop() };
+    expect(Math.abs(before.card - seen.card)).toBeGreaterThan(20);
 
-  await pressCard("Hide Q4");
-  await vi.waitFor(() => expect(cardTop()).toBeCloseTo(seen.card, 0));
-  expect(chatTop()).toBeCloseTo(seen.chat, 0);
-  const length = Number(glides()[0]!.effect!.getComputedTiming().duration);
-  expect(length, "only the way it has come takes time").toBeLessThan(200);
-  await glided();
-  await cardAtRest();
-  expect(cardTop()).toBeCloseTo(closed.card, 0);
-  expect(chatTop()).toBeCloseTo(closed.chat, 0);
-  expect(cardPlace().style.cssText).toBe("");
-});
+    await pressCard(back);
+    expect(glides(), "the card and the chat, together").toHaveLength(2);
+    await vi.waitFor(() => expect(cardTop()).toBeCloseTo(seen.card, 0));
+    expect(chatTop()).toBeCloseTo(seen.chat, 0);
+    const length = Number(glides()[0]!.effect!.getComputedTiming().duration);
+    expect(length, "only the way it has come takes time").toBeLessThan(200);
+    await glided();
+    await cardAtRest();
+    expect(cardTop()).toBeCloseTo(before.card, 0);
+    expect(chatTop()).toBeCloseTo(before.chat, 0);
+    expect(cardPlace().style.cssText).toBe("");
+  },
+);
 
 /** A banner of the stack, which stands over the card: a fresh session, armed and undone. */
 const bannerOver = (thread: string) => {
@@ -3750,22 +3758,47 @@ it("a chat scrolled up stays where it is while the card opens and closes over it
   }
 });
 
+const inside = () => document.querySelector("[data-thread-decision] [data-option-index]");
+
 it("the closed card's inside is made ahead, unseen, and anew after each closing", async () => {
   await using _device = await emulateDevice(PHONE);
   await using _app = await openLongChat("thread-card-made-ahead", 1);
-  const inside = () => document.querySelector("[data-thread-decision] [data-option-index]");
   expect(inside(), "not with the thread itself").toBeNull();
   await vi.waitFor(() => expect(inside()).not.toBeNull(), { timeout: 3_000 });
   await expect.element(option("Show Q4")).toBeVisible();
   expect(inside()!.checkVisibility(), "but not seen").toBe(false);
   const ahead = inside();
 
+  using _timers = fakeTimers();
   await showCard("Q4");
   expect(inside(), "an opening shows what is there").toBe(ahead);
   await option("Context").click();
   await expect.element(option("Context")).toHaveAttribute("aria-expanded", "true");
+  await act(() => vi.advanceTimersByTime(5_000));
+  expect(inside(), "an open card keeps its own").toBe(ahead);
   await option("Hide Q4").click();
-  await vi.waitFor(() => expect(inside()).not.toBe(ahead), { timeout: 3_000 });
+  await expect.element(option("Show Q4")).toBeVisible();
+  expect(inside(), "nor does a closing change it on its way").toBe(ahead);
+  await act(() => vi.advanceTimersByTime(1_000));
+  expect(inside(), "made anew").not.toBe(ahead);
   await showCard("Q4");
   await expect.element(option("Context")).toHaveAttribute("aria-expanded", "false");
+});
+
+it("a tap that overtakes the making of the inside keeps the inside it has opened", async () => {
+  await using _device = await emulateDevice(PHONE);
+  await using _app = await openLongChat("thread-card-made-overtaken", 1);
+  await vi.waitFor(() => expect(inside()).not.toBeNull(), { timeout: 3_000 });
+  await showCard("Q4");
+  using _timers = fakeTimers();
+  await option("Hide Q4").click();
+  const toggle = option("Show Q4").element() as HTMLElement;
+  const opened = inside();
+  // The making begins in a timer and is drawn in a task of its own: the tap comes between the two.
+  vi.advanceTimersByTime(1_000);
+  toggle.click();
+  await expect.element(option("Hide Q4")).toBeVisible();
+  await cardAtRest();
+  await act(() => {});
+  expect(inside()).toBe(opened);
 });
