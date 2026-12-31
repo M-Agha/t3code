@@ -3331,7 +3331,7 @@ switched off by the dotfiles' environment instead.
   undecided answer (`window.ts`), and `DesktopShellEnvironment.ts`'s held-back cached and fallback
   opt-ins. Upstream's levels cover each (its desktop shell wait included), so those files are
   upstream's again.
-- **Inventory** (swept 2026-12-08 at 5864, again 2026-12-23 at 6683, 2026-12-25 at 6800, 2026-12-27 at 6872, 2026-12-29 at 6992, 2026-12-30 at 7032 and 2026-12-31 at 7058: no new sender file; upstream's
+- **Inventory** (swept 2026-12-08 at 5864, again 2026-12-23 at 6683, 2026-12-25 at 6800, 2026-12-27 at 6872, 2026-12-29 at 6992, 2026-12-30 at 7032 and 2026-12-31 at 7058 and at 7085: no new sender file; upstream's
   new senders go through `AnalyticsService`):
 
 | Sender (where)                                                                                                                                                                                                           | Upstream's default                                        | The fork's                               | Turned on by                                                                    |
@@ -5611,7 +5611,7 @@ it fails instead. The steps below are what the script encodes and what stays a p
        build only the split groups, so `ws.test.ts` and the benchmark need no fork mock. Since 6872 the
        fork's services reach `layerWsRpc` through one `Layer.provide(Layer.mergeAll(…))`: `pipe` takes
        at most 20 arguments, and one more breaks type inference across the whole server (194 errors,
-       none at the cause). Upstream's list has 19 at 6872, 6992, 7032 and 7058, and the fork's entry is the 20th. A new fork
+       none at the cause). Upstream's list has 19 at 6872, 6992, 7032, 7058 and 7085, and the fork's entry is the 20th. A new fork
        service goes in that `mergeAll`; when upstream adds one more, fold the fork's entry into one of
        upstream's `Layer.provide` calls. The MCP
        tests run on upstream's real service graph, `McpToolkitSupport.ts`'s
