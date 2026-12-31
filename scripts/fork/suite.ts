@@ -522,7 +522,8 @@ export const looseEnds = (run: Omit<UnitRun, "seconds"> | undefined): string[] =
  */
 const isLeftBy = (there: FileRun | undefined): boolean =>
   there === undefined || idle(there).length > 0;
-/** What a GitHub run leaves to this machine, one unit a package. */
+const NO_PACKAGE = "files no package runs";
+/** What a GitHub run leaves to this machine, one unit a package, and those no package runs beside them. */
 export const macUnits = (
   there: Report,
   expected: ReadonlyArray<string>,
@@ -532,11 +533,20 @@ export const macUnits = (
   const left = [...new Set([...expected, ...Object.keys(there)])]
     .filter((file) => isLeftBy(there[file]))
     .toSorted();
-  return unitsOf(
-    left.map((file) => ({ pkg: packageOf(file), file })),
-    root,
-    "what GitHub skipped or left out",
-  );
+  const some = left.map((file) => ({ pkg: packageOf(file), file }));
+  const homeless = some.filter(({ pkg }) => pkg === null).map(({ file }) => file);
+  return [
+    ...unitsOf(some, root, "what GitHub skipped or left out"),
+    // No package can still report one of these, as GitHub's did not. One file at a time in each.
+    ...shardsOf(
+      {
+        id: NO_PACKAGE,
+        pkg: null,
+        args: ["--maxWorkers=1", ...homeless.map((file) => NodePath.join(root, file))],
+      },
+      Math.min(SLOTS_PER_SCRIPT, homeless.length),
+    ),
+  ];
 };
 /**
  * One unit a package, or the server's shards, for some of its files in the checkout at `root`. A file
@@ -874,7 +884,7 @@ export const runSuite = async (options: {
   // A package that wrote no report has run nothing known: its files are its failure, not left over.
   const silent = units.some(({ id }) => (progress.units[id]?.files ?? null) === null);
   const root: Unit = {
-    id: "files no package runs",
+    id: NO_PACKAGE,
     pkg: null,
     args: [`--maxWorkers=${WEB_PAGES}`, ...leftOver.map((file) => NodePath.join(ROOT_DIR, file))],
     slots: SLOTS_PER_SCRIPT,

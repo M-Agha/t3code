@@ -1079,7 +1079,8 @@ describe("verify, with GitHub's run of the commit", () => {
         const { status, out } = verify([]);
         expect(status, out).toBe(0);
         expect(out).toContain("https://github.com/someone/fork/actions/runs/7");
-        expect(logged(log)).toEqual([
+        // The two run side by side.
+        expect(logged(log).toSorted()).toEqual([
           "check",
           `run b pkgs/b/b.test.ts ${mac}`,
           `run root ${stray}`,

@@ -357,6 +357,7 @@ reasons are the ones they accepted.
 | `(fork) merge: ends with the typecheck of the files mergiraf wrote`                                   | Merging upstream              |
 | `(fork) verify: GitHub's run of the old head stands in for a run here, where it is whole`             | Merging upstream, step 5      |
 | `(fork) verify: gives its verdict first, and removes its worktrees after`                             | Merging upstream, step 5      |
+| `(fork) verify: what no package runs starts as soon as a slot is free, beside GitHub's run`           | Merging upstream, step 5      |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -6506,7 +6507,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
      landed, and run on GitHub, before the next upgrade.
    - **The full suite, each test once** (without such a run): every workspace package's own `test`
      script side by side (`suiteWidth` in `scripts/fork/suite.ts` says how many), `t3` in four shards,
-     and once from the root the test files no package runs. One that wrote no report, failed and names
+     and once from the root the test files no package runs (beside GitHub's run these are known at the
+     start, and run beside the packages). One that wrote no report, failed and names
      no failure, or left an error that names no test file fails `verify`: `--resume` runs it again, or
      name it with `--dropped '<package>'`, as its line does. A named one is not run again: what was
      read is what is accepted. The name does not stand for test files: those of a package that wrote no

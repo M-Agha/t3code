@@ -309,12 +309,14 @@ describe("what GitHub leaves to the Mac", () => {
         file.startsWith("web/") ? "@t3tools/web" : file.includes("/") ? file.split("/")[0]! : null,
       "/repo",
     );
-    // The server's shard runs one file at a time, so it takes one slot; web keeps to its four pages.
+    // The server's shard and the files no package runs go one file at a time, so each takes one slot;
+    // web keeps to its four pages.
     expect(units.map(({ pkg, args, slots }) => ({ pkg, args, slots }))).toEqual([
       { pkg: "a", args: ["/repo/a/mac.test.ts"], slots: 4 },
       { pkg: "b", args: ["/repo/b/new.test.ts"], slots: 4 },
       { pkg: "t3", args: ["--shard=1/1", "/repo/t3/s.ts"], slots: 1 },
       { pkg: "@t3tools/web", args: ["--maxWorkers=4", "/repo/web/w.ts"], slots: 4 },
+      { pkg: null, args: ["--shard=1/1", "--maxWorkers=1", "/repo/stray.test.ts"], slots: 1 },
     ]);
   });
   it("answers for the tests GitHub skipped, and clears no failure GitHub saw", () => {
