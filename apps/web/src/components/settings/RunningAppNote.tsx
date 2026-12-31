@@ -15,7 +15,10 @@ export function RunningAppNote(props: {
       {props.appName}
       {props.appVersion === props.screensVersion ? null : (
         <T>
-          , screens <Var>{props.screensVersion}</Var>
+          , screens{" "}
+          <Var>
+            <VersionText version={props.screensVersion} />
+          </Var>
         </T>
       )}
     </span>

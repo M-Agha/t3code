@@ -1,9 +1,13 @@
 // Fork (FORK.md, "The official app"): the version stays in one piece, and breaks only after a dot.
 import { expect, it } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
+import { SharedTooltipProvider } from "../ui/shared-tooltip";
+import { AboutVersionTitle } from "./AboutVersionTitle";
 import { VersionText } from "./forkVersion";
+import { RunningAppNote } from "./RunningAppNote";
 
 const version = "0.1.19-fork.20261230.7032.20261231020206";
 
@@ -50,4 +54,38 @@ it("goes to the next line whole when it fits there and not beside the words befo
     </p>,
   );
   expect(lines(screen.container.querySelector("p")!)).toEqual(["Words before it ", version]);
+});
+
+it("breaks the screens' version beside the app's name after a dot too", async () => {
+  await using screen = await render(
+    <p style={{ width: 170 }}>
+      <RunningAppNote appName="Tundra" appVersion="0.1.18" screensVersion={version} />
+    </p>,
+  );
+  // The space before the version collapses at the line's end, and counts as a line of its own.
+  const shown = lines(screen.container.querySelector("p")!).filter((line) => line.trim() !== "");
+  expect(shown).toEqual(["Tundra, screens", "0.1.19-fork.20261230.7032.", "20261231020206"]);
+});
+
+it("the title's button keeps what upstream hangs on it: its tooltip, by keyboard and by mouse", async () => {
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <AboutVersionTitle />
+    </SharedTooltipProvider>,
+  );
+  const button = screen.getByRole("button", { name: /^Copy version / });
+  const tooltip = page.getByText("Copy version", { exact: true });
+  await userEvent.tab();
+  await expect.element(button).toHaveFocus();
+  await expect.element(tooltip).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(tooltip).not.toBeInTheDocument();
+  await button.hover();
+  await expect.element(tooltip).toBeVisible();
+});
+
+it("the title's button lets its text wrap, which Safari asks for and Chromium does not", async () => {
+  await using screen = await render(<AboutVersionTitle />);
+  const button = screen.container.querySelector("button")!;
+  expect(getComputedStyle(button).whiteSpace).toBe("normal");
 });

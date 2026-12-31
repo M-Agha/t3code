@@ -21,7 +21,8 @@ export function VersionText({ version }: { readonly version: string }) {
 
 /**
  * What upstream's button in `AboutVersionTitle.tsx` renders as, so that its own lines there stay as
- * they are. The text and the click it hands on are upstream's, and are replaced here.
+ * they are. The text and the click it hands on are upstream's, and are replaced here. The button's
+ * `white-space: normal` there is for Safari: under `nowrap` its `<wbr>` breaks nothing.
  */
 export function VersionButton({
   version,

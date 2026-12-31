@@ -187,6 +187,7 @@ reasons are the ones they accepted.
 | `(fork) official app: About says who updates it, and our screens offer no update of it`               | The official app              |
 | `(fork) official app: a failed start's page is tested with an app that cannot name itself`            | The official app              |
 | `(fork) official app: each field of the app's update state and each way to an update is named`        | The official app              |
+| `(fork) official app: the version's tooltip and wrap are held, and Tundra's note wraps too`           | The official app              |
 | `(fork) phone: a sheet pulled open no longer restyles all it holds at every move`                     | Tundra on the phone           |
 | `(fork) tests: a pulled sheet's lift restyles the sheet alone too, and the run ends clean`            | Tundra on the phone           |
 | `(fork) phone: the finger's place has no type, so that no transition can take it`                     | Tundra on the phone           |
@@ -3573,9 +3574,10 @@ The work Mac stays on Tundra, so both ways must keep working.
   found first is the fork's, and the row's advice is to remove it.
 - **Known cost: no button checks every machine for new agent versions.** About's "Check for Updates" and
   the sidebar's retry did. The server looks by itself, at each provider health check, and asks for a
-  version at most once an hour. A signed-in Codex with no error is not in those checks
-  (`CodexProvider.ts`): it is looked up at the server's start and, with automatic updates of the provider CLIs on, every 30 minutes
-  while no agent works. By hand: "Refresh provider status" in Settings → Providers, one machine at a time.
+  version again once its answer is an hour old. A signed-in Codex with no error is not in those checks
+  (`CodexProvider.ts`): it is looked up at the server's start and, with automatic updates of the provider
+  CLIs on, every 30 minutes while no agent works. By hand: "Refresh provider status" in Settings →
+  Providers, one machine at a time.
 - **The app still looks for updates by itself**, every hour. Two keys of `desktop-settings.json` make that
   harmless: `updateChannel: latest`, which counts only with `updateChannelConfiguredByUser: true`. A
   Nightly then refuses every Stable release until somebody confirms a track switch, and `official.sh`
@@ -4336,7 +4338,9 @@ is not Safari: what only a device can show is in each item.
   - _Settings._ Our version has 40 characters where upstream's has 28, and on a phone it ran past its card
     and made About scroll sideways (seen on the owner's phone). `AboutVersionTitle.tsx` lets it wrap,
     after a dot and never inside a number (`forkVersion.tsx`), so it can be read whole and tapped on either
-    line; a wide screen shows it as upstream does. The
+    line; a wide screen shows it as upstream does. That rule covers About alone, with the notes of
+    `RunningAppNote.tsx`: Connections, the environments map and the triage page show a server's version
+    as upstream does. The
     screens' build has a version of that length (`longVersion.ts`), and About is one of them. Every other
     section is opened once, 360 px wide with long names, for the sideways rule alone (`phoneCheck.ts`):
     more rules there would mostly judge upstream's rows. `UNSEEN` names the one that reaches past a box
