@@ -14,6 +14,8 @@ import { type CDPSession, chromium, type Page } from "playwright-core";
 const SLOWED = 4;
 /** One frame of the owner's phone, whose screen draws 120 a second under a finger. */
 const BUDGET_MS = 8.3;
+/** What moves once the finger has lifted is there by then; what is drawn later is not of the gesture. */
+const AFTER_LIFT_MS = 400;
 const ORIGIN = "http://measured.test";
 const PHONE = { width: 412, height: 915 };
 
@@ -118,7 +120,20 @@ async function tap({ page, cdp }: { page: Page; cdp: CDPSession }, name: string)
   await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
 }
 
-/** The main thread's work of one gesture, from its first move or its click until all is at rest. */
+/**
+ * What the screen drew between two times, both in ms: how many frames, and the longest wait of one for the
+ * next, by the part it ends in. Its limits: a frame says that something moved and not what, so a sheet can
+ * stand still while something else is drawn, as the page's rubber band (pictures tell); a wait that
+ * outlasts the part shows in the count alone; and rest before a late frame counts as a wait.
+ */
+const drawnIn = (shown: ReadonlyArray<number>, from: number, to: number) => {
+  const waits = shown.flatMap((at, n) =>
+    at > from && at <= to ? [at - (shown[n - 1] ?? at)] : [],
+  );
+  return { frames: waits.length, wait: Math.max(0, ...waits) };
+};
+
+/** One gesture, from its first move or its click until all is at rest: the main thread's work, and the screen's frames. */
 function read(events: ReadonlyArray<TraceEvent>, isTap: boolean) {
   const touches = events.filter(
     ({ name, args }) =>
@@ -140,19 +155,27 @@ function read(events: ReadonlyArray<TraceEvent>, isTap: boolean) {
   const drawn = main.filter(({ name }) => name === "Commit").map(({ ts, dur = 0 }) => ts + dur);
   const frames = drawn.map((at, n) => busy(drawn[n - 1] ?? first.ts, at));
   const styled = main.filter(({ name }) => name === "UpdateLayoutTree");
-  // Drawn by the compositor's thread, so what glides without the page's thread counts as well.
+  // Drawn by the compositor's thread, so what glides without the page's thread draws on through a long
+  // task there, which `worst` alone reads as a hitch.
   const shown = events
     .filter(({ name, pid, ts }) => name === "DrawFrame" && pid === first.pid && ts >= first.ts)
     .map(({ ts }) => (ts - first.ts) / 1000)
     .toSorted((a, b) => a - b);
+  // As the page hears it. A tap's finger is down for no time.
+  const end = isTap ? undefined : main.findLast(({ args }) => args.data?.type === "touchend");
+  const lift = end ? (end.ts - first.ts) / 1000 : 0;
+  const finger = drawnIn(shown, 0, lift);
+  const lifted = drawnIn(shown, lift, lift + AFTER_LIFT_MS);
   return {
     first: ((drawn[0] ?? Number.NaN) - first.ts) / 1000,
     worst: Math.max(...frames),
     later: Math.max(0, ...frames.slice(1)),
     late: frames.filter((ms) => ms > BUDGET_MS).length,
     total: frames.reduce((sum, ms) => sum + ms, 0),
-    shown: shown.length,
-    held: Math.max(...shown.map((at, n) => at - (shown[n - 1] ?? 0))),
+    fingerFrames: finger.frames,
+    fingerWait: finger.wait,
+    liftedFrames: lifted.frames,
+    liftedWait: lifted.wait,
     renders: main.filter(({ name }) => name === "ChatView renders").length,
     elements: styled.reduce((sum, { args }) => sum + (args.elementCount ?? 0), 0),
   };
@@ -266,9 +289,10 @@ async function measure(dirs: ReadonlyArray<string>) {
       }
     }
     console.log(
-      "Lowest / median of the rounds, the page's thread; the ms are at a quarter of this speed.",
+      "Lowest / median of the rounds. The page's thread first, at a quarter of this speed; then the screen, " +
+        "which draws a glide off that thread on through a long task there.",
     );
-    for (const [name] of gestures) {
+    for (const [name, way] of gestures) {
       for (const { dir, got } of builds) {
         const runs = got.get(name) ?? [];
         const of = (key: keyof ReturnType<typeof read>) => {
@@ -278,7 +302,11 @@ async function measure(dirs: ReadonlyArray<string>) {
         console.log(
           `${name.padEnd(13)} ${NodePath.basename(dir).padEnd(10)} first frame after ${of("first")} ms, worst ${of("worst")} ms, worst after the first ${of("later")} ms, ` +
             `${of("late")} over ${BUDGET_MS} ms, in all ${of("total")} ms, ${of("elements")} elements restyled, ` +
-            `${of("shown")} frames shown, held for ${of("held")} ms, ${of("renders")} renders of ChatView`,
+            `${of("renders")} renders of ChatView; the screen drew ` +
+            (isDrag(way)
+              ? `${of("fingerFrames")} frames under the finger, longest wait ${of("fingerWait")} ms, and `
+              : "") +
+            `${of("liftedFrames")} in the ${AFTER_LIFT_MS} ms after the lift, longest wait ${of("liftedWait")} ms`,
         );
       }
     }

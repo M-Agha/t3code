@@ -326,6 +326,7 @@ reasons are the ones they accepted.
 | `(fork) changes: an escaped address is refused and a version no more, and revert: "…" is paired`      | Merging upstream              |
 | `(fork) workflows: review-rounds runs a change's review rounds, on trial`                             | The review rounds workflow    |
 | `(fork) test: a browser test's wait has five seconds where it names no limit`                         | Merging upstream              |
+| `(fork) measure: what the screen draws, under the finger and after the lift`                          | Before a change goes out      |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -5420,8 +5421,11 @@ them locally from now on?").
      the owner's (64 threads, 1,176 agents, a chat of 100 turns), a phone's screen, the processor
      slowed four times. A new gesture is a line in `GESTURES`. Give it the build before and the build
      after together: it takes them in turns, so what else the computer does falls on both.
-     `--only card` measures the gestures whose name starts so. Beside the page's thread it prints the
-     frames shown, the longest time without one and how often ChatView was drawn anew.
+     `--only card` measures the gestures whose name starts so. Beside the page's thread it prints how
+     often ChatView was drawn anew, and what the screen drew: the frames and the longest wait between
+     two, under the finger and in the 400 ms after the lift. A long task on the page's thread is a hitch
+     only where that wait shows it. A short wait is no proof that the sheet itself moved: a frame says
+     that something did, so where it matters look at the pictures.
    - The aim is 8.3 ms of the page's thread a frame (the owner's phone draws 120 a second under a
      finger), and the shortest time to the first frame: that one mounts what opens, and is felt as lag.
      A change stays only if it beats the spread the script prints.

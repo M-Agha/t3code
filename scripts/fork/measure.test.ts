@@ -102,6 +102,52 @@ it.skipIf(!hasBrowser).each([
   expect({ status, stdout }).toEqual({ status: 1, stdout: "" });
 });
 
+/**
+ * A sheet that a finger draws by the page, and that glides on for 300 ms once it has lifted: by its
+ * `margin`, which the page's thread draws, or by its `transform`, which the browser draws without it.
+ * 200 ms of work come in the middle of the one or the other, in a frame of the page, as a render does.
+ * No rubber band after the lift: the browser would draw that through the work.
+ */
+const glidingPage = (glide: "margin" | "transform", workAt: "finger" | "glide") =>
+  `${stillPage('style="width: 200px; background: silver"')}<style>html { overscroll-behavior: none }</style><script>
+  const sheet = document.querySelector("[role=dialog]");
+  const work = () => { for (const end = performance.now() + 200; performance.now() < end; ); };
+  let from = 0, moves = 0;
+  addEventListener("touchstart", (event) => { from = event.touches[0].clientX; moves = 0; });
+  addEventListener("touchmove", (event) => {
+    sheet.style.marginLeft = event.touches[0].clientX / 9 + "px";
+    if ("${workAt}" === "finger" && ++moves === 9) work();
+  });
+  addEventListener("touchend", (event) => {
+    sheet.toggleAttribute("data-open", event.changedTouches[0].clientX > from);
+    sheet.animate("${glide}" === "margin" ? { marginLeft: ["0px", "150px"] }
+      : { transform: ["none", "translateX(150px)"] }, 300);
+    if ("${workAt}" === "glide") setTimeout(() => requestAnimationFrame(work), 80);
+  });</script>`;
+it.skipIf(!hasBrowser).each([
+  ["a glide on the page's thread stands still for its work", "margin", "glide", "lifted"],
+  ["a glide off the page's thread is drawn on through the same work", "transform", "glide", null],
+  ["work under the finger is a wait there, not after it", "transform", "finger", "finger"],
+] as const)("measure.ts tells what the screen draws: %s", (_, glide, workAt, stands) => {
+  NodeFS.writeFileSync(NodePath.join(temp, "index.html"), glidingPage(glide, workAt));
+  const { stdout, stderr } = run([".", "--rounds=3", "--only=threads open"]);
+  expect(stderr).toBe("");
+  const drew =
+    /the screen drew +(\d+) .*? under the finger, longest wait +(\d+) .*? and +(\d+) .*? after the lift, longest wait +(\d+) /.exec(
+      stdout,
+    );
+  const [fingerFrames, finger, liftedFrames, lifted] = (drew ?? []).slice(1).map(Number);
+  expect(fingerFrames).toBeGreaterThan(2);
+  expect(liftedFrames).toBeGreaterThan(2);
+  // The lowest of three rounds: a busy machine adds to a wait and takes nothing from the 200 ms of work.
+  for (const [part, wait] of Object.entries({ finger, lifted })) {
+    if (part === stands) expect(wait, part).toBeGreaterThanOrEqual(190);
+    else expect(wait, part).toBeLessThan(120);
+  }
+  // The page's thread says the same of all three.
+  expect(Number(/worst after the first +(\d+)/.exec(stdout)?.[1])).toBeGreaterThanOrEqual(190);
+});
+
 it("measure.ts refuses an --only that no gesture starts with", () => {
   const { status, stderr } = run(["a-build", "--only=cart"]);
   expect(status).toBe(1);
