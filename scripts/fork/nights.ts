@@ -167,8 +167,8 @@ export const startThread = (text: string) => {
   const model = ["--provider", "claudeAgent", "--model", "opus"];
   return t3(["thread", "start", "--json", "--local", ...model, CLONE, "-"], text);
 };
-/** Anyone can write a subject of upstream's, so only an agent that asks before it acts may read them. */
-export const isSupervised = (): boolean => {
+/** The T3 project of the nights' clone, by its id. */
+export const project = (): string | undefined => {
   const db = new NodeSqlite.DatabaseSync(DATABASE, { readOnly: true });
   const row = db
     .prepare(
@@ -176,10 +176,16 @@ export const isSupervised = (): boolean => {
     )
     .get(CLONE);
   db.close();
+  return row && String(row["id"]);
+};
+/** Anyone can write a subject of upstream's, so only an agent that asks before it acts may read them. */
+export const isSupervised = (): boolean => {
+  const id = project();
   const modes = readJson<{
     defaultRuntimeMode?: string;
     projectSettingsOverrides?: Record<string, { defaultRuntimeMode?: string }>;
   }>(USERDATA, "settings.json");
-  const own = modes?.projectSettingsOverrides?.[String(row?.["id"])]?.defaultRuntimeMode;
-  return row !== undefined && (own ?? modes?.defaultRuntimeMode) === "approval-required";
+  if (id === undefined) return false;
+  const own = modes?.projectSettingsOverrides?.[id]?.defaultRuntimeMode;
+  return (own ?? modes?.defaultRuntimeMode) === "approval-required";
 };

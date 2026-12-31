@@ -12,6 +12,7 @@ import { markUnproven, takeClaim } from "./claim.ts";
 import { build, candidate, trial } from "./candidate.ts";
 import { gate, review } from "./gate.ts";
 import { fail } from "./git.ts";
+import { lacks, passScriptsOn } from "./nights-setup.ts";
 import {
   candidates,
   CLONE,
@@ -19,11 +20,9 @@ import {
   fetchForkMain,
   FORK_MAIN,
   git,
-  HOME,
   inClone,
   isDue,
   isIn,
-  isSupervised,
   mayLand,
   type Night,
   nightlyOf,
@@ -39,7 +38,6 @@ import {
   t3,
   UNDONE,
   USERDATA,
-  WORK,
   write,
 } from "./nights.ts";
 import {
@@ -88,29 +86,6 @@ const newestTag = (): string | undefined => {
     )
     .map(({ tag_name: tag }) => tag)
     .toSorted((one, other) => numberOf(other) - numberOf(one))[0];
-};
-/** What this Mac lacks for a night, or for the install that follows it: better known now than after the agents' work. */
-const lacks = (): string[] => {
-  const flows = NodePath.join(HOME, ".t3/workflows");
-  const runs = (command: string, ...args: string[]) =>
-    NodeChildProcess.spawnSync(command, args, { timeout: 60_000 }).status === 0;
-  const mail = (ident: string) => /<(.*)>/.exec(git("var", ident))?.[1] ?? "";
-  const theirs = git("log", "--first-parent", "-20", "--format=%ae", FORK_MAIN).split("\n");
-  return [
-    ...(read(flows, "upstream-upgrade.role") === "upgrader" ? [] : ["the role upgrader"]),
-    ...(read(flows, "desktop-app.mode") === "official" ? [] : ["upstream's own app"]),
-    ...(NodeFS.existsSync(NodePath.join(WORK, "job-proved"))
-      ? []
-      : ["a first install by the job with the owner there"]),
-    ...(isSupervised() ? [] : [`a T3 project of ${CLONE} on Supervised`]),
-    ...(/^[A-Z0-9_]*=pk_live_/m.test(read(CLONE, ".env")) ? [] : [`${CLONE}/.env with its key`]),
-    // They go into a public repository.
-    ...(["GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"].every((ident) => theirs.includes(mail(ident)))
-      ? []
-      : ["the address that fork/main's commits have"]),
-    ...["mise", "jq", "cargo", "mergiraf"].filter((command) => !runs(command, "--version")),
-    ...(runs("gh", "auth", "status") ? [] : ["a login of gh"]),
-  ];
 };
 /** The model of the second review: the newest Mythos that T3 has, else Fable. */
 const secondModel = (): string => {
@@ -179,17 +154,10 @@ const requireMorning = (): void => {
   );
   hold(why);
 };
-/** Points the job of the morning at the scripts of this night, so that both halves are always of one age. */
-const passScriptsOn = (): void => {
-  const link = NodePath.join(NIGHTS, "bin");
-  NodeFS.rmSync(`${link}.new`, { force: true });
-  NodeFS.symlinkSync(`${NodePath.basename(night)}/bin`, `${link}.new`);
-  NodeFS.renameSync(`${link}.new`, link);
-};
 /** What there is to do tonight, against what runs and what waits. */
 const pick = (): void => {
   requireMorning();
-  passScriptsOn();
+  passScriptsOn(NodePath.basename(night));
   tell(...endEarlier());
   const open = openQuestion();
   if (open !== null) hold(open);

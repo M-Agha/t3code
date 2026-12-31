@@ -77,6 +77,7 @@ case "$*" in
       echo "${BUILD} $(git rev-parse HEAD)" >>.git/fork-builds
     fi ;;
   *trial.ts*) said="$HOME/trial" ;;
+  *"pnpm install"*) mkdir -p node_modules/.bin && : >node_modules/.bin/vp ;;
   *) said="$HOME/other" ;;
 esac
 cat "$said" 2>/dev/null
@@ -130,7 +131,10 @@ beforeAll(() => {
   commit("upstream one", {
     "a.ts": "one\n",
     ".gitignore": "node_modules/\n.env\nrelease/\n",
-    "package.json": JSON.stringify({ engines: { node: "26.0.0" } }),
+    "package.json": JSON.stringify({
+      engines: { node: "26.0.0" },
+      packageManager: "pnpm@12.0.0+sha512.0",
+    }),
     "vite.config.ts": "upstream's\n\n\n\nits last\n",
   });
   git("tag", BASE);

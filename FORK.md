@@ -385,6 +385,7 @@ reasons are the ones they accepted.
 | `(fork) overnight: a T3 workflow runs the steps of a night, and has agents merge, mend and review`    | Merging upstream              |
 | `(fork) upstream-upgrade: the 08:00 run leaves the upgrade to the nights, and waits for their proof`  | Merging upstream              |
 | `(fork) official: an install keeps the nights' workflow up to date, and never brings it`              | Merging upstream              |
+| `(fork) overnight: one command sets a Mac up for the nights, and names what is left to a person`      | Merging upstream              |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -6807,6 +6808,9 @@ halves share the folder `~/.t3/fork-night` and nothing else, so each can be kill
 is `evals/fork/overnight.ts`, a T3 workflow that starts at 22:00 and only lists the steps; each step is a
 call of `scripts/fork/overnight.ts`. The second is `scripts/fork/morning.ts`, run by launchd.
 
+- **Setting it up:** `node scripts/fork/nights-setup.ts`, once, on the upgrader's Mac. It makes what is not
+  there yet: the clone, T3's project for it, the workflow, and the morning's job with the PATH that T3's own
+  service has. It then names what is left to a person, as `pick` does each night. The nights stay off.
 - **The switch** is the file `~/.t3/fork-night/on`. Without it nothing runs and nothing is told. Its lines
   are settings: `nights: tue wed` names the nights that are due, and `land: yes` lets them push fork/main.
   Without the first no night is due, and none runs. Without the second a night stops before the push, and
