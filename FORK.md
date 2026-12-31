@@ -324,6 +324,7 @@ reasons are the ones they accepted.
 | `(fork) changes: a revert that quotes only a title is paired, and a refusal names the piece it met`   | Merging upstream              |
 | `(fork) trial: a server that never starts blames no build, and no terminal can be read`               | Merging upstream              |
 | `(fork) changes: an escaped address is refused and a version no more, and revert: "…" is paired`      | Merging upstream              |
+| `(fork) workflows: review-rounds runs a change's review rounds, on trial`                             | The review rounds workflow    |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -2340,6 +2341,26 @@ stops before the install".
   changes `workflow_runs`' or `workflow_steps`' statuses, kinds or columns, follow them in
   `active_runs`; if it changes `projection_projects`' `workspace_root` or `deleted_at`, or how
   `findActiveByWorkspaceRoot` matches a path, follow it in `projectAt`.
+
+### The review rounds workflow
+
+The owner's Q1 (2026-12-31): "Build and trial it", of a T3 workflow that runs a change's review rounds
+instead of the lead thread starting and closing each review by hand.
+
+- **What runs:** `evals/fork/review-rounds.ts`; its header holds the input and how to start it. The
+  rules it applies are agent-skills' `reviewing` skill, "When the rounds stop"; a change there is a
+  change here.
+- **On trial:** install.sh does not copy it, so a machine has it only where someone put it in
+  `~/.t3/workflows`. If the owner keeps it, install.sh copies it as it does the upgrade workflow; if
+  not, the file, its test and this section go.
+- **The lead's rulings (2026-12-31):** the builder's `wrong` never closes a finding, a re-review or the
+  lead does; the lead is asked before each re-review (`gate`); each report is written whole to a
+  folder of this machine, since a finding can quote what may not leave it.
+- **Raising its version** strands an open run at the next server start: see the header.
+- **Tests:** `evals/fork/review-rounds.test.ts` drives it in the real engine, through
+  `evals/workflow-authoring/grade.ts`, with real git and stand-in agents. Not covered there: a builder
+  whose own turn is still running. The step queues behind it (`mode: "queue"` in
+  `apps/server/src/workflows/WorkflowAgentThreads.ts`).
 
 ### Translation
 
