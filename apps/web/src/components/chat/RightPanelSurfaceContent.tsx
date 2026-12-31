@@ -255,6 +255,10 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
   const gt = useGT();
   if (surface === null) return null;
   switch (surface.kind) {
+    case "decisions":
+    case "parked":
+    case "artifacts":
+      return <ForkSurfaceContent {...props} surface={surface} />; // Fork (Tracker)
     case "preview":
       return (
         <Suspense fallback={null}>
@@ -459,9 +463,5 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
     case "files":
     case "file":
       return null;
-    case "decisions":
-    case "parked":
-    case "artifacts":
-      return <ForkSurfaceContent {...props} surface={surface} />; // Fork (Tracker)
   }
 }

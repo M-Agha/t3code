@@ -265,6 +265,7 @@ reasons are the ones they accepted.
 | `(fork) early resume: a wrapper asks for upstream's resume, whose file is upstream's again`           | Early resume on room          |
 | `(fork) docs: one note under the title of each telemetry page, and upstream's text below`             | Telemetry off by default      |
 | `(fork) tests: upstream's telemetry default is checked as upstream wrote it, ours in our file`        | Telemetry off by default      |
+| `(fork) seams: our panels come first in the switch, our touch CSS above Tailwind's import`            | Tundra on the phone           |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -4039,7 +4040,8 @@ is not Safari: what only a device can show is in each item.
   a sent message's actions (`TimelineAssistantRows.tsx`), a table's copy row (`MarkdownTable.tsx`),
   the question card's row (`ThreadDecisions.tsx`), and the composer's footer and resting controls;
   the collapsed composer's prompt row and send button grow to 44 px themselves (`ChatComposer.tsx`).
-  Upstream's own controls grow in `apps/web/src/forkTouch.css` (seam: its `@import` in `index.css`): a
+  Upstream's own controls grow in `apps/web/src/forkTouch.css` (seam: its `@import` in `index.css`, above
+  Tailwind's; the built CSS has the same rules in the same order either way): a
   menu's rows, the command palette's rows and field, the sidebar's foot, a question's Submit on a phone,
   and Copy, Copy prompt link, Edit from here and Pin under a sent message. Beside the chat on an iPad the
   foot's items are 44 px tall and 35 wide, all that five of them have of 208 px; a sixth (Issues) leaves
@@ -5277,7 +5279,7 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `closedViewStore.ts`'s check. `rightPanelStore.ts`'s `singletonSurface` and the tab's title and
        icon switches in `RightPanelTabs.tsx` hand their `default` to the fork's files, so a kind
        upstream adds and forgets there is a type error; `RightPanelSurfaceContent.tsx` names the three,
-       since upstream leaves kinds of its own unhandled in that switch. Since 5967
+       first in its switch, since upstream leaves kinds of its own unhandled in that switch. Since 5967
        upstream's `subagents` surface has its own palette action (`activeThread != null`, before
        the fork's) and a tab activity state, `tabActivityState`; a fork tab's count names it in the
        tab's accessible name only when that state is null. A surface letter picks the first
