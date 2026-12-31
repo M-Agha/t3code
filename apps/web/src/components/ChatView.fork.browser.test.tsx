@@ -3228,10 +3228,21 @@ it.each(["threads", "panel"] as const)(
     await restingSheet();
     await closeSheetBy["a swipe"](which);
     await sheetGone();
+    // Nothing glided out, and nothing is left of a way out: no mark on the sheet, no dim held off.
+    const left = () => [
+      document.querySelector("[data-glides-out]"),
+      ...new Set(
+        [...document.querySelectorAll<HTMLElement>('[data-slot="sheet-dim"]')].map(
+          (dim) => dim.style.opacity,
+        ),
+      ),
+    ];
+    expect(left()).toEqual([null, ""]);
     await openSheetBy["its button"](which);
     await restingSheet();
     await closeSheetBy["a tap beside it"]();
     await sheetGone();
+    expect(left()).toEqual([null, ""]);
     expect(moving.started()).toEqual([]);
   },
 );

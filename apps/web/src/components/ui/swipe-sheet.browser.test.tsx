@@ -547,6 +547,26 @@ it("opened again once it is out, before Base UI has closed it, the sheet comes i
   expect(sheet.backdrop.style.transition).toBe("");
 });
 
+// Only Base UI's close ends a way out, and a sheet taken off the page is never closed.
+it("taken off the page once it is out, a sheet leaves nothing for the next one there, which glides out at its close", async () => {
+  const moving = sheetMotion();
+  let frames: ReturnType<typeof heldFrames>;
+  {
+    await using gone = await openSheet("right", { durationMs: 20 });
+    frames = heldFrames();
+    await gone.closeIt();
+    await vi.waitFor(() => expect(moving.glides()).toHaveLength(1));
+    await moving.glides()[0]!.finished;
+    expect(gone.popup.hasAttribute("data-open")).toBe(true);
+  }
+  frames.run();
+  await using sheet = await openSheet("right", { durationMs: 20 });
+  await sheet.closeIt();
+  await vi.waitFor(() => expect(isSheetClosed(sheet.popup)).toBe(true));
+  expect(moving.glides()).toHaveLength(2);
+  expect(sheet.popup.hasAttribute("data-glides-out")).toBe(false);
+});
+
 it("closed while it glides in and opened again while it glides out, the sheet turns round each time", async () => {
   await using sheet = await openSheet("right", { durationMs: 0 });
   await userEvent.keyboard("{Escape}");

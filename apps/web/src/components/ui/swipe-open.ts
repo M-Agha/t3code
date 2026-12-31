@@ -540,10 +540,6 @@ const leave = (popup: HTMLElement, side: SwipeSide, speed: number | null) => {
   // With no end of its own (`endLeaving`): Base UI closes the sheet a frame or more behind, and a
   // short glide is over first. Let go of there, the sheet was back whole until Base UI took it away.
   startGlide(popup, side, { from, to: 0, speed, since }, null);
-  if (glides.has(side)) return;
-  // Nothing glides (reduced motion, out already): nothing to keep out.
-  endLeaving(side);
-  dim(side, null);
 };
 /**
  * Its way out is over: Base UI has closed it (swipe-sheet.tsx), or a glide in has taken it over. It

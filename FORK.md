@@ -4068,8 +4068,10 @@ is not Safari: what only a device can show is in each item.
     glide out has no end of its own: Base UI closes the sheet a frame or more behind it, and a glide
     that is over first (a short "Panel animations", or a fast finger's at the default) would let
     the sheet back in whole until Base UI took it away. So it stays on its glide's last frame, mark
-    and dim with it, until Base UI has closed it (`endLeaving`, from `onOpenChangeComplete`) or a
-    glide in takes it over; Base UI's own wait for the sheet's animations counts a finished one as
+    and dim with it, until Base UI has closed it (`endLeaving`, from `onOpenChangeComplete`), a
+    glide in takes it over, or it leaves the page (`followPull`'s end, which Base UI never
+    reports); where nothing glides (reduced motion) the mark alone waits for Base UI. Base UI's
+    own wait for the sheet's animations counts a finished one as
     over. The panel's glide starts before its chat is asked, so a chat that keeps it open (no
     thread to close it for) has the sheet glide back in once it has answered (`glideBack`): open
     and out of sight, it would keep every touch from the page. The

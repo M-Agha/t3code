@@ -181,7 +181,6 @@ export function sheetMotion() {
     return run.apply(this, shape);
   });
   watching.defer(() => animate.mockRestore());
-  const nextFrame = window.requestAnimationFrame.bind(window);
   const frames = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) =>
     nextFrame((time) => {
       order.push("frame");
