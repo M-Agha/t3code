@@ -115,7 +115,7 @@ const mac = () => {
   const clone = NodePath.join(home, "repos/t3code-night");
   NodeFS.cpSync(NodePath.join(root, "clone"), clone, { recursive: true });
   const git = (...args: string[]) =>
-    NodeChildProcess.execFileSync("git", args, { cwd: clone, stdio: "pipe" });
+    NodeChildProcess.execFileSync("git", args, { cwd: clone, encoding: "utf8", stdio: "pipe" });
   git("remote", "add", "origin", origin);
   put(NodePath.join(home, "repos/t3code/.git/fork-builds"), `${RUNS} ${commits.runs}\n`);
 
@@ -131,6 +131,8 @@ const mac = () => {
   });
   const database = NodePath.join(t3, "userdata/statev2.sqlite");
   const db = new NodeSqlite.DatabaseSync(database);
+  // As T3 keeps it: an open that may look for its log leaves two files beside it.
+  db.exec("PRAGMA journal_mode = WAL");
   db.exec(`CREATE TABLE auth_sessions (session_id, client_label, client_device_type, revoked_at, expires_at);
     INSERT INTO auth_sessions VALUES ('s1', 'Phone', 'mobile', NULL, '9999'), ('s2', 'Agent', 'bot', NULL, '9999'),
       ('s3', 'Old phone', 'mobile', NULL, '2020'), ('s4', 'Lost phone', 'mobile', '2026', '9999');
@@ -181,14 +183,14 @@ const mac = () => {
           return { command, text: text.join("\n") };
         }),
     /** What an install leaves that ended at `time`. */
-    ends: (time: string, outcome: string, reason: string, touched = true) => {
+    ends: (time: string, outcome: string, reason: string, touched = true, to = BUILD) => {
       if (outcome === "SUCCESS") {
         json("runtime/service-state.json", { activeVersion: BUILD });
         put(NodePath.join(work, "previous/backup"), "b1.sqlite\n");
         NodeFS.mkdirSync(NodePath.join(work, "backups"), { recursive: true });
         NodeFS.copyFileSync(database, NodePath.join(work, "backups/b1.sqlite"));
       }
-      const result = { outcome, reason, from: RUNS, to: BUILD, at: secondsAt(`2027-01-${time}`) };
+      const result = { outcome, reason, from: RUNS, to, at: secondsAt(`2027-01-${time}`) };
       json("fork-install/result.json", { ...result, touched, notes: [] });
     },
     /** What the report's agent said last. */
@@ -297,6 +299,10 @@ it("puts a night's build in from 06:40 on, once, and tells what came in with eve
   expect(one.read(".t3/fork-night/told")).toBe(`${commits.build}\n`);
   expect(one.read(".t3/fork-night/last")).toBe(`${BUILD}\n`);
   expect(one.waits()).toBe(false);
+  expect(NodeFS.readdirSync(NodePath.join(one.work, "backups"))).toEqual(["b1.sqlite"]);
+  // Both hold what the owner did, and are no one else's to read.
+  for (const file of [NodePath.join(one.night, "morning.json"), page])
+    expect(NodeFS.statSync(file).mode & 0o777).toBe(0o600);
   // Its short version holds: nothing more is said, then or later.
   one.says(`You can talk to it now. (${commits.feature.slice(0, 11)})`);
   one.at("06T07:20");
@@ -438,6 +444,31 @@ it("keeps a build that found no idle T3 until 10:00, and puts it in the next mor
   expect(one.waits()).toBe(true);
   one.at("07T06:40");
   expect(one.installs()).toHaveLength(2);
+  // Killed before it wrote a word: what lies there is still the morning's before.
+  one.json("fork-night/2027-01-06/night.json", { state: "nothing", step: "pick", run: "r2" });
+  one.at("07T10:00");
+  expect(told(one).slice(1)).toEqual([
+    expect.stringMatching(
+      /^Build 7026 is ready and waits for tomorrow: its installer ended before it began\.\n/,
+    ),
+  ]);
+});
+
+it("tells of a night that was held back beside an older build that waits, once and with it", () => {
+  const one = mac();
+  const why = "two tests are red";
+  const held = { state: "held", step: "gate", run: "r1", why };
+  one.json("fork-night/2027-01-05/night.json", held);
+  for (const time of ["06T01:10", "06T06:40"]) one.at(time);
+  one.ends("06T10:00", "FAILED", "T3 was in use until 10:00", false);
+  expect(one.posts()).toEqual([]);
+  for (const time of ["06T10:00", "06T10:10", "06T10:20"]) one.at(time);
+  expect(told(one).map((text) => text.split("\n\n").slice(0, 2))).toEqual([
+    [
+      "Build 7026 is ready and waits for tomorrow: T3 was in use until 10:00.",
+      `Last night stopped at gate: ${why}.`,
+    ],
+  ]);
 });
 
 it("tells that this Mac slept through the morning, and that its installer never began", () => {
@@ -527,6 +558,23 @@ it("drops a build that went back, and tells why", () => {
   expect(one.waits()).toBe(false);
   one.at("06T07:20");
   expect(one.installs()).toHaveLength(1);
+});
+
+it("puts no older build in on the morning that one went back", () => {
+  const one = mac();
+  const newer = one
+    .git("commit-tree", `${commits.build}^{tree}`, "-p", commits.build, "-m", "newer")
+    .trim();
+  one.git("push", "-q", "origin", `${newer}:fork/main`);
+  const version = BUILD.replace("7026", "7030");
+  one.candidate(newer, version);
+  one.at("06T06:40");
+  one.ends("06T07:01", "FAILED", "the server did not answer", true, version);
+  for (const time of ["06T07:10", "06T07:20", "06T09:50"]) one.at(time);
+  const started = one.installs().map((line) => line.split(" ")[2]);
+  expect([started, one.waits()]).toEqual([[version], true]);
+  one.at("07T06:40");
+  expect(one.installs()[1]).toContain(BUILD);
 });
 
 it("tells at once of an install that could not put T3 right, and starts it no second time", () => {
