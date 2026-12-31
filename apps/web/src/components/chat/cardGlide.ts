@@ -15,17 +15,9 @@ const SHADOW = 24;
 /** In px: so near its end the list still follows it (TIMELINE_FOLLOW_REARM_THRESHOLD_PX). */
 const AT_END = 40;
 
-/** The page as a tap finds it. */
-interface Found {
-  /** Where each thing is seen, on its way or not. */
-  readonly seen: ReadonlyMap<Element, number>;
-  /** The card's height at rest, and whether the chat is at its end there. */
-  readonly height: number;
-  readonly atEnd: boolean;
-}
 interface Running {
-  /** What a tap found whose card is not laid out yet; null once it is. */
-  waiting: Found | null;
+  /** Where each thing was seen when a tap came whose card is not laid out yet; null once it is. */
+  waiting: ReadonlyMap<Element, number> | null;
   readonly stop: () => void;
 }
 const running = new WeakMap<Element, Running>();
@@ -71,14 +63,14 @@ export const glideCard = (part: Element) => {
   if (toEnd) others.push(toEnd);
 
   const last = running.get(place);
-  const seen = new Map([card, ...others].map((element) => [element, topOf(element)]));
-  // Only then: on its way a closing card is held as tall as it was open, and the chat's end is moved.
+  const seen =
+    last?.waiting ?? new Map([card, ...others].map((element) => [element, topOf(element)]));
+  // Only then what is read at rest: on its way a closing card is held as tall as it was open, and the
+  // chat's end is moved. Read at each press, also at one before the last is laid out: that one's state
+  // is what this one leaves.
   last?.stop();
-  const found = last?.waiting ?? {
-    seen,
-    height: heightOf(card),
-    atEnd: list != null && list.scrollHeight - list.clientHeight - list.scrollTop <= AT_END,
-  };
+  const height = heightOf(card);
+  const atEnd = list != null && list.scrollHeight - list.clientHeight - list.scrollTop <= AT_END;
   // A thread in a window of its own: that window's answer.
   const view = place.ownerDocument.defaultView;
   if (view?.matchMedia("(prefers-reduced-motion: reduce)").matches !== false) return;
@@ -86,7 +78,7 @@ export const glideCard = (part: Element) => {
   const moves: Animation[] = [];
   let unobserve = () => {};
   const glide: Running = {
-    waiting: found,
+    waiting: seen,
     stop: () => {
       if (running.get(place) === glide) running.delete(place);
       unobserve();
@@ -102,11 +94,11 @@ export const glideCard = (part: Element) => {
     if (running.get(place) !== glide || !glide.waiting) return;
     glide.waiting = null;
     // The list follows a taller card a frame later; here it is there at once, so that it glides along.
-    if (list && found.atEnd) list.scrollTop = list.scrollHeight;
+    if (list && atEnd) list.scrollTop = list.scrollHeight;
     const opens = !panel.hidden;
-    const way = Math.abs(heightOf(card) - found.height);
+    const way = Math.abs(heightOf(card) - height);
     if (way < 1 || !card.isConnected) return glide.stop();
-    const taller = Math.max(heightOf(card), found.height);
+    const taller = Math.max(heightOf(card), height);
     const goals = others.map((element) => [element, topOf(element)] as const);
     // Through the whole glide the card stands in the page as tall as it is open, cut off where the
     // composer begins. It takes the room of the card as it will be.
@@ -119,14 +111,14 @@ export const glideCard = (part: Element) => {
       paddingTop: `${SHADOW}px`,
       overflowY: "clip",
     });
-    const from = (found.seen.get(card) ?? 0) - topOf(card);
+    const from = (seen.get(card) ?? 0) - topOf(card);
     const to = opens ? 0 : way;
     const duration = (GLIDE_MS * Math.min(way, Math.abs(to - from))) / way;
     if (duration < 1) return glide.stop();
     moves.push(move(card, from, to, duration));
     let chatMoves = false;
     for (const [element, goal] of goals) {
-      const off = (found.seen.get(element) ?? goal) - goal;
+      const off = (seen.get(element) ?? goal) - goal;
       if (Math.abs(off) < 0.5) continue;
       moves.push(move(element, off, 0, duration));
       if (element === chat) chatMoves = true;

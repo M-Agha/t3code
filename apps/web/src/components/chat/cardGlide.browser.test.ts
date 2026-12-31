@@ -24,6 +24,9 @@ const chatIn = (page: Document) => {
     </div>`;
   const get = (selector: string) => chat.querySelector<HTMLElement>(selector)!;
   const [list, overlay] = [get(".messages-timeline-scroll"), get("[data-chat-composer-overlay]")];
+  // Counted as they start: they end by themselves, on a slow machine before a case has looked.
+  const glides = vi.spyOn(page.defaultView!.Element.prototype, "animate");
+  onTestFinished(() => glides.mockRestore());
   let laidOut = 0;
   onTestFinished(
     observeResize(overlay, () => {
@@ -36,7 +39,7 @@ const chatIn = (page: Document) => {
     toggle: get("button"),
     panel: get('[data-slot="collapsible-panel"]'),
     place: get('[data-slot="composer-banner-attachment"]'),
-    glides: () => chat.getAnimations({ subtree: true }),
+    glides,
     laidOut: () => laidOut,
   };
 };
@@ -66,12 +69,12 @@ it.each([
 
   const chat = chatIn(frame.contentDocument!);
   await press(chat, () => chat.panel.removeAttribute("hidden"));
-  expect(chat.glides()).toHaveLength(glides);
+  expect(chat.glides).toHaveBeenCalledTimes(glides);
 });
 
 it("a card that goes before it is laid out glides nowhere, nor does the chat", async () => {
   const chat = chatIn(document);
   await press(chat, () => chat.place.remove());
-  expect(chat.glides()).toHaveLength(0);
+  expect(chat.glides).not.toHaveBeenCalled();
   expect(chat.place.style.cssText).toBe("");
 });

@@ -282,6 +282,7 @@ reasons are the ones they accepted.
 | `(fork) measure: the question card, frames shown and ChatView renders`                                | Before a change goes out      |
 | `(fork) decisions: the question card glides open and closed`                                          | Questions and decisions       |
 | `(fork) decisions: the question card turns round while it closes, and keeps the inside it opened`     | Questions and decisions       |
+| `(fork) decisions: two presses at once turn the question card round from where it is seen`            | Questions and decisions       |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.

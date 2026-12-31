@@ -3717,6 +3717,34 @@ it("two presses before the card is laid out leave it as it was, and start no gli
   expect(cardPlace().style.cssText).toBe("");
 });
 
+it.each([
+  ["opening", "Show Q4", "Hide Q4"],
+  ["closing", "Hide Q4", "Show Q4"],
+])(
+  "two presses at once on the way let the %s card go on from where it is seen",
+  async (way, name, back) => {
+    await using _device = await emulateDevice(PHONE);
+    await using _app = await openLongChat(`thread-card-glide-frozen-${way}`);
+    if (way === "closing") await showCard("Q4");
+    await pressCard(name);
+    // Early: what is left takes its part of the time, and near the end that is less than a frame.
+    stopped(20);
+    const seen = { card: cardTop(), chat: chatTop() };
+    // In one task, as a page that stood still hears them.
+    const toggle = option(back).element() as HTMLElement;
+    toggle.click();
+    await Promise.resolve();
+    expect(toggle.getAttribute("aria-label"), "the first is drawn").toBe(name);
+    await pressCard(name);
+    expect(glides(), "the card and the chat, together").toHaveLength(2);
+    expect(cardTop()).toBeCloseTo(seen.card, 0);
+    expect(chatTop()).toBeCloseTo(seen.chat, 0);
+    await glided();
+    await cardAtRest();
+    expect(cardPlace().style.cssText).toBe("");
+  },
+);
+
 it("with reduced motion the card is open at once, and nothing moves", async () => {
   await using _device = await emulateDevice(PHONE);
   await reduceMotion();
@@ -3790,7 +3818,14 @@ it("a tap that overtakes the making of the inside keeps the inside it has opened
   await using _app = await openLongChat("thread-card-made-overtaken", 1);
   await vi.waitFor(() => expect(inside()).not.toBeNull(), { timeout: 3_000 });
   await showCard("Q4");
+  const first = inside();
   using _timers = fakeTimers();
+  // One making after a closing goes through first, so that the card opens on another than its first.
+  await option("Hide Q4").click();
+  await expect.element(option("Show Q4")).toBeVisible();
+  await act(() => vi.advanceTimersByTime(1_000));
+  expect(inside()).not.toBe(first);
+  await showCard("Q4");
   await option("Hide Q4").click();
   const toggle = option("Show Q4").element() as HTMLElement;
   const opened = inside();
