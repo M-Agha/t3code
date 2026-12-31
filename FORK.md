@@ -331,6 +331,7 @@ reasons are the ones they accepted.
 | `(fork) measure: a sheet is waited for till it rests, and a missing picture is no stand-still`        | Before a change goes out      |
 | `(fork) measure: a round that could not see is in no number, and the card is waited for too`          | Before a change goes out      |
 | `(fork) measure: its test measures again where a busy machine left it too few pictures`               | Before a change goes out      |
+| `(fork) measure: made-up recordings test the numbers, and the last picture is waited for`             | Before a change goes out      |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -5442,7 +5443,13 @@ them locally from now on?").
    - Of the two numbers judge by the lowest: other work on the computer adds to a time that was seen. A
      median far above it is that work, or a hitch that comes and goes: measure again. The counts of
      frames drawn read the other way round, for there the lowest is the worst round.
-   - The script stops, and names the gesture, where a sheet or the card does not come to rest.
+   - The script stops, and names the gesture, where a sheet or the card does not come to rest, or where
+     the browser's pictures do not show the sheet there within some two seconds.
+   - **After a change to `measure.ts` or `recording.ts`, before its review:** on a Mac that does nothing
+     else, run it against a page with planted stops, some three minutes:
+     `T3_FORK_MEASURED=1 vp test run scripts/fork/measure.test.ts`. A push does not: on a busy machine a
+     real page draws late in more ways than a test can allow for. There made-up recordings test the
+     numbers (`recording.test.ts`), and the browser that a gesture is made, traced and seen.
    - The script's finger lifts 8 ms after its last move. Until 2026-12-31 it first waited for the page
      to answer its moves, rested about 35 ms for that at a quarter of the speed, and the sheet stood
      still with it. Swipes measured before that do not compare with later ones; taps do.

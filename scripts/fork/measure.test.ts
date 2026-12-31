@@ -87,6 +87,12 @@ describe("measure.ts build", () => {
   });
 });
 
+/**
+ * T3_FORK_MEASURED=1 times planted faults on a real page too, on a Mac that does nothing else: a busy one
+ * draws late, so a push has the arithmetic from made-up recordings (recording.test.ts) and only events and
+ * counts from the browser. FORK.md says when to run it.
+ */
+const IS_MEASURED = process.env.T3_FORK_MEASURED === "1";
 const hasBrowser = NodeFS.existsSync(chromium.executablePath());
 /** What a planted page does at each move of a gesture (true: it takes no notice) and once it is let go. */
 interface Fault {
@@ -155,6 +161,7 @@ const sheetsPage = (faults: Readonly<Record<string, Fault>>) =>
   const begin = (id, how) => {
     // As an app might that finds what the last round's pictures left behind: a mark, a name, a listener.
     mark = window.legible?.clock ?? mark;
+    performance.mark("ChatView renders");
     const isStuck = hasFailed || mark && !mark.effect.target.isConnected && (window.legible || mark.playState === "running");
     const name = id + " " + (how ?? (open ? "close" : "open"));
     counts[name] = (counts[name] ?? 0) + 1;
@@ -253,6 +260,50 @@ it.skipIf(!hasBrowser).concurrent.each<readonly [string, string, Record<string, 
   );
   expect(stderr).toContain(why);
   expect({ status, stdout }).toEqual({ status: 1, stdout: "" });
+});
+
+it
+  .skipIf(!hasBrowser)
+  .concurrent.each<readonly [string, Record<string, Fault>, Record<string, boolean>]>([
+    [
+      "a finger and a button, a sheet that the pictures show late",
+      {
+        "threads open": {
+          lift: `await glide([[end, 300]]); sheets[id].style.clipPath = 'inset(0 100px 0 0)';
+          setTimeout(() => { sheets[id].style.clipPath = ''; }, 1500)`,
+        },
+      },
+      { "threads open": true, "threads close": true, "threads tap": true },
+    ],
+    ["the card", { card: {} }, { "card open": false, "card close": false }],
+  ])("measure.ts ends with a line for each gesture: %s", async (_, faults, hasPictures) => {
+  const only = Object.keys(hasPictures)[0]!.split(" ")[0]!;
+  const { status, stdout, stderr } = await measured(
+    sheetsPage(faults),
+    "--rounds=1",
+    `--only=${only}`,
+  );
+  const sum = (line: string, part: RegExp) =>
+    [...line.matchAll(part)].reduce((all, [, count]) => all + Number(count), 0);
+  const lines = stdout.trim().split("\n").slice(1);
+  expect({ status, stderr }).toEqual({ status: 0, stderr: "" });
+  expect(
+    lines.map((line) => ({
+      name: line.slice(0, 13).trim(),
+      renders: sum(line, /(\d+) \/ +\d+ renders of ChatView/g),
+      isRestyled: sum(line, /(\d+) \/ +\d+ elements restyled/g) > 0,
+      isDrawn: sum(line, /(\d+) \/ +\d+ (?:frames under|in the 400)/g) > 0,
+      hasPictures: line.includes("in pictures the sheet's edge"),
+    })),
+  ).toEqual(
+    Object.entries(hasPictures).map(([name, has]) => ({
+      name,
+      renders: 1,
+      isRestyled: true,
+      isDrawn: true,
+      hasPictures: has,
+    })),
+  );
 });
 
 /** What a line says of each: the lowest of the rounds, and here and there the median. A tap has not all of them. */
@@ -448,98 +499,38 @@ const RUNS: ReadonlyArray<readonly [rounds: 2 | 3, ...ReadonlyArray<Row>]> = [
     ["card close", {}, {}],
   ],
 ];
-/** What pictures that are missing change in a line; every other part is timed without them. */
-const PICTURED = ["first", "fingerEdge", "liftedEdge", "edgeMedian", "lost", "blind", "again"];
-/**
- * Of these rows the ones to measure again: more rounds went blind than was planted, as they do on a busy
- * machine. Anything else that was not planted fails at once, and so does one still blind the last time.
- */
-const stillBlind = (stdout: string, rows: ReadonlyArray<Row>, isLast: boolean) => {
-  const lines = rows.map((row) => {
-    const [name, , long] = row;
-    const isPlantedBlind = Number.isNaN(long.liftedEdge);
-    const line = stdout.split("\n").find((one) => one.startsWith(name)) ?? "";
-    const wrong = Object.entries(PARTS).flatMap(([part, pattern]) => {
-      // The one part whose none is not printed.
-      const text = pattern.exec(line)?.[1] ?? (part === "blind" ? "0" : undefined);
-      const wanted = Object.entries(long).find(([one]) => one === part)?.[1];
-      if (text === undefined) return wanted === undefined ? [] : [{ part, says: `no ${part}` }];
-      const [least, most] =
-        typeof wanted === "number"
-          ? [wanted, Number.POSITIVE_INFINITY]
-          : (wanted ?? SHORT[part] ?? [0, 50]);
-      const got = Number(text);
-      return (Number.isNaN(least) ? Number.isNaN(got) : got >= least && got <= most)
-        ? []
-        : [{ part, says: `${part}: ${text}` }];
+// One by one: two at once keep each other's pictures waiting.
+it.skipIf(!hasBrowser || !IS_MEASURED).each(RUNS.map((run, n) => [n + 1, run] as const))(
+  "measure.ts tells what the screen draws, run %i",
+  async (_, [rounds, ...rows]) => {
+    const only = rows[0]![0].split(" ")[0]!;
+    const page = sheetsPage(Object.fromEntries(rows.map(([name, fault]) => [name, fault])));
+    const { stdout, stderr } = await measured(page, `--rounds=${rounds}`, `--only=${only} `);
+    expect(stderr).toBe("");
+    const wrong = rows.flatMap(([name, , long]) => {
+      const line = stdout.split("\n").find((one) => one.startsWith(name)) ?? "";
+      const says = Object.entries(PARTS).flatMap(([part, pattern]) => {
+        // The one part whose none is not printed.
+        const text = pattern.exec(line)?.[1] ?? (part === "blind" ? "0" : undefined);
+        const wanted = Object.entries(long).find(([one]) => one === part)?.[1];
+        if (text === undefined) return wanted === undefined ? [] : [`${name}, no ${part}`];
+        const [least, most] =
+          typeof wanted === "number"
+            ? [wanted, Number.POSITIVE_INFINITY]
+            : (wanted ?? SHORT[part] ?? [0, 50]);
+        const got = Number(text);
+        return (Number.isNaN(least) ? Number.isNaN(got) : got >= least && got <= most)
+          ? []
+          : [`${name}, ${part}: ${text}`];
+      });
+      const isBlind = Number.isNaN(long.liftedEdge);
+      return line.includes("Measure again: no round saw enough") === isBlind
+        ? says
+        : [...says, `${name}, whether to measure again`];
     });
-    if (line.includes("Measure again: no round saw enough") !== isPlantedBlind)
-      wrong.push({ part: "again", says: "whether to measure again" });
-    const isBlind =
-      !isPlantedBlind && Number(PARTS.blind.exec(line)?.[1] ?? 0) > (long.blind ?? BLIND)[1];
-    const others = isBlind ? wrong.filter(({ part }) => !PICTURED.includes(part)) : wrong;
-    return { row, isBlind, wrong: others.map(({ says }) => `${name}, ${says}`) };
-  });
-  const wrong = lines.flatMap((line) => line.wrong);
-  expect(wrong, [...wrong, stdout].join("\n")).toEqual([]);
-  const blind = lines.filter(({ isBlind }) => isBlind).map(({ row }) => row);
-  if (isLast && blind.length > 0)
-    throw new Error(`The machine is too busy: too few pictures each time.\n${stdout}`);
-  return blind;
-};
-
-const TIMES = [1, 2, 3];
-const left = new Set(RUNS.flatMap(([, ...rows]) => rows));
-// Three tests and not one that measures three times: a test has 60 s, a run takes half of that.
-describe.each(TIMES)("measure.ts tells what the screen draws, time %i,", (time) => {
-  // Again, they go one by one: two at once keep each other's pictures waiting.
-  it.skipIf(!hasBrowser).each(RUNS.map((run, n) => [n + 1, run] as const))(
-    "run %i",
-    { concurrent: time === 1 },
-    async (_, [rounds, ...all]) => {
-      const rows = all.filter((row) => left.has(row));
-      if (rows.length === 0) return;
-      for (const row of rows) left.delete(row);
-      const only = all[0]![0].split(" ")[0]!;
-      const page = sheetsPage(Object.fromEntries(all.map(([name, fault]) => [name, fault])));
-      const { stdout, stderr } = await measured(page, `--rounds=${rounds}`, `--only=${only} `);
-      expect(stderr).toBe("");
-      for (const row of stillBlind(stdout, rows, time === TIMES.at(-1))) left.add(row);
-    },
-  );
-});
-
-/** A tap's line, by its wait after the lift and how many of its three rounds went blind. */
-const tapLine = (wait: number, blind: number) => {
-  const edge = blind >= 3 ? "NaN / NaN" : "0 / 0";
-  return (
-    `threads tap the screen drew 20 / 20 in the 400 ms after the lift, longest wait ${wait} / ${wait} ms; ` +
-    `in pictures the sheet's edge first moved after ${edge} ms, then stood still for ${edge} ms after the lift, ` +
-    `longest gap between two pictures 90 ms (${blind} of 3 rounds left out: too few pictures)` +
-    (blind >= 3 ? ". Measure again: no round saw enough" : "")
-  );
-};
-const PLANTED: Long = {
-  first: Number.NaN,
-  liftedEdge: Number.NaN,
-  edgeMedian: Number.NaN,
-  blind: [3, 3],
-};
-it.each<readonly [string, Long, string, boolean, boolean | string]>([
-  ["one round too few is seen", {}, tapLine(17, 1), false, false],
-  ["two are measured again", {}, tapLine(17, 2), false, true],
-  ["so are all", {}, tapLine(17, 3), false, true],
-  ["but not for ever", {}, tapLine(17, 3), true, "The machine is too busy"],
-  ["another difference fails", {}, tapLine(217, 0), false, "threads tap, lifted: 217"],
-  ["also beside too few", {}, tapLine(217, 3), false, "threads tap, lifted: 217"],
-  ["what is planted blind is seen", PLANTED, tapLine(17, 3), true, false],
-  ["and fails where more rounds are", PLANTED, tapLine(17, 4), false, "threads tap, blind: 4"],
-  ["or where it saw", PLANTED, tapLine(17, 1), false, "threads tap, blind: 1"],
-])("the rows above, too few pictures: %s", (_, long, line, isLast, wanted) => {
-  const judge = () => stillBlind(line, [["threads tap", {}, long]], isLast).length > 0;
-  if (typeof wanted === "string") expect(judge).toThrow(wanted);
-  else expect(judge()).toBe(wanted);
-});
+    expect(wrong, [...wrong, stdout].join("\n")).toEqual([]);
+  },
+);
 
 it("measure.ts refuses an --only that no gesture starts with", () => {
   const { status, stderr } = run(["a-build", "--only=cart"]);

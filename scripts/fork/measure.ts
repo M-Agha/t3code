@@ -10,14 +10,23 @@ import * as NodeTimersPromises from "node:timers/promises";
 import * as NodeURL from "node:url";
 import * as NodeUtil from "node:util";
 import { type CDPSession, chromium, type Page } from "playwright-core";
+import {
+  atRest,
+  drag,
+  type Film,
+  filmed,
+  isEndShown,
+  lineOf,
+  type Look,
+  PHONE,
+  type Picture,
+  READ_PICTURES,
+  timed,
+  type TraceEvent,
+} from "./recording.ts";
 
 const SLOWED = 4;
-/** One frame of the owner's phone, whose screen draws 120 a second under a finger. */
-const BUDGET_MS = 8.3;
-/** What moves once the finger has lifted is there by then; what is drawn later is not of the gesture. */
-const AFTER_LIFT_MS = 400;
 const ORIGIN = "http://measured.test";
-const PHONE = { width: 412, height: 915 };
 
 /**
  * A finger from one x to another, halfway up the page, or the name of the button it taps. Each starts
@@ -48,16 +57,6 @@ interface PictureEvent {
   readonly sessionId: number;
 }
 
-interface TraceEvent {
-  readonly name: string;
-  readonly ph: string;
-  readonly pid: number;
-  readonly tid: number;
-  readonly ts: number;
-  readonly dur?: number;
-  readonly args: { readonly elementCount?: number; readonly data?: { readonly type?: string } };
-}
-
 const { values, positionals } = NodeUtil.parseArgs({
   allowPositionals: true,
   options: {
@@ -76,12 +75,6 @@ for (const [name] of gestures) {
   if (!gestures.some(([one]) => one === other))
     throw new Error(`"${name}" starts where "${other}" ends: --only has to take both.`);
 }
-const median = (list: ReadonlyArray<number>) =>
-  list.toSorted((a, b) => a - b)[Math.floor((list.length - 1) / 2)] ?? Number.NaN;
-
-/** Of nothing seen it is not 0, the best there is. */
-const longest = (list: ReadonlyArray<number>) => (list.length ? Math.max(...list) : Number.NaN);
-
 /** Where a build may go, links followed: a folder outside this checkout with nothing in it to lose. */
 function emptyFolder(dir: string, root: string) {
   const path = NodePath.resolve(dir);
@@ -113,28 +106,18 @@ function build(dir: string) {
   process.exitCode = status ?? 1;
 }
 
-/** Between two moves of the finger: the phone's screen reports 120 a second. */
-const STEP_MS = 1000 / 120;
-/**
- * A finger's moves over 0.3 s, and the lift one step after the last.
- * It does not wait for the page to have answered them: the finger would rest for that, and the sheet with it.
- */
-async function drag(cdp: CDPSession, [from, to]: readonly [number, number]) {
-  const send = (type: "touchStart" | "touchMove" | "touchEnd", x?: number) =>
-    cdp.send("Input.dispatchTouchEvent", {
-      type,
-      touchPoints: x === undefined ? [] : [{ x, y: 500 }],
-    });
-  const moves = 36;
-  const sent = [send("touchStart", from)];
-  for (let n = 1; n <= moves; n += 1) {
-    await NodeTimersPromises.setTimeout(STEP_MS);
-    sent.push(send("touchMove", from + ((to - from) * n) / moves));
-  }
-  await NodeTimersPromises.setTimeout(STEP_MS);
-  sent.push(send("touchEnd"));
-  await Promise.all(sent);
-}
+const wait = (ms: number) => NodeTimersPromises.setTimeout(ms);
+
+const swipe = (cdp: CDPSession, way: readonly [number, number]) =>
+  drag(
+    (type, x) =>
+      cdp.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: x === undefined ? [] : [{ x, y: 500 }],
+      }),
+    way,
+    wait,
+  );
 
 async function tap({ page, cdp }: { page: Page; cdp: CDPSession }, name: string) {
   const box = await page.getByRole("button", { name }).first().boundingBox();
@@ -168,48 +151,15 @@ const LEGIBLE = `(() => {
     delete window.legible;
   } };
 })()`;
-/** Of each picture: the sheet's left and right edge in one number, and the mark's place; null: not there. */
-const READ_PICTURES = `(pictures) => Promise.all(pictures.map(async (data) => {
-  const image = new Image();
-  image.src = "data:image/jpeg;base64," + data;
-  await image.decode();
-  const canvas = new OffscreenCanvas(image.width, image.height).getContext("2d");
-  canvas.drawImage(image, 0, 0);
-  const seen = (y, isIt) => {
-    const row = canvas.getImageData(0, Math.round(y), image.width, 1).data;
-    const at = [];
-    for (let x = 0; x < image.width; x += 1) if (isIt(row[x * 4], row[x * 4 + 1], row[x * 4 + 2])) at.push(x);
-    return at.length ? ((at[0] + at.at(-1) + 1) * ${PHONE.width}) / image.width : null;
-  };
-  const sheet = seen(image.height / 2, (red, green, blue) => red > 180 && green < 90 && blue > 180);
-  const mark = seen(4, (red, green, blue) => red < 120 && green > 130 && blue < 120);
-  return [sheet, mark === null ? null : (mark - 4) / 2];
-}))`;
-/** This near its end a sheet creeps: a stop there is the glide's soft landing. In px of the edge that moves. */
-const LANDED = 3;
-/** Less than this is no movement: the edge of a JPEG shifts by 1 px where the page behind it changes. */
-const MOVED = 2;
-/**
- * A round with a longer time than this between two pictures may have missed a stop, and is in no number.
- * One picture missing is 33 to 34 ms, as in every round of "threads tap" on a real build: too short to feel.
- */
-const BLIND_MS = 40;
-
-/**
- * When the sheet's edge first moved, in ms from the finger's first move or the tap, and how long it then
- * stood still, by the part that ends in: from the picture that moved it to the last that has it there still.
- * A missing picture is no stand-still but may hide one (`BLIND_MS`); `gap` is the longest time between two.
- * In rounds of its own: taking pictures holds the browser up by about a frame.
- */
+/** Runs a gesture in front of the browser's pictures, and reads those in `reader`, a page beside it. */
 async function pictured(
   { page, cdp }: { page: Page; cdp: CDPSession },
-  name: string,
-  way: Way,
+  reader: Page,
   run: () => Promise<number | null>,
 ) {
-  const pictures: { readonly at: number; readonly data: string }[] = [];
+  const taken: { readonly at: number; readonly data: string }[] = [];
   const keep = ({ data, metadata, sessionId }: PictureEvent) => {
-    pictures.push({ at: (metadata.timestamp ?? Number.NaN) * 1000, data });
+    taken.push({ at: (metadata.timestamp ?? Number.NaN) * 1000, data });
     void cdp.send("Page.screencastFrameAck", { sessionId });
   };
   await page.evaluate(LEGIBLE);
@@ -220,108 +170,25 @@ async function pictured(
     maxHeight: PHONE.height,
   });
   const rest = await run();
-  // The page is there; the pictures of it are a few frames behind.
-  await NodeTimersPromises.setTimeout(100);
-  await cdp.send("Page.stopScreencast");
-  cdp.off("Page.screencastFrame", keep);
   const [down, lift, started, origin] = await page.evaluate<[number, number, number, number]>(
     "[legible.touchstart, legible.touchend, legible.clock.startTime, performance.timeOrigin]",
   );
-  await page.evaluate("legible.remove()");
-  const reader = await page.context().newPage();
-  const read = await reader.evaluate<ReadonlyArray<readonly [number | null, number | null]>>(
-    `(${READ_PICTURES})(${JSON.stringify(pictures.map(({ data }) => data))})`,
-  );
-  await reader.close();
-  // A sheet that is gone has gone by the side it was nearest to: that is a place too.
-  const seen = read.map(([place]) => place).filter((place) => place !== null);
-  const sideOf = (place = 0) => (place < PHONE.width ? 0 : 2 * PHONE.width);
-  const places = read.flatMap(([place, mark], n) => {
-    if (mark === null) return [];
-    // The mark starts over every 400 ms: the turn is the one nearest to when the picture was taken.
-    const turn = Math.round((pictures[n]!.at - origin - started - mark) / 400);
-    return [{ place: place ?? sideOf(seen.at(-1)), at: started + mark + turn * 400 }];
-  });
-  const end = rest ?? sideOf(seen.at(-1));
-  const landed = places.findLastIndex(({ place }) => Math.abs(place - end) > LANDED) + 1;
-  if (landed === places.length)
-    throw new Error(
-      `"${name}" ended at ${end} px, and its last picture shows ${places.at(-1)?.place} px.`,
+  // The page is there; the pictures of it are a few frames behind, on a busy machine a quarter of a second.
+  const pictures: Film["pictures"][number][] = [];
+  for (let looks = 1; ; looks += 1) {
+    await wait(100);
+    const more = taken.slice(pictures.length);
+    const read = await reader.evaluate<ReadonlyArray<Picture>>(
+      `(${READ_PICTURES})(${JSON.stringify(more.map(({ data }) => data))})`,
     );
-  const moves: { at: number; stood: number }[] = [];
-  let [from, last] = [places[0]!, places[0]!];
-  for (const one of places.slice(1, landed + 1)) {
-    if (Math.abs(one.place - from.place) >= MOVED) {
-      moves.push({ at: one.at, stood: last.at - from.at });
-      from = one;
-    }
-    last = one;
+    pictures.push(...read.map((one, n) => ({ ...one, at: more[n]!.at - origin })));
+    const film = { pictures, started, down, lift, rest };
+    if (!isEndShown(film) && looks < 20) continue;
+    await cdp.send("Page.stopScreencast");
+    cdp.off("Page.screencastFrame", keep);
+    await page.evaluate("legible.remove()");
+    return film;
   }
-  // What the edge did before its first movement is `first`.
-  const stood = (some: typeof moves) => longest(some.map((move) => move.stood));
-  const later = moves.slice(1);
-  return {
-    first: (moves[0]?.at ?? Number.NaN) - down - (isDrag(way) ? STEP_MS : 0),
-    finger: stood(later.filter(({ at }) => at <= lift)),
-    lifted: stood(later.filter(({ at }) => at > lift)),
-    gap: longest(places.slice(1, landed + 1).map(({ at }, n) => at - places[n]!.at)),
-  };
-}
-
-/** One gesture, from its first move or its click until all is at rest: the main thread's work, and the screen's frames. */
-function read(events: ReadonlyArray<TraceEvent>, isTap: boolean) {
-  const touches = events.filter(
-    ({ name, args }) =>
-      name === "EventDispatch" && args.data?.type === (isTap ? "click" : "touchmove"),
-  );
-  const first = touches[0];
-  if (!first) throw new Error("The page heard no finger.");
-  const thread = events
-    .filter(({ pid, tid }) => pid === first.pid && tid === first.tid)
-    .toSorted((a, b) => a.ts - b.ts);
-  const main = thread.filter(({ ts }) => ts >= first.ts);
-  // The task that brought the first move started before it.
-  const tasks = thread.filter(({ name, dur }) => name === "RunTask" && dur !== undefined);
-  const busy = (from: number, to: number) =>
-    tasks.reduce(
-      (sum, { ts, dur = 0 }) => sum + Math.max(0, Math.min(to, ts + dur) - Math.max(from, ts)),
-      0,
-    ) / 1000;
-  const drawn = main.filter(({ name }) => name === "Commit").map(({ ts, dur = 0 }) => ts + dur);
-  const frames = drawn.map((at, n) => busy(drawn[n - 1] ?? first.ts, at));
-  const styled = main.filter(({ name }) => name === "UpdateLayoutTree");
-  // Drawn by the compositor's thread, so what glides without the page's thread draws on through a long
-  // task there, which `worst` alone reads as a hitch.
-  const shown = events
-    .filter(({ name, pid, ts }) => name === "DrawFrame" && pid === first.pid && ts >= first.ts)
-    .map(({ ts }) => (ts - first.ts) / 1000)
-    .toSorted((a, b) => a - b);
-  // As the page hears it. A tap's finger is down for no time.
-  const up = isTap
-    ? first
-    : main.findLast(({ name, args }) => name === "EventDispatch" && args.data?.type === "touchend");
-  if (!up) throw new Error("The page heard no finger lift.");
-  const lift = (up.ts - first.ts) / 1000;
-  const end = lift + AFTER_LIFT_MS;
-  // A frame says that something moved and not what (`pictured` tells); a wait is of the part it ends in.
-  // One that outlasts the 400 ms is rest, unless the page's thread was busy through it.
-  const waits = shown.slice(1).map((at, n) => ({ from: shown[n]!, at, wait: at - shown[n]! }));
-  const waited = (some: typeof waits) => longest(some.map(({ wait }) => wait));
-  const isStall = ({ from, at, wait }: (typeof waits)[number]) =>
-    from <= end && busy(first.ts + from * 1000, first.ts + at * 1000) > 0.8 * wait;
-  return {
-    first: ((drawn[0] ?? Number.NaN) - first.ts) / 1000,
-    worst: Math.max(...frames),
-    later: Math.max(0, ...frames.slice(1)),
-    late: frames.filter((ms) => ms > BUDGET_MS).length,
-    total: frames.reduce((sum, ms) => sum + ms, 0),
-    fingerFrames: shown.filter((at) => at <= lift).length,
-    fingerWait: waited(waits.filter(({ at }) => at <= lift)),
-    liftedFrames: shown.filter((at) => at > lift && at <= end).length,
-    liftedWait: waited(waits.filter((one) => one.at > lift && (one.at <= end || isStall(one)))),
-    renders: main.filter(({ name }) => name === "ChatView renders").length,
-    elements: styled.reduce((sum, { args }) => sum + (args.elementCount ?? 0), 0),
-  };
 }
 
 async function openPage(page: Page, dir: string) {
@@ -358,12 +225,6 @@ interface InView {
   readonly isWhole: boolean;
 }
 
-interface Look {
-  readonly isThere: boolean;
-  /** null: gone. */
-  readonly place: number | null;
-  readonly says: string;
-}
 const lookAtSheet =
   ({ page, dir }: { page: Page; dir: string }, isOpen: boolean) =>
   async (): Promise<Look> => {
@@ -385,22 +246,6 @@ const lookAtCard =
     return { isThere: tops.length === 1, place: tops[0] ?? null, says: `no "${name}" in ${dir}` };
   };
 
-/**
- * Waits until what a gesture moved is where it belongs, at two looks in the same place, and says where. A
- * gesture the page did not take, or a sheet stuck on its way, would else be timed as a fast one. It looks
- * inside the recording, so that this holds a freeze to its end: a few of the elements restyled are the looks'.
- */
-async function atRest(look: () => Promise<Look>, by: string) {
-  let before: number | null | undefined;
-  for (let looks = 0; ; looks += 1) {
-    const { isThere, place, says } = await look();
-    if (isThere && place === before) return place;
-    if (looks === 20) throw new Error(`"${by}" left ${says}.`);
-    before = isThere ? place : undefined;
-    await NodeTimersPromises.setTimeout(100);
-  }
-}
-
 async function measure(dirs: ReadonlyArray<string>) {
   const browser = await chromium.launch();
   try {
@@ -417,20 +262,21 @@ async function measure(dirs: ReadonlyArray<string>) {
       await openPage(page, NodePath.resolve(dir));
       const cdp = await context.newCDPSession(page);
       // The panel as it is mostly left: on a list, not empty.
-      await drag(cdp, GESTURES["panel open"]);
+      await swipe(cdp, GESTURES["panel open"]);
       await page.getByRole("dialog").getByText("Artifacts", { exact: true }).first().tap();
       await page.getByRole("dialog").getByRole("button", { name: "Close Artifacts" }).waitFor();
-      await drag(cdp, GESTURES["panel close"]);
+      await swipe(cdp, GESTURES["panel close"]);
       // Closed and at rest: a sheet on its way out keeps the next finger.
-      await NodeTimersPromises.setTimeout(600);
+      await wait(600);
       builds.push({
         dir,
         page,
         cdp,
-        got: new Map<string, ReturnType<typeof read>[]>(),
-        stood: new Map<string, Awaited<ReturnType<typeof pictured>>[]>(),
+        timed: new Map<string, ReturnType<typeof timed>[]>(gestures.map(([name]) => [name, []])),
+        filmed: new Map<string, ReturnType<typeof filmed>[]>(gestures.map(([name]) => [name, []])),
       });
     }
+    const reader = await browser.newPage();
     const traced = async (run: () => Promise<unknown>) => {
       const events: TraceEvent[] = [];
       const collect = ({ value }: { value: object[] }) =>
@@ -453,7 +299,7 @@ async function measure(dirs: ReadonlyArray<string>) {
       tracing.off("Tracing.dataCollected", collect);
       return events;
     };
-    // The first round is not counted: it loads what a first opening loads. Each round goes through the
+    // One round more than asked for: the first is in no number (`lineOf`). Each goes through the
     // gestures twice, first timed and then in pictures, for a gesture starts where the last one ended.
     for (let turn = 0; turn < 2 * (Number(values.rounds) + 1); turn += 1) {
       const round = Math.floor(turn / 2);
@@ -462,32 +308,32 @@ async function measure(dirs: ReadonlyArray<string>) {
         for (const at of builds.keys()) {
           const build = builds[(at + round) % builds.length]!;
           const go = async () => {
-            if (isDrag(way)) await drag(build.cdp, way);
+            if (isDrag(way)) await swipe(build.cdp, way);
             else await tap(build, typeof way === "string" ? way : way.tap);
-            await NodeTimersPromises.setTimeout(600);
+            await wait(600);
             return atRest(
               movesSheet(way)
                 ? lookAtSheet(build, !name.endsWith("close"))
                 : lookAtCard(build, way.leaves),
               name,
+              wait,
             );
           };
           await build.page.bringToFront();
           await build.cdp.send("Emulation.setCPUThrottlingRate", { rate: SLOWED });
           if (!isPictured) {
-            const got = read(await traced(go), !isDrag(way));
-            if (round > 0) build.got.set(name, [...(build.got.get(name) ?? []), got]);
+            build.timed.get(name)!.push(timed(await traced(go), !isDrag(way)));
           } else if (movesSheet(way)) {
-            const stood = await pictured(build, name, way, go);
-            if (round > 0) build.stood.set(name, [...(build.stood.get(name) ?? []), stood]);
+            const film = await pictured(build, reader, go);
+            build.filmed.get(name)!.push(filmed(film, isDrag(way), name));
           } else await go();
           await build.cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
           // A closed card's inside is made anew a second later; the next opening finds it so.
-          if (!movesSheet(way)) await NodeTimersPromises.setTimeout(1_000);
+          if (!movesSheet(way)) await wait(1_000);
           if (typeof way === "string") {
             await build.page.goBack();
-            await NodeTimersPromises.setTimeout(600);
-            await atRest(lookAtSheet(build, false), `Back after ${name}`);
+            await wait(600);
+            await atRest(lookAtSheet(build, false), `Back after ${name}`, wait);
           }
         }
       }
@@ -498,41 +344,15 @@ async function measure(dirs: ReadonlyArray<string>) {
         "for the part it ends in, and starts with the first frame or movement.",
     );
     for (const [name, way] of gestures) {
-      for (const { dir, got, stood } of builds) {
-        const both = (all: ReadonlyArray<number>) => {
-          const known = all.filter((ms) => !Number.isNaN(ms));
-          const lost = all.length - known.length;
-          const lowest = known.length ? Math.min(...known) : Number.NaN;
-          return (
-            `${lowest.toFixed(0)} / ${median(known).toFixed(0)}`.padStart(9) +
-            (lost ? ` (none seen in ${lost} of ${all.length} rounds)` : "")
-          );
-        };
-        const of = (key: keyof ReturnType<typeof read>) =>
-          both((got.get(name) ?? []).map((run) => run[key]));
-        const pictures = stood.get(name) ?? [];
-        const sighted = pictures.filter(({ gap }) => gap <= BLIND_MS);
-        const blind = pictures.length - sighted.length;
-        const gaps = pictures.map(({ gap }) => gap).filter((gap) => !Number.isNaN(gap));
-        const still = (key: keyof Awaited<ReturnType<typeof pictured>>) =>
-          both(sighted.map((run) => run[key]));
+      for (const build of builds) {
         console.log(
-          `${name.padEnd(13)} ${NodePath.basename(dir).padEnd(10)} first frame after ${of("first")} ms, worst ${of("worst")} ms, worst after the first ${of("later")} ms, ` +
-            `${of("late")} over ${BUDGET_MS} ms, in all ${of("total")} ms, ${of("elements")} elements restyled, ` +
-            `${of("renders")} renders of ChatView; the screen drew ` +
-            (isDrag(way)
-              ? `${of("fingerFrames")} frames under the finger, longest wait ${of("fingerWait")} ms, and `
-              : "") +
-            `${of("liftedFrames")} in the ${AFTER_LIFT_MS} ms after the lift, longest wait ${of("liftedWait")} ms` +
-            (movesSheet(way)
-              ? `; in pictures the sheet's edge first moved after ${still("first")} ms, then stood still for ` +
-                (isDrag(way) ? `${still("finger")} ms under the finger and ` : "") +
-                `${still("lifted")} ms after the lift, longest gap between two pictures ${longest(gaps).toFixed(0)} ms` +
-                (blind
-                  ? ` (${blind} of ${pictures.length} rounds left out: too few pictures)`
-                  : "") +
-                (sighted.length ? "" : ". Measure again: no round saw enough")
-              : ""),
+          lineOf({
+            name,
+            build: NodePath.basename(build.dir),
+            isDrag: isDrag(way),
+            timed: build.timed.get(name)!,
+            filmed: movesSheet(way) ? build.filmed.get(name)! : null,
+          }),
         );
       }
     }
