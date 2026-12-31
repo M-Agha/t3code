@@ -369,7 +369,11 @@ export default workflow(
       next: ReadonlyArray<Reviewer>,
     ) {
       const last = entries.filter((entry) => entry.answeredIn === round);
-      const fixed = last.filter((entry) => !entry.open && entry.outcome === "fixed");
+      const fixed = last.filter((entry) => entry.outcome === "fixed");
+      // One left open in an earlier round too: the lead can rule on it now.
+      const unsettled = entries.filter(
+        (entry) => entry.open || (last.includes(entry) && !fixed.includes(entry)),
+      );
       const said = yield* agent.try(`gate-${round}`, {
         thread: { threadId: change.lead },
         returns: Gate,
@@ -382,7 +386,7 @@ export default workflow(
             : `Fix range: \`git diff ${from}..${head}\` in ${change.repo}. Workflow run ${run.id}.`,
           "",
           "Not fixed, or not settled:",
-          ...list(last.filter((entry) => !fixed.includes(entry)).map(stateOf)),
+          ...list(unsettled.map(stateOf)),
           "",
           `Fixed${filed && fixed.length > 0 ? ` (each whole, with its answer, in ${fileOf(round, "answers")})` : ""}:`,
           ...list(fixed.map(oneLine)),
@@ -636,13 +640,37 @@ export default workflow(
     const unread = entries.filter(
       (entry) => !contested.includes(entry) && isReal(entry.finding) && !entry.confirmed,
     );
-    // The lead rules on these too, so their notes stay whole.
+    // The lead rules on these too, so their notes stay whole: one closed without a fix, and an old bug
+    // fixed on the way, whose status no reviewer is asked for.
     const kept = entries.filter(
       (entry) =>
-        !contested.includes(entry) && (entry.outcome === "left" || entry.outcome === "follow-up"),
+        !contested.includes(entry) &&
+        (entry.outcome !== "fixed" || entry.finding.level === "pre-existing"),
     );
     const rest = entries.filter((entry) => ![contested, unread, kept].flat().includes(entry));
     const last = [...reads.values()].toSorted((a, b) => b.round - a.round)[0];
+    // Where the checkout is now, not where the last good answer left `head`: a builder whose turn
+    // died, or that named another commit, can have left work nobody read.
+    const tree = yield* step.try(
+      "checkout",
+      { returns: Schema.Struct({ at: Schema.String, dirty: Schema.Boolean }) },
+      Effect.gen(function* () {
+        const at = yield* git(change.repo, "rev-parse", "HEAD");
+        return { at, dirty: (yield* git(change.repo, "status", "--porcelain")) !== "" };
+      }),
+    );
+    const readState = (read: { readonly head: string; readonly round: number }) => {
+      if (tree.outcome === "failed") {
+        return `Round ${read.round} read ${read.head}. Where the checkout is now could not be read: ${tree.reason}`;
+      }
+      const { at, dirty } = tree.value;
+      const commits =
+        at === read.head
+          ? `Round ${read.round} read the commit the checkout is at.`
+          : `No reviewer saw what came after round ${read.round}: \`git diff ${read.head}..${at}\`.`;
+      return `${commits}${dirty ? " The checkout also has changes in no commit." : ""}`;
+    };
+    const whole = filed ? " (whole in the files the notes name)" : "";
     // Every ending returns, so `t3 workflow list` shows each as completed; the tag says which it was.
     yield* tags(["review", risky ? "risky" : "ordinary", ended.result]);
     // A run nobody hears of is the lost handoff this replaces: not `agent.try`, so a report that does
@@ -653,11 +681,7 @@ export default workflow(
         `Review of "${change.title}": ${ended.result}. ${ended.why}`,
         "",
         `Head: ${head} in ${change.repo}. Kind: ${risky ? "risky" : "ordinary"}. Workflow run ${run.id}.`,
-        last === undefined
-          ? "No reviewer read it."
-          : last.head === head
-            ? `Round ${last.round} read this head.`
-            : `Commits came after the last reading, of round ${last.round}, and no reviewer saw them: \`git diff ${last.head}..${head}\`.`,
+        last === undefined ? "No reviewer read it." : readState(last),
         "",
         "Open, or answered `wrong`, for your ruling:",
         ...list(contested.map(stateOf)),
@@ -665,13 +689,13 @@ export default workflow(
         "Real faults the builder fixed, and nobody read again:",
         ...list(unread.map(stateOf)),
         "",
-        "Left as it is, or for a follow-up:",
+        "Left, for a follow-up, closed without a fix, or an old bug fixed:",
         ...list(kept.map(stateOf)),
         "",
-        "Fixed and not read again, no real fault (whole in the files the notes name):",
+        `Fixed and not read again, no real fault${whole}:`,
         ...list(rest.filter((entry) => !entry.confirmed).map(oneLine)),
         "",
-        "Fixed, and closed by a re-review (whole in the files the notes name):",
+        `Fixed, and closed by a re-review${whole}:`,
         ...list(rest.filter((entry) => entry.confirmed).map(oneLine)),
         "",
         "For the decision log:",

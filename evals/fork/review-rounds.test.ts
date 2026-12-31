@@ -87,7 +87,7 @@ interface Scenario {
   /** What the builder does to the checkout, and the head it gives: one commit unless given. */
   readonly build?: (repo: string, round: number) => string;
   /** How the builder's `nth` turn ends, when not with a result. */
-  readonly fails?: (nth: number) => Partial<AgentResult> | undefined;
+  readonly fails?: (nth: number, repo: string) => Partial<AgentResult> | undefined;
   /** The lead's word before a re-review, over "go" at the head it was given. */
   readonly gate?: ((repo: string, round: number) => object | undefined) | undefined;
   /** How the lead's turn on the last message ends, when not well. */
@@ -118,7 +118,7 @@ const change = (scenario: Scenario) => {
       const go = { decision: "go", head: git(repo, "rev-parse", "HEAD"), evidence: "my faults" };
       return said(scenario.gate === undefined ? go : scenario.gate(repo, round));
     }
-    const failure = scenario.fails?.(++builds);
+    const failure = scenario.fails?.(++builds, repo);
     if (failure !== undefined) return failure;
     const ids = [...turn.prompt.matchAll(/^- ([MP]\d+) \[/gm)].map(([, id]) => id!);
     heads.push(scenario.build?.(repo, round) ?? commit(repo, `fix ${round}`));
@@ -255,7 +255,7 @@ test("passes a change with no findings after one round, and tells the lead once"
   expect(prompt).toContain("Your labels are P1, P2");
   expect(turn("report").thread).toBe(`lead-${repo}`);
   expect(turn("report").prompt).toContain(`Review of "${repo}": passed.`);
-  expect(turn("report").prompt).toContain("\nRound 1 read this head.\n");
+  expect(turn("report").prompt).toContain("\nRound 1 read the commit the checkout is at.\n");
 });
 
 test("fixes findings that are no real fault and starts no new round", async () => {
@@ -288,10 +288,10 @@ test("fixes findings that are no real fault and starts no new round", async () =
   // What the lead still judges is whole; a fix is a line, and the message says nobody read it.
   const told = turn("report").prompt;
   expect(told).toContain(
-    `after the last reading, of round 1, and no reviewer saw them: \`git diff ${heads[0]}..${heads[1]}\`.`,
+    `No reviewer saw what came after round 1: \`git diff ${heads[0]}..${heads[1]}\`.\n`,
   );
   expect(told).toMatch(
-    /follow-up:\n- P1 [^\n]*Outcome: left: why\n- P3 [^\n]*Outcome: follow-up: why\n\n/,
+    /an old bug fixed:\n- P1 [^\n]*Outcome: left: why\n- P3 [^\n]*Outcome: follow-up: why\n\n/,
   );
   expect(told).toContain(
     [
@@ -478,7 +478,7 @@ test("keeps a harmful nit the builder left open for the lead when the run ends e
   });
   const told = turn("report").prompt;
   expect(told).toMatch(/for your ruling:\n- P1 .*OPEN: left it\n\n/);
-  expect(told).toMatch(/nobody read again:\n- none\n\nLeft [^\n]*:\n- P2 /);
+  expect(told).toMatch(/nobody read again:\n- none\n\nLeft, [^\n]*:\n- P2 /);
   expect(told).toMatch(/\nFixed and not read again[^\n]*:\n- none\n/);
 });
 
@@ -538,6 +538,7 @@ test("treats a change as risky once a reviewer calls it that", async () => {
   expect(turn("review-3-Opus").prompt).toContain(`git diff ${base}..${heads[1]}`);
   expect(turn("gate-2").prompt).toContain("called the change risky");
   expect(turn("gate-2").prompt).not.toContain("git diff");
+  expect(turn("gate-2").prompt).toContain("\n\nFixed:\n- none\n");
   expect(result.result).toBe("passed");
   expect(tags).toEqual(["review", "risky", "passed"]);
 });
@@ -555,7 +556,7 @@ test("does not call a real fault closed that was fixed and never read again", as
   expect(read.turn("report").prompt).toMatch(/nobody read again:\n- none\n/);
   expect(read.turn("report").prompt).toMatch(/\nFixed and not read again[^\n]*:\n- none\n/);
   expect(read.turn("report").prompt).toMatch(/closed by a re-review[^\n]*:\n- P1 /);
-  expect(read.turn("report").prompt).toContain("\nRound 2 read this head.\n");
+  expect(read.turn("report").prompt).toContain("\nRound 2 read the commit the checkout is at.\n");
 });
 
 test("does not ask again about the other reviewer's finding once it is resolved", async () => {
@@ -639,7 +640,7 @@ test("lists a reopened fault that was fixed again as not read again", async () =
   const told = turn("report").prompt;
   expect(told).toMatch(/nobody read again:\n- P1 [^\n]*\n\n/);
   expect(told).toMatch(/closed by a re-review[^\n]*:\n- M1 /);
-  expect(told).toContain("after the last reading, of round 3,");
+  expect(told).toContain("No reviewer saw what came after round 3: ");
   expect(told).not.toContain("listed none");
 });
 
@@ -786,6 +787,18 @@ test("counts an earlier finding the re-review does not mention as open", async (
   expect(turn("fix-2").prompt).toContain("still open: the re-review gave it no status");
 });
 
+test("gives an old bug the builder fixed whole, as no reviewer was asked about it", async () => {
+  const { turn } = await play({
+    review: (round, step) =>
+      round === 1
+        ? report({ findings: opus(step) ? [REAL, finding("pre-existing", { harm: true })] : [] })
+        : report({ earlier: resolved("P1") }),
+  });
+  const told = turn("report").prompt;
+  expect(told).toMatch(/an old bug fixed:\n- P2 [^\n]*Outcome: fixed: fixed it\n\n/);
+  expect(told).toMatch(/Fixed and not read again[^\n]*:\n- none\n/);
+});
+
 test("carries a pre-existing finding but asks nobody for its status", async () => {
   const { steps, turn, result } = await play({
     review: (round, step) =>
@@ -816,6 +829,43 @@ test("gives the lead whole, before a re-review, what the builder did not fix", a
   expect(turn("gate-1").prompt).toMatch(
     /settled:\n- P2 .*Fix: mend it\. Outcome: wrong, OPEN: why P2\n- P3 .*Outcome: left: why P3\n\nFixed [^\n]*:\n- P1 \[blocker, about behaviour\] file:1\n\n/,
   );
+});
+
+test("tells the lead, before a re-review, of what an earlier round left open, and no more", async () => {
+  const { turn } = await play({
+    review: (round, step) => {
+      if (round === 1) {
+        const own = [REAL, finding("pre-existing")];
+        return report({ findings: opus(step) ? own : [finding("nit")] });
+      }
+      // M1 is closed since round 1.
+      return report({
+        earlier: [...resolved("M1"), ...(round === 2 ? STILL.earlier : resolved("P1"))],
+      });
+    },
+    answers: (ids) =>
+      ids.map((id) => ({ id, outcome: id === "P2" ? "wrong" : "fixed", note: `why ${id}` })),
+  });
+  expect(turn("gate-2").prompt).toMatch(
+    /settled:\n- P2 [^\n]*Outcome: wrong, OPEN: why P2\n\nFixed [^\n]*:\n- P1 [^\n]*\n\n/,
+  );
+});
+
+test.each<[string, Partial<Scenario>, string]>([
+  [
+    "called fixed with no commit",
+    { build: (repo) => git(repo, "rev-parse", "HEAD") },
+    "called fixed with no new commit: fixed it",
+  ],
+  ["not answered", { answers: () => [] }, "the builder gave no answer"],
+])("does not call a finding fixed that was %s and then resolved", async (_, more, note) => {
+  const { turn, result } = await play({ review: TWO_ROUNDS, ...more });
+  expect(result.result).toBe("passed");
+  const told = turn("report").prompt;
+  expect(told).toMatch(
+    new RegExp(`closed without a fix[^\\n]*:\\n- P1 [^\\n]*none: ${note}\\n\\n`),
+  );
+  expect(told).toMatch(/closed by a re-review[^\n]*:\n- none\n/);
 });
 
 test("keeps every report whole in the folder the input names", async () => {
@@ -916,8 +966,9 @@ test.each([
   expect(seen!.result.result).toBe("incomplete");
   expect(seen!.result.why).toContain(why);
   const whole = "P1 [blocker] file:1: a blocker here. Fix: mend it. Outcome: fixed: fixed it";
-  expect(seen!.turn("gate-1").prompt).toContain(`:\n- ${whole}\n`);
-  expect(seen!.turn("report").prompt).toContain(whole);
+  expect(seen!.turn("gate-1").prompt).toContain(`\n\nFixed:\n- ${whole}\n`);
+  expect(seen!.turn("report").prompt).toContain(`re-review:\n- ${whole}\n`);
+  expect(seen!.turn("report").prompt).not.toContain("whole in the files");
 });
 
 test("stays paused, for all to see, when its last message does not reach the lead", async () => {
@@ -967,6 +1018,35 @@ test("asks a builder whose turn dies once more, on its own thread, and then tell
   expect(twice.result.result).toBe("stopped");
   expect(twice.result.why).toContain("the builder gave no result");
   expect(twice.steps).toContain("report");
+});
+
+test("tells the lead of work a builder left behind when its turn died", async () => {
+  let left = "";
+  const { turn, result, heads } = await play({
+    review: ONE_CHECK,
+    fails: (nth, repo) => {
+      if (nth === 1) left = commit(repo, "half of it");
+      else NodeFS.writeFileSync(NodePath.join(repo, "file"), "and more");
+      return DIED;
+    },
+  });
+  expect(result).toMatchObject({ result: "stopped", head: heads[0] });
+  expect(turn("report").prompt).toContain(
+    `No reviewer saw what came after round 1: \`git diff ${heads[0]}..${left}\`. The checkout also has changes in no commit.\n`,
+  );
+});
+
+test("says so when it cannot read where the checkout is", async () => {
+  const { turn, heads } = await play({
+    review: TWO_ROUNDS,
+    gate: (repo) => {
+      NodeFS.rmSync(NodePath.join(repo, ".git"), { recursive: true });
+      return { decision: "stop", head: "", evidence: "" };
+    },
+  });
+  expect(turn("report").prompt).toContain(
+    `Round 1 read ${heads[0]}. Where the checkout is now could not be read: `,
+  );
 });
 
 test.each<[string, Partial<Scenario>, string]>([
