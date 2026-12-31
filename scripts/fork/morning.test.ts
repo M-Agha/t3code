@@ -8,6 +8,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
+import * as NodeURL from "node:url";
 
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
@@ -40,7 +41,7 @@ const tick = (
   home: string,
   time: string,
   env: Record<string, string> = {},
-  script = NodePath.join(import.meta.dirname, "morning.ts"),
+  script = NodeURL.fileURLToPath(new URL("./morning.ts", import.meta.url)),
 ) => {
   const { status, stderr } = NodeChildProcess.spawnSync(process.execPath, [script], {
     encoding: "utf8",
