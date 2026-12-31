@@ -349,6 +349,7 @@ reasons are the ones they accepted.
 | `(fork) phone: a swipe paints its sheet once, and the threads' first rows are there before it`        | Tundra on the phone           |
 | `(fork) official app: a damaged database is known by what sqlite3 says, as macOS 27 asks`             | The official app              |
 | `(fork) verify: a Linux-only test that upstream renames or removes is no loss`                        | Merging upstream, step 5      |
+| `(fork) migrate-dev-db: a copy of the live database holds no push address`                            | Phone alerts                  |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -6588,7 +6589,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
      reach (a live run, the build) is steps 6 and 7.
 6. **Live check:** on a dev server on an isolated home, never `~/.t3`. Reseed it first, since the
    schema moved: `node apps/server/scripts/migrate-dev-db.ts --base-dir "$PWD/.t3"` (reads `~/.t3`
-   read-only; its fork tables come along). Then `vp run dev --home-dir "$PWD/.t3"`: outside a
+   read-only; its fork tables come along, but not the phones that take alerts: neither this nor
+   `--drop-resumable` leaves a push address in a copy). Then `vp run dev --home-dir "$PWD/.t3"`: outside a
    linked worktree dev otherwise uses `T3CODE_HOME` or `~/.t3/dev`, which every such checkout
    shares and the reseed did not fill (since upstream 4c099280f6 a home of `~/.t3` also lands on
    `~/.t3/dev`, never the live `~/.t3/userdata`).

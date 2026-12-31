@@ -23,6 +23,7 @@ import { rebuildMessageSearch } from "../src/orchestration-v2/messageSearchIndex
 import { runMigrations } from "../src/persistence/Migrations.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { dropPushAddresses, PUSH_ADDRESSES } from "./forkPushAddresses.ts";
 
 export class MigrateDevDbNotInWorktreeError extends Schema.TaggedError<MigrateDevDbNotInWorktreeError>()(
   "MigrateDevDbNotInWorktreeError",
@@ -274,7 +275,8 @@ const copySourceSlice = Effect.fn("copyDevDbSourceSlice")(function* (sourcePath:
       const references = yield* sql<{ name: string; parent: string }>`
         SELECT m.name, f."table" AS parent FROM src.sqlite_master m, pragma_foreign_key_list(m.name, 'src') f
         WHERE m.type = 'table'`;
-      const cleared = new Set(CLEARED_TABLES);
+      // Fork (Phone alerts): a trial must not reach the owner's phone.
+      const cleared = new Set([...CLEARED_TABLES, PUSH_ADDRESSES]);
       for (let grew = true; grew;) {
         grew = false;
         for (const { name, parent } of references) {
@@ -426,6 +428,7 @@ export const dropResumableFamilies = Effect.fn("dropResumableDevDbFamilies")(fun
   yield* ensureNotInUse(target);
   return yield* Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    yield* dropPushAddresses(); // Fork (Phone alerts)
     const resumable = yield* resumableThreadIds();
     if (resumable.length > 0) {
       yield* sql`CREATE TEMP TABLE resumable_families (thread_id TEXT PRIMARY KEY)`;
