@@ -382,6 +382,7 @@ reasons are the ones they accepted.
 | `(fork) overnight: a night pushes to fork/main only the commit that passed, and only at its end`      | Merging upstream              |
 | `(fork) overnight: a night finds out what there is to do, and what it lacks, before any agent works`  | Merging upstream              |
 | `(fork) overnight: a merge passes a gate and two reviews, and is built, tried and laid down`          | Merging upstream              |
+| `(fork) overnight: a T3 workflow runs the steps of a night, and has agents merge, mend and review`    | Merging upstream              |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.

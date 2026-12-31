@@ -175,6 +175,11 @@ export const gate = (): void => {
     );
   }
 
+  // Its lists are read by their headings, which another version of it may word otherwise.
+  if (under(SAYS.sorted, its.said) === "")
+    hold(
+      `verify passed, but does not say in words known here what the merge gives up (${night}/verify.txt)`,
+    );
   const { owners, reviewers, told } = sortLosses(its.said, base, target);
   const named = (items: typeof told) => items.map(({ name, why }) => `${name} (${why})`).join("; ");
   if (owners.length > 0)

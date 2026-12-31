@@ -27,13 +27,14 @@
     },
     "evals": {
       // The grader loads these answers by path, as the server loads a definitions file.
-      // Fork-only: scripts/fork/install.sh copies the upgrade workflow into the T3 home, whose
-      // server loads it by path. The review-rounds workflow is loaded the same way, from a copy put
+      // Fork-only: scripts/fork/install.sh copies the fork's workflows into the T3 home, whose
+      // server loads them by path. The review-rounds workflow is loaded the same way, from a copy put
       // there by hand while it is on trial.
       "entry": [
         "workflow-authoring/fixtures/*.ts",
         "fork/upstream-upgrade.ts",
         "fork/review-rounds.ts",
+        "fork/overnight.ts",
       ],
     },
     "scripts": {

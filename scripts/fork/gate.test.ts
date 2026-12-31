@@ -11,10 +11,12 @@ import {
   CLAIM,
   commits,
   gitIn,
+  GREEN,
   HEAD,
   linesOf,
   nightOf,
   put,
+  said,
   secondsAt,
   TARGET,
 } from "./overnight.testing.ts";
@@ -191,21 +193,7 @@ describe("join", () => {
   });
 });
 
-const GREEN = [{ name: "Server 1", files: { "a.test.ts": { adds: "passed" } } }];
 const VERIFY = `node scripts/fork/upstream-sync.ts verify --target ${TARGET}`;
-/** What `verify` prints last. */
-const said = (accepted: ReadonlyArray<string> = [], broken: ReadonlyArray<string> = []) =>
-  [
-    `\n${SAYS.sorted}`,
-    `- 0 new failures: each failed at HEAD twice and passes at ${TARGET}, or is not there.`,
-    `- 2 of upstream's own: each fails at HEAD and at ${TARGET}.${todo(["root: a.test.ts: no"])}`,
-    "- 0 unsteady: each failed once and passed alone.",
-    ...(accepted.length === 0 ? [] : [`\n${SAYS.accepted}: say why${todo(accepted)}`]),
-    "\n== Still owed by a person (FORK.md)\n- Read what the merge left to read.",
-    ...(broken.length === 0
-      ? []
-      : [`\nverify FAILED:\n${broken.map((line) => `- [ ] ${line}`).join("\n")}`]),
-  ].join("\n");
 /** A night whose work was taken in, with every check green. */
 const joined = (made: Record<string, unknown> = {}): Night => {
   const one = nightOf({ branch: BRANCH, merged: commits.merged, commit: commits.commit, ...made });
@@ -447,6 +435,15 @@ describe("the gate and verify", () => {
     expect(gate(one)).toMatchObject({
       ...HELD,
       why: `verify did not pass: upstream-sync: the merge is not committed ${more}`,
+    });
+  });
+
+  it("stops where verify passed, and its lists are not to be found in what it said", () => {
+    const one = joined();
+    one.put("verify", said().replace(SAYS.sorted, "== The tests, sorted"));
+    expect(gate(one)).toMatchObject({
+      ...HELD,
+      why: `verify passed, but does not say in words known here what the merge gives up (${one.night}/verify.txt)`,
     });
   });
 

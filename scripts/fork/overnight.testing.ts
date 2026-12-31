@@ -11,6 +11,8 @@ import * as NodeURL from "node:url";
 import { afterAll, beforeAll, expect } from "vite-plus/test";
 
 import { fakeGitHub } from "./testing.ts";
+import { todo } from "./verdict.ts";
+import { SAYS } from "./verify.ts";
 
 export const [BASE, TARGET] = ["v0.1.19-nightly.20270104.7000", "v0.1.19-nightly.20270105.7026"];
 /** GitHub is a folder here, whose path reads as its address there. */
@@ -55,10 +57,11 @@ case "$*" in "run "* | *repos/someone/fork/*) exec "$runs/gh" "$@" ;; esac
 [ "$(grep -c releases "$HOME/gh")" -gt "$(cat "$HOME/gh-fails" 2>/dev/null || echo 0)" ] || { echo "no network" >&2; exit 1; }
 cat "$HOME/releases.json"
 `;
-/** Runs nothing: it notes what it was to run, and says what the case has for it. */
+/** Runs a night's own step; of anything else it notes what it was to run, and says what the case has for it. */
 const MISE = `#!/bin/sh
 [ "$1" = exec ] || exit 0
 shift 3
+case "$*" in *fork/overnight.ts*) exec "$@" ;; esac
 echo "$*" >>"$HOME/ran"
 case "$*" in
   *"upstream-sync.ts surface") said="$HOME/surface" ;;
@@ -132,11 +135,16 @@ beforeAll(() => {
   });
   git("tag", BASE);
   git("switch", "-qc", "fork/main");
+  const scripts = (folder: string) =>
+    NodeFS.cpSync(import.meta.dirname, NodePath.join(folder, "scripts/fork"), {
+      recursive: true,
+      filter: (path) => !path.endsWith(".test.ts"),
+    });
+  scripts(clone);
   commits.start = commit("(fork) its edit", {
     "fork.ts": "fork\n",
     "vite.config.ts": "upstream's\n\n\n\nits last\nthe fork's\n",
     "scripts/fork/surface.ts": ceiling(BASE, 7, 9),
-    "scripts/fork/ci.ts": "what checks\n",
     "evals/fork/overnight.ts": "the workflow\n",
   });
   git("clone", "-q", "--bare", "-b", "fork/main", ".", NodePath.join(home, ORIGIN));
@@ -184,11 +192,7 @@ beforeAll(() => {
   for (const name of ["jq", "cargo", "mergiraf"])
     put(NodePath.join(home, "bin", name), "#!/bin/sh\n", 0o755);
   put(NodePath.join(home, "releases.json"), JSON.stringify([release(BASE), release(TARGET)]));
-  const bin = NodePath.join(home, ".t3/fork-night/2027-01-05/bin/scripts/fork");
-  NodeFS.cpSync(import.meta.dirname, bin, {
-    recursive: true,
-    filter: (path) => !path.endsWith(".test.ts"),
-  });
+  scripts(NodePath.join(home, ".t3/fork-night/2027-01-05/bin"));
 });
 afterAll(() => NodeFS.rmSync(root, { recursive: true, force: true }));
 
@@ -282,8 +286,11 @@ export const nightOf = (made: Record<string, unknown> = {}) => {
       jobs: Parameters<typeof fakeGitHub>[1],
       run: Parameters<typeof fakeGitHub>[2] = {},
       as?: string,
+      commit = commits.commit,
     ) => {
-      fakeGitHub({ dir: clone, git }, jobs, run, commits.commit);
+      fakeGitHub({ dir: clone, git }, jobs, run, commit);
+      // It makes an origin of its own beside the clone, a link to nothing here, and fails where that is.
+      NodeFS.rmSync(NodePath.join(home, "repos/github.com"), { recursive: true });
       git("remote", "set-url", "origin", NodePath.join(home, ORIGIN));
       if (as !== undefined)
         NodeFS.renameSync(NodePath.join(home, "repos/github/8"), NodePath.join(home, as));
@@ -331,3 +338,18 @@ export const passed = (change: Record<string, unknown> = {}) => {
   return one;
 };
 export const HEAD = "refs/heads/fork/main";
+/** GitHub's run of the fork's tests, with nothing wrong. */
+export const GREEN = [{ name: "Server 1", files: { "a.test.ts": { adds: "passed" } } }];
+/** What `verify` prints last. */
+export const said = (accepted: ReadonlyArray<string> = [], broken: ReadonlyArray<string> = []) =>
+  [
+    `\n${SAYS.sorted}`,
+    `- 0 new failures: each failed at HEAD twice and passes at ${TARGET}, or is not there.`,
+    `- 2 of upstream's own: each fails at HEAD and at ${TARGET}.${todo(["root: a.test.ts: no"])}`,
+    "- 0 unsteady: each failed once and passed alone.",
+    ...(accepted.length === 0 ? [] : [`\n${SAYS.accepted}: say why${todo(accepted)}`]),
+    "\n== Still owed by a person (FORK.md)\n- Read what the merge left to read.",
+    ...(broken.length === 0
+      ? []
+      : [`\nverify FAILED:\n${broken.map((line) => `- [ ] ${line}`).join("\n")}`]),
+  ].join("\n");
