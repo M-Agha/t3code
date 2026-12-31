@@ -4144,6 +4144,18 @@ is not Safari: what only a device can show is in each item.
   glide's first picture is 0 in 10 of 11 rounds (14 in the other); the build without these sheets
   stands as long (50, 33, 100, 50) under the same finger.
 
+  A sheet that is out stays out (828b861cec0 against 1d99fbfb84f, the production build, each frame
+  of a close looked at by a scratch script, one round a row on a shared machine): closed by a tap
+  beside, Back and its button with "Panel animations" at 20, 50, 100, 150 and 200 ms, at this speed
+  and four times slower, the sheet was in sight again after it was out in 20 of 60 rows before
+  (all 12 at 20 ms, 7 of 12 at 50, one at 200, for 3 to 14 frames) and in none of 60 now; at the default, a
+  fast swipe among the four ways and three rounds each, in none of 48 before or now. Until the
+  sheet is gone at 20 ms: the threads 243 to 342 → 35 to 139 ms, four times slower 368 to 477 →
+  157 to 247; the panel 75 to 143 → 61 to 121 and 122 to 187 → 84 to 145. At 100 ms and above
+  both are as they were. The default's first frame and longest wait did not move beyond the
+  noise of two runs (`measure.ts`, 6 rounds, on ebdaadc23a1, which glides the same: the threads' swipe first frame 23 and 30 → 27 and 27
+  ms, the panel's 65 and 78 → 65 and 70, its tap 49 and 60 → 48 and 60).
+
   `measure.ts`'s "worst" is the page's thread, not the screen: the threads' button 91 to 95 → 38 ms,
   the panel's swipe 157 to 159 → 103 to 105, its button 174 to 181 → 60, the threads' close 65 to 69
   → 45 to 48, the panel's 55 to 58 → 35 to 36; the threads' swipe 50 to 65 → 78 to 86, longer. That
