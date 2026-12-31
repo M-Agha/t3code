@@ -6,6 +6,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
 
 import { gitTry } from "./git.ts";
 
@@ -14,6 +15,7 @@ export const NIGHTS = NodePath.join(HOME, ".t3/fork-night");
 export const CANDIDATES = NodePath.join(NIGHTS, "candidates");
 export const WORK = NodePath.join(HOME, ".t3/fork-install");
 export const USERDATA = NodePath.join(HOME, ".t3/userdata");
+export const DATABASE = NodePath.join(USERDATA, "statev2.sqlite");
 /** The nights' own clone, whose git `gitTry` asks. */
 export const CLONE = NodePath.join(HOME, "repos/t3code-night");
 process.env["GIT_DIR"] = NodePath.join(CLONE, ".git");
@@ -148,3 +150,24 @@ export const t3 = (args: ReadonlyArray<string>, input = "") =>
     maxBuffer: 256 * 1024 * 1024,
     timeout: 120_000,
   });
+/** Starts a thread for the owner in the nights' project; the text is its first message. */
+export const startThread = (text: string) => {
+  const model = ["--provider", "claudeAgent", "--model", "opus"];
+  return t3(["thread", "start", "--json", "--local", ...model, CLONE, "-"], text);
+};
+/** Anyone can write a subject of upstream's, so only an agent that asks before it acts may read them. */
+export const isSupervised = (): boolean => {
+  const db = new NodeSqlite.DatabaseSync(DATABASE, { readOnly: true });
+  const row = db
+    .prepare(
+      "SELECT project_id AS id FROM projection_projects WHERE workspace_root = ? AND deleted_at IS NULL",
+    )
+    .get(CLONE);
+  db.close();
+  const modes = readJson<{
+    defaultRuntimeMode?: string;
+    projectSettingsOverrides?: Record<string, { defaultRuntimeMode?: string }>;
+  }>(USERDATA, "settings.json");
+  const own = modes?.projectSettingsOverrides?.[String(row?.["id"])]?.defaultRuntimeMode;
+  return row !== undefined && (own ?? modes?.defaultRuntimeMode) === "approval-required";
+};

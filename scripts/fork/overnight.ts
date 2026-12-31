@@ -4,31 +4,45 @@
 // of it, so neither the merge nor an install changes a night that has begun.
 //   node ~/.t3/fork-night/<date>/bin/scripts/fork/overnight.ts <step> [<its input, as JSON>]
 // It writes how the night stands to `night.json` and prints it. A step that ends early may run again.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import { markUnproven, takeClaim, type Upgrade } from "./claim.ts";
 import { fail } from "./git.ts";
 import {
+  candidates,
   CLONE,
+  commitOf,
   fetchForkMain,
   FORK_MAIN,
   git,
+  HOME,
   inClone,
+  isDue,
   isIn,
+  isSupervised,
   mayLand,
   type Night,
+  nightlyOf,
   NIGHTS,
   now,
+  pause,
   PUSH,
   read,
   readJson,
+  running,
+  startThread,
   switchFile,
+  t3,
+  UNDONE,
+  WORK,
   write,
 } from "./nights.ts";
 
 /** The night this copy lies in, and 10:00 of its morning, after which no step starts. */
 const night = NodePath.resolve(import.meta.dirname, "../../..");
+const evening = new Date(`${NodePath.basename(night)}T12:00`);
 const ends = new Date(`${NodePath.basename(night)}T10:00`);
 ends.setDate(ends.getDate() + 1);
 
@@ -76,6 +90,150 @@ const ourRuns = (): string[] =>
   NodeFS.readdirSync(NIGHTS).flatMap(
     (name) => readJson<Night>(NIGHTS, name, "night.json")?.run ?? [],
   );
+
+/** The number that orders the Nightlies: 7026 in v0.1.19-nightly.20270105.7026. */
+const numberOf = (tag: string): number => Number(/^v[\d.]+-nightly\.\d+\.(\d+)$/.exec(tag)?.[1]);
+/** The newest Nightly that has an app for the Mac: its tag comes first, and the app some time later. */
+const newestTag = (): string | undefined => {
+  const { status, stdout, stderr } = NodeChildProcess.spawnSync(
+    "gh",
+    ["api", "repos/pingdotgg/t3code/releases?per_page=50"],
+    { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 120_000 },
+  );
+  if (status !== 0) throw new Error(`GitHub did not list upstream's releases: ${stderr.trim()}`);
+  const releases: ReadonlyArray<{
+    readonly tag_name: string;
+    readonly assets: ReadonlyArray<{ readonly name: string }>;
+  }> = JSON.parse(stdout);
+  return releases
+    .filter(
+      ({ tag_name: tag, assets }) =>
+        numberOf(tag) > 0 &&
+        assets.some(({ name }) => name === `T3-Code-${tag.slice(1)}-arm64.zip`),
+    )
+    .map(({ tag_name: tag }) => tag)
+    .toSorted((one, other) => numberOf(other) - numberOf(one))[0];
+};
+/** What this Mac lacks for a night, or for the install that follows it: better known now than after the agents' work. */
+const lacks = (): string[] => {
+  const flows = NodePath.join(HOME, ".t3/workflows");
+  const runs = (command: string, ...args: string[]) =>
+    NodeChildProcess.spawnSync(command, args, { timeout: 60_000 }).status === 0;
+  const mail = (ident: string) => /<(.*)>/.exec(git("var", ident))?.[1] ?? "";
+  const theirs = git("log", "--first-parent", "-20", "--format=%ae", FORK_MAIN).split("\n");
+  return [
+    ...(read(flows, "upstream-upgrade.role") === "upgrader" ? [] : ["the role upgrader"]),
+    ...(read(flows, "desktop-app.mode") === "official" ? [] : ["upstream's own app"]),
+    ...(NodeFS.existsSync(NodePath.join(WORK, "job-proved"))
+      ? []
+      : ["a first install by the job with the owner there"]),
+    ...(isSupervised() ? [] : [`a T3 project of ${CLONE} on Supervised`]),
+    ...(/^[A-Z0-9_]*=pk_live_/m.test(read(CLONE, ".env")) ? [] : [`${CLONE}/.env with its key`]),
+    // They go into a public repository.
+    ...(["GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"].every((ident) => theirs.includes(mail(ident)))
+      ? []
+      : ["the address that fork/main's commits have"]),
+    ...["mise", "jq", "cargo", "mergiraf"].filter((command) => !runs(command, "--version")),
+    ...(runs("gh", "auth", "status") ? [] : ["a login of gh"]),
+  ];
+};
+/** The earlier nights, the last one first. */
+const earlier = (): string[] =>
+  NodeFS.readdirSync(NIGHTS)
+    .filter((name) => /^\d{4}-\d\d-\d\d$/.test(name) && name < NodePath.basename(night))
+    .toSorted()
+    .toReversed();
+/** Ends the runs of earlier nights that still stand somewhere, as two would work in one clone. */
+const endEarlier = (): string[] =>
+  earlier().flatMap((name) => {
+    const its = readJson<Night>(NIGHTS, name, "night.json");
+    if (its?.state !== "running") return [];
+    const shown = t3(["workflow", "show", its.run, "--json"]);
+    const stands = shown.status === 0 && JSON.parse(shown.stdout).run.endedAt === null;
+    if (
+      stands &&
+      t3(["workflow", "cancel", its.run, "--reason", "The next night begins"]).status !== 0
+    )
+      return hold(`the night of ${name} still stands at ${its.step}, and T3 does not end it`);
+    const why = "the next night began";
+    write(
+      NodePath.join(NIGHTS, name, "night.json"),
+      JSON.stringify({ ...its, state: "held", why }),
+    );
+    return stands ? [`The night of ${name} still stood at ${its.step}, and was ended.`] : [];
+  });
+/** The last question of a night's that the owner has not answered in its thread; null: none is open. */
+const openQuestion = (): string | null => {
+  const name = earlier().find(
+    (one) => readJson<Night>(NIGHTS, one, "night.json")?.question !== undefined,
+  );
+  if (name === undefined) return null;
+  const thread = readJson<{ thread?: string }>(NIGHTS, name, "morning.json")?.thread ?? "";
+  const shown = t3(["thread", "show", thread, "--messages", "100", "--json"]);
+  // A thread that is gone asks nothing any more.
+  if (shown.status !== 0) return null;
+  const { messages }: { messages: ReadonlyArray<{ role: string; createdBy: string }> } = JSON.parse(
+    shown.stdout,
+  );
+  return messages.some(({ role, createdBy }) => role === "user" && createdBy === "user")
+    ? null
+    : `your answer in the report of ${name} is still open (${readJson<Night>(NIGHTS, name, "night.json")?.question}). A word there, and the next night goes on`;
+};
+/** Without the job that reports, a night would end in silence. After a sleep it needs some minutes. */
+const requireMorning = (): void => {
+  const isStale = () => now() - Number(read(NIGHTS, "tick")) > 30 * 60;
+  for (let n = 0; n < 15 && isStale(); n++) pause(60);
+  if (!isStale()) return;
+  const why = "the job that reports the nights has not run for 30 minutes";
+  startThread(
+    `Tonight nothing runs: ${why}. An agent of the day must look into it (FORK.md, "The overnight run").\n\n---\n\nFor the agent of this thread: answer only that it is noted. Run nothing and change nothing.`,
+  );
+  hold(why);
+};
+/** Points the job of the morning at the scripts of this night, so that both halves are always of one age. */
+const passScriptsOn = (): void => {
+  const link = NodePath.join(NIGHTS, "bin");
+  NodeFS.rmSync(`${link}.new`, { force: true });
+  NodeFS.symlinkSync(`${NodePath.basename(night)}/bin`, `${link}.new`);
+  NodeFS.renameSync(`${link}.new`, link);
+};
+/** What there is to do tonight, against what runs and what waits. */
+const pick = (): void => {
+  requireMorning();
+  passScriptsOn();
+  note({ notes: endEarlier() });
+  const open = openQuestion();
+  if (open !== null) hold(open);
+  let newest: string | undefined;
+  for (let tries = 1; ; tries++)
+    try {
+      git("fetch", "--quiet", "--tags", "upstream");
+      forkMain();
+      newest = newestTag();
+      break;
+    } catch (error) {
+      if (tries === 8) throw error;
+      pause(3600);
+    }
+  const missing = lacks();
+  if (missing.length > 0) hold(`this Mac lacks ${missing.join(", ")}`);
+  const [version, start] = [running(), git("rev-parse", FORK_MAIN)];
+  const runs =
+    commitOf(version) ?? hold(`no clone noted the commit that ${version} was built from`);
+  if (!isIn(runs, FORK_MAIN)) hold(`fork/main lacks changes that ${version} has`);
+  const base = git("describe", "--tags", "--abbrev=0", "--match", "v*-nightly.*", FORK_MAIN);
+  const target = newest !== undefined && numberOf(newest) > numberOf(base) ? newest : undefined;
+  const waits = candidates().at(-1);
+  const isDone =
+    target === undefined
+      ? [runs, waits?.commit, read(UNDONE)].includes(start)
+      : waits !== undefined &&
+        nightlyOf(waits.version) === numberOf(target) &&
+        isIn(start, waits.commit);
+  note(
+    isDone ? { state: "nothing" } : { start, base, ...(target === undefined ? {} : { target }) },
+  );
+};
 const claim = (): void => {
   const holder = takeClaim(upgradeOf(), ourRuns());
   if (holder !== null) hold(holder);
@@ -125,7 +283,8 @@ const ready = (): void => {
     hold("the clone would let any step push fork/main: its pre-push hook does not run");
   const { status, stderr } = tryPush(probe, { T3_FORK_LAND: probe });
   if (status !== 0) hold(`this Mac cannot push to GitHub: ${stderr.trim()}`);
-  note({ start });
+  // Where nothing is to be merged, this is what the night builds.
+  note({ start, ...(made.target === undefined ? { commit: start } : {}) });
 };
 /** Whether origin's fork/main has a commit that this night made: only \`land\` may put one there. */
 const isEarly = (commit: string): boolean => {
@@ -172,7 +331,7 @@ const land = (): void => {
     return hold(`GitHub did not take the push of fork/main: ${stderr.trim()}`);
 };
 
-const STEPS: Readonly<Record<string, () => void>> = { claim, ready, land };
+const STEPS: Readonly<Record<string, () => void>> = { pick, claim, ready, land };
 const main = (): void => {
   const [name = "", run = ""] = process.argv.slice(2);
   const step = STEPS[name];
@@ -180,8 +339,9 @@ const main = (): void => {
     return fail(`usage: overnight.ts ${Object.keys(STEPS).join("|")} <the workflow's run>`);
   if (NodePath.dirname(night) !== NIGHTS) return fail(`${night} is no night's folder in ${NIGHTS}`);
   process.umask(0o077);
-  // Off: nothing runs, and nothing is told.
-  if (!NodeFS.existsSync(switchFile)) return console.log(JSON.stringify({ state: "off" }));
+  // Off, or a night that is not due: nothing runs, and nothing is told.
+  if (!NodeFS.existsSync(switchFile) || !isDue(evening))
+    return console.log(JSON.stringify({ state: "off" }));
   made = readJson<Made>(file) ?? made;
   note({ state: "running", step: name, run });
   try {

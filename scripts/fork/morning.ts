@@ -20,6 +20,7 @@ import {
   CLONE,
   CLOSES,
   commitOf,
+  DATABASE,
   fetchForkMain,
   FORK_MAIN,
   HOME,
@@ -27,6 +28,7 @@ import {
   isIn,
   isOlder,
   isQuiet,
+  isSupervised,
   LAST,
   mayLand,
   type Night,
@@ -38,6 +40,7 @@ import {
   read,
   readJson,
   running,
+  startThread,
   switchFile,
   t3,
   UNDONE,
@@ -46,8 +49,6 @@ import {
   write,
 } from "./nights.ts";
 import { beganAt, clearNights, lockNights } from "./trial.ts";
-
-const DATABASE = NodePath.join(USERDATA, "statev2.sqlite");
 
 /** The commit whose list the owner got last. */
 const TOLD = NodePath.join(NIGHTS, "told");
@@ -312,22 +313,6 @@ const nightLine = (): Line => {
   return over ? `Last night was not ready by 10:00, at ${step}.${moved}` : undefined;
 };
 
-/** Anyone can write a subject of upstream's, so only an agent that asks before it acts may read them. */
-const supervised = (): boolean => {
-  const db = new NodeSqlite.DatabaseSync(DATABASE, { readOnly: true });
-  const row = db
-    .prepare(
-      "SELECT project_id AS id FROM projection_projects WHERE workspace_root = ? AND deleted_at IS NULL",
-    )
-    .get(CLONE);
-  db.close();
-  const modes = readJson<{
-    defaultRuntimeMode?: string;
-    projectSettingsOverrides?: Record<string, { defaultRuntimeMode?: string }>;
-  }>(USERDATA, "settings.json");
-  const own = modes?.projectSettingsOverrides?.[String(row?.["id"])]?.defaultRuntimeMode;
-  return (own ?? modes?.defaultRuntimeMode) === "approval-required";
-};
 /** The commits to list: what came in since the last list, else what the build that waits would bring. */
 const rangeOf = (): { from: string; to: string; heading: string } | null => {
   const { ended } = morning;
@@ -355,7 +340,7 @@ const report = (alive: boolean): string | null => {
   const range = rangeOf();
   const page = NodePath.join(night, "changes.html");
   const listed = range === null ? null : changes(range.from, range.to, "--page", page);
-  const asks = listed?.stdout !== undefined && listed.stdout !== "" && supervised();
+  const asks = listed?.stdout !== undefined && listed.stdout !== "" && isSupervised();
   const list = asks
     ? `${range?.heading ?? ""}${listed.stdout.trim()}\n\nEvery change: ${page}`
     : range === null
@@ -388,13 +373,7 @@ const report = (alive: boolean): string | null => {
   ]
     .filter((part) => part !== null)
     .join("\n\n");
-  const model = ["--provider", "claudeAgent", "--model", "opus"];
-  const sent = t3(
-    thread === undefined
-      ? ["thread", "start", "--json", "--local", ...model, CLONE, "-"]
-      : ["thread", "send", thread, "-"],
-    text,
-  );
+  const sent = thread === undefined ? startThread(text) : t3(["thread", "send", thread, "-"], text);
   if (sent.status !== 0) return `${lines.join("\n")}\n${sent.stderr.trim()}`;
   mark({
     thread: thread ?? JSON.parse(sent.stdout).threadId,
@@ -461,7 +440,9 @@ const cleanUp = async (): Promise<void> => {
     if (
       entry.isDirectory() &&
       /^\d{4}-\d\d-\d\d$/.test(entry.name) &&
-      entry.name < month.toLocaleDateString("sv-SE")
+      entry.name < month.toLocaleDateString("sv-SE") &&
+      // A night keeps the copy of this script that launchd starts.
+      !import.meta.dirname.startsWith(NodePath.join(parent, entry.name, "/"))
     )
       NodeFS.rmSync(NodePath.join(parent, entry.name), { recursive: true });
   lock.close();
