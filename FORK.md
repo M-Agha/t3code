@@ -330,6 +330,7 @@ reasons are the ones they accepted.
 | `(fork) measure: how long the sheet's edge stands still, and a finger that lifts on time`             | Before a change goes out      |
 | `(fork) measure: a sheet is waited for till it rests, and a missing picture is no stand-still`        | Before a change goes out      |
 | `(fork) measure: a round that could not see is in no number, and the card is waited for too`          | Before a change goes out      |
+| `(fork) measure: its test measures again where a busy machine left it too few pictures`               | Before a change goes out      |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.

@@ -124,7 +124,8 @@ const sheetsPage = (faults: Readonly<Record<string, Fault>>) =>
     const mark = window.legible?.clock.effect.target;
     if (mark) for (const [ms, opacity] of [[from, 0], [to, 1]]) setTimeout(() => { mark.style.opacity = opacity; }, ms);
   };
-  const spin = () => beside.animate({ transform: ["none", "rotate(1turn)"] }, 999);
+  /** Over before the next gesture: ending in the midst of that one's work it would be a wait there. */
+  const spin = () => beside.animate({ transform: ["none", "rotate(1turn)"] }, 500);
   /** So many px of the sheet are off the screen. */
   const put = (id, out) => {
     sheets[id].out = out;
@@ -266,38 +267,48 @@ const PARTS = {
   first: /first moved after +(\S+) /,
   fingerEdge: /stood still for +(\S+) [^,]* ms under/,
   liftedEdge: /(\S+) \/ +\S+(?: \([^)]*\))? ms after the lift, longest gap/,
+  edgeMedian: /\S+ \/ +(\S+)(?: \([^)]*\))? ms after the lift, longest gap/,
   gap: /between two pictures +(\S+) ms/,
   lost: /none seen in (\d) of \d rounds/,
   blind: /(\d) of \d rounds left out/,
 };
 type Part = keyof typeof PARTS;
 type Bounds = readonly [least: number, most: number];
-type Long = Partial<Record<Part, number | Bounds>>;
-/** What else a part may be: short, and drawn. */
+type Long = Partial<Record<Exclude<Part, "blind">, number | Bounds>> & { readonly blind?: Bounds };
+type Row = readonly [gesture: string, Fault, Long];
+/** One round may lack pictures: another has its numbers. */
+const BLIND: Bounds = [0, 1];
+/** What else a part may be: under 50 ms, and drawn. */
 const SHORT: Partial<Record<string, Bounds>> = {
   fingerFrames: [3, 99],
   liftedFrames: [3, 99],
   first: [0, 100],
   fingerMedian: [0, 9999],
   liftedMedian: [0, 9999],
+  edgeMedian: [0, 9999],
   lost: [0, 0],
-  // On a busy machine one of two rounds may lack pictures: the other has its numbers.
   gap: [0, 9999],
-  blind: [0, 1],
+  blind: BLIND,
 };
 const STOPS = "await glide([[150, 80], [150, 300], [end, 400]])";
 const RESTS = "await glide([[sheets[id].out, 10 * rested], [end, 10 * rested + 300]])";
 /** So many rounds; then each line is a gesture, its fault, and what is not `SHORT`: the least, or that and the most. */
-const RUNS: ReadonlyArray<
-  readonly [rounds: 2 | 3, ...ReadonlyArray<readonly [string, Fault, Long]>]
-> = [
+const RUNS: ReadonlyArray<readonly [rounds: 2 | 3, ...ReadonlyArray<Row>]> = [
   // A wait after the lift in the last two of three rounds, and under the finger in the last; a stop in each, of which one has no pictures, then none has.
   [
     3,
     [
       "threads open",
-      { move: "if (n > 6 && isPast(60)) work(200)", lift: "await drawn(end, n > 4 ? 200 : 0)" },
-      { fingerMedian: [0, 120], lifted: [0, 50], liftedMedian: 190, liftedEdge: 0, worst: 0 },
+      { move: "if (n > 6 && isPast(60)) work(200)", lift: "await drawn(end, n > 4 ? 400 : 0)" },
+      {
+        fingerMedian: [0, 120],
+        // One round has no work: a busy machine adds to it alone, as 124 ms once.
+        lifted: [0, 200],
+        liftedMedian: 390,
+        liftedFrames: 0,
+        liftedEdge: 0,
+        worst: 0,
+      },
     ],
     [
       "threads close",
@@ -306,19 +317,37 @@ const RUNS: ReadonlyArray<
     ],
     [
       "threads tap",
-      { lift: `unseen(100, 300); ${STOPS}` },
-      { lifted: 0, first: Number.NaN, liftedEdge: Number.NaN, gap: 90, blind: [3, 3] },
+      { lift: `unseen(100, 200); ${STOPS}` },
+      {
+        lifted: 0,
+        first: Number.NaN,
+        liftedEdge: Number.NaN,
+        edgeMedian: Number.NaN,
+        gap: 90,
+        blind: [3, 3],
+      },
     ],
   ],
   // A sheet that stands ten times as long as the finger rested, 8 ms; a finger that does not wait for a page
   // that is busy; a sheet that swings past its place and is whole there too.
   [
-    2,
-    ["threads open", { lift: RESTS }, { lifted: [0, 300], liftedEdge: [40, 300] }],
+    3,
+    [
+      "threads open",
+      { lift: RESTS },
+      { lifted: [0, 300], liftedEdge: [0, 300], edgeMedian: 40, liftedFrames: 0 },
+    ],
     [
       "threads close",
       { move: "if (isPast(270)) work(100)", lift: RESTS },
-      { finger: 0, fingerEdge: 0, lifted: [0, 300], liftedEdge: [40, 300], worst: 0 },
+      {
+        finger: 0,
+        fingerEdge: 0,
+        lifted: [0, 300],
+        liftedEdge: [0, 300],
+        liftedFrames: 0,
+        worst: 0,
+      },
     ],
     ["threads tap", { lift: "await glide([[-30, 500], [end, 900]])" }, {}],
   ],
@@ -409,7 +438,7 @@ const RUNS: ReadonlyArray<
     [
       "threads tap",
       { lift: "if (n === 4) put(id, end); else await glide([[end, 300]])" },
-      { lost: 1 },
+      { lost: 1, blind: [0, 0] },
     ],
   ],
   // A card that freezes past the 600 ms after which a sheet or a card is first looked for.
@@ -419,34 +448,98 @@ const RUNS: ReadonlyArray<
     ["card close", {}, {}],
   ],
 ];
-it.skipIf(!hasBrowser).concurrent.each(RUNS.map((run, n) => [n + 1, run] as const))(
-  "measure.ts tells what the screen draws, run %i",
-  async (_, [rounds, ...run]) => {
-    const only = run[0]![0].split(" ")[0]!;
-    const page = sheetsPage(Object.fromEntries(run.map(([name, fault]) => [name, fault])));
-    const { stdout, stderr } = await measured(page, `--rounds=${rounds}`, `--only=${only} `);
-    expect(stderr).toBe("");
-    const said = run.map(([name, , long]) => {
-      const line = stdout.split("\n").find((one: string) => one.startsWith(name)) ?? "";
-      return Object.entries(PARTS).flatMap(([part, pattern]) => {
-        const text = pattern.exec(line)?.[1];
-        const wanted = Object.entries(long).find(([one]) => one === part)?.[1];
-        if (text === undefined) return wanted === undefined ? [] : [`${name}: no ${part}`];
-        const [least, most] =
-          typeof wanted === "number"
-            ? [wanted, Number.POSITIVE_INFINITY]
-            : (wanted ?? SHORT[part] ?? [0, 50]);
-        const got = Number(text);
-        return (Number.isNaN(least) ? Number.isNaN(got) : got >= least && got <= most)
-          ? []
-          : [`${name}, ${part}: ${text}`];
-      });
+/** What pictures that are missing change in a line; every other part is timed without them. */
+const PICTURED = ["first", "fingerEdge", "liftedEdge", "edgeMedian", "lost", "blind", "again"];
+/**
+ * Of these rows the ones to measure again: more rounds went blind than was planted, as they do on a busy
+ * machine. Anything else that was not planted fails at once, and so does one still blind the last time.
+ */
+const stillBlind = (stdout: string, rows: ReadonlyArray<Row>, isLast: boolean) => {
+  const lines = rows.map((row) => {
+    const [name, , long] = row;
+    const isPlantedBlind = Number.isNaN(long.liftedEdge);
+    const line = stdout.split("\n").find((one) => one.startsWith(name)) ?? "";
+    const wrong = Object.entries(PARTS).flatMap(([part, pattern]) => {
+      // The one part whose none is not printed.
+      const text = pattern.exec(line)?.[1] ?? (part === "blind" ? "0" : undefined);
+      const wanted = Object.entries(long).find(([one]) => one === part)?.[1];
+      if (text === undefined) return wanted === undefined ? [] : [{ part, says: `no ${part}` }];
+      const [least, most] =
+        typeof wanted === "number"
+          ? [wanted, Number.POSITIVE_INFINITY]
+          : (wanted ?? SHORT[part] ?? [0, 50]);
+      const got = Number(text);
+      return (Number.isNaN(least) ? Number.isNaN(got) : got >= least && got <= most)
+        ? []
+        : [{ part, says: `${part}: ${text}` }];
     });
-    expect(said.flat(), stdout).toEqual([]);
-    const isAnyBlind = run.some(([, , long]) => Number.isNaN(long.liftedEdge));
-    expect(stdout.includes("Measure again: no round saw enough")).toBe(isAnyBlind);
-  },
-);
+    if (line.includes("Measure again: no round saw enough") !== isPlantedBlind)
+      wrong.push({ part: "again", says: "whether to measure again" });
+    const isBlind =
+      !isPlantedBlind && Number(PARTS.blind.exec(line)?.[1] ?? 0) > (long.blind ?? BLIND)[1];
+    const others = isBlind ? wrong.filter(({ part }) => !PICTURED.includes(part)) : wrong;
+    return { row, isBlind, wrong: others.map(({ says }) => `${name}, ${says}`) };
+  });
+  const wrong = lines.flatMap((line) => line.wrong);
+  expect(wrong, [...wrong, stdout].join("\n")).toEqual([]);
+  const blind = lines.filter(({ isBlind }) => isBlind).map(({ row }) => row);
+  if (isLast && blind.length > 0)
+    throw new Error(`The machine is too busy: too few pictures each time.\n${stdout}`);
+  return blind;
+};
+
+const TIMES = [1, 2, 3];
+const left = new Set(RUNS.flatMap(([, ...rows]) => rows));
+// Three tests and not one that measures three times: a test has 60 s, a run takes half of that.
+describe.each(TIMES)("measure.ts tells what the screen draws, time %i,", (time) => {
+  // Again, they go one by one: two at once keep each other's pictures waiting.
+  it.skipIf(!hasBrowser).each(RUNS.map((run, n) => [n + 1, run] as const))(
+    "run %i",
+    { concurrent: time === 1 },
+    async (_, [rounds, ...all]) => {
+      const rows = all.filter((row) => left.has(row));
+      if (rows.length === 0) return;
+      for (const row of rows) left.delete(row);
+      const only = all[0]![0].split(" ")[0]!;
+      const page = sheetsPage(Object.fromEntries(all.map(([name, fault]) => [name, fault])));
+      const { stdout, stderr } = await measured(page, `--rounds=${rounds}`, `--only=${only} `);
+      expect(stderr).toBe("");
+      for (const row of stillBlind(stdout, rows, time === TIMES.at(-1))) left.add(row);
+    },
+  );
+});
+
+/** A tap's line, by its wait after the lift and how many of its three rounds went blind. */
+const tapLine = (wait: number, blind: number) => {
+  const edge = blind >= 3 ? "NaN / NaN" : "0 / 0";
+  return (
+    `threads tap the screen drew 20 / 20 in the 400 ms after the lift, longest wait ${wait} / ${wait} ms; ` +
+    `in pictures the sheet's edge first moved after ${edge} ms, then stood still for ${edge} ms after the lift, ` +
+    `longest gap between two pictures 90 ms (${blind} of 3 rounds left out: too few pictures)` +
+    (blind >= 3 ? ". Measure again: no round saw enough" : "")
+  );
+};
+const PLANTED: Long = {
+  first: Number.NaN,
+  liftedEdge: Number.NaN,
+  edgeMedian: Number.NaN,
+  blind: [3, 3],
+};
+it.each<readonly [string, Long, string, boolean, boolean | string]>([
+  ["one round too few is seen", {}, tapLine(17, 1), false, false],
+  ["two are measured again", {}, tapLine(17, 2), false, true],
+  ["so are all", {}, tapLine(17, 3), false, true],
+  ["but not for ever", {}, tapLine(17, 3), true, "The machine is too busy"],
+  ["another difference fails", {}, tapLine(217, 0), false, "threads tap, lifted: 217"],
+  ["also beside too few", {}, tapLine(217, 3), false, "threads tap, lifted: 217"],
+  ["what is planted blind is seen", PLANTED, tapLine(17, 3), true, false],
+  ["and fails where more rounds are", PLANTED, tapLine(17, 4), false, "threads tap, blind: 4"],
+  ["or where it saw", PLANTED, tapLine(17, 1), false, "threads tap, blind: 1"],
+])("the rows above, too few pictures: %s", (_, long, line, isLast, wanted) => {
+  const judge = () => stillBlind(line, [["threads tap", {}, long]], isLast).length > 0;
+  if (typeof wanted === "string") expect(judge).toThrow(wanted);
+  else expect(judge()).toBe(wanted);
+});
 
 it("measure.ts refuses an --only that no gesture starts with", () => {
   const { status, stderr } = run(["a-build", "--only=cart"]);
