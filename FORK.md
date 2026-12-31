@@ -4111,16 +4111,27 @@ is not Safari: what only a device can show is in each item.
   Numbers, on a production build as full as the owner's with the processor slowed four times
   (`scripts/fork/measure.ts`, 6 rounds twice, `c55a47fdb17` → this, the two medians, "Panel
   animations" at 0). The first frame after the finger's first move or the click: the threads by a
-  swipe 59 to 70 → 20 to 28 ms, by their button 100 to 113 → 28 to 30; the panel by a swipe 192 to
-  225 → 84 to 85, by its button 195 to 229 → 70 to 74. The worst frame: the threads' button 100 to
-  113 → 47 to 49, the panel's swipe 192 to 225 → 122 to 138, its button 195 to 229 → 70 to 73, the
-  threads' close 82 to 85 → 52 to 56, the panel's 63 to 69 → 42 to 44; the threads' swipe 59 to 70 →
-  99 to 103, worse: the sheet wakes at the deciding move, in the frame after the first, where a
-  wake at every landing made each tap and each scroll's start pay for it. The closes' first frame is
-  as it was (5 to 9 ms, or about 30 where the frame falls late). Elements restyled in all: the
-  threads' swipe 1,685 → 1,490, their close 1,666 → 960, the panel's button 3,120 → 1,855, its close
-  1,444 → 762; the panel's swipe 3,190 → 3,565, more. A tap on the page restyles 90 elements before
-  and now and draws in 10 → 8 ms; a scroll's start 282 before and now, in 7 → 13.
+  swipe 50 to 65 → 21 ms, by their button 91 to 95 → 23 to 24; the panel by a swipe 157 to 159 → 65
+  to 71, by its button 174 to 181 → 60. The closes' first frame is as it was (5 to 7 ms, or about
+  32 where the frame falls late). Elements restyled in all: the threads' swipe 1,689 → 1,490, their
+  close 1,668 → 961, the panel's button 3,120 → 1,855, its close 1,447 → 720; the panel's swipe
+  3,194 → 3,570, more. A tap on the page restyles 90 elements before and now and draws in 11 ms
+  before and now; a scroll's start 282, in 8.
+
+  What the screen draws (the browser's `DrawFrame`, a scratch script, 6 rounds). In the 400 ms
+  after the finger lets go: the threads' swipe 7 frames with a wait of 171 to 199 ms between two →
+  18 to 23 frames, the longest wait 25 to 29 ms; the panel's 4 to 5 frames and 197 to 223 ms → 13
+  to 23 and 25 to 32; the closes 5 to 11 frames → 15 to 24, the wait about 30 ms as it was. Under
+  the finger the longest wait is 34 to 42 ms before and 34 to 41 now, for each of the four.
+
+  `measure.ts`'s "worst" is the page's thread, not the screen: the threads' button 91 to 95 → 38 ms,
+  the panel's swipe 157 to 159 → 103 to 105, its button 174 to 181 → 60, the threads' close 65 to 69
+  → 45 to 48, the panel's 55 to 58 → 35 to 36; the threads' swipe 50 to 65 → 78 to 86, longer. That
+  one is a single task after the finger lets go, in which the sidebar opens its sheet (about 1,185
+  elements restyled, and React); the glide runs off the page's thread through it, as the frames
+  above show. Leaving the threads' sheet drawn at all times (no `content-visibility`, a layer of
+  its own) took the wake off the first move and left this task as long as it was, with a longer
+  wait under the finger (45 to 49 ms): not taken.
 
   The panel restyles whole at each node put into it or taken out, about 850 elements a time: at its
   button's click (the chat puts the panel's controls in) and a frame later (Base UI's focus guards
