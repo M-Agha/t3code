@@ -77,9 +77,12 @@ interface Changes {
 /** The brackets that end a subject: its own number in the last, and before it those that a revert names. */
 const ENDING = /(?: \((?:#\d+(?:, )?)+\))+$/;
 const numbersIn = (subject: string): string[] => ENDING.exec(subject)?.[0].match(/#\d+/g) ?? [];
-/** Those a revert takes back, and its own: also in GitHub's quotes, or one that stands before its words. */
+/**
+ * Those a revert takes back, and its own: also at the end of what GitHub quotes, or one that stands before
+ * its words. In a revert of a revert the last quote alone hides them, and what the first took back stays.
+ */
 const namedIn = (subject: string): string[] => [
-  ...numbersIn(subject.replaceAll('"', "")),
+  ...numbersIn(subject.replace(/"(?=[^"]*$)/, "")),
   ...(/(?<=^ revert(?:\([^)]*\))?!?: )#\d+(?= \()/i.exec(subject) ?? []),
 ];
 const commitsOf = (range: string): Commit[] =>

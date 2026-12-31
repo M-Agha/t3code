@@ -320,6 +320,7 @@ reasons are the ones they accepted.
 | `(fork) changes: an agent's line has words, and a heading no claim of its own`                        | Merging upstream              |
 | `(fork) trial: a build that lost messages fails, and one that hides what T3 hides does not`           | Merging upstream              |
 | `(fork) changes: a revert in GitHub's form is paired, and no form of a link passes`                   | Merging upstream              |
+| `(fork) changes: a revert of a revert in GitHub's form leaves the first change in`                    | Merging upstream              |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.

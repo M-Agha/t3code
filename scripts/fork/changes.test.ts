@@ -218,14 +218,22 @@ it("pairs a revert in GitHub's form, and one whose number stands first", () => {
       ["feat(web): still in (#60)", "apps/web/src/d.ts"],
       ["revert(web): the hover change from #60 (#61)", "apps/web/src/d2.ts"],
       ["revert: #60 left a gap (#62)", "apps/web/src/d3.ts"],
+      ["feat(web): back in (#70)", "apps/web/src/e.ts"],
+      ['Revert "feat(web): back in (#70)" (#71)', "apps/web/src/e2.ts"],
+      ['Revert "Revert "feat(web): back in (#70)" (#71)" (#72)', "apps/web/src/e3.ts"],
     ]);
     const { groups } = read(repo).list(from, "fork/main");
     expect(groups).toMatchObject({
-      "New / the app": ["Still in"],
+      "New / the app": ["Back in", "Still in"],
       "Taken back / general": ["#60 left a gap"],
       "Taken back / the app": ["The hover change from #60"],
-      "Added and taken back again / the app": ["First", "Quoted", "Quoted"],
-      "Added and taken back again / general": ["#50 (the first one)", "Light mode", "Light mode"],
+      "Added and taken back again / the app": ["Back in", "First", "Quoted", "Quoted"],
+      "Added and taken back again / general": [
+        "Revert &#34;feat(web): back in (#70)&#34;",
+        "#50 (the first one)",
+        "Light mode",
+        "Light mode",
+      ],
     });
   });
 });
