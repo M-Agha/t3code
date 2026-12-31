@@ -6660,4 +6660,5 @@ A test marked "(gone at 6872)" has since been removed or renamed by upstream; it
   file past the first batch" (new in 7058) gives its waits Vitest's default of one second. On a busy Mac
   it fails on 04a2fa0b328 and on the gliding sheets' head 3a79a847ac7 alike, 4 of 6 runs each, and it failed once on
   GitHub on each; with waits of ten seconds it passed 5 of 5 on each. No edit of ours in it: the older
-  Nightlies that the surface check replays lack the case, so any edit costs a conflict with each.
+  Nightlies that the surface check replays lack the case, so any edit costs a conflict with each. Since
+  7085 upstream's #70144 waits for the scroll event: a failure there is to be looked at anew.
