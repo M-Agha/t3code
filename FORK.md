@@ -257,6 +257,7 @@ reasons are the ones they accepted.
 | `(fork) phone: a real key after a finger shows the focus again, and a still page stops the measuring` | Tundra on the phone           |
 | `(fork) test: a sheet that a key closes leaves the focus nowhere, too`                                | Tundra on the phone           |
 | `(fork) phone: each search after a lost control knows its own area`                                   | Tundra on the phone           |
+| `(fork) settings: search finds our rows by a heading among their own words`                           | Workflow notifications        |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -3090,8 +3091,9 @@ Thread notifications.
   `startGuideRunNotifications` in `AppNotifications`; `appInit.tsx` before 6253); `useWorkflowEnvironmentIds.ts` (`export` on
   `workflowEnvironmentIdsAtom`); the setting in `packages/contracts/src/settings.ts` (the schema,
   right after `notificationsOnlyWhenNeeded` (since 6559; beside `inAppNotificationsEnabled` before); since 6145 upstream derives `ClientSettingsPatch` from it) and its tests in `settings.fork.test.ts` and
-  `DesktopClientSettings.fork.test.ts`; `settingsSearch.ts` (the `workflow-notifications` entry, and since 6992 its place under the heading,
-  with the phone alerts': `settingsSearch.fork.test.ts` reads the rows from the panels) and
+  `DesktopClientSettings.fork.test.ts`; `settingsSearch.ts` (the `workflow-notifications` entry; since 6992 upstream finds a row by its
+  heading through a list of its own, so our rows under Notifications, the phone alerts' too, carry the
+  heading in their own terms instead: `settingsSearch.fork.test.ts` reads the rows from the panels) and
   `SettingsPanels.tsx` (the row after upstream's `notifications-only-when-needed` row, which since 6559
   follows `<NotificationSettings />` and belongs with it; the fork's row calls
   `askWorkflowNotificationPermission`, and the setting in

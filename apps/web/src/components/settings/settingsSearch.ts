@@ -928,34 +928,37 @@ const SETTINGS_ROWS = [
     title: msg("Alerts on this device"),
     to: "/settings/general",
     phoneAlertsOnly: true,
-    searchTerms: [msg("push notification phone ipad alert closed background home screen")],
+    searchTerms: [
+      msg("Notifications"),
+      msg("push notification phone ipad alert closed background home screen"),
+    ],
   },
   {
     id: "phone-alerts-finished",
     title: msg("Also when a run finishes"),
     to: "/settings/general",
     phoneAlertsOnly: true,
-    searchTerms: [msg("push notification phone finished completed")],
+    searchTerms: [msg("Notifications"), msg("push notification phone finished completed")],
   },
   {
     id: "phone-alerts-others",
     title: msg("Turn off alerts on my other devices"),
     to: "/settings/general",
-    searchTerms: [msg("push notification phone lost device remove other")],
+    searchTerms: [msg("Notifications"), msg("push notification phone lost device remove other")],
   },
   {
     id: "phone-alerts-test",
     title: msg("Send a test alert"),
     to: "/settings/general",
     phoneAlertsOnly: true,
-    searchTerms: [msg("push notification phone test")],
+    searchTerms: [msg("Notifications"), msg("push notification phone test")],
   },
   // Fork-only.
   {
     id: "workflow-notifications",
     title: msg("Workflow notifications"),
     to: "/settings/general",
-    searchTerms: [msg("notification toast banner workflow question ask run")],
+    searchTerms: [msg("Notifications"), msg("notification toast banner workflow question ask run")],
   },
   {
     id: "notifications-only-when-needed",
@@ -1894,12 +1897,6 @@ const SETTINGS_SUBSECTIONS = {
       "notifications-only-when-needed",
       "in-app-notifications",
       "host-request-notifications",
-      // Fork-only rows under the same heading.
-      "workflow-notifications",
-      "phone-alerts",
-      "phone-alerts-finished",
-      "phone-alerts-others",
-      "phone-alerts-test",
     ],
   },
   sidebar: {
