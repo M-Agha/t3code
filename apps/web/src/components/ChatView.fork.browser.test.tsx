@@ -4083,7 +4083,12 @@ it("a setting found from the phone's list has the focus and its highlight; a det
   await using view = await openSecondThreadForSettings(PHONE);
   await act(() => view.app.router.navigate({ to: "/settings" }));
   await page.getByRole("combobox", { name: "Search settings" }).fill("thread groups");
-  await page.getByRole("option", { name: /Thread groups/ }).click();
+  const found = page.getByRole("option", { name: /Thread groups/ });
+  // The list's text is a size up too: a setting's name, and its section's.
+  const size = (of: Element) => getComputedStyle(of).fontSize;
+  expect(size(found.getByText("Thread groups", { exact: true }).element())).toBe("16px");
+  expect(size(found.getByText("Labs", { exact: true }).element())).toBe("14px");
+  await found.click();
   await vi.waitFor(() => expect(view.at()).toBe("/settings/labs"));
   await vi.waitFor(() => {
     const target = document.activeElement;

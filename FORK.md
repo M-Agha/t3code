@@ -298,6 +298,7 @@ reasons are the ones they accepted.
 | `(fork) test: a glide that starts with its frame passes, however the browser rounds`                  | Tundra on the phone           |
 | `(fork) about: upstream's version title is upstream's again, and ours stands around it`               | The official app              |
 | `(fork) phone: the settings list leaves the settings page's own lines, for a file of ours`            | Tundra on the phone           |
+| `(fork) test: the text a search in the phone's settings list finds is a size up`                      | Tundra on the phone           |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
