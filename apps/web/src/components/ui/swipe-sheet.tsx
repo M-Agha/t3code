@@ -4,11 +4,14 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { Drawer } from "@base-ui/react/drawer";
 import {
+  Activity,
   type ComponentProps,
   type CSSProperties,
   createContext,
+  type RefObject,
   type TouchEvent as ReactTouchEvent,
   use,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -20,12 +23,24 @@ import { focusOptions, focusRaisesKeyboardQuery } from "~/lib/focusKeyboard";
 import { cn } from "~/lib/utils";
 import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
 import {
+  afterFrame,
+  endLanding,
   endPull,
   followPull,
+  followDim,
+  glideByPress,
+  glidesByPress,
+  glideClosed,
+  hearFinger,
+  KEPT_MARK,
+  landByPress,
+  markOut,
   ownsFinger,
   type PullPhase,
   releasePointer,
+  restKept,
   type SwipeSide,
+  useKeptShown,
   usePulledPopup,
   usePullPhase,
   useSheetUndecided,
@@ -33,6 +48,8 @@ import {
 
 /** The edge the enclosing sheet can be swiped to, or null where it is upstream's plain sheet. */
 const SwipeSideContext = createContext<SwipeSide | null>(null);
+/** Whether the enclosing sheet makes none of what it holds while closed (`restsClosed`). */
+const RestsClosedContext = createContext(false);
 
 /**
  * The side when the sheet mounts on a touch screen, else null. Read once: the swipe is another root
@@ -55,26 +72,61 @@ function SwipeRoot<Payload>({
   // are by default, the owner takes the panel off the page at once, under the finger.
   const [leaving, setLeaving] = useState<Drawer.Root.ChangeEventDetails | null>(null);
   if (leaving && !open) setLeaving(null);
+  // What Base UI is told: on a touch screen a frame behind the sheet's owner. A button, Back or Escape
+  // sends the sheet on its glide first, and what opening or closing costs the page comes behind it.
+  const [told, setTold] = useState(open);
+  // A sheet swiped closed has slid out before its owner heard: nothing is left to wait a frame for.
+  if (leaving && !open && told) setTold(false);
+  const coarsePointer = useMediaQuery({ pointer: "coarse" });
+  const pressedFrom = useRef<PressedFrom | null>(null);
+  const glides = coarsePointer && open !== undefined;
+  const waits = glides && told !== open && glidesByPress(side, open);
+  // Nothing to glide (a sheet not drawn ahead, reduced motion): Base UI hears at once, as on a desktop.
+  if (glides && told !== open && !waits) setTold(open);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the browser's own animation, then waits a frame for it: neither has a React event
+  useLayoutEffect(() => {
+    if (!waits) return;
+    pressedFrom.current = { ...focusNow(), open };
+    glideByPress(side, open);
+    // Not taken back if the owner changes its mind within the frame: this runs again from there.
+    afterFrame(() => {
+      if (open) landByPress(side);
+      setTold(open);
+    });
+  }, [waits, open, side]);
+  const shown = waits ? told : open;
   return (
     <SwipeSideContext value={side}>
-      <Drawer.Root
-        {...props}
-        open={open && !leaving}
-        swipeDirection={side}
-        onOpenChange={(next, eventDetails) => {
-          if (eventDetails.reason !== "swipe") return onOpenChange?.(next, eventDetails);
-          // Android and iOS take a finger over for their own edge gesture with a touchcancel, which
-          // Base UI ends like a release: the sheet would close and Back would then leave the page.
-          if (eventDetails.event.type === "touchcancel") return eventDetails.cancel();
-          countUse("phone-sheet-swipe");
-          setLeaving(eventDetails);
-        }}
-        onOpenChangeComplete={(next) => {
-          if (leaving) onOpenChange?.(false, leaving);
-          if (!next) endPull(side);
-          onOpenChangeComplete?.(next);
-        }}
-      />
+      <PressedFromContext value={pressedFrom}>
+        <Drawer.Root
+          {...props}
+          open={shown && !leaving}
+          swipeDirection={side}
+          onOpenChange={(next, eventDetails) => {
+            if (eventDetails.reason !== "swipe") {
+              // Escape, a tap beside, its own button: the glide first, the owner hears a frame later.
+              if (next || !open || !glideByPress(side, false))
+                return onOpenChange?.(next, eventDetails);
+              return void afterFrame(() => onOpenChange?.(next, eventDetails));
+            }
+            // Android and iOS take a finger over for their own edge gesture with a touchcancel, which
+            // Base UI ends like a release: the sheet would close and Back would then leave the page.
+            if (eventDetails.event.type === "touchcancel") return eventDetails.cancel();
+            countUse("phone-sheet-swipe");
+            // The glide first, then what the close costs the page.
+            glideClosed(side, eventDetails.event.timeStamp);
+            afterFrame(() => setLeaving(eventDetails));
+          }}
+          onOpenChangeComplete={(next) => {
+            if (leaving) onOpenChange?.(false, leaving);
+            if (!next) endPull(side);
+            if (!next) restKept(side);
+            else markOut(side);
+            if (next) endLanding(side);
+            onOpenChangeComplete?.(next);
+          }}
+        />
+      </PressedFromContext>
     </SwipeSideContext>
   );
 }
@@ -89,7 +141,18 @@ function isTaken(event: ReactTouchEvent<HTMLElement>): boolean {
   return false;
 }
 
+/**
+ * What dims the page behind a sheet on a touch screen: the strength sheet.tsx gives its backdrop, which
+ * Base UI draws for no sheet here (each is nested in the page's own dialog root). No blur: it would be
+ * drawn anew at every frame the sheet moves.
+ */
+const DIM_CLASS =
+  "pointer-events-none absolute inset-0 bg-background/60 opacity-0 in-data-open:opacity-100";
+
 function SwipeViewport(props: Drawer.Viewport.Props) {
+  const side = use(SwipeSideContext);
+  const coarsePointer = useMediaQuery({ pointer: "coarse" });
+  const dims = coarsePointer ? side : null;
   return (
     <Drawer.Viewport
       {...props}
@@ -97,13 +160,25 @@ function SwipeViewport(props: Drawer.Viewport.Props) {
       // goes sideways (a terminal scrolls by its own moves, which Base UI does not see), and a mouse
       // or a pen, which select text, never swipe.
       data-base-ui-swipe-ignore="y"
-      render={({ onTouchStart, ...viewport }) => (
+      // Not `hidden`: a closed sheet is kept drawn. It takes no pointer: Base UI's style.
+      render={({ onTouchStart, hidden: _hidden, children, ...viewport }, { nested }) => (
         <div
           {...viewport}
           onTouchStart={(event) => {
             if (!isTaken(event)) onTouchStart?.(event);
           }}
-        />
+        >
+          {/* A sheet that is not nested has Base UI's backdrop, which follows the finger itself. */}
+          {dims && nested ? (
+            <div
+              aria-hidden
+              data-slot="sheet-dim"
+              ref={(element) => (element ? followDim(dims, element) : undefined)}
+              className={DIM_CLASS}
+            />
+          ) : null}
+          {children}
+        </div>
       )}
     />
   );
@@ -114,6 +189,19 @@ const visibleSize = () => {
   const { width = 0, height = 0, scale = 1 } = window.visualViewport ?? {};
   return { width: Math.round(width * scale), height: height * scale };
 };
+/** What has the focus, where, and how much of the page shows: what a sheet goes back to as it closes. */
+const focusNow = () => ({
+  element: document.activeElement,
+  path: window.location.pathname,
+  ...visibleSize(),
+});
+/**
+ * The same as a press sent the sheet on its glide, in or out (`open`). Base UI asks a frame later. By
+ * then the button pressed has lost the focus where the page leaves it out beside its open sheet, and
+ * a closing press may have sent it on: upstream's close of the panel asks it for the chat.
+ */
+type PressedFrom = ReturnType<typeof focusNow> & { readonly open: boolean };
+const PressedFromContext = createContext<RefObject<PressedFrom | null> | null>(null);
 /** As softwareKeyboard.ts: a browser's own bars are lower, every keyboard is higher. */
 const KEYBOARD_HEIGHT = 150;
 
@@ -127,18 +215,26 @@ function SwipePopup({
 }) {
   const popup = useRef<HTMLElement>(null);
   const phase = usePulledPopup(side, popup);
+  const restsClosed = use(RestsClosedContext);
+  const isShown = useKeptShown(side);
   const isUndecided = useSheetUndecided(side);
   const raisesKeyboard = useMediaQuery(focusRaisesKeyboardQuery());
-  const before = useRef<{ element: Element | null; path: string } & ReturnType<typeof visibleSize>>(
-    { element: null, path: "", width: 0, height: 0 },
-  );
+  const pressedFromRef = use(PressedFromContext);
+  const before = useRef<ReturnType<typeof focusNow>>({
+    element: null,
+    path: "",
+    width: 0,
+    height: 0,
+  });
   /**
    * What had the focus before, if anything had: Base UI goes on to whatever had it last. On a phone a
    * text field only if the keyboard went down since: it would come up for someone who was not typing.
    */
   const focusBefore = () => {
     const { element, path, width, height } = before.current;
-    const active = document.activeElement;
+    const pressed = pressedFromRef?.current;
+    if (pressedFromRef) pressedFromRef.current = null;
+    const active = pressed?.open === false ? pressed.element : document.activeElement;
     if (active !== document.body && !popup.current?.contains(active)) return false;
     if (!(element instanceof HTMLElement) || element === document.body) return false;
     if (!raisesKeyboard || !isEditableFocused(element)) {
@@ -166,11 +262,9 @@ function SwipePopup({
         phase ? cn(className, PULLED_CLASS[phase], PULLED_POPUP_CLASS[side][phase]) : className
       }
       initialFocus={() => {
-        before.current = {
-          element: document.activeElement,
-          path: window.location.pathname,
-          ...visibleSize(),
-        };
+        const pressed = pressedFromRef?.current;
+        before.current = pressed?.open ? pressed : focusNow();
+        if (pressedFromRef) pressedFromRef.current = null;
         // A finger may still let it go: the message box would lose the focus, the phone its keyboard.
         if (isUndecided) return false;
         // The first control, as in the plain sheet. Not where that may be a text field; and there an
@@ -180,10 +274,51 @@ function SwipePopup({
       }}
       finalFocus={focusBefore}
       // No CloseOnBack: the drawer holds Android's close watcher itself.
-      render={(popup, { swiping }) => <ReleasesDrags {...popup} swiping={swiping} />}
+      render={({ hidden, children, ...popup }, { swiping }) => {
+        const rests = restsClosed && hidden === true && !isShown;
+        return (
+          <ReleasesDrags
+            {...popup}
+            onTouchStartCapture={(event) => hearFinger(side, event.nativeEvent)}
+            {...(hidden === true ? keptReady(side, popup.className) : {})}
+            swiping={swiping}
+          >
+            {restsClosed ? (
+              // Made ahead at low priority, with no effect running: nothing in it subscribes, asks,
+              // counts or takes the focus until a finger or its button shows it.
+              <Activity mode={rests ? "hidden" : "visible"}>{children}</Activity>
+            ) : (
+              children
+            )}
+          </ReleasesDrags>
+        );
+      }}
     />
   );
 }
+
+/**
+ * A closed sheet stays drawn, beside the page, where `hidden` took it off (swipe-open.ts). To
+ * everything but a finger's swipe it is as gone as before: nothing in it takes the focus, a key, a
+ * pointer or a screen reader (`inert`), and it is no dialog to whoever looks for an open one.
+ */
+const keptReady = (side: SwipeSide, className: string | undefined) => ({
+  [KEPT_MARK]: "",
+  inert: true,
+  "aria-hidden": true,
+  role: undefined,
+  "aria-modal": undefined,
+  className: cn(className, KEPT_CLASS[side]),
+});
+// `pointer-events-auto`: Base UI gives a closed sheet's viewport none, which the whole sheet would
+// inherit and restyle for as it opens, under its glide. Not important: a glide let go of is an
+// animation, which an important rule overrides. By two attributes: Base UI leaves
+// `data-swipe-dismiss` on a sheet swiped closed, and that rule's place (POPUP_SIDE_CLASS) has one.
+const KEPT_CLASS: Record<SwipeSide, string> = {
+  left: "pointer-events-auto translate-none! opacity-100! transition-none! data-kept-ready:data-closed:[transform:translateX(calc((var(--kept-pull,0)-1)*100%))]",
+  right:
+    "pointer-events-auto translate-none! opacity-100! transition-none! data-kept-ready:data-closed:[transform:translateX(calc((1-var(--kept-pull,0))*100%))]",
+};
 
 /**
  * A browser that scrolls with a finger cancels its pointer, which ends the row drags and presses
@@ -225,23 +360,27 @@ const PULLED_CLASS: Record<PullPhase, string> = {
   following: "transition-none!",
   opening: "duration-[calc(var(--pull-rest,1)*var(--sheet-duration,200ms))]! ease-out",
   closing: "ease-out",
+  landing: "transition-none!",
 };
 const PULLED_POPUP_CLASS: Record<SwipeSide, Record<PullPhase, string>> = {
   left: {
     following: "translate-none! opacity-100! [transform:translateX(calc((var(--pull,0)-1)*100%))]!",
     opening: "translate-none! opacity-100! [transform:translateX(0)]!",
     closing: "translate-none! opacity-100! [transform:translateX(-100%)]!",
+    landing: "translate-none! opacity-100!",
   },
   right: {
     following: "translate-none! opacity-100! [transform:translateX(calc((1-var(--pull,0))*100%))]!",
     opening: "translate-none! opacity-100! [transform:translateX(0)]!",
     closing: "translate-none! opacity-100! [transform:translateX(100%)]!",
+    landing: "translate-none! opacity-100!",
   },
 };
 const PULLED_BACKDROP_CLASS: Record<PullPhase, string> = {
   following: "opacity-[var(--pull,0)]!",
   opening: "opacity-100!",
   closing: "opacity-0!",
+  landing: "opacity-100!",
 };
 
 /** What sheet.tsx passes the two parts that animate: a class list and a style, never a function. */
@@ -281,11 +420,22 @@ type RootProps<Payload> = Omit<Dialog.Root.Props<Payload>, "handle" | "onOpenCha
    * keeps the content while it closes otherwise.
    */
   swipeToClose?: SwipeSide;
+  /**
+   * Closed, the sheet is there for a finger but what it holds is neither drawn
+   * nor running (React's `Activity`, hidden). For a sheet whose owner mounts it ahead.
+   */
+  restsClosed?: boolean;
 };
 
-function SheetRoot<Payload>({ swipeToClose, ...props }: RootProps<Payload>) {
+function SheetRoot<Payload>({ swipeToClose, restsClosed = false, ...props }: RootProps<Payload>) {
   const swipeSide = useSwipeSideOnTouch(swipeToClose);
-  if (swipeSide) return <SwipeRoot {...props} side={swipeSide} />;
+  if (swipeSide) {
+    return (
+      <RestsClosedContext value={restsClosed}>
+        <SwipeRoot {...props} side={swipeSide} />
+      </RestsClosedContext>
+    );
+  }
   return (
     <SwipeSideContext value={null}>
       <Dialog.Root {...props} />

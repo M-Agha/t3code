@@ -1,12 +1,28 @@
 // Fork (Tundra on the phone): upstream's right panel, which Back and a navigation close on a touch
 // screen, as a sheet and maximized alike. FORK.md, "Back closes an open sheet".
 import { useRouter } from "@tanstack/react-router";
-import { type ComponentProps, useEffect, useEffectEvent } from "react";
+import { type ComponentProps, memo, useEffect, useEffectEvent } from "react";
 
 import { isSheetStep, useBackClosesSheet } from "../../hooks/useBackClosesSheet";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useRightPanelSheetLayout } from "../../hooks/useRightPanelSheetLayout";
+import { useSheetOut } from "../ui/swipe-open";
 import { ChatRightPanel } from "./ChatRightPanel";
+
+export { useForkPanelPresence } from "./useForkPanelPresence";
+
+/**
+ * What may be made while the panel is closed, by the tab that would show: the
+ * tabs that only draw. A terminal, a browser, a device, a side chat or a diff starts work by being
+ * there (a frame loads its page even hidden), so those are made once the panel is open.
+ */
+const MADE_AHEAD: ReadonlySet<string> = new Set([
+  "decisions",
+  "parked",
+  "artifacts",
+  "files",
+  "file",
+]);
 
 export const ForkChatRightPanel = (props: ComponentProps<typeof ChatRightPanel>) => {
   // Where the panel is a sheet, or drawn inline because it is maximized: it covers the chat either way,
@@ -16,8 +32,31 @@ export const ForkChatRightPanel = (props: ComponentProps<typeof ChatRightPanel>)
   const open = props.open === true && coversChat;
   useBackClosesSheet(open, props.onCloseSheet, "right");
   useCloseOnNavigation(open, props.onCloseSheet);
-  return <ChatRightPanel {...props} />;
+  const showing = props.surfaces.find(({ id }) => id === props.activeSurfaceId);
+  // Closed, and out of sight: a sheet a button sent out shows what it held until it is gone.
+  const isOut = useSheetOut("right");
+  const isAway = props.open !== true && !isOut;
+  const isMade = !isAway || !showing || MADE_AHEAD.has(showing.kind);
+  return (
+    <HeldPanel {...props} rests={coversChat && isAway} isMade={isMade}>
+      {isMade ? props.children : null}
+    </HeldPanel>
+  );
 };
+/** What decides the look of a closed panel made ahead. Not its handlers: nothing in it is pressed. */
+const SHOWN_BY = [
+  "threadRef",
+  "sheet",
+  "maximized",
+  "surfaces",
+  "selectionScope",
+  "environmentId",
+  "activeSurfaceId",
+  "pendingSurfaceIds",
+  "terminalLabelsById",
+  "workspaceLayoutElement",
+  "widthStorageKey",
+] as const satisfies ReadonlyArray<keyof ComponentProps<typeof ChatRightPanel>>;
 
 /**
  * On a touch screen a navigation closes the panel over the chat; another sheet's own step is none. A
@@ -36,4 +75,36 @@ const useCloseOnNavigation = (open: boolean, close: () => void) => {
       if (!isSheetStep(location.state)) onNavigation();
     });
   }, [active, router]);
+};
+
+/**
+ * A closed panel takes no part in what the chat does. The chat renders at every
+ * key, with handlers made anew, and would render the closed sheet's shell with it; so while it rests
+ * closed the panel is left as it was, until what it would show changes.
+ */
+const HeldPanel = memo(
+  ({
+    rests: _rests,
+    isMade: _isMade,
+    ...props
+  }: ComponentProps<typeof ChatRightPanel> & { rests: boolean; isMade: boolean }) => (
+    <ChatRightPanel {...props} />
+  ),
+  (was, next) =>
+    was.rests &&
+    next.rests &&
+    was.isMade === next.isMade &&
+    SHOWN_BY.every((name) => isSame(was[name], next[name])),
+);
+/** The same thing, or one made anew of the same parts: the chat builds some of these at every render. */
+const isSame = (was: unknown, next: unknown): boolean => {
+  if (Object.is(was, next)) return true;
+  if (typeof was !== "object" || typeof next !== "object" || was === null || next === null) {
+    return false;
+  }
+  const keys = Object.keys(was);
+  return (
+    keys.length === Object.keys(next).length &&
+    keys.every((key) => Object.is(Reflect.get(was, key), Reflect.get(next, key)))
+  );
 };

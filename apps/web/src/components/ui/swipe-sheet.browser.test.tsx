@@ -9,8 +9,11 @@ import {
   DESKTOP,
   emulateDevice,
   emulateIpadMouse,
+  isSheetClosed,
   PHONE,
+  sheetMotion,
   swipe,
+  tap,
   undoneByTestEnd,
 } from "../../../test/touchDevice";
 import { takeUses } from "../../forkUse";
@@ -168,7 +171,7 @@ it.each(["plain", "list"])("follows the finger and closes past the middle (%s)",
     },
   });
   await vi.waitFor(() => expect(sheet.onClose.mock.calls).toEqual([["swipe"]]));
-  await vi.waitFor(() => expect(sheet.popup.hidden).toBe(true));
+  await vi.waitFor(() => expect(isSheetClosed(sheet.popup)).toBe(true));
 
   await sheet.openAgain();
 });
@@ -334,14 +337,27 @@ it("springs back when the system takes the finger over", async () => {
   expect(takeUses()).toEqual([]);
 });
 
-/** The transition of a property now running on a part of the sheet. */
+/**
+ * What now moves a property of a part of the sheet: its own transition, or the glide that a sheet
+ * kept drawn for a finger is sent on.
+ */
 const running = (node: HTMLElement, property: string) => {
-  const transition = node
+  const moving = node
     .getAnimations()
-    .find((it) => it instanceof CSSTransition && it.transitionProperty === property);
-  return transition!.effect as KeyframeEffect;
+    .find((it) =>
+      it instanceof CSSTransition
+        ? it.transitionProperty === property
+        : it.effect instanceof KeyframeEffect &&
+          it.effect.getKeyframes().some((frame) => property in frame),
+    );
+  return moving!.effect as KeyframeEffect;
 };
 const slideOf = (popup: HTMLElement) => running(popup, "transform");
+/** The animation itself, to hurry to its end or to ask how fast it plays. */
+const glideOf = (popup: HTMLElement) => {
+  const slide = slideOf(popup);
+  return popup.getAnimations().find((it) => it.effect === slide)!;
+};
 
 it.each([
   ["right", 1],
@@ -353,16 +369,16 @@ it.each([
   expect(slide.getTiming().duration).toBe(2000);
   const [from, to] = slide.getKeyframes();
   expect(way * new DOMMatrix(String(from!.transform)).e).toBeGreaterThan(150);
-  expect(to!.transform).toBe(`translateX(${way * 100}%)`);
+  // Its whole width: in px where the browser runs the glide off the page's thread.
+  expect([`translateX(${way * 100}%)`, `translateX(${way * 320}px)`]).toContain(to!.transform);
   // It slides away whole; the plain close's fade and shift are not run.
-  expect(
-    sheet.popup
-      .getAnimations()
-      .map((it) => (it instanceof CSSTransition ? it.transitionProperty : null)),
-  ).toEqual(["transform"]);
+  expect(sheet.popup.getAnimations().map((it) => it.effect)).toEqual([slide]);
 });
 
-it("with panel animations off a swipe still slides, and every other close is at once", async () => {
+/** Spark's drawer: what a touch screen's sheet glides on where "Panel animations" is 0. */
+const SPARK = { duration: 350, easing: "cubic-bezier(0.15, 0.4, 0.3, 1)" };
+
+it("with panel animations off a touch screen's sheet still glides, by a swipe and by its button", async () => {
   await using sheet = await openSheet("right", { durationMs: 0 });
   await swipe(sheet.on("plain"), sheet.on("plain", 70), { stepMs: 40 });
   await vi.waitFor(() => expect(slideOf(sheet.popup).getTiming().duration).toBe(200));
@@ -373,30 +389,139 @@ it("with panel animations off a swipe still slides, and every other close is at 
     slideOf(sheet.popup).getKeyframes(),
     running(sheet.backdrop, "opacity").getKeyframes(),
   ]);
-  expect(slide![1]!.transform).toBe("translateX(100%)");
+  expect(slide![1]!.transform).toBe("translateX(320px)");
   // The page behind clears from where the finger left it; it does not dim again.
   expect(Number(fade![0]!.opacity)).toBeLessThan(0.5);
   expect(fade![1]!.opacity).toBe("0");
   // The owner hears of it once the sheet is out: it may take the panel off the page at once.
   expect(sheet.onClose).not.toHaveBeenCalled();
   await vi.waitFor(() => expect(sheet.onClose.mock.calls).toEqual([["swipe"]]));
-  expect(sheet.popup.hidden).toBe(true);
+  expect(isSheetClosed(sheet.popup)).toBe(true);
 
+  // By its button it glides in as it does behind a finger, and no slide of its own runs under that.
   const started = sheet.animated();
-  await sheet.openAgain();
-  expect(sheet.animating()).toEqual([]);
-  expect(started).not.toHaveBeenCalled();
+  await page.getByRole("button", { name: "Open again" }).click();
+  const glide = await vi.waitFor(() => slideOf(sheet.popup));
+  expect(glide.getTiming()).toMatchObject(SPARK);
+  expect(glide.getKeyframes().map((frame) => frame.transform)).toEqual([
+    "translateX(320px)",
+    "translateX(0px)",
+  ]);
+  await vi.waitFor(() => expect(sheet.animating()).toEqual([]));
+  expect(sheet.popup.hasAttribute("data-open")).toBe(true);
+  expect(started).not.toHaveBeenCalledWith("sheet-popup", "transform");
   expect(sheet.moved()).toBe(0);
 });
 
-it("with panel animations off Escape closes with no animation", async () => {
+it("with panel animations off Escape sends a touch screen's sheet out on its glide", async () => {
   await using sheet = await openSheet("right", { durationMs: 0 });
-  const started = sheet.animated();
   await userEvent.keyboard("{Escape}");
-  await vi.waitFor(() => expect(sheet.popup.hidden).toBe(true));
+  const glide = await vi.waitFor(() => slideOf(sheet.popup));
+  expect(glide.getTiming()).toMatchObject(SPARK);
+  expect(glide.getKeyframes().at(-1)!.transform).toBe("translateX(320px)");
+  await vi.waitFor(() => expect(isSheetClosed(sheet.popup)).toBe(true));
+  expect(sheet.onClose.mock.calls).toEqual([["escape-key"]]);
+});
+
+it("with panel animations off and a mouse alone, Escape closes with no animation", async () => {
+  await using sheet = await openSheet("right", { durationMs: 0, touch: false });
+  const started = sheet.animated();
+  // A script's animation too: the glide sends no `transitionrun`.
+  const moving = sheetMotion();
+  await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() => expect(isSheetClosed(sheet.popup)).toBe(true));
   await sheet.openAgain();
   expect(sheet.animating()).toEqual([]);
   expect(started).not.toHaveBeenCalled();
+  expect(moving.started()).toEqual([]);
+});
+
+it("opened again while it glides out, the sheet turns round where it is", async () => {
+  await using sheet = await openSheet("right", { durationMs: 0 });
+  await userEvent.keyboard("{Escape}");
+  const out = await vi.waitFor(() => glideOf(sheet.popup));
+  // Held a third of the way through its time, which is most of the way out.
+  out.pause();
+  out.currentTime = 100;
+  await vi.waitFor(() => expect(sheet.onClose.mock.calls).toEqual([["escape-key"]]));
+  const held = sheet.moved();
+  expect(held).toBeGreaterThan(20);
+  expect(held).toBeLessThan(300);
+  // Not the locator's click: a button beside a sheet that is still closing is not yet one to it.
+  const again = [...document.querySelectorAll("button")].find(
+    (button) => button.textContent === "Open again",
+  )!;
+  await act(() => again.click());
+  const back = await vi.waitFor(() => {
+    const glide = glideOf(sheet.popup);
+    expect(glide).not.toBe(out);
+    return glide;
+  });
+  const [from, to] = (back.effect as KeyframeEffect)
+    .getKeyframes()
+    .map((frame) => new DOMMatrixReadOnly(String(frame.transform)).m41);
+  expect(from).toBeCloseTo(held, 0);
+  expect(to).toBe(0);
+  await vi.waitFor(() => expect(sheet.animating()).toEqual([]));
+  expect(sheet.popup.hasAttribute("data-open")).toBe(true);
+  expect(sheet.moved()).toBe(0);
+  expect(sheet.onClose.mock.calls).toEqual([["escape-key"]]);
+});
+
+it("closed while it glides in and opened again while it glides out, the sheet turns round each time", async () => {
+  await using sheet = await openSheet("right", { durationMs: 0 });
+  await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() => expect(isSheetClosed(sheet.popup)).toBe(true));
+  const again = [...document.querySelectorAll("button")].find(
+    (button) => button.textContent === "Open again",
+  )!;
+  /** The glide that took over from `before`, held a third of the way through its time. */
+  const heldAfter = async (before: Animation | null) => {
+    const glide = await vi.waitFor(() => {
+      const next = glideOf(sheet.popup);
+      expect(next).toBeDefined();
+      expect(next).not.toBe(before);
+      return next;
+    });
+    glide.pause();
+    glide.currentTime = 100;
+    return glide;
+  };
+  await act(() => again.click());
+  const into = await heldAfter(null);
+  await vi.waitFor(() => expect(sheet.popup.hasAttribute("data-open")).toBe(true));
+  await userEvent.keyboard("{Escape}");
+  const out = await heldAfter(into);
+  await vi.waitFor(() => expect(sheet.onClose.mock.calls).toHaveLength(2));
+  const held = sheet.moved();
+  expect(held).toBeGreaterThan(20);
+  await act(() => again.click());
+  const back = await heldAfter(out);
+  const [from, to] = (back.effect as KeyframeEffect)
+    .getKeyframes()
+    .map((frame) => new DOMMatrixReadOnly(String(frame.transform)).m41);
+  expect(from).toBeCloseTo(held, 0);
+  expect(to).toBe(0);
+});
+
+it("a finger put on a sheet that still glides in has it there four times sooner", async () => {
+  await using sheet = await openSheet("right", { durationMs: 0 });
+  await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() => expect(isSheetClosed(sheet.popup)).toBe(true));
+  await page.getByRole("button", { name: "Open again" }).click();
+  const glide = await vi.waitFor(() => glideOf(sheet.popup));
+  // Held where most of the sheet is in already, so the finger lands on it.
+  glide.pause();
+  glide.currentTime = 100;
+  await vi.waitFor(() => expect(sheet.popup.hasAttribute("data-open")).toBe(true));
+  expect(glide.playbackRate).toBe(1);
+  await tap({ x: PHONE.width - 20, y: 400 });
+  expect(glide.playbackRate).toBe(4);
+  glide.play();
+  await vi.waitFor(() => expect(sheet.animating()).toEqual([]));
+  expect(sheet.popup.hasAttribute("data-open")).toBe(true);
+  expect(sheet.moved()).toBe(0);
+  expect(sheet.onClose.mock.calls).toEqual([["escape-key"]]);
 });
 
 it("a held Escape leaves the sheet open, the next press closes it", async () => {
@@ -412,7 +537,7 @@ it("a held Escape leaves the sheet open, the next press closes it", async () => 
   await vi.waitFor(() => expect(sheet.onClose.mock.calls).toEqual([["escape-key"]]));
 });
 
-it("with reduced motion a swipe closes and springs back without a slide", async () => {
+it("with reduced motion a swipe closes and springs back without a slide, and its button moves it with none", async () => {
   await using motion = undoneByTestEnd();
   const media = (value: string) =>
     cdp().send("Emulation.setEmulatedMedia", {
@@ -422,11 +547,19 @@ it("with reduced motion a swipe closes and springs back without a slide", async 
   motion.defer(async () => void (await media("")));
   await using sheet = await openSheet();
   const started = sheet.animated();
+  // A script's animation too: the glide sends no `transitionrun`.
+  const moving = sheetMotion();
   await swipe(sheet.on("plain"), sheet.on("plain", 70), { stepMs: 40 });
   await vi.waitFor(() => expect(sheet.moved()).toBe(0));
   await swipe(sheet.on("plain", -120), sheet.on("plain", 80), { stepMs: 40 });
   await vi.waitFor(() => expect(sheet.onClose.mock.calls).toEqual([["swipe"]]));
+  await vi.waitFor(() => expect(isSheetClosed(sheet.popup)).toBe(true));
+  // And by its button, in and out.
+  await sheet.openAgain();
+  await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() => expect(isSheetClosed(sheet.popup)).toBe(true));
   expect(started).not.toHaveBeenCalled();
+  expect(moving.started()).toEqual([]);
 });
 
 // The caller's own transition gives way: the swipe's slide is not its to change. With a mouse alone the
@@ -474,7 +607,7 @@ it("on a touch screen opens with the focus on itself, and asks no row whether it
   ));
   await using sheet = await openSheet("left", { rows });
   await userEvent.keyboard("{Escape}");
-  await vi.waitFor(() => expect(sheet.popup.checkVisibility()).toBe(false));
+  await vi.waitFor(() => expect(isSheetClosed(sheet.popup)).toBe(true));
   // By a key, after which the browser would draw a ring around what has the focus.
   const again = page.getByRole("button", { name: "Open again" }).element();
   if (again instanceof HTMLElement) again.focus();

@@ -51,11 +51,17 @@
     position: absolute;
     inset: 0 0 auto;
   }
-  [data-slot="sidebar-footer"] li[aria-hidden] > div {
+  /* What it holds, by the item's class and not `li[aria-hidden] div`: Base UI puts aria-hidden on all
+     that stands beside an open sheet, menu or dialog, and a rule with it before a space makes every
+     `div` and `[data-slot]` below those restyle (some 1,100 elements of 1,500 as a sheet closes). */
+  [data-slot="sidebar-footer"] [data-slot="sidebar-menu"] > li.\@container > div {
     height: 44px;
     align-items: center;
   }
-  [data-slot="sidebar-footer"] li[aria-hidden] [data-slot="inline-button"] {
+  [data-slot="sidebar-footer"]
+    [data-slot="sidebar-menu"]
+    > li.\@container
+    [data-slot="inline-button"] {
     min-width: 44px;
     height: 44px;
   }
@@ -94,6 +100,25 @@
 @property --pull-rest {
   syntax: "*";
   inherits: false;
+}
+/* A closed sheet kept ready beside the page (swipe-open.ts, `followReady`): its place under a finger. */
+@property --kept-pull {
+  syntax: "*";
+  inherits: false;
+}
+/* Base UI writes this on a sheet as it opens. Inherited, as a variable is unless registered, it would
+   restyle all the sheet holds in that frame; nothing here reads it. */
+@property --drawer-frontmost-height {
+  syntax: "*";
+  inherits: false;
+}
+/* What a closed sheet holds is left out until a finger wakes it (swipe-open.ts). */
+[data-kept-ready]:not([data-kept-awake]) {
+  content-visibility: hidden;
+}
+/* The dim behind such a sheet: no box while it rests closed, so it takes no touch and no layer. */
+[data-slot="sheet-dim"]:has(+ [data-kept-ready]:not([data-kept-awake])) {
+  display: none;
 }
 
 /* Fork (FORK.md, "Tundra on the phone", "A swipe closes a sheet"): the sheet's own height, which Base UI's

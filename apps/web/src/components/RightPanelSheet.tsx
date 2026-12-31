@@ -18,7 +18,8 @@ export function RightPanelSheet(props: {
   useCloseMobileSidebarOnOpen(props.open && inMainWindow);
   return (
     <Sheet
-      swipeToClose="right" // Fork (Tundra on the phone)
+      swipeToClose="right"
+      restsClosed // Fork (Tundra on the phone)
       open={props.open}
       onOpenChange={(open, eventDetails) => {
         if (open) return;

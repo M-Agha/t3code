@@ -49,6 +49,7 @@ import {
   DESKTOP,
   emulateDevice,
   IPAD_PORTRAIT,
+  isSheetClosed,
   PHONE,
   swipe,
   tap,
@@ -2647,7 +2648,7 @@ it("on a phone a swipe from the middle of the Tracker's list closes it, and up s
   await page.getByRole("button", { name: /^Open Tracker/ }).click();
   const view = page.getByLabelText("Tracker view");
   await expect.element(view).toBeVisible();
-  const sheet = view.element().closest('[data-slot="sheet-popup"]')!;
+  const sheet = view.element().closest<HTMLElement>('[data-slot="sheet-popup"]')!;
   await vi.waitFor(() => expect(sheet.getAnimations()).toHaveLength(0));
   const { left, width, height } = sheet.getBoundingClientRect();
   const middle = { x: left + width / 2, y: height / 2 };
@@ -2663,7 +2664,8 @@ it("on a phone a swipe from the middle of the Tracker's list closes it, and up s
   await expect.element(view).toBeVisible();
 
   await swipe(middle, { x: middle.x + 150, y: middle.y }, { stepMs: 8 });
-  await expect.element(view).not.toBeInTheDocument();
+  // Closed, the sheet stays made beside the page for the next swipe (FORK.md, "The sheets glide").
+  await vi.waitFor(() => expect(isSheetClosed(sheet)).toBe(true));
 });
 
 it("on an upright iPad a tap on the middle of the closed card opens it", async () => {

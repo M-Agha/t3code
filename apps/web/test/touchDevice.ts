@@ -122,6 +122,70 @@ export const isShown = (locator: Locator) => {
   return opacity === 1 && getComputedStyle(locator.element()).pointerEvents !== "none";
 };
 
+/** What a person sees of it: it has a box, and part of that lies on the screen. */
+export const isOnScreen = (element: Element) => {
+  if (!element.checkVisibility()) return false;
+  const box = element.getBoundingClientRect();
+  const lies = box.right > 0 && box.bottom > 0 && box.left < innerWidth && box.top < innerHeight;
+  return box.width > 0 && box.height > 0 && lies;
+};
+
+/**
+ * A closed sheet: off the page, or kept drawn beside the screen for a finger, where no pointer, key
+ * or screen reader reaches it.
+ */
+export const isSheetClosed = (popup: HTMLElement) =>
+  popup.hidden ||
+  (!isOnScreen(popup) && popup.inert && popup.getAttribute("aria-hidden") === "true");
+
+/** The system's "reduce motion", until the case ends. */
+export async function reduceMotion(): Promise<void> {
+  const media = (value: string) =>
+    cdp().send("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-reduced-motion", value }],
+    });
+  undoneByTestEnd().defer(async () => void (await media("")));
+  await media("reduce");
+}
+
+const SHEET_PARTS =
+  '[data-slot="sheet-popup"], [data-mobile], [data-slot="sheet-backdrop"], [data-slot="sheet-dim"]';
+const isSheetPart = (it: unknown): it is HTMLElement =>
+  it instanceof HTMLElement && it.matches(SHEET_PARTS);
+/**
+ * What starts to move on a sheet, its backdrop or its dim from here on, until the case ends: a
+ * transition, and an animation a script starts (the glide), which sends no `transitionrun`.
+ */
+export function sheetMotion() {
+  const transitions: Array<string> = [];
+  const watching = new DisposableStack();
+  onTestFinished(() => watching.dispose());
+  const onRun = ({ target, propertyName }: TransitionEvent) => {
+    if (isSheetPart(target)) transitions.push(`${target.dataset.slot} ${propertyName}`);
+  };
+  document.addEventListener("transitionrun", onRun, true);
+  watching.defer(() => document.removeEventListener("transitionrun", onRun, true));
+  const animate = vi.spyOn(Element.prototype, "animate");
+  watching.defer(() => animate.mockRestore());
+  const scripted = () =>
+    animate.mock.contexts.flatMap((part, at) => {
+      const made = animate.mock.results[at];
+      return isSheetPart(part) && made?.type === "return" ? [{ part, animation: made.value }] : [];
+    });
+  return {
+    /** Each one, as "<part> <property>", or "<part> animation" for a script's. */
+    started: (): ReadonlyArray<string> => [
+      ...transitions,
+      ...scripted().map(({ part }) => `${part.dataset.slot} animation`),
+    ],
+    /** The glides started on a sheet itself, in order: asked for their frames and their timing. */
+    glides: (): ReadonlyArray<Animation> =>
+      scripted().flatMap(({ part, animation }) =>
+        part.matches('[data-slot="sheet-backdrop"], [data-slot="sheet-dim"]') ? [] : [animation],
+      ),
+  };
+}
+
 type Point = { readonly x: number; readonly y: number };
 
 /** CDP counts from the browser page; the tests run in a frame of it. */

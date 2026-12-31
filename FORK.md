@@ -274,6 +274,7 @@ reasons are the ones they accepted.
 | `(fork) pins: a jump to a message goes there at once, also to one not loaded yet`                     | Pinned messages               |
 | `(fork) usage limits: more than three accounts keep their names on a wide page`                       | Usage limits of many accounts |
 | `(fork) phone: a closing sheet's height restyles the sheet alone`                                     | Tundra on the phone           |
+| `(fork) phone: the sheets glide`                                                                      | Tundra on the phone           |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -3881,7 +3882,8 @@ is not Safari: what only a device can show is in each item.
   swiping, on iOS too). What `swipe-sheet.tsx` adds to the drawer:
   - The slide ends before the owner hears of the close (`leaving`): with panel animations off, the
     default, the app takes a closed panel off the page at once, which under a finger looked broken.
-    So a swipe always slides, except with reduced motion; every other close keeps the setting. The
+    So a swipe always slides, except with reduced motion; so does every other close on a touch screen
+    since "The sheets glide" below. The
     owner's `onOpenChange` then runs as for a tap outside, and `useBackClosesSheet` pops its step. It
     cannot refuse a swipe.
   - A `touchcancel` springs back. The system sends one when it takes the finger for its own edge
@@ -3964,12 +3966,112 @@ is not Safari: what only a device can show is in each item.
   took 0.4 ms together in a long thread on a Mac, 4 to 5 ms where the page's styles had just changed,
   and a move 0.1 ms at most.
 
-  Limits: a sheet that is still sliding shut (0.2 s) covers the page, so a swipe that lands on it opens
-  nothing. Chrome lets no page take a finger that lands while a list still coasts. Tests, with real
+  Limits: Chrome lets no page take a finger that lands while a list still coasts. Tests, with real
   touches: `ui/swipe-open.browser.test.tsx` (whose finger it is, and letting go);
   `ChatView.fork.browser.test.tsx`, "a swipe over the chat opens…" and the cases after it, up to "on a
   tablet with both panels…". A pen, and a scroll that already runs, are sent as synthetic events. Device
   only: the system's edge gestures beside it, Safari, and how it feels.
+
+- **The sheets glide.** The owner (2026-12-30), of the two swipes: "still some lag. It's not smooth."
+  Then, of a trial page with three ways to move a drawer, about the one after another app's (Spark's,
+  taken off their recording of it), by a swipe and by its button, the page dimming with the sheet's
+  edge: "It felt really good." On a touch screen the threads and the panel now move that way. The
+  movement is in `ui/swipe-open.ts`, the sheet's parts in `ui/swipe-sheet.tsx`.
+  - **A closed sheet stays drawn**, beside the page, where Base UI's `hidden` took it off: opening it
+    laid out all it holds in the first frame under the finger. To everything but a finger it is as
+    gone as before (`keptReady`: `inert`, `aria-hidden`, no dialog's role), and what it holds is left
+    out (`content-visibility`, `forkTouch.css`) until a finger lands on the page or its button is
+    pressed (`wakeKept`, `restKept`). `inert` goes with that sleep and not with the close: taken off
+    as the sheet opens, it restyled all the sheet holds under the glide.
+  - **The panel is made ahead**, a second after its thread is shown and once the browser is idle, with
+    the tab its button would show (`chat/useForkPanelPresence.ts`, which `ChatView.tsx` uses in place
+    of upstream's `usePanelPresence`). `restsClosed` on its sheet (`RightPanelSheet.tsx`) holds what
+    it shows in a hidden React `Activity`: nothing in it runs an effect, subscribes or asks the
+    server while closed. Only for tabs that just draw (`MADE_AHEAD` in `chat/ForkChatRightPanel.tsx`):
+    a terminal, a browser, a device, a side chat or a diff starts work by being there, so those are
+    made once the panel is open and go when it has closed. A panel opened before that second is
+    over is made by then, and stays as one made ahead: it glides out, and is there for the next
+    swipe. The chat renders with handlers made anew, and a closed panel takes no part in that
+    (`HeldPanel`).
+  - **One glide** (`glide`), from where the sheet is to its end, by a finger's lift and by a press
+    alike: Spark's curve, 350 ms where "Panel animations" is 0 and the setting's length above it; a
+    finger's speed is the curve's first slope, so a thrown sheet is there sooner. It is the browser's
+    own animation of a `transform` in px, which runs off the page's thread. Reduced motion has none,
+    for the sheet or for the dim's way back, and a mouse alone keeps upstream's way. The setting says so in a second sentence, the one seam in
+    `settings/AppearanceSettingsPanel.tsx`.
+  - **The glide first, the page's work a frame later** (`SwipeRoot`, `afterFrame`). Base UI's own
+    opening or closing is the heavy part: it hides or shows the whole page beside the sheet to
+    screen readers. So it hears of a press a frame after the glide has started, and where Base UI
+    itself closes the sheet (Escape, a tap beside) the owner hears a frame after that. For that
+    frame the two disagree, which the focus would show: the button pressed, left out by the page
+    beside its open sheet, loses it, and upstream's search for a lost control and Base UI's own each
+    make that good inside the sheet. So what had the focus is noted as the glide starts
+    (`PressedFromContext`), a phone's sheet takes it then, and a closing one takes it from what it
+    holds (`glideByPress`). A closing sheet gives the focus back by where it was at the press, not a
+    frame later: upstream's close of the panel asks the focus for the chat, which answers in that
+    frame. A sheet a finger let go of open has no such frame: its owner opens it a frame after the
+    lift already, and Base UI with it. Until Base UI has it open and at rest it stays where its glide
+    left it (`endLanding`), and not only until the glide's end: a glide over before that, as with
+    reduced motion, showed Base UI's starting place for a frame. A sheet on its way out is no longer
+    on its way in (`leave`), so a press that opens it again turns it round.
+  - **What is noted of a sheet goes with it** (`followPull`, `restKept`): one taken off the page
+    while open (a thread left with its panel open) would leave the next one there marked as still to
+    be seen, so made in full and never asleep. And one let go of open whose owner closed it in the
+    turn that opened it, of which Base UI hears nothing, rests once its glide is over.
+  - **The page dims with the sheet's edge** (`sheet-dim`): a new look. Base UI draws these two sheets
+    no backdrop, each being nested in the page's own dialog. The dim is the theme's background at the
+    60 % of `ui/sheet.tsx`'s backdrop, without that one's blur, which a browser draws anew at every
+    frame a sheet moves. It takes no finger: a tap on it closes the sheet as a tap beside did. At rest
+    it has no box.
+  - **A finger on a sheet that glides**: one drawn ahead and on its way back goes on from where the
+    finger finds it (`caughtAt`); one a button sent in is there in a quarter of the time left, since
+    Base UI moves an open sheet under the glide; a finger's moves on an open sheet are heard at the
+    window (`hearFinger`), as Base UI stops each at the document, and so the closing glide has the
+    finger's speed.
+  - **What no longer restyles the page under a glide**, each found in Chrome's invalidation trace and
+    held by "a move of the finger and its lift restyle the sheet…": Base UI's five swipe variables
+    are registered as the page loads (it does that at the first sheet's opening, which restyles the
+    whole document); `--drawer-frontmost-height` is kept from being inherited as `--drawer-height`
+    is; a sheet drawn ahead takes pointer events itself, where it would inherit the viewport's change;
+    and the two rules of the Undo row match by the row's own class, not by `aria-hidden`, which Base
+    UI sets on everything beside an open sheet. Still there: upstream's `popover.tsx` has a rule on
+    `aria-hidden` that restyles every icon beside a sheet as it opens and closes.
+
+  _Rejected:_ the two other ways of the trial page (a spring, and the sheet glued to the finger with
+  no glide). React's `startTransition` for Base UI's part: no gain past the spread between runs.
+  Making the heavy tabs ahead as well: a terminal or a frame runs by being there. A blur behind a
+  moving sheet. Numbers, on a production build as full as the owner's with the processor slowed four
+  times (`scripts/fork/measure.ts`, 6 rounds, `c55a47fdb17` → this, median, with "Panel animations" at 0),
+  the first frame after the finger's first move or the press: the threads by a swipe 45 → 10 ms, by
+  their button 83 → 22; the panel by a swipe 155 → 63, by its button 145 → 25; closing by a swipe,
+  the threads 34 → 9 and the panel 28 → 4. The worst frame: the threads' swipe 45 → 47 ms, their
+  button 83 → 35, the panel's swipe 155 → 95, its button 145 → 81. Elements restyled in all: the
+  threads' swipe 1,691 → 1,455, their close 1,668 → 964, the panel's button 3,120 → 1,861, its close
+  1,446 → 719; the panel's swipe 3,197 → 3,568, more, and why was not looked for. At
+  200: the threads' button 70 → 21 ms, the panel's 137 → 22, its swipe 135 → 59; the closes are as
+  they were (34 → 34, 30 → 33).
+
+  Limits: a sheet that still glides out covers the page where it is, and a finger that lands on it
+  there catches nothing; one a button has sent out, pulled back from beside it before it is gone,
+  starts again from the screen's edge. The page's own "Toggle main sidebar" is drawn again only once the threads have
+  glided out (upstream's `mobileSidebarSheetMounted`), 350 ms after a close where it was at once. An
+  iPad with a mouse opens and closes as upstream does. A panel opened by its button in its thread's
+  first second, before it is made ahead, appears as upstream's does, without the glide; it glides
+  out. Tests: `ui/swipe-open.browser.test.tsx`, "a
+  closed sheet drawn ahead is out of reach…", "…caught on its glide back…", "…stays put until it is open" (a glide over at
+  once, and reduced motion), "a sheet taken off the page while open…", "a sheet given no length of
+  its own glides for the length of "Panel animations"", "let go of open fast… is there sooner than
+  let go of slowly…", the "with reduced motion…" cases and the "kept mounted"
+  cases; `ui/swipe-sheet.browser.test.tsx`, "with panel animations off…", "with reduced motion…",
+  "…the sheet turns round each time", "opened again while it
+  glides out…" and "a finger put on a sheet that still glides in…"; `ChatView.fork.browser.test.tsx`,
+  "what renders the chat… renders nothing of the closed panel made ahead", "a terminal stays
+  drawn while its panel glides out…", "with reduced motion the … and the dim behind move with no
+  animation…" and "the page behind the … dims with the sheet's edge…". A
+  closed sheet is `isSheetClosed` in `test/touchDevice.ts`; "no animation" there is `sheetMotion`,
+  which hears a CSS transition and a script's `animate` alike, since a transition's event alone says
+  nothing of the glide. Device only: whether the phone's own
+  graphics keep 120 frames a second under it, Safari, and how it feels.
 
 - **No sheet brings the keyboard up.** The owner (2026-12-30): "when I swipe from right to left to open
   the side panel, it automatically opens the keyboard, which is annoying". Upstream gives an opened
@@ -5433,7 +5535,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/web/src/components/workflows/WorkflowInbox.tsx`, and the RPC files the thread decisions list
        names.
      - Tundra on the phone (its section): `apps/web/src/components/ChatView.tsx` (imports the
-       fork's `chat/ForkChatRightPanel.tsx` as `ChatRightPanel`; that file has `useBackClosesSheet`
+       fork's `chat/ForkChatRightPanel.tsx` as `ChatRightPanel`, and from the same file
+       `useForkPanelPresence` as `usePanelPresence`; that file has `useBackClosesSheet`
        and `useCloseOnNavigation`), `apps/web/src/lib/assistantCitationNavigation.ts` (one line in
        `openAssistantCitation`: `makeRoomForChat`), `apps/web/src/lib/assistantTextSelection.ts`
        (`HIDDEN_SELECTOR`: an open sheet hides the page from screen readers, and a quote behind it
@@ -5458,8 +5561,12 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/web/src/components/ComposerPromptEditorTiptap.tsx` (`browserClientOs`).
        For the swipe, `apps/web/src/components/ui/sheet.tsx` (the import of `SheetPrimitive` from the
        fork's `ui/swipe-sheet.tsx`), with `swipeToClose` in
-       `apps/web/src/components/RightPanelSheet.tsx` and `ui/sidebar.tsx`: after a Base UI
-       upgrade rerun `ui/swipe-*.test.tsx`, as they rest on the drawer's behaviour.
+       `apps/web/src/components/RightPanelSheet.tsx` (and `restsClosed` on the line after it) and
+       `ui/sidebar.tsx`: after a Base UI
+       upgrade rerun `ui/swipe-*.test.tsx`, as they rest on the drawer's behaviour, and look whether
+       it still registers the five variables `ui/swipe-open.ts` registers ahead of it. For the glide,
+       `apps/web/src/components/settings/AppearanceSettingsPanel.tsx` (the second sentence of "Panel
+       animations").
        For the Paste button and Android's picture button, `apps/web/src/components/chat/ChatComposer.tsx`
        (`composerTouchButton`, in the closed composer's row and beside the paperclip, and the picture
        input) and `apps/web/src/components/chat/ComposerAttachmentStrip.tsx` (`onePicture`).
