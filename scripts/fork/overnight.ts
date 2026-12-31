@@ -10,6 +10,7 @@ import * as NodePath from "node:path";
 
 import { markUnproven, takeClaim } from "./claim.ts";
 import { build, candidate, trial } from "./candidate.ts";
+import { clean, removeWorktrees, requireHook } from "./clone.ts";
 import { gate, review } from "./gate.ts";
 import { fail } from "./git.ts";
 import { lacks, passScriptsOn } from "./nights-setup.ts";
@@ -200,49 +201,18 @@ const claim = (): void => {
   if (holder !== null) hold(holder);
 };
 
-/** What the clone's `pre-push` says when it refuses. */
-const REFUSED = "the nights push nothing else from this clone";
-/** The one gate between this clone and GitHub: an upgrade's branch, the claim, and the commit `land` names. */
-const HOOK = `#!/bin/sh
-# Written by scripts/fork/overnight.ts each night.
-while read -r _ commit ref _; do
-  case "$ref" in
-    refs/heads/upgrade/* | refs/fork/upgrade-claim) continue ;;
-    refs/heads/fork/main) [ "$commit" != "\${T3_FORK_LAND:-}" ] || continue ;;
-  esac
-  echo "$ref: ${REFUSED}" >&2
-  exit 1
-done
-`;
-
-/** Pushes nothing: whether the hook, and then GitHub, would let this commit become fork/main. */
-const tryPush = (commit: string, env: Record<string, string> = {}) =>
-  inClone([...PUSH, "--dry-run", "origin", `${commit}:refs/heads/fork/main`], env);
 /**
  * Puts the clone on origin's fork/main, with nothing of an earlier night left in it: what a night made of
- * worth is on its branch on GitHub. Then it proves that no step but `land` can push fork/main.
+ * worth is on its branch on GitHub.
  */
 const ready = (): void => {
   // It asks the `.git` in the folder. Without one the night ends here, before git would clean whatever
   // repository the folder lies in.
   const start = forkMain();
-  // Those that a killed `verify` left; this clone has no other.
-  for (const [, path = ""] of git("worktree", "list", "--porcelain").matchAll(/^worktree (.+)$/gm))
-    if (path !== CLONE) git("worktree", "remove", "--force", "--force", path);
+  removeWorktrees();
   git("checkout", "--quiet", "--force", "-B", "fork/main", start);
-  git("clean", "-ffdxq", "-e", ".env", "-e", "node_modules");
-  const hook = NodePath.join(CLONE, ".vite-hooks/pre-push");
-  NodeFS.mkdirSync(NodePath.dirname(hook), { recursive: true });
-  NodeFS.writeFileSync(hook, HOOK, { mode: 0o755 });
-  const exclude = NodePath.join(CLONE, ".git/info/exclude");
-  if (!read(exclude).includes("/.vite-hooks/pre-push"))
-    NodeFS.appendFileSync(exclude, "/.vite-hooks/pre-push\n");
-  const probe = git("commit-tree", `${start}^{tree}`, "-p", start, "-m", "a probe, never pushed");
-  // First: git asks the hook only once GitHub has answered.
-  const { status, stderr } = tryPush(probe, { T3_FORK_LAND: probe });
-  if (status !== 0) hold(`this Mac cannot push to GitHub: ${stderr.trim()}`);
-  if (!tryPush(probe).stderr.includes(REFUSED))
-    hold("the clone would let any step push fork/main: its pre-push hook does not run");
+  clean();
+  requireHook(start);
   // Where nothing is to be merged, this is what the night builds.
   note({ start, ...(made.target === undefined ? { commit: start } : {}) });
 };

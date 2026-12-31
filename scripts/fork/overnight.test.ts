@@ -271,8 +271,10 @@ describe("ready", () => {
     expect(() => one.git("merge", "-q", TARGET)).toThrow();
     for (const path of ["left.txt", "release/old.tar.gz", ".env", "pkgs/a/node_modules/x"])
       put(NodePath.join(one.clone, path), "");
-    one.git("worktree", "add", "-q", "--detach", `${one.clone}-verify-7026`, BASE);
-    put(NodePath.join(`${one.clone}-verify-7026`, "changed.txt"), "");
+    // An agent's way around the hooks, and what a build would read over the owner's settings.
+    one.git("config", "core.hooksPath", "/dev/null");
+    put(NodePath.join(one.clone, ".env.local"), "KEY=another\n");
+    one.git("config", "vp.hooks.disabled", "true");
     expect(one.step("ready")).toMatchObject({ state: "running", start: theirs });
     expect(one.git("rev-parse", "HEAD", "--abbrev-ref", "HEAD").split("\n")).toEqual([
       theirs,
@@ -280,12 +282,47 @@ describe("ready", () => {
     ]);
     expect(one.git("status", "--porcelain", "--ignored").split("\n")).toEqual([
       "!! .env",
-      "!! .vite-hooks/",
+      "!! .vite-hooks/_/",
+      "!! .vite-hooks/pre-push",
+      "!! node_modules/",
       "!! pkgs/",
     ]);
+    expect(one.read("repos/t3code-night/.env")).toBe("KEY=pk_live_1\n");
     expect(NodeFS.existsSync(NodePath.join(one.clone, ".git/MERGE_HEAD"))).toBe(false);
-    expect(NodeFS.existsSync(`${one.clone}-verify-7026`)).toBe(false);
     expect(one.refs()[HEAD]).toBe(theirs);
+  });
+
+  it("removes what a killed verify left beside the clone, and no worktree of anyone else's", () => {
+    const one = nightOf();
+    const beside = (name: string) => `${one.clone}-verify-${name}`;
+    const add = (path: string) => one.git("worktree", "add", "-q", "--detach", path, BASE);
+    for (const name of ["7026", "7026-before", "7026-base", "7025", "7024"]) add(beside(name));
+    put(NodePath.join(beside("7026"), "changed.txt"), "");
+    // Half removed, cut off while it was made, and off git's list already.
+    NodeFS.rmSync(NodePath.join(beside("7025"), ".git"));
+    one.git("worktree", "lock", beside("7026-base"));
+    NodeFS.rmSync(beside("7026-base"), { recursive: true });
+    NodeFS.rmSync(NodePath.join(one.clone, ".git/worktrees/t3code-night-verify-7024"), {
+      recursive: true,
+    });
+    expect(one.step("ready")["state"]).toBe("running");
+    expect(NodeFS.readdirSync(NodePath.dirname(one.clone)).toSorted()).toEqual([
+      "t3code",
+      "t3code-night",
+    ]);
+    expect(one.git("worktree", "list").split("\n")).toHaveLength(1);
+
+    const theirs = [NodePath.join(one.home, ".t3/worktrees/theirs"), beside("7026-mine")];
+    for (const path of theirs) {
+      add(path);
+      put(NodePath.join(path, "unsaved.txt"), "work\n");
+    }
+    expect(one.step("ready")).toMatchObject({
+      state: "held",
+      why: `${one.clone} has a worktree that no night made: ${theirs.join(", ")}. Once it is removed, the nights go on`,
+    });
+    for (const path of theirs)
+      expect(NodeFS.readFileSync(NodePath.join(path, "unsaved.txt"), "utf8")).toBe("work\n");
   });
 
   it("has fork/main itself to build where there is nothing to merge", () => {
@@ -325,10 +362,13 @@ describe("ready", () => {
 
   it("holds the night back when the hook does not run, or GitHub takes no push from this Mac", () => {
     const one = nightOf();
-    one.git("config", "core.hooksPath", "/dev/null");
+    const vp = NodePath.join(one.clone, "node_modules/.bin/vp");
+    const real = NodeFS.readFileSync(vp, "utf8");
+    // Another version of it, say.
+    NodeFS.writeFileSync(vp, "#!/bin/sh\n");
     const open = "the clone would let any step push fork/main: its pre-push hook does not run";
     expect(one.step("ready")).toMatchObject({ state: "held", why: open });
-    one.git("config", "core.hooksPath", ".vite-hooks");
+    NodeFS.writeFileSync(vp, real);
     one.git("remote", "set-url", "--push", "origin", "/nowhere");
     expect(one.step("ready")).toMatchObject({
       state: "held",
@@ -548,13 +588,13 @@ describe("pick", () => {
     one.put(".t3/workflows/desktop-app.mode", "tundra\n");
     NodeFS.rmSync(NodePath.join(one.home, ".t3/fork-install/job-proved"));
     one.put(".t3/userdata/settings.json", JSON.stringify({ defaultRuntimeMode: "full-access" }));
-    one.put("repos/t3code-night/.env", "KEY=\n");
+    one.put("repos/t3code/.env", "KEY=\n");
     one.git("config", "user.email", "me@home");
     one.put("bin/mergiraf", "#!/bin/sh\nexit 1\n");
     one.put("bin/gh", GH.replace("exit 0", "exit 1"));
     expect(pick(one)).toMatchObject({
       state: "held",
-      why: `this Mac lacks the role upgrader, upstream's own app, a first install by the job with the owner there, a T3 project of ${one.clone} on Supervised, ${one.clone}/.env with its key, the address that fork/main's commits have, mergiraf, a login of gh`,
+      why: `this Mac lacks the role upgrader, upstream's own app, a first install by the job with the owner there, a T3 project of ${one.clone} on Supervised, ${one.home}/repos/t3code/.env with its key, the address that fork/main's commits have, mergiraf, a login of gh`,
     });
     const elsewhere = evening();
     const db = new NodeSqlite.DatabaseSync(

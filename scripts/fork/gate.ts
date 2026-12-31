@@ -6,11 +6,13 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";
 
 import { readCi } from "./ci.ts";
+import { clean, requireHook } from "./clone.ts";
 import { git, gitTry } from "./git.ts";
 import { treeOf } from "./merges.ts";
 import { inClone, pause, PUSH, write } from "./nights.ts";
 import {
   type Finding,
+  forkMain,
   heavy,
   hold,
   known,
@@ -140,6 +142,7 @@ export const gate = (): void => {
   const { base, start, target } = upgradeOf();
   const commit = known(made.commit, "commit");
   requireCommit(commit);
+  clean();
   const marks = leftMarks(commit, start, target);
   if (marks.length > 0) hold(`the merge left a conflict's marks in ${marks.join(", ")}`);
   const changed = changedChecks(commit, start, target);
@@ -158,6 +161,8 @@ export const gate = (): void => {
   const install = ["env", "CI=true", "node_modules/.bin/vp", "i", "--frozen-lockfile"];
   if (heavy("dependencies", ...install).status !== 0)
     hold(`the merge's dependencies did not install (${night}/dependencies.txt)`);
+  // That made the hooks' folder anew, by the tool that the merge brings.
+  requireHook(forkMain());
   const rise = requireCeiling(commit, start);
   const names = Object.keys(made.dropped ?? {}).flatMap((name) => ["--dropped", name]);
   const run = waitForGitHub(commit);

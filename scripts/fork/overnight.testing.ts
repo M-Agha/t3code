@@ -83,6 +83,7 @@ case "$*" in
     fi ;;
   *trial.ts*) said="$HOME/trial" ;;
   *"pnpm install"*) mkdir -p node_modules/.bin && : >node_modules/.bin/vp ;;
+  *"/vp i "*) said="$HOME/other"; rm -rf .vite-hooks/_; node_modules/.bin/vp config --no-agent >/dev/null ;;
   *) said="$HOME/other" ;;
 esac
 cat "$said" 2>/dev/null
@@ -127,15 +128,21 @@ beforeAll(() => {
   for (const [key, value] of [
     ["user.name", "t"],
     ["user.email", "t@t"],
-    ["core.hooksPath", ".vite-hooks"],
     ["commit.gpgsign", "false"],
     // As someone's own settings may have it.
     ["push.followTags", "true"],
   ] as const)
     git("config", key, value);
+  // The hooks as an install makes them, by the tool that makes them. Of the rest it does nothing.
+  const vp = NodePath.resolve(import.meta.dirname, "../../node_modules/.bin/vp");
+  const shim = `#!/bin/sh\ncase "$1" in config | hooks) exec '${vp}' "$@" ;; esac\n`;
+  put(NodePath.join(clone, "node_modules/.bin/vp"), shim, 0o755);
+  NodeChildProcess.execFileSync("node_modules/.bin/vp", ["config", "--no-agent"], { cwd: clone });
   commit("upstream one", {
     "a.ts": "one\n",
-    ".gitignore": "node_modules/\n.env\nrelease/\n",
+    ".gitignore": "node_modules/\n.env\n.env.local\nrelease/\n",
+    ".vite-hooks/pre-commit": "vp staged\n",
+    "old.ts": "1\n2\n3\n4\n5\n",
     "package.json": JSON.stringify({
       engines: { node: "26.0.0" },
       packageManager: "pnpm@12.0.0+sha512.0",
@@ -152,6 +159,7 @@ beforeAll(() => {
   scripts(clone);
   commits.start = commit("(fork) its edit", {
     "fork.ts": "fork\n",
+    "old.ts": "1\n2\n3\n4\n5\nthe fork's\n",
     "vite.config.ts": "upstream's\n\n\n\nits last\nthe fork's\n",
     "scripts/fork/surface.ts": ceiling(BASE, 7, 9),
     "evals/fork/overnight.ts": "the workflow\n",
@@ -159,6 +167,7 @@ beforeAll(() => {
   git("clone", "-q", "--bare", "-b", "fork/main", ".", NodePath.join(home, ORIGIN));
   git("remote", "add", "origin", NodePath.join(home, ORIGIN));
   git("switch", "-q", "main");
+  git("mv", "old.ts", "moved.ts");
   commit("upstream two", {
     "a.ts": "two\n",
     "vite.config.ts": "upstream's new\n\n\n\nits last\n",
@@ -175,7 +184,7 @@ beforeAll(() => {
   git("branch", "-q", "night", commits.commit);
   git("reset", "-q", "--hard", commits.start);
   git("update-ref", "refs/remotes/origin/fork/main", commits.start);
-  put(NodePath.join(clone, ".env"), "KEY=pk_live_1\n");
+  put(NodePath.join(home, "repos/t3code/.env"), "KEY=pk_live_1\n");
   put(NodePath.join(clone, ".git/fork-builds"), `${RUNS} ${commits.start}\n`);
   const t3 = NodePath.join(home, ".t3");
   put(NodePath.join(t3, "fork-night/on"), "nights: tue wed\nland: yes\n");

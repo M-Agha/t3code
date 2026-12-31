@@ -25,8 +25,9 @@ const freshMac = () => {
   const one = nightOf();
   const { home, clone, nights } = one;
   const main = NodePath.join(home, "repos/t3code");
+  NodeFS.renameSync(NodePath.join(main, ".env"), NodePath.join(clone, ".env"));
+  NodeFS.rmdirSync(main);
   NodeFS.renameSync(clone, main);
-  NodeFS.chmodSync(NodePath.join(main, ".env"), 0o600);
   put(NodePath.join(main, ".git/rr-cache/a1/postimage"), "an answer\n");
   // Only upstream has the tags of its Nightlies.
   const upstream = NodePath.join(home, "upstream.git");
@@ -85,8 +86,6 @@ it("makes the clone, its project, the workflow and the morning's job, and leaves
     "+refs/heads/main:refs/remotes/upstream/main",
   );
   expect(git("tag", "--list", TARGET)).toBe(TARGET);
-  expect(mac.read("repos/t3code-night/.env")).toContain("pk_live_");
-  expect(NodeFS.statSync(NodePath.join(clone, ".env")).mode & 0o777).toBe(0o600);
   expect(mac.read("repos/t3code-night/.git/rr-cache/a1/postimage")).toBe("an answer\n");
   expect(mac.read("ran")).toBe("-- pnpm install --frozen-lockfile\n");
   expect(mac.read("said")).toBe(`project add ${clone}\n`);
@@ -114,7 +113,6 @@ it("changes nothing where all is there, and says so", () => {
   for (const log of logs) NodeFS.rmSync(NodePath.join(mac.home, log));
   // As the owner has it now, and as the last night left it.
   mac.put(".t3/workflows/overnight.ts", "edited\n");
-  mac.put("repos/t3code-night/.env", "KEY=pk_live_2\n");
   NodeFS.mkdirSync(NodePath.join(mac.nights, "2027-01-05/bin"), { recursive: true });
   NodeFS.rmSync(NodePath.join(mac.nights, "bin"));
   NodeFS.symlinkSync("2027-01-05/bin", NodePath.join(mac.nights, "bin"));
@@ -122,7 +120,6 @@ it("changes nothing where all is there, and says so", () => {
   expect(mac.setup()).toMatchObject({ status: 0, left: "- nothing", nights: "on" });
   expect(logs.map(mac.read)).toEqual(["", "", "print\n"]);
   expect(mac.read(".t3/workflows/overnight.ts")).toBe("edited\n");
-  expect(mac.read("repos/t3code-night/.env")).toBe("KEY=pk_live_2\n");
   expect(NodeFS.readlinkSync(NodePath.join(mac.nights, "bin"))).toBe("2027-01-05/bin");
 });
 

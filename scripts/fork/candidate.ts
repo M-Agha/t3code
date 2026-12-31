@@ -5,6 +5,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+import { clean } from "./clone.ts";
 import {
   CANDIDATES,
   CLONE,
@@ -40,6 +41,7 @@ const archiveOf = (version: string): string => `release/t3-${version}-darwin-arm
 export const build = (): void => {
   const commit = known(made.commit, "commit");
   requireCommit(commit);
+  clean();
   const { status, said } = heavy("build", "bash", "scripts/fork/build.sh", "--official");
   if (status !== 0) hold(`the build failed: ${lastLine(said)} (${night}/build.txt)`);
   requireCommit(commit);

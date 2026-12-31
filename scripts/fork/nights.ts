@@ -21,6 +21,8 @@ export const DATABASE = NodePath.join(USERDATA, "statev2.sqlite");
 /** The nights' own clone, whose git `gitTry` asks. */
 export const CLONE = NodePath.join(HOME, "repos/t3code-night");
 process.env["GIT_DIR"] = NodePath.join(CLONE, ".git");
+/** The checkout that people and the daily workflow use. */
+export const MAIN = NodePath.join(HOME, "repos/t3code");
 // A connection that stops answering ends, where git alone would wait for ever.
 process.env["GIT_SSH_COMMAND"] =
   "ssh -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4";
@@ -116,7 +118,7 @@ export const running = (): string =>
   readJson<{ activeVersion: string }>(HOME, ".t3/runtime/service-state.json")?.activeVersion ?? "";
 export const commitOf = (version: string): string | undefined =>
   candidates().find((one) => one.version === version)?.commit ??
-  [CLONE, NodePath.join(HOME, "repos/t3code")]
+  [CLONE, MAIN]
     .flatMap((clone) => read(clone, ".git/fork-builds").split("\n"))
     .findLast((line) => line.startsWith(`${version} `))
     ?.split(" ")[1];

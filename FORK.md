@@ -389,6 +389,7 @@ reasons are the ones they accepted.
 | `(fork) overnight: a Mac without a network blames no hook, and each condition of a night has a case`  | Merging upstream              |
 | `(fork) test: a run of the daily workflow by hand stands back for a night's claim`                    | Merging upstream              |
 | `(fork) overnight: fork/main gets the commit that passed, also after a kill or an edit in between`    | Merging upstream              |
+| `(fork) overnight: a real clone gets past ready, and what git does not show is in no build`           | Merging upstream              |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -6826,14 +6827,20 @@ call of `scripts/fork/overnight.ts`. The second is `scripts/fork/morning.ts`, ru
   install changes them under it. `bin` leads to the last night's copy, and the morning's job runs from there.
 - **What may be pushed:** from the clone `~/repos/t3code-night`, which no other session works in, only the
   night's branch `upgrade/<n>-<date>`, the claim, and in `land` the one commit that passed the gate, the
-  reviews, the build and the trial, on top of the fork/main it was tested with. The clone's `pre-push`
-  refuses the rest, and `ready` proves each night that it does. That stops an accident, not an agent that
-  sets `T3_FORK_LAND` itself. The gate and the build each look before and after that the clone is on that
-  commit with no change in it; an edit put back while they run they do not see. No night takes up a `verify`
-  that was cut off (`--resume`): each is a fresh one. A `land` that was killed is run again: it goes on where
-  fork/main has its commit, and else pushes as at first. After "say go" a session of the day pushes it
-  there: `T3_FORK_LAND=<commit> git push --no-follow-tags origin <commit>:refs/heads/fork/main`, with `cleared`
-  of `night.json` as the commit, and only if fork/main is still at its `start`.
+  reviews, the build and the trial, on top of the fork/main it was tested with. The clone's own
+  `.vite-hooks/pre-push` refuses the rest. git runs it from `.vite-hooks/_`, which it ignores and each
+  install makes anew, so `ready` proves that it does, and the gate once more after its install. That stops
+  an accident, not an agent that sets `T3_FORK_LAND` itself. The gate and the build each look before and
+  after that the clone is on that commit with no change in it; an edit put back while they run they do not
+  see. No night takes up a `verify` that was cut off (`--resume`): each is a fresh one. A `land` that was
+  killed is run again: it goes on where fork/main has its commit, and else pushes as at first. After "say
+  go" a session of the day pushes it there:
+  `T3_FORK_LAND=<commit> git push --no-follow-tags origin <commit>:refs/heads/fork/main`, with `cleared` of
+  `night.json` as the commit, and only if fork/main is still at its `start`.
+- **What else is in the clone** (`clone.ts`) goes before the merge, before the gate installs and before the
+  build: it holds its commit, the installed packages and the `.env` of `~/repos/t3code`. What an agent
+  changed inside `node_modules` stays. A worktree that a killed `verify` left is removed; any other holds
+  the nights until a person removes it.
 - **The gate** is `verify` and what `verify` cannot see: a merge that changes what checks it (`scripts/fork/`,
   `.github/`, the lint plugin, a ceiling) ends the night, and so does a loss that only the owner may accept.
   `join` refuses what the gate could not see: a change to fork/main before the merge, what others landed

@@ -15,6 +15,7 @@ import {
   git,
   HOME,
   isSupervised,
+  MAIN,
   NIGHTS,
   project,
   read,
@@ -38,7 +39,7 @@ export const lacks = (): string[] => {
       ? []
       : ["a first install by the job with the owner there"]),
     ...(isSupervised() ? [] : [`a T3 project of ${CLONE} on Supervised`]),
-    ...(/^[A-Z0-9_]*=pk_live_/m.test(read(CLONE, ".env")) ? [] : [`${CLONE}/.env with its key`]),
+    ...(/^[A-Z0-9_]*=pk_live_/m.test(read(MAIN, ".env")) ? [] : [`${MAIN}/.env with its key`]),
     // They go into a public repository.
     ...(["GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"].every((ident) => theirs.includes(mail(ident)))
       ? []
@@ -55,8 +56,6 @@ export const passScriptsOn = (folder: string): void => {
   NodeFS.renameSync(`${link}.new`, link);
 };
 
-/** The checkout that people and the daily workflow use. */
-const MAIN = NodePath.join(HOME, "repos/t3code");
 const AGENTS = NodePath.join(HOME, "Library/LaunchAgents");
 const LABEL = "com.t3tools.t3code.fork.nights";
 
@@ -85,12 +84,12 @@ const makeClone = (): void => {
     git("remote", "add", "-t", "main", "upstream", urlOf("upstream"));
   run(CLONE, "git", "fetch", "--quiet", "--tags", "upstream");
   if (!fetchForkMain()) fail("GitHub did not say where fork/main is");
-  for (const path of [".env", ".git/rr-cache"])
-    if (!NodeFS.existsSync(NodePath.join(CLONE, path)))
-      NodeFS.cpSync(NodePath.join(MAIN, path), NodePath.join(CLONE, path), {
-        recursive: true,
-        mode: NodeFS.constants.COPYFILE_FICLONE,
-      });
+  const answers = NodePath.join(CLONE, ".git/rr-cache");
+  if (!NodeFS.existsSync(answers))
+    NodeFS.cpSync(NodePath.join(MAIN, ".git/rr-cache"), answers, {
+      recursive: true,
+      mode: NodeFS.constants.COPYFILE_FICLONE,
+    });
 };
 /** Fork/main's scripts for the morning's job: the first night begins only once that has run. */
 const makeScripts = (): void => {

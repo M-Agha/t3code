@@ -244,6 +244,7 @@ describe("join", () => {
   });
 });
 
+const INSTALL = "env CI=true node_modules/.bin/vp i --frozen-lockfile";
 const VERIFY = `node scripts/fork/upstream-sync.ts verify --target ${TARGET}`;
 /** A night whose work was taken in, with every check green. */
 const joined = (made: Record<string, unknown> = {}): Night => {
@@ -290,7 +291,7 @@ describe("the gate", () => {
     });
     expect(one.refs()).toEqual({ ...before, [`refs/heads/${BRANCH}`]: commits.commit });
     expect(ran(one)).toEqual([
-      "env CI=true node_modules/.bin/vp i --frozen-lockfile",
+      INSTALL,
       "node scripts/fork/upstream-sync.ts surface",
       `${VERIFY} --dropped a.ts::adds (%s)`,
     ]);
@@ -329,6 +330,26 @@ describe("the gate", () => {
     const said = gate(one);
     expect(said).toMatchObject({ ...HELD, why: notIt() });
     expect(said["gated"]).toBeUndefined();
+  });
+
+  it("clears the clone of what git does not show, and proves the hook again once it has installed", () => {
+    const one = joined();
+    put(NodePath.join(one.clone, ".env"), "KEY=another\n");
+    put(NodePath.join(one.clone, ".env.local"), "KEY=another\n");
+    one.put("meanwhile.at", INSTALL);
+    one.put("meanwhile", 'cat .env* >"$HOME/seen"');
+    expect(gate(one)["state"]).toBe("running");
+    expect(one.read("seen")).toBe("KEY=pk_live_1\n");
+    expect(() =>
+      one.git("push", "-q", "--no-follow-tags", "origin", `${commits.commit}:${HEAD}`),
+    ).toThrow("the nights push nothing else from this clone");
+
+    const other = joined();
+    other.put("meanwhile.at", INSTALL);
+    other.put("meanwhile", "echo '#!/bin/sh' >node_modules/.bin/vp");
+    const why = "the clone would let any step push fork/main: its pre-push hook does not run";
+    expect(gate(other)).toMatchObject({ ...HELD, why });
+    expect(ran(other)).toEqual([INSTALL]);
   });
 
   it("ends the night at a conflict's marks that neither side has", () => {

@@ -47,6 +47,13 @@ describe("build", () => {
       expect(one.step("build")).toMatchObject({ state: "held", why });
       expect(one.read("ran")).toBe("");
     }
+    // What git does not show would go into the build.
+    const hidden = committed();
+    put(NodePath.join(hidden.clone, ".env.local"), "KEY=another\n");
+    hidden.put("meanwhile.at", "bash scripts/fork/build.sh");
+    hidden.put("meanwhile", 'cat .env* >"$HOME/seen"');
+    expect(hidden.step("build")["state"]).toBe("running");
+    expect(hidden.read("seen")).toBe("KEY=pk_live_1\n");
     // While it built.
     const late = committed();
     late.put("meanwhile.at", "bash scripts/fork/build.sh");
@@ -112,7 +119,7 @@ describe("candidate", () => {
   it("lays the build down with the scripts of its commit, and takes the older one's place", () => {
     const one = cleared();
     one.git("push", "-q", "--no-follow-tags", "origin", `${commits.commit}:refs/heads/${BRANCH}`);
-    one.git("push", "-q", "--no-follow-tags", "origin", `${commits.commit}:${HEAD}`);
+    one.git("push", "-q", "--no-verify", "--no-follow-tags", "origin", `${commits.commit}:${HEAD}`);
     // What the clone has by now is not what goes with the build.
     put(NodePath.join(one.clone, "scripts/fork/surface.ts"), "changed\n");
     const folder = NodePath.join(one.nights, "candidates", commits.commit);
