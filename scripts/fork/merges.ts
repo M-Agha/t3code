@@ -13,7 +13,7 @@ export const isTestFile = (path: string): boolean =>
 
 /** What a commit or a tree holds at each path: its mode, its type and its object. */
 type Files = ReadonlyMap<string, string>;
-const treeOf = (ref: string): Files =>
+export const treeOf = (ref: string): Files =>
   new Map(
     git("ls-tree", "-r", "-z", ref)
       .split("\0")

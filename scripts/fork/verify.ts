@@ -188,10 +188,18 @@ const patchOf = (from: string, to: string): Patch => ({
     line.startsWith("-\t-\t") ? [line.slice(4)] : [],
   ),
 });
+/** What the nights' gate (gate.ts) looks for in what `verify` prints. */
+export const SAYS = {
+  accepted: "== Accepted with --dropped",
+  sorted: "== The suite, sorted",
+  file: "the file is gone",
+  edit: "the fork's edit is gone",
+  change: "upstream's change is gone",
+};
 const acceptedReport = ({ accepted }: Dropped): string =>
   accepted().length === 0
     ? ""
-    : `\n== Accepted with --dropped: say why in the upgrade's report${todo(accepted())}\n`;
+    : `\n${SAYS.accepted}: say why in the upgrade's report${todo(accepted())}\n`;
 
 export const verifyMerge = async (options: {
   readonly target: string;
@@ -477,7 +485,7 @@ export const verifyMerge = async (options: {
   const { github, here } = verdict.oldRuns;
   if (old.kind === "run")
     console.log(`The old head: ${github} files read from GitHub's run, ${here} asked here.`);
-  console.log("\n== The suite, sorted");
+  console.log(`\n${SAYS.sorted}`);
   for (const { line } of sorted) console.log(`- ${line}`);
   console.log(
     `${acceptedReport(dropped)}${

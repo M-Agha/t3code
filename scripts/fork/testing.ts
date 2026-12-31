@@ -402,7 +402,7 @@ export interface FakeJob {
  * The repo's origin then names GitHub.
  */
 export const fakeGitHub = (
-  { dir, git }: ForkRepo,
+  { dir, git }: Pick<ForkRepo, "dir" | "git">,
   jobs: ReadonlyArray<FakeJob>,
   run: Readonly<Record<string, unknown>> & { readonly databaseId?: number } = {},
   ref = "HEAD",

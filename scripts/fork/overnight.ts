@@ -1,14 +1,15 @@
-// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console, effecttsgo/global-date -- A one-shot fork tool; synchronous Node APIs keep it small.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- A one-shot fork tool; synchronous Node APIs keep it small.
 // The first half of the overnight run (FORK.md, "The overnight run"): one step of a night a call, in the
 // order that evals/fork/overnight.ts has them. It runs from the night's own folder, where that put a copy
 // of it, so neither the merge nor an install changes a night that has begun.
-//   node ~/.t3/fork-night/<date>/bin/scripts/fork/overnight.ts <step> [<its input, as JSON>]
+//   node ~/.t3/fork-night/<date>/bin/scripts/fork/overnight.ts <step> <the workflow's run> [<its input, as JSON>]
 // It writes how the night stands to `night.json` and prints it. A step that ends early may run again.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { markUnproven, takeClaim, type Upgrade } from "./claim.ts";
+import { markUnproven, takeClaim } from "./claim.ts";
+import { gate } from "./gate.ts";
 import { fail } from "./git.ts";
 import {
   candidates,
@@ -39,51 +40,21 @@ import {
   WORK,
   write,
 } from "./nights.ts";
-
-/** The night this copy lies in, and 10:00 of its morning, after which no step starts. */
-const night = NodePath.resolve(import.meta.dirname, "../../..");
-const evening = new Date(`${NodePath.basename(night)}T12:00`);
-const ends = new Date(`${NodePath.basename(night)}T10:00`);
-ends.setDate(ends.getDate() + 1);
-
-/** The night so far: what Morning reads, and what a later step goes by. */
-interface Made extends Night {
-  /** The Nightly that fork/main sits on, and the one to merge; none: fork/main only has to be built. */
-  readonly base?: string;
-  readonly target?: string;
-  /** Origin's fork/main, as this night last took it in. */
-  readonly start?: string;
-  /** The commits that passed the gate and the reviews, and the one that `land` began to push. */
-  readonly gated?: string;
-  readonly reviewed?: string;
-  readonly pushing?: string;
-  readonly built?: { readonly commit: string; readonly version: string; readonly sha256: string };
-  /** The version that a trial passed. */
-  readonly tried?: string;
-}
-const file = NodePath.join(night, "night.json");
-let made: Made = { state: "running", step: "", run: "" };
-const note = (change: Partial<Made>): void => {
-  made = { ...made, ...change };
-  write(file, JSON.stringify(made));
-};
-
-let asks: string | undefined;
-/** Ends the night here. The reason is told, and so is what only the owner can decide. */
-const hold = (why: string, question?: string): never => {
-  asks = question;
-  throw new Error(why);
-};
-/** What an earlier step must have noted. */
-const known = <A>(value: A | undefined, what: string): A =>
-  value ?? hold(`the night has no ${what}`);
-const upgradeOf = (): Upgrade => ({
-  run: made.run,
-  base: known(made.base, "base"),
-  target: known(made.target, "target"),
-  start: known(made.start, "start"),
-});
-const short = (commit: string): string => commit.slice(0, 11);
+import {
+  evening,
+  forkMain,
+  hold,
+  known,
+  made,
+  night,
+  note,
+  plain,
+  requireTime,
+  short,
+  tell,
+  upgradeOf,
+} from "./tonight.ts";
+import { mergeOf } from "./verify.ts";
 
 /** The runs of this Mac's nights, which hold no claim against each other. */
 const ourRuns = (): string[] =>
@@ -201,7 +172,7 @@ const passScriptsOn = (): void => {
 const pick = (): void => {
   requireMorning();
   passScriptsOn();
-  note({ notes: endEarlier() });
+  tell(...endEarlier());
   const open = openQuestion();
   if (open !== null) hold(open);
   let newest: string | undefined;
@@ -230,8 +201,11 @@ const pick = (): void => {
       : waits !== undefined &&
         nightlyOf(waits.version) === numberOf(target) &&
         isIn(start, waits.commit);
+  const branch = `upgrade/${numberOf(target ?? base)}-${NodePath.basename(night)}`;
   note(
-    isDone ? { state: "nothing" } : { start, base, ...(target === undefined ? {} : { target }) },
+    isDone
+      ? { state: "nothing" }
+      : { start, base, ...(target === undefined ? {} : { target, branch }) },
   );
 };
 const claim = (): void => {
@@ -254,8 +228,6 @@ while read -r _ commit ref _; do
 done
 `;
 
-const forkMain = (): string =>
-  fetchForkMain() ? git("rev-parse", FORK_MAIN) : hold("GitHub did not say where fork/main is");
 /** Pushes nothing: whether the hook, and then GitHub, would let this commit become fork/main. */
 const tryPush = (commit: string, env: Record<string, string> = {}) =>
   inClone([...PUSH, "--dry-run", "origin", `${commit}:refs/heads/fork/main`], env);
@@ -286,18 +258,54 @@ const ready = (): void => {
   // Where nothing is to be merged, this is what the night builds.
   note({ start, ...(made.target === undefined ? { commit: start } : {}) });
 };
-/** Whether origin's fork/main has a commit that this night made: only \`land\` may put one there. */
-const isEarly = (commit: string): boolean => {
-  const { start, target } = upgradeOf();
-  const count = (...not: string[]) => git("rev-list", "--count", commit, "--not", ...not);
-  return count(start, target) !== count(start, target, FORK_MAIN);
-};
-const refuseEarly = (commit: string, there: string): void => {
-  if (!isEarly(commit)) return;
+/** Only `land` may put the night's merge on origin's fork/main, which was asked for just before. */
+const refuseEarly = (merged: string, there: string): void => {
+  if (!isIn(merged, FORK_MAIN)) return;
   markUnproven(upgradeOf(), there);
-  return hold(
-    `fork/main on GitHub already has a part of this night's merge, and no step of the night put it there. It is at ${short(there)}`,
+  hold(
+    `fork/main on GitHub already has this night's merge, and no step of the night put it there. It is at ${short(there)}`,
   );
+};
+/** What an agent gives back that merged or mended. */
+interface Upgraded {
+  readonly outcome: "merged" | "owner" | "failed";
+  readonly why: string;
+  readonly question?: string;
+  readonly dropped?: ReadonlyArray<{ readonly name: string; readonly why: string }>;
+}
+/** Takes in what the agent left, on top of what others landed since; the gate then judges it. */
+const join = (input: string): void => {
+  const { outcome, why, question, dropped = [] }: Upgraded = JSON.parse(input);
+  if (outcome !== "merged")
+    hold(
+      plain(why),
+      outcome === "owner" ? plain(question ?? "what the line above says") : undefined,
+    );
+  if (git("status", "--porcelain") !== "" || read(CLONE, ".git/MERGE_HEAD") !== "")
+    hold("its agent left work that is in no commit");
+  const { target } = upgradeOf();
+  const merged = mergeOf(git("rev-parse", `${target}^{commit}`))?.[0] ?? null;
+  if (merged === null) return hold(`its agent left no merge of ${target}`);
+  const there = forkMain();
+  refuseEarly(merged, there);
+  if (isIn(target, FORK_MAIN)) hold(`someone else merged ${target} into fork/main meanwhile`);
+  // `verify` measures what was lost from there: what went before the merge, it would not see.
+  if (!isIn(`${merged}^1`, FORK_MAIN)) hold("its agent changed fork/main before the merge");
+  if (!isIn(FORK_MAIN, "HEAD")) {
+    const message = "(fork) merge what fork/main got during the night";
+    if (inClone(["merge", "--quiet", "--no-ff", "-m", message, there]).status !== 0) {
+      git("merge", "--abort");
+      hold(
+        `fork/main moved to ${short(there)} during the night, and that conflicts with the merge`,
+      );
+    }
+  }
+  note({
+    start: there,
+    merged,
+    commit: git("rev-parse", "HEAD"),
+    dropped: { ...made.dropped, ...Object.fromEntries(dropped.map((one) => [one.name, one.why])) },
+  });
 };
 /** Pushes the merge to fork/main: the very commit that passed every step, on top of the fork/main it was tested with. */
 const land = (): void => {
@@ -314,7 +322,7 @@ const land = (): void => {
   const there = forkMain();
   // A run that was cut off after its push.
   if (there === commit && made.pushing === commit) return;
-  refuseEarly(commit, there);
+  refuseEarly(known(made.merged, "merge"), there);
   if (there !== made.start)
     return hold(
       `fork/main moved to ${short(there)} while the night tested its merge with ${short(known(made.start, "start"))}`,
@@ -331,9 +339,16 @@ const land = (): void => {
     return hold(`GitHub did not take the push of fork/main: ${stderr.trim()}`);
 };
 
-const STEPS: Readonly<Record<string, () => void>> = { pick, claim, ready, land };
+const STEPS: Readonly<Record<string, (input: string) => void>> = {
+  pick,
+  claim,
+  ready,
+  join,
+  gate,
+  land,
+};
 const main = (): void => {
-  const [name = "", run = ""] = process.argv.slice(2);
+  const [name = "", run = "", input = "{}"] = process.argv.slice(2);
   const step = STEPS[name];
   if (step === undefined || run === "")
     return fail(`usage: overnight.ts ${Object.keys(STEPS).join("|")} <the workflow's run>`);
@@ -342,16 +357,17 @@ const main = (): void => {
   // Off, or a night that is not due: nothing runs, and nothing is told.
   if (!NodeFS.existsSync(switchFile) || !isDue(evening))
     return console.log(JSON.stringify({ state: "off" }));
-  made = readJson<Made>(file) ?? made;
   note({ state: "running", step: name, run });
   try {
-    if (now() * 1000 >= ends.getTime()) hold("it was not ready by 10:00");
-    step();
+    requireTime();
+    step(input);
   } catch (error) {
     note({
       state: "held",
       why: error instanceof Error ? error.message : String(error),
-      ...(asks === undefined ? {} : { question: asks }),
+      ...(error instanceof Error && typeof error.cause === "string"
+        ? { question: error.cause }
+        : {}),
     });
   }
   console.log(JSON.stringify(made));
