@@ -962,6 +962,11 @@ describe("plan, in a repo of its own", () => {
       expect(refused("--target", tagged(7003, treeOnly("-p", NEW)))).toContain(
         "not on upstream/main's history",
       );
+      // A fresh clone has the fork's own remote alone.
+      git("update-ref", "-d", "refs/remotes/upstream/main");
+      expect(refused("--target", NEW)).toContain(
+        "upstream/main is not fetched here: git fetch upstream main (first, where the remote is missing: git remote add upstream ",
+      );
       expect(refused("--tagret", NEW)).toMatch(/plan does not take --tagret\nusage: /);
       // Every kind of name that a line of verify's can ask for.
       expect(refused("--tagret", NEW)).toContain(

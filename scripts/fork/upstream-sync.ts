@@ -181,7 +181,8 @@ export const targetProblem = (
     /** Upstream tags some builds twice (857 and 858 on one commit): a twin of the base moves nothing. */
     readonly sameCommit: boolean;
     readonly descends: boolean;
-    readonly upstream: boolean;
+    /** Null: there is no upstream/main here to ask. */
+    readonly upstream: boolean | null;
   },
 ): string | null => {
   if (!NIGHTLY_TAG.test(target))
@@ -192,6 +193,8 @@ export const targetProblem = (
   if (buildNumber(target) <= buildNumber(base))
     return `${target} is not newer than the fork's base ${base}`;
   if (!facts.descends) return `${target} does not descend from the fork's base ${base}`;
+  if (facts.upstream === null)
+    return `upstream/main is not fetched here: git fetch upstream main (first, where the remote is missing: git remote add upstream https://github.com/${UPSTREAM_REPO}.git)`;
   // A Nightly-shaped tag on a fork commit passes every check above.
   if (!facts.upstream)
     return `${target} is not on upstream/main's history: it may tag a fork commit, or upstream/main is behind it (git fetch upstream main)`;
@@ -205,8 +208,10 @@ const requireTarget = (target: string, base: string): string => {
     sameCommit: fetched && commitOf(target) === commitOf(base),
     descends: fetched && gitTry("merge-base", "--is-ancestor", base, target) !== null,
     upstream:
-      fetched &&
-      gitTry("merge-base", "--is-ancestor", target, "refs/remotes/upstream/main") !== null,
+      gitTry("rev-parse", "--verify", "--quiet", "refs/remotes/upstream/main") === null
+        ? null
+        : fetched &&
+          gitTry("merge-base", "--is-ancestor", target, "refs/remotes/upstream/main") !== null,
   });
   return problem === null ? commitOf(target) : fail(problem);
 };
