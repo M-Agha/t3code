@@ -152,11 +152,13 @@ export const stoppedTests = async (options: {
    */
   const standsIn = ({ file, old, head, seen, texts }: (typeof suspects)[number]): boolean => {
     const there = atTarget.get(file) ?? null;
+    const titles = testTitles(texts.before ?? "");
     return (
       // Of a file that GitHub has whole and green at HEAD, this Mac runs nothing (`macUnits`).
       [seen, options.github?.[file]].every(isGreen) &&
       !options.loose.has(old) &&
-      allThere(testTitles(texts.before ?? ""), known(seen)) &&
+      allThere(titles, known(seen)) &&
+      !hasTwins(titles, known(seen)) &&
       (texts.target === null || (there !== null && answers(there))) &&
       lost(ran(seen), head).length === 0 &&
       lost(there === null ? [] : known(there), head).length === 0

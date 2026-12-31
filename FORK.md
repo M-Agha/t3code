@@ -361,6 +361,7 @@ reasons are the ones they accepted.
 | `(fork) verify: what GitHub's empty report and a file edited meanwhile do is held by tests`           | Merging upstream, step 5      |
 | `(fork) verify: a run whose checkout changed is never saved, and cannot be resumed`                   | Merging upstream, step 5      |
 | `(fork) verify: HEAD is held to what landed on fork/main and was merged in after the target`          | Merging upstream, step 5      |
+| `(fork) verify: two titles that fit one name keep a file from GitHub's run of the old head`           | Merging upstream, step 5      |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -6569,9 +6570,10 @@ it fails instead. The steps below are what the script encodes and what stays a p
      that one name fits) is asked about: at the target, then at the old head, then at the base for a
      test that one side alone ran, each in a worktree of its own. GitHub's run of the old head answers in
      its place where GitHub ran both heads: the file has no failure, error or skipped test there, its
-     job left nothing unsaid, that run names every title in the old head's text of the file, and HEAD
-     lacks no test of that run or of the target's here. A test that only macOS registers, whose title
-     the text does not show and which the target does not have, is then not noticed. `verify` prints how
+     job left nothing unsaid, that run names every title in the old head's text of the file, no name in
+     it fits two of them, and HEAD lacks no test of that run or of the target's here. A test that only
+     macOS registers and the target does not have, whose title the text does not show, or shows as that of
+     a table with rows for Linux too, is then not noticed. `verify` prints how
      many files were read there and how many were asked here: many more here than before is a rule
      that stopped working. What a failure in a second package
      had run of the file at the target or the old head is read with those; not at the base, whose

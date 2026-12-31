@@ -7,6 +7,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { CiRead } from "./ci.ts";
 import { droppedBy } from "./losses.ts";
 import type { FileRun } from "./report.ts";
+import { stoppedTests } from "./stopped.ts";
 import {
   joinRuns,
   macUnits,
@@ -1189,7 +1190,7 @@ describe("the verdict on every state of a test and of an error outside the tests
     expect(all.filter((one) => !used.has(one))).toEqual([]);
   });
   const WHOLE = { here: "P", github: "P", old: "P", oldGithub: "P", target: "P", base: "P" };
-  it.each<[string, more: Partial<At>, isAsked: boolean]>([
+  it.each<[string, more: Partial<At>, isAsked: boolean | null]>([
     ["not where GitHub ran both heads whole and green", {}, false],
     [
       "not where HEAD has a test more",
@@ -1202,6 +1203,11 @@ describe("the verdict on every state of a test and of an error outside the tests
       true,
     ],
     ["not where the target has no such file", { target: "0", base: "0" }, false],
+    [
+      "nor counts it as asked where the old head has no such file",
+      { old: "0", oldGithub: DEAD, base: "0" },
+      null,
+    ],
     ["where GitHub has no run of it", { oldGithub: NONE }, true],
     ["where GitHub's run of it lacks the file", { oldGithub: DEAD }, true],
     ["where GitHub's run of it skipped a test", { oldGithub: "S" }, true],
@@ -1222,8 +1228,48 @@ describe("the verdict on every state of a test and of an error outside the tests
     const read = tied({ ...WHOLE, ...more });
     const layout = { ...BESIDE, isChanged: true };
     const { verdict, seen } = await verdictAt(await suiteAt(read, layout), read, layout);
-    expect(seen.has("old")).toBe(isAsked);
-    expect(verdict.oldRuns).toEqual(isAsked ? { github: 0, here: 1 } : { github: 1, here: 0 });
+    // Null: from neither.
+    if (isAsked !== null) expect(seen.has("old")).toBe(isAsked);
+    expect(verdict.oldRuns).toEqual({
+      github: isAsked === false ? 1 : 0,
+      here: isAsked === true ? 1 : 0,
+    });
+  });
+  it("asks the old head here where two titles of its text fit one name in GitHub's run of it", async () => {
+    // Of one table's rows two are Linux's; the other table's can be this Mac's alone.
+    const rows = ["one works", "two works"];
+    const on = (passed: ReadonlyArray<string>) => ({
+      passed,
+      skipped: [],
+      unrun: [],
+      failed: [],
+      errors: [],
+    });
+    const text = 'it.each(mac)("%s works", run);\nit.each(rows)("%s works", run);\n';
+    const asked: string[] = [];
+    const { stopped } = await stoppedTests({
+      now: new Map([[FILE, on(rows)]]),
+      packageOf: () => "a",
+      was: { [FILE]: on(rows) },
+      loose: new Set(),
+      here: {},
+      alone: {},
+      github: { [FILE]: on(rows) },
+      changed: new Set([FILE]),
+      oldPath: (file) => file,
+      textNow: () => text,
+      textAt: (sha) => (sha === "old" ? text : null),
+      at: GIVEN.at,
+      asked: () => [],
+      askAll: async ({ sha }, some) => {
+        if (some.length > 0) asked.push(sha);
+        return new Map(
+          some.map(({ file }) => [file, sha === "old" ? on([...rows, "mac works"]) : null]),
+        );
+      },
+    });
+    expect(asked).toContain("old");
+    expect(stopped.map(({ test }) => test)).toEqual(["mac works"]);
   });
   it("asks the old head here where GitHub's run of the file names no test, and the text shows no title", async () => {
     const read = tied({ ...WHOLE, oldGithub: "-" });
