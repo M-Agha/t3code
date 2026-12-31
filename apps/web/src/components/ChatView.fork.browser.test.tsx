@@ -4041,6 +4041,43 @@ it("on a phone 'All' chosen in a section is kept for the next one, over the list
   }
 });
 
+it("on a phone the settings list says nothing of a project that is gone, which a section's page does", async () => {
+  using _styles = injectAppCss();
+  await using view = await openSecondThreadForSettings(PHONE);
+  await act(() => view.app.router.navigate({ to: "/settings/threads", search: chosen }));
+  const content = page.getByRole("region", { name: "Settings content" });
+  await expect.element(content.getByText("This project is no longer available.")).toBeVisible();
+  await backToSettings.click();
+  await vi.waitFor(
+    () => {
+      expect(view.at()).toBe("/settings");
+      expect(content.element().textContent).toBe("Settings");
+    },
+    { timeout: 5_000 },
+  );
+  await expect.element(settingsSection("Labs")).toBeVisible();
+  expect(view.app.router.state.location.search).toEqual(chosen);
+});
+
+it("on a phone a settings page's smallest text is a size up too, and its header has the phone's margin", async () => {
+  using _styles = injectAppCss();
+  await using view = await openSecondThreadForSettings(PHONE);
+  await act(() => view.app.router.navigate({ to: "/settings/about" }));
+  const content = page.getByRole("region", { name: "Settings content" });
+  await expect.element(content.getByRole("button", { name: /^Copy version / })).toBeVisible();
+  expect(getComputedStyle(content.element().querySelector("header")!).paddingLeft).toBe("16px");
+  const version = content.element().querySelector("#app-version code")!;
+  const { fontSize, lineHeight } = getComputedStyle(version);
+  expect({ fontSize, lineHeight: Math.round(parseFloat(lineHeight)) }).toEqual({
+    fontSize: "14px",
+    lineHeight: 19,
+  });
+
+  await page.viewport(DESKTOP.width, DESKTOP.height);
+  await vi.waitFor(() => expect(getComputedStyle(version).fontSize).toBe("11px"));
+  expect(getComputedStyle(content.element().querySelector("header")!).paddingLeft).toBe("20px");
+});
+
 it("a setting found from the phone's list has the focus and its highlight; a detail page returns to its section", async () => {
   using _styles = injectAppCss();
   await using view = await openSecondThreadForSettings(PHONE);

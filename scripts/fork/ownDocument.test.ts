@@ -13,6 +13,8 @@ const DOM_CLASS = /(?:Element|Node|Event|Document|Fragment|ShadowRoot|Window)$/;
 
 /** Files that only ever run in the app's main window, each with why. */
 const RUNS_THERE: Record<string, string> = {
+  "apps/web/src/components/settings/SettingsListPage.tsx":
+    "The settings page is a route of the main window; a pop-out draws a chat or a panel.",
   "apps/web/src/components/ui/swipe-open.ts":
     "It hears the main window's page alone, where no pop-out's chat lies.",
   "apps/web/src/components/ui/swipe-sheet.tsx": "A phone's sheet; no window of its own there.",

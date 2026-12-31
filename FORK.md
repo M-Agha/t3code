@@ -297,6 +297,7 @@ reasons are the ones they accepted.
 | `(fork) phone: the glide's and the card's commits have their rows`                                    | Tundra on the phone           |
 | `(fork) test: a glide that starts with its frame passes, however the browser rounds`                  | Tundra on the phone           |
 | `(fork) about: upstream's version title is upstream's again, and ours stands around it`               | The official app              |
+| `(fork) phone: the settings list leaves the settings page's own lines, for a file of ours`            | Tundra on the phone           |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -4560,6 +4561,9 @@ is not Safari: what only a device can show is in each item.
   - `redirectSettingsEntry` leaves `/settings` alone there; `/settings#<setting>` still goes to the
     page that holds it. A window widened over the list goes to General,
     with the machine or project last chosen.
+  - What the page adds for the list is in `SettingsListPage.tsx`: `_chat.settings.tsx` calls its hook,
+    draws its two components, hands the hook's answer to the nav, and has `SettingsScopeBoundary` answer at
+    once for the list: its notes of a project or machine that is gone would else stand under it.
   - A section is pushed over the list, so Back returns to it; the header's arrow
     (`useBackToSettingsList`, `settingsList.ts`) goes back to the list's own entry, or replaces a
     section that a link opened. The arrow stands for the breadcrumb's "Settings /". What each
@@ -4578,9 +4582,10 @@ is not Safari: what only a device can show is in each item.
   - The nav is hidden by visibility on a section's page, so the list keeps its scroll place. The
     search shortcuts (`/`, Cmd+F) still open it over the page; upstream's search icon went with the
     rail, so Escape returns focus to what had it when the shortcut was pressed.
-  - Text is a size up: the settings page sets Tailwind's `--text-sm` and `--text-xs` to 16 and 14 px
-    below md, which every settings page reads. `text-2xs` is inlined by the theme and is raised by
-    a class. Text in a dialog or menu opened from settings sits outside and keeps its size.
+  - Text is a size up: `forkTouch.css` sets Tailwind's `--text-sm` and `--text-xs` to 16 and 14 px
+    below md on the page's two areas (`data-workspace-area`), which every settings page reads. `text-2xs`
+    is inlined by the theme and has a rule of its own there, as the header's margin has. Text in a dialog
+    or menu opened from settings sits outside and keeps its size.
   - `SettingsRow` puts a switch beside the setting's name below md; a select, an input or a button
     keeps the line of its own.
   - `EnvironmentRow` wraps its name and the line under it, so a machine's state, Routes and
@@ -4591,7 +4596,8 @@ is not Safari: what only a device can show is in each item.
   arrow finds the list the app started on…", "on a phone the machine chosen in one section…", "on a
   phone 'All' chosen in a section…", "a setting found from the phone's list…", "Escape on the
   phone's settings list…", "on a phone a section opened by a link…", "on a small phone a saved
-  machine's row…", "settings opens on General with its sections beside it on the desktop…"),
+  machine's row…", "on a phone the settings list says nothing…", "on a phone a settings page's smallest
+  text…", "settings opens on General with its sections beside it on the desktop…"),
   `SettingsSidebarNav.composition.fork.browser.test.tsx` ("the settings nav shows each section's name
   whole", "a search on the phone's list…", "a second tap on the phone's list…", "on the phone's list
   an MCP warning…", "beside a section, a click keeps…"), upstream's `SettingsSidebarNav.composition.browser.test.tsx` (its two compact-search tests
@@ -5795,7 +5801,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
        sidebar also has the `touch-below-md` row), `apps/web/src/components/chat/MarkdownTable.tsx` (finger-sized
        buttons), `apps/web/src/components/settings/SettingsSidebarNav.tsx` with its test
        `apps/web/src/components/settings/SettingsSidebarNav.composition.browser.test.tsx`,
-       `apps/web/src/routes/_chat.settings.tsx`,
+       `apps/web/src/routes/_chat.settings.tsx` (one line each: the hook, its two components, the nav's
+       props, and `isSettingsList` in `SettingsScopeBoundary`; the rest is in `SettingsListPage.tsx`),
        `apps/web/src/components/settings/settingsScopeNavigation.ts` (the settings list on a phone),
        `settingsLayout.tsx`, `SettingsBreadcrumb.tsx`, `EnvironmentRow.tsx`,
        `SavedEnvironmentRows.tsx` and `LinkedEnvironmentsSettings.tsx` beside it (classes below md,

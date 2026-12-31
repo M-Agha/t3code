@@ -1,23 +1,14 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
-import { Navigate, Outlet, createFileRoute, useLocation, useRouter } from "@tanstack/react-router";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Outlet, createFileRoute, useLocation, useRouter } from "@tanstack/react-router";
+import { useState, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { ArrowLeftIcon, RotateCcwIcon } from "lucide-react";
+import { RotateCcwIcon } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { useSettingsRestore } from "../components/settings/SettingsPanels";
 
 import { AppRouteModal, AppRouteModalClose } from "../components/AppRouteModal";
 import { SettingsBreadcrumb } from "../components/settings/SettingsBreadcrumb";
-import {
-  SETTINGS_DETAIL_PAGE_PARENTS,
-  SettingsSidebarNav,
-} from "../components/settings/SettingsSidebarNav";
-import {
-  isSettingsList,
-  SETTINGS_LIST_QUERY,
-  useBackToSettingsList,
-} from "../components/settings/settingsList";
-import { useMediaQuery } from "../hooks/useMediaQuery";
+import { SettingsSidebarNav } from "../components/settings/SettingsSidebarNav";
 import {
   SettingsScopeProvider,
   useSettingsScope,
@@ -40,6 +31,13 @@ import {
   getThreadAutoSettlementSearchAvailability,
   isSettingsSearchScopeAvailable,
 } from "../components/settings/settingsSearch";
+// Fork (Tundra on the phone): the list of sections, a page of its own below md.
+import { isSettingsList } from "../components/settings/settingsList";
+import {
+  BackToSettingsList,
+  LeaveWidenedSettingsList,
+  useSettingsListPage,
+} from "../components/settings/SettingsListPage";
 
 function RestoreDeviceDefaultsButton({ onRestored }: { onRestored: () => void }) {
   const { changedSettingLabels, restoreDefaults } = useSettingsRestore(onRestored);
@@ -68,6 +66,7 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
     select: (location) => (location.pathname === pathname ? location.hash : ""),
   });
   const searchTarget = getSettingsSearchTargetScope(hash);
+  if (isSettingsList(pathname)) return children; // Fork (Tundra on the phone): no section, no scope.
   const agentFeedbackAvailability = searchTarget?.agentFeedbackOnly
     ? {
         eligibleEnvironmentIds: environments
@@ -174,60 +173,16 @@ function SettingsContentLayout() {
       ? environment?.environmentId
       : JSON.stringify(search);
   const [restoreSignal, setRestoreSignal] = useState(0);
-  // Fork (Tundra on the phone): the list of sections, a page of its own below md.
-  const listShown = isSettingsList(pathname);
-  const isNarrow = useMediaQuery(SETTINGS_LIST_QUERY);
-  const backToList = useBackToSettingsList();
-  // As the address has it: Providers and others resolve "all" to one machine for themselves.
-  // Named in full: `retainSettingsScope` would else keep the list's own, older scope.
-  const { project, machine, checkout } = Route.useSearch();
-  const addressScope = { project, machine, checkout };
-  const [sectionScope, setSectionScope] = useState(addressScope);
-  if (!listShown && JSON.stringify(sectionScope) !== JSON.stringify(addressScope)) {
-    setSectionScope(addressScope);
-  }
-  const contentRef = useRef<HTMLDivElement>(null);
-  const shownRef = useRef(pathname);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the list and a section hide each other below md, with whatever had focus; a keyboard or screen reader goes on from the section, or from its row
-  useEffect(() => {
-    const previous = shownRef.current;
-    shownRef.current = pathname;
-    if (!isNarrow || isSettingsList(previous) === listShown) return;
-    const next = listShown
-      ? document.querySelector<HTMLElement>(
-          `[data-settings-section="${SETTINGS_DETAIL_PAGE_PARENTS[previous] ?? previous}"]`,
-        )
-      : contentRef.current;
-    // A setting opened from the search has the focus already, and loses its highlight without it.
-    if (!next?.contains(document.activeElement)) next?.focus({ preventScroll: true });
-  }, [isNarrow, listShown, pathname]);
+  const list = useSettingsListPage(pathname); // Fork (Tundra on the phone)
 
   return (
     <AppRouteModal label={gt`Settings`}>
-      {/* Fork (Tundra on the phone): below md every settings page reads one text size up. */}
-      <div className="relative flex min-h-0 flex-1 max-md:[--text-sm:1rem] max-md:[--text-xs:0.875rem] max-md:**:[.text-2xs]:text-xs">
-        <SettingsSidebarNav
-          pathname={navPathname}
-          listShown={listShown}
-          sectionScope={sectionScope}
-        />
-        <div
-          {...contentArea}
-          ref={contentRef}
-          className="flex min-h-0 min-w-0 flex-1 flex-col outline-none"
-        >
-          <header className="flex h-12 shrink-0 items-center gap-3 border-b ps-5 pe-2 max-md:ps-4">
-            {listShown ? null : (
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                className="-ms-1.5 md:hidden"
-                aria-label={gt`Back to all settings`}
-                onClick={backToList}
-              >
-                <ArrowLeftIcon className="rtl:-scale-x-100" />
-              </Button>
-            )}
+      <div className="relative flex min-h-0 flex-1">
+        <LeaveWidenedSettingsList {...list} />
+        <SettingsSidebarNav pathname={navPathname} {...list} />
+        <div {...contentArea} className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <header className="flex h-12 shrink-0 items-center gap-3 border-b ps-5 pe-2">
+            <BackToSettingsList {...list} />
             <SettingsBreadcrumb pathname={pathname} />
             <div className="ms-auto flex shrink-0 items-center gap-1">
               {pathname === "/settings/general" ? (
@@ -238,21 +193,11 @@ function SettingsContentLayout() {
               <AppRouteModalClose />
             </div>
           </header>
-          {listShown ? (
-            // A window widened over the list has the nav beside an empty page.
-            isNarrow ? null : (
-              <Navigate to="/settings/general" search={sectionScope} replace />
-            )
-          ) : (
-            <div
-              key={`${contentScopeKey}:${restoreSignal}`}
-              className="min-h-0 flex flex-1 flex-col"
-            >
-              <SettingsScopeBoundary pathname={pathname}>
-                <Outlet />
-              </SettingsScopeBoundary>
-            </div>
-          )}
+          <div key={`${contentScopeKey}:${restoreSignal}`} className="min-h-0 flex flex-1 flex-col">
+            <SettingsScopeBoundary pathname={pathname}>
+              <Outlet />
+            </SettingsScopeBoundary>
+          </div>
         </div>
       </div>
     </AppRouteModal>
