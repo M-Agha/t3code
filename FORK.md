@@ -4682,6 +4682,9 @@ owner's accounts are switched outside T3 within minutes of a limit; the reset is
   armed with (`endedBeforeReset`; in SQL in `refusedContinuation`). A limit after that reset is a new
   one, and the choice does not cover it. Upstream carries it only over its own timed retries, and never
   resumes a workflow step nobody asked to resume.
+- Known limit, once per thread: a server before 7058 stored no `explicitResume`. A workflow step whose
+  early resume it had already seen refused and armed again is read as armed by the server, so the
+  user's choice is lost at the first start on 7058.
 - Who looks while every thread is idle: the provider probes run only for a foreground client, so
   while a thread waits the worker calls `refreshUsageLimits(instance)` at most every 5 minutes.
   For Claude each call is a usage-only SDK probe (one process start and one usage request, no
