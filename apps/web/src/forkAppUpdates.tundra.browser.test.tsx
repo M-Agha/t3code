@@ -50,6 +50,12 @@ it("About shows a version of ours by our own title, with the app's name, and ups
     .poll(() => title().textContent)
     .toBe(`Version${ours}Tundra (Nightly), screens ${APP_VERSION}`);
   expect(breaks()).toBeGreaterThan(0);
+  // "fork" elsewhere in a version does not make it ours.
+  for (const theirs of ["0.1.19-nightly.7085+fork.1", "0.1.19-beta-fork.1", "0.1.19-forked.1"]) {
+    app.push({ ...downloadedUpdate, currentVersion: theirs });
+    await expect.poll(() => title().textContent).toBe(`Version${theirs}`);
+    expect(breaks()).toBe(0);
+  }
   app.push(downloadedUpdate);
 });
 

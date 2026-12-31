@@ -3,7 +3,7 @@ import { expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import "../../../test/longVersion";
+import { LONG_VERSION } from "../../../test/longVersion";
 import { render } from "../../../test/render";
 import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { AboutVersionTitle } from "./AboutVersionTitle";
@@ -86,8 +86,9 @@ it("the title's button keeps what upstream hangs on it: its tooltip, by keyboard
   await expect.element(tooltip).toBeVisible();
 });
 
-it("the title's button lets its text wrap, which Safari asks for and Chromium does not", async () => {
+it("in a browser the title names no app, and its button lets the text wrap, which Safari asks for and Chromium does not", async () => {
   await using screen = await render(<VersionTitle upstream={<AboutVersionTitle />} />);
+  expect(screen.container.textContent).toBe(`Version${LONG_VERSION}`);
   const button = screen.container.querySelector("button")!;
   expect(getComputedStyle(button).whiteSpace).toBe("normal");
 });

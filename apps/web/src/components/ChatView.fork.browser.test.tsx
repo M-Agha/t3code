@@ -4072,6 +4072,12 @@ it("on a phone a settings page's smallest text is a size up too, and its header 
     fontSize: "14px",
     lineHeight: 19,
   });
+  // Text with a line height of its own, as the pills on the environments map have, keeps it.
+  const pill = document.createElement("span");
+  pill.className = "text-2xs leading-none";
+  version.parentElement!.append(pill);
+  expect(getComputedStyle(pill).lineHeight).toBe("14px");
+  pill.remove();
 
   await page.viewport(DESKTOP.width, DESKTOP.height);
   await vi.waitFor(() => expect(getComputedStyle(version).fontSize).toBe("11px"));

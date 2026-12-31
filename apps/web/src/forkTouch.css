@@ -130,7 +130,8 @@
 }
 
 /* Fork (FORK.md, "Tundra on the phone", "Settings on a phone"): upstream's settings page, by its two
-   areas, so its elements keep upstream's classes. In the layer those classes are in. */
+   areas, so its elements keep upstream's classes. In the layer those classes are in, but before them:
+   a class of equal weight wins over a rule here, as `hover:text-xs` would over `.text-2xs`. */
 @layer utilities {
   @media (width < 48rem) {
     /* Every settings page reads one text size up. The theme inlines `text-2xs`: it has its own rule. */
