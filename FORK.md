@@ -348,6 +348,7 @@ reasons are the ones they accepted.
 | `(fork) tracker: the Messages tab, with all of your own messages under the pins`                      | Pinned messages               |
 | `(fork) phone: a swipe paints its sheet once, and the threads' first rows are there before it`        | Tundra on the phone           |
 | `(fork) official app: a damaged database is known by what sqlite3 says, as macOS 27 asks`             | The official app              |
+| `(fork) verify: a Linux-only test that upstream renames or removes is no loss`                        | Merging upstream, step 5      |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -6536,7 +6537,9 @@ it fails instead. The steps below are what the script encodes and what stays a p
    - **Tests that stopped running.** A skip, a gate, a config or a shorter table keeps the suite
      green. A test that ran both before the merge and at the target, and does not run here, fails
      `verify`; so does one that ran on one side alone, unless the base ran it too: the other side
-     then took it away. A failure on this Mac or on GitHub does not stand for the other's run: a
+     then took it away. A test this Mac skips and GitHub ran before the merge (Linux's own) ran at the
+     base too where the fork had not edited its file and the base skips it here: so one that upstream
+     renames or removes is not lost. A failure on this Mac or on GitHub does not stand for the other's run: a
      test that ran there before the merge and now only fails here has lost what may have been its
      one green run, and counts as stopped, red before or not. One that passed when its file ran
      alone here, as often as beside the others, is unsteady instead; what fails or is skipped only

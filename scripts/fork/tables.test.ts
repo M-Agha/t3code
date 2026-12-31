@@ -443,6 +443,11 @@ describe("a test's state on this Mac and on GitHub's Linux", () => {
         is: ({ mac, linux, oldHead, head }: Combination) =>
           !(oldHead && head && linux.before === "R") || (mac.base === "R" && mac.target !== "R"),
       },
+      {
+        why: "The fork had not edited the file, this Mac skips the test at the base and at the old head, and the target's run here does not name it. So upstream took away or renamed what the base ran on Linux. A gate that stands in another file, or a target that names it on Linux alone, would make that untrue.",
+        is: ({ mac }: Combination) =>
+          mac.base === "S" && mac.before === "S" && "U-".includes(mac.target),
+      },
     ],
   };
   it("names a test that stopped on one of the two, but where only the other is asked", async () => {

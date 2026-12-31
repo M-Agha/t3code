@@ -176,6 +176,13 @@ export const stoppedTests = async (options: {
         ? ran(seen).filter((test) => !idle(run).includes(test))
         : has(seen).filter((test) => ran(seen).includes(test) || !holds(github[file], test));
     const before = union(onLinux, inAny(heres, hasAt));
+    // Only GitHub ran it before, as this Mac skips it. Where the fork had not edited the file, the base ran
+    // it there too if it skips it here: `base` below needs that, or upstream's rename reads as a loss.
+    const skippedHere = inAny(heres, (its) => its?.skipped ?? []);
+    const onlyLinux =
+      texts.base !== null && texts.base === texts.before
+        ? inBoth(inBoth(ran(seen), before), skippedHere)
+        : [];
     // One side alone has it: whether the other took it away is for the base to say.
     const oneSided = lost(union(before, target), union(inBoth(before, target), head)).length > 0;
     return {
@@ -185,6 +192,8 @@ export const stoppedTests = async (options: {
       before,
       ranBefore: union(ran(seen), inAny(heres, ran)),
       ranThere,
+      onlyLinux,
+      knownThere: inAny(theres, known),
       isSame,
       isKept: (test: string) => isSame(test) && theres.some((that) => holds(that, test)),
       oneSided,
@@ -214,6 +223,8 @@ export const stoppedTests = async (options: {
   const said = compared.map(({ file, head, halves, before, target, ...one }) => {
     const base = atBase.get(one.old) ?? null;
     const isMute = one.oneSided && one.texts.base !== null && !answers(base);
+    const onlyLinux = inBoth(one.onlyLinux, base?.skipped ?? []);
+    const baseHas = union(has(base), onlyLinux);
     // Where one gave no answer, what the base has counts as there, as it does not say that it took a test
     // away: only the other's tests can be lost. But for one that broke as the file does here.
     const orBase = (tests: ReadonlyArray<string>, where: Elsewhere) => {
@@ -221,13 +232,13 @@ export const stoppedTests = async (options: {
       if (mute === undefined) return tests;
       return union(
         tests,
-        has(base).filter((test) => mute.that === null || !one.isSame(test)),
+        baseHas.filter((test) => mute.that === null || !one.isSame(test)),
       );
     };
     const gone = lostNames({
-      base: has(base),
+      base: baseHas,
       before: orBase(before, at.before),
-      target: orBase(target, at.target),
+      target: union(orBase(target, at.target), inBoth(onlyLinux, one.knownThere)),
       head,
     });
     const stopped = [...new Set(gone)]

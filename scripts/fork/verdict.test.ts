@@ -422,6 +422,12 @@ const isBreakHere = (one: Case): boolean => {
     (github === NONE || !ran(oldGithub) || isHeld(github))
   );
 };
+/**
+ * Only GitHub ran it before the merge: this Mac skips it at the old head and at the base, whose file is the
+ * same, so the base ran it there too.
+ */
+const isOnlyLinux = ({ old, oldGithub, base }: View): boolean =>
+  ran(oldGithub) && [old, base].every((state) => state.startsWith("S"));
 /** What a run has: its author did not skip it, though a hook above it may have broken. */
 const has = (state: string): boolean => ran(state) || state.startsWith("U");
 /**
@@ -435,7 +441,11 @@ const isWanted = (one: Case): boolean => {
   const isThere = (state: string) => ran(state) || (has(state) && !isBreak);
   const onLinux =
     ran(at.oldGithub) || (has(at.oldGithub) && at.github !== NONE && !isHeld(at.github));
-  const [base, before, target] = [has(at.base), isThere(at.old) || onLinux, isThere(at.target)];
+  const [base, before, target] = [
+    has(at.base) || isOnlyLinux(at),
+    isThere(at.old) || onLinux,
+    isThere(at.target) || (isOnlyLinux(at) && /^[SU]/.test(at.target)),
+  ];
   return (
     (before && !(base && !target && !isSilent(at.target))) ||
     (target && !(base && !before && !isSilent(at.old)))
@@ -599,7 +609,9 @@ const isShown = (at: View, { known, seen }: Leaf): boolean => {
   const before = ran(stateAt("old")) || ran(at.oldGithub);
   const target = ran(stateAt("target"));
   const isTaken =
-    has(stateAt("base")) && ((before && isGone("target")) || (target && !before && isGone("old")));
+    (has(stateAt("base")) &&
+      ((before && isGone("target")) || (target && !before && isGone("old")))) ||
+    (isOnlyLinux(at) && (known.target === "0" || stateAt("target").startsWith("-")));
   return (before || target) && !isTaken;
 };
 /** What breaks a promise of FORK.md's, a word for each way; none where it is kept. */
@@ -1158,6 +1170,18 @@ describe("the verdict on every state of a test and of an error outside the tests
     ["fails for it where GitHub's run of HEAD skips it too", { github: "S" }, 1, null],
     ["fails for it alone where the target runs it here", { target: "P" }, 1, null],
     ["says nothing of one that upstream took away", { github: "S", base: "P" }, 0, null],
+    [
+      "says nothing of one that upstream renamed, which this Mac skips at the base and the old head",
+      { here: "-", github: "-", target: "-" },
+      0,
+      null,
+    ],
+    [
+      "fails for it where this Mac's run of the base does not know it: the fork's own",
+      { here: "-", github: "-", target: "-", base: "-" },
+      1,
+      null,
+    ],
     ["says nothing of one that runs here", { here: "P" }, 0, null],
     ["lists one that fails here as at the target, and was green on GitHub alone", FAILS, 0, "A"],
     ["lists one that the old head does not have here", { ...FAILS, old: "-" }, 0, "A"],
@@ -1573,6 +1597,29 @@ describe("the verdict on what the table leaves out", () => {
     });
     expect(broken.map(({ names }) => names)).toEqual([[`${now}::stops`]]);
     expect(sorted.flatMap(({ names }) => names)).toEqual([`${now}::on Linux`, `${other}::stops`]);
+  });
+  // As 7032 renamed `isEntrypoint > sets /proc/<pid>/comm…` in a file that the fork does not edit.
+  it.each([
+    ["is upstream's rename where the fork had not edited the file", "", 0],
+    ["is named where it had: the base may skip it on Linux too", "the fork's edit", 1],
+  ])("a test that only Linux runs, and that the target has no more, %s", async (_, edit, count) => {
+    const onMac = run({ passed: ["stays"], skipped: ["on Linux"] });
+    const renamed = run({ passed: ["stays"], skipped: ["renamed"] });
+    const runs = new Map([
+      ["target", renamed],
+      ["old", onMac],
+      ["base", onMac],
+    ]);
+    const { broken } = await verdictOf({
+      ...rest,
+      suite: { ...suite, files: new Map([[now, renamed]]) },
+      ci: ciOf({ [now]: run({ passed: ["stays", "renamed"] }) }),
+      old: ciOf({ [was]: run({ passed: ["stays", "on Linux"] }) }),
+      textAt: (sha) => (sha === "old" ? edit : ""),
+      askAll: async ({ sha }, some) =>
+        new Map(some.map(({ file }) => [file, runs.get(sha) ?? null])),
+    });
+    expect(broken.flatMap(({ names }) => names)).toEqual(count === 0 ? [] : [`${now}::on Linux`]);
   });
   it("takes a failure on another line for the one of before only where the file was edited", async () => {
     const at = (line: number) => ({ test: "fails", message: `Error: no (line ${line})` });
