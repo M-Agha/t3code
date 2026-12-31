@@ -228,6 +228,8 @@ interface Opener {
   };
   /** Whose sheet it is, where the page can go to another one's under the finger. */
   readonly owner?: string | undefined;
+  /** Its button on the page, as a selector: a finger on it draws the sheet before the press. */
+  readonly button?: string | undefined;
 }
 
 /**
@@ -256,11 +258,29 @@ export const useSheetOut = (side: SwipeSide): boolean => useKeptStore(({ out }) 
 export const markOut = (side: SwipeSide) => {
   if (useKeptStore.getState().out !== side) useKeptStore.setState({ out: side });
 };
+/**
+ * A finger is on the sheet's own button: all a press draws is drawn now, while the finger is still
+ * down. Left to the press, it came before the glide's first frame.
+ */
+const drawAhead = (side: SwipeSide): boolean => {
+  const popup = popupAt(side);
+  if (!popup?.hasAttribute(KEPT_MARK) || isMotionReduced()) return false;
+  wakeKept(side);
+  popup.removeAttribute("inert");
+  useKeptStore.setState({ shown: side });
+  return true;
+};
+/** No press came of it, and no pull: neither has given the sheet a place. */
+const restUnpressed = (side: SwipeSide) => {
+  if (popupAt(side)?.style.getPropertyValue(KEPT_PULL) === "") restKept(side);
+};
 /** At rest and closed again: beside the page, and what it holds is left out again. */
 export const restKept = (side: SwipeSide) => {
   const popup = popupAt(side);
   popup?.removeAttribute(KEPT_AWAKE);
   popup?.style.removeProperty(KEPT_PULL);
+  // Taken off under a finger on its button: React puts it back only on a sheet Base UI has had open.
+  if (popup?.hasAttribute(KEPT_MARK)) popup.inert = true;
   // What it holds may stay in the page, hidden (`restsClosed`), and a hidden sound plays on.
   for (const playing of popup?.querySelectorAll<HTMLMediaElement>("audio, video") ?? [])
     playing.pause();
@@ -497,7 +517,7 @@ export const glideClosed = (side: SwipeSide, liftedAt: number) => {
 const leave = (popup: HTMLElement, side: SwipeSide, speed: number | null) => {
   const from = placeOf(popup);
   // On its way out, it is no longer on its way in: a press that opens it again turns it round.
-  endLanding(side);
+  endPull(side);
   // No slide or fade of Base UI's under the glide: a transition is above an animation.
   const backdrop = backdropAt(side);
   for (const part of [popup, backdrop]) part?.style.setProperty("transition", "none", "important");
@@ -751,7 +771,7 @@ export function useSwipeOpensSheet(
 ): void {
   const coarsePointer = useMediaQuery({ pointer: "coarse" });
   const listening = enabled && coarsePointer;
-  const { side } = opener;
+  const { side, button } = opener;
   const open = useEffectEvent(opener.open);
   const currentOwner = useEffectEvent(() => opener.owner);
   const offered = useEffectEvent(isOffered ?? (() => true));
@@ -761,9 +781,16 @@ export function useSwipeOpensSheet(
     const page = document.querySelector('[data-slot="sidebar-wrapper"]');
     if (!listening || !page) return;
     let pressed: PointerEvent | null = null;
+    let isAhead = false;
     const onDown = (event: Event) => {
-      if (!(event instanceof PointerEvent) || !(event.target instanceof Node)) return;
+      if (!(event instanceof PointerEvent) || !(event.target instanceof Element)) return;
       pressed = isFree(event, page) && offered(page, event.target) ? event : null;
+      isAhead = button !== undefined && event.target.closest(button) !== null && drawAhead(side);
+    };
+    // After the click, if one comes of it: by then its glide is on.
+    const onUp = () => {
+      if (isAhead) afterFrame(() => restUnpressed(side));
+      isAhead = false;
     };
     const onMove = (event: Event) => {
       if (!pressed || !(event instanceof TouchEvent)) return;
@@ -785,11 +812,12 @@ export function useSwipeOpensSheet(
       const owner = currentOwner();
       follow(event, { side, open: () => open() }, () => currentOwner() === owner);
     };
-    page.addEventListener("pointerdown", onDown, { capture: true, passive: true });
-    page.addEventListener("touchmove", onMove, { capture: true, passive: false });
-    return () => {
-      page.removeEventListener("pointerdown", onDown, { capture: true });
-      page.removeEventListener("touchmove", onMove, { capture: true });
-    };
-  }, [listening, side]);
+    const heard = new AbortController();
+    const how = { capture: true, passive: true, signal: heard.signal };
+    page.addEventListener("pointerdown", onDown, how);
+    page.addEventListener("pointerup", onUp, how);
+    page.addEventListener("pointercancel", onUp, how);
+    page.addEventListener("touchmove", onMove, { ...how, passive: false });
+    return () => heard.abort();
+  }, [listening, side, button]);
 }

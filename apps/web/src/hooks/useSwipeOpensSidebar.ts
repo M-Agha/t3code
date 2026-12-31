@@ -15,6 +15,7 @@ export const useSwipeOpensSidebar = (
   useSwipeOpensSheet(
     {
       side,
+      button: "[data-sidebar-control] button",
       open: () => {
         setOpen(true);
         return { undo: () => setOpen(false), stayed: () => countUse("phone-swipe-threads") };

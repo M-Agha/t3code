@@ -60,6 +60,7 @@ function TestSheet({
     {
       side,
       owner,
+      button: `[data-testid="open-${side}"]`,
       open: () => {
         change(true);
         return {
@@ -663,6 +664,18 @@ it("on a phone a sheet takes the focus itself, once it stays open, and not its t
   await vi.waitFor(() => expect(document.activeElement).toBe(view.popup()));
 });
 
+// With no finger on its button first (a shortcut, an agent), the press takes `inert` off itself.
+it("on a phone a sheet opened with no finger on its button has the focus before Base UI has opened it", async () => {
+  await using view = await openPage({ keepMounted: true });
+  const sheet = document.querySelector<HTMLElement>('[data-slot="sheet-popup"]')!;
+  const wasOpen: boolean[] = [];
+  sheet.addEventListener("focusin", () => wasOpen.push(sheet.hasAttribute("data-open")));
+  await view.press("open-left");
+  await view.expectOpen();
+  expect(document.activeElement).toBe(sheet);
+  expect(wasOpen[0]).toBe(false);
+});
+
 it("a sheet closed as soon as the finger has left it open takes no focus on its way out", async () => {
   await using view = await openPage({ keepMounted: true, closesAtOnce: true });
   view.part("message").focus();
@@ -1201,6 +1214,56 @@ it("a sheet drawn ahead that the finger brings back to where it was is at rest a
   expect(sheet.hasAttribute("data-kept-awake")).toBe(false);
   expect(moving.started()).toEqual([]);
   view.expectUntouched();
+});
+
+// What a press draws came before its glide's first frame. The finger is on the button a while first.
+it("a finger on the sheet's own button draws the sheet before the press, and one that goes without pressing leaves it closed and out of reach", async () => {
+  await using view = await openPage({
+    keepMounted: true,
+    content: Array.from({ length: 300 }, (_, row) => <i key={row}>{row}</i>),
+  });
+  const sheet = document.querySelector<HTMLElement>('[data-slot="sheet-popup"]')!;
+  const box = view.part("open-left").getBoundingClientRect();
+  const at = (dy = 0) => ({ id: 0, x: box.left + box.width / 2, y: box.top + box.height / 2 - dy });
+  await using hand = fingersDown();
+  await hand.put(at());
+  await vi.waitFor(() => expect(sheet.hasAttribute("data-kept-awake")).toBe(true));
+  expect(sheet.inert).toBe(false);
+  expect(isOnScreen(sheet)).toBe(false);
+  // Off the button, and lifted: no press.
+  for (const dy of [20, 40, 60]) await hand.move(at(dy));
+  await hand.lift(at(60));
+  await vi.waitFor(() => expect(sheet.hasAttribute("data-kept-awake")).toBe(false));
+  expect(sheet.inert).toBe(true);
+  view.expectUntouched();
+  // Pressed: nothing of what the sheet holds is left to draw as it glides in.
+  await hand.put(at());
+  await vi.waitFor(() => expect(sheet.hasAttribute("data-kept-awake")).toBe(true));
+  const counts = await restyled(async () => {
+    await hand.lift(at());
+    await view.expectOpen();
+  });
+  expect(view.said()).toEqual(["open left"]);
+  expect(Math.max(0, ...counts), "elements restyled at once").toBeLessThan(20);
+});
+
+it("a swipe that starts on the sheet's own button keeps the sheet drawn under the finger", async () => {
+  await using view = await openPage({ keepMounted: true });
+  const sheet = document.querySelector<HTMLElement>('[data-slot="sheet-popup"]')!;
+  // Let go short, it springs back: closed, and out of reach again.
+  await view.move("open-left", 90, 0, { stepMs: 40 });
+  await vi.waitFor(() => expect(sheet.hasAttribute("data-kept-awake")).toBe(false));
+  expect(sheet.inert).toBe(true);
+  view.expectUntouched();
+  await view.move("open-left", 250, 0, {
+    stepMs: 40,
+    during: async () => {
+      await vi.waitFor(() => expect(view.drawn().right).toBeGreaterThan(150));
+      expect(sheet.hasAttribute("data-kept-awake")).toBe(true);
+    },
+  });
+  await view.expectOpen();
+  expect(view.said()).toEqual(["open left", "opened left"]);
 });
 
 // Its button, a shortcut or an agent may open the sheet a finger is pulling: that glide has it.

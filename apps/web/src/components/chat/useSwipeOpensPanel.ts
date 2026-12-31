@@ -25,6 +25,7 @@ export function useSwipeOpensPanel(threadRef: ScopedThreadRef | null, chat: Elem
     {
       side: "right",
       owner: threadRef ? scopedThreadKey(threadRef) : undefined,
+      button: "[data-right-panel-toggle]",
       open: () => {
         if (threadRef) useRightPanelStore.getState().toggleVisibility(threadRef);
         // That asks for the focus, which stays where it is until the finger lets go of an open panel.

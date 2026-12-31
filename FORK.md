@@ -4007,11 +4007,14 @@ is not Safari: what only a device can show is in each item.
     laid out all it holds in the first frame under the finger. To everything but a finger it is as
     gone as before (`keptReady`: `inert`, `aria-hidden`, no dialog's role), and what it holds is left
     out (`content-visibility`, `forkTouch.css`) until a finger's move has decided for it or its
-    button is pressed (`wakeKept`, `restKept`). Not from the finger's landing: that drew all the two
-    sheets hold at every tap and at every scroll's start, and left it out again at the lift (numbers
-    below). `inert` goes with React as Base UI opens the sheet, a frame behind the glide's start,
-    and restyles what the sheet holds once there; a press takes it off itself (`glideByPress`),
-    since a phone's sheet takes the focus at the press.
+    button is pressed (`wakeKept`, `restKept`). Not from every finger's landing: that drew all the
+    two sheets hold at every tap and at every scroll's start, and left it out again at the lift
+    (numbers below). From a landing on the sheet's own button, though (`drawAhead`, the `button` a
+    swipe's opener names): what a press draws is drawn while the finger is still down, or it came
+    before the glide's first frame; a finger that goes without pressing leaves the sheet at rest
+    (`restUnpressed`). `inert` goes there and at a press, since a phone's sheet takes the focus at
+    the press; for a sheet a finger lets go of open it goes with React as Base UI opens it, a frame
+    behind the glide's start. It is back on every sheet that rests closed (`restKept`).
   - **The panel is made ahead**, a second after its thread is shown and once the browser is idle, with
     the tab its button would show (`chat/useForkPanelPresence.ts`, which `ChatView.tsx` uses in place
     of upstream's `usePanelPresence`). `restsClosed` on its sheet (`RightPanelSheet.tsx`) holds what
@@ -4118,7 +4121,7 @@ is not Safari: what only a device can show is in each item.
   its own state (tabs selected, a folder opened) now outlives a close, where it began anew. With
   "Panel animations" at 0 a browser floats at once as its panel closes, as upstream's does, while
   the sheet it was in still glides out. Tests: `ui/swipe-open.browser.test.tsx`, "a
-  closed sheet drawn ahead is out of reach…", "…caught on its glide back…", "…brings back to where it was…", "…its button opens under the finger…", "…is another's a moment after…", "…stays put until it is open" (a glide over at
+  closed sheet drawn ahead is out of reach…", "…caught on its glide back…", "…brings back to where it was…", "a finger on the sheet's own button draws the sheet before the press…", "a swipe that starts on the sheet's own button…", "…its button opens under the finger…", "…is another's a moment after…", "…stays put until it is open" (a glide over at
   once, and reduced motion), "a sheet taken off the page while open…", "a sheet given no length of
   its own glides for the length of "Panel animations"", "let go of open fast… is there sooner than
   let go of slowly…", "…glides a frame before its owner opens it", the "with reduced motion…" cases and the "kept mounted"
