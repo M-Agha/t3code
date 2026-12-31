@@ -116,6 +116,10 @@ it("changes nothing where all is there, and says so", () => {
   NodeFS.mkdirSync(NodePath.join(mac.nights, "2027-01-05/bin"), { recursive: true });
   NodeFS.rmSync(NodePath.join(mac.nights, "bin"));
   NodeFS.symlinkSync("2027-01-05/bin", NodePath.join(mac.nights, "bin"));
+  mac.put(".t3/fork-night/on", "nights: tue wendesday\n");
+  const left = `- a day of the week for "wendesday" in ${mac.nights}/on`;
+  expect(mac.setup()).toMatchObject({ status: 1, left, nights: "on" });
+  NodeFS.rmSync(NodePath.join(mac.home, "launchctl"));
   mac.put(".t3/fork-night/on", "nights: tue\n");
   expect(mac.setup()).toMatchObject({ status: 0, left: "- nothing", nights: "on" });
   expect(logs.map(mac.read)).toEqual(["", "", "print\n"]);

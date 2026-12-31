@@ -558,6 +558,15 @@ describe("pick", () => {
     stuck.put("t3-refuses", "");
     const why = "the night of 2027-01-04 still stands at gate, and T3 does not end it";
     expect(pick(stuck)).toMatchObject({ state: "held", why });
+    // One whose run T3 no longer has cannot work, and one that T3 says nothing of can.
+    const gone = evening();
+    gone.json("2027-01-04/night.json", { state: "running", step: "gate", run: "run-3" });
+    gone.put("t3-silent", "");
+    const silent = "T3 did not say how run-3 stands: The server did not answer.";
+    expect(pick(gone)).toMatchObject({ state: "held", why: silent });
+    expect(gone.read(".t3/fork-night/2027-01-04/night.json")).toContain('"state":"running"');
+    NodeFS.rmSync(NodePath.join(gone.home, "t3-silent"));
+    expect(pick(gone)).toMatchObject({ state: "running", notes: [] });
   });
 
   it("waits for the owner's answer to the last question, which only their own words are", () => {
@@ -577,9 +586,35 @@ describe("pick", () => {
     messages.push({ role: "user", createdBy: "user", text: "Ours" });
     one.put("threads/th4", JSON.stringify({ messages }));
     expect(pick(one)).toMatchObject({ state: "running" });
+    one.put("t3-silent", "");
+    const why = "T3 did not say how th4 stands: The server did not answer.";
+    expect(pick(one)).toMatchObject({ state: "held", why });
+    NodeFS.rmSync(NodePath.join(one.home, "t3-silent"));
     // A thread that the owner deleted asks nothing.
     NodeFS.rmSync(NodePath.join(one.home, "threads/th4"));
     expect(pick(one)).toMatchObject({ state: "running" });
+    expect(pick(one)).not.toHaveProperty("question");
+    // No report brought it to them, so this night's does.
+    one.json("2027-01-04/morning.json", {});
+    expect(pick(one)).toMatchObject({
+      state: "held",
+      why: "the question of 2027-01-04 did not reach you",
+      question: "Pins?",
+    });
+  });
+
+  it("reads the days as someone may write them, and holds the nights at a word that is none", () => {
+    for (const lines of ["nights: Mon, TUE\n", "nights: mon,tue\n", "Nights:tue  wed\n"]) {
+      const one = evening();
+      one.put(".t3/fork-night/on", lines);
+      expect(pick(one)).toMatchObject({ state: "running", target: TARGET });
+    }
+    for (const lines of ["nights: tuesday\n", "nights: tue, tuesday\n", "nights: wed tuesday\n"]) {
+      const one = evening();
+      one.put(".t3/fork-night/on", lines);
+      const why = `this Mac lacks a day of the week for "tuesday" in ${one.nights}/on`;
+      expect(pick(one)).toMatchObject({ state: "held", why });
+    }
   });
 
   it("names everything that this Mac lacks for a night or its install, before any agent works", () => {

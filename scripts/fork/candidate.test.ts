@@ -150,6 +150,29 @@ describe("candidate", () => {
     expect(one.refs()[HEAD]).toBe(commits.commit);
   });
 
+  it("stays as it is when the step runs again, unless something of it is not as it was", () => {
+    const one = cleared();
+    one.step("candidate");
+    const folder = NodePath.join(one.nights, "candidates", commits.commit);
+    const open = NodePath.join(folder, "open.txt");
+    const archive = NodePath.join(folder, ARCHIVE);
+    for (const [spoil, stays] of [
+      [() => {}, true],
+      [() => put(archive, "another"), false],
+      [() => NodeFS.rmSync(archive), false],
+      [() => NodeFS.rmSync(NodePath.join(folder, "candidate.json")), false],
+    ] as const) {
+      put(open, "an install reads here");
+      spoil();
+      expect(one.step("candidate")).toMatchObject({ state: "candidate" });
+      expect(NodeFS.existsSync(open)).toBe(stays);
+      const { sha256 } = JSON.parse(
+        NodeFS.readFileSync(NodePath.join(folder, "candidate.json"), "utf8"),
+      );
+      expect(sha256Of(archive)).toBe(sha256);
+    }
+  });
+
   it("keeps the night's branch on GitHub until fork/main has it", () => {
     const one = cleared();
     one.git("push", "-q", "--no-follow-tags", "origin", `${commits.commit}:refs/heads/${BRANCH}`);

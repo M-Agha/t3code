@@ -86,11 +86,18 @@ export const isQuiet = (): boolean =>
 /** The switch: no file, and nothing runs and nothing is told. Its lines say what a night may do. */
 export const switchFile = NodePath.join(NIGHTS, "on");
 /** The nights that are due, as `tue wed`. No such line: none, as a night costs agents. */
-export const nights = (): string => /^nights: *(.+)$/m.exec(read(switchFile))?.[1] ?? "";
-export const isDue = (evening: Date): boolean =>
+export const nights = (): string => /^nights: *(.+)$/im.exec(read(switchFile))?.[1] ?? "";
+const words = (): string[] =>
   nights()
-    .split(/\s+/)
-    .includes(evening.toLocaleDateString("en", { weekday: "short" }).toLowerCase());
+    .toLowerCase()
+    .split(/[\s,]+/)
+    .filter((word) => word !== "");
+const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+/** The words among them that are no day. With one, no night runs until it is mended, and each evening says so. */
+export const noDays = (): string[] => words().filter((word) => !DAYS.includes(word));
+export const isDue = (evening: Date): boolean =>
+  noDays().length > 0 ||
+  words().includes(evening.toLocaleDateString("en", { weekday: "short" }).toLowerCase());
 /** Whether a night may push fork/main. */
 export const mayLand = (): boolean => /^land: *yes$/m.test(read(switchFile));
 
@@ -165,6 +172,15 @@ export const t3 = (args: ReadonlyArray<string>, input = "") =>
     maxBuffer: 256 * 1024 * 1024,
     timeout: 120_000,
   });
+/** What T3 has of a thread or a run; null: T3 says that it is gone. No answer is not that, and ends the step. */
+export const show = <A>(kind: "thread" | "workflow", id: string, ...more: string[]): A | null => {
+  const { status, stdout, stderr } = t3([kind, "show", id, ...more, "--json"]);
+  if (status === 0) return JSON.parse(stdout);
+  const said = `${stderr}${stdout}`;
+  if (said.includes(`${id} was not found.`) || said.includes(`${id} is no longer available.`))
+    return null;
+  throw new Error(`T3 did not say how ${id} stands: ${said.trim()}`);
+};
 /** Starts a thread for the owner in the nights' project; the text is its first message. */
 export const startThread = (text: string) => {
   const model = ["--provider", "claudeAgent", "--model", "opus"];

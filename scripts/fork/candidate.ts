@@ -8,6 +8,7 @@ import * as NodePath from "node:path";
 import { clean } from "./clone.ts";
 import {
   CANDIDATES,
+  candidates,
   CLONE,
   fetchForkMain,
   FORK_MAIN,
@@ -78,23 +79,28 @@ export const candidate = (): void => {
     if (/^[0-9a-f]{40}$/.test(name))
       NodeFS.rmSync(NodePath.join(parent, name), { recursive: true, force: true });
   };
-  // What a run that was cut off left of it.
-  remove(commit);
   const folder = NodePath.join(parent, commit);
-  NodeFS.mkdirSync(NodePath.join(folder, "release"), { recursive: true });
-  const scripts = NodePath.join(folder, "scripts.tar");
-  git("archive", "-o", scripts, commit, "--", "scripts/fork", "evals/fork", "package.json");
-  NodeChildProcess.execFileSync("tar", ["-xf", scripts, "-C", folder]);
-  NodeFS.rmSync(scripts);
-  for (const path of [archiveOf(version), "release/upstream"])
-    NodeFS.cpSync(NodePath.join(CLONE, path), NodePath.join(folder, path), {
-      recursive: true,
-      mode: NodeFS.constants.COPYFILE_FICLONE,
-    });
-  if (sha256Of(NodePath.join(folder, archiveOf(version))) !== sha256)
-    hold(`the archive of ${version} is not the one that was tried`);
-  // The last one: without it, a folder is no candidate.
-  write(NodePath.join(folder, "candidate.json"), JSON.stringify({ version, sha256 }));
+  const archive = NodePath.join(folder, archiveOf(version));
+  const isIt = () => NodeFS.existsSync(archive) && sha256Of(archive) === sha256;
+  // A run that was cut off once all was there: an install may read from it by now.
+  const isWhole =
+    candidates().some((one) => one.commit === commit && one.sha256 === sha256) && isIt();
+  if (!isWhole) {
+    remove(commit);
+    NodeFS.mkdirSync(NodePath.join(folder, "release"), { recursive: true });
+    const scripts = NodePath.join(folder, "scripts.tar");
+    git("archive", "-o", scripts, commit, "--", "scripts/fork", "evals/fork", "package.json");
+    NodeChildProcess.execFileSync("tar", ["-xf", scripts, "-C", folder]);
+    NodeFS.rmSync(scripts);
+    for (const path of [archiveOf(version), "release/upstream"])
+      NodeFS.cpSync(NodePath.join(CLONE, path), NodePath.join(folder, path), {
+        recursive: true,
+        mode: NodeFS.constants.COPYFILE_FICLONE,
+      });
+    if (!isIt()) hold(`the archive of ${version} is not the one that was tried`);
+    // The last one: without it, a folder is no candidate.
+    write(NodePath.join(folder, "candidate.json"), JSON.stringify({ version, sha256 }));
+  }
 
   // An install that runs, or was cut off, still reads from the folder of its own.
   if (!installerRuns() && !NodeFS.existsSync(NodePath.join(WORK, "run")))

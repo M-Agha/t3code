@@ -293,7 +293,7 @@ export const review = (input: string): void => {
   const smaller = findings.length - asked.length - blockers.length;
   const mended = asked.length > 0 && blockers.length === 0 ? `${asked.length} mended, ` : "";
   tell(
-    `Reviewed by ${Object.values(made.reviewers ?? {}).join(" and ")}: ${mended}${smaller} smaller findings that wait for a day (${file}).`,
+    `Reviewed by agents set to ${Object.values(made.reviewers ?? {}).join(" and ")}: ${mended}${smaller} smaller findings that wait for a day (${file}).`,
   );
   if (blockers.length > 0 && asked.length > 0)
     hold(`the reviews found what one mend did not settle: ${plain(blockers[0] ?? "")} (${file})`);

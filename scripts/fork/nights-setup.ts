@@ -17,6 +17,7 @@ import {
   isSupervised,
   MAIN,
   NIGHTS,
+  noDays,
   project,
   read,
   switchFile,
@@ -38,6 +39,7 @@ export const lacks = (): string[] => {
     ...(NodeFS.existsSync(NodePath.join(WORK, "job-proved"))
       ? []
       : ["a first install by the job with the owner there"]),
+    ...noDays().map((word) => `a day of the week for "${word}" in ${switchFile}`),
     ...(isSupervised() ? [] : [`a T3 project of ${CLONE} on Supervised`]),
     ...(/^[A-Z0-9_]*=pk_live_/m.test(read(MAIN, ".env")) ? [] : [`${MAIN}/.env with its key`]),
     // They go into a public repository.

@@ -35,8 +35,11 @@ export const gitIn =
 const RUNS = "0.1.19-fork.20270104.7000.20270104010000";
 const T3 = `#!/bin/sh
 case "$1 $2" in
-  "workflow show") cat "$HOME/runs/$3" ;;
-  "thread show") cat "$HOME/threads/$3" ;;
+  *" show") [ ! -e "$HOME/t3-silent" ] || { echo "The server did not answer." >&2; exit 1; } ;;
+esac
+case "$1 $2" in
+  "workflow show") cat "$HOME/runs/$3" 2>/dev/null || { echo "Workflow run $3 was not found." >&2; exit 1; } ;;
+  "thread show") cat "$HOME/threads/$3" 2>/dev/null || { echo "Thread $3 was not found." >&2; exit 1; } ;;
   *) { echo "$*"; [ "$1" = workflow ] || cat; } >>"$HOME/said"; [ ! -e "$HOME/t3-refuses" ] ;;
 esac
 `;

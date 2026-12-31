@@ -752,8 +752,10 @@ upgradeIt(
     const problems: Array<string> = [];
     for (const [key, begin, on, expected] of [
       ["on", start, "land: yes\nnights: tue wed\n", "skipped: the nights upgrade the fork"],
+      ["as someone writes it", start, "Nights: x,Tue\n", "skipped: the nights upgrade the fork"],
       ["by hand", startByHand, "nights: tue wed\n", "asks approve"],
       ["none is due", start, "land: yes\n", "asks approve"],
+      ["no day", start, "nights: tuesday\nland: yes\n", "asks approve"],
     ] as const) {
       write(NodePath.join(home, "fork-night/on"), on);
       const end = yield* endOf(workflows, world, yield* begin(workflows, key), "approve");

@@ -1426,11 +1426,13 @@ export default workflow(
       ));
     const role = yield* step.try("role", { returns: Role }, readRole);
     if (role.outcome === "failed") return yield* stop(`no role: ${role.reason}`);
-    // Their switch file names the nights that upgrade (FORK.md, "The overnight run"); without one they do not.
+    // Their switch file names the nights that upgrade (FORK.md, "The overnight run"); without a day they do not.
     const nights = yield* step(
       "nights",
       { returns: Schema.Boolean },
-      Effect.map(readOrEmpty(t3File("fork-night", "on")), (text) => /^nights: *\S/m.test(text)),
+      Effect.map(readOrEmpty(t3File("fork-night", "on")), (text) =>
+        /^nights:.*\b(?:mon|tue|wed|thu|fri|sat|sun)\b/im.test(text),
+      ),
     );
     if (nights && role.value === "upgrader" && !byHand) {
       return yield* skip("the nights upgrade the fork");

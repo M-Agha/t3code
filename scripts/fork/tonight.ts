@@ -61,7 +61,7 @@ export interface Made extends Night {
   /** The model of the second review. */
   readonly second?: string;
   readonly findings?: ReadonlyArray<Finding>;
-  /** The model that each review ran on. */
+  /** The model that each review was set to. */
   readonly reviewers?: Readonly<Record<string, string>>;
   /** Of these, what the agent has to mend before anything goes on; none: the reviews are through. */
   readonly blockers?: ReadonlyArray<string>;
@@ -124,7 +124,7 @@ export const plain = (words: string): string => {
   const line = words.replace(/\s+/g, " ").trim();
   return line.length > 400 ? `${line.slice(0, 399)}…` : line;
 };
-/** The model that an agent of the night really ran on, whatever was asked for. */
+/** The model that an agent's thread is set to. T3 does not tell which one answered there. */
 export const modelOf = (thread = ""): string => {
   const shown = t3(["thread", "show", thread, "--messages", "0", "--json"]);
   return shown.status === 0 ? JSON.parse(shown.stdout).thread.model : "an unknown model";

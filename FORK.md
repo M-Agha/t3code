@@ -391,6 +391,7 @@ reasons are the ones they accepted.
 | `(fork) overnight: fork/main gets the commit that passed, also after a kill or an edit in between`    | Merging upstream              |
 | `(fork) overnight: a real clone gets past ready, and what git does not show is in no build`           | Merging upstream              |
 | `(fork) overnight: the owner decides on whatever a merge gives up that may be the fork's`             | Merging upstream              |
+| `(fork) overnight: a look that failed is no answer, and a misspelt day is told instead of never due`  | Merging upstream              |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -2248,9 +2249,10 @@ stops before the install".
   owner); sharing a Not now as a declined claim (a push on every Not now, to save one click); the
   upgrader offering a build whenever the Fork app differs from fork/main (it would re-ask an install
   answered Not now).
-- **Where the nights are on** (a `nights:` line in `~/.t3/fork-night/on`; "The overnight run"), the
-  upgrader's 08:00 run skips, as they upgrade and install. An installer's 08:00 run waits up to a week with
-  a fork/main that a night pushed and the upgrader does not run yet. A run started by hand does neither.
+- **Where the nights are on** (a day in the `nights:` line of `~/.t3/fork-night/on`; "The overnight run"),
+  the upgrader's 08:00 run skips, as they upgrade and install. An installer's 08:00 run waits up to a week
+  with a fork/main that a night pushed and the upgrader does not run yet. A run started by hand does
+  neither.
 - **The claim between machines:** after the store's `claim` and the checkout's move, `claimOrigin`
   pushes a commit naming the base, target, role and run to `CLAIM_REF` on origin, leased on what the
   morning's fetch read there (nothing: the ref must not exist). Of two machines answered within
@@ -6818,8 +6820,9 @@ call of `scripts/fork/overnight.ts`. The second is `scripts/fork/morning.ts`, ru
   service has. It then names what is left to a person, as `pick` does each night. The nights stay off.
 - **The switch** is the file `~/.t3/fork-night/on`. Without it nothing runs and nothing is told. Its lines
   are settings: `nights: tue wed` names the nights that are due, and `land: yes` lets them push fork/main.
-  Without the first no night is due, and none runs. Without the second a night stops before the push, and
-  the report says "ready, say go". Each report ends with both settings and with how to turn the nights off.
+  Without the first no night is due, and none runs. A word in it that is no day holds every night until it
+  is mended, and each evening says so. Without the second a night stops before the push, and the report says
+  "ready, say go". Each report ends with both settings and with how to turn the nights off.
 - **The night's steps**, in order: `open`, `pick`, `claim`, `ready`, an agent's merge, `join`, `gate`, two
   reviews, `review`, `build`, `trial`, `land`, `candidate`. Without a newer Nightly it only builds fork/main,
   and those from `claim` to `review` but `ready` fall away. One P1 sends the merge back to its agent, once.

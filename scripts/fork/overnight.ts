@@ -34,6 +34,7 @@ import {
   read,
   readJson,
   running,
+  show,
   startThread,
   t3,
   UNDONE,
@@ -112,8 +113,8 @@ const endEarlier = (): string[] =>
   earlier().flatMap((name) => {
     const its = readJson<Night>(NIGHTS, name, "night.json");
     if (its?.state !== "running") return [];
-    const shown = t3(["workflow", "show", its.run, "--json"]);
-    const stands = shown.status === 0 && JSON.parse(shown.stdout).run.endedAt === null;
+    const shown = show<{ run: { endedAt: string | null } }>("workflow", its.run);
+    const stands = shown?.run.endedAt === null;
     if (
       stands &&
       t3(["workflow", "cancel", its.run, "--reason", "The next night begins"]).status !== 0
@@ -126,22 +127,27 @@ const endEarlier = (): string[] =>
     );
     return stands ? [`The night of ${name} still stood at ${its.step}, and was ended.`] : [];
   });
-/** The last question of a night's that the owner has not answered in its thread; null: none is open. */
-const openQuestion = (): string | null => {
-  const name = earlier().find(
-    (one) => readJson<Night>(NIGHTS, one, "night.json")?.question !== undefined,
-  );
-  if (name === undefined) return null;
-  const thread = readJson<{ thread?: string }>(NIGHTS, name, "morning.json")?.thread ?? "";
-  const shown = t3(["thread", "show", thread, "--messages", "100", "--json"]);
-  // A thread that is gone asks nothing any more.
-  if (shown.status !== 0) return null;
-  const { messages }: { messages: ReadonlyArray<{ role: string; createdBy: string }> } = JSON.parse(
-    shown.stdout,
-  );
-  return messages.some(({ role, createdBy }) => role === "user" && createdBy === "user")
-    ? null
-    : `your answer in the report of ${name} is still open (${readJson<Night>(NIGHTS, name, "night.json")?.question}). A word there, and the next night goes on`;
+/** Holds the night while the last question of an earlier one has no answer of the owner's in its thread. */
+const requireAnswer = (): void => {
+  for (const name of earlier()) {
+    const question = readJson<Night>(NIGHTS, name, "night.json")?.question;
+    if (question === undefined) continue;
+    const { thread } = readJson<{ thread?: string }>(NIGHTS, name, "morning.json") ?? {};
+    // Asked again, by the report of this night.
+    if (thread === undefined) return hold(`the question of ${name} did not reach you`, question);
+    const messages = ["--messages", "100"];
+    const shown = show<{ messages: ReadonlyArray<{ role: string; createdBy: string }> }>(
+      "thread",
+      thread,
+      ...messages,
+    );
+    // A thread that is gone asks nothing any more.
+    if (shown?.messages.every(({ role, createdBy }) => role !== "user" || createdBy !== "user"))
+      hold(
+        `your answer in the report of ${name} is still open (${question}). A word there, and the next night goes on`,
+      );
+    return;
+  }
 };
 /** Without the job that reports, a night would end in silence. After a sleep it needs some minutes. */
 const requireMorning = (): void => {
@@ -161,8 +167,7 @@ const pick = (): void => {
   requireMorning();
   passScriptsOn(NodePath.basename(night));
   tell(...endEarlier());
-  const open = openQuestion();
-  if (open !== null) hold(open);
+  requireAnswer();
   let newest: string | undefined;
   for (let tries = 1; ; tries++)
     try {
@@ -249,12 +254,15 @@ const areGits = (merged: string): boolean =>
 /** Takes in what the agent left, on top of what others landed since; the gate then judges it. */
 const join = (input: string): void => {
   const { outcome, why, question, dropped = [], thread }: Upgraded = JSON.parse(input);
-  tell(`The merge was made by ${modelOf(thread)}.`);
+  tell(`The merge's agent was set to ${modelOf(thread)}.`);
   if (outcome !== "merged")
     hold(
       plain(why),
       outcome === "owner" ? plain(question ?? "what the line above says") : undefined,
     );
+  // This step's own merge, cut off; or the agent's of the same, which is made below as well.
+  const half = read(CLONE, ".git/MERGE_HEAD");
+  if (half !== "" && isIn(half, FORK_MAIN)) git("merge", "--abort");
   if (git("status", "--porcelain") !== "" || read(CLONE, ".git/MERGE_HEAD") !== "")
     hold("its agent left work that is in no commit");
   const { target } = upgradeOf();

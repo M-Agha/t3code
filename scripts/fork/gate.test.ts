@@ -65,7 +65,7 @@ describe("join", () => {
       commit: commits.commit,
       dropped: { "a.ts": "gone\nupstream" },
     });
-    expect(one.told("join")).toEqual(["The merge was made by claude-opus-5-6."]);
+    expect(one.told("join")).toEqual(["The merge's agent was set to claude-opus-5-6."]);
     const mended = commit(one, { "a.ts": "mended\n" });
     expect(join(one, { dropped: [{ name: "b.ts", why: "b" }] })).toMatchObject({
       commit: mended,
@@ -197,6 +197,15 @@ describe("join", () => {
         `${String(said["commit"])} ${commits.commit} ${theirs}`,
       );
     }
+  });
+
+  it("makes its own merge anew where a kill left half of it", () => {
+    const one = worked();
+    const theirs = someone(one, { "theirs.ts": "theirs\n" });
+    one.git("fetch", "-q", "origin");
+    one.git("merge", "-q", "--no-ff", "--no-commit", "origin/fork/main");
+    expect(join(one)).toMatchObject({ state: "running", start: theirs });
+    expect(one.git("log", "-1", "--format=%P")).toBe(`${commits.commit} ${theirs}`);
   });
 
   it("takes in an agent's merge that was made on what others landed", () => {
@@ -712,7 +721,7 @@ describe("the reviews", () => {
       blockers: [],
       reviewed: commits.commit,
       notes: [
-        `Reviewed by claude-opus-5-6 and claude-mythos-5-2: 2 smaller findings that wait for a day (${file}).`,
+        `Reviewed by agents set to claude-opus-5-6 and claude-mythos-5-2: 2 smaller findings that wait for a day (${file}).`,
       ],
     });
     expect(NodeFS.readFileSync(file, "utf8").split("\n")[0]).toBe(
@@ -748,7 +757,7 @@ describe("the reviews", () => {
       reviewed: "new",
       blockers: [],
       notes: [
-        `Reviewed by claude-opus-5-6 and claude-mythos-5-2: 1 mended, 1 smaller findings that wait for a day (${one.night}/reviews.md).`,
+        `Reviewed by agents set to claude-opus-5-6 and claude-mythos-5-2: 1 mended, 1 smaller findings that wait for a day (${one.night}/reviews.md).`,
       ],
     });
     one.json("2027-01-05/night.json", later);
