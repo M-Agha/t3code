@@ -86,6 +86,7 @@ import {
   recoverQueuedMessageEdit,
   queuedRunEdits,
   type EditingQueuedRun,
+  type HydratedQueuedEditContext,
   withoutParkedRecords,
 } from "./parkedQueuedEdit"; // Fork (Parked): ./queuedMessageEdit with parked chips
 import type { EditQueuedRunRequest } from "./QueuedRunsControl";
