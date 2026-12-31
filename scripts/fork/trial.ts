@@ -57,7 +57,7 @@ const folderIn = (night: string): string => {
   return NodePath.join(parent, "trial");
 };
 /** When a process began, as the first line of `START` writes it; nothing where there is none. */
-const beganAt = (pid: number): string =>
+export const beganAt = (pid: number): string =>
   NodeChildProcess.spawnSync("/bin/ps", ["-o", "lstart=", "-p", String(pid)], {
     encoding: "utf8",
     env: { LC_ALL: "C", TZ: "UTC" },
@@ -85,7 +85,7 @@ const clear = async (folder: string): Promise<void> => {
   NodeFS.rmSync(folder, { recursive: true, force: true });
 };
 /** Makes this the only trial, until its process is gone, however that ends: the lock is SQLite's. */
-const lockNights = (): NodeSqlite.DatabaseSync => {
+export const lockNights = (): NodeSqlite.DatabaseSync => {
   const file = NodePath.join(NIGHTS, "trial.lock");
   const lock = new NodeSqlite.DatabaseSync(file);
   try {
@@ -96,7 +96,7 @@ const lockNights = (): NodeSqlite.DatabaseSync => {
   return lock;
 };
 /** Clears what killed trials left, in whichever night; only for who holds the lock. */
-const clearNights = async (): Promise<void> => {
+export const clearNights = async (): Promise<void> => {
   for (const entry of NodeFS.readdirSync(NIGHTS, { withFileTypes: true }))
     if (entry.isDirectory()) await clear(folderIn(NodePath.join(NIGHTS, entry.name)));
 };

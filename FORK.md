@@ -378,6 +378,7 @@ reasons are the ones they accepted.
 | `(fork) verify: a moved file is found by its old place too, and fork/main is kept as it is then`      | Merging upstream, step 5      |
 | `(fork) verify: the way out also runs beside a remote called fork, and never moves a new fork/main`   | Merging upstream, step 5      |
 | `(fork) official app: a job after a killed one ends once the build is in, and says if T3 was stopped` | The official app              |
+| `(fork) morning: a night's build goes in before ten, and the owner is told what came with it`         | Merging upstream              |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -6788,6 +6789,45 @@ _unverified_; a refusal ends the run with `FAILED` and nothing installed.
 
 If the app will not open after a first service install: `~/.t3/runtime/versions/<version>/t3 service
 uninstall`, then reopen it.
+
+### The overnight run
+
+A night makes the next build, and the morning puts it in and tells the owner what came with it. The two
+halves share the folder `~/.t3/fork-night` and nothing else, so each can be killed at any point. The first
+half is not built yet; what follows is the second, `scripts/fork/morning.ts`.
+
+- **The switch** is the file `~/.t3/fork-night/on`. Without it nothing runs and nothing is told. Its lines
+  are settings: `nights: tue wed` names the nights that are due (none: all), and `land: yes` lets them push
+  fork/main. Without `land: yes` a night stops before the push, and the report says "ready, say go". Each
+  report ends with both settings and with how to turn the nights off.
+- **One tick every ten minutes** does what is due and ends. All it knows is on the disk, so a tick that was
+  killed, a restart or a sleep costs ten minutes. The file `tick` is written last, by a tick that broke
+  nothing. Nothing is started from 03:25 to 03:36 and from 06:25 to 06:36: another job of this Mac's
+  loses its answer under load.
+- **A candidate** is a folder `candidates/<commit>` laid out like a checkout, so `auto-install.sh` runs from
+  it unchanged. Without its `candidate.json` it is none. From 06:40 to 10:00 the newest goes in, if fork/main
+  on GitHub has its commit, it has what runs, and its archive is the one that was tried. After a person went
+  back to an older build no night installs until something newer is put in by hand.
+- **The report** is one thread in the project of `~/repos/t3code-night`: how the night or the install ended,
+  and `changes.ts`'s list since the last list the owner got. Its agent then writes a short version, which
+  `changes.ts --summary` holds to the list: refused once it is asked again, and refused twice, or silent for
+  20 minutes, it is told that the list stands. Anyone can write a subject of upstream's, so the list goes
+  only to a project on Supervised; elsewhere the report says why there is none, and the next one owes it.
+- **What T3 cannot say** is in the file `t3-down`: T3 took no report, or the tick itself broke. The next
+  tick tries again.
+- **A night's folder** (`<date>`, the evening's) holds `night.json`, the first half's; `morning.json`, what
+  the ticks did; the page of every change; and `trial.log`, which can quote the owner's words. It is deleted
+  after 30 days. A trial's leftovers go at the next tick, but not under a night that still runs.
+
+| It fails or is killed at | What the morning does                                                                                                                                       |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| the night's start        | "Last night did not start", at 10:00, with what is off                                                                                                      |
+| a step of the night      | held: told at the next tick with its step and why; killed: once its run in T3 ended, or at 10:00                                                            |
+| the push of fork/main    | also tells whether fork/main has it all the same                                                                                                            |
+| the wait for an idle T3  | the candidate stays for the next morning; a killed installer is started again                                                                               |
+| the install              | it went back: the candidate is dropped, its commit noted in `undone`; killed: started again, at any hour; not put right: told at once, and left to an agent |
+| the report               | tried again at each tick; a kill between the post and its note tells twice                                                                                  |
+| a tick                   | the next one                                                                                                                                                |
 
 ## Outside this repo
 
