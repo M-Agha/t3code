@@ -341,10 +341,7 @@ export const verifyMerge = async (options: {
     if (drivers.without !== null)
       console.log(`${drivers.without}, so what it solved alone is not marked.`);
     const heldTo = async (its: Omit<Held, "merge">): Promise<Held> => {
-      const { plain, byGit } = await conflictsOf(its.before, its.target, {
-        ...drivers,
-        mergiraf: null,
-      });
+      const { plain, byGit } = await conflictsOf(its.before, its.target, drivers);
       return { ...its, merge: { tree: plain, conflicts: byGit } };
     };
     const held = [

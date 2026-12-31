@@ -778,6 +778,21 @@ describe("plan, in a repo of its own", () => {
         expect(installed.stdout).toContain(
           `the installed Nightly ${NEW} knows every recorded id under the same name`,
         );
+
+        // However many ids a build does not know, each is named: a person looks them up.
+        const db = new NodeSqlite.DatabaseSync(
+          NodePath.join(env.HOME, ".t3/userdata/statev2.sqlite"),
+        );
+        const more = Array.from({ length: 23 }, (_, at) => at + 3);
+        for (const id of more)
+          db.exec(`INSERT INTO effect_sql_migrations VALUES (${id}, 'M${id}')`);
+        db.close();
+        const facts = more
+          .map((id) => `${id} M${id} is recorded and not in its manifest`)
+          .join("; ");
+        const unknown = items(sync(["plan", "--target", NEW, "--nightly", NEW], env).stdout);
+        for (const build of [`the target ${NEW}`, `the installed Nightly ${NEW}`])
+          expect(unknown).toContainEqual(expect.stringContaining(`${build}: ${facts}. Read what`));
       },
       { upstream },
     );

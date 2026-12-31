@@ -25,10 +25,20 @@ export const gitTry = (...args: string[]): string | null => {
 };
 /**
  * What git says is changed or untracked here. status.showUntrackedFiles=no would hide untracked files from
- * a bare `git status`; and it takes no lock, as it also runs beside the tests.
+ * a bare `git status`; and it takes no lock, as it also runs beside the tests. A `.merge_file_` is git's
+ * own, for the seconds in which `preview` or `surface` hands a file to mergiraf: nobody's change.
  */
 export const statusNow = (): string[] =>
-  lines(git("--no-optional-locks", "status", "--porcelain", "--untracked-files=normal"));
+  lines(
+    git(
+      "--no-optional-locks",
+      "status",
+      "--porcelain",
+      "--untracked-files=normal",
+      "--",
+      ":(exclude,glob).merge_file_??????",
+    ),
+  );
 /** Ends the tool before it acted (exit 2): a precondition does not hold. */
 export const fail = (message: string): never => {
   console.error(`${NodePath.basename(process.argv[1] ?? "", ".ts")}: ${message}`);

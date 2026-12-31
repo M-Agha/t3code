@@ -343,15 +343,17 @@ describe("verify asks of every file whether a side's change is gone whole, whoev
       ({ git, commit, verify }) => {
         const fine = verify([]);
         expect(fine.status, fine.out).toBe(1);
-        expect(named(fine.out, "upstream's change to these is gone")).toEqual(["wrong.ts"]);
+        // Of bytes git leaves the fork's copy in the tree: only its list of conflicts then tells.
+        const wrong = ["bytes.ts", "wrong.ts"];
+        expect(named(fine.out, "upstream's change to these is gone")).toEqual(wrong);
         git("checkout", "HEAD^1", "--", "a.ts", "clean.ts", "ours-to.ts");
         git("checkout", OLD, "--", "both.ts");
         commit("(fork) the old head's copies", { "theirs-to.ts": numbers("fork", "5") });
         const { status, out } = verify([]);
         expect(status, out).toBe(1);
         // early.ts is as the fork had it too, which already held upstream's change.
-        const gone = ["a.ts", "both.ts", "clean.ts", "ours-to.ts", "theirs-to.ts", "wrong.ts"];
-        expect(named(out, "upstream's change to these is gone")).toEqual(gone);
+        const gone = ["a.ts", "both.ts", "clean.ts", "ours-to.ts", "theirs-to.ts", ...wrong];
+        expect(named(out, "upstream's change to these is gone")).toEqual(gone.toSorted());
         // As neither side has it but the base: both lost theirs.
         expect(named(out, "the fork's edit to these is gone")).toEqual(["both.ts"]);
         const accepted = verify(gone.flatMap((file) => ["--dropped", file]));
@@ -359,6 +361,7 @@ describe("verify asks of every file whether a side's change is gone whole, whoev
       },
       {
         upstream: {
+          "bytes.ts": "\0one",
           "wrong.ts": numbers("1", "5"),
           "both.ts": numbers("1", "5"),
           "early.ts": numbers("1", "5"),
@@ -366,6 +369,7 @@ describe("verify asks of every file whether a side's change is gone whole, whoev
           "theirs.ts": numbers("1", "5"),
         },
         fork: {
+          "bytes.ts": "\0fork",
           "wrong.ts": numbers("fork", "5"),
           "both.ts": numbers("fork", "5"),
           "early.ts": numbers("fork", "5 more"),
@@ -374,6 +378,7 @@ describe("verify asks of every file whether a side's change is gone whole, whoev
         },
         forkDrops: ["ours.ts"],
         next: {
+          "bytes.ts": "\0two",
           "wrong.ts": numbers("1", "5 more"),
           "both.ts": numbers("1", "5 more"),
           "early.ts": numbers("1", "5 more"),
@@ -381,7 +386,7 @@ describe("verify asks of every file whether a side's change is gone whole, whoev
           "theirs-to.ts": numbers("1", "5 more"),
         },
         nextMoves: { "theirs.ts": "theirs-to.ts" },
-        drops: ["wrong.ts"],
+        drops: ["bytes.ts", "wrong.ts"],
       },
     );
   });

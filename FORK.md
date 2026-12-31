@@ -363,6 +363,7 @@ reasons are the ones they accepted.
 | `(fork) verify: HEAD is held to what landed on fork/main and was merged in after the target`          | Merging upstream, step 5      |
 | `(fork) verify: two titles that fit one name keep a file from GitHub's run of the old head`           | Merging upstream, step 5      |
 | `(fork) plan, merge and verify: the smaller findings of the fixes' first review`                      | Merging upstream              |
+| `(fork) verify: git's own merge files are no change, and ten more conditions are held by tests`       | Merging upstream, step 5      |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -6610,7 +6611,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
      test there when nothing else would show the break.
    - The checkout must stay as it was: at each save `verify` asks git for another commit, an edit or an
      untracked file. After one it cannot pass, and what it had saved is gone, though the edit is put back.
-     One made and put back between two saves (minutes, in the suite) is not seen.
+     One made and put back between two saves (minutes, in the suite) is not seen. `preview`, `surface`
+     and `merge-tree` may run beside it: the `.merge_file_…` git writes there meanwhile is not counted.
    - Each result is saved as it ends, in the git common dir. When a run is cut short, `--resume` goes
      on from there for the same commit, and runs again what ended red with no failure to name and is
      not named with `--dropped`; a new commit starts over. It also removes the worktrees that run left, and stops at one that is at

@@ -439,12 +439,15 @@ describe("verify, in a repo of its own", () => {
         commit("(fork) landed meanwhile", {
           [mine]: "export const mine = 2;\n",
           [landed]: 'it("landed", "pass");\n',
-          [late]: 'submit("late", "gated");\nit("stays", "pass");\n',
+          [late]: 'it("stays", "pass");\n',
           [B]: `${builds}it("landed too", "pass");\n`,
         });
         const fork = git("rev-parse", "HEAD");
+        // One merge of two heads, and fork/main is not the first of them.
+        git("switch", "-qc", "beside", upgrade);
+        commit("(fork) beside it", { "beside.ts": "" });
         git("switch", "-q", "upgrade/6952");
-        git("merge", "-q", "-s", "ours", "-m", "(fork) loses it all", "fork/main");
+        git("merge", "-q", "-s", "ours", "-m", "(fork) loses it all", "beside", "fork/main");
         const none = verify([]);
         expect(none.status, none.out).toBe(1);
         for (const one of [landed, late, mine, `${B}::landed too`])
@@ -454,9 +457,25 @@ describe("verify, in a repo of its own", () => {
         // Merged as it should be, what landed is what the runs compare with, and what it dropped is gone.
         git("reset", "-q", "--hard", upgrade);
         git("merge", "-q", "--no-ff", "-m", "(fork) takes it in", "fork/main");
+        // It lands once more, with a branch of its own whose file it then took away: the last is the old head.
+        git("switch", "-qc", "tried", "fork/main");
+        commit("(fork) try it", { "own/tried.ts": "" });
+        git("switch", "-q", "fork/main");
+        git("merge", "-q", "--no-ff", "-m", "(fork) takes the try", "tried");
+        git("rm", "-q", "own/tried.ts");
+        commit("(fork) landed again", {
+          [late]: 'submit("late", "gated");\nit("stays", "pass");\n',
+        });
+        const again = git("rev-parse", "HEAD");
+        git("switch", "-q", "upgrade/6952");
+        git("merge", "-q", "--no-ff", "-m", "(fork) takes that in", "fork/main");
         const whole = verify([]);
         expect(whole.status, whole.out).toBe(0);
-        expect(whole.out).toContain(`merged ${fork.slice(0, 11)} in after it`);
+        const since = [...whole.out.matchAll(/merged (\w+) in after it: .*? HEAD too\.(.*)/g)];
+        expect(since.map(([, one, old]) => [one, old])).toEqual([
+          [again.slice(0, 11), " It is the old head below."],
+          [fork.slice(0, 11), ""],
+        ]);
         write("gate", "");
         commit("(fork) a gate");
         const gated = verify([]);
@@ -487,6 +506,48 @@ describe("verify, in a repo of its own", () => {
         upstream: { [B]: builds },
         fork: { [mine]: "export const mine = 1;\n", "own/old.test.ts": 'it("old", "pass");\n' },
       },
+    );
+  });
+  it("says of a merge after the target's which side's edit HEAD has nothing of", () => {
+    mergedRepo(
+      ({ git, commit, verify }) => {
+        const upgrade = git("rev-parse", "HEAD");
+        git("switch", "-qc", "side");
+        commit("(fork) an edit on the side", { "own/theirs.ts": "2\n" });
+        git("switch", "-q", "fork/main");
+        commit("(fork) an edit here", { "own/ours.ts": "2\n" });
+        git("merge", "-q", "--no-ff", "-m", "(fork) takes it in", "side");
+        git("checkout", "-q", upgrade, "--", "own");
+        commit("(fork) loses both");
+        const { status, out } = verify([]);
+        expect(status, out).toBe(1);
+        expect(out).toMatch(
+          /: its edit to these is gone, whole [^\n]*\n\s+- \[ \] own\/theirs\.ts\n/,
+        );
+        expect(out).toMatch(
+          /: the edit made here before it to these is gone, whole [^\n]*\n\s+- \[ \] own\/ours\.ts\n/,
+        );
+      },
+      { fork: { "own/theirs.ts": "1\n", "own/ours.ts": "1\n" } },
+    );
+  });
+  it("tells how the target's merge was settled from what it merged, not from what landed since", () => {
+    mergedRepo(
+      ({ git, write, commit, verify }) => {
+        write("a.ts", "export const a = 'fork';\n");
+        git("commit", "-qa", "--no-edit");
+        git("switch", "-qc", "upgrade/6952");
+        // What lands takes upstream's text: seen from there, nothing was in conflict.
+        git("switch", "-q", "fork/main");
+        git("reset", "-q", "--hard", "HEAD^1");
+        commit("(fork) landed meanwhile", { "a.ts": "export const a = 2;\n" });
+        git("switch", "-q", "upgrade/6952");
+        git("merge", "-q", "--no-ff", "-m", "(fork) takes it in", "fork/main");
+        const { status, out } = verify([]);
+        expect(status, out).toBe(0);
+        expect(out).toContain("  - [ ] a.ts: kept as the fork's\n");
+      },
+      { leaves: ["a.ts"] },
     );
   });
   it("gives its verdict before it removes a worktree, and passes where one cannot be removed", () => {
@@ -542,6 +603,8 @@ describe("verify, in a repo of its own", () => {
       commit("(fork) drop a test");
       const merged = sync(["merge", "--target", NEW], { MERGIRAF: fakeMergiraf(dir) });
       expect(merged.status, merged.out).toBe(0);
+      // What git leaves there for a moment, while `preview` or `surface` merges beside it, is nobody's change.
+      write(".merge_file_a1B2c3", "");
       const { status, out } = verify([]);
       expect(status, out).toBe(0);
       // An untracked file is in no commit the runs would then vouch for.
