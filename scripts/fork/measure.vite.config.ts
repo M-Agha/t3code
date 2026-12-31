@@ -2,12 +2,13 @@
 // Fork: the build scripts/fork/measure.ts measures. The app's own, but for two modules: main.tsx starts
 // from the tests' fake server (apps/web/test/measuredPage.ts), and the connection goes to it.
 import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 import { defineConfig, mergeConfig } from "vite-plus";
 
 import web from "../../apps/web/vite.config.ts";
 
 const root = NodePath.resolve(import.meta.dirname, "../../apps/web");
-const page = NodePath.join(root, "test/measuredPage.ts");
+const page = NodeURL.fileURLToPath(new URL("../../apps/web/test/measuredPage.ts", import.meta.url));
 const driver = NodePath.resolve(root, "../../packages/client-runtime/src/connection/driver.ts");
 const DRIVER = "\0measured-driver";
 const TEST = "\0measured-test";

@@ -7,6 +7,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeTimersPromises from "node:timers/promises";
+import * as NodeURL from "node:url";
 import * as NodeUtil from "node:util";
 import { type CDPSession, chromium, type Page } from "playwright-core";
 
@@ -71,7 +72,12 @@ function build(dir: string) {
   const root = NodePath.resolve(import.meta.dirname, "../..");
   const { status, error } = NodeChildProcess.spawnSync(
     "vp",
-    ["build", "--config", NodePath.join(import.meta.dirname, "measure.vite.config.ts"), "apps/web"],
+    [
+      "build",
+      "--config",
+      NodeURL.fileURLToPath(new URL("./measure.vite.config.ts", import.meta.url)),
+      "apps/web",
+    ],
     { cwd: root, stdio: "inherit", env: { ...process.env, MEASURE_OUT: emptyFolder(dir, root) } },
   );
   if (error) throw error;

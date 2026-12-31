@@ -269,6 +269,7 @@ reasons are the ones they accepted.
 | `(fork) tests: the footer's buttons are upstream's count plus our one`                                | The catch-up page             |
 | `(fork) decisions: a test names the content drawn in place of a stack item's title`                   | Questions and decisions       |
 | `(fork) cite: a comment stands above the function it describes again`                                 | Tundra on the phone           |
+| `(fork) measure: knip follows measure.ts to its config, its page and its test`                        | Before a change goes out      |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the

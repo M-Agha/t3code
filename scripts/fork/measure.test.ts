@@ -3,6 +3,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 import { chromium } from "playwright-core";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
@@ -23,7 +24,7 @@ afterEach(() => NodeFS.rmSync(temp, { recursive: true }));
 const run = (args: ReadonlyArray<string>, path = NodePath.join(temp, "bin")) =>
   NodeChildProcess.spawnSync(
     process.execPath,
-    [NodePath.join(import.meta.dirname, "measure.ts"), ...args],
+    [NodeURL.fileURLToPath(new URL("./measure.ts", import.meta.url)), ...args],
     { cwd: temp, encoding: "utf8", env: { ...process.env, PATH: path } },
   );
 const builtTo = () => {
