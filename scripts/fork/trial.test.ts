@@ -304,10 +304,10 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")("the trial of 
     const home = homeWith("stays");
     home.db.exec("UPDATE faults SET fault = 'mute'");
     const log = NodePath.join(home.night, "trial.log");
-    const changes = NodeFS.promises.watch(home.night, { recursive: true });
     const killed = start(home);
-    for await (const _ of changes)
-      if (NodeFS.existsSync(log) && NodeFS.readFileSync(log, "utf8").includes("\n")) break;
+    // Asked for, not watched: macOS tells of no write to a file that stays open.
+    const logged = () => (NodeFS.existsSync(log) ? NodeFS.readFileSync(log, "utf8") : "");
+    await expect.poll(logged, { timeout: 30_000 }).toContain("\n");
     killed.kill("SIGKILL");
     const { pid } = logOf(home);
     expect(alive(pid)).toBe(true);
