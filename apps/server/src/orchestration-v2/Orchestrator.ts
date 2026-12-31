@@ -327,7 +327,7 @@ import {
   ThreadForkServiceV2,
 } from "./ThreadForkService.ts";
 import { canShareGroup, newGroupFor } from "./threadGroups.ts";
-import { isArmSnooze } from "./earlyResume.ts"; // Fork (Early resume on room)
+import { endedBeforeReset, isArmSnooze } from "./earlyResume.ts"; // Fork (Early resume on room)
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
@@ -6608,8 +6608,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const carries =
           (previous.runId === run.id && previous.resetAt === resetAt) ||
           (previous.runId === run.usageLimitContinuationOfRunId &&
-            // Fork (Early resume on room): one refused before the reset keeps that reset.
-            (previous.resetAt === resetAt || isRefusedContinuationRetry(run, resetAt)));
+            // Fork (Early resume on room): one refused before the reset still waits out that limit.
+            (endedBeforeReset(run, previous) || isRefusedContinuationRetry(run, resetAt)));
         explicitResume = carries && explicitLimitResume(previous, projection.runs);
       }
       if (thread.lineage.workflowStep && command.automaticLimitRecovery && !explicitResume) {

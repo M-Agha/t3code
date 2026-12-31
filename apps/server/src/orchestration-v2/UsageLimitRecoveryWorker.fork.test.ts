@@ -219,6 +219,8 @@ const withArmedThreads = <A, E>(
   count: number,
   options: {
     readonly snooze?: boolean;
+    /** The owner's "resume limited threads" setting; on unless given. */
+    readonly autoResume?: boolean;
     /** Every early dispatch for this thread dies before it reaches the decider. */
     readonly earlyDispatchDies?: Set<ThreadId>;
     /**
@@ -305,7 +307,7 @@ const withArmedThreads = <A, E>(
       }),
     );
     const settings = {
-      autoResumeLimitedThreads: true,
+      autoResumeLimitedThreads: options.autoResume ?? true,
       snoozeLimitedThreads: options.snooze === true,
     };
     const base = Layer.mergeAll(
@@ -596,6 +598,41 @@ const withArmedThreads = <A, E>(
       : run.pipe(Effect.provide(layerStubbed));
   });
 
+const threadNow = Effect.fn(function* (threadId: ThreadId) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  return (yield* orchestrator.getThreadProjection(threadId)).thread;
+});
+
+/** The owner presses "Resume at reset" on a thread's first limit, made a workflow's step first or not. */
+const askToResume = Effect.fn(function* (threadId: ThreadId, workflowStep: boolean) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const eventSink = yield* EventSink.EventSinkV2;
+  const thread = yield* threadNow(threadId);
+  yield* eventSink.write({
+    events: [
+      {
+        id: EventId.make("workflow-lineage"),
+        type: "thread.metadata-updated",
+        threadId,
+        occurredAt: yield* DateTime.now,
+        payload: { ...thread, lineage: { ...thread.lineage, workflowStep } },
+      },
+    ],
+  });
+  const { runs } = yield* orchestrator.getThreadProjection(threadId);
+  yield* orchestrator.dispatch({
+    type: "thread.metadata.update",
+    commandId: CommandId.make("ask-to-resume"),
+    threadId,
+    limitRecovery: {
+      runId: runs.at(-1)!.id,
+      resetAt: DateTime.formatIso(DateTime.makeUnsafe(3 * HOUR_MS)),
+      autoResume: true,
+    },
+  });
+  return yield* threadNow(threadId);
+});
+
 describe("early resume when the account has room", () => {
   // The first thread an account resumed early: the one with a resume message.
   const firstResumed = (
@@ -775,57 +812,45 @@ describe("early resume when the account has room", () => {
     ),
   );
 
+  // The clock stands still between the stop and the refusal unless `laterMs`, so a limit "three hours
+  // away" names the same reset again; a minute later it names another one, as a new login does.
+  const step = "a workflow step's resume";
   it.effect.each([
-    { named: "none" as const, refusal: "naming no reset" },
-    { named: undefined, refusal: "naming the same reset" },
-  ])(
-    "a workflow step's resume the user asked for outlives an early one refused $refusal",
-    ({ named }) =>
-      withArmedThreads(1, {}, ({ threadIds, room, providerChanged, sweep, resumes, stopAgain }) =>
+    { of: step, named: "none" as const, laterMs: 0, refusal: "naming no reset" },
+    { of: step, named: undefined, laterMs: 0, refusal: "naming the same reset" },
+    { of: step, named: undefined, laterMs: 60_000, refusal: "naming another reset" },
+    {
+      of: "with the setting off, a thread's own resume",
+      named: undefined,
+      laterMs: 60_000,
+      refusal: "naming another reset",
+    },
+  ])("$of the user asked for outlives an early one refused $refusal", ({ of, named, laterMs }) =>
+    withArmedThreads(
+      1,
+      { autoResume: of === step },
+      ({ threadIds, room, providerChanged, sweep, resumes, stopAgain }) =>
         Effect.gen(function* () {
           const threadId = threadIds[0]!;
-          const orchestrator = yield* Orchestrator.OrchestratorV2;
-          const eventSink = yield* EventSink.EventSinkV2;
-          const threadNow = Effect.map(
-            orchestrator.getThreadProjection(threadId),
-            (projection) => projection.thread,
-          );
-          const thread = yield* threadNow;
-          yield* eventSink.write({
-            events: [
-              {
-                id: EventId.make("workflow-lineage"),
-                type: "thread.metadata-updated",
-                threadId,
-                occurredAt: yield* DateTime.now,
-                payload: { ...thread, lineage: { ...thread.lineage, workflowStep: true } },
-              },
-            ],
-          });
-          const { runId, resetAt } = thread.limitRecovery!;
-          yield* orchestrator.dispatch({
-            type: "thread.metadata.update",
-            commandId: CommandId.make("ask-to-resume"),
-            threadId,
-            limitRecovery: { runId, resetAt, autoResume: true },
-          });
+          const { limitRecovery: asked } = yield* askToResume(threadId, of === step);
           room.current = "account";
           yield* providerChanged;
           yield* sweep;
           assert.equal(yield* resumes(threadId), 1);
+          yield* TestClock.adjust(laterMs);
           yield* stopAgain(threadId, named);
           room.current = undefined;
           yield* sweep;
-          const { limitRecovery } = yield* threadNow;
-          assert.notEqual(limitRecovery?.runId, runId);
-          assert.equal(limitRecovery?.resetAt, resetAt);
+          const { limitRecovery } = yield* threadNow(threadId);
+          assert.notEqual(limitRecovery?.runId, asked?.runId);
+          assert.equal(Date.parse(limitRecovery!.resetAt), 3 * HOUR_MS + laterMs);
           assert.isTrue(limitRecovery?.autoResume);
           assert.isTrue(limitRecovery?.explicitResume);
-          yield* TestClock.setTime(181 * 60_000);
+          yield* TestClock.setTime(3 * HOUR_MS + laterMs + 60_000);
           yield* sweep;
           assert.equal(yield* resumes(threadId), 2);
         }),
-      ),
+    ),
   );
 
   it.effect("an early dispatch that dies frees the account; the thread resumes at its reset", () =>

@@ -70,14 +70,15 @@ export const forkLimitRecoveryCandidates = (
 
   // The latest run's usage-limit reset is after the run ended.
   const laterReset = sql`COALESCE(julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(COALESCE(r.completed_at, r.requested_at)), 0)`;
-  // A resume sent before the reset can be refused with that same reset named again: that is a
-  // refusal too, so what the thread was armed with carries over.
+  // A resume sent before the reset can be refused with a reset named: the same one, or another
+  // login's own. Ended before the armed reset it is a refusal too, so what the thread was armed with
+  // carries over (`endedBeforeReset` in earlyResume.ts). Ended later, it is a new limit.
   const refusedContinuation = sql`(
     json_extract(r.payload_json, '$.usageLimitContinuationOfRunId') IS NOT NULL AND (
       NOT ${laterReset}
       OR (
         json_extract(t.payload_json, '$.limitRecovery.runId') IS json_extract(r.payload_json, '$.usageLimitContinuationOfRunId')
-        AND json_extract(t.payload_json, '$.limitRecovery.resetAt') IS json_extract(item.payload_json, '$.failure.resetAt')
+        AND COALESCE(julianday(COALESCE(r.completed_at, r.requested_at)) < julianday(json_extract(t.payload_json, '$.limitRecovery.resetAt')), 0)
       )
     )
   )`;

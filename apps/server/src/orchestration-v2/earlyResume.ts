@@ -1,7 +1,10 @@
 // Fork (Early resume on room). FORK.md, "Early resume on room": what it asks of an armed thread, and
 // upstream's resume sent before the reset.
 import { CommandId, MessageId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2Command } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2Command,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import type * as ProjectionStore from "./ProjectionStore.ts";
 import * as UsageLimitRecovery from "./usageLimitRecovery.ts";
@@ -15,6 +18,16 @@ export const isArmSnooze = (
   recovery: { readonly snooze?: boolean | undefined; readonly resetAt: string } | null | undefined,
   snoozedUntilMs: number,
 ) => recovery?.snooze === true && snoozedUntilMs === Date.parse(recovery.resetAt);
+
+/**
+ * A resume that ended before the reset its thread was armed with: whatever reset the refusal names
+ * (the same, none, or another login's own), the thread is still waiting out the limit it was armed
+ * for. `forkLimitRecoveryCandidates.ts` asks the same in SQL.
+ */
+export const endedBeforeReset = (
+  run: Pick<OrchestrationV2Run, "completedAt" | "requestedAt">,
+  recovery: { readonly resetAt: string },
+) => DateTime.toEpochMillis(run.completedAt ?? run.requestedAt) < Date.parse(recovery.resetAt);
 
 export const stoppedAt = (thread: ProjectionStore.ProjectionLimitRecoveryCandidate) =>
   DateTime.toEpochMillis(
