@@ -181,6 +181,8 @@ export const forkLimitRecoveryCandidates = (
           SELECT latest.run_id FROM orchestration_v2_projection_runs latest
           WHERE latest.thread_id = t.thread_id
             AND latest.status <> 'queued'
+            -- No json_valid here: 084's partial index has this very condition, so SQLite stores no
+            -- cancelled run that is not JSON, and any other wording sorts every run of the thread.
             AND NOT (
               latest.status = 'cancelled'
               AND json_extract(latest.payload_json, '$.startedAt') IS NULL

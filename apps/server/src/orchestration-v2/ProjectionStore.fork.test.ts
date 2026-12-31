@@ -446,6 +446,12 @@ it.layer(layerTest)("a refused continuation's retry time", (it) => {
       assert.lengthOf(lines, 1);
       yield* store(row!.payload_json);
       assert.isDefined(yield* damaged.candidate);
+      // The query reads a cancelled run's payload unguarded: SQLite takes none that is not JSON.
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'cancelled'
+        WHERE run_id = ${earlier}`;
+      const refused = yield* Effect.flip(store("{"));
+      assert.include(NodeUtil.inspect(refused, { depth: null }), "malformed JSON");
+      assert.isDefined(yield* damaged.candidate);
     }),
   );
 
@@ -527,6 +533,10 @@ it.layer(layerTest)("a refused continuation's retry time", (it) => {
         assert.match(
           plan,
           /SEARCH orchestration_v2_projection_threads USING INDEX \S+ \(thread_id=\?\)/,
+        );
+        assert.include(
+          plan,
+          "SEARCH latest USING INDEX orchestration_v2_projection_runs_last_executed_idx (thread_id=?)",
         );
       }
     }),
