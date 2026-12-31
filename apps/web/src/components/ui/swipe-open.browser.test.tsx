@@ -235,6 +235,8 @@ async function openPage(
           .element()
           .dispatchEvent(new MouseEvent("click", { bubbles: true })),
       ),
+    /** As a sheet's owner hears something, in the same turn. */
+    hears: (listener: Heard) => void heard.mockImplementation(listener),
     /** Each thing a sheet's owner heard, since `forget`. */
     said: () => heard.mock.calls.map((call) => call.join(" ")),
     forget: () => heard.mockClear(),
@@ -1078,6 +1080,17 @@ it('a sheet given no length of its own glides for the length of "Panel animation
   await vi.waitFor(() => expect(view.shown()).toEqual([]));
   // In, by its button; out, by a slow finger, which hurries nothing.
   expect(moving.glides().map((glide) => glide.effect!.getTiming().duration)).toEqual([200, 200]);
+});
+
+// The owner's opening is the page's heaviest moment: the glide's first frame is out before it.
+it("let go of open, a sheet drawn ahead glides a frame before its owner opens it", async () => {
+  await using view = await openPage({ keepMounted: true });
+  const moving = sheetMotion();
+  view.hears((event, side) => moving.note(`${event} ${side}`));
+  await view.move("chat", 250, 0, { stepMs: 8 });
+  await view.expectOpen();
+  expect(view.said()).toEqual(["open left", "opened left"]);
+  expect(moving.fromGlideTo("open left")).toContain("frame");
 });
 
 // What the owner felt as smooth: the sheet goes on at the speed it was let go of.

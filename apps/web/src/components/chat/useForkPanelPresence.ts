@@ -20,7 +20,8 @@ export const useForkPanelPresence = <T extends { readonly maximized?: boolean | 
   animated: boolean,
   scopeKey: string | null,
   durationMs: Parameters<typeof usePanelPresence>[4],
-): { present: boolean; value: T | null } => {
+  /** `shown`: upstream's own answer, for whoever asks what is on screen and not what is made. */
+): { present: boolean; value: T | null; shown: boolean } => {
   const presence = usePanelPresence(open, value, animated, scopeKey, durationMs);
   const isSheet = useRightPanelSheetLayout();
   const coarsePointer = useMediaQuery({ pointer: "coarse" });
@@ -31,17 +32,19 @@ export const useForkPanelPresence = <T extends { readonly maximized?: boolean | 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- waits for the browser's idle time, which has no event
   useEffect(() => {
     if (!keeps) return;
-    let idle = 0;
+    let idle: number | undefined;
     const timer = window.setTimeout(() => {
-      idle = requestIdleCallback(() => setAtRest(scopeKey), { timeout: 2000 });
+      // No Safari has `requestIdleCallback`: on an iPhone the wait alone decides.
+      if (typeof window.requestIdleCallback !== "function") return setAtRest(scopeKey);
+      idle = window.requestIdleCallback(() => setAtRest(scopeKey), { timeout: 2000 });
     }, AT_REST_MS);
     return () => {
       window.clearTimeout(timer);
-      cancelIdleCallback(idle);
+      if (idle !== undefined) window.cancelIdleCallback(idle);
     };
   }, [keeps, scopeKey]);
   // A maximized panel is no sheet: it would be drawn over the chat.
   if (presence.present || !keeps || atRest !== scopeKey || value?.maximized === true)
-    return presence;
-  return { present: true, value };
+    return { ...presence, shown: presence.present };
+  return { present: true, value, shown: false };
 };

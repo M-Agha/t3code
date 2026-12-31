@@ -152,6 +152,9 @@ const SHEET_PARTS =
   '[data-slot="sheet-popup"], [data-mobile], [data-slot="sheet-backdrop"], [data-slot="sheet-dim"]';
 const isSheetPart = (it: unknown): it is HTMLElement =>
   it instanceof HTMLElement && it.matches(SHEET_PARTS);
+/** What is behind a sheet and fades as it moves. */
+const BEHIND = '[data-slot="sheet-backdrop"], [data-slot="sheet-dim"]';
+const isSheet = (it: unknown): it is HTMLElement => isSheetPart(it) && !it.matches(BEHIND);
 /**
  * What starts to move on a sheet, its backdrop or its dim from here on, until the case ends: a
  * transition, and an animation a script starts (the glide), which sends no `transitionrun`.
@@ -165,8 +168,40 @@ export function sheetMotion() {
   };
   document.addEventListener("transitionrun", onRun, true);
   watching.defer(() => document.removeEventListener("transitionrun", onRun, true));
-  const animate = vi.spyOn(Element.prototype, "animate");
+  // In the order they happen, and not by the clock: "glide" as a script starts to move a sheet,
+  // "frame" as the browser runs a frame's callbacks, "open" and "closed" as Base UI marks a sheet,
+  // and what a case notes itself.
+  const order: Array<string> = [];
+  const run = Element.prototype.animate;
+  const animate = vi.spyOn(Element.prototype, "animate").mockImplementation(function (
+    this: Element,
+    ...shape: Parameters<Element["animate"]>
+  ) {
+    if (isSheet(this)) order.push("glide");
+    return run.apply(this, shape);
+  });
   watching.defer(() => animate.mockRestore());
+  const nextFrame = window.requestAnimationFrame.bind(window);
+  const frames = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) =>
+    nextFrame((time) => {
+      order.push("frame");
+      callback(time);
+    }),
+  );
+  watching.defer(() => frames.mockRestore());
+  const marks = new MutationObserver((changes) => {
+    for (const { target, oldValue } of changes) {
+      if (!isSheet(target)) continue;
+      const isOpen = target.hasAttribute("data-open");
+      if (isOpen !== (oldValue !== null)) order.push(isOpen ? "open" : "closed");
+    }
+  });
+  marks.observe(document, {
+    subtree: true,
+    attributeFilter: ["data-open"],
+    attributeOldValue: true,
+  });
+  watching.defer(() => marks.disconnect());
   const scripted = () =>
     animate.mock.contexts.flatMap((part, at) => {
       const made = animate.mock.results[at];
@@ -180,9 +215,19 @@ export function sheetMotion() {
     ],
     /** The glides started on a sheet itself, in order: asked for their frames and their timing. */
     glides: (): ReadonlyArray<Animation> =>
-      scripted().flatMap(({ part, animation }) =>
-        part.matches('[data-slot="sheet-backdrop"], [data-slot="sheet-dim"]') ? [] : [animation],
-      ),
+      scripted().flatMap(({ part, animation }) => (part.matches(BEHIND) ? [] : [animation])),
+    /** The same of what is behind a sheet: its dim, or Base UI's backdrop. */
+    fades: (): ReadonlyArray<Animation> =>
+      scripted().flatMap(({ part, animation }) => (part.matches(BEHIND) ? [animation] : [])),
+    /** What happened between the last "glide" and the first `mark` after it. */
+    fromGlideTo: (mark: string): ReadonlyArray<string> => {
+      const from = order.lastIndexOf("glide");
+      const to = order.indexOf(mark, from);
+      return from === -1 || to === -1 ? ["neither"] : order.slice(from + 1, to);
+    },
+    /** For the order: something a case sees happen itself. */
+    note: (mark: string) => void order.push(mark),
+    forget: () => void order.splice(0),
   };
 }
 

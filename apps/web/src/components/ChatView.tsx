@@ -1367,7 +1367,7 @@ export default function ChatView(props: ChatViewProps) {
     ) ?? null;
   const previewMiniPlayerVisible = shouldRenderPreviewMiniPlayer(
     activePreviewMiniPlayer?.source ?? null,
-    renderedRightPanelSurface,
+    rightPanelPresence.shown ? renderedRightPanelSurface : null, // Fork (Tundra on the phone): a closed panel made ahead shows nothing
   );
   const canMaximizeRightPanel = rightPanelOpen;
   // An embedded side chat has no panel; a stale maximized flag would hide its own column.

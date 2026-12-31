@@ -4014,11 +4014,20 @@ is not Safari: what only a device can show is in each item.
     of upstream's `usePanelPresence`). `restsClosed` on its sheet (`RightPanelSheet.tsx`) holds what
     it shows in a hidden React `Activity`: nothing in it runs an effect, subscribes or asks the
     server while closed. Only for tabs that just draw (`MADE_AHEAD` in `chat/ForkChatRightPanel.tsx`):
-    a terminal, a browser, a device, a side chat or a diff starts work by being there, so those are
-    made once the panel is open and go when it has closed. A panel opened before that second is
+    every other tab starts work by being there, so those are made once the panel is open and go when
+    it has closed. A file goes by its kind (`justDraws`): text and pictures are made ahead; sound,
+    film, a page, a PDF or a document in a frame, and a message's attachment, are not, since a hidden
+    `Activity` stops none of them. A rendered Markdown file may hold a sound all the same, so a sheet
+    that comes to rest closed pauses the sound and film it still holds (`restKept`). All of it only
+    where the closed panel is kept ahead, a sheet on a touch screen: a desktop's closing panel is
+    upstream's, and keeps what it shows while it slides away. A panel opened before that second is
     over is made by then, and stays as one made ahead: it glides out, and is there for the next
-    swipe. The chat renders with handlers made anew, and a closed panel takes no part in that
-    (`HeldPanel`).
+    swipe. No Safari has `requestIdleCallback`: there the second alone decides. The chat renders with
+    handlers made anew, and a closed panel takes no part in that (`HeldPanel`). Whoever asks what is
+    on screen, and not what is made, gets upstream's own answer (`shown`): the floating browser or
+    device, by the second seam in `ChatView.tsx`. Its other readers there: the panel's own controls
+    are asked for with the panel open or outside a sheet, the "open in" shortcut with it open, so a
+    closed panel made ahead changes neither; its mount and what it draws take the one made ahead.
   - **One glide** (`glide`), from where the sheet is to its end, by a finger's lift and by a press
     alike: Spark's curve, 350 ms where "Panel animations" is 0 and the setting's length above it; a
     finger's speed is the curve's first slope, so a thrown sheet is there sooner. It is the browser's
@@ -4027,8 +4036,11 @@ is not Safari: what only a device can show is in each item.
     `settings/AppearanceSettingsPanel.tsx`.
   - **The glide first, the page's work a frame later** (`SwipeRoot`, `afterFrame`). Base UI's own
     opening or closing is the heavy part: it hides or shows the whole page beside the sheet to
-    screen readers. So it hears of a press a frame after the glide has started, and where Base UI
-    itself closes the sheet (Escape, a tap beside) the owner hears a frame after that. For that
+    screen readers. So it hears of a press a frame after the glide has started. Where Base UI itself
+    asks to close the sheet (Escape, a tap beside, its close button, Android's Back) the owner hears
+    at once, since it may refuse (a held key, a file's search that Escape closes first), and the
+    close it then makes glides as its own button's does: started before the owner was asked, the
+    glide took a refused sheet out whole, and it jumped back. For that
     frame the two disagree, which the focus would show: the button pressed, left out by the page
     beside its open sheet, loses it, and upstream's search for a lost control and Base UI's own each
     make that good inside the sheet. So what had the focus is noted as the glide starts
@@ -4083,20 +4095,30 @@ is not Safari: what only a device can show is in each item.
   glided out (upstream's `mobileSidebarSheetMounted`), 350 ms after a close where it was at once. An
   iPad with a mouse opens and closes as upstream does. A panel opened by its button in its thread's
   first second, before it is made ahead, appears as upstream's does, without the glide; it glides
-  out. Tests: `ui/swipe-open.browser.test.tsx`, "a
+  out. What a tab made ahead keeps in
+  its own state (tabs selected, a folder opened) now outlives a close, where it began anew. With
+  "Panel animations" at 0 a browser floats at once as its panel closes, as upstream's does, while
+  the sheet it was in still glides out. Tests: `ui/swipe-open.browser.test.tsx`, "a
   closed sheet drawn ahead is out of reach…", "…caught on its glide back…", "…stays put until it is open" (a glide over at
   once, and reduced motion), "a sheet taken off the page while open…", "a sheet given no length of
   its own glides for the length of "Panel animations"", "let go of open fast… is there sooner than
-  let go of slowly…", the "with reduced motion…" cases and the "kept mounted"
+  let go of slowly…", "…glides a frame before its owner opens it", the "with reduced motion…" cases and the "kept mounted"
   cases; `ui/swipe-sheet.browser.test.tsx`, "with panel animations off…", "with reduced motion…",
+  "refused by its owner, … moves nothing of the sheet", "…glides a frame before Base UI hears of
+  either", "a sheet that rests closed runs no effect…", "…pauses the sound and film it still holds",
   "…the sheet turns round each time", "opened again while it
   glides out…" and "a finger put on a sheet that still glides in…"; `ChatView.fork.browser.test.tsx`,
   "what renders the chat… renders nothing of the closed panel made ahead", "a terminal stays
   drawn while its panel glides out…", "with reduced motion the … and the dim behind move with no
-  animation…" and "the page behind the … dims with the sheet's edge…". A
+  animation…", "with no idle callback, as on an iPhone…", "with a mouse in … a closing panel keeps
+  its terminal…", "a browser floated as its panel closed stays in sight…", "a closed panel is made
+  ahead with a file of text or a picture…", "a closed panel that was left maximized is not made
+  ahead" and "the page behind the … dims with the sheet's edge…"; a refused Android Back,
+  `ui/swipe-sheet.android.browser.test.tsx`. A
   closed sheet is `isSheetClosed` in `test/touchDevice.ts`; "no animation" there is `sheetMotion`,
   which hears a CSS transition and a script's `animate` alike, since a transition's event alone says
-  nothing of the glide. Device only: whether the phone's own
+  nothing of the glide; "a frame before" is its `fromGlideTo`, the order of a glide's start, the
+  browser's frames and Base UI's marks, and no clock. Device only: whether the phone's own
   graphics keep 120 frames a second under it, Safari, and how it feels.
 
 - **No sheet brings the keyboard up.** The owner (2026-12-30): "when I swipe from right to left to open
@@ -5588,7 +5610,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
      - Tundra on the phone (its section): `apps/web/src/components/ChatView.tsx` (imports the
        fork's `chat/ForkChatRightPanel.tsx` as `ChatRightPanel`, and from the same file
        `useForkPanelPresence` as `usePanelPresence`; that file has `useBackClosesSheet`
-       and `useCloseOnNavigation`), `apps/web/src/lib/assistantCitationNavigation.ts` (one line in
+       and `useCloseOnNavigation`; and `rightPanelPresence.shown` where the floating browser asks
+       what is on screen), `apps/web/src/lib/assistantCitationNavigation.ts` (one line in
        `openAssistantCitation`: `makeRoomForChat`), `apps/web/src/lib/assistantTextSelection.ts`
        (`HIDDEN_SELECTOR`: an open sheet hides the page from screen readers, and a quote behind it
        is still marked),

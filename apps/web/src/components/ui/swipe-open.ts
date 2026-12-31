@@ -271,6 +271,9 @@ export const restKept = (side: SwipeSide) => {
   popup?.removeAttribute(KEPT_AWAKE);
   popup?.style.removeProperty(KEPT_PULL);
   if (popup?.hasAttribute(KEPT_MARK)) popup.setAttribute("inert", "");
+  // What it holds may stay in the page, hidden (`restsClosed`), and a hidden sound plays on.
+  for (const playing of popup?.querySelectorAll<HTMLMediaElement>("audio, video") ?? [])
+    playing.pause();
   dim(side, null);
   const { shown, out } = useKeptStore.getState();
   if (shown !== side && out !== side) return;

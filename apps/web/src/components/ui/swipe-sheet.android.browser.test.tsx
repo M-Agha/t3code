@@ -3,7 +3,7 @@
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
-import { emulateDevice, PHONE } from "../../../test/touchDevice";
+import { emulateDevice, PHONE, sheetMotion } from "../../../test/touchDevice";
 import { Sheet, SheetPopup, SheetTitle } from "./sheet";
 
 vi.hoisted(() => {
@@ -50,11 +50,10 @@ it.each([
     </Sheet>,
   );
   await vi.waitFor(() => expect(watchers.size).toBe(1));
+  const moving = sheetMotion();
   await act(() => [...watchers][0]!.requestClose());
   const heard = () => onOpenChange.mock.calls.map(([open]) => open);
-  // A sheet a swipe closes glides out first: its owner hears a frame later.
-  await vi.waitFor(() => expect(heard()).toEqual([false]));
-  // And nothing more once that glide is over.
-  await Promise.allSettled(document.getAnimations().map(({ finished }) => finished));
+  // Its owner hears at once, and this one keeps it open: nothing of the sheet moves for a Back refused.
   expect(heard()).toEqual([false]);
+  expect(moving.started()).toEqual([]);
 });

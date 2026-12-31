@@ -3230,6 +3230,157 @@ it.each(["threads", "panel"] as const)(
   },
 );
 
+/** What the panel's sheet holds of the tab it shows: nothing, where that tab is made only once open. */
+const heldInPanel = (sheet: HTMLElement) =>
+  sheet.querySelector("[data-right-panel-surface-content]")?.childElementCount ?? 0;
+
+// No Safari has `requestIdleCallback`: the chat fell to the error page as its thread was left.
+it("with no idle callback, as on an iPhone, a thread can be left, and its closed panel is made ahead by the wait alone", async () => {
+  for (const name of ["requestIdleCallback", "cancelIdleCallback"]) vi.stubGlobal(name, undefined);
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  await using open = await openMessageBox();
+  const { view } = open;
+  await act(() => view.app.router.navigate({ to: view.first }));
+  await expect.element(page.getByText("Answer 0 for thread-back-first.")).toBeVisible();
+  await act(() => view.app.router.navigate({ to: view.second }));
+  await expect.element(page.getByText("Answer 0 for thread-message-box-open.")).toBeVisible();
+  await panelMadeAhead();
+});
+
+// A desktop's panel is upstream's: closing, it keeps what it shows while it slides away.
+it.each([
+  ["a wide window", DESKTOP],
+  ["a narrow window, where the panel is a sheet", { width: 800, height: 900 }],
+] as const)(
+  "with a mouse in %s a closing panel keeps its terminal while it slides away",
+  async (_, size) => {
+    using _styles = injectAppCss();
+    await using view = await openSecondThread(size, {
+      touch: false,
+      second: "thread-terminal-stays",
+    });
+    using left = new DisposableStack();
+    const settings = getClientSettings();
+    left.defer(() => __setClientSettingsForTests(settings));
+    left.defer(() => useRightPanelStore.getState().removeThread(view.secondRef));
+    await act(() => {
+      __setClientSettingsForTests({ ...settings, panelAnimationDurationMs: 400 });
+      useRightPanelStore.getState().openTerminal(view.secondRef, "terminal-stays");
+    });
+    const terminal = () =>
+      document.querySelector("[data-right-panel-surface-content] [data-thread-terminal-drawer]");
+    await vi.waitFor(() => expect(terminal()).not.toBeNull(), { timeout: 5_000 });
+    await act(() => useRightPanelStore.getState().close(view.secondRef));
+    expect(isRightPanelOpen(view.secondRef)).toBe(false);
+    expect(terminal()).not.toBeNull();
+  },
+);
+
+// The floating browser asks what is on screen, and a closed panel made ahead is not.
+it("a browser floated as its panel closed stays in sight once that closed panel is made ahead", async () => {
+  using _styles = injectAppCss();
+  await using view = await openSecondThread(PHONE, { second: "thread-floats" });
+  const { secondRef } = view;
+  using left = new DisposableStack();
+  left.defer(() => {
+    clearThreadPreviewState(secondRef);
+    usePreviewMiniPlayerStore.getState().close(secondRef);
+    useRightPanelStore.getState().removeThread(secondRef);
+  });
+  await act(() => {
+    applyPreviewServerSnapshot(secondRef, {
+      threadId: secondRef.threadId,
+      tabId: "tab-floats",
+      navStatus: { _tag: "Loading", url: "http://localhost:5173/", title: "" },
+      canGoBack: false,
+      canGoForward: false,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    });
+    useRightPanelStore.getState().openBrowser(secondRef, "tab-floats");
+    useRightPanelStore.getState().close(secondRef);
+    usePreviewMiniPlayerStore.getState().open(secondRef, browserMiniPlayerSource("tab-floats"));
+  });
+  const floating = () => document.querySelector("[data-preview-mini-player]");
+  await vi.waitFor(() => expect(floating()).not.toBeNull());
+  // Its tab is a browser, which is made only once the panel is open.
+  expect(heldInPanel(await panelMadeAhead())).toBe(0);
+  expect(floating()).not.toBeNull();
+});
+
+// A file by its kind: text and pictures only draw. Sound and film play, a page, a PDF or a document
+// runs in a frame, and hidden they would go on; those are made once the panel is open.
+it("a closed panel is made ahead with a file of text or a picture, and not with one that plays or runs in a frame, which goes as the panel closes", async () => {
+  using _styles = injectAppCss();
+  await using view = await openSecondThread(PHONE, { second: "thread-file-kinds" });
+  using left = new DisposableStack();
+  left.defer(() => useRightPanelStore.getState().removeThread(view.secondRef));
+  const show = (path: string) =>
+    act(() => {
+      useRightPanelStore.getState().openFile(view.secondRef, path);
+      useRightPanelStore.getState().close(view.secondRef);
+    });
+  await show("notes/plan.md");
+  const sheet = await panelMadeAhead();
+  for (const [path, made] of [
+    ["notes/plan.md", true],
+    ["src/main.ts", true],
+    ["art/logo.png", true],
+    ["sound/voice.mp3", false],
+    ["film/demo.mp4", false],
+    ["site/index.html", false],
+    ["paper/report.pdf", false],
+    ["paper/slides.pptx", false],
+  ] as const) {
+    await show(path);
+    await vi.waitFor(() => {
+      expect(sheet.querySelector("[data-right-panel-tab-list]")?.textContent).toContain(
+        path.split("/").at(-1),
+      );
+      expect([path, heldInPanel(sheet) > 0]).toEqual([path, made]);
+    });
+  }
+  // Open, it is there; closed again, it is gone, and with it whatever it played.
+  await openSheetBy["its button"]("panel");
+  await restingSheet();
+  await vi.waitFor(() => expect(heldInPanel(sheet)).toBeGreaterThan(0));
+  await closeSheetBy["its button"]("panel");
+  await sheetGone();
+  expect(heldInPanel(sheet)).toBe(0);
+});
+
+// Maximized, the panel is no sheet: made ahead, a closed one would be drawn in the page.
+it("a closed panel that was left maximized is not made ahead", async () => {
+  const idle = vi.fn((run: IdleRequestCallback, _options?: IdleRequestOptions) => {
+    run({ didTimeout: false, timeRemaining: () => 50 });
+    return 1;
+  });
+  vi.stubGlobal("requestIdleCallback", idle);
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  using _styles = injectAppCss();
+  await using view = await openSecondThread(PHONE, { second: "thread-maximized-closed" });
+  using left = new DisposableStack();
+  left.defer(() => useRightPanelStore.getState().removeThread(view.secondRef));
+  await act(() => {
+    useRightPanelStore.getState().open(view.secondRef, "decisions");
+    useRightPanelStore.getState().setMaximized(view.secondRef, true);
+    useRightPanelStore.getState().close(view.secondRef);
+  });
+  const panel = () => vi.mocked(ChatRightPanel).mock.calls.length;
+  const before = panel();
+  // The moment a closed panel is made ahead: the thread's first second is over, the browser idle.
+  await vi.waitFor(
+    () => expect(idle.mock.calls.some(([, options]) => options?.timeout === 2000)).toBe(true),
+    { timeout: 5_000 },
+  );
+  await act(async () => {});
+  expect(panel()).toBe(before);
+  expect(document.querySelector("[data-right-panel-tabbar]")).toBeNull();
+});
+
 // The owner (2026-12-30), of a drawer whose page dims with its edge: "It felt really good."
 it.each(["threads", "panel"] as const)(
   "the page behind the %s dims with the sheet's edge, in the theme's own colour; a tap on the dim closes the sheet, and closed it has no box",
@@ -3261,6 +3412,7 @@ it.each(["threads", "panel"] as const)(
     );
     await vi.waitFor(() => expect(drawn()).toEqual([]));
 
+    const moving = sheetMotion();
     await openSheetBy["its button"](which);
     await restingSheet();
     const [dim, ...others] = drawn();
@@ -3268,6 +3420,13 @@ it.each(["threads", "panel"] as const)(
     const style = getComputedStyle(dim!);
     expect(style.opacity).toBe("1");
     expect(style.pointerEvents).toBe("none");
+    // By a button too it comes with the sheet's edge: one glide for both, on one clock.
+    const [glide, fade] = [moving.glides().at(-1)!.effect!, moving.fades().at(-1)!.effect!];
+    expect(fade.getTiming()).toEqual(glide.getTiming());
+    if (!(fade instanceof KeyframeEffect)) throw new Error("The dim's fade has no keyframes.");
+    const [clear, whole] = fade.getKeyframes().map((frame) => frame.opacity);
+    expect(Number(clear)).toBeCloseTo(0, 1);
+    expect(whole).toBe("1");
     // The theme's background at the strength of sheet.tsx's own backdrop, never a fixed black.
     using probed = new DisposableStack();
     const probe = document.createElement("div");
@@ -3284,6 +3443,24 @@ it.each(["threads", "panel"] as const)(
     expect(colours[0]).toMatch(/\/ 0\.6\)$/);
     expect(colours[1]).not.toBe(colours[0]);
     probed.dispose();
+
+    // A finger that pulls the open sheet takes the dim along; let go short of the middle, the sheet
+    // springs back and the dim is whole again.
+    const back = which === "panel" ? 60 : -60;
+    await swipe(
+      { x: 200, y: 500 },
+      { x: 200 + back, y: 500 },
+      {
+        stepMs: 40,
+        during: () => vi.waitFor(() => expect(Number(style.opacity)).toBeLessThan(1)),
+      },
+    );
+    await restingSheet();
+    await vi.waitFor(() => {
+      expect(dim!.getAnimations()).toEqual([]);
+      expect(dim!.style.opacity).toBe("");
+    });
+    expect(style.opacity).toBe("1");
 
     await closeSheetBy["a tap beside it"]();
     await sheetGone();

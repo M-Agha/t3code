@@ -103,12 +103,9 @@ function SwipeRoot<Payload>({
           open={shown && !leaving}
           swipeDirection={side}
           onOpenChange={(next, eventDetails) => {
-            if (eventDetails.reason !== "swipe") {
-              // Escape, a tap beside, its own button: the glide first, the owner hears a frame later.
-              if (next || !open || !glideByPress(side, false))
-                return onOpenChange?.(next, eventDetails);
-              return void afterFrame(() => onOpenChange?.(next, eventDetails));
-            }
+            // Escape, a tap beside, its own button: the owner may refuse (a held key, a search that
+            // Escape closes first), so it hears at once. Its close then glides as its own button's does.
+            if (eventDetails.reason !== "swipe") return onOpenChange?.(next, eventDetails);
             // Android and iOS take a finger over for their own edge gesture with a touchcancel, which
             // Base UI ends like a release: the sheet would close and Back would then leave the page.
             if (eventDetails.event.type === "touchcancel") return eventDetails.cancel();

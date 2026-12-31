@@ -1,28 +1,41 @@
 // Fork (Tundra on the phone): upstream's right panel, which Back and a navigation close on a touch
 // screen, as a sheet and maximized alike. FORK.md, "Back closes an open sheet".
+import {
+  isWorkspaceAudioPreviewPath,
+  isWorkspaceImagePreviewPath,
+  isWorkspacePreviewEntryPath,
+  isWorkspaceVideoPreviewPath,
+} from "@t3tools/shared/filePreview";
 import { useRouter } from "@tanstack/react-router";
 import { type ComponentProps, memo, useEffect, useEffectEvent } from "react";
 
 import { isSheetStep, useBackClosesSheet } from "../../hooks/useBackClosesSheet";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useRightPanelSheetLayout } from "../../hooks/useRightPanelSheetLayout";
+import type { RightPanelSurface } from "../../rightPanelStore";
 import { useSheetOut } from "../ui/swipe-open";
 import { ChatRightPanel } from "./ChatRightPanel";
 
 export { useForkPanelPresence } from "./useForkPanelPresence";
 
 /**
- * What may be made while the panel is closed, by the tab that would show: the
- * tabs that only draw. A terminal, a browser, a device, a side chat or a diff starts work by being
- * there (a frame loads its page even hidden), so those are made once the panel is open.
+ * What may be made while the panel is closed, by the tab that would show: the tabs that only draw.
+ * Every other one starts work by being there (a terminal, a side chat, a frame that loads its page
+ * even hidden), so those are made once the panel is open, and go when it has closed.
  */
-const MADE_AHEAD: ReadonlySet<string> = new Set([
-  "decisions",
-  "parked",
-  "artifacts",
-  "files",
-  "file",
-]);
+const MADE_AHEAD: ReadonlySet<string> = new Set(["decisions", "parked", "artifacts", "files"]);
+/**
+ * A file, by its kind: text and pictures only draw. Sound and film play, a page or a document runs in
+ * a frame, and a hidden panel stops none of them; a message's attachment may be any of those.
+ */
+const justDraws = ({ relativePath: path, attachment }: FileSurface) =>
+  attachment === undefined &&
+  !isWorkspaceVideoPreviewPath(path) &&
+  !isWorkspaceAudioPreviewPath(path) &&
+  (isWorkspaceImagePreviewPath(path) || !isWorkspacePreviewEntryPath(path));
+type FileSurface = Extract<RightPanelSurface, { kind: "file" }>;
+const isMadeAhead = (surface: RightPanelSurface) =>
+  surface.kind === "file" ? justDraws(surface) : MADE_AHEAD.has(surface.kind);
 
 export const ForkChatRightPanel = (props: ComponentProps<typeof ChatRightPanel>) => {
   // Where the panel is a sheet, or drawn inline because it is maximized: it covers the chat either way,
@@ -33,12 +46,15 @@ export const ForkChatRightPanel = (props: ComponentProps<typeof ChatRightPanel>)
   useBackClosesSheet(open, props.onCloseSheet, "right");
   useCloseOnNavigation(open, props.onCloseSheet);
   const showing = props.surfaces.find(({ id }) => id === props.activeSurfaceId);
+  // Where the closed panel is kept ahead (`useForkPanelPresence`): a sheet a finger can pull. A
+  // desktop's closing panel is upstream's, and keeps what it shows while it slides away.
+  const coarsePointer = useMediaQuery({ pointer: "coarse" });
   // Closed, and out of sight: a sheet a button sent out shows what it held until it is gone.
   const isOut = useSheetOut("right");
-  const isAway = props.open !== true && !isOut;
-  const isMade = !isAway || !showing || MADE_AHEAD.has(showing.kind);
+  const isAway = props.sheet && coarsePointer && props.open !== true && !isOut;
+  const isMade = !isAway || !showing || isMadeAhead(showing);
   return (
-    <HeldPanel {...props} rests={coversChat && isAway} isMade={isMade}>
+    <HeldPanel {...props} rests={isAway} isMade={isMade}>
       {isMade ? props.children : null}
     </HeldPanel>
   );

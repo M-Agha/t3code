@@ -1,7 +1,7 @@
 // Fork (Tundra on the phone), "A swipe closes a sheet" (FORK.md). Real touches through CDP, so the
 // browser's own scrolling and pointer cancels take part.
-import { type ReactNode, useState } from "react";
-import { expect, it, vi } from "vite-plus/test";
+import { type ReactNode, useEffect, useState } from "react";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
@@ -20,32 +20,55 @@ import { takeUses } from "../../forkUse";
 import appCss from "../../index.css?inline";
 import { Sheet, SheetPopup, SheetTitle } from "./sheet";
 
-const spies = () => ({ onClose: vi.fn(), onDrag: vi.fn(), onPointerCancel: vi.fn() });
+const spies = () => ({
+  onClose: vi.fn(),
+  onRefuse: vi.fn(),
+  onDrag: vi.fn(),
+  onPointerCancel: vi.fn(),
+});
 
 function TestSheet({
   side,
   durationMs,
   className = "",
   onClose,
+  onRefuse,
   onDrag,
   onPointerCancel,
   rows,
+  refuses = false,
+  closeButton = false,
+  startsClosed = false,
+  restsClosed = false,
 }: ReturnType<typeof spies> & {
   side: "left" | "right";
   durationMs?: number;
   className?: string;
   rows?: ReactNode;
+  /** Its owner keeps it open, whatever asks to close it. */
+  refuses?: boolean;
+  closeButton?: boolean;
+  startsClosed?: boolean;
+  restsClosed?: boolean;
 }) {
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(!startsClosed);
   return (
     <>
       <button type="button" onClick={() => setOpen(true)}>
         Open again
       </button>
+      <button type="button" data-testid="close-it" onClick={() => setOpen(false)}>
+        Close it
+      </button>
       <Sheet
         open={open}
         swipeToClose={side}
+        restsClosed={restsClosed}
         onOpenChange={(next, details) => {
+          if (refuses) {
+            onRefuse(details.reason);
+            return details.cancel();
+          }
           onClose(details.reason);
           setOpen(next);
         }}
@@ -53,7 +76,7 @@ function TestSheet({
         <SheetPopup
           side={side}
           keepMounted
-          showCloseButton={false}
+          showCloseButton={closeButton}
           className={`w-80 ${className}`}
           {...(durationMs === undefined ? {} : { transitionDurationMs: durationMs })}
         >
@@ -105,6 +128,10 @@ async function openSheet(
     readonly durationMs?: number;
     readonly className?: string;
     readonly rows?: ReactNode;
+    readonly refuses?: boolean;
+    readonly closeButton?: boolean;
+    readonly startsClosed?: boolean;
+    readonly restsClosed?: boolean;
   } = {},
 ) {
   const stack = undoneByTestEnd();
@@ -136,6 +163,14 @@ async function openSheet(
       }
       return started;
     },
+    /** By its owner, as its own button does it in the app. */
+    closeIt: () =>
+      act(() =>
+        page
+          .getByTestId("close-it")
+          .element()
+          .dispatchEvent(new MouseEvent("click", { bubbles: true })),
+      ),
     openAgain: async () => {
       await page.getByRole("button", { name: "Open again" }).click();
       await vi.waitFor(() => {
@@ -369,8 +404,8 @@ it.each([
   expect(slide.getTiming().duration).toBe(2000);
   const [from, to] = slide.getKeyframes();
   expect(way * new DOMMatrix(String(from!.transform)).e).toBeGreaterThan(150);
-  // Its whole width: in px where the browser runs the glide off the page's thread.
-  expect([`translateX(${way * 100}%)`, `translateX(${way * 320}px)`]).toContain(to!.transform);
+  // Its whole width, in px: the browser runs no glide off the page's thread whose end is a part of the box.
+  expect(to!.transform).toBe(`translateX(${way * 320}px)`);
   // It slides away whole; the plain close's fade and shift are not run.
   expect(sheet.popup.getAnimations().map((it) => it.effect)).toEqual([slide]);
 });
@@ -531,10 +566,107 @@ it("a held Escape leaves the sheet open, the next press closes it", async () => 
       const key = { key: "Escape", bubbles: true, cancelable: true, repeat };
       document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", key));
     });
+  // Nothing of it moves either: the owner is asked before the glide starts.
+  const moving = sheetMotion();
   await press(true);
   sheet.expectStays();
+  expect(moving.started()).toEqual([]);
+  expect(sheet.moved()).toBe(0);
   await press(false);
   await vi.waitFor(() => expect(sheet.onClose.mock.calls).toEqual([["escape-key"]]));
+});
+
+// An owner may refuse: a key held down, a file's search that Escape closes first (RightPanelSheet.tsx).
+// The glide once started before it was asked, and the sheet slid out whole and jumped back.
+it.each([
+  ["Escape", "escape-key", () => userEvent.keyboard("{Escape}")],
+  ["a tap beside it", "outside-press", () => tap({ x: 20, y: 300 })],
+  [
+    "its close button",
+    "close-press",
+    () => page.getByRole("button", { name: "Close", exact: true }).click(),
+  ],
+] as const)("refused by its owner, %s moves nothing of the sheet", async (_, reason, close) => {
+  await using sheet = await openSheet("right", { durationMs: 0, refuses: true, closeButton: true });
+  const moving = sheetMotion();
+  await close();
+  await vi.waitFor(() => expect(sheet.onRefuse.mock.calls).toEqual([[reason]]));
+  expect(moving.started()).toEqual([]);
+  expect(sheet.moved()).toBe(0);
+  expect(sheet.popup.hasAttribute("data-open")).toBe(true);
+});
+
+// The main gain: the glide's first frame is out before Base UI opens or closes the sheet, which
+// shows or hides the whole page beside it to screen readers.
+it.each([
+  ["its owner", (sheet: Awaited<ReturnType<typeof openSheet>>) => sheet.closeIt()],
+  ["Escape", () => userEvent.keyboard("{Escape}")],
+  [
+    "a swipe",
+    (sheet: Awaited<ReturnType<typeof openSheet>>) =>
+      swipe(sheet.on("plain", -120), sheet.on("plain", 80), { stepMs: 8 }),
+  ],
+] as const)(
+  "closed by %s and opened again, the sheet glides a frame before Base UI hears of either",
+  async (_, close) => {
+    await using sheet = await openSheet("right", { durationMs: 0 });
+    const moving = sheetMotion();
+    await close(sheet);
+    await vi.waitFor(() => expect(isSheetClosed(sheet.popup)).toBe(true));
+    expect(moving.fromGlideTo("closed")).toContain("frame");
+    moving.forget();
+    await sheet.openAgain();
+    expect(moving.fromGlideTo("open")).toContain("frame");
+  },
+);
+
+// Closed, the panel is made ahead and nothing of it runs (`restsClosed`): no effect, so nothing
+// subscribes, asks the server or counts until it is shown.
+it("a sheet that rests closed runs no effect of what it holds until it is shown, and none once it is closed again", async () => {
+  const ran = vi.fn();
+  const Runs = () => {
+    useEffect(() => {
+      ran("on");
+      return () => ran("off");
+    }, []);
+    return <p data-testid="held">Held</p>;
+  };
+  await using sheet = await openSheet("right", {
+    durationMs: 0,
+    startsClosed: true,
+    restsClosed: true,
+    rows: <Runs />,
+  });
+  // Made, and not run.
+  expect(sheet.part("held").isConnected).toBe(true);
+  expect(isSheetClosed(sheet.popup)).toBe(true);
+  expect(ran).not.toHaveBeenCalled();
+  await sheet.openAgain();
+  expect(ran.mock.calls).toEqual([["on"]]);
+  await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() => expect(ran.mock.calls).toEqual([["on"], ["off"]]));
+  expect(isSheetClosed(sheet.popup)).toBe(true);
+});
+
+// A hidden sound plays on: what a closed sheet still holds is paused as it comes to rest.
+it("a sheet that has closed pauses the sound and film it still holds", async () => {
+  const paused = vi.spyOn(HTMLMediaElement.prototype, "pause");
+  onTestFinished(() => paused.mockRestore());
+  await using sheet = await openSheet("right", {
+    durationMs: 0,
+    restsClosed: true,
+    rows: (
+      <>
+        <audio data-testid="sound" />
+        <video data-testid="film" />
+      </>
+    ),
+  });
+  expect(paused).not.toHaveBeenCalled();
+  await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() => expect(isSheetClosed(sheet.popup)).toBe(true));
+  expect(sheet.part("sound").isConnected).toBe(true);
+  expect(paused.mock.contexts).toEqual([sheet.part("sound"), sheet.part("film")]);
 });
 
 it("with reduced motion a swipe closes and springs back without a slide, and its button moves it with none", async () => {
