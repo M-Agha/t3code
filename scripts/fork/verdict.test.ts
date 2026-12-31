@@ -70,7 +70,7 @@ const ALONE: Layout = { hasStays: false };
 const ciOf = (files: Report | null): CiRead =>
   files === null
     ? { kind: "none", why: "GitHub has no run of it", left: [] }
-    : { kind: "run", what: "its run", files, left: [] };
+    : { kind: "run", what: "its run", files, loose: new Set(), left: [] };
 const elsewhere = (sha: Place): Elsewhere => ({ sha, name: sha, where: `at ${sha}`, dir: sha });
 /** What every case here gives the verdict alike. */
 const GIVEN = {
@@ -396,6 +396,11 @@ const words = (item: Item, at: View): ReadonlyArray<readonly [now: string, old: 
 /** GitHub's run of HEAD has the file, no failure and no skipped test, so it does not run here. */
 const isGitHubs = ({ both }: Case): boolean =>
   both.every(({ github }) => github === "P" || github === "-");
+/** GitHub ran the old head's file whole and green too, and this Mac was not asked about it. */
+const isStandIn = (one: Case, seen: Seen): boolean =>
+  isGitHubs(one) &&
+  !seen.has("old") &&
+  one.both.every(({ oldGithub }) => oldGithub === "P" || oldGithub === "-");
 /** What the runs of HEAD that count say of a test: what GitHub ran whole and green nobody runs here. */
 const headOf = (one: Case, { mac, github }: View): ReadonlyArray<string> =>
   isGitHubs(one) ? [github] : [mac, github];
@@ -523,7 +528,7 @@ const isNamed = ({ verdict, dropped }: Leaf, item: Item, name: string): boolean 
   isIn(verdict.broken, item === "test" ? name : FILE) || isIn(dropped.broken, FILE);
 
 /** What the verdict says of the test where it calls it stopped. */
-const stoppedLine = ({ broken }: Verdict, name: string): string | undefined =>
+const stoppedLine = ({ broken }: Pick<Verdict, "broken">, name: string): string | undefined =>
   broken
     .filter(({ line }) => line.includes("tests stopped running"))
     .flatMap(({ line }) => line.split("\n"))
@@ -584,7 +589,7 @@ const isOthers = (one: Case): boolean =>
 const isUntold = ({ mac, github, old, target, base }: View): boolean =>
   github === NONE && (ran(mac) || (/^[SU]/.test(mac) && !ran(old) && (!ran(target) || has(base))));
 /** The tests on the list of those that a break of the target's too keeps from running here. */
-const keptOff = ({ sorted }: Verdict): ReadonlyArray<string> =>
+const keptOff = ({ sorted }: Pick<Verdict, "sorted">): ReadonlyArray<string> =>
   sorted
     .filter(({ line }) => line.includes("for a break that the target has too"))
     .flatMap(({ names }) => names);
@@ -853,6 +858,22 @@ const CHOICES: ReadonlyArray<{
     is: (at, one, leaf) => !hasSign(one) && !isShown(at, leaf) && !headOf(one, at).some(ran),
   },
   {
+    why: "Only this Mac's run of the old head had the test, and the file's text shows no title of it: GitHub's run of that commit does not know it, nor does the target's here. GitHub ran both heads whole and green, and that stands in for the old head's run here. As nothing runs HEAD's file here either, it would be named for as long as it is there.",
+    breaks: [
+      "a test that ran before the merge or runs at the target runs at HEAD, or is named, unless one side took it away",
+    ],
+    is: (at, one, { seen }) =>
+      isStandIn(one, seen) && [at.oldGithub, at.target].every((state) => /^[-0]/.test(state)),
+  },
+  {
+    why: "The old head's file would break here before its first test, and nobody looks: GitHub ran that commit's and HEAD's whole and green, which stands in for the run here.",
+    breaks: [
+      "a file with a sign of a stopped test, that is not held against a commit where it broke before its first test, is listed",
+      "a file that broke before its first test at the target or the old head is refused, unless HEAD's does too or a failure of one side, with no run of it lost, is the only sign",
+    ],
+    is: (at, one, { seen }) => isStandIn(one, seen) && at.old === "X" && at.target !== "X",
+  },
+  {
     why: "Only this Mac's lone run, for a failure beside it, passed the test. That is not counted, and asks more.",
     breaks: ["a test that runs at HEAD, or that one side took away, is not called stopped"],
     is: (at, one) => isOnlyAlone(at, one) && isWanted(one),
@@ -1014,6 +1035,18 @@ const TABLES: ReadonlyArray<[what: string, layout: Layout, table: Table]> = [
   ...partsOf("a second test that can be lost", ALONE, SECOND),
   ["a second test that only the lone run ran, beside another test", BESIDE, ONLY_ALONE],
   ["a second test that only the lone run ran", ALONE, ONLY_ALONE],
+  [
+    "a second test that only this Mac ran or broke on, in a file whose fork patch changed",
+    { ...ALONE, isChanged: true },
+    {
+      here: ["P|P", "P|-"],
+      github: ["P|P", "P|-", "P|S"],
+      old: ["P|P", "P|-", "P|S", "X"],
+      oldGithub: ["P|P", "P|-", "P|S"],
+      target: ["P|P", "P|-", "P|S"],
+      base: ["P|P", "P|-", "P|S"],
+    },
+  ],
 ];
 
 describe("the verdict on every state of a test and of an error outside the tests", () => {
@@ -1106,7 +1139,15 @@ describe("the verdict on every state of a test and of an error outside the tests
       await everyVerdict(layout, table, (leaf) =>
         everyState(table, leaf.known, (at) => {
           const isTold = at.github === NONE && isListed(leaf.verdict, NAME);
-          if (isOneLost(at, isChanged) && !isIn(leaf.verdict.broken, NAME) && !isTold)
+          // By the choice for a test that only this Mac's run of the old head had.
+          const isOnlyHere =
+            !leaf.seen.has("old") &&
+            [at.github, at.oldGithub].every((state) => /^[P-]\|[P-]$/.test(state));
+          if (
+            isOneLost(isOnlyHere ? { ...at, old: "-|-" } : at, isChanged) &&
+            !isIn(leaf.verdict.broken, NAME) &&
+            !isTold
+          )
             wrong.add(PLACES.map((place) => `${place} ${at[place]}`).join(", "));
         }),
       );
@@ -1143,6 +1184,43 @@ describe("the verdict on every state of a test and of an error outside the tests
   it("has no choice in its list, for no promise, that no state needs", () => {
     const all = CHOICES.flatMap(({ why, breaks }) => breaks.map((one) => `${one}: ${why}`));
     expect(all.filter((one) => !used.has(one))).toEqual([]);
+  });
+  const WHOLE = { here: "P", github: "P", old: "P", oldGithub: "P", target: "P", base: "P" };
+  it.each<[string, more: Partial<At>, isAsked: boolean]>([
+    ["not where GitHub ran both heads whole and green", {}, false],
+    [
+      "not where HEAD has a test more",
+      { here: "P|P", github: "P|P", old: "P|-", oldGithub: "P|-", target: "P|-", base: "P|-" },
+      false,
+    ],
+    [
+      "where its text has a title that GitHub's run of it does not name",
+      { oldGithub: "-", target: "-", base: "-" },
+      true,
+    ],
+    ["not where the target has no such file", { target: "0", base: "0" }, false],
+    ["where GitHub has no run of it", { oldGithub: NONE }, true],
+    ["where GitHub's run of it lacks the file", { oldGithub: DEAD }, true],
+    ["where GitHub's run of it skipped a test", { oldGithub: "S" }, true],
+    ["where GitHub's run of it had a failure", { oldGithub: "A" }, true],
+    ["where GitHub's run of it had an error", { oldGithub: "P!" }, true],
+    ["where GitHub has no run of HEAD", { github: NONE }, true],
+    ["where GitHub's run of HEAD skipped a test", { github: "S" }, true],
+    ["where a test ran before the merge and not now", { github: "-", target: "-" }, true],
+    ["where the target has a test that HEAD has not", { github: "-", oldGithub: "-" }, true],
+    [
+      "where the target skips one that HEAD has not",
+      { github: "-", oldGithub: "-", target: "S" },
+      true,
+    ],
+    ["where the target gave no report", { target: DEAD }, true],
+    ["where the target's file broke", { target: "X" }, true],
+  ])("asks the old head here about a file with a sign, %s", async (_, more, isAsked) => {
+    const read = tied({ ...WHOLE, ...more });
+    const layout = { ...BESIDE, isChanged: true };
+    const { verdict, seen } = await verdictAt(await suiteAt(read, layout), read, layout);
+    expect(seen.has("old")).toBe(isAsked);
+    expect(verdict.oldRuns).toEqual(isAsked ? { github: 0, here: 1 } : { github: 1, here: 0 });
   });
   // `?`: an error in other words, which the table leaves out: it would have eleven times the states.
   it.each<[github: string, oldGithub: string, ...ways: ReadonlyArray<Broken["way"]>]>([
@@ -1260,7 +1338,7 @@ describe("the verdict on every state of a test and of an error outside the tests
     async (_, more, where) => {
       const at: Partial<At> = { ...HALF, ...more };
       const { broken } = await judge((place) => at[place] ?? HALF.here, BESIDE);
-      expect(stoppedLine({ broken, sorted: [] }, `${FILE}::${ROW}`)).toBe(
+      expect(stoppedLine({ broken }, `${FILE}::${ROW}`)).toBe(
         where === null ? undefined : `  - [ ] ${FILE}::${ROW}: ${where}`,
       );
       if (where === null) expect(broken).toEqual([]);
@@ -1899,7 +1977,7 @@ describe("the verdict on what the table leaves out", () => {
     async (_, held, before) => {
       const { broken, sorted } = await renamed({ head: held, old: before });
       expect(broken).toEqual([]);
-      expect(keptOff({ broken, sorted })).toEqual([`${now}::row`]);
+      expect(keptOff({ sorted })).toEqual([`${now}::row`]);
     },
   );
   it("lays no failure on upstream by a name that a test under a broken hook shared before the merge", async () => {

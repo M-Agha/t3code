@@ -245,7 +245,13 @@ export type CiRead = {
   readonly left: ReadonlyArray<LeftJob>;
 } & (
   | { readonly kind: "running" | "none"; readonly why: string }
-  | { readonly kind: "run"; readonly what: string; readonly files: Report }
+  | {
+      readonly kind: "run";
+      readonly what: string;
+      readonly files: Report;
+      /** The files of a job that `left` has more of than its files' reports say. */
+      readonly loose: ReadonlySet<string>;
+    }
 );
 /** GitHub's newest run of the fork's tests for exactly this commit that ended, or why there is none to read. */
 export const readCi = (sha: string): CiRead => {
@@ -310,6 +316,7 @@ export const readCi = (sha: string): CiRead => {
       kind: "run",
       what: `${run.url} (attempt ${run.attempt}, ${read.length} jobs)`,
       files: joinReports(read.map(({ files }) => files)),
+      loose: new Set(read.flatMap((one) => (one.left.length > 0 ? Object.keys(one.files) : []))),
       left: [...leftJobs(repo, runs, linux), ...read.flatMap((one) => one.left)],
     };
   } catch (error) {

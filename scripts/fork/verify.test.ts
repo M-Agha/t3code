@@ -4,7 +4,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
-import { fakeMergiraf, forkRepo, logged, mergedRepo, NEW, OLD } from "./testing.ts";
+import { fakeMergiraf, forkRepo, logged, mergedRepo, NEW, OLD, type FakeJob } from "./testing.ts";
 import {
   MUST_RUN,
   mustRunProblems,
@@ -1074,6 +1074,39 @@ describe("verify, with GitHub's run of the commit", () => {
           "pkgs/b/fixture/package.json": JSON.stringify({ name: "fixture" }),
         },
       },
+    );
+  });
+  it("reads the old head from GitHub's run too where both have a file whole and green, and asks here where a job had more to say", () => {
+    const mine = "pkgs/a/mine.test.ts";
+    const loose = "pkgs/b/loose.test.ts";
+    mergedRepo(
+      ({ git, commit, log, verify, onGitHub }) => {
+        // A changed fork patch is a sign, so each of the two is asked about.
+        commit("(fork) edit both", {
+          [mine]: 'it("mine", "pass");\n// more\n',
+          [loose]: 'it("loose", "pass");\n// more\n',
+        });
+        const server: FakeJob = {
+          name: "Server 1",
+          files: { ...must, "pkgs/a/a.test.ts": { adds: "passed" }, [mine]: { mine: "passed" } },
+        };
+        const packages: FakeJob = {
+          name: "Packages",
+          files: { "pkgs/b/b.test.ts": { builds: "passed" }, [loose]: { loose: "passed" } },
+        };
+        onGitHub([server, packages]);
+        onGitHub([server, { ...packages, homeless: "Error: loose" }], {}, "HEAD~2");
+        expect(git("log", "-1", "--format=%s", "HEAD~2")).toBe("(fork) its edits");
+        const { status, out } = verify([]);
+        expect(status, out).toBe(0);
+        expect(out).toContain("The old head: 1 files read from GitHub's run, 1 asked here.");
+        expect(logged(log)).toEqual([
+          "check",
+          "install before the merge",
+          `run b ${loose} before the merge`,
+        ]);
+      },
+      { fork: { [mine]: 'it("mine", "pass");\n', [loose]: 'it("loose", "pass");\n' } },
     );
   });
   it("reads no job of GitHub's own Macs, waits for no runner, and fails on one that ran and is red", () => {

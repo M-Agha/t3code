@@ -355,6 +355,7 @@ reasons are the ones they accepted.
 | `(fork) plan: reads upstream's lazy migration list, and prints no line of 50 KB`                      | Merging upstream              |
 | `(fork) plan and merge: a clone without upstream/main is told how to fetch it`                        | Merging upstream              |
 | `(fork) merge: ends with the typecheck of the files mergiraf wrote`                                   | Merging upstream              |
+| `(fork) verify: GitHub's run of the old head stands in for a run here, where it is whole`             | Merging upstream, step 5      |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -6554,7 +6555,13 @@ it fails instead. The steps below are what the script encodes and what stays a p
      before its first test, a run of the target or the old head, made for a failure, that has a test
      this one lacks, and, where GitHub's run of the old head does not name its tests, two titles
      that one name fits) is asked about: at the target, then at the old head, then at the base for a
-     test that one side alone ran, each in a worktree of its own. What a failure in a second package
+     test that one side alone ran, each in a worktree of its own. GitHub's run of the old head answers in
+     its place where GitHub ran both heads: the file has no failure, error or skipped test there, its
+     job left nothing unsaid, that run names every title in the old head's text of the file, and HEAD
+     lacks no test of that run or of the target's here. A test that only macOS registers, whose title
+     the text does not show and which the target does not have, is then not noticed. `verify` prints how
+     many files were read there and how many were asked here: many more here than before is a rule
+     that stopped working. What a failure in a second package
      had run of the file at the target or the old head is read with those; not at the base, whose
      runs can only clear a test. A package runs its files together, `t3` in four shards, and one
      that fails there again alone. Where one of the three has the file and gives no report of it,

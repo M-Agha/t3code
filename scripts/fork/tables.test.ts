@@ -190,6 +190,7 @@ const check = async (options: {
     now: new Map([[FILE, options.now]]),
     packageOf: () => "a",
     was: old === null ? null : old === undefined ? {} : { [FILE]: old },
+    loose: new Set(),
     here: { [FILE]: options.now },
     alone: {},
     github: options.onGitHub ? { [FILE]: options.now } : null,
@@ -429,6 +430,14 @@ describe("a test's state on this Mac and on GitHub's Linux", () => {
       {
         why: "GitHub's run of HEAD ran it on Linux, so nobody looks whether it runs here.",
         is: ({ linux, head }: Combination) => head && linux.head === "R",
+      },
+      {
+        why: "GitHub ran both heads whole and knows it in neither, nor does the target's run here: that stands in for the old head's run here, as nothing runs HEAD's file here either.",
+        is: ({ mac, linux, oldHead, head }: Combination) =>
+          oldHead &&
+          head &&
+          "U-".includes(mac.target) &&
+          [linux.before, linux.head].every((state) => "U-".includes(state)),
       },
       { why: REMOVED, is: ({ mac }: Combination) => isRemoved(mac) },
     ],

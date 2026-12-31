@@ -42,6 +42,8 @@ export interface Verdict {
   readonly sorted: ReadonlyArray<Said>;
   /** Empty: `verify` passes. */
   readonly broken: ReadonlyArray<Broken>;
+  /** Where the old head's runs of the files with a sign of a stopped test came from. */
+  readonly oldRuns: { readonly github: number; readonly here: number };
 }
 
 export const verdictOf = async (options: {
@@ -79,10 +81,11 @@ export const verdictOf = async (options: {
     ask: options.ask,
   });
   // Last: each run made for another question can show a test that is gone.
-  const { stopped, keptOff, mute, notCompared } = await stoppedTests({
+  const { stopped, keptOff, mute, notCompared, oldRuns } = await stoppedTests({
     now: suite.files,
     packageOf: suite.packageOf,
     was,
+    loose: old.kind === "run" ? old.loose : new Set(),
     here: suite.here,
     alone: suite.alone,
     github: ci.kind === "run" ? ci.files : null,
@@ -326,5 +329,5 @@ export const verdictOf = async (options: {
       ),
     ),
   ];
-  return { sorted, broken };
+  return { sorted, broken, oldRuns };
 };

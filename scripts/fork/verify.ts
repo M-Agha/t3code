@@ -506,7 +506,7 @@ export const verifyMerge = async (options: {
   const old = readCi(before);
   console.log(
     old.kind === "run"
-      ? `The old head's tests are read from ${old.what}; files with a sign of a stopped test are asked here too.${old.left
+      ? `The old head's tests are read from ${old.what}; a file with a sign of a stopped test is asked here too, unless both runs have it whole and green.${old.left
           .filter(({ unread, comparable }) => unread !== true && comparable !== true)
           .map((one) => `\nIt is not whole: ${jobLine(one)}. A rerun may mend that: ${one.todo}.`)
           .join("")}`
@@ -541,6 +541,9 @@ export const verifyMerge = async (options: {
         ]
       : []),
   ];
+  const { github, here } = verdict.oldRuns;
+  if (old.kind === "run")
+    console.log(`The old head: ${github} files read from GitHub's run, ${here} asked here.`);
   console.log("\n== The suite, sorted");
   for (const { line } of sorted) console.log(`- ${line}`);
   console.log(

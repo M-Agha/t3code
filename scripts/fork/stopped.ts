@@ -46,6 +46,13 @@ export const broke = (run: FileRun): boolean => run.errors.length > 0 && ran(run
 const holds = (run: FileRun | null | undefined, test: string): boolean =>
   run !== null && run !== undefined && (run.unrun.includes(test) || !answers(run));
 
+/** Every test it names ran and passed, and nothing beside them failed: a report that leaves no doubt. */
+const isGreen = (run: FileRun | null | undefined): boolean =>
+  run !== null &&
+  run !== undefined &&
+  run.passed.length > 0 &&
+  run.failed.length + run.errors.length + idle(run).length === 0;
+
 const UNRUN = "kept from running by a broken hook";
 
 /** A file, and the commits that do not say which tests it has. */
@@ -59,6 +66,8 @@ export const stoppedTests = async (options: {
   readonly packageOf: (file: string) => string | null;
   /** GitHub's run of the old head, for what only Linux runs; null when there is none to read. */
   readonly was: Report | null;
+  /** The files of it that a job reported which has more to say than its files do. */
+  readonly loose: ReadonlySet<string>;
   /** This Mac's runs of HEAD, and the lone one of each file that failed. */
   readonly here: Report;
   readonly alone: Report;
@@ -82,6 +91,8 @@ export const stoppedTests = async (options: {
   readonly mute: Unsaid[];
   /** It broke there before its first test, and that does not fail `verify`. */
   readonly notCompared: Unsaid[];
+  /** How many files of the old head were read from GitHub's run, and how many this Mac was asked about. */
+  readonly oldRuns: { readonly github: number; readonly here: number };
 }> => {
   const { was, at, textAt, askAll } = options;
   const times = (run: FileRun | null | undefined, test: string): number =>
@@ -135,11 +146,29 @@ export const stoppedTests = async (options: {
     file: old,
   });
   const atTarget = await askAll(at.target, suspects);
-  const atBefore = await askAll(at.before, suspects.map(atOld));
+  /**
+   * GitHub's run of the old head answers only where no test can have gone unseen: why one is gone, or
+   * has a title but no run there, can hang on what this Mac skips. A fixture's title only asks more.
+   */
+  const standsIn = ({ file, old, run, head, seen, texts }: (typeof suspects)[number]): boolean => {
+    const there = atTarget.get(file) ?? null;
+    return (
+      [seen, options.github?.[file], run].every(isGreen) &&
+      !options.loose.has(old) &&
+      allThere(testTitles(texts.before ?? ""), known(seen)) &&
+      (texts.target === null || (there !== null && answers(there))) &&
+      lost(ran(seen), head).length === 0 &&
+      lost(there === null ? [] : known(there), head).length === 0
+    );
+  };
+  const fromGitHub = new Set(suspects.filter(standsIn));
+  const askedHere = suspects.filter((one) => !fromGitHub.has(one) && one.texts.before !== null);
+  const atBefore = await askAll(at.before, askedHere.map(atOld));
   const compared = suspects.map((one) => {
     const { file, run, seen, texts } = one;
     const { github } = options;
-    const [there, here] = [atTarget.get(file) ?? null, atBefore.get(one.old) ?? null];
+    const there = atTarget.get(file) ?? null;
+    const here = fromGitHub.has(one) ? seen : (atBefore.get(one.old) ?? null);
     // With those that a failure in a second package had made. The base's are not among them: what only
     // it has can clear a test, and never names one.
     const theres = [there, ...options.asked(at.target, file)];
@@ -178,7 +207,7 @@ export const stoppedTests = async (options: {
     const before = union(onLinux, inAny(heres, hasAt));
     // Only GitHub ran it before, as this Mac skips it. Where the fork had not edited the file, the base ran
     // it there too if it skips it here: `base` below needs that, or upstream's rename reads as a loss.
-    const skippedHere = inAny(heres, (its) => its?.skipped ?? []);
+    const skippedHere = inAny(heres, (its) => [...(its?.skipped ?? [])]);
     const onlyLinux =
       texts.base !== null && texts.base === texts.before
         ? inBoth(inBoth(ran(seen), before), skippedHere)
@@ -269,6 +298,7 @@ export const stoppedTests = async (options: {
     keptOff: said.flatMap(({ keptOff }) => keptOff),
     mute: unsaid("mute"),
     notCompared: unsaid("notCompared"),
+    oldRuns: { github: fromGitHub.size, here: askedHere.length },
   };
 };
 
