@@ -379,6 +379,7 @@ reasons are the ones they accepted.
 | `(fork) verify: the way out also runs beside a remote called fork, and never moves a new fork/main`   | Merging upstream, step 5      |
 | `(fork) official app: a job after a killed one ends once the build is in, and says if T3 was stopped` | The official app              |
 | `(fork) morning: a night's build goes in before ten, and the owner is told what came with it`         | Merging upstream              |
+| `(fork) official app: a job marks a result that a signal ended, and asks the server at an early end`  | The official app              |
 | `(fork) overnight: a night pushes to fork/main only the commit that passed, and only at its end`      | Merging upstream              |
 | `(fork) overnight: a night finds out what there is to do, and what it lacks, before any agent works`  | Merging upstream              |
 | `(fork) overnight: a merge passes a gate and two reviews, and is built, tried and laid down`          | Merging upstream              |
@@ -3769,13 +3770,17 @@ The work Mac stays on Tundra, so both ways must keep working.
   `unread-db_<stamp>`, which no install removes and every result names until a person has looked at it
   and moved it to the Trash.
 - **A job that was killed is started again as it was,** by the same command: it puts T3 right first, and
-  where that finished this very version it ends there and stops T3 no second time.
+  where that finished this very version it ends there and stops T3 no second time, once the server has
+  said again that it is that version (`official.sh serves`). An app that the killed job had quit
+  (`fork-install/quit`) is opened by the next one, for its wait or on its way out.
 - **One install at a time:** `scripts/fork/install-common.sh`'s lock, taken by auto-install.sh and every
   writing command of official.sh. It names its holder's pid and when that process began, so one left by
-  a crash does not hold after a restart gives the number away.
+  a crash does not hold after a restart gives the number away. A holder that is gone holds on while a
+  process of its group lives: `official.sh` under a job that alone was killed.
 - **How it went** is `~/.t3/fork-install/result.json`: `outcome` (SUCCESS, FAILED, or RUNNING, which
   means killed unless `pid` runs and began at `began`), `reason`, `from`, `to`, `notes`, and `touched`:
-  T3 was stopped for it, so a FAILED one says something of the build. A repair that failed is in
+  T3 was stopped for it, so a FAILED one says something of the build. `signal` is there when one ended the
+  job (a logout, a restart): its FAILED then says nothing of the build. A repair that failed is in
   `reason` with what is down and the command to run. The upgrade workflow puts a failure into its next
   question.
 - **Local environment must be off**, or upstream's app starts upstream's server on the fork's

@@ -1191,6 +1191,28 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
       hold(`${process.pid} Thu Jan 1 00:00:00 1970`);
       expect(await box.official(["install", NEW.fork])).toMatchObject({ code: 0 });
       expect(NodeFS.readdirSync(logs)).toEqual([]);
+      // A holder that is gone holds on while something it started lives, in its group.
+      const left = NodeChildProcess.spawnSync(
+        "/usr/bin/perl",
+        [
+          "-e",
+          'setpgrp(0, 0); my $kid = fork(); if ($kid) { print "$$ $kid"; exit 0 } close(STDOUT); sleep 60',
+        ],
+        { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+      );
+      const [leader = "", kid = ""] = left.stdout.split(" ");
+      hold(`${leader} Thu Jan 1 00:00:00 1970`);
+      const beside = await box.official(["repair"]);
+      expect(beside).toMatchObject({ code: 1 });
+      expect(beside.out).toContain(`another install runs (pid ${leader}, `);
+      process.kill(Number(kid), "SIGKILL");
+      // Until it is gone.
+      NodeChildProcess.spawnSync("/bin/sh", [
+        "-c",
+        `while kill -0 ${Number(kid)} 2>/dev/null; do /bin/sleep 0.05; done`,
+      ]);
+      expect(await box.official(["repair"])).toMatchObject({ code: 0 });
+      expect(NodeFS.readdirSync(logs)).toEqual([]);
       // Nor does a step go on under the lock of the job that started it, once that job is gone.
       const gone = `${process.pid} Thu Jan 1 00:00:00 1970`;
       hold(gone);
@@ -2263,6 +2285,75 @@ else exec /bin/date "$@"; fi
         });
         expect(box.has("home/.t3/fork-install/job-proved")).toBe(false);
         expect(box.calls().filter((call) => call.startsWith("open"))).toHaveLength(1);
+      });
+
+      it("marks a result that a signal ended, with all as it was before", async () => {
+        const box = made.box();
+        const before = box.state();
+        // As a logout during the swap: the signal goes to the job and to all it started.
+        box.on(
+          "t3",
+          `case "$1" in service) rm "$HOME/on/t3"; kill -TERM -- "-$(cat "$HOME/pgid")"; /bin/sleep 1 ;; esac`,
+        );
+        await job(box);
+        expect(result(box)).toMatchObject({ outcome: "FAILED", signal: "TERM", touched: true });
+        expect(box.state()).toEqual(before);
+        // One that ends by itself has no such mark.
+        box.file(`service-fails-${NEW.fork}`);
+        expect((await job(box)).code).toBe(1);
+        expect(result(box)).not.toHaveProperty("signal");
+      });
+
+      it("asks the server again before it says that a killed job's build is in", async () => {
+        const box = made.box();
+        await cutLate(box);
+        // A server that answers as another version is not this build's.
+        expect((await box.official(["serves", NEW.fork])).code).toBe(0);
+        expect((await box.official(["serves", OLD.fork])).code).toBe(1);
+        box.file(`mute-${NEW.fork}`);
+        // The repair goes by what the server said before the kill.
+        box.file(".t3/fork-install/run/answered");
+        expect((await job(box)).code).toBe(1);
+        expect(result(box)).toMatchObject({
+          outcome: "FAILED",
+          reason: expect.stringContaining(`${NEW.fork} is in, but its server does not answer now`),
+        });
+        expect(box.calls().filter((call) => call.startsWith("open"))).toEqual([]);
+      });
+
+      it("opens the app again when its time runs out after the quit", async () => {
+        const box = made.box();
+        box.file("app-running", "com.t3tools.t3code\n");
+        deadlineIn(box, 99);
+        box.on(
+          "osascript",
+          `case "$2" in *"to quit") touch "$HOME/past"; ${begin("late")} ;; esac`,
+        );
+        expect((await job(box, until)).code).toBe(1);
+        expect(result(box).reason).toMatch(
+          /still waiting at .*; nothing was installed; opened T3 Code \(Nightly\)\.app/,
+        );
+        expect(box.has("home/app-running")).toBe(true);
+        expect(box.has("home/.t3/fork-install/quit")).toBe(false);
+      });
+
+      it("opens the app again that a killed job had quit", async () => {
+        const box = made.box();
+        box.file("app-running", "com.t3tools.t3code\n");
+        // A power cut once the app is gone, before anything is stopped.
+        box.on("pgrep", `[ -e "$HOME/app-running" ] || { rm "$HOME/on/pgrep"; ${cut}; }`);
+        expect((await job(box)).code).toBe(null);
+        expect(box.has("home/app-running")).toBe(false);
+        expect(box.state().unfinished).toEqual([]);
+        // The next job finds T3 in use until its time is over.
+        box.sql("insert into orchestration_v2_projection_runs values ('mine', 't1', 'running')");
+        deadlineIn(box, 0);
+        expect((await job(box, until)).code).toBe(1);
+        expect(result(box).reason).toMatch(
+          /nothing was installed; opened T3 Code \(Nightly\)\.app/,
+        );
+        expect(box.has("home/app-running")).toBe(true);
+        expect(box.has("home/.t3/fork-install/quit")).toBe(false);
       });
 
       it("installs nothing while a thread works, and says at the deadline which", async () => {

@@ -19,10 +19,19 @@ lock_mine=""
 # In UTC and C, so a trip or a language does not change it.
 began() { LC_ALL=C TZ=UTC ps -o lstart= -p "$1" 2>/dev/null | xargs || true; }
 holder() { readlink "$lock" 2>/dev/null || true; }
-# A lock of an older checkout names only the pid.
+# A lock of an older checkout names only the pid. A holder whose own process is gone still holds while a
+# process of its group lives: what it started (official.sh, under a job that was killed) goes on under its
+# name, and no other process gets the group's number meanwhile. Ceiling: the group is the holder's own only
+# where launchd or a terminal started it; elsewhere the holder alone counts.
 alive() { # <holder>
-  local pid="${1%% *}"
-  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && { [ "$pid" = "$1" ] || [ "$(began "$pid")" = "${1#* }" ]; }
+  local pid="${1%% *}" start
+  [ -n "$pid" ] || return 1
+  start="$(began "$pid")"
+  if [ -n "$start" ]; then
+    [ "$pid" = "$1" ] || [ "$start" = "${1#* }" ]
+    return
+  fi
+  ps -A -o pgid= | grep -qx " *$pid"
 }
 # Fails when another holds it.
 take_lock() {

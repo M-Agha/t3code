@@ -17,6 +17,8 @@
 #        official.sh again <version>            the app once more from the same zip (--switch's proof)
 #        official.sh repair [--unless-serving]  undoes or finishes what a killed install left; with
 #                                               the flag, not yet when that stops a server that answers
+#        official.sh serves <version>           whether the server says it is that version, asked for
+#                                               as long as a repair gives one that is starting
 #        official.sh start                      opens the app and says whether it shows our screens:
 #                                               ours, theirs or unknown (exit 1 when it did not open)
 #        official.sh switch-check               what Homebrew must let go of before the switch
@@ -297,6 +299,14 @@ answers() { # <version>
   # Any one of them: a thread may be archived by the time the new server lists them.
   listed="$(within 60 "$versions/$1/t3" thread list --project "$project" 2>/dev/null)" || return 1
   grep -Fq -f <(cut -d' ' -f2- <<<"$threads") <<<"$listed"
+}
+# For a job that finds its build in already: the server answered before, and is asked again now.
+serves() { # <version>
+  local end=$((SECONDS + ${T3_FORK_REPAIR_WAIT:-60}))
+  until [ "$(serving)" = "$1" ]; do
+    [ "$SECONDS" -lt "$end" ] || return 1
+    sleep 2
+  done
 }
 wait_for() { # <version> <seconds>
   # The clock, not the sleeps: one ask can take over a minute.
@@ -939,7 +949,7 @@ back() {
 command="${1:-}"
 [ $# -eq 0 ] || shift
 case "$command" in
-  fetch | again | prepare | install) [ $# -ge 1 ] || fail "$command needs an argument." ;;
+  fetch | again | prepare | install | serves) [ $# -ge 1 ] || fail "$command needs an argument." ;;
 esac
 # All that write to ~/.t3 or the applications. A refusal here changes nothing, `why` included.
 case "$command" in
@@ -953,7 +963,7 @@ case "$command" in
     ;;
 esac
 case "$command" in
-  fetch | prepare | check | install | again | repair | start | back | leave) "$command" "$@" ;;
+  fetch | prepare | check | install | again | repair | serves | start | back | leave) "$command" "$@" ;;
   switch-check) switch_check ;;
   by-hand) by_hand "$@" ;;
   *)

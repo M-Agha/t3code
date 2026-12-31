@@ -203,6 +203,8 @@ this_app() {
 # and the job removes itself (launchd then stops this process, which has nothing left to do).
 finish() {
   local apps app kept
+  # A second signal must not cut this short.
+  trap '' INT TERM HUP
   app="$(this_app)"
   if [ -n "$reopen" ]; then
     # A second app beside one that started meanwhile would be two writers of ~/.t3.
@@ -214,6 +216,7 @@ finish() {
     else
       result="$result; could not open $app"
     fi
+    case "$result" in *"; opened "*) rm -f "$work/quit" ;; esac
   fi
   # In every result until a person has looked: what it holds is not known.
   for kept in "$work"/unread-db_*; do
@@ -240,17 +243,24 @@ apps_running() {
 # `result` for the ones who were not there: its first word is the outcome. RUNNING means killed unless
 # `pid` runs and began at `began`: after a restart another process may have the number. `touched`: T3 was
 # stopped for it, so a FAILED one says something of the build, and not of the wait or a check before it.
+# `signal`: one ended it (a logout, a restart), so its FAILED says nothing of the build either.
 write_result() {
   mkdir -p "$work"
-  jq -n --arg result "$result" --arg from "$from" --arg to "$version" --arg log "$logs" \
+  jq -n --arg result "$result" --arg from "$from" --arg to "$version" --arg log "$logs" --arg signal "$signal" \
     --arg notes "$(cat "$work/notes" 2>/dev/null || true)" --argjson pid $$ --arg began "$(began $$)" --argjson at "$(date +%s)" \
     --argjson touched "$([ -e "$work/touched" ] && echo true || echo false)" '
     ($result | capture("^(?<outcome>[A-Z]+): (?<reason>.*)$"; "s"))
-    + {from: $from, to: $to, at: $at, pid: $pid, began: $began, touched: $touched, logs: $log, notes: ($notes | split("\n") | map(select(. != "")))}' \
+    + {from: $from, to: $to, at: $at, pid: $pid, began: $began, touched: $touched, logs: $log, notes: ($notes | split("\n") | map(select(. != "")))}
+    + (if $signal == "" then {} else {signal: $signal} end)' \
     >"$work/result.json.new" && mv -f "$work/result.json.new" "$work/result.json"
 }
 from=""
+# bash runs these once the step that is going on has ended, and `finish` after them.
+signal=""
 trap finish EXIT
+trap 'signal=INT; exit 130' INT
+trap 'signal=TERM; exit 143' TERM
+trap 'signal=HUP; exit 129' HUP
 
 take_lock || {
   held="$(holder)"
@@ -404,7 +414,7 @@ put_right() { # <what the result says first>
 reopen_app() {
   [ -n "$reopen" ] && [ -z "$(apps_running)" ] || return 0
   say "Opening the app again for the wait."
-  open "$(this_app)" || say "Could not open $(this_app)."
+  if open "$(this_app)"; then rm -f "$work/quit"; else say "Could not open $(this_app)."; fi
   reopen=""
 }
 # A password window holds the app's quit, and may be the owner at work.
@@ -419,6 +429,8 @@ quit_apps() {
     app_running "$id" || continue
     say "Quitting $id."
     reopen=yes
+    # For the job after this one, should this one be killed: no other would open the app again.
+    : >"$work/quit"
     osascript -e "tell application id \"$id\" to quit" || { blocked="$id did not take the quit"; return 1; }
   done
   for _ in $(seq 60); do
@@ -437,6 +449,7 @@ open_app() { # <what was done>
     exit 1
   fi
   reopen=""
+  rm -f "$work/quit"
   case "$seen" in
     ours) result="SUCCESS: $1; our screens show" ;;
     theirs)
@@ -454,11 +467,18 @@ official_job() {
   result="RUNNING: preparing or waiting"
   write_result
   result="FAILED: stopped before it finished; read the log"
+  # A job that was killed after it quit the app: this one opens it again, for its wait or on its way out.
+  [ ! -e "$work/quit" ] || reopen=yes
   hold_awake
   # Whatever would stop a server that answers waits, as `install` does it then, with no run active.
   "$official_sh" repair --unless-serving || { repair_failed "an earlier install was not finished"; exit 1; }
   # That was this very build, of a job that was killed: it is in, and a second install would stop T3 again.
   if [ -z "$switch" ] && [ "$(cat "$work/installed" 2>/dev/null)" = "$version" ]; then
+    # Its server answered before the kill. Whether it does now is asked again, as an install asks.
+    "$official_sh" serves "$version" || {
+      result="FAILED: $version is in, but its server does not answer now; ask an agent to look (FORK.md, \"T3 needs you\")"
+      exit 1
+    }
     open_app "installed $version"
     return 0
   fi
