@@ -273,6 +273,7 @@ reasons are the ones they accepted.
 | `(fork) seams: what we copied of upstream's is its own now, or held to it by a test`                  | Merging upstream              |
 | `(fork) pins: a jump to a message goes there at once, also to one not loaded yet`                     | Pinned messages               |
 | `(fork) usage limits: more than three accounts keep their names on a wide page`                       | Usage limits of many accounts |
+| `(fork) phone: a closing sheet's height restyles the sheet alone`                                     | Tundra on the phone           |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -3896,6 +3897,10 @@ is not Safari: what only a device can show is in each item.
     finger (both Base UI's).
   - Once the swipe has the finger, the pointer under it is cancelled, as a scrolling browser does:
     without that a swipe on a thread's row dragged the thread.
+  - `forkTouch.css` keeps the drawer's `--drawer-height` from being inherited: Base UI writes it on the
+    sheet at every close, by a tap too, and does not register it as it does its other variables.
+    Inherited, it made closing the threads restyle about 290 more elements. Nothing of ours reads it.
+    Drop the rule once Base UI registers it.
   - The first focus is the first control, as in the plain sheet, and Android's `CloseWatcher` is the
     drawer's own, so `CloseOnBack` is left out. The sheet must be controlled, and
     its popup `keepMounted` with no `render`.

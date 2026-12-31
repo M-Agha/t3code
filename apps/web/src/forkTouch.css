@@ -95,3 +95,11 @@
   syntax: "*";
   inherits: false;
 }
+
+/* Fork (FORK.md, "Tundra on the phone", "A swipe closes a sheet"): the sheet's own height, which Base UI's
+   Drawer writes on its popup as it closes, and does not register as it does its other variables. Inherited,
+   it restyles all the sheet holds. Nothing here reads it. */
+@property --drawer-height {
+  syntax: "*";
+  inherits: false;
+}

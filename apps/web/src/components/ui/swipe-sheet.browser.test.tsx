@@ -502,3 +502,12 @@ it.each([
   expect(sheet.moved()).toBe(0);
   sheet.expectStays();
 });
+
+// Inherited, it would make the browser work out the style of all the sheet holds, at the slide's start.
+it("the height Base UI writes on a closing sheet stays on the sheet", async () => {
+  await using sheet = await openSheet("left", { durationMs: 2000 });
+  const heightOn = (node: Element) => getComputedStyle(node).getPropertyValue("--drawer-height");
+  await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() => expect(heightOn(sheet.popup)).toMatch(/^\d+px$/));
+  expect(heightOn(sheet.part("plain"))).toBe("");
+});
