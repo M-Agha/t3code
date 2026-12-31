@@ -2905,7 +2905,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "/park ", {
           expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
         });
-        if (applied) setComposerHighlightedItemId(null);
+        if (applied) clearComposerHighlight();
         return;
       }
       if (item.command === "side" || item.command === "btw") {
