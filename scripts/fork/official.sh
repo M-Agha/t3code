@@ -762,6 +762,8 @@ install() { # <version> [--prepared] [--older] [--role <r>]
   fi
   [ -e "$staged/$app_name" ] && [ -e "$web.new" ] || fail "nothing is prepared for $version."
   arm
+  # For the job's result: from here on a failure is this build's, though all is put back.
+  : >"$work/touched"
   : >"$work/stopped"
   stop_service
 

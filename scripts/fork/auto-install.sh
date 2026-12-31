@@ -238,13 +238,15 @@ apps_running() {
   echo "$list"
 }
 # `result` for the ones who were not there: its first word is the outcome. RUNNING means killed unless
-# `pid` runs and began at `began`: after a restart another process may have the number.
+# `pid` runs and began at `began`: after a restart another process may have the number. `touched`: T3 was
+# stopped for it, so a FAILED one says something of the build, and not of the wait or a check before it.
 write_result() {
   mkdir -p "$work"
   jq -n --arg result "$result" --arg from "$from" --arg to "$version" --arg log "$logs" \
-    --arg notes "$(cat "$work/notes" 2>/dev/null || true)" --argjson pid $$ --arg began "$(began $$)" --argjson at "$(date +%s)" '
+    --arg notes "$(cat "$work/notes" 2>/dev/null || true)" --argjson pid $$ --arg began "$(began $$)" --argjson at "$(date +%s)" \
+    --argjson touched "$([ -e "$work/touched" ] && echo true || echo false)" '
     ($result | capture("^(?<outcome>[A-Z]+): (?<reason>.*)$"; "s"))
-    + {from: $from, to: $to, at: $at, pid: $pid, began: $began, logs: $log, notes: ($notes | split("\n") | map(select(. != "")))}' \
+    + {from: $from, to: $to, at: $at, pid: $pid, began: $began, touched: $touched, logs: $log, notes: ($notes | split("\n") | map(select(. != "")))}' \
     >"$work/result.json.new" && mv -f "$work/result.json.new" "$work/result.json"
 }
 from=""
@@ -447,7 +449,7 @@ open_app() { # <what was done>
 official_job() {
   local idle tries
   mkdir -p "$work"
-  rm -f "$work/why" "$work/notes" "$work/installed"
+  rm -f "$work/why" "$work/notes" "$work/installed" "$work/touched"
   from="$(jq -r '.activeVersion // empty' "$HOME/.t3/runtime/service-state.json" 2>/dev/null || true)"
   result="RUNNING: preparing or waiting"
   write_result
@@ -455,6 +457,11 @@ official_job() {
   hold_awake
   # Whatever would stop a server that answers waits, as `install` does it then, with no run active.
   "$official_sh" repair --unless-serving || { repair_failed "an earlier install was not finished"; exit 1; }
+  # That was this very build, of a job that was killed: it is in, and a second install would stop T3 again.
+  if [ -z "$switch" ] && [ "$(cat "$work/installed" 2>/dev/null)" = "$version" ]; then
+    open_app "installed $version"
+    return 0
+  fi
   official_step prepare "$version" --job ${switch:+--switch}
   let_sleep
   say "Waiting until no run is active (polling every ${poll}s, until $(date -r "$until" '+%F %T'))."

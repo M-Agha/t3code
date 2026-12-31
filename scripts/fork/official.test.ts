@@ -1856,6 +1856,28 @@ esac
         expect(run.out).toMatch(/T3 is on .* as before[^]*Waiting until no run is active/);
       });
 
+      it("ends once its first step finished this very build, and stops T3 no second time", async () => {
+        const box = made.box();
+        await cutLate(box);
+        const stopped = stops(box).length;
+        expect(await job(box)).toMatchObject({ code: 0 });
+        expect(result(box)).toMatchObject({
+          outcome: "SUCCESS",
+          reason: `installed ${NEW.fork}; our screens show`,
+        });
+        expect(stops(box)).toHaveLength(stopped);
+        expect(box.state()).toMatchObject({ server: NEW.fork, running: true, unfinished: [] });
+      });
+
+      it("goes on after that at the switch, whose proof is the second replacement", async () => {
+        const box = made.box();
+        await cutLate(box);
+        box.remove("home/.t3/fork-install/job-proved");
+        expect(await job(box, ["--switch"])).toMatchObject({ code: 0 });
+        expect(result(box).reason).toContain("replaced the app twice");
+        expect(box.has("home/.t3/fork-install/job-proved")).toBe(true);
+      });
+
       it("says that T3 needs the owner, with nothing quit", async () => {
         const box = made.box();
         await cutLate(box);
@@ -1867,15 +1889,6 @@ esac
         expect(result(box).reason).toMatch(/^T3 needs you: .*official\.sh repair$/);
         expect(box.state()).toEqual(before);
         expect(box.has("home/app-running")).toBe(true);
-      });
-
-      it("does not take an earlier install, finished now, for its own that failed", async () => {
-        const box = made.box();
-        await cutLate(box);
-        box.on("mv", 'case "$1" in */staged/*) exit 1 ;; esac');
-        expect((await job(box)).code).toBe(1);
-        expect(result(box).outcome).toBe("FAILED");
-        expect(box.state()).toMatchObject({ app: `app ${NEW.app}`, unfinished: [] });
       });
 
       it.each([
@@ -1935,14 +1948,8 @@ esac
         none.on("rm", `case "$*" in *fork-install/installed) ! ${byInstall} || exit 1 ;; esac`);
         await failed(none);
 
-        // The job's own first step finished an earlier one of the same build; then an app opens.
-        const earlier = made.box();
-        await cutLate(earlier);
-        earlier.on("pgrep", opens);
-        await failed(earlier);
-        expect(result(earlier).reason).toMatch(/^quit every T3 Code app first/);
-
-        // Or the install's own did, where the job had put it off.
+        // The install's own first step finished an earlier one of the same build, which the job had put
+        // off. (Where the job finishes it, it ends there: the case above.)
         const late = made.box();
         await cutLate(late);
         late.file(`forgets-threads-${NEW.fork}`);
@@ -1950,11 +1957,20 @@ esac
         late.on("mv", 'case "$1" in */staged/*) exit 1 ;; esac');
         await failed(late);
 
-        // Of another build: this one's install dies while it finishes that, and the job finishes it.
-        const other = made.box();
+        // Of another build, which the job's own first step finished: nothing of this one is there.
         const third = NEW.fork.replace(/\d+$/, "20261227020000");
-        NodeFS.writeFileSync(`${other.ownRepo()}/release/t3-${third}-darwin-arm64.tar.gz`, "");
-        await cutLate(other);
+        const withThird = async () => {
+          const box = made.box();
+          NodeFS.writeFileSync(`${box.ownRepo()}/release/t3-${third}-darwin-arm64.tar.gz`, "");
+          await cutLate(box);
+          return box;
+        };
+        const first = await withThird();
+        await failed(first, third);
+        expect(first.state()).toMatchObject({ server: NEW.fork, unfinished: [] });
+
+        // Of another build: this one's install dies while it finishes that, and the job finishes it.
+        const other = await withThird();
         const runtimes = `${other.t3}/runtime/versions`;
         NodeFS.cpSync(`${runtimes}/${NEW.fork}`, `${runtimes}/${third}`, {
           recursive: true,
@@ -2249,6 +2265,7 @@ else exec /bin/date "$@"; fi
         expect((await job(box, ["--until", "1000000000"])).code).toBe(1);
         expect(result(box).outcome).toBe("FAILED");
         expect(result(box).reason).toMatch(/still waiting at .*t1 "One"; nothing was installed$/);
+        expect(result(box).touched).toBe(false);
         expect(box.state()).toEqual(before);
         expect(box.has("home/app-running")).toBe(true);
 
@@ -2271,10 +2288,19 @@ else exec /bin/date "$@"; fi
         box.file(`service-fails-${NEW.fork}`);
         const before = box.state();
         expect((await job(box)).code).toBe(1);
-        expect(result(box)).toMatchObject({ outcome: "FAILED", from: OLD.fork, to: NEW.fork });
+        expect(result(box)).toMatchObject({
+          outcome: "FAILED",
+          from: OLD.fork,
+          to: NEW.fork,
+          touched: true,
+        });
         expect(result(box).reason).toContain(`background service did not start on ${NEW.fork}`);
         expect(box.state()).toEqual(before);
         expect(box.calls().at(-2)).toBe(`open <box>/Applications/${APP}`);
+        // One that ends before it stops anything says nothing of its build, whatever the last one did.
+        box.on("pgrep", opens);
+        expect((await job(box)).code).toBe(1);
+        expect(result(box)).toMatchObject({ outcome: "FAILED", touched: false });
       });
 
       it("counts an app that opened with upstream's screens as failed", async () => {

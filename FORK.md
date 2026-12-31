@@ -377,6 +377,7 @@ reasons are the ones they accepted.
 | `(fork) verify: the way out names both old ends by commit, so it holds in any checkout`               | Merging upstream, step 5      |
 | `(fork) verify: a moved file is found by its old place too, and fork/main is kept as it is then`      | Merging upstream, step 5      |
 | `(fork) verify: the way out also runs beside a remote called fork, and never moves a new fork/main`   | Merging upstream, step 5      |
+| `(fork) official app: a job after a killed one ends once the build is in, and says if T3 was stopped` | The official app              |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -3741,13 +3742,16 @@ The work Mac stays on Tundra, so both ways must keep working.
   times, may hold such a message too, but T3 has to come back at night: it goes to
   `unread-db_<stamp>`, which no install removes and every result names until a person has looked at it
   and moved it to the Trash.
+- **A job that was killed is started again as it was,** by the same command: it puts T3 right first, and
+  where that finished this very version it ends there and stops T3 no second time.
 - **One install at a time:** `scripts/fork/install-common.sh`'s lock, taken by auto-install.sh and every
   writing command of official.sh. It names its holder's pid and when that process began, so one left by
   a crash does not hold after a restart gives the number away.
 - **How it went** is `~/.t3/fork-install/result.json`: `outcome` (SUCCESS, FAILED, or RUNNING, which
-  means killed unless `pid` runs and began at `began`), `reason`, `from`, `to` and `notes`. A repair that
-  failed is in `reason` with what is down and the command to run. The upgrade workflow puts a failure
-  into its next question.
+  means killed unless `pid` runs and began at `began`), `reason`, `from`, `to`, `notes`, and `touched`:
+  T3 was stopped for it, so a FAILED one says something of the build. A repair that failed is in
+  `reason` with what is down and the command to run. The upgrade workflow puts a failure into its next
+  question.
 - **Local environment must be off**, or upstream's app starts upstream's server on the fork's
   database. The install refuses unless `localEnvironmentEnabled` is `false`.
 - **Telemetry:** the app's own client settings come with upstream's default, "minimal", so the
