@@ -129,8 +129,8 @@ export function observeSelectionActions({
   let touch = false;
   let shownAtPress = false;
 
-  /** Fork: nothing is shown yet, or an action is under it; its lift looks at the selection again. */
   const onSelection = (x: number | null) => onSelected(x, touch);
+  /** Fork: nothing is shown yet, or an action is under it; its lift looks at the selection again. */
   const isFingerDown = () => touch && pointerDown;
   const isActionTarget = (target: EventTarget | null) =>
     target !== null && (getActionElement?.()?.contains(target as Node) ?? false);
