@@ -260,6 +260,7 @@ reasons are the ones they accepted.
 | `(fork) settings: search finds our rows by a heading among their own words`                           | Workflow notifications        |
 | `(fork) catch up: the pop-out's key joins the loop, and upstream's list is upstream's again`          | The catch-up page             |
 | `(fork) decisions: a stack item's content is its first field, away from upstream's`                   | Questions and decisions       |
+| `(fork) cite: where a finger's bar goes is a file of ours, asked in one line`                         | Tundra on the phone           |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -4151,7 +4152,7 @@ is not Safari: what only a device can show is in each item.
   selection is watched inside its frame by its own script, so there only the buttons' size changes.
   Seams: `lib/selectionActions.ts` (`touch`; `selectionChanged` without an event, as the turn's end calls
   it, places the bar again and hides nothing), `AssistantSelectionToolbar.tsx` (`composerInset`,
-  `touch`), `MessagesTimeline.tsx` (passes the inset), `FileSelectionToolbar.tsx` (`touch`). Upstream has
+  `touch`); both take a finger's place from the fork's `lib/touchSelection.ts`; `MessagesTimeline.tsx` (passes the inset), `FileSelectionToolbar.tsx` (`touch`). Upstream has
   the same fault; since 7032 (#67488) a bar of its may cover the composer, so `composerInset` is taken from
   the chat's end and not from the bounds upstream passes. Nothing here leans on the fork, so the first and its tests could be offered there.
   Tests: `selectionActions.fork.browser.test.ts` (each order of events, a handle, a tap that drops the

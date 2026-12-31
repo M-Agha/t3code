@@ -1,16 +1,16 @@
+import { touchToolbarPosition } from "./touchSelection"; // Fork (Cite with a finger)
+
 export const SELECTION_MULTI_CLICK_INTERVAL_MS = 500;
 const SELECTION_SCROLL_SETTLE_MS = 150;
 // Fork (Cite with a finger): how long a finger's selection stands still before its actions show.
 const TOUCH_SELECTION_SETTLE_MS = 250;
-// Fork: the room a touch browser's own bar takes above a selection, and its handles under each end.
-const TOUCH_BROWSER_BAR = 64;
-const TOUCH_HANDLE = 36;
 const SELECTION_TOOLBAR_GAP = 6;
 const SELECTION_TOOLBAR_MARGIN = 8;
 // Where the cursor sits across the toolbar: over its first action, past the border and padding.
 const RELEASE_INSET = 16;
 
 type SelectionToolbarSpace = {
+  touch?: boolean; // Fork (Cite with a finger)
   bounds: SelectionRect;
   viewport: { width: number; height: number };
 };
@@ -32,25 +32,16 @@ export function resolveSelectionToolbarPosition(
     selection: { top: number; bottom: number };
     anchorLeft: number;
     releaseX?: number | null;
-    /** Fork: below the selection's handles, or above the browser's own bar. */
-    touch?: boolean;
     size: { width: number; height: number };
   },
 ) {
+  if (options.touch) return touchToolbarPosition(options); // Fork (Cite with a finger)
   const { bounds, selection, anchorLeft, releaseX, size, viewport } = options;
   const minLeft = Math.max(bounds.left, 0) + SELECTION_TOOLBAR_MARGIN;
   const maxLeft = Math.min(bounds.right, viewport.width) - SELECTION_TOOLBAR_MARGIN - size.width;
   const minTop = Math.max(bounds.top, 0) + SELECTION_TOOLBAR_MARGIN;
   const maxTop = Math.min(bounds.bottom, viewport.height) - SELECTION_TOOLBAR_MARGIN - size.height;
   const left = releaseX == null ? anchorLeft : releaseX - RELEASE_INSET;
-  if (options.touch) {
-    const x = Math.max(minLeft, Math.min(left, maxLeft));
-    const under = Math.min(selection.bottom, bounds.bottom) + TOUCH_HANDLE;
-    const over = Math.max(selection.top, bounds.top) - TOUCH_BROWSER_BAR - size.height;
-    if (under <= maxTop) return { x, y: under };
-    // The foot of the chat, also for a selection that lies past it, under the composer.
-    return { x, y: Math.max(minTop, over < minTop ? maxTop : Math.min(over, maxTop)) };
-  }
   const below = Math.max(selection.bottom + SELECTION_TOOLBAR_GAP, minTop);
   const above = Math.min(selection.top - SELECTION_TOOLBAR_GAP - size.height, maxTop);
   return {
@@ -107,7 +98,7 @@ export function observeSelectionActions({
   getActionElement,
   restoreAfterScroll = false,
   immediateMultiClick = false,
-  onSelection,
+  onSelection: onSelected, // Fork (Cite with a finger)
   onDismiss,
 }: {
   element: HTMLElement;
@@ -118,11 +109,8 @@ export function observeSelectionActions({
    * interval. The action must then sit clear of the spot where a following click lands.
    */
   immediateMultiClick?: boolean;
-  /**
-   * `releaseX` is where a single-click mouse or pen drag let go; null for every other selection.
-   * Fork: `touch` says a finger made it, so the browser draws a bar and handles of its own.
-   */
-  onSelection: (releaseX: number | null, touch: boolean) => void;
+  /** `releaseX` is where a single-click mouse or pen drag let go; null for every other selection. */
+  onSelection: (releaseX: number | null, touch: boolean) => void; // Fork: `touch`, a finger made it
   onDismiss: (reason: "interaction" | "cancel") => void;
 }) {
   const document = element.ownerDocument;
@@ -142,6 +130,7 @@ export function observeSelectionActions({
   let shownAtPress = false;
 
   /** Fork: nothing is shown yet, or an action is under it; its lift looks at the selection again. */
+  const onSelection = (x: number | null) => onSelected(x, touch);
   const isFingerDown = () => touch && pointerDown;
   const isActionTarget = (target: EventTarget | null) =>
     target !== null && (getActionElement?.()?.contains(target as Node) ?? false);
@@ -174,7 +163,7 @@ export function observeSelectionActions({
       timer = null;
       frame = view.requestAnimationFrame(() => {
         frame = null;
-        onSelection(x, touch);
+        onSelection(x);
       });
     }, delay);
   };
@@ -234,7 +223,7 @@ export function observeSelectionActions({
     if (event.detail >= 2) {
       schedule(immediateMultiClick ? 0 : SELECTION_MULTI_CLICK_INTERVAL_MS);
     } else {
-      schedule(0, event.clientX);
+      schedule(0, touch ? null : event.clientX);
     }
   };
   const onKeyDown = (event: KeyboardEvent) => {
@@ -286,10 +275,10 @@ export function observeSelectionActions({
     return inside.toString() !== "";
   };
   const onScroll = (event: Event) => {
-    if (isFingerDown()) return;
     if (!scrollMovesSelection(event.target as Node)) return;
     cancelPending();
     releaseX = null;
+    if (isFingerDown()) return; // Fork: nothing was pending, and a finger's releaseX is null
     // Autoscroll during a drag must not cancel that gesture's eventual release.
     if (!pointerDown) {
       if (restoreAfterScroll && !dismissed && restorable) schedule(SELECTION_SCROLL_SETTLE_MS);

@@ -30,6 +30,7 @@ import {
   resolveSelectionToolbarPosition,
   selectionClipRects,
 } from "~/lib/selectionActions";
+import { touchPlacement } from "~/lib/touchSelection"; // Fork (Cite with a finger)
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { AssistantSelectionMenu } from "./AssistantSelectionMenu";
@@ -63,9 +64,10 @@ export function AssistantSelectionToolbar({
 }) {
   const [selection, setSelection] = useState<{
     citation: AssistantCitation;
+    touch: boolean; // Fork (Cite with a finger)
     placement: Pick<
       Parameters<typeof resolveSelectionToolbarPosition>[0],
-      "bounds" | "selection" | "anchorLeft" | "releaseX" | "touch"
+      "bounds" | "selection" | "anchorLeft" | "releaseX"
     >;
     sourceAnchor: AssistantCitationSourceAnchor & { range: Range };
   } | null>(null);
@@ -124,12 +126,9 @@ export function AssistantSelectionToolbar({
     // an earlier position near the right edge would wrap them sooner.
     toolbar.style.left = "0px";
     toolbar.style.maxWidth = `${resolveSelectionToolbarMaxWidth({ bounds: selection.placement.bounds, viewport })}px`;
-    const { bounds, touch } = selection.placement;
-    // Fork: a finger's stays over the composer, which `composerInset` measures from the chat's end.
-    const { bottom } = selection.sourceAnchor.viewport.getBoundingClientRect();
     const position = resolveSelectionToolbarPosition({
       ...selection.placement,
-      bounds: touch ? { ...bounds, bottom: bottom - composerInset } : bounds,
+      ...touchPlacement(selection, composerInset), // Fork (Cite with a finger)
       size: { width: toolbar.offsetWidth, height: toolbar.offsetHeight },
       viewport,
     });
@@ -145,8 +144,9 @@ export function AssistantSelectionToolbar({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document selectionchange and keydown to track text selections in the viewport
   useEffect(() => {
     if (!viewport) return;
+    let byFinger = false; // Fork (Cite with a finger)
     const clear = () => setSelection(null);
-    const update = (releaseX: number | null, touch: boolean) => {
+    const update = (releaseX: number | null) => {
       const nativeSelection = view.getSelection();
       const captured = captureAssistantTextSelection(viewport, nativeSelection);
       const messageId = captured?.source.dataset.assistantCitationSource;
@@ -188,6 +188,7 @@ export function AssistantSelectionToolbar({
         return;
       }
       setSelection({
+        touch: byFinger, // Fork (Cite with a finger)
         sourceAnchor: { source: captured.source, range: captured.range, viewport },
         citation: {
           version: 1,
@@ -213,7 +214,6 @@ export function AssistantSelectionToolbar({
           ]),
           // The message's own edge, so selections without a release point share one column.
           anchorLeft: captured.source.getBoundingClientRect().left,
-          touch,
           releaseX,
         },
       });
@@ -223,7 +223,10 @@ export function AssistantSelectionToolbar({
       getActionElement: () => toolbarRef.current,
       restoreAfterScroll: true,
       immediateMultiClick: true,
-      onSelection: update,
+      onSelection: (releaseX, touch) => {
+        byFinger = touch; // Fork (Cite with a finger)
+        update(releaseX);
+      },
       onDismiss: clear,
     });
     actionsRef.current = actions;
