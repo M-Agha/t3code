@@ -360,6 +360,7 @@ reasons are the ones they accepted.
 | `(fork) verify: what no package runs starts as soon as a slot is free, beside GitHub's run`           | Merging upstream, step 5      |
 | `(fork) verify: what GitHub's empty report and a file edited meanwhile do is held by tests`           | Merging upstream, step 5      |
 | `(fork) verify: a run whose checkout changed is never saved, and cannot be resumed`                   | Merging upstream, step 5      |
+| `(fork) verify: HEAD is held to what landed on fork/main and was merged in after the target`          | Merging upstream, step 5      |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -6453,6 +6454,12 @@ it fails instead. The steps below are what the script encodes and what stays a p
      word of its own (`row %s`, not `%s`). What was accepted is listed at the end: give each a reason
      in the upgrade's report. A name that took nothing is said there too, and fails nothing. `verify`
      asks too often rather than too seldom: a change you made on purpose can be on its lists.
+   - **What landed meanwhile.** When `fork/main` moved on, merge it into the upgrade (`git merge fork/main`)
+     and run `verify` again. It holds HEAD to both sides of every merge made after the target's: files,
+     whole edits and test titles, as below. The old head it compares runs with is then the newest head
+     merged in that has the old one and not the target; "before the merge" below is that one. Left open:
+     where two such heads were merged in and neither has the other, a test that only a run shows, as one
+     that a gate stops, is not compared with the older of them.
    - **What to read.** Each conflicted file and any other in the merge commit, and how it was
      settled (by hand, by mergiraf alone, one side's whole); then each file whose fork patch differs
      before and after the merge, in the merge or in a commit after it. Read each with the commands

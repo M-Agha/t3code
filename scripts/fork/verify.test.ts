@@ -417,6 +417,71 @@ describe("verify, in a repo of its own", () => {
       expect(out).toContain("  - [ ] ?? added.ts");
     });
   });
+  it("holds HEAD to what landed on fork/main and was merged in after the target", () => {
+    const [mine, landed, late] = ["own/mine.ts", "pkgs/b/landed.test.ts", "pkgs/b/late.test.ts"];
+    const B = "pkgs/b/b.test.ts";
+    const builds = 'it("builds", "pass");\n';
+    mergedRepo(
+      ({ git, write, commit, log, verify }) => {
+        const upgrade = git("rev-parse", "HEAD");
+        git("switch", "-qc", "upgrade/6952");
+        // It lands on the fork as it was before the merge, and takes a file of it away.
+        git("switch", "-q", "fork/main");
+        git("reset", "-q", "--hard", `${upgrade}^1`);
+        git("rm", "-q", "own/old.test.ts");
+        commit("(fork) landed meanwhile", {
+          [mine]: "export const mine = 2;\n",
+          [landed]: 'it("landed", "pass");\n',
+          [late]: 'submit("late", "gated");\nit("stays", "pass");\n',
+          [B]: `${builds}it("landed too", "pass");\n`,
+        });
+        const fork = git("rev-parse", "HEAD");
+        git("switch", "-q", "upgrade/6952");
+        git("merge", "-q", "-s", "ours", "-m", "(fork) loses it all", "fork/main");
+        const none = verify([]);
+        expect(none.status, none.out).toBe(1);
+        for (const one of [landed, late, mine, `${B}::landed too`])
+          expect(none.out.split(`  - [ ] ${one}\n`), one).toHaveLength(2);
+        expect(logged(log)).toEqual([]);
+
+        // Merged as it should be, what landed is what the runs compare with, and what it dropped is gone.
+        git("reset", "-q", "--hard", upgrade);
+        git("merge", "-q", "--no-ff", "-m", "(fork) takes it in", "fork/main");
+        const whole = verify([]);
+        expect(whole.status, whole.out).toBe(0);
+        expect(whole.out).toContain(`merged ${fork.slice(0, 11)} in after it`);
+        write("gate", "");
+        commit("(fork) a gate");
+        const gated = verify([]);
+        expect(gated.status, gated.out).toBe(1);
+        expect(gated.out).toContain(`${late}::late: ran before the merge\n`);
+        // What the upgrade had of its own by then counts too.
+        git("reset", "-q", "--hard", upgrade);
+        commit("(fork) a fix", { "own/fix.ts": "" });
+        git("merge", "-q", "--no-ff", "-m", "(fork) takes it in", "fork/main");
+        git("rm", "-q", "own/fix.ts");
+        commit("(fork) loses the fix");
+        expect(verify([]).out).toMatch(/lost since the merge [^]*- \[ \] own\/fix\.ts\n/);
+
+        // A branch of the upgrade itself, or of upstream, is no old head: it lacks what the merge lost.
+        git("branch", "-qf", "fork/main", `${upgrade}^1`);
+        for (const from of ["HEAD", OLD]) {
+          git("reset", "-q", "--hard", upgrade);
+          git("rm", "-q", mine);
+          commit("(fork) loses one");
+          git("switch", "-qC", "side", from);
+          commit("(fork) on the side", { "side.ts": "" });
+          git("switch", "-q", "upgrade/6952");
+          git("merge", "-q", "--no-ff", "-m", "(fork) takes it in", "side");
+          expect(verify([]).out, from).toContain(`  - [ ] ${mine}\n`);
+        }
+      },
+      {
+        upstream: { [B]: builds },
+        fork: { [mine]: "export const mine = 1;\n", "own/old.test.ts": 'it("old", "pass");\n' },
+      },
+    );
+  });
   it("gives its verdict before it removes a worktree, and passes where one cannot be removed", () => {
     mergedRepo(
       ({ git, verify }) => {
