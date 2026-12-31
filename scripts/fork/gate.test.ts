@@ -34,6 +34,12 @@ const worked = (made: Record<string, unknown> = {}): Night => {
   expect(one.step("claim")["state"]).toBe("running");
   return one;
 };
+/** Changes what the night's steps have noted so far. */
+const noted = (one: Night, change: Record<string, unknown>): void =>
+  one.json("2027-01-05/night.json", {
+    ...JSON.parse(one.read(".t3/fork-night/2027-01-05/night.json")),
+    ...change,
+  });
 const commit = (one: Night, files: Record<string, string>, message = "more"): string => {
   for (const [path, text] of Object.entries(files)) put(NodePath.join(one.clone, path), text);
   one.git("add", "-A");
@@ -150,21 +156,14 @@ describe("join", () => {
     [
       "the commits that were reviewed made anew",
       (one) => {
-        one.json("2027-01-05/night.json", {
-          ...JSON.parse(one.read(".t3/fork-night/2027-01-05/night.json")),
-          gated: commits.commit,
-        });
+        noted(one, { gated: commits.commit });
         one.git("commit", "-q", "--amend", "-m", "another fix");
       },
       "its agent changed the commits that the reviews read",
     ],
     [
       "nothing new after a review",
-      (one) =>
-        one.json("2027-01-05/night.json", {
-          ...JSON.parse(one.read(".t3/fork-night/2027-01-05/night.json")),
-          gated: commits.commit,
-        }),
+      (one) => noted(one, { gated: commits.commit }),
       "its agent mended nothing of what the reviews found",
     ],
   ])("takes in no work with %s", (_, leave, why) => {
@@ -274,10 +273,7 @@ const working = (files: Record<string, string | null>, sha = "night"): Night => 
   one.git("add", "-A");
   one.git("commit", "-q", "--no-verify", "--allow-empty", "-m", "more");
   const head = one.git("rev-parse", "HEAD");
-  one.json("2027-01-05/night.json", {
-    ...JSON.parse(one.read(".t3/fork-night/2027-01-05/night.json")),
-    commit: head,
-  });
+  noted(one, { commit: head });
   return one;
 };
 const gate = (one: Night, time?: string) => one.step("gate", time);
@@ -601,6 +597,10 @@ describe("the gate and verify", () => {
         ...HELD,
         why: `verify passed, but does not say in words known here what the merge gives up (${one.night}/verify.txt)`,
       });
+    // Nothing was named, and the clone's own words are still not known.
+    noted(one, { dropped: {} });
+    expect(gateOn(said().replace(SAYS.accepted, "== Meant to go"))).toMatchObject(HELD);
+    noted(one, { dropped: { "a.ts": "why", "b.ts": "why" } });
     // A mend put it back, and its name is still passed on.
     const passes = `${said([gone])}${idle}'b.ts'. A name is taken as its line prints it.\n`;
     expect(gateOn(passes)).toMatchObject({
@@ -633,6 +633,17 @@ describe("the gate and verify", () => {
       question: `the merge of ${TARGET} gives up what may be the fork's. Shall it go? ${item} (its own)`,
     });
     expect(held["gated"]).toBeUndefined();
+  });
+
+  it("asks for a file of the fork's too that lies where upstream moved another", () => {
+    const one = joined();
+    one.git("checkout", "-q", "--detach", commits.start);
+    const start = commit(one, { "old.ts": "1\n2\n3\n4\n5\n", "moved.ts": "the fork's\n" });
+    one.git("checkout", "-q", "-");
+    noted(one, { start, dropped: { "moved.ts": "why" } });
+    one.put("verify", said([`moved.ts: ${SAYS.file}`]));
+    const why = `the merge gives up what may be the fork's: moved.ts: ${SAYS.file}`;
+    expect(gate(one)).toMatchObject({ ...HELD, why });
   });
 
   it("leaves what is upstream's alone to both reviewers, and tells of what was not taken", () => {
