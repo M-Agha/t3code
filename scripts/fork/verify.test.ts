@@ -333,6 +333,13 @@ describe("verify, in a repo of its own", () => {
       expect(detached.status, detached.out).toBe(0);
       expect(detached.out).toContain(push);
 
+      // A clone need not have a fork/main: origin's is asked all the same.
+      git("branch", "-qD", "fork/main");
+      const alone = verify(["--resume"]);
+      expect(alone.status, alone.out).toBe(0);
+      expect(alone.out).toContain(push);
+      git("branch", "-q", "fork/main", merged);
+
       // The files on disk are what runs, so another commit's name is refused and never checked out.
       NodeFS.writeFileSync(log, "");
       expect(refused("--head", "fork/main")).toContain(
@@ -490,13 +497,40 @@ describe("verify, in a repo of its own", () => {
         const verdict = stdout.indexOf("push: git push origin");
         expect(verdict).toBeGreaterThan(0);
         expect(stdout.indexOf("Could not remove ")).toBeGreaterThan(verdict);
-        expect(stdout).toMatch(/Could not remove [^\n]*-verify-6952 \([^\n]*locked/);
+        expect(stdout).toMatch(
+          /Could not remove [^\n]*-verify-6952 \([^]*?locked[^]*?: git worktree remove -f -f /,
+        );
         // The other one goes all the same.
         expect(git("worktree", "list").split("\n")).toHaveLength(2);
       },
       {
         upstream: {
           "pkgs/b/theirs.test.ts": 'it("never worked", "fail");\nit("locks", "locks");\n',
+        },
+      },
+    );
+  });
+  it("says to delete the folder itself where git has let go of a worktree it could not remove", () => {
+    mergedRepo(
+      ({ dir, verify }) => {
+        const left = NodePath.join(dir, "../work-verify-6952");
+        const stuck = NodePath.join(left, "node_modules/stuck");
+        try {
+          const { status, stdout } = verify([]);
+          expect(status, stdout).toBe(0);
+          expect(NodeFS.existsSync(stuck)).toBe(true);
+          expect(stdout).toMatch(
+            /Could not remove [^\n]*: git no longer lists it, so move or delete/,
+          );
+          expect(stdout).not.toContain("git worktree remove -f -f");
+          expect(verify(["--resume"]).status).toBe(0);
+        } finally {
+          NodeFS.chmodSync(stuck, 0o755);
+        }
+      },
+      {
+        upstream: {
+          "pkgs/b/theirs.test.ts": 'it("never worked", "fail");\nit("sticks", "sticks");\n',
         },
       },
     );
@@ -1194,9 +1228,9 @@ describe("verify, with GitHub's run of the commit", () => {
         const { status, out } = verify([]);
         expect(status, out).toBe(0);
         expect(out).toContain("https://github.com/someone/fork/actions/runs/7");
-        // The two run side by side.
-        expect(logged(log).toSorted()).toEqual([
-          "check",
+        // The two run side by side, so either can log first.
+        expect(logged(log)[0]).toBe("check");
+        expect(logged(log).slice(1).toSorted()).toEqual([
           `run b pkgs/b/b.test.ts ${mac}`,
           `run root ${stray}`,
         ]);

@@ -362,6 +362,7 @@ reasons are the ones they accepted.
 | `(fork) verify: a run whose checkout changed is never saved, and cannot be resumed`                   | Merging upstream, step 5      |
 | `(fork) verify: HEAD is held to what landed on fork/main and was merged in after the target`          | Merging upstream, step 5      |
 | `(fork) verify: two titles that fit one name keep a file from GitHub's run of the old head`           | Merging upstream, step 5      |
+| `(fork) plan, merge and verify: the smaller findings of the fixes' first review`                      | Merging upstream              |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -5811,7 +5812,7 @@ script can; run it with node under the target's Node. Its `USAGE` line names the
 - `preview` reads only: the files a merge would stop on now, each with its seam's lines in this file,
   and those mergiraf merges alone. With no flags it tries `upstream/main` as last fetched.
 - `merge` makes the merge commit, or stops with git's own conflict state (step 2).
-- `verify` checks the merged `fork/main` and ends with the push command (step 5).
+- `verify` checks the commit that is checked out and names it in the push command (step 5).
 - `surface` lists the upstream files the fork edits, and counts the conflicts its present shape has
   with ten past Nightlies. `surface --check`, which `verify` runs, fails when that count is above
   `CEILING` (`scripts/fork/surface.ts`). The count belongs to one base tag, so each upgrade records
@@ -6439,11 +6440,11 @@ it fails instead. The steps below are what the script encodes and what stays a p
      `git log -S '<text>'` does not see a line changed inside a merge commit: add `--remerge-diff`.
      `git blame` names the merge.
 5. **Check:** with everything committed, push the commit to a branch of its own,
-   `git push origin fork/main:refs/heads/upgrade/<n>`, where the fork's own test run
+   `git push origin HEAD:refs/heads/upgrade/<n>`, where the fork's own test run
    (`.github/workflows/fork-tests.yml`, through `scripts/fork/ci-tests.sh`) takes about 8 minutes;
    `ci.yml` never runs on a push to `fork/main`. Then run
    `node scripts/fork/upstream-sync.ts verify --target <tag>` with that commit checked out, on any
-   branch or none. The commit it tested is the commit its last line names for the push, and nothing
+   branch or none. The commit it tested is the one its line "Build with …" names for the push, and nothing
    that `fork/main` has, here or at origin, is missing from it: it fetches origin's first, and refuses
    when that fails. `--head <ref>` only asserts which commit is checked out. It must exit 0. Push and run it again
    after each fix, and delete the branch once `fork/main` is pushed

@@ -434,8 +434,9 @@ describe("running side by side", () => {
     expect(shards(9)).toEqual([1, 2, 3, 4].map((at) => `--shard=${at}/4`));
   });
   it("puts what no package runs beside the packages, one file at a time in each of four at most", () => {
+    const packageOf = (file: string) => (file.startsWith("a/") ? "a" : null);
     const files = ["a/1.test.ts", "docs/2.test.ts", "docs/3.test.ts"];
-    const units = macUnits({}, files, (file) => (file.startsWith("a/") ? "a" : null), "/repo");
+    const units = macUnits({}, files, packageOf, "/repo");
     const loose = ["--maxWorkers=1", "/repo/docs/2.test.ts", "/repo/docs/3.test.ts"];
     expect(units).toEqual([
       expect.objectContaining({ pkg: "a", args: ["/repo/a/1.test.ts"] }),
@@ -453,6 +454,8 @@ describe("running side by side", () => {
       },
     ]);
     expect(macUnits({}, ["a/1.test.ts"], () => "a", "/repo")).toHaveLength(1);
+    const nine = Array.from({ length: 9 }, (_, at) => `docs/${at}.test.ts`);
+    expect(macUnits({}, nine, packageOf, "/repo")).toHaveLength(4);
   });
   it("never has more at once than its slots, and runs one that wants more than there are alone", async () => {
     const running = new Set<string>();

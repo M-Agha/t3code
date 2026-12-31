@@ -308,6 +308,12 @@ if (args[0] === "i") {
         if (how === "hook") run.errors.push('in "group": Error: ' + title);
         // The target's worktree cannot be removed after.
         if (how === "locks" && at === " at the target") require("node:child_process").execFileSync("git", ["worktree", "lock", root]);
+        // Nor can a folder in it that nothing may be deleted from.
+        if (how === "sticks" && at === " at the target") {
+          const stuck = path.join(root, "node_modules/stuck");
+          fs.mkdirSync(path.join(stuck, "in"), { recursive: true });
+          fs.chmodSync(stuck, 0o555);
+        }
         // Someone commits in the checkout while its tests run.
         if (how === "commits") require("node:child_process").execFileSync("git", ["commit", "-q", "--allow-empty", "-m", "meanwhile"]);
         // Or edits a tracked file there, puts all back, or adds a file, and commits nothing.

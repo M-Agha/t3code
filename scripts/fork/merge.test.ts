@@ -149,22 +149,29 @@ describe("merge, in a repo of its own", () => {
     );
   });
   it("commits a merge that conflicts nowhere, never fast-forwarding, and names what mergiraf solved", () => {
-    forkRepo(({ dir, git, sync }) => {
-      const before = git("rev-parse", "HEAD");
-      const { status, out } = sync(["merge", "--target", NEW], { MERGIRAF: fakeMergiraf(dir) });
-      expect(status, out).toBe(0);
-      expect(git("rev-parse", "HEAD^1")).toBe(before);
-      expect(git("log", "-1", "--format=%s")).toBe(`(fork) merge upstream ${NEW}`);
-      expect(out).toContain("Merged by mergiraf alone");
-      expect(out).not.toContain("does not start");
-      expect(out).toContain("  a.ts (FORK.md:2)");
-      expect(out).toContain("Then: vp i, then `vp run check --no-fmt a.ts` (mergiraf wrote this");
-      expect(out).toContain(`git reset --hard ${before}`);
-      // Nothing of the driver stays behind, nor does the branch move twice.
-      expect(git("config", "--local", "--list")).not.toContain("mergiraf");
-      expect(git("status", "--porcelain")).toBe("");
-      expect(sync(["merge", "--target", NEW]).out).toContain("tags the same commit");
-    });
+    const route = "routes/_chat.$id.tsx";
+    const three = (one: string) => ({ [route]: `${one}\n`, "own.json": `${one}\n` });
+    forkRepo(
+      ({ dir, git, sync }) => {
+        const before = git("rev-parse", "HEAD");
+        const { status, out } = sync(["merge", "--target", NEW], { MERGIRAF: fakeMergiraf(dir) });
+        expect(status, out).toBe(0);
+        expect(git("rev-parse", "HEAD^1")).toBe(before);
+        expect(git("log", "-1", "--format=%s")).toBe(`(fork) merge upstream ${NEW}`);
+        expect(out).toContain("Merged by mergiraf alone");
+        expect(out).not.toContain("does not start");
+        expect(out).toContain("  a.ts (FORK.md:2)");
+        expect(out).toContain(
+          `Then: vp i, then \`vp run check --no-fmt 'a.ts' '${route}'\` (mergiraf wrote these`,
+        );
+        expect(out).toContain(`git reset --hard ${before}`);
+        // Nothing of the driver stays behind, nor does the branch move twice.
+        expect(git("config", "--local", "--list")).not.toContain("mergiraf");
+        expect(git("status", "--porcelain")).toBe("");
+        expect(sync(["merge", "--target", NEW]).out).toContain("tags the same commit");
+      },
+      { upstream: three("one"), fork: three("fork"), next: three("theirs") },
+    );
   });
   it("moves FORK.md's line on the Nightly the fork sits on, in the merge commit itself", () => {
     const migrations = "apps/server/src/persistence/Migrations";
@@ -229,7 +236,7 @@ describe("merge, in a repo of its own", () => {
           );
           expect(out).toContain(`it writes ${TREE} again: commit that`);
           // It wrote all of a.ts but the marks; the generated file is not its.
-          expect(out.includes("`vp run check --no-fmt a.ts`")).toBe("MERGIRAF" in env);
+          expect(out.includes("`vp run check --no-fmt 'a.ts'`")).toBe("MERGIRAF" in env);
           git("merge", "--abort");
           expect(git("rev-parse", "HEAD")).toBe(before);
         }

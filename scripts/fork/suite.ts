@@ -656,10 +656,14 @@ export const worktrees = (all: ReadonlyArray<Elsewhere>): Worktrees => {
     close: () => {
       for (const dir of new Set([...opened, ...leftovers.map(({ dir }) => dir)])) {
         const { status, stderr } = gitRun("worktree", "remove", "--force", dir);
-        if (status !== 0)
-          console.log(
-            `\nCould not remove ${dir} (${stderr.trim()}). That changes nothing above; it is yours to remove: git worktree remove -f -f ${dir}`,
-          );
+        if (status === 0) continue;
+        // One it could not delete whole is off git's list all the same, and no git command removes it.
+        const way = isBeside(dir)
+          ? `git worktree remove -f -f ${dir}`
+          : "git no longer lists it, so move or delete the folder itself, or the next verify stops at it";
+        console.log(
+          `\nCould not remove ${dir} (${stderr.trim()}). That changes nothing above; it is yours to remove: ${way}`,
+        );
       }
       opened.clear();
     },

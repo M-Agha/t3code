@@ -1006,7 +1006,7 @@ export const plan = (
         );
       else
         item(
-          `${label}: ${someOf(facts)}. Read what its \`${MIGRATIONS_FILE}\` does at startup with these (FORK.md step 1).`,
+          `${label}: ${facts.join("; ")}. Read what its \`${MIGRATIONS_FILE}\` does at startup with these (FORK.md step 1).`,
         );
     }
     // The Nightly falls back to the database the fork at the target leaves, not today's.
@@ -1014,7 +1014,7 @@ export const plan = (
       const after = ledgerFacts(nightlyManifest, ledgerAfter(ledger, manifestTarget));
       if (after.length > 0)
         item(
-          `once the fork runs ${target}'s migrations, the installed Nightly ${nightly}: ${someOf(after)}. Read what its \`${MIGRATIONS_FILE}\` does at startup with these before falling back to it (FORK.md step 1).`,
+          `once the fork runs ${target}'s migrations, the installed Nightly ${nightly}: ${after.join("; ")}. Read what its \`${MIGRATIONS_FILE}\` does at startup with these before falling back to it (FORK.md step 1).`,
         );
       else
         say(
@@ -1266,7 +1266,7 @@ const merge = async (args: Args): Promise<void> => {
   const check =
     written.length === 0
       ? ""
-      : `then \`vp run check --no-fmt ${written.join(" ")}\` (mergiraf wrote ${written.length === 1 ? "this" : "these"}, and can lose an import without a conflict: 7058's useQueuedRunEdit.ts), `;
+      : `then \`vp run check --no-fmt ${written.map((path) => `'${path}'`).join(" ")}\` (mergiraf wrote ${written.length === 1 ? "this" : "these"}, and can lose an import without a conflict: 7058's useQueuedRunEdit.ts), `;
   const next = `Then: vp i, ${check}\`vp test list --filesOnly\` (it writes ${GENERATED.join(", ")} again: commit that), the fixes the merge needs as commits of their own, and node scripts/fork/upstream-sync.ts verify --target ${target}`;
   if (stopped) {
     const unmerged = unmergedFiles(
@@ -1332,6 +1332,8 @@ const verify = async (args: Args): Promise<void> => {
     head: git("rev-parse", "HEAD"),
     wanted,
     lacks: ["refs/heads/fork/main", "refs/remotes/origin/fork/main"]
+      // A clone need not have a fork/main of its own.
+      .filter((ref) => gitTry("rev-parse", "--verify", "--quiet", ref) !== null)
       .filter((ref) => git("rev-list", "--count", `HEAD..${ref}`) !== "0")
       .map((ref) => ref.replace(/^refs\/(?:heads|remotes)\//, "")),
   });
