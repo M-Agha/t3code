@@ -7,6 +7,7 @@ import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
+import * as NodeURL from "node:url";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
@@ -123,7 +124,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")("the trial of 
 
   /** The script, or a copy of it with one thing changed. */
   const scriptWith = (good = "", bad = ""): string => {
-    const here = NodePath.join(import.meta.dirname, "trial.ts");
+    const here = NodeURL.fileURLToPath(new URL("./trial.ts", import.meta.url));
     if (good === "") return here;
     const source = NodeFS.readFileSync(here, "utf8");
     expect(source.split(good)).toHaveLength(2);
