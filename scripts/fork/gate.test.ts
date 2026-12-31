@@ -627,16 +627,22 @@ describe("the gate and verify", () => {
       NodeFS.rmSync(NodePath.join(one.home, "ran"), { force: true });
       return gate(one);
     };
-    for (const text of [
-      said([gone, `b.ts: ${SAYS.file}`]).replace(SAYS.sorted, "== The tests, sorted"),
-      said([gone, `b.ts: ${SAYS.file}`]).replace(SAYS.accepted, "== Meant to go"),
-      said([gone]),
+    const unknown = "verify passed, but does not say in words known here what the merge gives up";
+    for (const [text, by] of [
+      [said([gone, `b.ts: ${SAYS.file}`]).replace(SAYS.sorted, "== The tests, sorted"), ""],
+      [
+        said([gone, `b.ts: ${SAYS.file}`]).replace(SAYS.accepted, "== Meant to go"),
+        " by the name a.ts, b.ts",
+      ],
+      [said([gone]), " by the name b.ts"],
+      // As many as were named, of another file.
+      [said([gone, `b.tsx: ${SAYS.file}`]), " by the name b.ts"],
       // Another name than the one that is missing, and one that a test printed.
-      `${idle}'b.ts'.\n${said([gone])}${idle}'c.ts'.`,
-    ])
+      [`${idle}'b.ts'.\n${said([gone])}${idle}'c.ts'.`, " by the name b.ts"],
+    ] as const)
       expect(gateOn(text)).toMatchObject({
         ...HELD,
-        why: `verify passed, but does not say in words known here what the merge gives up (${one.night}/verify.txt)`,
+        why: `${unknown}${by} (${one.night}/verify.txt)`,
       });
     // Nothing was named, and the clone's own words are still not known.
     noted(one, { dropped: {} });
@@ -647,6 +653,18 @@ describe("the gate and verify", () => {
     expect(gateOn(passes)).toMatchObject({
       state: "running",
       losses: [{ item: gone, why: "why" }],
+    });
+    // The first agent named all of a `describe`, and the one that mended it a test that is still gone.
+    const [test, all] = ["a.ts::sums > adds\n2", "a.ts::sums"];
+    noted(one, { dropped: { [all]: "first", [test]: "second" } });
+    const item = `${test}: ${SAYS.title}`;
+    expect(gateOn(said([item]))).toMatchObject({
+      question: expect.stringMatching(/ \(first second\)$/),
+    });
+    noted(one, { dropped: { [all]: "first", "a.ts::says": "second" } });
+    expect(gateOn(said([item]))).toMatchObject({
+      ...HELD,
+      why: `${unknown} by the name a.ts::says (${one.night}/verify.txt)`,
     });
   });
 
@@ -664,9 +682,18 @@ describe("the gate and verify", () => {
     ["a file that neither side has", `gone.ts: ${SAYS.stopped}`],
     ["words that are not known here", "a.ts: it is gone"],
     ["a test that is named as a job", `a.ts::says: ${SAYS.job} failed: no`],
-  ])("asks the owner before anything goes that may be the fork's: %s", (_, item) => {
-    const one = joined({ dropped: { "a.ts": "its  own", [item.split(/::|: /)[0]!]: "its  own" } });
-    one.put("verify", said([`a.ts: ${SAYS.file}`, item]));
+    ["a test with a name of its own for it", `a.ts::says: ${SAYS.change}`],
+    ["an error in words that are known here", `b: an error that names no file: ${SAYS.change}`],
+    ["one of two lines, the first of them such", `a.ts: ${SAYS.change}\nand more`],
+    [
+      "a test whose name has such a line",
+      `a.ts::says: ${SAYS.title}\n2: it passed before the merge`,
+    ],
+  ])("asks the owner before anything goes that may be the fork's: %s", (_, raw) => {
+    const at = raw.includes("::") ? raw.lastIndexOf(": ") : raw.indexOf(": ");
+    const one = joined({ dropped: { "a.ts": "its  own", [raw.slice(0, at)]: "its  own" } });
+    one.put("verify", said([`a.ts: ${SAYS.file}`, raw]));
+    const item = raw.replaceAll("\n", " ");
     const held = gate(one);
     expect(held).toMatchObject({
       ...HELD,
@@ -689,7 +716,12 @@ describe("the gate and verify", () => {
 
   it("leaves what is upstream's alone to both reviewers, and tells of what was not taken", () => {
     const one = joined({
-      dropped: { "a.ts": "upstream moved it", "vite.config.ts": "ours", "Server 1": "no runner" },
+      dropped: {
+        "a.ts": "upstream moved it",
+        "a.ts::sums": "upstream moved it",
+        "vite.config.ts": "ours",
+        "Server 1": "no runner",
+      },
     });
     const theirs = [
       `a.ts: ${SAYS.file}`,

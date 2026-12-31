@@ -7,7 +7,7 @@ import * as NodePath from "node:path";
 
 import { readCi } from "./ci.ts";
 import { clean, requireHook } from "./clone.ts";
-import { SAYS } from "./losses.ts";
+import { droppedBy, SAYS } from "./losses.ts";
 import { changedIn, movesOf, treeOf } from "./merges.ts";
 import { git, inClone, pause, PUSH, write } from "./nights.ts";
 import {
@@ -147,30 +147,39 @@ const decider = (base: string, start: string, target: string) => {
   const theirs = [SAYS.file, SAYS.title, SAYS.stopped, SAYS.otherwise, SAYS.onGitHub];
   const isJob = new RegExp(`^[^:]+: ${SAYS.job} `);
   return (item: string): "owner" | "reviewers" | "told" => {
-    const ends = (what: string) => item.endsWith(`: ${what}`);
-    if (ends(SAYS.change)) return "told";
+    // A test's name or an error can end in those words too: in a line of its own, or after more than a path.
+    if (item.includes("\n")) return "owner";
     const [path = ""] = item.split(/::|: /);
-    return isJob.test(item) || (theirs.some(ends) && isUpstreams(path)) ? "reviewers" : "owner";
+    if (item === `${path}: ${SAYS.change}`) return "told";
+    const isTheirs = theirs.some((what) => item.endsWith(`: ${what}`)) && isUpstreams(path);
+    return isJob.test(item) || isTheirs ? "reviewers" : "owner";
   };
+};
+/** Whether a name that was given to `--dropped` took an item of the list, by `verify`'s own rule. */
+const takes = (name: string, item: string): boolean => {
+  const [, path = "", test = "", what = ""] = /^(.+?)::([^]+): (.+)$/.exec(item) ?? [];
+  return item.startsWith(`${name}: `) || droppedBy([name]).test(path, test, what);
 };
 /**
  * What `verify` let pass by its name, with the agent's reason. The clone's `verify` is the merge's, and may
- * word it otherwise than this copy knows: held, where a list is not to be found, or has less than was named.
+ * word it otherwise than this copy knows: held, where a list or what a name took is not to be found.
  */
 const lossesOf = (said: string) => {
-  const names = Object.keys(made.dropped ?? {});
+  const given = Object.entries(made.dropped ?? {});
   const list = under(SAYS.accepted, said);
-  const items = [...list.matchAll(/^ {2}- \[ \] (.+)$/gm)].map(([, item = ""]) => {
-    const why = Object.entries(made.dropped ?? {}).flatMap(([given, reason]) =>
-      item.startsWith(`${given.split("::")[0]}:`) ? [reason] : [],
-    );
+  // As `todo` prints them: the later lines of an item stand further in.
+  const items = [...list.matchAll(/^ {2}- \[ \] (.+(?:\n {6}.*)*)$/gm)].map(([, text = ""]) => {
+    const item = text.replaceAll("\n      ", "\n");
+    const why = given.flatMap(([name, reason]) => (takes(name, item) ? [reason] : []));
     return { item, why: plain(why.join(" ")) || "no reason given" };
   });
   const idle = under(SAYS.idle, said);
-  const taken = names.filter((name) => !idle.includes(`'${name}'`));
-  if (list === "" || under(SAYS.sorted, said) === "" || items.length < taken.length)
+  const lost = given
+    .map(([name]) => name)
+    .filter((name) => !idle.includes(`'${name}'`) && !items.some(({ item }) => takes(name, item)));
+  if (list === "" || under(SAYS.sorted, said) === "" || lost.length > 0)
     hold(
-      `verify passed, but does not say in words known here what the merge gives up (${night}/verify.txt)`,
+      `verify passed, but does not say in words known here what the merge gives up${lost.length > 0 ? ` by the name ${lost.join(", ")}` : ""} (${night}/verify.txt)`,
     );
   return items;
 };
@@ -223,7 +232,7 @@ export const gate = (): void => {
   const [owners, told] = [of("owner"), of("told")];
   if (owners.length > 0)
     hold(
-      `the merge gives up what may be the fork's: ${owners.map(({ item }) => item).join("; ")}`,
+      `the merge gives up what may be the fork's: ${owners.map(({ item }) => plain(item)).join("; ")}`,
       `the merge of ${target} gives up what may be the fork's. Shall it go? ${named(owners)}`,
     );
   const counts = [...under(SAYS.sorted, its.said).matchAll(/^- ([1-9]\d* .+?)[:.,](?: |$)/gm)];
@@ -241,7 +250,7 @@ export const gate = (): void => {
 };
 
 const named = (losses: ReadonlyArray<Loss>): string =>
-  losses.map(({ item, why }) => `${item} (${why})`).join("; ");
+  losses.map(({ item, why }) => `${plain(item)} (${why})`).join("; ");
 /** What a reviewer gives back; `failed`: why it gave nothing. */
 interface Review {
   readonly reviewer: string;
