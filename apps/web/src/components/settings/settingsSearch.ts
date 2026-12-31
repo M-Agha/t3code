@@ -1,5 +1,6 @@
 import { HOSTED_APP_CHANNEL } from "~/branding";
 import { isElectron } from "~/env";
+import { IN_UPSTREAMS_APP } from "~/forkAppUpdates";
 import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/utils";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { STATIC_KEYBINDING_COMMANDS, type KeybindingCommand } from "@t3tools/contracts/keybindings";
@@ -2299,6 +2300,8 @@ export function settingsForThisPlatform(
   return items.filter(
     (item) =>
       (isElectron || item.desktopOnly !== true) &&
+      // Fork (FORK.md, "The official app"): About has neither row there.
+      !(IN_UPSTREAMS_APP && (item.id === "update-track" || item.id === "cli-command")) &&
       (item.phoneAlertsOnly !== true || showsPhoneAlertsRow()) &&
       (!item.releaseChannelOnly || isElectron || HOSTED_APP_CHANNEL !== null) &&
       (!item.macOnly || isMacPlatform(platform)) &&

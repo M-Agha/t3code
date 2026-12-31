@@ -42,6 +42,8 @@ import { environmentPresentations } from "~/state/presentation";
 import { ManagedControl } from "./ManagedPolicy";
 import { manualServerUpdateCommand } from "~/versionSkew";
 import { crossesReleaseTrack } from "@t3tools/shared/cliRelease";
+import { IN_UPSTREAMS_APP } from "../forkAppUpdates";
+import { OtherTrackNote } from "./settings/RunningAppNote";
 import { Button } from "./ui/button";
 import { toastManager } from "./ui/toast";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
@@ -87,6 +89,8 @@ function refusedCrossing(
 }
 
 function CrossTrackNote() {
+  // Fork (FORK.md, "The official app"): About has no such row in upstream's app.
+  if (IN_UPSTREAMS_APP) return <OtherTrackNote />;
   return (
     <span className="text-muted-foreground text-xs">
       <T>Switch tracks in About → Update track</T>

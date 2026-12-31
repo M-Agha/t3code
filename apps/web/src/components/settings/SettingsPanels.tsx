@@ -59,6 +59,8 @@ import {
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { TraitsPicker } from "../chat/TraitsPicker";
 import { isElectron } from "../../env";
+import { IN_UPSTREAMS_APP } from "../../forkAppUpdates";
+import { OfficialAppNote } from "./RunningAppNote";
 import { buildHostedChannelSelectionUrl, type HostedAppChannel } from "../../hostedPairing";
 import {
   readAppearanceModePreference,
@@ -2871,7 +2873,8 @@ export function AboutSettingsPanel() {
             }
           />
         ) : null}
-        {isElectron || HOSTED_APP_CHANNEL ? (
+        {/* Fork (FORK.md, "The official app"): upstream's app gets the version alone, as a browser does. */}
+        {(isElectron && !IN_UPSTREAMS_APP) || HOSTED_APP_CHANNEL ? (
           <AboutVersionSection />
         ) : (
           <>
@@ -2879,6 +2882,7 @@ export function AboutSettingsPanel() {
               id={setting("app-version").id}
               title={<AboutVersionTitle />}
               description={gt`Current version of the application.`}
+              {...(IN_UPSTREAMS_APP ? { description: <OfficialAppNote /> } : {})}
             />
           </>
         )}

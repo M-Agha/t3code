@@ -5,14 +5,14 @@ import { RunningAppNote } from "./RunningAppNote";
 
 it("names the running app, and these screens' version when it is another", async () => {
   const screensVersion = "0.1.19-fork.20261227.6872.1";
-  await using official = await render(
+  await using mixed = await render(
     <RunningAppNote
-      appName="T3 Code (Nightly)"
-      appVersion="0.1.19-nightly.20261227.6872"
+      appName="Tundra"
+      appVersion="0.1.19-fork.20261220.6700.1"
       screensVersion={screensVersion}
     />,
   );
-  expect(official.container.textContent).toBe(`T3 Code (Nightly), screens ${screensVersion}`);
+  expect(mixed.container.textContent).toBe(`Tundra, screens ${screensVersion}`);
   await using tundra = await render(
     <RunningAppNote appName="Tundra" appVersion={screensVersion} screensVersion={screensVersion} />,
   );

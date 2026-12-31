@@ -8,6 +8,8 @@ import { useRunningAppVersion } from "../../state/desktopUpdate";
 import { InlineButton } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { IN_UPSTREAMS_APP } from "../../forkAppUpdates";
+import { VersionButton } from "./forkVersion";
 import { RunningAppNote } from "./RunningAppNote";
 
 export function AboutVersionTitle() {
@@ -37,10 +39,11 @@ export function AboutVersionTitle() {
         <T>Version</T>
       </span>
       {/* Fork (FORK.md, "Tundra on the phone"): our version is longer than a phone is wide, so it wraps. */}
-      <code className="text-2xs font-medium break-all [--inline-button-text-align:start] [--inline-button-white-space:normal]">
+      <code className="text-2xs font-medium [--inline-button-text-align:start] [--inline-button-white-space:normal]">
         <SharedTooltipTrigger
           render={
             <InlineButton
+              render={<VersionButton version={version} copy={copyToClipboard} />}
               tone="muted"
               aria-label={gt`Copy version ${{ version }}`}
               onClick={() => copyToClipboard(version, undefined)}
@@ -55,7 +58,7 @@ export function AboutVersionTitle() {
           }
         />
       </code>
-      {isElectron ? (
+      {isElectron && !IN_UPSTREAMS_APP ? (
         <RunningAppNote
           appName={APP_DISPLAY_NAME}
           appVersion={version}

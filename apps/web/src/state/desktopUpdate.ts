@@ -7,6 +7,7 @@ import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-react";
+import { forkUpdateBridge } from "../forkAppUpdates";
 
 import { markedTextEnglish, type MarkedText } from "@t3tools/client-runtime/errors";
 
@@ -35,7 +36,9 @@ export class DesktopUpdateStateReadError extends Schema.TaggedError<DesktopUpdat
 }
 
 function getDesktopUpdateBridge(): DesktopUpdateBridge | undefined {
-  return typeof window === "undefined" ? undefined : window.desktopBridge;
+  // Fork (FORK.md, "The official app"): in upstream's app every reader sees its updates as off.
+  const bridge = typeof window === "undefined" ? undefined : window.desktopBridge;
+  return bridge && forkUpdateBridge(bridge);
 }
 
 function createDesktopUpdateStateAtom(getBridge: () => DesktopUpdateBridge | undefined) {

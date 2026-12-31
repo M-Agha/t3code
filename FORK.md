@@ -184,6 +184,7 @@ reasons are the ones they accepted.
 | `(fork) official app: the backup is cloned under a write lock, and a look counts for its own job`     | The official app              |
 | `(fork) official app: a look too old to stand is forgotten, and one without a log is none`            | The official app              |
 | `(fork) official app: the two swipes in the list of uses are read, and the app lacks nothing by them` | The official app              |
+| `(fork) official app: About says who updates it, and our screens offer no update of it`               | The official app              |
 | `(fork) phone: a sheet pulled open no longer restyles all it holds at every move`                     | Tundra on the phone           |
 | `(fork) tests: a pulled sheet's lift restyles the sheet alone too, and the run ends clean`            | Tundra on the phone           |
 | `(fork) phone: the finger's place has no type, so that no transition can take it`                     | Tundra on the phone           |
@@ -3560,6 +3561,17 @@ The work Mac stays on Tundra, so both ways must keep working.
 - **In the web app, on both:** the version line names the running app and its version
   (`RunningAppNote.tsx`), and no screen of ours offers "Restore bundled frontend"
   (`forkFrontendChoice.ts`), which would show upstream's screens; the app's menu still does.
+- **No update of the app from our screens:** it changes by our install alone. `forkAppUpdates.ts` tells
+  upstream's app by the name it gives itself (`IN_UPSTREAMS_APP`) and hands its update state on as
+  "updates are off", which upstream's own code then follows. About, the settings search, the failed
+  start's page (`bootError.ts`, by a check of its own: it may import nothing) and the note for a server
+  on the other track ask for themselves. A new place that reads or runs an update fails
+  `forkAppUpdates.test.ts` until it is off there too. About's `t3` row goes with it: the `t3` found
+  first is the fork's, and the row's advice is to remove it.
+- **The app still looks for updates by itself**, every hour. `updateChannel: latest` is what makes that
+  harmless: a Nightly refuses every Stable release until somebody confirms a track switch, and
+  `official.sh` notes any other value. On `nightly` it would download the next one by itself. The app's
+  menu keeps "Check for Updates", whose refusal names About's "Review", a row our screens no longer show.
 - **The way back:** `install.sh --back` opens Tundra when it is the build the server runs. Otherwise it
   changes nothing and prints the command: build Tundra, then `install.sh --tundra`, which leaves the
   official app only once Tundra is in place. One build back by hand: `~/.t3/fork-install/previous` holds
@@ -4313,7 +4325,8 @@ is not Safari: what only a device can show is in each item.
     steps outside each kind of exception, since the screens would also pass a rule that finds nothing.
   - _Settings._ Our version has 40 characters where upstream's has 28, and on a phone it ran past its card
     and made About scroll sideways (seen on the owner's phone). `AboutVersionTitle.tsx` lets it wrap,
-    so it can be read whole and tapped on either line; a wide screen shows it as upstream does. The
+    after a dot and never inside a number (`forkVersion.tsx`), so it can be read whole and tapped on either
+    line; a wide screen shows it as upstream does. The
     screens' build has a version of that length (`longVersion.ts`), and About is one of them. Every other
     section is opened once, 360 px wide with long names, for the sideways rule alone (`phoneCheck.ts`):
     more rules there would mostly judge upstream's rows. `UNSEEN` names the one that reaches past a box

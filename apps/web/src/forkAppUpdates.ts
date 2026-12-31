@@ -1,0 +1,46 @@
+// Fork-only (FORK.md, "The official app"). On the owner's Mac upstream's desktop app shows this
+// build as its custom frontend. Its updater would replace the app under screens and a server that
+// were not built for the new one, so there only the fork's own install changes it, and no screen of
+// ours offers an update of the app. Tundra, the browser and the phone keep upstream's behaviour.
+import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts/ipc";
+
+import { APP_BASE_NAME, APP_DISPLAY_NAME, APP_VERSION } from "./branding";
+import { WEB_APP_BASE_NAME } from "./branding.logic";
+
+type UpdateStateBridge = Pick<DesktopBridge, "getUpdateState" | "onUpdateState">;
+
+/** Known when the modules load: the app names itself, and upstream's is not Tundra. */
+export const IN_UPSTREAMS_APP: boolean = APP_BASE_NAME !== WEB_APP_BASE_NAME;
+
+/** The state upstream's own screens read as "this app cannot update itself". */
+const withoutUpdates = ({
+  trackMismatch: _trackMismatch,
+  notAppliedVersion: _notAppliedVersion,
+  ...state
+}: DesktopUpdateState): DesktopUpdateState => ({
+  ...state,
+  enabled: false,
+  status: "disabled",
+  availableVersion: null,
+  downloadedVersion: null,
+  releaseNotes: [],
+  omittedReleaseCount: 0,
+  downloadPercent: null,
+  message: null,
+  errorContext: null,
+  canRetry: false,
+});
+
+/** `bridge` as the screens may see it: in upstream's app, one whose updates are off. */
+export const forkUpdateBridge = (bridge: UpdateStateBridge): UpdateStateBridge =>
+  IN_UPSTREAMS_APP
+    ? {
+        getUpdateState: () => bridge.getUpdateState().then(withoutUpdates),
+        onUpdateState: (listener) =>
+          bridge.onUpdateState((state) => listener(withoutUpdates(state))),
+      }
+    : bridge;
+
+/** What "Copy version" copies: a report from upstream's app needs both versions. */
+export const versionToCopy = (appVersion: string): string =>
+  IN_UPSTREAMS_APP ? `${APP_DISPLAY_NAME} ${appVersion}, screens ${APP_VERSION}` : appVersion;

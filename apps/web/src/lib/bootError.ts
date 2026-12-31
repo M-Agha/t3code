@@ -133,6 +133,18 @@ function clientPlatform(bridge: DesktopBridge | undefined) {
   }
 }
 
+/**
+ * Fork: `IN_UPSTREAMS_APP` asked again, since this page must not need a module that may be what failed.
+ * An app that cannot say its name gets no offer either.
+ */
+function isUpstreamsApp(bridge: DesktopBridge) {
+  try {
+    return (bridge.getAppBranding()?.baseName ?? "Tundra") !== "Tundra";
+  } catch {
+    return true;
+  }
+}
+
 function readEnvironment(bridge: DesktopBridge | undefined): BootErrorEnvironment {
   const version = import.meta.env.APP_VERSION;
   return {
@@ -297,7 +309,9 @@ export function showBootError(error: unknown) {
   reload.addEventListener("click", () => window.location.reload());
   const update = element("button", { id: "boot-error-update", type: "button", hidden: true });
   const updateNote = element("p", { id: "boot-error-update-note", hidden: true });
-  if (bridge) mountUpdateButton(bridge, update, updateNote, announce);
+  // Fork (FORK.md, "The official app"): no update of upstream's app, nor a new copy of it below.
+  const offersApp = bridge && !isUpstreamsApp(bridge);
+  if (offersApp) mountUpdateButton(bridge, update, updateNote, announce);
 
   const command = element("code", { textContent: FALLBACK_TRIAGE_COMMAND });
   const copyCommand = element("button", {
@@ -365,7 +379,7 @@ export function showBootError(error: unknown) {
 
   const more = element("details", { open: isRepeatFailure(Date.now()) }, [
     element("summary", { textContent: "More options if it keeps failing" }),
-    ...(bridge
+    ...(offersApp
       ? [
           link(
             nightly ? `${DOWNLOAD_URL}?channel=nightly` : DOWNLOAD_URL,
