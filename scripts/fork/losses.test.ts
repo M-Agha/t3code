@@ -218,6 +218,24 @@ describe("verify fails on what a merge lost, before the suite", () => {
       },
     );
   });
+  it("names upstream's test gone from a file the fork had moved", () => {
+    const [was, is] = ["pkgs/a/was.test.ts", "pkgs/a/is.test.ts"];
+    const five = [1, 2, 3, 4, 5].map((at) => `it("test ${at}", "pass");\n`).join("");
+    mergedRepo(
+      ({ commit, verify }) => {
+        commit("(fork) loses one", { [is]: `${five}// The fork's.\n` });
+        const { status, out } = verify([]);
+        expect(status, out).toBe(1);
+        expect(out).toContain(`  - [ ] ${is}::upstream's\n`);
+      },
+      {
+        upstream: { [was]: five },
+        fork: { [is]: `${five}// The fork's.\n` },
+        forkDrops: [was],
+        next: { [was]: `it("upstream's", "pass");\n${five}` },
+      },
+    );
+  });
   it("names a file of the fork's own or upstream's that is gone, but not one a side had dropped or moved", () => {
     mergedRepo(
       ({ git, commit, verify }) => {
