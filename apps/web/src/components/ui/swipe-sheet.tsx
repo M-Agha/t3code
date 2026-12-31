@@ -16,7 +16,7 @@ import {
 import { countUse } from "~/forkUse";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { isEditableFocused } from "~/lib/editableFocus";
-import { focusRaisesKeyboardQuery } from "~/lib/focusKeyboard";
+import { focusOptions, focusRaisesKeyboardQuery } from "~/lib/focusKeyboard";
 import { cn } from "~/lib/utils";
 import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
 import {
@@ -130,12 +130,7 @@ function SwipePopup({
   const isUndecided = useSheetUndecided(side);
   const raisesKeyboard = useMediaQuery(focusRaisesKeyboardQuery());
   const before = useRef<{ element: Element | null; path: string } & ReturnType<typeof visibleSize>>(
-    {
-      element: null,
-      path: "",
-      width: 0,
-      height: 0,
-    },
+    { element: null, path: "", width: 0, height: 0 },
   );
   /**
    * What had the focus before, if anything had: Base UI goes on to whatever had it last. On a phone a
@@ -146,7 +141,13 @@ function SwipePopup({
     const active = document.activeElement;
     if (active !== document.body && !popup.current?.contains(active)) return false;
     if (!(element instanceof HTMLElement) || element === document.body) return false;
-    if (!raisesKeyboard || !isEditableFocused(element)) return element;
+    if (!raisesKeyboard || !isEditableFocused(element)) {
+      const options = focusOptions(element);
+      if (options.focusVisible !== false) return element;
+      // When Base UI would: until then the page behind the sheet takes no focus.
+      queueMicrotask(() => element.focus(options));
+      return false;
+    }
     const now = visibleSize();
     const wasTyping = now.width === width && now.height - height > KEYBOARD_HEIGHT;
     // By its area: the message box folds up meanwhile, and its text with it.

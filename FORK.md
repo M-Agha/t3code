@@ -250,6 +250,7 @@ reasons are the ones they accepted.
 | `(fork) measure: a phone's swipes are timed on a full production build before a review`               | Before a change goes out      |
 | `(fork) phone: the keyboard comes back only over the page it left, and no closed tab brings it`       | Tundra on the phone           |
 | `(fork) measure: a build deletes nothing, and a gesture that moved no sheet is no time`               | Before a change goes out      |
+| `(fork) phone: a sheet a finger opens or closes draws no focus ring`                                  | Tundra on the phone           |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -3961,11 +3962,18 @@ is not Safari: what only a device can show is in each item.
     lost control, here the sheet's own button, takes it in between. It is dropped once the page is
     another one: who picks a thread or Settings in the sheet came to read, and opening a thread never
     brings the keyboard up.
+  - No focus ring after a finger. The owner (2026-12-30), of the one on the first button of threads they
+    had swiped open: "Why do I see this purple focus when I swipe right?" A browser draws it where a
+    script gives the focus after any key, one of the on-screen keyboard too, until the next tap, and a
+    swipe is none. So where a finger came last, a closing sheet and an area of the workspace give the
+    focus with `focusVisible: false` (`focusOptions` in `lib/focusKeyboard.ts`). After a key it stays as
+    it was, but for one typed into a text field. The panel's button gets no focus back in either case:
+    the header leaves it out while the panel is open, and draws another.
 
-  An iPad with a mouse keeps upstream's way, but for the last rule. Tests: `ChatView.fork.browser.test.tsx`,
+  An iPad with a mouse keeps upstream's way, but for how a sheet that closes gives the focus back. Tests: `ChatView.fork.browser.test.tsx`,
   "…leaves the phone's keyboard down…" (each tab that has a text field, by the button and by a swipe),
   "with the message box open and the keyboard down…" (the owner's recording: each way to open and to
-  close), "…picked in the swiped threads…" and the cases after it, "when the swiped … close by…", "a page that is higher…" and "until the swiped … stay open…"; `workspaceFocus.fork.browser.test.ts`; and
+  close), "…picked in the swiped threads…" and the cases after it, "when the swiped … close by…", "a page that is higher…" and "until the swiped … stay open…", "…draw no focus ring" and the case after it; `workspaceFocus.fork.browser.test.ts`; and
   `swipe-sheet.browser.test.tsx`, "…opens with the focus on itself…". Device only: the keyboard itself, which
   a test stands in for by the page's height.
 
@@ -5429,7 +5437,7 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/web/src/components/chat/useFocusComposerOnThreadOpen.ts`; `focusRaisesKeyboard` in
        `focusActivePanelTerminal` (`apps/web/src/lib/terminalFocus.ts`, whose test stands in for the
        window it asks), and what `apps/web/src/lib/workspaceFocus.ts`
-       asks of `lib/focusKeyboard.ts` (nine marked places); `pointer-coarse`
+       asks of `lib/focusKeyboard.ts` (ten marked places); `pointer-coarse`
        classes in `apps/web/src/components/chat/ModelListRow.tsx` and
        `apps/web/src/components/pullRequest/ThreadPullRequestsPanel.tsx` (`PreviewRecentUrlCard.tsx`'s
        and `DiffCommentAnnotation.tsx`'s are upstream's own since 6872, `ProjectScriptsControl.tsx`'s

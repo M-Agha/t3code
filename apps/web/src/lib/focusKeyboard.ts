@@ -15,6 +15,27 @@ export const focusRaisesKeyboardQuery = (): string =>
 export const focusRaisesKeyboard = (view: Window = window): boolean =>
   view.matchMedia(focusRaisesKeyboardQuery()).matches;
 
+let isFingerLast = false;
+if (typeof document !== "undefined") {
+  const onPointer = ({ pointerType }: PointerEvent) => {
+    isFingerLast = pointerType === "touch";
+  };
+  // Not one typed into a text field: that may be the on-screen keyboard's.
+  const onKey = ({ target }: KeyboardEvent) => {
+    if (!isEditableFocused(target)) isFingerLast = false;
+  };
+  document.addEventListener("pointerdown", onPointer, { capture: true });
+  document.addEventListener("keydown", onKey, { capture: true });
+}
+/**
+ * How a script gives `target` the focus. A browser draws a ring around it after any key, one of the
+ * on-screen keyboard too, until the next tap; a swipe does not end that. A text field keeps its own.
+ */
+export const focusOptions = (target: HTMLElement): FocusOptions =>
+  isFingerLast && !isEditableFocused(target)
+    ? { preventScroll: true, focusVisible: false }
+    : { preventScroll: true };
+
 let isTyping = false;
 /** `run`, for someone who is typing: the areas it gives the focus to may bring the keyboard up. */
 export const whileTyping =

@@ -2993,6 +2993,73 @@ it("the panel closed by its own button leaves a phone's focus in the chat, at on
   expect(isRightPanelOpen(open.view.secondRef)).toBe(false);
 });
 
+/** What draws a focus ring. An area of the workspace does so by its mark alone (index.css). */
+const ringed = () =>
+  [...document.querySelectorAll<HTMLElement>(":focus-visible, [data-workspace-keyboard-focus]")]
+    .filter((element) =>
+      element.matches("[data-slot='sheet-popup'], [data-mobile]")
+        ? getComputedStyle(element).outlineStyle !== "none"
+        : element.hasAttribute("data-workspace-keyboard-focus") ||
+          !element.matches("[data-workspace-area], .messages-timeline-scroll"),
+    )
+    .map((element) => `${element.tagName} ${element.ariaLabel ?? element.className}`);
+
+// The owner (2026-12-30), of the ring on the first button of threads they had swiped open: "Why do I
+// see this purple focus when I swipe right?" A browser draws it for a focus given by a script once a
+// key was pressed, on the screen's keyboard too, until the next tap.
+it.each(
+  (["threads", "panel"] as const).flatMap((which) =>
+    (["its button", "a swipe"] as const).flatMap((how) =>
+      CLOSERS.map((close) => [which, how, close] as const),
+    ),
+  ),
+)("the %s opened by %s and closed by %s draw no focus ring", async (which, how, close) => {
+  await using open = await openMessageBox();
+  await userEvent.keyboard("a");
+  await act(() => open.box.element().blur());
+  await expect.element(open.box).not.toBeVisible();
+  await act(() => {
+    useRightPanelStore.getState().open(open.view.secondRef, "parked");
+    useRightPanelStore.getState().close(open.view.secondRef);
+  });
+  await openSheetBy[how](which);
+  await vi.waitFor(() => expect(openedSheet()?.contains(document.activeElement)).toBe(true));
+  await restingSheet();
+  const field = which === "threads" ? '[aria-label="Search threads"]' : "textarea";
+  await vi.waitFor(() => expect(openedSheet()!.querySelector(field)).toBeTruthy());
+  expect(ringed()).toEqual([]);
+  await tap(centreOf(openedSheet()!.querySelector(field)!));
+  await userEvent.keyboard("a{Backspace}");
+  await closeSheetBy[close](which, open.view);
+  await sheetGone();
+  expect(ringed()).toEqual([]);
+  // The panel's button is drawn anew: the header leaves it out while the panel has its own.
+  if (how === "its button" && which === "threads") {
+    expect(document.activeElement).toBe(document.querySelector(SHEET_BUTTON[which]));
+  }
+});
+
+it.each(["threads", "panel"] as const)(
+  "a key on their button that opens the %s still draws the focus ring",
+  async (which) => {
+    await using open = await openMessageBox();
+    const button = document.querySelector<HTMLElement>(SHEET_BUTTON[which])!;
+    button.focus();
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(openedSheet()?.contains(document.activeElement)).toBe(true));
+    await restingSheet();
+    if (which === "panel") {
+      // On the control in it that took the focus.
+      await vi.waitFor(() => expect(ringed()).toHaveLength(1));
+      return;
+    }
+    await closeSheetBy.Back(which, open.view);
+    await sheetGone();
+    expect(document.activeElement).toBe(button);
+    expect(ringed()).toHaveLength(1);
+  },
+);
+
 it("on a phone the threads closed by Back give the focus back to the button that opened them", async () => {
   await using open = await openMessageBox();
   const button = document.querySelector<HTMLElement>(SHEET_BUTTON.threads)!;

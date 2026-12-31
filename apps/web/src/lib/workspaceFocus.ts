@@ -3,7 +3,7 @@ import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { dismissContextMenu } from "../contextMenuFallback";
 import { useRightPanelStore } from "../rightPanelStore";
 import { threadPopoutWindow } from "../threadPopoutStore";
-import { focusTarget, raisesKeyboard, whileTyping } from "./focusKeyboard"; // Fork (Tundra on the phone)
+import { focusOptions, focusTarget, raisesKeyboard, whileTyping } from "./focusKeyboard"; // Fork (Tundra on the phone)
 import {
   isElementOfAnyWindow,
   isHTMLElementOfAnyWindow,
@@ -218,7 +218,7 @@ export function createWorkspaceFocusController(doc: Document) {
     ]);
     for (const target of targets) {
       if (!target || raisesKeyboard(target, area)) continue; // Fork: raisesKeyboard
-      target.focus({ preventScroll: true });
+      target.focus(focusOptions(target)); // Fork
       const root = target.getRootNode();
       const active = isShadowRootOfAnyWindow(root) ? root.activeElement : doc.activeElement;
       if (active === target || (active && target.contains(active))) {
