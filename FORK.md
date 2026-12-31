@@ -5446,7 +5446,7 @@ them locally from now on?").
    - The script stops, and names the gesture, where a sheet or the card does not come to rest, or where
      the browser's pictures do not show the sheet there within some two seconds.
    - **After a change to `measure.ts` or `recording.ts`, before its review:** on a Mac that does nothing
-     else, run it against a page with planted stops, some three minutes:
+     else, run it against a page with planted stops, some five minutes:
      `T3_FORK_MEASURED=1 vp test run scripts/fork/measure.test.ts`. A push does not: on a busy machine a
      real page draws late in more ways than a test can allow for. There made-up recordings test the
      numbers (`recording.test.ts`), and the browser that a gesture is made, traced and seen.
