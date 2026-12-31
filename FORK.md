@@ -327,6 +327,7 @@ reasons are the ones they accepted.
 | `(fork) workflows: review-rounds runs a change's review rounds, on trial`                             | The review rounds workflow    |
 | `(fork) test: a browser test's wait has five seconds where it names no limit`                         | Merging upstream              |
 | `(fork) measure: what the screen draws, under the finger and after the lift`                          | Before a change goes out      |
+| `(fork) measure: how long the sheet's edge stands still, and a finger that lifts on time`             | Before a change goes out      |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -5424,8 +5425,15 @@ them locally from now on?").
      `--only card` measures the gestures whose name starts so. Beside the page's thread it prints how
      often ChatView was drawn anew, and what the screen drew: the frames and the longest wait between
      two, under the finger and in the 400 ms after the lift. A long task on the page's thread is a hitch
-     only where that wait shows it. A short wait is no proof that the sheet itself moved: a frame says
-     that something did, so where it matters look at the pictures.
+     only where that wait shows it.
+   - **A glide is judged by the last number: how long the sheet's edge stood still**, under the finger
+     and after the lift. A frame says that something was drawn, this that the sheet moved. It is read
+     from the browser's pictures, in rounds of their own, since taking them holds a swipe up by about
+     a frame. It counts in steps of a picture, 17 ms, so 17 is a sheet that never stood still. `NaN`:
+     no picture saw it move.
+   - The script's finger lifts 8 ms after its last move. Until 2026-12-31 it first waited for the page
+     to answer its moves, rested about 35 ms for that at a quarter of the speed, and the sheet stood
+     still with it. Swipes measured before that do not compare with later ones.
    - The aim is 8.3 ms of the page's thread a frame (the owner's phone draws 120 a second under a
      finger), and the shortest time to the first frame: that one mounts what opens, and is felt as lag.
      A change stays only if it beats the spread the script prints.
