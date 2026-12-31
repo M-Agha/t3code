@@ -9,3 +9,16 @@ describe("isRelayTracingEnabled", () => {
     assert.isTrue(OtelEnvironment.isRelayTracingEnabled({}, { configuredTier: "minimal" }));
   });
 });
+
+describe("resolveTelemetryStatus", () => {
+  // Upstream's own cases run at its default, through otelEnvironment.fork.testkit.ts.
+  it("(fork) uses the saved choice, with Off as the default", () => {
+    const tierOf = (configuredTier?: "minimal" | "full") => {
+      const status = OtelEnvironment.resolveTelemetryStatus({ env: {}, configuredTier });
+      return [status.effectiveTier, status.lockDetail ?? null] as const;
+    };
+    assert.deepStrictEqual(tierOf(), ["off", null]);
+    assert.deepStrictEqual(tierOf("minimal"), ["minimal", null]);
+    assert.deepStrictEqual(tierOf("full"), ["full", null]);
+  });
+});

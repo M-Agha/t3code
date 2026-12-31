@@ -264,6 +264,7 @@ reasons are the ones they accepted.
 | `(fork) unread: Mark unread from here has a hook of its own, held to upstream's by a test`            | Mark unread from here         |
 | `(fork) early resume: a wrapper asks for upstream's resume, whose file is upstream's again`           | Early resume on room          |
 | `(fork) docs: one note under the title of each telemetry page, and upstream's text below`             | Telemetry off by default      |
+| `(fork) tests: upstream's telemetry default is checked as upstream wrote it, ours in our file`        | Telemetry off by default      |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -3272,9 +3273,9 @@ usage limits, MCP OAuth, speech and devices.
 - **Tests:** `apps/server/src/telemetry/AnalyticsService.fork.test.ts` "(fork) sends nothing with no
   saved level, and sends once opted in"; upstream's `AnalyticsService.test.ts` saves Minimal for its
   own cases, which assume it as the default (a case's own saved level wins);
-  `packages/shared/src/otelEnvironment.fork.test.ts` "(fork) is off with no saved level and no opt-in";
-  `packages/shared/src/otelEnvironment.test.ts` "uses the saved choice, with Off as the default", whose other cases run
-  opted in through `otelEnvironment.fork.testkit.ts`; `apps/server/src/serverSettings.test.ts`
+  `packages/shared/src/otelEnvironment.fork.test.ts` "(fork) is off with no saved level and no opt-in"
+  and "(fork) uses the saved choice, with Off as the default"; upstream's `otelEnvironment.test.ts` runs at
+  upstream's default through `otelEnvironment.fork.testkit.ts` (one import); `apps/server/src/serverSettings.test.ts`
   "reads telemetry as off from a settings file that exists but cannot be read" (a first run reads
   off); `apps/server/src/cloud/relayTracing.test.ts` "reports the server's relay tracing policy to
   clients" (with a saved level) and `relayTracing.fork.test.ts` "reports relay tracing off to clients

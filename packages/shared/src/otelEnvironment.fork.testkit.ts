@@ -8,3 +8,10 @@ export * from "./otelEnvironment.ts";
  */
 export const isRelayTracingEnabled: typeof OtelEnvironment.isRelayTracingEnabled = (env, options) =>
   OtelEnvironment.isRelayTracingEnabled({ T3CODE_TELEMETRY_ENABLED: "true", ...env }, options);
+
+/** Upstream's cases with no saved choice, at upstream's default. */
+export const resolveTelemetryStatus: typeof OtelEnvironment.resolveTelemetryStatus = (input) =>
+  OtelEnvironment.resolveTelemetryStatus({
+    ...input,
+    configuredTier: input.configuredTier ?? "minimal",
+  });
