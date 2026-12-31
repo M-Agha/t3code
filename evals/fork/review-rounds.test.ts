@@ -586,6 +586,31 @@ test("leaves a finding answered wrong to a re-review or the lead, never to the b
   expect(accepted.turn("report").prompt).toMatch(/for your ruling:\n- P1 .*wrong: wrong it/);
 });
 
+test("gives the lead a contested finding whole, with the builder's reason and the reviewer's", async () => {
+  const fault = finding("blocker", { scenario: "first line.\nsecond line.", fix: "all of it." });
+  const reason = `the caller holds the lock.\n${"evidence ".repeat(200)}end`;
+  const wrong = (ids: ReadonlyArray<string>) =>
+    ids.map((id) => ({ id, outcome: "wrong", note: reason }));
+  const first = (_: number, step: string) => report({ findings: opus(step) ? [fault] : [] });
+  const waiting = await play({
+    input: { stopAfterFixes: true },
+    review: first,
+    answers: wrong,
+  });
+  expect(waiting.turn("report").prompt).toContain(
+    `P1 [blocker] file:1: first line.\nsecond line. Fix: all of it. Outcome: wrong, OPEN: ${reason}`,
+  );
+  // Round 3 finds it open again and the run ends there, with no new answer from the builder.
+  const disputed = await play({
+    review: (round, step) => (round === 1 ? first(round, step) : report(STILL)),
+    answers: (ids, round) => (round === 1 ? answered("fixed")(ids) : wrong(ids)),
+  });
+  expect(disputed.result.result).toBe("change the approach");
+  expect(disputed.turn("report").prompt).toContain(
+    `still open: no evidence (the builder's last answer: wrong: ${reason})`,
+  );
+});
+
 test("counts an earlier finding the re-review does not mention as open", async () => {
   const { turn } = await play({
     review: (round, step) => (round === 1 ? TWO_ROUNDS(round, step) : report()),

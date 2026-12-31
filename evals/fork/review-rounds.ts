@@ -413,9 +413,10 @@ export default workflow(
         const open: Array<Entry> = [];
         const reopen = (entry: Entry, why: string) => {
           entry.open = true;
-          // The builder's last answer no longer describes it.
+          // Both sides stay in the note, so the lead can rule from the message alone.
+          entry.note = `still open: ${why} (the builder's last answer: ${entry.outcome ?? "none"}: ${entry.note})`;
+          // That answer no longer says how it stands.
           entry.outcome = undefined;
-          entry.note = `still open: ${why}`;
           open.push(entry);
         };
         const strays: Array<{ readonly by: string; readonly id: string; readonly why: string }> =
