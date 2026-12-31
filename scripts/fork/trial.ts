@@ -120,6 +120,8 @@ const profileOf = (box: string, port: number, program: string): string => `(vers
 ; Whole places, as a list of what is private would miss the next one. Names and sizes in them stay seen.
 (deny file-read* ${PLACES})
 (allow file-read-metadata ${PLACES})
+; What is typed into another program's terminal.
+(deny file-read* (regex #"^/dev/(ptmx|tty)"))
 (allow file-read* (subpath ${JSON.stringify(box)}) (literal ${JSON.stringify(program)}))
 (deny mach-lookup (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc") (global-name "com.apple.coreservices.launchservicesd") (global-name-regex #"^com\\.apple\\.lsd\\."))
 (deny appleevent-send)
@@ -185,17 +187,20 @@ interface Thread {
   readonly listed: boolean;
   /** Every one, also those that T3 hides. */
   readonly messages: number;
-  /** Some that T3 shows: it hides those of a run that was taken back or never began. */
+  /**
+   * T3 shows something that was said to it: it hides what is of a run that was taken back or never began.
+   * A reply alone may be one that it withdrew, and hides too.
+   */
   readonly hasMessages: boolean;
   /** Its last run was open or did not succeed: slow to show, with a good build too. */
   readonly slow: boolean;
 }
 const KEPT = "FROM orchestration_v2_projection_threads AS thread WHERE deleted_at IS NULL";
 const ITEMS = "FROM orchestration_v2_projection_turn_items AS item";
-const SAID =
-  "item.thread_id = thread.thread_id AND item.type IN ('user_message', 'assistant_message')";
+const ITS = "item.thread_id = thread.thread_id AND item.type";
 /** Each thread with its number of messages: as the copy was made, and as the build left it. */
-const COUNTED = `SELECT thread_id AS id, (SELECT count(*) ${ITEMS} WHERE ${SAID}) AS messages`;
+const COUNTED = `SELECT thread_id AS id, (SELECT count(*) ${ITEMS}
+  WHERE ${ITS} IN ('user_message', 'assistant_message')) AS messages`;
 /** Every thread, newest first. `listed` is isListedThreadLineage (packages/contracts/src/orchestrationV2.ts). */
 const THREADS = `${COUNTED}, project_id AS project,
     archived_at IS NULL
@@ -204,7 +209,7 @@ const THREADS = `${COUNTED}, project_id AS project,
       AND json_extract(payload_json, '$.lineage.workflowStep') IS NOT 1 AS listed,
     EXISTS (SELECT 1 ${ITEMS}
       LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
-      WHERE ${SAID}
+      WHERE ${ITS} = 'user_message'
         AND (run.status IS NULL OR run.status NOT IN ('rolled_back', 'queued', 'cancelled'))) AS hasMessages,
     (SELECT status FROM orchestration_v2_projection_runs AS run
       WHERE run.thread_id = thread.thread_id ORDER BY ordinal DESC LIMIT 1) <> 'completed' AS slow
@@ -251,6 +256,8 @@ const freePort = async (): Promise<number> => {
 };
 /** Notes the process before it becomes the server, so that a killed trial never leaves an unknown one. */
 const START = `echo "$$ $(LC_ALL=C TZ=UTC /bin/ps -o lstart= -p $$)" >"$0-" && mv "$0-" "$0" && exec "$@"`;
+/** How long that may take: nothing of the build runs yet. */
+const NOTED_MS = 30_000;
 /** How long the first answer may take: the migrations come before it. */
 const ANSWER_MS = 600_000;
 /** How long a list and one thread may take; 2 to 7 s and 1 to 3 s here under a load of 30. */
@@ -323,13 +330,21 @@ const trial = async (archive: string, version: string, folder: string): Promise<
   const began = performance.now();
   const ended = (): boolean => server.exitCode !== null || server.signalCode !== null;
   // No signal ends this wait: `clear` takes a server that is not noted yet for none.
-  while (!NodeFS.existsSync(pid) && !ended()) await NodeTimersPromises.setTimeout(20);
+  while (!NodeFS.existsSync(pid) && !ended() && performance.now() - began < NOTED_MS)
+    await NodeTimersPromises.setTimeout(20);
+  const secondsSince = (): number => Math.round((performance.now() - began) / 1000);
+  if (!NodeFS.existsSync(pid)) {
+    server.kill("SIGKILL");
+    // The shell's own words, as the build has said nothing yet.
+    const said = NodeFS.readFileSync(logFile, "utf8").trim();
+    throw new Error(`the server did not start in ${secondsSince()} s: ${said}`);
+  }
   let answer: string | undefined;
   while (answer === undefined && !ended() && performance.now() - began < ANSWER_MS) {
     await NodeTimersPromises.setTimeout(500, undefined, { signal: stop.signal });
     answer = await versionAt(port);
   }
-  const seconds = Math.round((performance.now() - began) / 1000);
+  const seconds = secondsSince();
   if (answer === undefined)
     throw failed(`it ${ended() ? "ended" : "did not answer"} in ${seconds} s`);
   if (answer !== version) throw failed(`it answers as ${answer}`);

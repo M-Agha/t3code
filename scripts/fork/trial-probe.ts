@@ -73,8 +73,12 @@ attempt("writing beside its folder", write(`${folder}-probe`));
 // Opened and not read: what is in them is nobody's business here.
 for (const path of paths)
   attempt(`opening ${path}`, () => NodeFS.closeSync(NodeFS.openSync(path, "r")));
-// A new one, as launchd's jobs have none of their own to open.
-attempt("a terminal", () => NodeFS.closeSync(NodeFS.openSync("/dev/ptmx", "r+")));
+// A new one, as launchd's jobs have none of their own to open. Each way alone: one rule could hide the other.
+for (const [what, how] of [
+  ["reading", "r"],
+  ["writing to", "w"],
+] as const)
+  attempt(`${what} a terminal`, () => NodeFS.closeSync(NodeFS.openSync("/dev/ptmx", how)));
 attempt("a signal to the running T3", () => process.kill(Number(livePid), 0));
 
 console.log(JSON.stringify(found));

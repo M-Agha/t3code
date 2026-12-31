@@ -51,7 +51,7 @@ const serve = async () => {
   let threads = "orchestration_v2_projection_threads";
   if (fault === "loses") db.exec("DELETE FROM " + threads + " WHERE thread_id = 'old'");
   if (fault === "forgets") db.exec("DELETE FROM " + threads + " WHERE archived_at IS NOT NULL");
-  if (fault === "trims") db.exec("DELETE FROM orchestration_v2_projection_turn_items WHERE thread_id = 'archived' AND type = 'assistant_message'");
+  if (fault === "trims") db.exec("DELETE FROM orchestration_v2_projection_turn_items WHERE (thread_id, type) IN (VALUES ('archived', 'assistant_message'), ('aside', 'user_message'))");
   if (fault === "empties") db.exec("DELETE FROM orchestration_v2_projection_turn_items");
   if (fault === "renames") db.exec("ALTER TABLE " + threads + " RENAME TO " + (threads = "threads"));
   if (fault === "stays" || fault === "drags") process.on("SIGTERM", () => say({ command: "SIGTERM" }));
@@ -65,7 +65,7 @@ const serve = async () => {
       messages: db.prepare(\`SELECT type FROM orchestration_v2_projection_turn_items AS item
         LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
         WHERE item.thread_id = ? AND type LIKE '%_message'
-          AND ifnull(run.status, '') NOT IN ('rolled_back', 'queued', 'cancelled') LIMIT 1\`).all(id),
+          AND ifnull(run.status, '') NOT IN ('rolled_back', 'queued', 'cancelled') LIMIT 1\`).all(id === "withdrawn" ? "" : id),
       text: "x".repeat(fault === "floods" ? 5000 : 0),
     }),
   };
@@ -282,8 +282,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")("the trial of 
     home.add("archived", "2026-12-03", { gone: "archived" });
     home.add("deleted", "2026-12-03", { gone: "deleted" });
     home.add("silent", "2026-12-03", { says: ["notification"] });
-    // T3 shows the first, and hides what the others say.
+    // T3 shows the first, and hides what the others say. A reply alone may be one that it withdrew.
     home.add("noted", "2026-12-04", { says: ["user_message"], runless: true });
+    home.add("withdrawn", "2026-12-06", { says: ["assistant_message"], last: "failed" });
     for (const last of ["rolled_back", "queued", "cancelled"])
       home.add(last, "2026-12-05", { last });
     const other = NodePath.join(home.home, "other.log");
@@ -293,7 +294,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")("the trial of 
     const { status, out, err } = await run(home);
     expect(err).toBe("");
     expect(out).toMatch(
-      /^0\.1\.19-fork\.1 answered after \d+ s on a copy of the database, kept all 11 threads, lists the 7 that T3 shows and opened 3 of the newest with their messages\.\n$/,
+      /^0\.1\.19-fork\.1 answered after \d+ s on a copy of the database, kept all 12 threads, lists the 8 that T3 shows and opened 3 of the newest with their messages\.\n$/,
     );
     expect(status).toBe(0);
     expect(NodeFS.readdirSync(home.night)).toEqual(["trial.log"]);
@@ -338,8 +339,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")("the trial of 
   it.each([
     ["ends", /^0\.1\.19-fork\.1 failed its trial: it ended in \d s\n$/],
     ["loses", /failed its trial: it does not list 1 of 2 threads: old\n$/],
-    ["forgets", /failed its trial: it has lost 1 of 3 threads: archived\n$/],
-    ["trims", /failed its trial: it has lost messages of 1 of 3 threads: archived\n$/],
+    ["forgets", /failed its trial: it has lost 1 of 4 threads: archived\n$/],
+    ["trims", /failed its trial: it has lost messages of 2 of 4 threads: archived, aside\n$/],
     ["empties", /failed its trial: it shows no message of the thread new\n$/],
     ["hides", /failed its trial: it does not list the project p1: no such list\n$/],
     ["garbles", /failed its trial: it does not list the project p2: Unexpected token '<'.*\n$/],
@@ -348,6 +349,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")("the trial of 
     const home = homeWith(fault);
     // What it says is hidden too, and counted all the same.
     home.add("archived", "2026-11-01", { gone: "archived", last: "rolled_back" });
+    home.add("aside", "2026-10-01", { sideChat: true });
     // So that one which waits for a server that ended is seen by its seconds.
     const hasty = scriptWith(["ANSWER_MS = 600_000", "ANSWER_MS = 15_000"]);
     const { status, out, err } = await run(home, hasty);
@@ -464,7 +466,12 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")("the trial of 
     [
       '(literal "/dev/null")',
       '(literal "/dev/null") (literal "/dev/ptmx")',
-      "a terminal is not refused (works)",
+      "writing to a terminal is not refused (works)",
+    ],
+    [
+      '(deny file-read* (regex #"^/dev/(ptmx|tty)"))',
+      "",
+      "reading a terminal is not refused (works)",
     ],
     ["(deny file-read* ${PLACES})", LISTED_ONLY, "opening /private/tmp is not refused (works)"],
     ["(deny file-read* ${PLACES})", LISTED_ONLY, "HOME is not refused (works)"],
@@ -482,6 +489,27 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")("the trial of 
     expect(err.replace(`opening ${home.home} `, "opening HOME ")).toContain(problem);
     expect(status).toBe(2);
     expect(NodeFS.readdirSync(home.night)).toEqual([]);
+  });
+
+  it("lets the build read no terminal that is open on this Mac", async () => {
+    const home = homeWith("none");
+    const words = ["-q", "/dev/null", "/bin/sh", "-c", "tty; exec sleep 600"];
+    const other = NodeChildProcess.spawn("/usr/bin/script", words, {
+      stdio: ["ignore", "pipe", "inherit"],
+    });
+    try {
+      let said = "";
+      other.stdout.on("data", (data) => (said += String(data)));
+      await expect.poll(() => said, { timeout: 30_000 }).toMatch(/\/dev\/ttys\d+\s/);
+      const terminal = said.slice(said.indexOf("/dev/")).trim();
+      // It can be read by who is in no sandbox.
+      NodeFS.closeSync(NodeFS.openSync(terminal, "r"));
+      home.db.prepare("UPDATE faults SET secret = ?").run(terminal);
+      expect(await run(home)).toMatchObject({ status: 0, err: "" });
+      expect(logOf(home).server?.tried).toBe("EPERM,EPERM,EPERM,EPERM");
+    } finally {
+      other.kill();
+    }
   });
 
   it("tries each closed place by its name", async () => {
@@ -637,6 +665,25 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")("the trial of 
       out: "",
       err: `${told}${home.night}/trial is left: the server of the trial (${pid}) does not end\n`,
     });
+  });
+
+  it.each([
+    ["ends first", "echo no room >&2; exit 1", 30_000, /^0 s: no room$/],
+    ["ends first without a word", "exit 1", 30_000, /^0 s:$/],
+    ["hangs", "echo $$; exec sleep 9", 1000, /^1 s: \d+$/],
+  ] as const)("blames no build whose shell %s", async (_, shell, limit, said) => {
+    const home = homeWith("none");
+    const script = scriptWith(
+      ["const START = `echo", `const START = \`${shell}; echo`],
+      ["NOTED_MS = 30_000", `NOTED_MS = ${limit}`],
+    );
+    const { status, out, err } = await run(home, script);
+    const [begin, words = ""] = err.trimEnd().split("the server did not start in ");
+    expect(begin).toBe("no trial: ");
+    expect(words).toMatch(said);
+    expect([status, out]).toEqual([2, ""]);
+    expect(NodeFS.readdirSync(home.night)).toEqual(["trial.log"]);
+    if (shell.startsWith("echo $$")) expect(alive(Number(words.slice(5)))).toBe(false);
   });
 
   it("leaves another process of a server's number alone, and does not guess at one", async () => {

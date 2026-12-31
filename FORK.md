@@ -322,6 +322,7 @@ reasons are the ones they accepted.
 | `(fork) changes: a revert in GitHub's form is paired, and no form of a link passes`                   | Merging upstream              |
 | `(fork) changes: a revert of a revert in GitHub's form leaves the first change in`                    | Merging upstream              |
 | `(fork) changes: a revert that quotes only a title is paired, and a refusal names the piece it met`   | Merging upstream              |
+| `(fork) trial: a server that never starts blames no build, and no terminal can be read`               | Merging upstream              |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -5551,20 +5552,22 @@ script can; run it with node under the target's Node. Its `USAGE` line names the
   listed twice: as taken back, and as new.
 - `scripts/fork/trial.ts <archive> <a night's folder in ~/.t3/fork-night>` starts a build on a clone of
   the running T3's database, before anything is stopped for it. It passes when the build answers with its
-  own version, lists every thread that T3 shows, shows a message of five of the newest that have one to
-  show, and no thread of the database is gone or has fewer messages than before, archived ones and
+  own version, lists every thread that T3 shows, shows a message of five of the newest that something was
+  said to, and no thread of the database is gone or has fewer messages than before, archived ones and
   subagents' included (their number is compared, not their words). Exit 0 with its line: passed. 3: the
-  build failed. Any other: no trial, which says nothing of the build. A thread that does not open in 30 s
-  is passed over, up to the 25th. If fewer than five open, it is the build's fault only where the last run
-  of those passed over had succeeded: after another, `thread show` is slow with a good build too.
+  build failed. Any other: no trial, which says nothing of the build; so ends one whose server did not
+  start in 30 s. A thread that does not open in 30 s is passed over, up to the 25th. If fewer than five
+  open, it is the build's fault only where the last run of those passed over had succeeded: after another,
+  `thread show` is slow with a good build too.
   - The build runs in a sandbox (`profileOf`), which alone keeps it from the owner's agents, phones and
     linked machines: the copy holds their queues as they were, and the one setting that the trial writes
     keeps it from the runs that a restart goes on with, no more. It starts no program, reaches its own
-    port only, writes only in its box, opens no terminal, and opens nothing in the home, in the temporary
-    folders and on other disks. `trial-probe.ts` first tries each of these, outside the sandbox too, and
-    one line off means no trial. The keychain service, LaunchServices and Apple events are refused too,
-    but not tried: a try could open a window on the owner's screen. The names and sizes of files stay
-    visible to it, and so do other places, such as `/Users/Shared`; none of it can leave but into the log.
+    port only, writes only in its box, can neither read a terminal nor write to one, and opens nothing in
+    the home, in the temporary folders and on other disks. `trial-probe.ts` first tries each of these,
+    outside the sandbox too, and one line off means no trial. The keychain service, LaunchServices and
+    Apple events are refused too, but not tried: a try could open a window on the owner's screen. The names
+    and sizes of files stay visible to it, and so do other places, such as `/Users/Shared`; none of it can
+    leave but into the log.
   - One trial runs at a time (`trial.lock`, SQLite's own lock, which ends with its process). SIGTERM,
     SIGINT and SIGHUP end one with its server and its copy; what it could not clear it names. One that was
     killed leaves both, and the next trial, of whichever night, ends the first and deletes the second.
