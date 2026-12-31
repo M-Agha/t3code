@@ -56,6 +56,8 @@ interface Commit {
   /** It ran before and does not now. */
   readonly gone: boolean;
   readonly subject: string;
+  /** Its own, the last in the brackets that end its subject; undefined: it has none. */
+  readonly number: string | undefined;
   /** What it says it takes back, each by its commit or its number. */
   readonly reverts: ReadonlyArray<string>;
   readonly files: ReadonlyArray<string>;
@@ -75,6 +77,11 @@ interface Changes {
 /** The brackets that end a subject: its own number in the last, and before it those that a revert names. */
 const ENDING = /(?: \((?:#\d+(?:, )?)+\))+$/;
 const numbersIn = (subject: string): string[] => ENDING.exec(subject)?.[0].match(/#\d+/g) ?? [];
+/** Those a revert takes back, and its own: also in GitHub's quotes, or one that stands before its words. */
+const namedIn = (subject: string): string[] => [
+  ...numbersIn(subject.replaceAll('"', "")),
+  ...(/(?<=^ revert(?:\([^)]*\))?!?: )#\d+(?= \()/i.exec(subject) ?? []),
+];
 const commitsOf = (range: string): Commit[] =>
   git(
     // The user's config must not quote a path, nor put a signature's check between two commits.
@@ -95,6 +102,7 @@ const commitsOf = (range: string): Commit[] =>
     .map((record) => {
       const [head = "", subject = "", body = "", files = ""] = record.split("\0");
       const shas = [...body.matchAll(/^ ?This reverts commit ([0-9a-f]{40})/gm)];
+      const number = numbersIn(subject).at(-1);
       return {
         sha: head.slice(1),
         gone: head.startsWith("<"),
@@ -103,8 +111,12 @@ const commitsOf = (range: string): Commit[] =>
           .trim()
           .replace(/^Revert "(?:\w+(\([^)]*\))?!?: )?(.*)"/, "revert$1: $2")
           .replace(/^Reapply "(.*)"/, "$1"),
+        number,
         reverts: /^ (?:\(fork\) )?revert\b/i.test(subject)
-          ? [...shas.map(([, sha = ""]) => sha), ...numbersIn(subject).slice(0, -1)]
+          ? [
+              ...shas.map(([, sha = ""]) => sha),
+              ...namedIn(subject).filter((named) => named !== number),
+            ]
           : [],
         files: lines(files.trim()),
       };
@@ -117,7 +129,7 @@ const undoneIn = (commits: ReadonlyArray<Commit>): Set<string> => {
   for (const { sha, reverts } of commits) {
     if (undone.has(sha)) continue;
     const found = reverts.map((name) =>
-      commits.find((one) => one.sha === name || numbersIn(one.subject).at(-1) === name),
+      commits.find((one) => one.sha === name || one.number === name),
     );
     for (const one of found) if (one !== undefined) undone.add(one.sha);
     // One of several from before the range: the revert is a change of its own too.
@@ -228,8 +240,11 @@ const pageOf = ({ title, all }: Changes): string =>
 
 /** A line's commits, in the brackets at its end: `… (d9936e98250, ebfba787919)`. */
 const CITED = / \(([0-9a-f]{7,40}(?:, [0-9a-f]{7,40})*)\)$/;
-/** What the words of a line may not hold: a link, an address, a commit that nobody looked up. */
-const FOREIGN = /\]\(|\/\/|\bwww\.|\([0-9a-f]{7,40}\b/i;
+/**
+ * What the words of a line may not hold: a link in any of Markdown's forms, a tag, an address, a commit
+ * that nobody looked up. The client takes `https:` without slashes too. Digits alone are a number.
+ */
+const FOREIGN = /\][(:[]|<|https?:|\/\/\S|\bwww\.|\w@\w|\((?=\d*[a-f])[0-9a-f]{7,40}\b/i;
 /** The heading over what an agent tried of the fork's own: no commit made that work. */
 const TRIED = "**Checked, still works**";
 /** A line in bold is no claim of its own, so these are all there are. */
@@ -347,4 +362,5 @@ const main = (): void => {
   if (problems.length > 0 || problem !== null) process.exitCode = 1;
 };
 
-if (import.meta.main) main();
+// Not `=== true`: a Node without it would do nothing and end with 0.
+if (import.meta.main !== false) main();

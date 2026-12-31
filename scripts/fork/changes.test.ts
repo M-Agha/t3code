@@ -92,6 +92,7 @@ it("lists every commit once, in the group that says what it is for the owner", (
       ["feat: a chart of the builds (#29)", "scripts/chart.ts"],
       ["feat(web): a pane for docs (#30)", "apps/web/src/components/docs/pane.tsx"],
       ["feat(server): agents ask first (#33)", "apps/server/src/prompts/system.md"],
+      ["feat(server): a helper it starts (#34)", "apps/server/scripts/helper.ts"],
     ]);
     // Signed commits, and a git that writes its check of each between two of them.
     const key = NodePath.join(repo.dir, "../key");
@@ -114,7 +115,7 @@ it("lists every commit once, in the group that says what it is for the owner", (
     });
     const { status, text, groups, listed } = read(repo).list(from, "fork/main");
     expect(groups).toEqual({
-      "New / the server": ["Agents ask first"],
+      "New / the server": ["A helper it starts", "Agents ask first"],
       "New / the app": ["A pane for docs"],
       "New / chat": ["Send a queued skill"],
       "Changed / general": ["Fix/clone url", "Upstream two"],
@@ -140,9 +141,10 @@ it("lists every commit once, in the group that says what it is for the owner", (
     expect(listed).toEqual(repo.git("rev-list", `${from}..fork/main`).split("\n").toSorted());
     expect(text).toBe(
       [
-        "T3 Code build 6952 (before: 6872): 21 changes from T3, 5 changes of our own",
+        "T3 Code build 6952 (before: 6872): 22 changes from T3, 5 changes of our own",
         "",
         "**New**",
+        `- A helper it starts (${link(repo, "(#34)")})`,
         `- Agents ask first (${link(repo, "(#33)")})`,
         `- A pane for docs (${link(repo, "(#30)")})`,
         `- Send a queued skill (${link(repo, "(#11)")})`,
@@ -204,6 +206,30 @@ it("tells of what a revert left, and marks a commit with its revert as a pair", 
   });
 });
 
+it("pairs a revert in GitHub's form, and one whose number stands first", () => {
+  forkRepo((repo) => {
+    const from = upgrade(repo, [
+      ["feat(web): quoted (#40)", "apps/web/src/a.ts"],
+      ['Revert "feat(web): quoted (#40)" (#41)', "apps/web/src/a2.ts"],
+      ["light mode (#4)", "apps/web/src/b.ts"],
+      ['Revert "light mode (#4)"', "apps/web/src/b2.ts"],
+      ["feat(web): first (#50)", "apps/web/src/c.ts"],
+      ["revert: #50 (the first one) (#51)", "apps/web/src/c2.ts"],
+      ["feat(web): still in (#60)", "apps/web/src/d.ts"],
+      ["revert(web): the hover change from #60 (#61)", "apps/web/src/d2.ts"],
+      ["revert: #60 left a gap (#62)", "apps/web/src/d3.ts"],
+    ]);
+    const { groups } = read(repo).list(from, "fork/main");
+    expect(groups).toMatchObject({
+      "New / the app": ["Still in"],
+      "Taken back / general": ["#60 left a gap"],
+      "Taken back / the app": ["The hover change from #60"],
+      "Added and taken back again / the app": ["First", "Quoted", "Quoted"],
+      "Added and taken back again / general": ["#50 (the first one)", "Light mode", "Light mode"],
+    });
+  });
+});
+
 it("reads a revert of a revert first, whatever the clock of its author said", () => {
   forkRepo((repo) => {
     const from = repo.git("rev-parse", "fork/main");
@@ -242,24 +268,31 @@ it("takes an agent's lines only when each names commits of the list, and counts 
       ["feat(chat): a queued skill (#11)", APP],
       ["fix(web): one (#12)", "apps/web/src/1.ts"],
       ["fix(web): two (#13)", "apps/web/src/2.ts"],
+      ["fix(web): three (#15)", "apps/web/src/4.ts"],
+      ["fix(web): four (#16)", "apps/web/src/5.ts"],
       ["fix(web): gone again (#14)", "apps/web/src/3.ts"],
       "revert",
     ]);
-    const [skill, one, two, undone] = ["(#11)", "(#12)", "(#13)", "gone again (#14)"].map(
-      (subject) => sha(repo, subject).slice(0, 11),
-    );
+    const [skill, one, two, three, four, undone] = [
+      "(#11)",
+      "(#12)",
+      "(#13)",
+      "(#15)",
+      "(#16)",
+      "gone again (#14)",
+    ].map((subject) => sha(repo, subject).slice(0, 11));
     const { summary } = read(repo);
     const good = summary(
       from,
       "fork/main",
-      `You will notice first: the cursor (one place) stays. (${one})\n\n**New**\n- Skills (${skill}, ${two})\n`,
+      `You will notice first: the cursor (one place) stays. (${one})\n\n**New**\n- Skills // of 2026: more (1000000 tokens) @ once (${[skill, one, two, three, four].join(", ")})\n`,
     );
     expect(good.stdout.split("\n").slice(1)).toEqual([
       "",
       `You will notice first: the cursor (one place) stays. (${link(repo, "(#12)")})`,
       "",
       "**New**",
-      `- Skills (${link(repo, "(#11)")}, ${link(repo, "(#13)")})`,
+      `- Skills // of 2026: more (1000000 tokens) @ once (${["(#11)", "(#12)", "(#13)", "(#15)", "(#16)"].map((subject) => link(repo, subject)).join(", ")})`,
       "",
       "**The rest, counted**",
       "- Changed: 1",
@@ -300,15 +333,23 @@ it("takes an agent's lines only when each names commits of the list, and counts 
       "- Your pins: //example.com",
       "- Your pins: www.example.com",
       "- [Your pins](x)",
+      "- ![Your pins][r]",
+      "- [r]: https:example.com/x.png",
+      "- [r]: data",
+      "- Your pins: https:example.com/x",
+      "- Your pins: <img src=x>",
+      "- Your pins: me@example.com",
+      "- Your pins, file://x",
       `- Your pins (${before})`,
     ];
-    expect(problems(...foreign.map((line) => `${line} (${two})`))).toEqual(
-      foreign.map((line) => `a link or a commit among the words of: ${line} (${two})`),
-    );
-    for (const line of foreign)
-      expect(problems("**Checked, still works**", line)).toEqual([
-        `a link or a commit among the words of: ${line}`,
-      ]);
+    const among = (line: string) => `a link or a commit among the words of: ${line}`;
+    const cited = foreign.map((line) => `${line} (${two})`);
+    expect(problems(...cited)).toEqual([...cited.map(among), "13 lines, and ten are the most"]);
+    expect(problems("**Checked, still works**", ...foreign)).toEqual([
+      ...foreign.map(among),
+      "13 lines, and ten are the most",
+      "12 lines under **Checked, still works**, and two are the most",
+    ]);
     expect(problems("**Checked, still works**", "- 1")).toEqual(["no words in: - 1"]);
   });
 });
@@ -436,5 +477,8 @@ it("calls the list incomplete when a commit is in no group, or in more than one"
       expect(html).toContain(`<p>This list is incomplete: ${problem}.</p>`);
       expect(status).toBe(1);
     }
+    // A Node that does not say which file it was started with: nothing done is no success.
+    repo.write(script, source.replace("import.meta.main", "undefined"));
+    expect(read(repo).run().status).toBe(2);
   });
 });
