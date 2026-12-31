@@ -2,7 +2,11 @@
 // through CDP, so the browser's own scrolling and pointer cancels take part.
 import { Fragment, type ReactNode, StrictMode, useState } from "react";
 import { expect, it, onTestFinished, vi } from "vite-plus/test";
-import { cdp, page } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
+
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
 
 import { act, render } from "../../../test/render";
 import {
@@ -11,8 +15,13 @@ import {
   emulateDevice,
   emulateIpadMouse,
   fingersDown,
+  isOnScreen,
+  isSheetClosed,
   PHONE,
+  reduceMotion,
+  sheetMotion,
   swipe,
+  tap,
   undoneByTestEnd,
 } from "../../../test/touchDevice";
 import appCss from "../../index.css?inline";
@@ -204,15 +213,16 @@ async function openPage(
     const middle = PHONE.width / 2;
     return swipe({ x: middle - dx / 2, y }, { x: middle + dx / 2, y: y + dy }, how);
   };
+  /** The open sheet, or the one a finger has pulled onto the screen: its owner hears only once it stays. */
   const popup = () =>
-    [...document.querySelectorAll<HTMLElement>('[data-slot="sheet-popup"]')].find((it) =>
-      it.hasAttribute("data-open"),
+    [...document.querySelectorAll<HTMLElement>('[data-slot="sheet-popup"]')].find(
+      (it) => it.hasAttribute("data-open") || isOnScreen(it),
     );
   return {
-    /** The sheets on the page, one still sliding out included. */
+    /** The sheets on the page, one still sliding out included: all but those closed and kept drawn. */
     shown: () =>
-      [...document.querySelectorAll('[data-slot="sheet-popup"]')].filter((it) =>
-        it.checkVisibility(),
+      [...document.querySelectorAll<HTMLElement>('[data-slot="sheet-popup"]')].filter(
+        (it) => !isSheetClosed(it),
       ),
     presses,
     part,
@@ -432,12 +442,126 @@ it.each([true, false])(
   "a sheet that sprang back opens by its button as ever (kept mounted: %s)",
   async (keepMounted) => {
     await using view = await openPage({ keepMounted });
+    // A sheet drawn ahead follows the finger without its owner: let go of, it was never open.
+    const sprung = keepMounted ? [] : ["open left", "close left"];
     await view.move("chat", 90, 0, { stepMs: 40 });
-    await vi.waitFor(() => expect(view.said()).toEqual(["open left", "close left"]));
+    await vi.waitFor(() => expect(view.said()).toEqual(sprung));
     await vi.waitFor(() => expect(view.shown()).toEqual([]));
     await view.press("open-left");
     await view.expectOpen();
-    expect(view.said()).toEqual(["open left", "close left", "open left"]);
+    expect(view.said()).toEqual([...sprung, "open left"]);
+  },
+);
+
+// Drawn ahead for a finger, a closed sheet is still as gone as one taken off the page.
+it("a closed sheet drawn ahead is out of reach of a key, of find-in-page and of a screen reader", async () => {
+  await using view = await openPage({
+    keepMounted: true,
+    content: <button type="button">Inside the sheet</button>,
+  });
+  const sheets = [...document.querySelectorAll<HTMLElement>('[data-slot="sheet-popup"]')];
+  expect(sheets).toHaveLength(2);
+  for (const sheet of sheets) {
+    expect(isSheetClosed(sheet)).toBe(true);
+    // No dialog to whoever looks for an open one.
+    expect(sheet.matches("[role], [aria-modal]")).toBe(false);
+  }
+  view.part("button").focus();
+  const stops = new Set<Element | null>();
+  for (let press = 0; press < 12; press += 1) {
+    await userEvent.keyboard("{Tab}");
+    stops.add(document.activeElement);
+  }
+  expect(stops.size).toBeGreaterThan(3);
+  expect([...stops].filter((stop) => stop?.closest('[data-slot="sheet-popup"]'))).toEqual([]);
+  // What find-in-page passes over: `inert`, as above, and nothing in it is drawn.
+  for (const sheet of sheets) expect(getComputedStyle(sheet).contentVisibility).toBe("hidden");
+  view.expectUntouched();
+});
+
+it("a sheet drawn ahead, caught on its glide back, goes on from where the finger finds it", async () => {
+  await using view = await openPage({ keepMounted: true, durationMs: 5000 });
+  const y = view.part("chat").getBoundingClientRect().bottom - 60;
+  await using hand = fingersDown();
+  const at = (x: number) => ({ id: 0, x, y });
+  // 6 px a step is no flick: let go short of the middle, the sheet glides back, for five seconds here.
+  await hand.put(at(60));
+  for (let x = 66; x <= 132; x += 6) await hand.move(at(x));
+  await vi.waitFor(() => expect(view.popup()).toBeDefined());
+  const pulled = view.drawn().right;
+  expect(pulled).toBeGreaterThan(50);
+  await hand.lift(at(132));
+  // Beside the sheet: on it, as on any sheet that still covers the page, a finger catches nothing.
+  await hand.put(at(200));
+  // Chrome keeps a finger's first 15 px to itself: the move past them is the one that decides.
+  for (const x of [208, 216]) await hand.move(at(x));
+  await vi.waitFor(() => expect(view.popup()!.getAnimations()).toEqual([]));
+  const caught = view.drawn().right;
+  // Not from the screen's edge, where a sheet at rest starts.
+  expect(caught).toBeGreaterThan(30);
+  expect(caught).toBeLessThanOrEqual(pulled);
+  await hand.move(at(246));
+  await vi.waitFor(() => expect(view.drawn().right).toBeCloseTo(caught + 30, 0));
+  await hand.lift(at(246));
+  // Never open: its owner heard of neither pull.
+  view.expectUntouched();
+});
+
+// A page left with its sheet open takes the sheet off: what was noted of that one is not the next one's.
+it("a sheet taken off the page while open leaves the next one there closed and asleep", async () => {
+  {
+    await using view = await openPage({ keepMounted: true });
+    await view.press("open-left");
+    await view.expectOpen();
+  }
+  await using view = await openPage({ keepMounted: true });
+  const box = view.part("chat").getBoundingClientRect();
+  // A finger that is no swipe wakes the sheets for its touch, and they rest again as it lifts.
+  await tap({ x: PHONE.width / 2, y: box.bottom - 60 });
+  await vi.waitFor(() => expect(view.shown()).toEqual([]));
+  for (const sheet of document.querySelectorAll('[data-slot="sheet-popup"]')) {
+    expect(getComputedStyle(sheet).contentVisibility).toBe("hidden");
+  }
+  view.expectUntouched();
+});
+
+// Either way the glide is over before its owner has opened the sheet, a frame after the lift.
+it.each([
+  ["whose glide is over at once", { durationMs: 1 }, false],
+  ["with reduced motion, which has no glide,", {}, true],
+] as const)(
+  "let go of open, a sheet drawn ahead %s stays put until it is open",
+  async (_, options, reduced) => {
+    if (reduced) await reduceMotion();
+    await using view = await openPage({ keepMounted: true, ...options });
+    const y = view.part("chat").getBoundingClientRect().bottom - 60;
+    await using hand = fingersDown();
+    const at = (x: number) => ({ id: 0, x, y });
+    await hand.put(at(60));
+    for (let x = 84; x <= 300; x += 24) await hand.move(at(x));
+    await vi.waitFor(() => expect(view.popup()).toBeDefined());
+    const sheet = view.popup()!;
+    const pulled = view.drawn().right;
+    expect(pulled).toBeGreaterThan(160);
+    // How it is drawn at each change to it from here until it is open and Base UI's opening is over.
+    const looks: Array<{ right: number; opacity: string }> = [];
+    const watching = new MutationObserver(() =>
+      looks.push({
+        right: sheet.getBoundingClientRect().right,
+        opacity: getComputedStyle(sheet).opacity,
+      }),
+    );
+    watching.observe(sheet, { attributes: true });
+    onTestFinished(() => watching.disconnect());
+    await hand.lift(at(300));
+    await vi.waitFor(() =>
+      expect(sheet.matches("[data-open]:not([data-starting-style])")).toBe(true),
+    );
+    expect(looks.length).toBeGreaterThan(1);
+    expect(Math.min(...looks.map((look) => look.right))).toBeGreaterThanOrEqual(pulled);
+    // Nor clear, as Base UI's own opening starts: the glide has ended, the sheet is still landing.
+    expect(new Set(looks.map((look) => look.opacity))).toEqual(new Set(["1"]));
+    expect(view.said()).toEqual(["open left", "opened left"]);
   },
 );
 
@@ -886,8 +1010,9 @@ it.each([true, false])(
     await view.move("chat", 240, 0, { stepMs: 8 });
     await vi.waitFor(() => expect(view.popup()!.getAnimations()).toHaveLength(0));
     await swipe({ x: 280, y: 500 }, { x: 40, y: 500 }, { stepMs: 8 });
-    // While it slides out it still covers the page.
+    // While it slides out it still covers the page, and its owner hears once it is out.
     await vi.waitFor(() => expect(view.shown()).toEqual([]));
+    await vi.waitFor(() => expect(view.said()).toContain("close left"));
     await view.move("chat", 240, 0, { stepMs: 8 });
     await vi.waitFor(() => {
       expect(view.popup()).toBeDefined();
@@ -906,16 +1031,14 @@ it.each([true, false])(
 
 it.each([
   ["reduced motion", {}, true],
+  // Its glide is a script's animation, which sends no `transitionrun`.
+  ["reduced motion and a sheet drawn ahead", { keepMounted: true }, true],
   ["panel animations off", { durationMs: 0 }, false],
 ] as const)("with %s it follows the finger", async (_, options, reduced) => {
   await using motion = undoneByTestEnd();
-  const media = (value: string) =>
-    cdp().send("Emulation.setEmulatedMedia", {
-      features: [{ name: "prefers-reduced-motion", value }],
-    });
-  if (reduced) await media("reduce");
-  motion.defer(async () => void (await media("")));
+  if (reduced) await reduceMotion();
   await using view = await openPage(options);
+  const moving = sheetMotion();
   const started = vi.fn();
   document.addEventListener("transitionrun", started);
   motion.defer(() => document.removeEventListener("transitionrun", started));
@@ -925,5 +1048,69 @@ it.each([
   });
   await vi.waitFor(() => expect(view.popup()!.getAnimations()).toHaveLength(0));
   expect(view.drawn().left).toBe(0);
-  if (reduced) expect(started).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(view.said()).toContain("opened left"));
+  if (!reduced) return;
+  expect(started).not.toHaveBeenCalled();
+  expect(moving.started()).toEqual([]);
+});
+
+it("with reduced motion a sheet drawn ahead opens by its button and closes by a swipe with no animation", async () => {
+  await reduceMotion();
+  await using view = await openPage({ keepMounted: true });
+  const moving = sheetMotion();
+  await view.press("open-left");
+  await view.expectOpen();
+  await swipe({ x: 280, y: 500 }, { x: 40, y: 500 }, { stepMs: 8 });
+  await vi.waitFor(() => expect(view.shown()).toEqual([]));
+  await vi.waitFor(() => expect(view.said()).toEqual(["open left", "close left"]));
+  expect(moving.started()).toEqual([]);
+});
+
+// The threads' sheet is given no length where "Panel animations" is on (sidebar.tsx).
+it('a sheet given no length of its own glides for the length of "Panel animations"', async () => {
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, panelAnimationDurationMs: 200 });
+  onTestFinished(() => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS));
+  await using view = await openPage({ keepMounted: true });
+  const moving = sheetMotion();
+  await view.press("open-left");
+  await view.expectOpen();
+  await swipe({ x: 280, y: 500 }, { x: 40, y: 500 }, { stepMs: 100 });
+  await vi.waitFor(() => expect(view.shown()).toEqual([]));
+  // In, by its button; out, by a slow finger, which hurries nothing.
+  expect(moving.glides().map((glide) => glide.effect!.getTiming().duration)).toEqual([200, 200]);
+});
+
+// What the owner felt as smooth: the sheet goes on at the speed it was let go of.
+it("let go of open fast, a sheet drawn ahead is there sooner than let go of slowly, each from where the finger left it", async () => {
+  const moving = sheetMotion();
+  const letGo = async (step: number) => {
+    await using view = await openPage({ keepMounted: true, durationMs: 2000 });
+    const y = view.part("chat").getBoundingClientRect().bottom - 60;
+    await using hand = fingersDown();
+    const at = (x: number) => ({ id: 0, x, y });
+    await hand.put(at(60));
+    // A step is 16 ms on the finger's own clock, whatever the machine does meanwhile.
+    for (let x = 60 + step; x <= 300; x += step) await hand.move(at(x));
+    await vi.waitFor(() => expect(view.popup()).toBeDefined());
+    const left = view.drawn().left;
+    await hand.lift(at(300));
+    const running = moving.glides().at(-1)!;
+    const glide = running.effect;
+    if (!(glide instanceof KeyframeEffect)) throw new Error("The glide has no keyframes.");
+    running.finish();
+    await view.expectOpen();
+    await vi.waitFor(() => expect(view.said()).toEqual(["open left", "opened left"]));
+    const [from, to] = glide
+      .getKeyframes()
+      .map((frame) => new DOMMatrix(String(frame.transform)).e);
+    return { left, from, to, duration: Number(glide.getTiming().duration) };
+  };
+  const slow = await letGo(12);
+  const fast = await letGo(40);
+  for (const pull of [slow, fast]) {
+    expect(pull.from).toBeCloseTo(pull.left, 0);
+    expect(pull.to).toBe(0);
+  }
+  expect(slow.duration).toBeLessThan(2000);
+  expect(fast.duration).toBeLessThan(slow.duration / 2);
 });

@@ -61,6 +61,7 @@ import { openCommandPalette } from "~/commandPaletteBus";
 import { useThreadUndoNotice } from "~/hooks/showThreadUndoNotice";
 import { UNDO_MS, usePressedActions } from "~/components/catchUp/pressedActions";
 import { armFreshSession, disarmFreshSession } from "~/components/chat/freshSessionArms";
+import { ChatRightPanel } from "~/components/chat/ChatRightPanel";
 import { useForkChatView } from "~/components/chat/useForkChatView";
 import { pendingDraftWork } from "~/components/chat/pendingDraftWork";
 import { useDecisionsPanelTab } from "~/components/chat/decisionsPanelTabStore";
@@ -102,9 +103,13 @@ import {
   emulateIpad,
   emulateMouseBesideTouch,
   IPAD_PORTRAIT,
+  isOnScreen,
+  isSheetClosed,
   isShown,
   longPress,
   PHONE,
+  reduceMotion,
+  sheetMotion,
   swipe,
   tap,
   undoneByTestEnd,
@@ -173,6 +178,8 @@ vi.mock(import("~/lib/imageCompression"), async (original) => {
 
 // A spy, for the cases of what ChatView gives the hook: it records each call and runs the real hook.
 vi.mock("~/components/chat/useForkChatView", { spy: true });
+// Fork (Tundra on the phone): how often the panel renders, for a closed one made ahead.
+vi.mock("~/components/chat/ChatRightPanel", { spy: true });
 
 /** The browser's own clipboard, with the page's leave to read it as given, until disposed. */
 async function clipboardAccess(setting: "granted" | "denied"): Promise<AsyncDisposable> {
@@ -1397,9 +1404,11 @@ const saveOtherMachine = (httpBaseUrl: string) =>
 
 /** Where the open sheet rests once it has slid in. */
 const restingSheet = async () => {
-  const sheet = document.querySelector(
-    '[data-slot="sheet-popup"][data-open], [data-mobile][data-open]',
-  )!;
+  const sheet = await vi.waitFor(() => {
+    const open = openedSheet();
+    expect(open).not.toBeNull();
+    return open!;
+  });
   await vi.waitFor(() => expect(sheet.getAnimations()).toHaveLength(0));
   return sheet.getBoundingClientRect();
 };
@@ -2349,10 +2358,11 @@ it("a swipe on a thread's row closes the phone's sidebar, opens nothing and drag
 });
 
 // Fork (FORK.md, "A swipe opens a sheet"): the same swipe backwards, anywhere on the page.
-const openedSheet = () =>
-  document.querySelector<HTMLElement>(
-    '[data-slot="sheet-popup"][data-open], [data-mobile][data-open]',
-  );
+/** Open, or drawn ahead and on the screen under a finger or a glide: its owner hears of it later. */
+function openedSheet() {
+  const sheets = document.querySelectorAll<HTMLElement>('[data-slot="sheet-popup"], [data-mobile]');
+  return [...sheets].find((sheet) => sheet.hasAttribute("data-open") || isOnScreen(sheet)) ?? null;
+}
 const sheetOpen = {
   threads: mobileSidebarOpen,
   panel: (view: { readonly secondRef: Parameters<typeof isRightPanelOpen>[0] }) =>
@@ -2702,14 +2712,23 @@ const closeSheetBy = {
 const CLOSERS = ["Back", "its button", "a swipe", "a tap beside it"] as const;
 /** Slid out and no longer drawn: whatever its closing asks to have the focus has got it by then. */
 const sheetGone = async () => {
-  const isDrawn = (sheet: Element) => sheet.checkVisibility();
-  await vi.waitFor(() =>
-    expect(
-      [...document.querySelectorAll('[data-slot="sheet-popup"], [data-mobile]')].some(isDrawn),
-    ).toBe(false),
-  );
+  const sheets = () =>
+    document.querySelectorAll<HTMLElement>('[data-slot="sheet-popup"], [data-mobile]');
+  await vi.waitFor(() => expect([...sheets()].every(isSheetClosed)).toBe(true));
   await chatAtRest();
 };
+
+/** The phone's closed panel once it is made ahead for a finger, a moment after the thread is at rest. */
+const panelMadeAhead = () =>
+  vi.waitFor(
+    () => {
+      const sheet = document.querySelector<HTMLElement>('[data-slot="sheet-popup"]');
+      expect(sheet?.hidden).toBe(false);
+      expect(isSheetClosed(sheet!)).toBe(true);
+      return sheet!;
+    },
+    { timeout: 5_000 },
+  );
 
 /** A second thread whose panel holds the Tracker, with the caret in its open message box. */
 async function openMessageBox() {
@@ -3119,6 +3138,160 @@ it("on a phone the threads closed by Back give the focus back to the button that
   expect(document.activeElement).toBe(button);
 });
 
+// Fork (FORK.md, "The sheets glide"): the chat renders with handlers made anew, and a closed panel
+// made ahead would render with it.
+it("what renders the chat, a key or its message box folding, renders nothing of the closed panel made ahead", async () => {
+  await using open = await openMessageBox();
+  await panelMadeAhead();
+  const panel = () => vi.mocked(ChatRightPanel).mock.calls.length;
+  const chat = () => vi.mocked(useForkChatView).mock.calls.length;
+  const before = { panel: panel(), chat: chat() };
+  // The thread's draft outlives a test: what an earlier one typed is in the box already.
+  const draft = open.box.element().textContent;
+  await userEvent.keyboard("abcdefghij");
+  await expect.element(open.box).toHaveTextContent(`${draft}abcdefghij`);
+  // A tap on the chat folds the box, one on the folded box opens it: the chat renders for each.
+  await tap({ x: 200, y: 300 });
+  const folded = await vi.waitFor(() => {
+    const box = document.querySelector("[data-chat-composer-mobile-collapsed=true]");
+    expect(box).not.toBeNull();
+    return box!;
+  });
+  await tap(centreOf(folded));
+  await expect.element(open.box).toHaveFocus();
+  expect(chat()).toBeGreaterThan(before.chat + 1);
+  expect(panel()).toBe(before.panel);
+});
+
+// A terminal starts work by being there, so none is made behind a closed panel. Its owner hears of
+// the close a frame after the glide starts, and the page takes fingers again from then.
+it("a terminal stays drawn while its panel glides out, whatever is tapped meanwhile, and is gone once that has closed", async () => {
+  // Its thread never comes to rest here: the panel is made by its button alone, and stays for its glide.
+  vi.stubGlobal("requestIdleCallback", () => 0);
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  using _styles = injectAppCss();
+  await using view = await openSecondThread(PHONE, { second: "thread-terminal-goes" });
+  using left = new DisposableStack();
+  left.defer(() => useRightPanelStore.getState().removeThread(view.secondRef));
+  await act(() => {
+    useRightPanelStore.getState().openTerminal(view.secondRef, "terminal-goes");
+    useRightPanelStore.getState().close(view.secondRef);
+  });
+  await chatAtRest();
+  await openSheetBy["its button"]("panel");
+  const sheet = await vi.waitFor(() => openedSheet()!);
+  await restingSheet();
+  await vi.waitFor(() => expect(sheet.querySelector("textarea")).toBeTruthy(), { timeout: 5_000 });
+  await view.back();
+  const glide = await vi.waitFor(() => {
+    const [moving] = sheet.getAnimations();
+    expect(moving).toBeDefined();
+    return moving!;
+  });
+  // Held near its end, where most of the page is free again.
+  glide.pause();
+  glide.currentTime = 300;
+  await vi.waitFor(() => expect(isRightPanelOpen(view.secondRef)).toBe(false));
+  await vi.waitFor(() => expect(sheet.hasAttribute("data-closed")).toBe(true));
+  await tap({ x: 60, y: 300 });
+  expect(sheet.querySelector("textarea")).toBeTruthy();
+  for (const moving of sheet.getAnimations()) moving.finish();
+  await sheetGone();
+  // The terminal's own frame, which React draws: its text field is made by an effect, and one hidden
+  // behind a closed panel would have none either.
+  expect(
+    document.querySelector('[data-slot="sheet-popup"] [data-thread-terminal-drawer]'),
+  ).toBeNull();
+});
+
+// The glide and the dim's own fade are animations a script starts: no `transitionrun` tells of them.
+it.each(["threads", "panel"] as const)(
+  "with reduced motion the %s and the dim behind move with no animation, by a finger and by their button",
+  async (which) => {
+    await reduceMotion();
+    await using _open = await openMessageBox();
+    if (which === "panel") await panelMadeAhead();
+    const moving = sheetMotion();
+    await openSheetBy["a swipe"](which);
+    await restingSheet();
+    // A short slow pull on the open sheet, which springs back and takes its dim with it.
+    const back = which === "panel" ? 30 : -30;
+    await swipe({ x: 200, y: 500 }, { x: 200 + back, y: 500 }, { stepMs: 40 });
+    await restingSheet();
+    await closeSheetBy["a swipe"](which);
+    await sheetGone();
+    await openSheetBy["its button"](which);
+    await restingSheet();
+    await closeSheetBy["a tap beside it"]();
+    await sheetGone();
+    expect(moving.started()).toEqual([]);
+  },
+);
+
+// The owner (2026-12-30), of a drawer whose page dims with its edge: "It felt really good."
+it.each(["threads", "panel"] as const)(
+  "the page behind the %s dims with the sheet's edge, in the theme's own colour; a tap on the dim closes the sheet, and closed it has no box",
+  async (which) => {
+    await using open = await openMessageBox();
+    if (which === "panel") await panelMadeAhead();
+    const drawn = () =>
+      [...document.querySelectorAll<HTMLElement>('[data-slot="sheet-dim"]')].filter((dim) =>
+        dim.checkVisibility(),
+      );
+    // At rest: no box, so no layer, and nothing a finger could land on.
+    expect(document.querySelector('[data-slot="sheet-dim"]')).not.toBeNull();
+    expect(drawn()).toEqual([]);
+    const [from, to] = which === "panel" ? [362, 50] : [50, 362];
+    await swipe(
+      { x: from, y: 300 },
+      { x: from + (to - from) * 0.3, y: 300 },
+      {
+        stepMs: 60,
+        during: async () => {
+          const { left, right, width } = (
+            await vi.waitFor(() => openedSheet()!)
+          ).getBoundingClientRect();
+          const part = (which === "threads" ? right : PHONE.width - left) / width;
+          expect(part).toBeGreaterThan(0.1);
+          expect(Number(getComputedStyle(drawn()[0]!).opacity)).toBeCloseTo(part, 1);
+        },
+      },
+    );
+    await vi.waitFor(() => expect(drawn()).toEqual([]));
+
+    await openSheetBy["its button"](which);
+    await restingSheet();
+    const [dim, ...others] = drawn();
+    expect(others).toEqual([]);
+    const style = getComputedStyle(dim!);
+    expect(style.opacity).toBe("1");
+    expect(style.pointerEvents).toBe("none");
+    // The theme's background at the strength of sheet.tsx's own backdrop, never a fixed black.
+    using probed = new DisposableStack();
+    const probe = document.createElement("div");
+    probe.className = "bg-background/60";
+    document.body.append(probe);
+    probed.defer(() => probe.remove());
+    const isDark = document.documentElement.classList.contains("dark");
+    probed.defer(() => document.documentElement.classList.toggle("dark", isDark));
+    const colours = [false, true].map((dark) => {
+      document.documentElement.classList.toggle("dark", dark);
+      expect(style.backgroundColor).toBe(getComputedStyle(probe).backgroundColor);
+      return style.backgroundColor;
+    });
+    expect(colours[0]).toMatch(/\/ 0\.6\)$/);
+    expect(colours[1]).not.toBe(colours[0]);
+    probed.dispose();
+
+    await closeSheetBy["a tap beside it"]();
+    await sheetGone();
+    expect(sheetOpen[which](open.view)).toBe(false);
+    expect(drawn()).toEqual([]);
+  },
+);
+
 it("a swiped panel that closes takes no focus back from where it has gone meanwhile", async () => {
   await using open = await openMessageBox();
   await page.viewport(PHONE.width, 560);
@@ -3159,7 +3332,9 @@ it.each([
     expect(width > 0 && button.contains(above)).toBe(offered);
   });
   await swipe({ x: 60, y: 500 }, { x: 360, y: 500 }, { stepMs: 8 });
-  expect(mobileSidebarOpen()).toBe(offered);
+  // Drawn ahead, the sheet is on the screen by the lift, and its owner opens it a frame later.
+  expect(openedSheet() !== null).toBe(offered);
+  await vi.waitFor(() => expect(mobileSidebarOpen()).toBe(offered));
 });
 
 it("on a tablet with both panels beside the chat a swipe moves neither", async () => {
@@ -3217,6 +3392,8 @@ it("counts the catch-up page opened from the phone's sidebar once", async () => 
   await vi.waitFor(() => expect(uses.counted()).toEqual({ "catch-up-open": 1 }));
   // The sheet's step over the page lands on the same page.
   await vi.waitFor(() => expect(mobileSidebarOpen()).toBe(false));
+  // The page's own button is drawn again once the sheet has glided out (AppSidebarLayout.tsx).
+  await vi.waitFor(() => expect(openedSheet()).toBeNull());
   await openSidebarSheet();
   await vi.waitFor(() => expect(view.index()).toBe(3));
   expect(uses.counted()).toEqual({ "catch-up-open": 1 });

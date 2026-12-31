@@ -51,5 +51,10 @@ it.each([
   );
   await vi.waitFor(() => expect(watchers.size).toBe(1));
   await act(() => [...watchers][0]!.requestClose());
-  expect(onOpenChange.mock.calls.map(([open]) => open)).toEqual([false]);
+  const heard = () => onOpenChange.mock.calls.map(([open]) => open);
+  // A sheet a swipe closes glides out first: its owner hears a frame later.
+  await vi.waitFor(() => expect(heard()).toEqual([false]));
+  // And nothing more once that glide is over.
+  await Promise.allSettled(document.getAnimations().map(({ finished }) => finished));
+  expect(heard()).toEqual([false]);
 });
