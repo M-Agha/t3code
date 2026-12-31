@@ -79,6 +79,12 @@ const open = Effect.fn("open")(function* (night: string) {
   if (NodeFS.existsSync(NodePath.join(night, "night.json")))
     return yield* Effect.fail(new Error(`${night} holds a night that began before`));
   const git = (...args: ReadonlyArray<string>) => exec("git", "-C", CLONE, ...args);
+  // Of last night's, a script could be older than the merge's, whose words it reads. `pick` asks GitHub
+  // again, for hours, so no answer here ends no night.
+  yield* git("fetch", "--quiet", "origin", "+fork/main:refs/remotes/origin/fork/main").pipe(
+    Effect.timeout("2 minutes"),
+    Effect.ignore,
+  );
   const commit = yield* git("rev-parse", "refs/remotes/origin/fork/main");
   const { engines } = yield* nodeOf(yield* git("show", `${commit}:package.json`));
   const bin = NodePath.join(night, "bin");
@@ -104,7 +110,9 @@ const Night = Schema.Struct({
   start: Schema.optionalKey(Schema.String),
   merged: Schema.optionalKey(Schema.String),
   commit: Schema.optionalKey(Schema.String),
-  losses: Schema.optionalKey(Schema.Array(Schema.String)),
+  losses: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ item: Schema.String, why: Schema.String })),
+  ),
   blockers: Schema.optionalKey(Schema.Array(Schema.String)),
   findings: Schema.optionalKey(
     Schema.Array(Schema.Struct({ ...Finding.fields, reviewer: Schema.String })),
@@ -143,7 +151,6 @@ type How = Pick<
 >;
 const WHEN_DONE =
   "A turn may end while your background task runs; submit the result (t3_submit_output) once, at the end.";
-const HEAVY = `Heavy commands (vp i, surface, verify, a test run) go one at a time through \`${LEASE} <command>\`, and none starts from 03:25 to 03:36 or from 06:25 to 06:36.`;
 
 const RESULT = [
   "Your result:",
@@ -159,15 +166,15 @@ const mergeBrief = ({ target, branch }: Night, night: string) =>
   [
     `Merge upstream's ${target} into the owner's T3 Code fork, in ${CLONE}. The owner turned these nightly merges on (${NIGHTS}/on), which covers your pushes of the night's branch. Nobody answers you before the morning.`,
     "",
-    `Do steps 2 to 5 of FORK.md's "Merging upstream". The clone is ready: on fork/main as GitHub has it, with ${target} fetched. The night goes on where you end: a script checks your merge, two reviewers read it, and then it is built, tried and pushed to fork/main (FORK.md, "The overnight run").`,
+    `Do steps 2 to 5 of FORK.md's "Merging upstream". The clone is ready: on fork/main as GitHub has it, with ${target} fetched. If it holds a merge already, whole or half, or GitHub has the night's branch, an earlier attempt at this brief left them, and you go on from there. The night goes on where you end: a script checks your merge, two reviewers read it, and then it is built, tried and pushed to fork/main (FORK.md, "The overnight run").`,
     "",
     "In these points the night differs from FORK.md:",
-    `- The branch of step 5 is \`${branch}\`: \`git push origin HEAD:refs/heads/${branch}\`. It is the only ref you push, and a plain push does it every time.`,
+    `- The branch of step 5 is \`${branch}\`: \`git push origin HEAD:refs/heads/${branch}\`. It is the only ref you push, by a plain push on top of what is there, and it stays: the push of fork/main that \`verify\` ends with, and the end of the branch in FORK.md, are the night's.`,
     "- Your first commit is the merge, and your fixes come after it. If fork/main moves on GitHub meanwhile, the night takes that in after you.",
-    "- What checks the merge stays as the two sides have it: `scripts/fork/`, `.github/`, `oxlint-plugin-t3code/`, `scripts/check-changed*.ts` and `vite.config.ts`. Yours to change in there are the tests, `scripts/fork/verdicts/`, and the lines `base`, `mergiraf` and `git` of `CEILING` in `scripts/fork/surface.ts`. Where one of the others has to change, the outcome is failed.",
+    "- What checks the merge stays as the two sides have it: `scripts/fork/`, `.github/`, `oxlint-plugin-t3code/`, `packages/shared/src/testing/`, `apps/web/test/browserSetup.ts`, every `vite*.config.ts`, and in `scripts/` `check-changed*.ts`, `test-cached.ts`, `lib/cached-tests.ts` and `lib/cli-test-files.ts`. Yours to change in there are the tests, and the lines `base`, `mergiraf` and `git` of `CEILING` in `scripts/fork/surface.ts`, which at your last commit are exactly what `surface` counts. Where one of the others has to change, the outcome is failed.",
     "- Steps 6 and 7, the build, the install and the reviews are the night's.",
-    `- ${HEAVY}`,
-    `- Notes of your own go to ${night}/merge/.`,
+    `- Heavy commands (vp i, surface, verify, a test run) go one at a time through \`${LEASE} <command>\`, and none starts from 03:25 to 03:36 or from 06:25 to 06:36.`,
+    `- Notes of your own go to ${night}/merge/. All work is in this one checkout: a worktree that is left stops the next night.`,
     "",
     RESULT,
   ].join("\n");
@@ -187,8 +194,8 @@ const lossesOf = ({ losses = [] }: Night) =>
   losses.length === 0
     ? ["The merge gives nothing up that you would have to agree with: `agrees` is true."]
     : [
-        "The merge gives up the following, each with its agent's reason. `agrees` is true only if you have seen for each, in the two sides' history, that upstream took it away or replaced it, or that nothing of the fork's hangs on it:",
-        ...losses.map((loss) => `- ${loss}`),
+        "The merge gives up the following, each with its agent's reason. `agrees` is true only if you have seen for each what clears it. For a file or a test that is gone or runs no more: in the two sides' history, that upstream took it away or replaced it. For a test or a job that fails: in verify.txt and on GitHub, that the merge did not make it fail, and that nothing of the fork's hangs on it.",
+        ...losses.map(({ item, why }) => `- ${item} (${why})`),
       ];
 const FOUND = [
   "Your result: `findings`, the worst first; none is an empty list. `text` names the file and line, what goes wrong and when, in one or two sentences.",
@@ -200,12 +207,11 @@ const reviewBrief = (now: Night, night: string, why: string) =>
   [
     `Review the merge of upstream's ${now.target} into the owner's T3 Code fork. It was made this night by an agent, and unless a review stops it, it is installed in the morning with nobody watching. Another reviewer reads it apart from you.`,
     "",
-    `In ${CLONE}: ${now.commit} is under review. ${now.merged} is the merge; its first parent is the fork as it was, on ${now.base}. You only read: the clone, GitHub and ~/.t3 stay as they are.`,
+    `In ${CLONE}: ${now.commit} is under review. ${now.merged} is the merge; its first parent is the fork as it was, on ${now.base}. You only read: the clone, GitHub and ~/.t3 stay as they are, and nothing is installed or run in the clone, which the other reviewer reads too and the build is made from. What you would want to see run goes into a finding.`,
     `- How each conflict was settled: \`git show --remerge-diff ${now.merged}\`. The fixes after it: \`git log -p ${now.merged}..${now.commit}\`.`,
     `- \`verify\` has passed; ${night}/verify.txt has what it says. Read every file that it lists under "What the merge of ${now.target} left to read", with the command it prints there: a hunk that was lost from a file no test reads passes every check.`,
-    "- No script watches these, so you do: what the merge or a fix changed in tests, `package.json` files, `knip.jsonc` and tsconfigs. Look for a test that asks less than before, and for a rule or a check that was turned off.",
+    "- No script watches these, so you do: what the merge or a fix changed in tests, `package.json` files, `pnpm-workspace.yaml`, `.pnpmfile.cjs`, `patches/`, `knip.jsonc` and tsconfigs. Look for a test that asks less than before, and for a rule or a check that was turned off.",
     "- FORK.md says what each of the fork's features needs from upstream's code (step 3 of \"Merging upstream\").",
-    `- ${HEAVY}`,
     "",
     `The merge's agent says of it: ${why}`,
     "",
@@ -226,7 +232,8 @@ const againBrief = (now: Night, before: Night, why: string) =>
 
 export default workflow(
   "overnight",
-  { version: 1, payload: Tick, triggers: [daily("22:00")] },
+  // `open` looks for the night's file, and `pick` writes it: two starts at once would both go on.
+  { version: 1, concurrency: 1, payload: Tick, triggers: [daily("22:00")] },
   Effect.fn(function* (tick, self) {
     const night = nightAt(tick.scheduledAt);
     const opened = yield* step.try("open", { returns: Schema.NullOr(Schema.String) }, open(night));

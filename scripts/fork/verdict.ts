@@ -1,7 +1,7 @@
 // What the runs come to: whose each failure is, what stopped running, and what of it fails `verify`. It
 // runs, reads and prints nothing itself, so a test can put every state of a test through it.
 import type { CiRead, LeftJob } from "./ci.ts";
-import { ran, type Dropped, type Sides } from "./losses.ts";
+import { ran, SAYS, type Dropped, type Sides } from "./losses.ts";
 import { broke, lostFixes, stoppedTests } from "./stopped.ts";
 import {
   countOf,
@@ -104,12 +104,8 @@ export const verdictOf = async (options: {
   const unanswered = mute.filter(
     ({ file, where }) => !dropped.path(file, `${where.join(" and ")} gave no report of it`),
   );
-  const notRunning = stopped.filter(
-    ({ file, test }) => !dropped.test(file, test, "it does not run"),
-  );
-  const otherwise = suite.sorted.otherwise.filter(
-    (one) => !isDropped(one, "it fails at the target for another reason"),
-  );
+  const notRunning = stopped.filter(({ file, test }) => !dropped.test(file, test, SAYS.stopped));
+  const otherwise = suite.sorted.otherwise.filter((one) => !isDropped(one, SAYS.otherwise));
   // Nobody ran these at HEAD, and this Mac cannot say whether Linux still would.
   const untold = [...suite.files].flatMap(([file, run]) => {
     const tests =
@@ -156,9 +152,7 @@ export const verdictOf = async (options: {
       : !broke(run) && saidOf(run, test).length === 0 && !idle(run).includes(test);
   };
   const newRed = redNow.filter(isNew);
-  const unsettled = redNow.filter(
-    (one) => !isNew(one) && !isDropped(one, "only GitHub saw it fail"),
-  );
+  const unsettled = redNow.filter((one) => !isNew(one) && !isDropped(one, SAYS.onGitHub));
   const wasSaid = (one: LeftJob) =>
     one.comparable === true &&
     old.kind === "run" &&
@@ -280,7 +274,7 @@ export const verdictOf = async (options: {
     ...fails(
       "dropped",
       ci.left.flatMap((one) =>
-        one.todo === null || wasSaid(one) || dropped.path(one.name, `GitHub's job ${one.said}`)
+        one.todo === null || wasSaid(one) || dropped.path(one.name, `${SAYS.job} ${one.said}`)
           ? []
           : [
               {

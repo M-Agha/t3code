@@ -1,7 +1,7 @@
 // What an upgrade can lose while git says nothing, in its one merge or in a plain commit after it: a
 // file, a test, one side's edit. `verify` names each, until `--dropped` says that it is meant to go.
 import { DIFF, git, gitTry, lines } from "./git.ts";
-import { lostNames, testTitles, type Dropped } from "./losses.ts";
+import { lostNames, SAYS, testTitles, type Dropped } from "./losses.ts";
 import { GENERATED, withBase, type Conflicts } from "./merge.ts";
 import { todo } from "./verdict.ts";
 
@@ -64,7 +64,7 @@ export const movesOf = (base: string, ref: string): Moves => {
   moves.set(key, its);
   return its;
 };
-const changedIn = (from: string, to: string): string[] =>
+export const changedIn = (from: string, to: string): string[] =>
   lines(git("-c", "core.quotePath=false", ...DIFF, "--name-only", from, to));
 
 /**
@@ -260,7 +260,7 @@ export const lossProblems = (
     `git settled these, and the merge commit has them otherwise: take git's back (git show ${plain.slice(0, 11)}:<path>; a change of your own belongs in a commit after the merge), or name the file with --dropped <path>, also where it is back with changes`,
   );
   name(
-    kept(gone, "the file is gone"),
+    kept(gone, SAYS.file),
     "files of upstream's or the fork's are gone; name each one meant to go with --dropped <path>",
   );
   const had = new Set(named);
@@ -268,14 +268,14 @@ export const lossProblems = (
     name(
       kept(
         edits.filter((one) => one.edit === edit).map(({ file }) => file),
-        `${edit} is gone`,
+        edit === "upstream's change" ? SAYS.change : SAYS.edit,
       ),
       `${edit} to these is gone, whole: put it back, or name the file with --dropped <path>`,
       had,
     );
   name(
     titles
-      .filter(({ file, title }) => !dropped.title(file, title, "the test is gone"))
+      .filter(({ file, title }) => !dropped.title(file, title, SAYS.title))
       .map(({ file, title }) => `${file}::${title}`),
     "tests of upstream's or the fork's are gone: put each back, or name it with --dropped '<path>::<test>'",
   );

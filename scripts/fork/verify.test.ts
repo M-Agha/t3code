@@ -138,7 +138,8 @@ describe("verify, in a repo of its own", () => {
         const { status, stdout, out } = verify([]);
         expect(status, out).toBe(1);
         expect(out).not.toMatch(/Nothing to resume|starts over|run vp i if|does not start here/);
-        expect(out).not.toMatch(/are gone|is gone|stopped running|Accepted with/);
+        expect(out).not.toMatch(/are gone|is gone|stopped running/);
+        expect(out).toContain("\n== Accepted with --dropped: nothing\n");
         expect(out).toContain("It runs here: origin is not on GitHub.");
         const sorted = stdout.slice(stdout.indexOf("== The suite, sorted"));
         expect(sorted).toMatch(

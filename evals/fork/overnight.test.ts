@@ -17,6 +17,7 @@ import {
   BASE,
   BUILD,
   commits,
+  gitIn,
   GREEN,
   HEAD,
   nightOf,
@@ -26,7 +27,7 @@ import {
   secondsAt,
   TARGET,
 } from "../../scripts/fork/overnight.testing.ts";
-import { SAYS } from "../../scripts/fork/verify.ts";
+import { SAYS } from "../../scripts/fork/losses.ts";
 import { type AgentTurnInput, type Case, grade } from "../workflow-authoring/grade.ts";
 
 const file = NodePath.join(import.meta.dirname, "overnight.ts");
@@ -103,15 +104,19 @@ const run = async (agent: Agent, ...due: string[]): Promise<Ended> => {
         check: (world) =>
           world.server((workflows) =>
             Effect.gen(function* () {
-              for (const time of due.length === 0 ? [undefined] : due) {
-                const { runId } = yield* start(workflows, time);
+              // All at once, as T3 may start them late.
+              const runs = yield* Effect.forEach(due.length === 0 ? [undefined] : due, (time) =>
+                start(workflows, time),
+              );
+              for (const { runId } of runs) {
                 yield* workflows.waitFor(runId, (its) => its.endedAt !== null);
                 const { run: its, steps } = yield* workflows.get(runId);
                 ended = {
                   status: its.status,
                   detail: its.detail,
                   title: its.title,
-                  steps: steps.map((one) => one.name),
+                  // Its wait for its turn is a step of the engine's.
+                  steps: steps.map((one) => one.name).filter((name) => !name.startsWith("@pool:")),
                   turns: world.turns,
                 };
               }
@@ -232,11 +237,20 @@ describe("a night", () => {
     async () => {
       const one = evening();
       one.put("releases.json", JSON.stringify([release(BASE)]));
-      const theirs = one.someone();
+      one.someone();
+      const other = NodePath.join(one.home, "other");
+      put(NodePath.join(other, "scripts/fork/new.ts"), "theirs\n");
+      const theirsIn = gitIn(other);
+      theirsIn("add", "-A");
+      theirsIn("-c", "user.name=o", "-c", "user.email=o@o", "commit", "-q", "-m", "a script");
+      theirsIn("push", "-q", "origin", `HEAD:${HEAD}`);
+      const theirs = theirsIn("rev-parse", "HEAD");
       const ended = await run(NOBODY);
       expect(ended).toMatchObject({ status: "completed", title: "Overnight: fork/main" });
       expect(ended.steps).toEqual(["open", "pick", "ready", "build", "trial", "land", "candidate"]);
       expect(night(one)).toMatchObject({ state: "candidate", commit: theirs });
+      // The night runs by their scripts, which the clone had not seen before.
+      expect(one.read(".t3/fork-night/2027-01-05/bin/scripts/fork/new.ts")).toBe("theirs\n");
       expect(one.refs()[HEAD]).toBe(theirs);
     },
     LIMIT_MS,
@@ -247,9 +261,12 @@ describe("a night", () => {
     async () => {
       const idle = evening();
       idle.put("releases.json", JSON.stringify([release(BASE)]));
+      // The first look at GitHub fails, and `pick` has hours for the next.
+      idle.instead(" origin +fork/main:", 'echo fetch >>"$HOME/failed"; exit 128');
       const nothing = await run(NOBODY);
       expect(nothing).toMatchObject({ status: "skipped", detail: "there is nothing to do" });
       expect(night(idle)["state"]).toBe("nothing");
+      expect(idle.read("failed")).toBe("fetch\n");
 
       const poor = evening();
       poor.put(".t3/workflows/desktop-app.mode", "tundra\n");

@@ -21,7 +21,7 @@ import {
   TARGET,
 } from "./overnight.testing.ts";
 import { todo } from "./verdict.ts";
-import { SAYS } from "./verify.ts";
+import { SAYS } from "./losses.ts";
 
 const BRANCH = "upgrade/7026-2027-01-05";
 const MERGED = { outcome: "merged", why: "", thread: "up" };
@@ -279,11 +279,13 @@ const notIt = () => `the clone is not on ${commits.commit.slice(0, 11)}, or has 
 describe("the gate", () => {
   it("puts the commit on its branch, and runs the checks one by one through the lease", () => {
     const one = joined({ dropped: { "a.ts::adds (%s)": "why" } });
+    const item = `a.ts::adds (2): ${SAYS.title}`;
+    one.put("verify", said([item]));
     const before = one.refs();
     expect(gate(one)).toMatchObject({
       state: "running",
       gated: commits.commit,
-      losses: [],
+      losses: [{ item, why: "why" }],
       notes: [
         "Tests: no new failure; 2 of upstream's own.",
         "The fork's conflicts with upstream rose from 7 to 8.",
@@ -298,7 +300,7 @@ describe("the gate", () => {
     expect(one.read("leased").split("\n")[2]).toBe(
       `run machine --shared --label overnight -- mise exec node@26.0.0 -- ${ran(one)[2]}`,
     );
-    expect(one.read(".t3/fork-night/2027-01-05/verify.txt")).toBe(said());
+    expect(one.read(".t3/fork-night/2027-01-05/verify.txt")).toBe(said([item]));
   });
 
   it("checks only the commit that was taken in", () => {
@@ -370,6 +372,18 @@ describe("the gate", () => {
     ["the lint", { "vite.config.ts": "" }, "vite.config.ts"],
     ["the lint's rules", { "oxlint-plugin-t3code/a.ts": "" }, "oxlint-plugin-t3code/a.ts"],
     ["check:changed", { "scripts/check-changed.ts": "" }, "scripts/check-changed.ts"],
+    ...[
+      "scripts/check-changed-command.ts",
+      "scripts/test-cached.ts",
+      "scripts/lib/cached-tests.ts",
+      "scripts/lib/cli-test-files.ts",
+      "apps/web/vite.config.ts",
+      "apps/web/vite.unit.config.ts",
+      "vite.package.config.ts",
+      "apps/web/test/browserSetup.ts",
+      "packages/shared/src/testing/workerLimit.ts",
+      "scripts/fork/verdicts/v1.json",
+    ].map((path): [string, Record<string, string>, string] => [path, { [path]: "" }, path]),
     [
       "what the replay is held against",
       { "scripts/fork/surface.ts": ceiling(TARGET, 8, 11).replace('"v0"', '"v1"') },
@@ -390,9 +404,9 @@ describe("the gate", () => {
     expect([one.refs(), ran(one)]).toEqual([before, []]);
   });
 
-  it("lets its agent write a verdict, a test, and take either side of what both changed", () => {
+  it("lets its agent write a test, and take either side of what both changed", () => {
     for (const files of [
-      { "scripts/fork/verdicts/v1.json": "{}", "scripts/fork/a.test.ts": "" },
+      { "scripts/fork/a.test.ts": "" },
       { "vite.config.ts": "upstream's\n\n\n\nits last\nthe fork's\n" },
       { "vite.config.ts": "upstream's new\n\n\n\nits last\n" },
     ]) {
@@ -423,6 +437,25 @@ describe("the gate", () => {
       expect(gate(one)).toMatchObject({ ...HELD, why });
     }
     expect(ran(one).filter((line) => line.includes("verify"))).toEqual([]);
+  });
+
+  it("names what others landed as what may have moved the count, once `join` took it in", () => {
+    const one = worked();
+    one.put("surface", "total    12   8\n");
+    someone(one, { "theirs.ts": "theirs\n" });
+    expect(join(one)["state"]).toBe("running");
+    const why =
+      "scripts/fork/surface.ts records 8 and 11 conflicts with upstream, and 8 and 12 were counted. Others landed on fork/main during the night, which may have moved the count";
+    expect(gate(one)).toMatchObject({ ...HELD, why });
+  });
+
+  it("passes nothing where git cannot look for a conflict's marks", () => {
+    const one = joined();
+    one.instead(">>>>>>>) ", "echo no memory >&2; exit 128");
+    expect(gate(one)).toMatchObject({
+      ...HELD,
+      why: `git could not look for a conflict's marks in ${commits.start.slice(0, 11)}: no memory`,
+    });
   });
 
   it("ends the night where GitHub takes no branch, or the dependencies do not install", () => {
@@ -538,56 +571,87 @@ describe("the gate and verify", () => {
     });
   });
 
-  it("stops where verify passed, and its lists are not to be found in what it said", () => {
-    const one = joined();
-    one.put("verify", said().replace(SAYS.sorted, "== The tests, sorted"));
-    expect(gate(one)).toMatchObject({
-      ...HELD,
-      why: `verify passed, but does not say in words known here what the merge gives up (${one.night}/verify.txt)`,
-    });
-  });
-
-  it("asks the owner before anything of the fork's own goes", () => {
-    for (const [name, what] of [
-      ["a.ts", SAYS.edit],
-      ["fork.ts", SAYS.file],
-    ] as const) {
-      const one = joined({ dropped: { [name]: "upstream has its own", other: "no" } });
-      one.put("verify", said([`${name}: ${what}`]));
-      const held = gate(one);
-      expect(held).toMatchObject({
+  it("stops where verify passed, and what it gives up is not to be found whole in what it said", () => {
+    const one = joined({ dropped: { "a.ts": "why", "b.ts": "why" } });
+    const gone = `a.ts: ${SAYS.file}`;
+    const idle = `\n${SAYS.idle}: `;
+    const gateOn = (text: string) => {
+      one.put("verify", text);
+      // Else the stand-in takes it for a second verify of one gate.
+      NodeFS.rmSync(NodePath.join(one.home, "ran"), { force: true });
+      return gate(one);
+    };
+    for (const text of [
+      said([gone, `b.ts: ${SAYS.file}`]).replace(SAYS.sorted, "== The tests, sorted"),
+      said([gone, `b.ts: ${SAYS.file}`]).replace(SAYS.accepted, "== Meant to go"),
+      said([gone]),
+      // Another name than the one that is missing, and one that a test printed.
+      `${idle}'b.ts'.\n${said([gone])}${idle}'c.ts'.`,
+    ])
+      expect(gateOn(text)).toMatchObject({
         ...HELD,
-        why: `the merge gives up ${name}`,
-        question: `the merge of ${TARGET} gives up something of the fork's. Shall it go? ${name} (upstream has its own)`,
+        why: `verify passed, but does not say in words known here what the merge gives up (${one.night}/verify.txt)`,
       });
-      expect(held["gated"]).toBeUndefined();
-    }
+    // A mend put it back, and its name is still passed on.
+    const passes = `${said([gone])}${idle}'b.ts'. A name is taken as its line prints it.\n`;
+    expect(gateOn(passes)).toMatchObject({
+      state: "running",
+      losses: [{ item: gone, why: "why" }],
+    });
   });
 
-  it("leaves what upstream may have dropped to both reviewers, and tells of what was not taken", () => {
-    const one = joined({
-      dropped: { "a.ts": "upstream moved it", "b.test.ts::adds %s": "renamed", "c.ts": "ours" },
+  it.each([
+    ["a file of the fork's", `fork.ts: ${SAYS.file}`],
+    ["a test in it", `fork.ts::sums > adds 2: ${SAYS.title}`],
+    ["one that runs no more", `fork.ts::sums > adds 2: ${SAYS.stopped}`],
+    ["one that fails", `fork.ts::sums > adds 2: ${SAYS.otherwise}`],
+    ["one that fails on GitHub", `fork.ts: ${SAYS.onGitHub}`],
+    ["an upstream file with the fork's edit in it", `vite.config.ts: ${SAYS.file}`],
+    ["one that upstream moved", `moved.ts: ${SAYS.file}`],
+    ["the fork's edit", `a.ts: ${SAYS.edit}`],
+    ["a failure that may be the fork's fix gone", "a.ts::adds: it passed before the merge"],
+    ["a step that may be", "@t3tools/web#lint: the step fails as at the target"],
+    ["a file that neither side has", `gone.ts: ${SAYS.stopped}`],
+    ["words that are not known here", "a.ts: it is gone"],
+    ["a test that is named as a job", `a.ts::says: ${SAYS.job} failed: no`],
+  ])("asks the owner before anything goes that may be the fork's: %s", (_, item) => {
+    const one = joined({ dropped: { "a.ts": "its  own", [item.split(/::|: /)[0]!]: "its  own" } });
+    one.put("verify", said([`a.ts: ${SAYS.file}`, item]));
+    const held = gate(one);
+    expect(held).toMatchObject({
+      ...HELD,
+      why: `the merge gives up what may be the fork's: ${item}`,
+      question: `the merge of ${TARGET} gives up what may be the fork's. Shall it go? ${item} (its own)`,
     });
-    const accepted = [
+    expect(held["gated"]).toBeUndefined();
+  });
+
+  it("leaves what is upstream's alone to both reviewers, and tells of what was not taken", () => {
+    const one = joined({
+      dropped: { "a.ts": "upstream moved it", "vite.config.ts": "ours", "Server 1": "no runner" },
+    });
+    const theirs = [
       `a.ts: ${SAYS.file}`,
-      "b.test.ts::sums > adds 2: it does not run",
-      `c.ts: ${SAYS.change}`,
-      "d.ts: exited 1: twice",
+      `a.ts::sums > adds 2: ${SAYS.title}`,
+      `a.ts::sums > adds 2: ${SAYS.stopped}`,
+      `a.ts::sums > adds 2: ${SAYS.otherwise}`,
+      `a.ts::sums > adds 2: ${SAYS.onGitHub}`,
     ];
+    const job = `Server 1: ${SAYS.job} was cancelled`;
+    const lines = said([...theirs, `vite.config.ts: ${SAYS.change}`, job]);
     // What a test prints is not what verify says.
-    one.put("verify", `\n${SAYS.accepted}${todo([`fork.ts: ${SAYS.file}`])}\n${said(accepted)}`);
+    one.put("verify", `\n${SAYS.accepted}${todo([`fork.ts: ${SAYS.file}`])}\n${lines}`);
     expect(gate(one)).toMatchObject({
       state: "running",
       gated: commits.commit,
       losses: [
-        `a.ts: ${SAYS.file} (upstream moved it)`,
-        "b.test.ts::sums > adds 2: it does not run (renamed)",
-        "d.ts: exited 1: twice (no reason given)",
+        ...theirs.map((item) => ({ item, why: "upstream moved it" })),
+        { item: job, why: "no runner" },
       ],
       notes: [
         "Tests: no new failure; 2 of upstream's own.",
         "The fork's conflicts with upstream rose from 7 to 8.",
-        "Whole files where upstream's change was not taken: c.ts (ours).",
+        `Whole files where upstream's change was not taken: vite.config.ts: ${SAYS.change} (ours).`,
       ],
     });
   });
@@ -607,6 +671,25 @@ describe("what is heavy", () => {
     expect(late.read("leased").match(/^run/gm)).toHaveLength(208);
     expect(ran(late)).toEqual([]);
   });
+
+  it("sends no reviewer after a verify that ended past 10:00", () => {
+    const one = joined();
+    const clock = (time: string) => String(secondsAt(time) * 1000);
+    const file = NodePath.join(one.home, "clock");
+    one.put("clock", clock("06T09:55"));
+    one.put(
+      "clock.mjs",
+      `import { readFileSync } from "node:fs";\nDate.now = () => Number(readFileSync("${file}", "utf8"));\n`,
+    );
+    one.put("meanwhile.at", VERIFY);
+    one.put("meanwhile", `echo ${clock("06T10:55")} >'${file}'`);
+    const env = { T3_FORK_NOW: undefined, NODE_OPTIONS: `--import ${one.home}/clock.mjs` };
+    expect(one.step("gate", undefined, {}, env)).toMatchObject({
+      ...HELD,
+      why: "it was not ready by 10:00",
+      gated: commits.commit,
+    });
+  });
 });
 
 describe("the reviews", () => {
@@ -622,7 +705,7 @@ describe("the reviews", () => {
   const second = { reviewer: "second", thread: "r2", findings: [], agrees: true };
 
   it("let a commit through that nothing stops, and count what waits for a day", () => {
-    const one = gated({ losses: ["a.ts: gone"] });
+    const one = gated({ losses: [{ item: "a.ts: gone", why: "moved" }] });
     const file = `${one.night}/reviews.md`;
     expect(review(one, first, { ...second, findings: [P2, P2] })).toMatchObject({
       state: "running",
@@ -678,21 +761,24 @@ describe("the reviews", () => {
   });
 
   it("take what the merge gives up only where both agree, and both have seen it", () => {
-    const one = gated({ losses: ["a.ts: gone"] });
+    const [gone, other] = ["a.ts: gone", "b.ts: gone"];
+    const one = gated({ losses: [{ item: gone, why: "moved" }] });
     const { agrees: _, ...silent } = second;
     const blocked = review(one, first, silent);
     expect(blocked).toMatchObject({
       state: "running",
-      blockers: ["It does not agree with what the merge gives up: a.ts: gone"],
+      blockers: ["It does not agree with what the merge gives up: a.ts: gone (moved)"],
     });
-    const later = { ...blocked, commit: "new", gated: "new" };
+    // The mend gave another reason for the same.
+    const losses = [{ item: gone, why: "moved, and here is where" }];
+    const later = { ...blocked, commit: "new", gated: "new", losses };
     one.json("2027-01-05/night.json", later);
     expect(review(one, second)).toMatchObject({ state: "running", reviewed: "new" });
-    one.json("2027-01-05/night.json", { ...later, losses: ["a.ts: gone", "b.ts: gone"] });
+    one.json("2027-01-05/night.json", { ...later, losses: [...losses, { item: other, why: "" }] });
     const unseen = review(one, second);
     expect(unseen).toMatchObject({
       state: "held",
-      why: "the mend gives up what only one review has seen: b.ts: gone",
+      why: "the mend gives up what only one review has seen: b.ts: gone ()",
     });
     expect(unseen["reviewed"]).toBeUndefined();
   });

@@ -57,6 +57,22 @@ export const ran = (run: FileRun | null | undefined): string[] => [
   ...(run?.ran ?? [...(run?.passed ?? []), ...(run?.failed ?? []).map(({ test }) => test)]),
 ];
 
+/** What `verify` prints, where the nights' gate (gate.ts) reads it: headings, and why an item needed `--dropped`. */
+export const SAYS = {
+  accepted: "== Accepted with --dropped",
+  idle: "--dropped took nothing by these names",
+  sorted: "== The suite, sorted",
+  file: "the file is gone",
+  edit: "the fork's edit is gone",
+  change: "upstream's change is gone",
+  title: "the test is gone",
+  stopped: "it does not run",
+  // Of a failure that was let pass.
+  otherwise: "it fails at the target for another reason",
+  onGitHub: "only GitHub saw it fail",
+  job: "GitHub's job",
+};
+
 export interface Dropped {
   /** Whether `--dropped <path>` was given; `what` is noted as accepted. */
   readonly path: (path: string, what: string) => boolean;

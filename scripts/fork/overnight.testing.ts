@@ -12,7 +12,7 @@ import { afterAll, beforeAll, expect } from "vite-plus/test";
 
 import { fakeGitHub } from "./testing.ts";
 import { todo } from "./verdict.ts";
-import { SAYS } from "./verify.ts";
+import { SAYS } from "./losses.ts";
 
 export const [BASE, TARGET] = ["v0.1.19-nightly.20270104.7000", "v0.1.19-nightly.20270105.7026"];
 /** GitHub is a folder here, whose path reads as its address there. */
@@ -232,7 +232,12 @@ export const nightOf = (made: Record<string, unknown> = {}) => {
   const json = (path: string, value: unknown) =>
     put(NodePath.join(nights, path), JSON.stringify(value));
   json("2027-01-05/night.json", { base: BASE, target: TARGET, start: commits.start, ...made });
-  const step = (name: string, time = "06T02:00", input: Record<string, unknown> = {}) => {
+  const step = (
+    name: string,
+    time = "06T02:00",
+    input: Record<string, unknown> = {},
+    env: Record<string, string | undefined> = {},
+  ) => {
     const script = NodePath.join(night, "bin/scripts/fork", SCRIPT);
     const { status, stdout, stderr } = NodeChildProcess.spawnSync(
       process.execPath,
@@ -246,6 +251,7 @@ export const nightOf = (made: Record<string, unknown> = {}) => {
           T3_FORK_NOW: String(secondsAt(time)),
           NODE_NO_WARNINGS: "1",
           GIT_CONFIG_GLOBAL: "/dev/null",
+          ...env,
         },
       },
     );
@@ -365,7 +371,7 @@ export const said = (accepted: ReadonlyArray<string> = [], broken: ReadonlyArray
     `- 0 new failures: each failed at HEAD twice and passes at ${TARGET}, or is not there.`,
     `- 2 of upstream's own: each fails at HEAD and at ${TARGET}.${todo(["root: a.test.ts: no"])}`,
     "- 0 unsteady: each failed once and passed alone.",
-    ...(accepted.length === 0 ? [] : [`\n${SAYS.accepted}: say why${todo(accepted)}`]),
+    `\n${SAYS.accepted}: ${accepted.length === 0 ? "nothing" : `say why${todo(accepted)}`}`,
     "\n== Still owed by a person (FORK.md)\n- Read what the merge left to read.",
     ...(broken.length === 0
       ? []

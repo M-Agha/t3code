@@ -8,7 +8,7 @@ import * as NodePath from "node:path";
 import { checkChanged } from "./checks.ts";
 import { readCi } from "./ci.ts";
 import { DIFF, diffBodies, git, gitTry, lines, ROOT_DIR, statusNow } from "./git.ts";
-import { droppedBy, lost, type Dropped } from "./losses.ts";
+import { droppedBy, lost, SAYS, type Dropped } from "./losses.ts";
 import { conflictsOf, GENERATED, withDrivers } from "./merge.ts";
 import { blob, isTestFile, lossProblems, movesOf, textAt } from "./merges.ts";
 import type { FileRun } from "./report.ts";
@@ -188,18 +188,9 @@ const patchOf = (from: string, to: string): Patch => ({
     line.startsWith("-\t-\t") ? [line.slice(4)] : [],
   ),
 });
-/** What the nights' gate (gate.ts) looks for in what `verify` prints. */
-export const SAYS = {
-  accepted: "== Accepted with --dropped",
-  sorted: "== The suite, sorted",
-  file: "the file is gone",
-  edit: "the fork's edit is gone",
-  change: "upstream's change is gone",
-};
+/** Printed also when there is none: the nights' gate takes a verdict without it for one it cannot read. */
 const acceptedReport = ({ accepted }: Dropped): string =>
-  accepted().length === 0
-    ? ""
-    : `\n${SAYS.accepted}: say why in the upgrade's report${todo(accepted())}\n`;
+  `\n${SAYS.accepted}${accepted().length === 0 ? ": nothing" : `: say why in the upgrade's report${todo(accepted())}`}\n`;
 
 export const verifyMerge = async (options: {
   readonly target: string;
@@ -491,7 +482,7 @@ export const verifyMerge = async (options: {
     `${acceptedReport(dropped)}${
       dropped.idle().length === 0
         ? ""
-        : `\n--dropped took nothing by these names: ${dropped
+        : `\n${SAYS.idle}: ${dropped
             .idle()
             .map((name) => `'${name}'`)
             .join(", ")}. A name is taken as its line prints it.\n`

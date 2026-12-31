@@ -36,6 +36,11 @@ export interface Finding {
   readonly level: "P1" | "P2" | "P3";
   readonly text: string;
 }
+/** What the merge gives up, as `verify` names it, and its agent's reason. */
+export interface Loss {
+  readonly item: string;
+  readonly why: string;
+}
 /** The night so far: what Morning reads, and what a later step goes by. */
 export interface Made extends Night {
   /** The Nightly that fork/main sits on, and the one to merge; none: fork/main only has to be built. */
@@ -52,7 +57,7 @@ export interface Made extends Night {
   /** When it began, in seconds since 1970. */
   readonly began?: number;
   /** Of these, what both reviewers have to agree with. */
-  readonly losses?: ReadonlyArray<string>;
+  readonly losses?: ReadonlyArray<Loss>;
   /** The model of the second review. */
   readonly second?: string;
   readonly findings?: ReadonlyArray<Finding>;
@@ -60,7 +65,7 @@ export interface Made extends Night {
   readonly reviewers?: Readonly<Record<string, string>>;
   /** Of these, what the agent has to mend before anything goes on; none: the reviews are through. */
   readonly blockers?: ReadonlyArray<string>;
-  /** The losses that both reviewers had before them. */
+  /** The items of the losses that both reviewers had before them. */
   readonly seen?: ReadonlyArray<string>;
   /** The commits that passed the gate and the reviews, and the one that `land` began to push. */
   readonly gated?: string;

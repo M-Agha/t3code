@@ -7,11 +7,12 @@ import * as NodePath from "node:path";
 
 import { readCi } from "./ci.ts";
 import { clean, requireHook } from "./clone.ts";
-import { git, gitTry } from "./git.ts";
-import { treeOf } from "./merges.ts";
-import { inClone, pause, PUSH, write } from "./nights.ts";
+import { SAYS } from "./losses.ts";
+import { changedIn, movesOf, treeOf } from "./merges.ts";
+import { git, inClone, pause, PUSH, write } from "./nights.ts";
 import {
   type Finding,
+  type Loss,
   forkMain,
   heavy,
   hold,
@@ -22,20 +23,25 @@ import {
   note,
   plain,
   requireCommit,
+  requireTime,
   short,
   tell,
   upgradeOf,
 } from "./tonight.ts";
-import { SAYS } from "./verify.ts";
 
 const SURFACE = "scripts/fork/surface.ts";
-/** Whether a file says what passes. The tests are the reviewers', and so is every other setting. */
+/**
+ * What says what passes: the fork's tools, GitHub's, the lint, check:changed, and what decides which tests
+ * run, how often and how long. The tests are the reviewers', and so is every other setting.
+ */
+const CHECKS = [
+  /^(?:scripts\/fork|\.github|oxlint-plugin-t3code|packages\/shared\/src\/testing)\//,
+  /^scripts\/(?:check-changed(?:-command)?|test-cached|lib\/cached-tests|lib\/cli-test-files)\.ts$/,
+  /(?:^|\/)vite(?:\.[\w-]+)*\.config\.ts$/,
+  /^apps\/web\/test\/browserSetup\.ts$/,
+];
 const isCheck = (path: string): boolean =>
-  /^(?:scripts\/fork\/|\.github\/|oxlint-plugin-t3code\/|scripts\/check-changed(?:-command)?\.ts$|vite\.config\.ts$)/.test(
-    path,
-  ) &&
-  !path.endsWith(".test.ts") &&
-  !path.startsWith("scripts/fork/verdicts/");
+  CHECKS.some((check) => check.test(path)) && !path.endsWith(".test.ts");
 /** The numbers that an upgrade records anew, each on its line of CEILING. */
 const RECORDED = /^( {2}(?:base|mergiraf|git): )(?:"v[\w.-]+"|\d+),$/gm;
 /** The files that say what passes, and that are neither side's nor git's own merge of the two. */
@@ -55,10 +61,13 @@ const changedChecks = (commit: string, start: string, target: string): string[] 
 };
 /** Files with a conflict's marks in them that neither side has. */
 const leftMarks = (commit: string, ...sides: string[]): string[] => {
-  const marked = (ref: string) =>
-    (gitTry("grep", "-lE", "^(<<<<<<<|>>>>>>>) ", ref) ?? "")
-      .split("\n")
-      .map((line) => line.slice(ref.length + 1));
+  const marked = (ref: string) => {
+    const { status, stdout, stderr } = inClone(["grep", "-lE", "^(<<<<<<<|>>>>>>>) ", ref]);
+    // 1: there is none.
+    if (status !== 0 && status !== 1)
+      hold(`git could not look for a conflict's marks in ${short(ref)}: ${stderr.trim()}`);
+    return stdout.split("\n").map((line) => line.slice(ref.length + 1));
+  };
   const theirs = sides.flatMap(marked);
   return marked(commit).filter((path) => !theirs.includes(path));
 };
@@ -66,7 +75,7 @@ const leftMarks = (commit: string, ...sides: string[]): string[] => {
 const tool = (name: string, ...args: string[]) =>
   heavy(name, "node", "scripts/fork/upstream-sync.ts", name, ...args);
 /** The conflicts the fork has with upstream's Nightlies: what the tree records must be what is counted. */
-const requireCeiling = (commit: string, start: string): string[] => {
+const requireCeiling = (commit: string, start: string, merged: string): string[] => {
   const recorded = (ref: string) =>
     ["mergiraf", "git"].map((by) =>
       Number(new RegExp(`^  ${by}: (\\d+),$`, "m").exec(git("show", `${ref}:${SURFACE}`))?.[1]),
@@ -76,10 +85,16 @@ const requireCeiling = (commit: string, start: string): string[] => {
     return hold(`the fork's conflicts with upstream could not be counted (${night}/surface.txt)`);
   const [now, was] = [recorded(commit), recorded(start)];
   const counted = [Number(byMergiraf), Number(byGit)];
-  if (String(now) !== String(counted))
+  if (String(now) !== String(counted)) {
+    // The merge's agent counted before `join` took in what others landed, and none comes after it.
+    const landed =
+      git("rev-parse", `${merged}^1`) === start
+        ? ""
+        : ". Others landed on fork/main during the night, which may have moved the count";
     return hold(
-      `${SURFACE} records ${now.join(" and ")} conflicts with upstream, and ${counted.join(" and ")} were counted`,
+      `${SURFACE} records ${now.join(" and ")} conflicts with upstream, and ${counted.join(" and ")} were counted${landed}`,
     );
+  }
   return Number(now[0]) > Number(was[0])
     ? [`The fork's conflicts with upstream rose from ${was[0]} to ${now[0]}.`]
     : [];
@@ -118,24 +133,45 @@ const under = (heading: string, said: string): string => {
   const [text = ""] = at < 0 ? [] : said.slice(at + 1).split("\n== ");
   return text;
 };
-/** Sorts what `verify` let pass by its name: what the owner decides, what the reviewers do, what is told. */
-const sortLosses = (said: string, base: string, target: string) => {
-  const upstreams = [base, target].map(treeOf);
-  const items = [...under(SAYS.accepted, said).matchAll(/^ {2}- \[ \] (.+)$/gm)].map(
-    ([, item = ""]) => {
-      const at = item.lastIndexOf(": ");
-      const [name, what] = [item.slice(0, at), item.slice(at + 2)];
-      const isForks =
-        what === SAYS.edit || (what === SAYS.file && !upstreams.some((files) => files.has(name)));
-      const kind = isForks ? "owner" : what === SAYS.change ? "told" : "reviewers";
-      const why = Object.entries(made.dropped ?? {}).flatMap(([given, reason]) =>
-        item.startsWith(`${given.split("::")[0]}:`) ? [reason] : [],
-      );
-      return { kind, name, why: plain(why.join(" ")) || "no reason given", item };
-    },
-  );
-  const of = (kind: string) => items.filter((one) => one.kind === kind);
-  return { owners: of("owner"), reviewers: of("reviewers"), told: of("told") };
+/**
+ * Who decides on what `verify` let pass by its name. The reviewers do where the path is upstream's alone, and
+ * on GitHub's jobs; upstream's own change is only told. All else is the owner's: what the fork has a hand in,
+ * a failure that may be the fork's fix gone, and whatever has no place here.
+ */
+const decider = (base: string, start: string, target: string) => {
+  const [forks, upstreams] = [changedIn(base, start), treeOf(target)];
+  const { movedFrom } = movesOf(base, target);
+  const isUpstreams = (path: string): boolean =>
+    upstreams.has(path) && ![path, movedFrom.get(path) ?? path].some((one) => forks.includes(one));
+  const theirs = [SAYS.file, SAYS.title, SAYS.stopped, SAYS.otherwise, SAYS.onGitHub];
+  const isJob = new RegExp(`^[^:]+: ${SAYS.job} `);
+  return (item: string): "owner" | "reviewers" | "told" => {
+    const ends = (what: string) => item.endsWith(`: ${what}`);
+    if (ends(SAYS.change)) return "told";
+    const [path = ""] = item.split(/::|: /);
+    return isJob.test(item) || (theirs.some(ends) && isUpstreams(path)) ? "reviewers" : "owner";
+  };
+};
+/**
+ * What `verify` let pass by its name, with the agent's reason. The clone's `verify` is the merge's, and may
+ * word it otherwise than this copy knows: held, where a list is not to be found, or has less than was named.
+ */
+const lossesOf = (said: string) => {
+  const names = Object.keys(made.dropped ?? {});
+  const list = under(SAYS.accepted, said);
+  const items = [...list.matchAll(/^ {2}- \[ \] (.+)$/gm)].map(([, item = ""]) => {
+    const why = Object.entries(made.dropped ?? {}).flatMap(([given, reason]) =>
+      item.startsWith(`${given.split("::")[0]}:`) ? [reason] : [],
+    );
+    return { item, why: plain(why.join(" ")) || "no reason given" };
+  });
+  const idle = under(SAYS.idle, said);
+  const taken = names.filter((name) => !idle.includes(`'${name}'`));
+  if (list === "" || under(SAYS.sorted, said) === "" || items.length < taken.length)
+    hold(
+      `verify passed, but does not say in words known here what the merge gives up (${night}/verify.txt)`,
+    );
+  return items;
 };
 
 export const gate = (): void => {
@@ -163,7 +199,7 @@ export const gate = (): void => {
     hold(`the merge's dependencies did not install (${night}/dependencies.txt)`);
   // That made the hooks' folder anew, by the tool that the merge brings.
   requireHook(forkMain());
-  const rise = requireCeiling(commit, start);
+  const rise = requireCeiling(commit, start, known(made.merged, "merge"));
   const names = Object.keys(made.dropped ?? {}).flatMap((name) => ["--dropped", name]);
   const run = waitForGitHub(commit);
   let its = tool("verify", "--target", target, ...names);
@@ -180,17 +216,14 @@ export const gate = (): void => {
     );
   }
 
-  // Its lists are read by their headings, which another version of it may word otherwise.
-  if (under(SAYS.sorted, its.said) === "")
-    hold(
-      `verify passed, but does not say in words known here what the merge gives up (${night}/verify.txt)`,
-    );
-  const { owners, reviewers, told } = sortLosses(its.said, base, target);
-  const named = (items: typeof told) => items.map(({ name, why }) => `${name} (${why})`).join("; ");
+  const losses = lossesOf(its.said);
+  const decides = decider(base, start, target);
+  const of = (who: string) => losses.filter(({ item }) => decides(item) === who);
+  const [owners, told] = [of("owner"), of("told")];
   if (owners.length > 0)
     hold(
-      `the merge gives up ${owners.map(({ name }) => name).join(", ")}`,
-      `the merge of ${target} gives up something of the fork's. Shall it go? ${named(owners)}`,
+      `the merge gives up what may be the fork's: ${owners.map(({ item }) => item).join("; ")}`,
+      `the merge of ${target} gives up what may be the fork's. Shall it go? ${named(owners)}`,
     );
   const counts = [...under(SAYS.sorted, its.said).matchAll(/^- ([1-9]\d* .+?)[:.,](?: |$)/gm)];
   tell(
@@ -201,9 +234,13 @@ export const gate = (): void => {
       : []),
   );
   requireCommit(commit);
-  note({ gated: commit, losses: reviewers.map(({ item, why }) => `${item} (${why})`) });
+  note({ gated: commit, losses: of("reviewers") });
+  // `verify` can take an hour, and the reviewers begin once this ends.
+  requireTime();
 };
 
+const named = (losses: ReadonlyArray<Loss>): string =>
+  losses.map(({ item, why }) => `${item} (${why})`).join("; ");
 /** What a reviewer gives back; `failed`: why it gave nothing. */
 interface Review {
   readonly reviewer: string;
@@ -236,7 +273,7 @@ export const review = (input: string): void => {
         ? [
             {
               level: "P1",
-              text: `It does not agree with what the merge gives up: ${losses.join("; ")}`,
+              text: `It does not agree with what the merge gives up: ${named(losses)}`,
             },
           ]
         : [];
@@ -260,9 +297,8 @@ export const review = (input: string): void => {
   );
   if (blockers.length > 0 && asked.length > 0)
     hold(`the reviews found what one mend did not settle: ${plain(blockers[0] ?? "")} (${file})`);
-  if (blockers.length > 0) return note({ seen: losses });
-  const unseen = asked.length === 0 ? [] : losses.filter((one) => !made.seen?.includes(one));
-  if (unseen.length > 0)
-    hold(`the mend gives up what only one review has seen: ${unseen.join("; ")}`);
+  if (blockers.length > 0) return note({ seen: losses.map(({ item }) => item) });
+  const unseen = asked.length === 0 ? [] : losses.filter(({ item }) => !made.seen?.includes(item));
+  if (unseen.length > 0) hold(`the mend gives up what only one review has seen: ${named(unseen)}`);
   note({ reviewed: commit });
 };

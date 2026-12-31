@@ -390,6 +390,7 @@ reasons are the ones they accepted.
 | `(fork) test: a run of the daily workflow by hand stands back for a night's claim`                    | Merging upstream              |
 | `(fork) overnight: fork/main gets the commit that passed, also after a kill or an edit in between`    | Merging upstream              |
 | `(fork) overnight: a real clone gets past ready, and what git does not show is in no build`           | Merging upstream              |
+| `(fork) overnight: the owner decides on whatever a merge gives up that may be the fork's`             | Merging upstream              |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -6823,8 +6824,9 @@ call of `scripts/fork/overnight.ts`. The second is `scripts/fork/morning.ts`, ru
   reviews, `review`, `build`, `trial`, `land`, `candidate`. Without a newer Nightly it only builds fork/main,
   and those from `claim` to `review` but `ready` fall away. One P1 sends the merge back to its agent, once.
   None starts after 10:00, and a script ends after 12 hours, as T3 cancels no step that is at work.
-- **The scripts are fork/main's**, copied into the night's folder when it begins, so neither the merge nor an
-  install changes them under it. `bin` leads to the last night's copy, and the morning's job runs from there.
+- **The scripts are fork/main's**, fetched and copied into the night's folder when it begins, so neither the
+  merge nor an install changes them under it. `bin` leads to the last night's copy, and the morning's job
+  runs from there.
 - **What may be pushed:** from the clone `~/repos/t3code-night`, which no other session works in, only the
   night's branch `upgrade/<n>-<date>`, the claim, and in `land` the one commit that passed the gate, the
   reviews, the build and the trial, on top of the fork/main it was tested with. The clone's own
@@ -6841,11 +6843,14 @@ call of `scripts/fork/overnight.ts`. The second is `scripts/fork/morning.ts`, ru
   build: it holds its commit, the installed packages and the `.env` of `~/repos/t3code`. What an agent
   changed inside `node_modules` stays. A worktree that a killed `verify` left is removed; any other holds
   the nights until a person removes it.
-- **The gate** is `verify` and what `verify` cannot see: a merge that changes what checks it (`scripts/fork/`,
-  `.github/`, the lint plugin, a ceiling) ends the night, and so does a loss that only the owner may accept.
+- **The gate** is `verify` and what `verify` cannot see: a merge that changes what checks it (`CHECKS` in
+  `gate.ts`, and the ceiling) ends the night. So does what it gives up with `--dropped`, as the owner decides
+  on that, but for two kinds that both reviewers must agree with: a job of GitHub's, and a file or a test in
+  one that upstream has and the fork never changed. What the gate cannot place is the owner's.
   `join` refuses what the gate could not see: a change to fork/main before the merge, what others landed
   since merged other than git merges it, and reviewed commits that a mend made anew.
-  No script watches tests, `package.json` files, `knip.jsonc` or tsconfigs; the reviewers are told to.
+  No script watches tests, `package.json` files, `pnpm-workspace.yaml`, `.pnpmfile.cjs`, `patches/`,
+  `knip.jsonc` or tsconfigs; the reviewers are told to.
 - **The claim** is the daily workflow's ("The claim between machines"), so a night and a run by hand never
   upgrade at once. Its line `unproven` names what a night pushed and this Mac does not run yet: the other
   Mac's scheduled run does not offer to build that for a week.
