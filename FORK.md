@@ -6618,3 +6618,8 @@ A test marked "(gone at 6872)" has since been removed or renamed by upstream; it
   it, run `vp run check <paths>` over the workspace's folders, and, since `verify` reads the catalog
   drift only when i18n alone failed, do that comparison by hand (`forkOnlyCatalogDrift` in
   `scripts/fork/checks.ts`).
+- `apps/web/src/components/DiffPanel.browser.test.tsx` "reopens a sheet at the line it was left on in a
+  file past the first batch" (new in 7058) gives its waits Vitest's default of one second. On a busy Mac
+  it fails on 04a2fa0b328 and on the gliding sheets' head 3a79a847ac7 alike, 4 of 6 runs each, and it failed once on
+  GitHub on each; with waits of ten seconds it passed 5 of 5 on each. No edit of ours in it: the older
+  Nightlies that the surface check replays lack the case, so any edit costs a conflict with each.
