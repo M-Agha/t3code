@@ -13,6 +13,10 @@ const STYLESHEETS = ["apps/web/node_modules/tailwindcss/theme.css", `${WEB}/inde
 
 /** The fixed colours a file of ours or a line of ours in upstream's file has, how often, and why. */
 const ON_PURPOSE: Record<string, readonly [times: number, why: string]> = {
+  [`${WEB}/components/settings/VersionTitle.tsx: text-success`]: [
+    1,
+    "The check of upstream's own copy button (AboutVersionTitle.tsx).",
+  ],
   [`${WEB}/components/workflows/WorkflowNotificationCoordinator.tsx: text-info-foreground`]: [
     1,
     "The question mark of upstream's own notice (ThreadNotificationCoordinator.tsx).",

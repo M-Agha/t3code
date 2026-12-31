@@ -310,6 +310,7 @@ reasons are the ones they accepted.
 | `(fork) early resume: a parent thread that is not JSON no longer fails the limit sweep`               | Early resume on room          |
 | `(fork) test: the limit sweep's latest run stays on the index that takes no damaged cancelled run`    | Early resume on room          |
 | `(fork) test: the pin on upstream's candidates query holds the thread fields it decodes too`          | Early resume on room          |
+| `(fork) about: the check after copying the version is upstream's green again`                         | The official app              |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
