@@ -329,6 +329,7 @@ reasons are the ones they accepted.
 | `(fork) measure: what the screen draws, under the finger and after the lift`                          | Before a change goes out      |
 | `(fork) measure: how long the sheet's edge stands still, and a finger that lifts on time`             | Before a change goes out      |
 | `(fork) measure: a sheet is waited for till it rests, and a missing picture is no stand-still`        | Before a change goes out      |
+| `(fork) measure: a round that could not see is in no number, and the card is waited for too`          | Before a change goes out      |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -5433,12 +5434,14 @@ them locally from now on?").
      browser's pictures, in rounds of their own, since taking them holds a swipe up by about a frame.
      0 is a sheet that never stood still, 17 is one picture. It starts with the sheet's first movement;
      how long that took, from the finger's first move or the tap, is printed before it.
-   - The last number is the longest gap between two pictures. Over 25 ms one is missing, and a stop
-     that short may be missing with it. "None seen in 1 of 6 rounds" is a round whose pictures saw no
-     second movement: it is in neither number, and `NaN` is that in every round.
-   - Of the two numbers judge by the lowest, since other work on the computer only adds. A median far
-     above it is that work, or a hitch that comes and goes: measure again.
-   - The script stops, and names the gesture, where a sheet does not come to rest, whole or gone.
+   - **A round that could not see is in no number, and the line says so.** The last number is the
+     longest gap between two pictures of any round. Where it is over 40 ms, a stop may have gone unseen:
+     that round is left out of what the pictures say. "None seen in 1 of 6 rounds" is a round that saw
+     no wait or no second movement. `NaN` is that in every round: measure again.
+   - Of the two numbers judge by the lowest: other work on the computer adds to a time that was seen. A
+     median far above it is that work, or a hitch that comes and goes: measure again. The counts of
+     frames drawn read the other way round, for there the lowest is the worst round.
+   - The script stops, and names the gesture, where a sheet or the card does not come to rest.
    - The script's finger lifts 8 ms after its last move. Until 2026-12-31 it first waited for the page
      to answer its moves, rested about 35 ms for that at a quarter of the speed, and the sheet stood
      still with it. Swipes measured before that do not compare with later ones; taps do.

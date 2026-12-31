@@ -79,6 +79,9 @@ for (const [name] of gestures) {
 const median = (list: ReadonlyArray<number>) =>
   list.toSorted((a, b) => a - b)[Math.floor((list.length - 1) / 2)] ?? Number.NaN;
 
+/** Of nothing seen it is not 0, the best there is. */
+const longest = (list: ReadonlyArray<number>) => (list.length ? Math.max(...list) : Number.NaN);
+
 /** Where a build may go, links followed: a folder outside this checkout with nothing in it to lose. */
 function emptyFolder(dir: string, root: string) {
   const path = NodePath.resolve(dir);
@@ -186,12 +189,17 @@ const READ_PICTURES = `(pictures) => Promise.all(pictures.map(async (data) => {
 const LANDED = 3;
 /** Less than this is no movement: the edge of a JPEG shifts by 1 px where the page behind it changes. */
 const MOVED = 2;
+/**
+ * A round with a longer time than this between two pictures may have missed a stop, and is in no number.
+ * One picture missing is 33 to 34 ms, as in every round of "threads tap" on a real build: too short to feel.
+ */
+const BLIND_MS = 40;
 
 /**
  * When the sheet's edge first moved, in ms from the finger's first move or the tap, and how long it then
  * stood still, by the part that ends in: from the picture that moved it to the last that has it there still.
- * So a missing picture is no stand-still; `gap` is the longest time between two. In rounds of its own:
- * taking pictures holds the browser up by about a frame.
+ * A missing picture is no stand-still but may hide one (`BLIND_MS`); `gap` is the longest time between two.
+ * In rounds of its own: taking pictures holds the browser up by about a frame.
  */
 async function pictured(
   { page, cdp }: { page: Page; cdp: CDPSession },
@@ -249,15 +257,14 @@ async function pictured(
     }
     last = one;
   }
-  // What the edge did before its first movement is `first`. No stand-still seen is not one of 0 ms.
-  const stood = (some: typeof moves) =>
-    some.length ? Math.max(...some.map((move) => move.stood)) : Number.NaN;
+  // What the edge did before its first movement is `first`.
+  const stood = (some: typeof moves) => longest(some.map((move) => move.stood));
   const later = moves.slice(1);
   return {
     first: (moves[0]?.at ?? Number.NaN) - down - (isDrag(way) ? STEP_MS : 0),
     finger: stood(later.filter(({ at }) => at <= lift)),
     lifted: stood(later.filter(({ at }) => at > lift)),
-    gap: Math.max(...places.slice(1, landed + 1).map(({ at }, n) => at - places[n]!.at)),
+    gap: longest(places.slice(1, landed + 1).map(({ at }, n) => at - places[n]!.at)),
   };
 }
 
@@ -299,7 +306,7 @@ function read(events: ReadonlyArray<TraceEvent>, isTap: boolean) {
   // A frame says that something moved and not what (`pictured` tells); a wait is of the part it ends in.
   // One that outlasts the 400 ms is rest, unless the page's thread was busy through it.
   const waits = shown.slice(1).map((at, n) => ({ from: shown[n]!, at, wait: at - shown[n]! }));
-  const longest = (some: typeof waits) => Math.max(0, ...some.map(({ wait }) => wait));
+  const waited = (some: typeof waits) => longest(some.map(({ wait }) => wait));
   const isStall = ({ from, at, wait }: (typeof waits)[number]) =>
     from <= end && busy(first.ts + from * 1000, first.ts + at * 1000) > 0.8 * wait;
   return {
@@ -309,9 +316,9 @@ function read(events: ReadonlyArray<TraceEvent>, isTap: boolean) {
     late: frames.filter((ms) => ms > BUDGET_MS).length,
     total: frames.reduce((sum, ms) => sum + ms, 0),
     fingerFrames: shown.filter((at) => at <= lift).length,
-    fingerWait: longest(waits.filter(({ at }) => at <= lift)),
+    fingerWait: waited(waits.filter(({ at }) => at <= lift)),
     liftedFrames: shown.filter((at) => at > lift && at <= end).length,
-    liftedWait: longest(waits.filter((one) => one.at > lift && (one.at <= end || isStall(one)))),
+    liftedWait: waited(waits.filter((one) => one.at > lift && (one.at <= end || isStall(one)))),
     renders: main.filter(({ name }) => name === "ChatView renders").length,
     elements: styled.reduce((sum, { args }) => sum + (args.elementCount ?? 0), 0),
   };
@@ -351,24 +358,45 @@ interface InView {
   readonly isWhole: boolean;
 }
 
-/**
- * Waits until the sheet is where it belongs, whole on the screen or gone from it, and says where: null is
- * gone. A gesture the page did not take, or a sheet stuck on its way, would else be timed as a fast one.
- */
-async function atRest(
-  { page, dir }: { page: Page; dir: string },
-  isOpen: boolean,
-  by: string,
-): Promise<number | null> {
-  for (let looks = 0; ; looks += 1) {
+interface Look {
+  readonly isThere: boolean;
+  /** null: gone. */
+  readonly place: number | null;
+  readonly says: string;
+}
+const lookAtSheet =
+  ({ page, dir }: { page: Page; dir: string }, isOpen: boolean) =>
+  async (): Promise<Look> => {
     const { open, inView, place, isWhole } = await page.evaluate<InView>(IN_VIEW);
-    if (isOpen ? open === 1 && inView === 1 && isWhole : open === 0 && inView === 0)
-      return isOpen ? place : null;
-    if (looks === 20)
-      throw new Error(
-        `"${by}" left ${open} sheets open in ${dir}, not ${isOpen ? "one" : "none"}, and ${inView} in view` +
-          (inView ? `, its edges at ${place.toFixed(0)} px together.` : "."),
-      );
+    return {
+      isThere: isOpen ? open === 1 && inView === 1 && isWhole : open === 0 && inView === 0,
+      place: isOpen ? place : null,
+      says:
+        `${open} sheets open in ${dir}, not ${isOpen ? "one" : "none"}, and ${inView} in view` +
+        (inView ? `, its edges at ${place.toFixed(0)} px together` : ""),
+    };
+  };
+const lookAtCard =
+  ({ page, dir }: { page: Page; dir: string }, name: string) =>
+  async (): Promise<Look> => {
+    const tops = await page
+      .getByRole("button", { name })
+      .evaluateAll((all) => all.map((one) => one.getBoundingClientRect().top));
+    return { isThere: tops.length === 1, place: tops[0] ?? null, says: `no "${name}" in ${dir}` };
+  };
+
+/**
+ * Waits until what a gesture moved is where it belongs, at two looks in the same place, and says where. A
+ * gesture the page did not take, or a sheet stuck on its way, would else be timed as a fast one. It looks
+ * inside the recording, so that this holds a freeze to its end: a few of the elements restyled are the looks'.
+ */
+async function atRest(look: () => Promise<Look>, by: string) {
+  let before: number | null | undefined;
+  for (let looks = 0; ; looks += 1) {
+    const { isThere, place, says } = await look();
+    if (isThere && place === before) return place;
+    if (looks === 20) throw new Error(`"${by}" left ${says}.`);
+    before = isThere ? place : undefined;
     await NodeTimersPromises.setTimeout(100);
   }
 }
@@ -437,7 +465,12 @@ async function measure(dirs: ReadonlyArray<string>) {
             if (isDrag(way)) await drag(build.cdp, way);
             else await tap(build, typeof way === "string" ? way : way.tap);
             await NodeTimersPromises.setTimeout(600);
-            return movesSheet(way) ? atRest(build, !name.endsWith("close"), name) : null;
+            return atRest(
+              movesSheet(way)
+                ? lookAtSheet(build, !name.endsWith("close"))
+                : lookAtCard(build, way.leaves),
+              name,
+            );
           };
           await build.page.bringToFront();
           await build.cdp.send("Emulation.setCPUThrottlingRate", { rate: SLOWED });
@@ -449,15 +482,12 @@ async function measure(dirs: ReadonlyArray<string>) {
             if (round > 0) build.stood.set(name, [...(build.stood.get(name) ?? []), stood]);
           } else await go();
           await build.cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
-          if (!movesSheet(way)) {
-            await build.page.getByRole("button", { name: way.leaves }).waitFor({ timeout: 1_000 });
-            // A closed card's inside is made anew a second later; the next opening finds it so.
-            await NodeTimersPromises.setTimeout(1_000);
-          }
+          // A closed card's inside is made anew a second later; the next opening finds it so.
+          if (!movesSheet(way)) await NodeTimersPromises.setTimeout(1_000);
           if (typeof way === "string") {
             await build.page.goBack();
             await NodeTimersPromises.setTimeout(600);
-            await atRest(build, false, `Back after ${name}`);
+            await atRest(lookAtSheet(build, false), `Back after ${name}`);
           }
         }
       }
@@ -480,8 +510,12 @@ async function measure(dirs: ReadonlyArray<string>) {
         };
         const of = (key: keyof ReturnType<typeof read>) =>
           both((got.get(name) ?? []).map((run) => run[key]));
+        const pictures = stood.get(name) ?? [];
+        const sighted = pictures.filter(({ gap }) => gap <= BLIND_MS);
+        const blind = pictures.length - sighted.length;
+        const gaps = pictures.map(({ gap }) => gap).filter((gap) => !Number.isNaN(gap));
         const still = (key: keyof Awaited<ReturnType<typeof pictured>>) =>
-          both((stood.get(name) ?? []).map((run) => run[key]));
+          both(sighted.map((run) => run[key]));
         console.log(
           `${name.padEnd(13)} ${NodePath.basename(dir).padEnd(10)} first frame after ${of("first")} ms, worst ${of("worst")} ms, worst after the first ${of("later")} ms, ` +
             `${of("late")} over ${BUDGET_MS} ms, in all ${of("total")} ms, ${of("elements")} elements restyled, ` +
@@ -493,7 +527,11 @@ async function measure(dirs: ReadonlyArray<string>) {
             (movesSheet(way)
               ? `; in pictures the sheet's edge first moved after ${still("first")} ms, then stood still for ` +
                 (isDrag(way) ? `${still("finger")} ms under the finger and ` : "") +
-                `${still("lifted")} ms after the lift, longest gap between two pictures ${still("gap")} ms`
+                `${still("lifted")} ms after the lift, longest gap between two pictures ${longest(gaps).toFixed(0)} ms` +
+                (blind
+                  ? ` (${blind} of ${pictures.length} rounds left out: too few pictures)`
+                  : "") +
+                (sighted.length ? "" : ". Measure again: no round saw enough")
               : ""),
         );
       }

@@ -94,7 +94,8 @@ interface Fault {
   readonly lift?: string;
 }
 /**
- * The app's two sheets, each cut off by its side of the screen, moved by a finger, by its button and by Back.
+ * The app's two sheets, each cut off by its side of the screen, moved by a finger, by its button and by Back,
+ * and a card that its own button opens and closes.
  * A fault is code by the gesture's name; `n` counts that gesture, and two of them, timed and pictured, are a round.
  */
 const sheetsPage = (faults: Readonly<Record<string, Fault>>) =>
@@ -105,8 +106,9 @@ const sheetsPage = (faults: Readonly<Record<string, Fault>>) =>
   <button aria-label="Toggle main sidebar">=</button><button aria-label="Toggle right panel">=</button>
   <div role="dialog" id="threads" style="left: 0; width: 380px"></div>
   <div role="dialog" id="panel" style="right: 0; width: 400px"><span>Artifacts</span><button aria-label="Close Artifacts">x</button></div>
+  <button id="q1" aria-label="Show Q1">Q1</button><div id="card" style="position: fixed; top: 80px; height: 90px">?</div>
   <script>
-  const WIDTH = { threads: 380, panel: 400 }, sheets = { threads, panel }, counts = {};
+  const WIDTH = { threads: 380, panel: 400, card: 300 }, sheets = { threads, panel, card }, counts = {};
   const FAULTS = { ${Object.entries(faults)
     .map(
       ([name, { move = "", lift = "await glide([[end, 300]])" }]) =>
@@ -117,6 +119,11 @@ const sheetsPage = (faults: Readonly<Record<string, Fault>>) =>
   addEventListener("error", () => { hasFailed = true; });
   const work = (ms) => { for (const end = performance.now() + ms; performance.now() < end; ); };
   const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+  /** The mark that dates the pictures is not in those between these two times. */
+  const unseen = (from, to) => {
+    const mark = window.legible?.clock.effect.target;
+    if (mark) for (const [ms, opacity] of [[from, 0], [to, 1]]) setTimeout(() => { mark.style.opacity = opacity; }, ms);
+  };
   const spin = () => beside.animate({ transform: ["none", "rotate(1turn)"] }, 999);
   /** So many px of the sheet are off the screen. */
   const put = (id, out) => {
@@ -124,7 +131,7 @@ const sheetsPage = (faults: Readonly<Record<string, Fault>>) =>
     sheets[id].style.transform = "translateX(" + (id === "threads" ? -out : out) + "px)";
     sheets[id].style.visibility = out < WIDTH[id] ? "visible" : "hidden";
   };
-  put("threads", 380); put("panel", 400);
+  put("threads", 380); put("panel", 400); put("card", 300);
   /** The browser alone draws it through these [px off the screen, ms]. */
   const glide = async (stops, { id } = now) => {
     const all = [[sheets[id].out, 0], ...stops], [end, duration] = all.at(-1);
@@ -170,6 +177,7 @@ const sheetsPage = (faults: Readonly<Record<string, Fault>>) =>
   addEventListener("touchend", (event) => { if (now) void letGo(event.timeStamp - last); });
   document.querySelectorAll("[aria-label^=Toggle]").forEach((button, at) => button.addEventListener("click", () => {
     history.pushState(null, ""); begin(["threads", "panel"][at], "tap"); void letGo(); }));
+  q1.addEventListener("click", () => { begin("card"); q1.ariaLabel = open ? "Show Q1" : "Hide Q1"; void letGo(); });
   addEventListener("popstate", () => { begin(open, "Back"); void letGo(); });
   </script>`;
 
@@ -178,12 +186,13 @@ const measured = async (page: string, ...args: ReadonlyArray<string>) => {
   const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "measure-page-"));
   NodeFS.writeFileSync(NodePath.join(dir, "index.html"), page);
   const child = NodeChildProcess.spawn(process.execPath, [SCRIPT, dir, ...args]);
-  const [stdout, stderr] = await Promise.all([
+  const [stdout, stderr, status] = await Promise.all([
     NodeStreamConsumers.text(child.stdout),
     NodeStreamConsumers.text(child.stderr),
+    new Promise((done) => child.once("close", done)),
   ]);
   NodeFS.rmSync(dir, { recursive: true });
-  return { stdout, stderr };
+  return { status, stdout, stderr };
 };
 vi.setConfig({ maxConcurrency: 2 });
 
@@ -229,67 +238,131 @@ it.skipIf(!hasBrowser).concurrent.each<readonly [string, string, Record<string, 
       },
     },
   ],
+  [
+    "does not move the card",
+    '"card open" left no "Hide Q1"',
+    { "card open": { lift: "q1.ariaLabel = 'Show Q1'" } },
+  ],
 ])("measure.ts stops at a gesture that %s, and names it", async (_, why, faults) => {
-  const { stdout, stderr } = await measured(sheetsPage(faults), "--rounds=1", "--only=threads");
+  const only = Object.keys(faults)[0]!.split(" ")[0]!;
+  const { status, stdout, stderr } = await measured(
+    sheetsPage(faults),
+    "--rounds=1",
+    `--only=${only}`,
+  );
   expect(stderr).toContain(why);
-  expect(stdout).toBe("");
+  expect({ status, stdout }).toEqual({ status: 1, stdout: "" });
 });
 
-/** The two numbers a line can say of each, the lowest and the median; those a tap has none of are left out. */
+/** What a line says of each: the lowest of the rounds, and here and there the median. A tap has not all of them. */
 const PARTS = {
-  finger: /under the finger, longest wait +(\S+) \/ +(\S+)/,
-  lifted: /after the lift, longest wait +(\S+) \/ +(\S+)/,
-  first: /first moved after +(\S+) \/ +(\S+)/,
-  fingerEdge: /stood still for +(\S+) \/ +(\S+)[^,]* ms under/,
-  liftedEdge: /(\S+) \/ +(\S+)(?: \([^)]*\))? ms after the lift, longest gap/,
-  gap: /between two pictures +(\S+) \/ +(\S+)/,
-  lost: /none seen in (1) of (2) rounds/,
+  worst: /worst after the first +(\S+) /,
+  fingerFrames: /drew +(\S+) .{0,9} frames under/,
+  fingerMedian: /under the finger, longest wait +\S+ \/ +(\S+)/,
+  finger: /under the finger, longest wait +(\S+) /,
+  liftedFrames: / (\S+) \/ +\S+ in the 400 ms after/,
+  lifted: /after the lift, longest wait +(\S+) /,
+  liftedMedian: /after the lift, longest wait +\S+ \/ +(\S+)/,
+  first: /first moved after +(\S+) /,
+  fingerEdge: /stood still for +(\S+) [^,]* ms under/,
+  liftedEdge: /(\S+) \/ +\S+(?: \([^)]*\))? ms after the lift, longest gap/,
+  gap: /between two pictures +(\S+) ms/,
+  lost: /none seen in (\d) of \d rounds/,
+  blind: /(\d) of \d rounds left out/,
 };
 type Part = keyof typeof PARTS;
-type Long = Partial<Record<Part, number | readonly [number, number]>>;
-/** Each line is a gesture, its fault, and what is to be long: the least it may be, or that and the most. */
-const RUNS: ReadonlyArray<ReadonlyArray<readonly [string, Fault, Long]>> = [
-  // A sheet that stands ten times as long as the finger rested, 8 ms; a finger that does not wait for a page
-  // that is busy; a first round that stalls, and is not counted.
+type Bounds = readonly [least: number, most: number];
+type Long = Partial<Record<Part, number | Bounds>>;
+/** What else a part may be: short, and drawn. */
+const SHORT: Partial<Record<string, Bounds>> = {
+  fingerFrames: [3, 99],
+  liftedFrames: [3, 99],
+  first: [0, 100],
+  fingerMedian: [0, 9999],
+  liftedMedian: [0, 9999],
+  lost: [0, 0],
+  // On a busy machine one of two rounds may lack pictures: the other has its numbers.
+  gap: [0, 9999],
+  blind: [0, 1],
+};
+const STOPS = "await glide([[150, 80], [150, 300], [end, 400]])";
+const RESTS = "await glide([[sheets[id].out, 10 * rested], [end, 10 * rested + 300]])";
+/** So many rounds; then each line is a gesture, its fault, and what is not `SHORT`: the least, or that and the most. */
+const RUNS: ReadonlyArray<
+  readonly [rounds: 2 | 3, ...ReadonlyArray<readonly [string, Fault, Long]>]
+> = [
+  // A wait after the lift in the last two of three rounds, and under the finger in the last; a stop in each, of which one has no pictures, then none has.
   [
+    3,
     [
       "threads open",
-      { lift: "await glide([[sheets[id].out, 10 * rested], [end, 10 * rested + 300]])" },
-      { lifted: [0, 300], liftedEdge: [40, 300] },
+      { move: "if (n > 6 && isPast(60)) work(200)", lift: "await drawn(end, n > 4 ? 200 : 0)" },
+      { fingerMedian: [0, 120], lifted: [0, 50], liftedMedian: 190, liftedEdge: 0, worst: 0 },
     ],
     [
       "threads close",
-      {
-        move: "if (isPast(270)) work(100)",
-        lift: "await glide([[sheets[id].out, 10 * rested], [end, 10 * rested + 300]])",
-      },
-      { finger: 0, fingerEdge: 0, lifted: [0, 300], liftedEdge: [40, 300] },
+      { lift: `if (n === 4) unseen(100, 300); ${STOPS}` },
+      { lifted: 190, liftedEdge: 170, gap: 90, blind: [1, 2] },
     ],
-    ["threads tap", { lift: "await (n < 3 ? drawn(end, 300) : glide([[end, 300]]))" }, {}],
+    [
+      "threads tap",
+      { lift: `unseen(100, 300); ${STOPS}` },
+      { lifted: 0, first: Number.NaN, liftedEdge: Number.NaN, gap: 90, blind: [3, 3] },
+    ],
+  ],
+  // A sheet that stands ten times as long as the finger rested, 8 ms; a finger that does not wait for a page
+  // that is busy; a sheet that swings past its place and is whole there too.
+  [
+    2,
+    ["threads open", { lift: RESTS }, { lifted: [0, 300], liftedEdge: [40, 300] }],
+    [
+      "threads close",
+      { move: "if (isPast(270)) work(100)", lift: RESTS },
+      { finger: 0, fingerEdge: 0, lifted: [0, 300], liftedEdge: [40, 300], worst: 0 },
+    ],
+    ["threads tap", { lift: "await glide([[-30, 500], [end, 900]])" }, {}],
   ],
   // Work across the lift; a sheet that stops half out and is gone from there; work in the page's own glide.
   [
+    2,
     [
       "threads open",
       { lift: "work(200); await glide([[end, 300]])" },
-      { lifted: 170, liftedEdge: 170 },
+      { lifted: 190, liftedEdge: 170, worst: 190 },
     ],
     [
       "threads close",
       { lift: "put(id, 150); await wait(30); work(230); put(id, end)" },
-      { lifted: 170, liftedEdge: 170 },
+      { lifted: 190, liftedEdge: 170, worst: 190, liftedFrames: 1 },
     ],
-    ["threads tap", { lift: "await drawn(end, 200)" }, { lifted: 170, liftedEdge: 170 }],
+    [
+      "threads tap",
+      { lift: "await drawn(end, 200)" },
+      { lifted: 190, liftedEdge: 170, worst: 190 },
+    ],
   ],
   // A stop that outlasts the 400 ms; a stop beside something drawn on; a late frame that is not the gesture's.
   [
-    ["panel open", { lift: "await drawn(end, 700)" }, { lifted: 600, liftedEdge: 600 }],
-    ["panel close", { lift: "spin(); await drawn(end, 200)" }, { liftedEdge: 170 }],
+    2,
+    ["panel open", { lift: "await drawn(end, 700)" }, { lifted: 600, liftedEdge: 600, worst: 600 }],
+    ["panel close", { lift: "spin(); await drawn(end, 200)" }, { liftedEdge: 170, worst: 190 }],
     ["panel tap", { lift: "await glide([[end, 200]]); await wait(300); spin()" }, {}],
   ],
-  // The soft landing; a sheet that takes no notice at first; 100 ms without a dated picture of a sheet that glides.
+  // The soft landing of a sheet that no finger moves; one that takes no notice at first; work that begins 450 ms after the lift.
   [
-    ["threads open", { lift: "spin(); await glide([[3, 80], [3, 360], [end, 400]])" }, {}],
+    2,
+    [
+      "threads open",
+      { move: "return true", lift: "spin(); await glide([[3, 80], [3, 360], [end, 400]])" },
+      {
+        fingerFrames: 0,
+        finger: Number.NaN,
+        fingerMedian: Number.NaN,
+        fingerEdge: Number.NaN,
+        first: 0,
+        lost: 2,
+      },
+    ],
     [
       "threads close",
       {
@@ -299,20 +372,19 @@ const RUNS: ReadonlyArray<ReadonlyArray<readonly [string, Fault, Long]>> = [
     ],
     [
       "threads tap",
-      {
-        lift: "const mark = window.legible?.clock.effect.target; setTimeout(() => { if (mark) mark.style.opacity = 0; }, 100); setTimeout(() => { if (mark) mark.style.opacity = 1; }, 220); await glide([[end, 400]])",
-      },
-      { gap: 90 },
+      { lift: "await glide([[end, 450]]); work(200); beside.style.left = n + 'px'" },
+      { worst: 0 },
     ],
   ],
   // No soft landing yet; work before the first frame; a stop that a picture's edge shifts in by a pixel.
   [
+    2,
     [
       "panel open",
       { lift: "spin(); await glide([[4, 80], [4, 360], [end, 400]])" },
       { liftedEdge: 170 },
     ],
-    ["panel close", { move: "if (moves === 1) work(150)" }, { first: 140 }],
+    ["panel close", { move: "if (moves === 1) work(150)" }, { first: 140, worst: 0 }],
     [
       "panel tap",
       {
@@ -323,37 +395,56 @@ const RUNS: ReadonlyArray<ReadonlyArray<readonly [string, Fault, Long]>> = [
   ],
   // Work under the finger; work beside a glide the browser draws; a sheet that jumps in one of the two rounds.
   [
-    ["threads open", { move: "if (isPast(60)) work(200)" }, { finger: 170, fingerEdge: 170 }],
-    ["threads close", { lift: "setTimeout(() => work(200), 80); await glide([[end, 300]])" }, {}],
+    2,
+    [
+      "threads open",
+      { move: "if (isPast(60)) work(200)" },
+      { finger: 190, fingerEdge: 170, worst: 190 },
+    ],
+    [
+      "threads close",
+      { lift: "setTimeout(() => work(200), 80); await glide([[end, 300]])" },
+      { worst: 190 },
+    ],
     [
       "threads tap",
       { lift: "if (n === 4) put(id, end); else await glide([[end, 300]])" },
       { lost: 1 },
     ],
   ],
+  // A card that freezes past the 600 ms after which a sheet or a card is first looked for.
+  [
+    2,
+    ["card open", { lift: "await drawn(end, 700)" }, { lifted: 600, worst: 600 }],
+    ["card close", {}, {}],
+  ],
 ];
 it.skipIf(!hasBrowser).concurrent.each(RUNS.map((run, n) => [n + 1, run] as const))(
   "measure.ts tells what the screen draws, run %i",
-  async (_, run) => {
+  async (_, [rounds, ...run]) => {
     const only = run[0]![0].split(" ")[0]!;
     const page = sheetsPage(Object.fromEntries(run.map(([name, fault]) => [name, fault])));
-    const { stdout, stderr } = await measured(page, "--rounds=2", `--only=${only} `);
+    const { stdout, stderr } = await measured(page, `--rounds=${rounds}`, `--only=${only} `);
     expect(stderr).toBe("");
     const said = run.map(([name, , long]) => {
       const line = stdout.split("\n").find((one: string) => one.startsWith(name)) ?? "";
       return Object.entries(PARTS).flatMap(([part, pattern]) => {
-        const [, lowest, middle] = pattern.exec(line) ?? [];
+        const text = pattern.exec(line)?.[1];
         const wanted = Object.entries(long).find(([one]) => one === part)?.[1];
-        if (lowest === undefined) return wanted === undefined ? [] : [`${name}: no ${part}`];
-        const short = part === "first" ? 100 : part === "lost" ? 0 : 50;
+        if (text === undefined) return wanted === undefined ? [] : [`${name}: no ${part}`];
         const [least, most] =
-          typeof wanted === "number" ? [wanted, Number.POSITIVE_INFINITY] : (wanted ?? [0, short]);
-        return Number(lowest) >= least && Number(lowest) <= most && !Number.isNaN(Number(middle))
+          typeof wanted === "number"
+            ? [wanted, Number.POSITIVE_INFINITY]
+            : (wanted ?? SHORT[part] ?? [0, 50]);
+        const got = Number(text);
+        return (Number.isNaN(least) ? Number.isNaN(got) : got >= least && got <= most)
           ? []
-          : [`${name}, ${part}: ${lowest} / ${middle}`];
+          : [`${name}, ${part}: ${text}`];
       });
     });
     expect(said.flat(), stdout).toEqual([]);
+    const isAnyBlind = run.some(([, , long]) => Number.isNaN(long.liftedEdge));
+    expect(stdout.includes("Measure again: no round saw enough")).toBe(isAnyBlind);
   },
 );
 
