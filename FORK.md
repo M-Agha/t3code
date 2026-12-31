@@ -267,6 +267,7 @@ reasons are the ones they accepted.
 | `(fork) tests: upstream's telemetry default is checked as upstream wrote it, ours in our file`        | Telemetry off by default      |
 | `(fork) seams: our panels come first in the switch, our touch CSS above Tailwind's import`            | Tundra on the phone           |
 | `(fork) phone: Android's Enter is a line of its own, and our two row fields go first`                 | Tundra on the phone           |
+| `(fork) tests: the footer's buttons are upstream's count plus our one`                                | The catch-up page             |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -4810,7 +4811,7 @@ speed up my flow"). One page answers it from stored data; it starts no agent tur
   `packages/contracts/package.json`, `packages/client-runtime/src/state/server.ts` and `src/rpc/client.ts`;
   `McpHttpServer.ts` and the pull request toolkit's `tools.ts` and `handlers.ts` (the headline's schema
   and store are in the fork's `forkHeadline.ts` beside them);
-  `SidebarUpdatePill.browser.test.tsx` (the footer's button counts);
+  `SidebarUpdatePill.browser.test.tsx` (the footer's button count, plus our one);
   `apps/web/test/openApp.tsx` imports the fork's `forkAfterLaunch.ts`, which ends the launch first, so
   upstream's `ChatView.browser.test.tsx` "a draft opened with a pull request chip …" passes run alone; that file's
   "the Cite shortcut quotes HTML preview text …" presses Ctrl+Shift+I, not U: off a Mac U is our default, and a
@@ -5442,9 +5443,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
        (generated: keep both routes, then let a web run write it), `apps/web/src/components/CommandPalette.tsx`,
        `apps/web/src/shortcuts/commandPaletteCommands.ts`, `apps/web/src/components/ThreadPopoutHost.tsx`,
        `packages/shared/src/promptLinks.ts`, and
-       `apps/web/src/components/sidebar/SidebarUpdatePill.browser.test.tsx`, whose counts are upstream's
-       footer buttons plus the fork's one. In 6872 upstream's Wrapped button raised them by one too, so
-       git dropped the fork's commit as already upstream: after such a drop, count again.
+       `apps/web/src/components/sidebar/SidebarUpdatePill.browser.test.tsx`, which adds the
+       fork's one button to upstream's counts where it compares them.
      - Navigation entries (its section, "Seams in upstream files"):
        `apps/web/src/components/settings/SidebarNavigationSettings.tsx`,
        `apps/web/src/components/settings/SettingsPanels.tsx`,
