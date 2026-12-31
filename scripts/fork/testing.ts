@@ -317,7 +317,12 @@ if (args[0] === "i") {
         // Someone commits in the checkout while its tests run.
         if (how === "commits") require("node:child_process").execFileSync("git", ["commit", "-q", "--allow-empty", "-m", "meanwhile"]);
         // Or edits a tracked file there, puts all back, or adds a file, and commits nothing.
-        if (how === "undoes") { require("node:child_process").execFileSync("sleep", ["1"]); require("node:child_process").execFileSync("git", ["checkout", "HEAD", "--", "."]); }
+        if (how === "undoes") {
+          // Once the edit of the other package's run was seen: what was saved is gone then.
+          const saved = path.join(root, ".git/upstream-sync/verify-6952.json");
+          for (let n = 0; n < 600 && fs.existsSync(saved); n++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+          require("node:child_process").execFileSync("git", ["checkout", "HEAD", "--", "."]);
+        }
         if (how === "adds") fs.writeFileSync(path.join(root, "added.ts"), "");
         if (how === "edits") fs.appendFileSync(file, "// meanwhile\\n");
         if (how === "outside") run.errors.push("outside every test: Error: " + title);

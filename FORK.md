@@ -365,6 +365,7 @@ reasons are the ones they accepted.
 | `(fork) plan, merge and verify: the smaller findings of the fixes' first review`                      | Merging upstream              |
 | `(fork) verify: git's own merge files are no change, and ten more conditions are held by tests`       | Merging upstream, step 5      |
 | `(fork) verify: HEAD is held to fork/main as it landed, and each merge since to its own two sides`    | Merging upstream, step 5      |
+| `(fork) verify: the smaller findings of the fixes' second review`                                     | Merging upstream, step 5      |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.

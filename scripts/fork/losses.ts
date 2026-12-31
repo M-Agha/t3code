@@ -182,13 +182,12 @@ export const allThere = (titles: ReadonlyArray<string>, names: ReadonlyArray<str
     left.length >= patterns.filter((pattern) => pattern === null).length
   );
 };
-/** Whether a name fits two titles that take values: the rows of one table then answer for the other's. */
+/** Whether a name fits two titles: a test of the one, or a table's row, then answers for the other's. */
 export const hasTwins = (titles: ReadonlyArray<string>, names: ReadonlyArray<string>): boolean => {
-  const tables = titles
+  const fits = titles
     .map((title) => patternOf(title, VALUE))
-    .filter((pattern) => pattern === null || pattern.includes(VALUE))
     .map((pattern) => new RegExp(pattern === null ? "" : `(?:^| > )${pattern}$`, "s"));
-  return names.some((name) => tables.filter((table) => table.test(name)).length > 1);
+  return names.some((name) => fits.filter((fit) => fit.test(name)).length > 1);
 };
 export const droppedBy = (flags: ReadonlyArray<string>): Dropped => {
   const accepted = new Set<string>();

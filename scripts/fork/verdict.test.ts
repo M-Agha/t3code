@@ -1235,42 +1235,46 @@ describe("the verdict on every state of a test and of an error outside the tests
       here: isAsked === true ? 1 : 0,
     });
   });
-  it("asks the old head here where two titles of its text fit one name in GitHub's run of it", async () => {
+  it.each([
     // Of one table's rows two are Linux's; the other table's can be this Mac's alone.
-    const rows = ["one works", "two works"];
-    const on = (passed: ReadonlyArray<string>) => ({
-      passed,
-      skipped: [],
-      unrun: [],
-      failed: [],
-      errors: [],
-    });
-    const text = 'it.each(mac)("%s works", run);\nit.each(rows)("%s works", run);\n';
-    const asked: string[] = [];
-    const { stopped } = await stoppedTests({
-      now: new Map([[FILE, on(rows)]]),
-      packageOf: () => "a",
-      was: { [FILE]: on(rows) },
-      loose: new Set(),
-      here: {},
-      alone: {},
-      github: { [FILE]: on(rows) },
-      changed: new Set([FILE]),
-      oldPath: (file) => file,
-      textNow: () => text,
-      textAt: (sha) => (sha === "old" ? text : null),
-      at: GIVEN.at,
-      asked: () => [],
-      askAll: async ({ sha }, some) => {
-        if (some.length > 0) asked.push(sha);
-        return new Map(
-          some.map(({ file }) => [file, sha === "old" ? on([...rows, "mac works"]) : null]),
-        );
-      },
-    });
-    expect(asked).toContain("old");
-    expect(stopped.map(({ test }) => test)).toEqual(["mac works"]);
-  });
+    ["two tables", ["%s works", "%s works"], ["one works", "two works"], "mac works"],
+    // Rows of a `describe.each`, beside a `describe` that only this Mac has.
+    ["two of one title", ["works", "works"], ["one > works", "two > works"], "mac > works"],
+  ])(
+    "asks the old head here where %s fit one name in GitHub's run of it",
+    async (_, titles, rows, mac) => {
+      const on = (passed: ReadonlyArray<string>) => ({
+        passed,
+        skipped: [],
+        unrun: [],
+        failed: [],
+        errors: [],
+      });
+      const text = titles.map((title) => `it.each(rows)("${title}", run);\n`).join("");
+      const asked: string[] = [];
+      const { stopped } = await stoppedTests({
+        now: new Map([[FILE, on(rows)]]),
+        packageOf: () => "a",
+        was: { [FILE]: on(rows) },
+        loose: new Set(),
+        here: {},
+        alone: {},
+        github: { [FILE]: on(rows) },
+        changed: new Set([FILE]),
+        oldPath: (file) => file,
+        textNow: () => text,
+        textAt: (sha) => (sha === "old" ? text : null),
+        at: GIVEN.at,
+        asked: () => [],
+        askAll: async ({ sha }, some) => {
+          if (some.length > 0) asked.push(sha);
+          return new Map(some.map(({ file }) => [file, sha === "old" ? on([...rows, mac]) : null]));
+        },
+      });
+      expect(asked).toContain("old");
+      expect(stopped.map(({ test }) => test)).toEqual([mac]);
+    },
+  );
   it("asks the old head here where GitHub's run of the file names no test, and the text shows no title", async () => {
     const read = tied({ ...WHOLE, oldGithub: "-" });
     const layout = { ...ALONE, isChanged: true, isUntitled: true };

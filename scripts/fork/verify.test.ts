@@ -36,6 +36,7 @@ describe("what verify reads before it runs anything", () => {
     expect(verifyRefusal({ ...ok, lacks: ["origin/fork/main"] })).toContain(
       "origin/fork/main has commits that aaaaaaaaaaa lacks",
     );
+    expect(verifyRefusal({ ...ok, lacks: ["fork/main"] })).toContain("git merge fork/main");
   });
   it("tells the fork's own changed lines from upstream's moving around them", () => {
     const before = new Map([
@@ -822,6 +823,12 @@ describe("verify, in a repo of its own", () => {
       const stray = verify(["--resume"]);
       expect(stray.status).toBe(2);
       expect(stray.out).toContain("untracked files");
+      // Nor is a file git's own but by that name in that place.
+      for (const file of ["pkgs/.merge_file_a1B2c3", ".merge_file_a1B2c3d"]) {
+        git("clean", "-qfd");
+        write(file, "");
+        expect(verify(["--resume"]).out, file).toContain("untracked files");
+      }
     });
   });
   it("counts upstream's stories, which the packages run as tests", () => {

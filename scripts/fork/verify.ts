@@ -105,7 +105,7 @@ export const verifyRefusal = (state: VerifyState): string | null => {
   if (state.wanted !== null && state.wanted !== state.head)
     return `--head is ${state.wanted.slice(0, 11)}, and ${head} is checked out: verify checks the files on disk; check that commit out`;
   if (state.lacks.length > 0)
-    return `${state.lacks.join(" and ")} has commits that ${head} lacks: the push of ${head} would be refused or lose them; merge them in first`;
+    return `${state.lacks.join(" and ")} has commits that ${head} lacks: the push of ${head} would be refused or lose them; take them in with git merge ${state.lacks[0]}, on the upgrade, and not the other way round`;
   return null;
 };
 /** The commit on HEAD's own line that merged `target`; null when there is none. */
