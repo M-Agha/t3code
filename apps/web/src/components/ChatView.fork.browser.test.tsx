@@ -3060,6 +3060,17 @@ it.each(["threads", "panel"] as const)(
   },
 );
 
+it("Escape in the threads' search a finger opened shows where the focus goes back to", async () => {
+  await using _open = await openMessageBox();
+  await openSheetBy["its button"]("threads");
+  await restingSheet();
+  await tap(centreOf(openedSheet()!.querySelector('[aria-label="Search threads"]')!));
+  await userEvent.keyboard("a{Backspace}{Escape}");
+  await sheetGone();
+  expect(document.activeElement).toBe(document.querySelector(SHEET_BUTTON.threads));
+  expect(ringed()).toHaveLength(1);
+});
+
 it("on a phone the threads closed by Back give the focus back to the button that opened them", async () => {
   await using open = await openMessageBox();
   const button = document.querySelector<HTMLElement>(SHEET_BUTTON.threads)!;

@@ -15,31 +15,30 @@ export const focusRaisesKeyboardQuery = (): string =>
 export const focusRaisesKeyboard = (view: Window = window): boolean =>
   view.matchMedia(focusRaisesKeyboardQuery()).matches;
 
+/** Android's keyboards send most of what they type as "Unidentified". */
+const TYPING_KEYS = ["Backspace", "Enter", "Unidentified", "Process"];
+/**
+ * Whether the on-screen keyboard may have sent it: a key that types, into a text field. F6 or Escape is
+ * a real keyboard's, and so is a shortcut, whose Control or Command comes before it as a key of its own.
+ */
+const isTyped = ({ target, key }: KeyboardEvent) =>
+  isEditableFocused(target) && (key.length === 1 || TYPING_KEYS.includes(key));
+
 let isFingerLast = false;
-if (typeof document !== "undefined") {
+if (typeof window !== "undefined") {
   const onPointer = ({ pointerType }: PointerEvent) => {
     isFingerLast = pointerType === "touch";
   };
-  // Not one typed into a text field: that may be the on-screen keyboard's.
-  const onKey = ({ target }: KeyboardEvent) => {
-    if (!isEditableFocused(target)) isFingerLast = false;
+  const onKey = (event: KeyboardEvent) => {
+    if (!isTyped(event)) isFingerLast = false;
   };
-  document.addEventListener("pointerdown", onPointer, { capture: true });
-  document.addEventListener("keydown", onKey, { capture: true });
+  // On the window: a shortcut may stop its key there.
+  window.addEventListener("pointerdown", onPointer, { capture: true });
+  window.addEventListener("keydown", onKey, { capture: true });
 }
-/**
- * How a script gives `target` the focus. A browser draws a ring around it after any key, one of the
- * on-screen keyboard too, until the next tap; a swipe does not end that. A text field keeps its own,
- * and so does a popped-out window, since only the main one's page is listened to above.
- */
-export const focusOptions = (target: HTMLElement): FocusOptions =>
-  isFingerLast && target.ownerDocument === document && !isEditableFocused(target)
-    ? { preventScroll: true, focusVisible: false }
-    : { preventScroll: true };
-
 let isTyping = false;
 /** `run`, for someone who is typing: the areas it gives the focus to may bring the keyboard up. */
-export const whileTyping =
+const whileTyping =
   <Result>(typing: boolean, run: () => Result) =>
   (): Result => {
     const before = isTyping;
@@ -50,6 +49,23 @@ export const whileTyping =
       isTyping = before;
     }
   };
+
+/**
+ * How a script gives `target` the focus. A browser draws a ring around it after any key, one of the
+ * on-screen keyboard too, until the next tap; a swipe does not end that. A text field keeps its own,
+ * and so does a popped-out window, since only the main one is listened to above.
+ */
+export const focusOptions = (target: HTMLElement): FocusOptions =>
+  isFingerLast && target.ownerDocument === document && !isEditableFocused(target)
+    ? { preventScroll: true, focusVisible: false }
+    : { preventScroll: true };
+
+/** `run`, for F6: whoever presses it has a keyboard, so a text field takes the focus and a ring shows. */
+export const byKey = <Result>(run: () => Result): Result => {
+  // Said here too: whether the key was heard above or by the shortcuts first is the order they loaded in.
+  isFingerLast = false;
+  return whileTyping(true, run)();
+};
 
 let isBoxLost = false;
 /** Told as a control that had the focus goes, by the name of its area. */

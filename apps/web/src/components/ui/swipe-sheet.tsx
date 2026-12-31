@@ -144,7 +144,7 @@ function SwipePopup({
     if (!raisesKeyboard || !isEditableFocused(element)) {
       const options = focusOptions(element);
       if (options.focusVisible !== false) return element;
-      // When Base UI would: until then the page behind the sheet takes no focus.
+      // In a microtask, as Base UI does it: until then the page behind the sheet takes no focus.
       queueMicrotask(() => element.focus(options));
       return false;
     }

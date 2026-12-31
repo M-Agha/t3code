@@ -301,13 +301,18 @@ async function restyled(run: () => Promise<void>) {
     "data",
     "frame",
   );
-  return events
-    .filter(
-      (event) =>
-        partOf(event, "name") === "UpdateLayoutTree" &&
-        partOf(event, "args", "beginData", "frame") === page,
-    )
-    .map((event) => Number(partOf(event, "args", "elementCount")));
+  expect(page, "the stamp in the trace").toBeDefined();
+  return (
+    events
+      .filter(
+        (event) =>
+          partOf(event, "name") === "UpdateLayoutTree" &&
+          partOf(event, "args", "beginData", "frame") === page,
+      )
+      .map((event) => partOf(event, "args", "elementCount"))
+      // One still running as the trace ended has no count yet (once on GitHub).
+      .filter((count) => typeof count === "number")
+  );
 }
 
 it("a move of the finger and its lift restyle the sheet, not the hundreds of things in it", async () => {

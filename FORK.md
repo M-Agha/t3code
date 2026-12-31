@@ -254,6 +254,7 @@ reasons are the ones they accepted.
 | `(fork) phone: a sheet a finger opens or closes draws no focus ring`                                  | Tundra on the phone           |
 | `(fork) phone: the ring rule answers for the main window alone`                                       | Tundra on the phone           |
 | `(fork) phone: our focus lines lie away from the ones upstream keeps changing`                        | Tundra on the phone           |
+| `(fork) phone: a real key after a finger shows the focus again, and a still page stops the measuring` | Tundra on the phone           |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -3970,7 +3971,8 @@ is not Safari: what only a device can show is in each item.
     script gives the focus after any key, one of the on-screen keyboard too, until the next tap, and a
     swipe is none. So where a finger came last, a closing sheet and an area of the workspace give the
     focus with `focusVisible: false` (`focusOptions` in `lib/focusKeyboard.ts`). After a key it stays as
-    it was, but for one typed into a text field; a popped-out window keeps its rings, since only the main
+    it was, but for one that types into a text field, which the on-screen keyboard may have sent: F6,
+    Escape or a shortcut is a real keyboard's. A popped-out window keeps its rings, since only the main
     window's fingers are listened to. The panel's button gets no focus back in either case:
     the header leaves it out while the panel is open, and draws another.
 

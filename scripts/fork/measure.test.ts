@@ -3,6 +3,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import { chromium } from "playwright-core";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 const ROOT = NodePath.resolve(import.meta.dirname, "../..");
@@ -77,6 +78,21 @@ describe("measure.ts build", () => {
     expect(status).toBe(1);
     expect(stderr).toContain("spawnSync vp ENOENT");
   });
+});
+
+const hasBrowser = NodeFS.existsSync(chromium.executablePath());
+/** A page that looks as the app does while it is set up, whose sheet no finger moves. */
+const stillPage = (dialog: string) =>
+  `<meta name="viewport" content="width=device-width"><p>A failed upload is kept</p>
+  <div role="dialog" ${dialog}><span>Artifacts</span><button aria-label="Close Artifacts">x</button></div>`;
+it.skipIf(!hasBrowser).each([
+  ["opens nothing", "", '"threads open" left 0 sheets open'],
+  ["closes nothing", "data-open", '"threads close" left 1 sheets open'],
+])("measure.ts stops at a gesture that %s, and names it", (_, dialog, why) => {
+  NodeFS.writeFileSync(NodePath.join(temp, "index.html"), stillPage(dialog));
+  const { status, stdout, stderr } = run([".", "--rounds=1"]);
+  expect(stderr).toContain(why);
+  expect({ status, stdout }).toEqual({ status: 1, stdout: "" });
 });
 
 it.each(["0", "x", "2.5", "-1", ""])("measure.ts refuses --rounds=%s", (rounds) => {

@@ -117,6 +117,29 @@ it("a mouse is no finger: whoever types in a clicked field still sees where the 
   expect(panel.button?.matches(":focus-visible")).toBe(true);
 });
 
+it.each(["{Escape}", "{Control>}k{/Control}"])(
+  "%s in a text field is a real keyboard's: the focus shows where it goes next",
+  async (key) => {
+    using panel = areaWithMessageBox();
+    await fingerThenKey();
+    panel.box?.focus();
+    await userEvent.keyboard(key);
+    panel.box?.remove();
+    expect(panel.controller.focus("panel", false)).toBe(true);
+    expect(document.activeElement).toBe(panel.button);
+    expect(panel.button?.matches(":focus-visible")).toBe(true);
+  },
+);
+
+it("F6 after a finger shows where the focus goes, whoever hears the key first", async () => {
+  using panel = areaWithMessageBox();
+  await fingerThenKey();
+  panel.box?.remove();
+  panel.controller.move(1);
+  expect(document.activeElement).toBe(panel.button);
+  expect(panel.button?.matches(":focus-visible")).toBe(true);
+});
+
 it("a finger on the main window's page takes no ring from a popped-out one", async () => {
   await fingerThenKey();
   const button = document.createElement("button");

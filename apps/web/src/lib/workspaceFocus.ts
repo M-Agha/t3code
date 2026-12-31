@@ -1,13 +1,7 @@
 import type { AnyRouter } from "@tanstack/react-router";
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { dismissContextMenu } from "../contextMenuFallback";
-import {
-  focusLostFrom,
-  focusOptions,
-  focusTarget,
-  raisesKeyboard,
-  whileTyping,
-} from "./focusKeyboard"; // Fork (Tundra on the phone)
+import { byKey, focusLostFrom, focusOptions, focusTarget, raisesKeyboard } from "./focusKeyboard"; // Fork (Tundra on the phone)
 import { useRightPanelStore } from "../rightPanelStore";
 import { threadPopoutWindow } from "../threadPopoutStore";
 import {
@@ -327,7 +321,7 @@ export function createWorkspaceFocusController(doc: Document) {
           : areas.length - 1
         : (current + direction + areas.length) % areas.length;
     const area = areas[index]!;
-    return whileTyping(true, () => focusArea(area, true, false))(); // Fork: whileTyping
+    return byKey(() => focusArea(area, true, false)); // Fork: byKey
   };
 
   // Focus that drops to the body because its element was hidden, made inert, disabled, or removed
