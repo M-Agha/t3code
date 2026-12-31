@@ -3036,31 +3036,35 @@ upgradeIt(
 );
 
 // A claim holds from its base, and to its target once its upgrade pushed: its fix round may push
-// again.
+// again. A night of this Mac's is another workflow's run, so its claim holds a run by hand off too.
 upgradeIt(
-  "skips a Nightly the work Mac claimed, from fork/main's base or to it",
+  "skips a Nightly the work Mac or a night claimed, from fork/main's base or to it",
   () => ({}),
   Effect.fn(function* (workflows, world) {
     const problems: Array<string> = [];
-    for (const [key, claim, from, to] of [
-      ["from", { role: "installer", run: "work-run", hoursAgo: 1 }, BASE, NEWER],
+    const theirs = { role: "installer", run: "work-run", hoursAgo: 1 } as const;
+    const night = { role: "upgrader", run: "a-night", hoursAgo: 1 } as const;
+    const done = { base: OLDER, target: BASE };
+    for (const [key, begin, claim, words] of [
+      ["from", start, theirs, `work Mac is upgrading from ${BASE} to ${NEWER}`],
+      ["to", start, { ...theirs, ...done }, `work Mac is upgrading from ${OLDER} to ${BASE}`],
+      ["night", startByHand, night, `personal Mac is upgrading from ${BASE} to ${NEWER}`],
       [
-        "to",
-        { role: "installer", run: "work-run", base: OLDER, target: BASE, hoursAgo: 1 },
-        OLDER,
-        BASE,
+        "night, to",
+        startByHand,
+        { ...night, ...done },
+        `personal Mac is upgrading from ${OLDER} to ${BASE}`,
       ],
     ] as const) {
       const m = machine({ newer: true });
       yield* claimed(m.origin, claim);
-      const runId = yield* start(workflows, key);
+      const runId = yield* begin(workflows, key);
       const run = Option.getOrUndefined(
         yield* world.reaches(workflows, runId, "skipped", "stopped", "waiting", "paused"),
       );
       if (
         run?.status !== "skipped" ||
-        run.detail !==
-          `the work Mac is upgrading from ${from} to ${to} (claimed 1h ago, run work-run)`
+        run.detail !== `the ${words} (claimed 1h ago, run ${claim.run})`
       ) {
         problems.push(`A claim ${key} the base: it ended ${run?.status}: ${run?.detail}`);
       }

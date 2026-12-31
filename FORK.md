@@ -387,6 +387,7 @@ reasons are the ones they accepted.
 | `(fork) official: an install keeps the nights' workflow up to date, and never brings it`              | Merging upstream              |
 | `(fork) overnight: one command sets a Mac up for the nights, and names what is left to a person`      | Merging upstream              |
 | `(fork) overnight: a Mac without a network blames no hook, and each condition of a night has a case`  | Merging upstream              |
+| `(fork) test: a run of the daily workflow by hand stands back for a night's claim`                    | Merging upstream              |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
