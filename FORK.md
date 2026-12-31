@@ -325,6 +325,7 @@ reasons are the ones they accepted.
 | `(fork) trial: a server that never starts blames no build, and no terminal can be read`               | Merging upstream              |
 | `(fork) changes: an escaped address is refused and a version no more, and revert: "…" is paired`      | Merging upstream              |
 | `(fork) workflows: review-rounds runs a change's review rounds, on trial`                             | The review rounds workflow    |
+| `(fork) test: a browser test's wait has five seconds where it names no limit`                         | Merging upstream              |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -5986,6 +5987,12 @@ it fails instead. The steps below are what the script encodes and what stays a p
        and `apps/server/src/orchestration-v2/ProjectionStore.test.ts` (two fields a candidate row has, first in it).
      - Tests on GitHub (no feature): `apps/web/src/components/chat/MessagesTimeline.browser.test.tsx`
        ("MessagesTimeline citations"): a slow page can scroll too late after one wheel, so the test sends more.
+     - Slow machines (no feature): `apps/web/vite.config.ts` names one more setup file for the browser
+       tests, the fork's `apps/web/test/forkBrowserSetup.ts`. `vi.waitFor`, `vi.waitUntil` and
+       `expect.poll` get five seconds from it where the caller names no limit; Vitest gives one, which cases of
+       upstream's own overran on a busy Mac. `expect.element` needs none: it waits for as long as its case
+       has left. A caller's limit still wins (`apps/web/src/forkWaits.browser.test.ts`). If upstream sets a
+       default of its own, drop ours.
      - Tooling: `vite.config.ts` and `knip.jsonc` (rule 4's exemptions, `knip.jsonc`'s in the root `ignoreIssues`;
        it also lists the
        upgrade workflow as an entry of `evals`; since 6559 the lint exemptions sit at the end of
@@ -6745,8 +6752,9 @@ A test marked "(gone at 6872)" has since been removed or renamed by upstream; it
   drift only when i18n alone failed, do that comparison by hand (`forkOnlyCatalogDrift` in
   `scripts/fork/checks.ts`).
 - `apps/web/src/components/DiffPanel.browser.test.tsx` "reopens a sheet at the line it was left on in a
-  file past the first batch" (new in 7058) gives its waits Vitest's default of one second. On a busy Mac
-  it fails on 04a2fa0b328 and on the gliding sheets' head 3a79a847ac7 alike, 4 of 6 runs each, and it failed once on
-  GitHub on each; with waits of ten seconds it passed 5 of 5 on each. No edit of ours in it: the older
+  file past the first batch" (new in 7058) gave its waits Vitest's default of one second. On a busy Mac
+  it failed on 04a2fa0b328 and on the gliding sheets' head 3a79a847ac7 alike, 4 of 6 runs each, and it failed once on
+  GitHub on each. The fork's five seconds (`forkBrowserSetup.ts`) cure that: a page slowed 8 times passed
+  0 of 6 before and 6 of 6 after. No edit of ours in it: the older
   Nightlies that the surface check replays lack the case, so any edit costs a conflict with each. Since
   7085 upstream's #70144 waits for the scroll event: a failure there is to be looked at anew.
