@@ -98,8 +98,9 @@ export const noDays = (): string[] => words().filter((word) => !DAYS.includes(wo
 export const isDue = (evening: Date): boolean =>
   noDays().length > 0 ||
   words().includes(evening.toLocaleDateString("en", { weekday: "short" }).toLowerCase());
-/** Whether a night may push fork/main. */
-export const mayLand = (): boolean => /^land: *yes$/m.test(read(switchFile));
+/** Whether a night may push fork/main. Not at a word that is no day: it may be meant to end this very night. */
+export const mayLand = (): boolean =>
+  /^land: *yes$/m.test(read(switchFile)) && noDays().length === 0;
 
 /** The Nightly's number and the build's stamp, in that order of weight. */
 const numbersOf = (version: string): [number, number] => {

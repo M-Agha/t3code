@@ -58,7 +58,11 @@ describe("land", () => {
   });
 
   it("stops before the push where the switch file does not say that it may", () => {
-    for (const lines of ["nights: tue\n", "nights: tue\nland: yes, once\n"]) {
+    for (const lines of [
+      "nights: tue\n",
+      "nights: tue\nland: yes, once\n",
+      "nights: no tue\nland: yes\n",
+    ]) {
       const one = passed();
       put(NodePath.join(one.nights, "on"), lines);
       const before = one.refs();

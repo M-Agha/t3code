@@ -272,7 +272,7 @@ const working = (files: Record<string, string | null>, sha = "night"): Night => 
     if (text === null) NodeFS.rmSync(NodePath.join(one.clone, path));
     else put(NodePath.join(one.clone, path), text);
   one.git("add", "-A");
-  one.git("commit", "-q", "--allow-empty", "-m", "more");
+  one.git("commit", "-q", "--no-verify", "--allow-empty", "-m", "more");
   const head = one.git("rev-parse", "HEAD");
   one.json("2027-01-05/night.json", {
     ...JSON.parse(one.read(".t3/fork-night/2027-01-05/night.json")),

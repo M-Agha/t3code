@@ -392,6 +392,7 @@ reasons are the ones they accepted.
 | `(fork) overnight: a real clone gets past ready, and what git does not show is in no build`           | Merging upstream              |
 | `(fork) overnight: the owner decides on whatever a merge gives up that may be the fork's`             | Merging upstream              |
 | `(fork) overnight: a look that failed is no answer, and a misspelt day is told instead of never due`  | Merging upstream              |
+| `(fork) overnight: a night does not push while the switch file has a word that is no day`             | Merging upstream              |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -6821,8 +6822,9 @@ call of `scripts/fork/overnight.ts`. The second is `scripts/fork/morning.ts`, ru
 - **The switch** is the file `~/.t3/fork-night/on`. Without it nothing runs and nothing is told. Its lines
   are settings: `nights: tue wed` names the nights that are due, and `land: yes` lets them push fork/main.
   Without the first no night is due, and none runs. A word in it that is no day holds every night until it
-  is mended, and each evening says so. Without the second a night stops before the push, and the report says
-  "ready, say go". Each report ends with both settings and with how to turn the nights off.
+  is mended, and each evening says so; a night at work then does not push. Without the second a night stops
+  before the push, and the report says "ready, say go". Each report ends with both settings and with how to
+  turn the nights off.
 - **The night's steps**, in order: `open`, `pick`, `claim`, `ready`, an agent's merge, `join`, `gate`, two
   reviews, `review`, `build`, `trial`, `land`, `candidate`. Without a newer Nightly it only builds fork/main,
   and those from `claim` to `review` but `ready` fall away. One P1 sends the merge back to its agent, once.

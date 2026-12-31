@@ -158,7 +158,7 @@ const RESULT = [
   '- `outcome` "owner": something only the owner can decide stands in the way, such as upstream\'s own version of a fork feature, or a fork feature that would go. `question` asks it in plain words, with your pick. The night ends there, and a session by day carries the answer out.',
   '- `outcome` "failed": you cannot get there.',
   "- `why`: two or three plain sentences. Merged: what you settled by hand, and how; the reviewers read it. Otherwise what stands in the way; the owner reads it on a phone.",
-  "- `dropped`: each name that you gave to `--dropped`, as `verify` printed it, with the reason in words for the owner.",
+  "- `dropped`: each name that you gave to `--dropped`, as `verify` printed it, with the reason in words for the owner. The night ends at one in a file that the fork has changed, as the owner decides on that: put back what you can.",
   WHEN_DONE,
 ].join("\n");
 
