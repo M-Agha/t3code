@@ -383,6 +383,7 @@ reasons are the ones they accepted.
 | `(fork) overnight: a night finds out what there is to do, and what it lacks, before any agent works`  | Merging upstream              |
 | `(fork) overnight: a merge passes a gate and two reviews, and is built, tried and laid down`          | Merging upstream              |
 | `(fork) overnight: a T3 workflow runs the steps of a night, and has agents merge, mend and review`    | Merging upstream              |
+| `(fork) upstream-upgrade: the 08:00 run leaves the upgrade to the nights, and waits for their proof`  | Merging upstream              |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -2240,6 +2241,9 @@ stops before the install".
   owner); sharing a Not now as a declined claim (a push on every Not now, to save one click); the
   upgrader offering a build whenever the Fork app differs from fork/main (it would re-ask an install
   answered Not now).
+- **Where the nights are on** (a `nights:` line in `~/.t3/fork-night/on`; "The overnight run"), the
+  upgrader's 08:00 run skips, as they upgrade and install. An installer's 08:00 run waits up to a week with
+  a fork/main that a night pushed and the upgrader does not run yet. A run started by hand does neither.
 - **The claim between machines:** after the store's `claim` and the checkout's move, `claimOrigin`
   pushes a commit naming the base, target, role and run to `CLAIM_REF` on origin, leased on what the
   morning's fetch read there (nothing: the ref must not exist). Of two machines answered within
@@ -6798,12 +6802,29 @@ uninstall`, then reopen it.
 
 A night makes the next build, and the morning puts it in and tells the owner what came with it. The two
 halves share the folder `~/.t3/fork-night` and nothing else, so each can be killed at any point. The first
-half is not built yet; what follows is the second, `scripts/fork/morning.ts`.
+is `evals/fork/overnight.ts`, a T3 workflow that starts at 22:00 and only lists the steps; each step is a
+call of `scripts/fork/overnight.ts`. The second is `scripts/fork/morning.ts`, run by launchd.
 
 - **The switch** is the file `~/.t3/fork-night/on`. Without it nothing runs and nothing is told. Its lines
   are settings: `nights: tue wed` names the nights that are due, and `land: yes` lets them push fork/main.
   Without the first no night is due, and none runs. Without the second a night stops before the push, and
   the report says "ready, say go". Each report ends with both settings and with how to turn the nights off.
+- **The night's steps**, in order: `open`, `pick`, `claim`, `ready`, an agent's merge, `join`, `gate`, two
+  reviews, `review`, `build`, `trial`, `land`, `candidate`. Without a newer Nightly it only builds fork/main,
+  and those from `claim` to `review` but `ready` fall away. One P1 sends the merge back to its agent, once.
+  None starts after 10:00, and a script ends after 12 hours, as T3 cancels no step that is at work.
+- **The scripts are fork/main's**, copied into the night's folder when it begins, so neither the merge nor an
+  install changes them under it. `bin` leads to the last night's copy, and the morning's job runs from there.
+- **What may be pushed:** from the clone `~/repos/t3code-night`, which no other session works in, only the
+  night's branch `upgrade/<n>-<date>`, the claim, and in `land` the one commit that passed the gate, the
+  reviews, the build and the trial, on top of the fork/main it was tested with. The clone's `pre-push`
+  refuses the rest, and `ready` proves each night that it does.
+- **The gate** is `verify` and what `verify` cannot see: a merge that changes what checks it (`scripts/fork/`,
+  `.github/`, the lint plugin, a ceiling) ends the night, and so does a loss that only the owner may accept.
+  No script watches tests, `package.json` files, `knip.jsonc` or tsconfigs; the reviewers are told to.
+- **The claim** is the daily workflow's ("The claim between machines"), so a night and a run by hand never
+  upgrade at once. Its line `unproven` names what a night pushed and this Mac does not run yet: the other
+  Mac's scheduled run does not offer to build that for a week.
 - **One tick every ten minutes** does what is due and ends. All it knows is on the disk, so a tick that was
   killed, a restart or a sleep costs ten minutes. The file `tick` is written last, by a tick that broke
   nothing. Nothing is started from 03:25 to 03:36 and from 06:25 to 06:36: another job of this Mac's

@@ -324,6 +324,8 @@ const claimed = Effect.fn(function* (
     readonly base?: string;
     readonly target?: string;
     readonly hoursAgo?: number;
+    /** What a night of its machine pushed and does not run yet: the commit, and when in seconds. */
+    readonly unproven?: string;
   },
 ) {
   const message = [
@@ -334,6 +336,7 @@ const claimed = Effect.fn(function* (
     `target: ${claim.target ?? NEWER}`,
     `role: ${claim.role}`,
     `run: ${claim.run}`,
+    ...(claim.unproven === undefined ? [] : [`unproven: ${claim.unproven}`]),
   ].join("\n");
   const seconds =
     Math.floor(DateTime.toEpochMillis(yield* DateTime.now) / 1000) -
@@ -695,6 +698,68 @@ upgradeIt(
     const runId = yield* start(workflows, "a");
     const title = titleOf(yield* asked(workflows, runId, "build"))?.title;
     return title === undefined || title.includes("The last install") ? [`It asked ${title}`] : [];
+  }),
+);
+
+/** What a run ended with, or `asks` and the question `name` that it asked instead. */
+const endOf = Effect.fn(function* (
+  workflows: Workflows.Workflows["Service"],
+  world: World,
+  runId: string,
+  name: string,
+) {
+  const reached = Option.getOrUndefined(
+    yield* world.reaches(workflows, runId, "skipped", "waiting", "stopped", "paused"),
+  );
+  return reached?.status === "waiting" && Option.isSome(yield* asked(workflows, runId, name))
+    ? `asks ${name}`
+    : `${reached?.status}: ${reached?.detail}`;
+});
+
+upgradeIt(
+  "an installer leaves alone for a week what a night pushed and the personal Mac does not run yet, but for a run by hand",
+  () => ({}),
+  Effect.fn(function* (workflows, world) {
+    const { origin } = machine({ newer: false, role: "installer", forkMainAhead: true });
+    const head = originHead();
+    const parent = git(origin, "rev-parse", `${head}^`);
+    const now = Math.floor(DateTime.toEpochMillis(yield* DateTime.now) / 1000);
+    const week = 7 * 24 * 3600;
+    const waits = `skipped: fork/main ${head.slice(0, 10)} waits until the personal Mac runs it`;
+    const elsewhere = git(origin, "commit-tree", `${head}^{tree}`, "-m", "elsewhere");
+    const problems: Array<string> = [];
+    for (const [key, unproven, expected] of [
+      ["head", `${head} ${now}`, waits],
+      ["below others", `${parent} ${now - week + 600}`, waits],
+      ["a week old", `${parent} ${now - week - 1}`, "asks build"],
+      ["not on it", `${elsewhere} ${now}`, "asks build"],
+    ] as const) {
+      yield* claimed(origin, { role: "upgrader", run: "a night", base: OLDER, unproven });
+      const end = yield* endOf(workflows, world, yield* start(workflows, key), "build");
+      if (end !== expected) problems.push(`${key}: ${end}`);
+    }
+    yield* claimed(origin, { role: "upgrader", run: "a night", unproven: `${head} ${now}` });
+    const byHand = yield* endOf(workflows, world, yield* startByHand(workflows, "h"), "build");
+    return byHand === "asks build" ? problems : [...problems, `by hand: ${byHand}`];
+  }),
+);
+
+upgradeIt(
+  "leaves the upgrade to the nights where they are on, but for a run by hand",
+  () => ({}),
+  Effect.fn(function* (workflows, world) {
+    const { home } = machine({ newer: true });
+    const problems: Array<string> = [];
+    for (const [key, begin, on, expected] of [
+      ["on", start, "land: yes\nnights: tue wed\n", "skipped: the nights upgrade the fork"],
+      ["by hand", startByHand, "nights: tue wed\n", "asks approve"],
+      ["none is due", start, "land: yes\n", "asks approve"],
+    ] as const) {
+      write(NodePath.join(home, "fork-night/on"), on);
+      const end = yield* endOf(workflows, world, yield* begin(workflows, key), "approve");
+      if (end !== expected) problems.push(`${key}: ${end}`);
+    }
+    return problems;
   }),
 );
 
@@ -1483,12 +1548,12 @@ gradeIt(
 // Lead r1: v7 drops the notify steps, so a v6 run never replays into this body. v10 adds a step,
 // and v11 merges the target.
 gradeIt(
-  "is version 11",
+  "is version 12",
   () => ({}),
   (world) => {
     const versions = world.definitions.map((definition) => definition.version);
     return Effect.succeed(
-      JSON.stringify(versions) === "[11]" ? [] : [`Its versions are ${JSON.stringify(versions)}`],
+      JSON.stringify(versions) === "[12]" ? [] : [`Its versions are ${JSON.stringify(versions)}`],
     );
   },
 );

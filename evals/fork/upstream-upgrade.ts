@@ -61,6 +61,8 @@ const CLAIM_REF = "refs/fork/upgrade-claim";
 // each, so age cannot tell crashed from waiting). Claims come after an 08:00 question: 20 hours lets
 // the other machine's next 08:00 run ask about one made before noon.
 const CLAIM_LIVE_MS = 20 * 60 * 60 * 1000;
+// How long a build that the nights could not prove is held back on the other Mac (claim.ts).
+const UNPROVEN_MS = 7 * 24 * 60 * 60 * 1000;
 const Role = Schema.Literals(["upgrader", "installer"]);
 type Role = typeof Role.Type;
 // install.sh's record of this machine's role (FORK.md, "Roles"). The server loads only .ts files
@@ -446,6 +448,8 @@ const Claim = Schema.Struct({
   run: Schema.String,
   /** Its committer date, in milliseconds. */
   at: Schema.Number,
+  /** What a night pushed to fork/main and that Mac does not run yet: the commit, and when in seconds. */
+  unproven: Schema.String,
 });
 const Upstream = Schema.Struct({
   checkout: Schema.String,
@@ -519,6 +523,7 @@ const readClaim = Effect.fn("readClaim")(function* (checkout: string) {
     role: field("role"),
     run: field("run"),
     at: Number(field("at")) * 1000,
+    unproven: field("unproven"),
   } satisfies typeof Claim.Type;
 });
 
@@ -619,6 +624,8 @@ const ForkMain = Schema.Struct({
   declined: Schema.Boolean,
   /** Whether the checkout's fork/main has local commits on top of `sha`, which a build refuses. */
   ahead: Schema.Boolean,
+  /** Whether it holds what a night of the other Mac's pushed this week and has not run yet. */
+  unproven: Schema.Boolean,
 });
 type ForkMain = typeof ForkMain.Type;
 
@@ -637,7 +644,20 @@ const readForkMain = Effect.fn("readForkMain")(function* (checkout: string) {
   const declined = Option.getOrNull(yield* DECLINED_COMMIT.get) === sha;
   const head = yield* exec("git", ["rev-parse", "HEAD"], { cwd: checkout });
   const ahead = head !== sha && (yield* contains(checkout, "HEAD", sha));
-  return { checkout, sha, base, installed, installedCommit, declined, ahead } satisfies ForkMain;
+  const [commit = "", at] = (yield* readClaim(checkout))?.unproven.split(" ") ?? [];
+  const now = yield* Effect.clockWith((clock) => clock.currentTimeMillis);
+  const unproven =
+    now - Number(at) * 1000 < UNPROVEN_MS && (yield* contains(checkout, sha, commit));
+  return {
+    checkout,
+    sha,
+    base,
+    installed,
+    installedCommit,
+    declined,
+    ahead,
+    unproven,
+  } satisfies ForkMain;
 });
 
 // The checkout, on a clean fork/main, moved to `sha` without a checkout of anything else: a reset,
@@ -1381,13 +1401,12 @@ type TriggerOf<F> =
     : never;
 const EIGHT_O_CLOCK = daily("08:00") as TriggerOf<typeof HandOrTick.Type>;
 
-// Version 11: an upgrade merges the target, so `Built` names the merge commit, not a backup branch.
-// Version 10, which reads which app this Mac is on (`desktop-app`), is not kept: the server holds a
-// file back while it drops a version with unfinished runs, and loads it once they end
-// (WorkflowRuntime.ts, HELD_RETRY).
+// Version 12: where the nights (overnight.ts) are on, they upgrade. Version 11 made `Built` name the
+// merge commit. No older one is kept: the server holds a file back while it drops a version with
+// unfinished runs, and loads it once they end (WorkflowRuntime.ts, HELD_RETRY).
 export default workflow(
   NAME,
-  { version: 11, payload: HandOrTick, triggers: [EIGHT_O_CLOCK] },
+  { version: 12, payload: HandOrTick, triggers: [EIGHT_O_CLOCK] },
   Effect.fn(function* (tick, self) {
     // Only the schedule says when a run was due; one started by hand (Run now, `t3 workflow start`)
     // is due when it starts, read in a step so a replay gets the same time.
@@ -1407,6 +1426,15 @@ export default workflow(
       ));
     const role = yield* step.try("role", { returns: Role }, readRole);
     if (role.outcome === "failed") return yield* stop(`no role: ${role.reason}`);
+    // Their switch file names the nights that upgrade (FORK.md, "The overnight run"); without one they do not.
+    const nights = yield* step(
+      "nights",
+      { returns: Schema.Boolean },
+      Effect.map(readOrEmpty(t3File("fork-night", "on")), (text) => /^nights: *\S/m.test(text)),
+    );
+    if (nights && role.value === "upgrader" && !byHand) {
+      return yield* skip("the nights upgrade the fork");
+    }
     const earlier = yield* step(
       "earlier-run",
       { returns: Schema.NullOr(Schema.String) },
@@ -1464,6 +1492,10 @@ export default workflow(
         return yield* skip(`${nameOf(app)} ${forkMain.installed} is fork/main's ${short}${why}`);
       }
       if (forkMain.declined) return yield* skip(`fork/main ${short} was declined${why}`);
+      // A person who starts a run asks for the build all the same.
+      if (forkMain.unproven && !byHand) {
+        return yield* skip(`fork/main ${short} waits until the personal Mac runs it${why}`);
+      }
       if (forkMain.ahead) {
         return yield* skip(
           `fork/main ${short} not built: ${forkMain.checkout}'s fork/main has local commits on top of it${why}`,
