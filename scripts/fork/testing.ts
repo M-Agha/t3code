@@ -309,6 +309,8 @@ if (args[0] === "i") {
         if (how === "locks" && at === " at the target") require("node:child_process").execFileSync("git", ["worktree", "lock", root]);
         // Someone commits in the checkout while its tests run.
         if (how === "commits") require("node:child_process").execFileSync("git", ["commit", "-q", "--allow-empty", "-m", "meanwhile"]);
+        // Or edits a tracked file there, and commits nothing.
+        if (how === "edits") fs.appendFileSync(file, "// meanwhile\\n");
         if (how === "outside") run.errors.push("outside every test: Error: " + title);
         // Alone it passes, with an error that names no file.
         if (how === "strays" && alone) homeless.push("Error: loose");

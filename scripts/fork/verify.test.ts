@@ -357,9 +357,12 @@ describe("verify, in a repo of its own", () => {
       expect(logged(log)).toEqual([]);
     });
   });
-  it("does not name for the push a commit whose files changed while it ran", () => {
+  it.each([
+    ["the checkout moved to another commit", "commits"],
+    ["a tracked file was edited", "edits"],
+  ])("does not name a commit for the push where %s while it ran", (_, how) => {
     mergedRepo(({ git, commit, verify }) => {
-      commit("(fork) a test that commits", { "pkgs/a/moves.test.ts": 'it("moves", "commits");\n' });
+      commit("(fork) a test", { "pkgs/a/moves.test.ts": `it("moves", "${how}");\n` });
       const head = git("rev-parse", "HEAD");
       const { status, out } = verify([]);
       expect(status, out).toBe(1);

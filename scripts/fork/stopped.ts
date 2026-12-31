@@ -46,7 +46,7 @@ export const broke = (run: FileRun): boolean => run.errors.length > 0 && ran(run
 const holds = (run: FileRun | null | undefined, test: string): boolean =>
   run !== null && run !== undefined && (run.unrun.includes(test) || !answers(run));
 
-/** Every test it names ran and passed, and nothing beside them failed: a report that leaves no doubt. */
+/** It names tests, all passed, and nothing beside them failed. With --passWithNoTests one can name none. */
 const isGreen = (run: FileRun | null | undefined): boolean =>
   run !== null &&
   run !== undefined &&
@@ -150,10 +150,11 @@ export const stoppedTests = async (options: {
    * GitHub's run of the old head answers only where no test can have gone unseen: why one is gone, or
    * has a title but no run there, can hang on what this Mac skips. A fixture's title only asks more.
    */
-  const standsIn = ({ file, old, run, head, seen, texts }: (typeof suspects)[number]): boolean => {
+  const standsIn = ({ file, old, head, seen, texts }: (typeof suspects)[number]): boolean => {
     const there = atTarget.get(file) ?? null;
     return (
-      [seen, options.github?.[file], run].every(isGreen) &&
+      // Of a file that GitHub has whole and green at HEAD, this Mac runs nothing (`macUnits`).
+      [seen, options.github?.[file]].every(isGreen) &&
       !options.loose.has(old) &&
       allThere(testTitles(texts.before ?? ""), known(seen)) &&
       (texts.target === null || (there !== null && answers(there))) &&

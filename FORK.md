@@ -358,6 +358,7 @@ reasons are the ones they accepted.
 | `(fork) verify: GitHub's run of the old head stands in for a run here, where it is whole`             | Merging upstream, step 5      |
 | `(fork) verify: gives its verdict first, and removes its worktrees after`                             | Merging upstream, step 5      |
 | `(fork) verify: what no package runs starts as soon as a slot is free, beside GitHub's run`           | Merging upstream, step 5      |
+| `(fork) verify: what GitHub's empty report and a file edited meanwhile do is held by tests`           | Merging upstream, step 5      |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.

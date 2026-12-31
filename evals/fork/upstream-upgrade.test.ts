@@ -1656,7 +1656,9 @@ upgradeIt(
       !fix.includes("S1 (P3, inferred) FORK.md: ") ||
       !fix.includes("start no review yourself") ||
       !fix.includes("push it to the upgrade's branch and run verify again") ||
-      !fix.includes("push with `git push origin fork/main`")
+      !fix.includes(
+        "push with the line verify prints, `git push origin <commit>:refs/heads/fork/main`",
+      )
     ) {
       problems.push(`The fix brief lacks the findings, or how to push: ${fix}`);
     }

@@ -821,7 +821,7 @@ const fixBrief = (role: Role, findings: ReadonlyArray<{ readonly id: string } & 
         `${finding.id} (${finding.severity}, ${finding.verified ? "verified" : "inferred"}) ${finding.file}${finding.line === null ? "" : `:${finding.line}`}: ${finding.scenario} Fix: ${finding.fix}`,
     ),
     "",
-    "Make each fix a commit of its own on fork/main (nothing pushed is amended, rebased or force-pushed), push it to the upgrade's branch and run verify again as the skill's step 4 says, rebuild with scripts/fork/build.sh, and push with `git push origin fork/main`. Stop before Install, as before.",
+    "Make each fix a commit of its own on fork/main (nothing pushed is amended, rebased or force-pushed), push it to the upgrade's branch and run verify again as the skill's step 4 says, rebuild with scripts/fork/build.sh, and push with the line verify prints, `git push origin <commit>:refs/heads/fork/main`. Stop before Install, as before.",
     noReview(role),
     BUILD,
     WHEN_DONE,

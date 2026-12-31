@@ -43,6 +43,8 @@ interface Layout {
   readonly isChanged?: boolean;
   /** The second test has the first one's name, as two rows of a table can. */
   readonly isTwin?: boolean;
+  /** The text shows no title, as where a helper of the file's own names its tests. */
+  readonly isUntitled?: boolean;
 }
 const newRun = (state: string, { hasStays, isTwin }: Layout): FileRun => {
   const [own = "", row = ""] = state === "X" ? ["!"] : state.split("|");
@@ -130,7 +132,8 @@ const verdictAt = async (
   layout: Layout,
   flags: ReadonlyArray<string> = [],
 ): Promise<{ readonly verdict: Verdict; readonly seen: Seen }> => {
-  const text = layout.hasStays ? STAYS_TEXT + OWN_TEXT : OWN_TEXT;
+  const shown = layout.hasStays ? STAYS_TEXT + OWN_TEXT : OWN_TEXT;
+  const text = layout.isUntitled === true ? "" : shown;
   const placeOf = (sha: string): Place => PLACES.find((place) => place === sha) ?? "here";
   const seen = new Set(suite.seen);
   const at = (sha: string) => {
@@ -1221,6 +1224,13 @@ describe("the verdict on every state of a test and of an error outside the tests
     const { verdict, seen } = await verdictAt(await suiteAt(read, layout), read, layout);
     expect(seen.has("old")).toBe(isAsked);
     expect(verdict.oldRuns).toEqual(isAsked ? { github: 0, here: 1 } : { github: 1, here: 0 });
+  });
+  it("asks the old head here where GitHub's run of the file names no test, and the text shows no title", async () => {
+    const read = tied({ ...WHOLE, oldGithub: "-" });
+    const layout = { ...ALONE, isChanged: true, isUntitled: true };
+    const { verdict, seen } = await verdictAt(await suiteAt(read, layout), read, layout);
+    expect(seen.has("old")).toBe(true);
+    expect(verdict.oldRuns).toEqual({ github: 0, here: 1 });
   });
   // `?`: an error in other words, which the table leaves out: it would have eleven times the states.
   it.each<[github: string, oldGithub: string, ...ways: ReadonlyArray<Broken["way"]>]>([
