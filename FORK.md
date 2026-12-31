@@ -352,6 +352,7 @@ reasons are the ones they accepted.
 | `(fork) migrate-dev-db: a copy of the live database holds no push address`                            | Phone alerts                  |
 | `(fork) verify: checks the commit checked out, on any branch, and names it for the push`              | Merging upstream, step 5      |
 | `(fork) verify: a test holds that --resume asks again only where no report came`                      | Merging upstream, step 5      |
+| `(fork) plan: reads upstream's lazy migration list, and prints no line of 50 KB`                      | Merging upstream              |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -5780,11 +5781,8 @@ script can; run it with node under the target's Node. Its `USAGE` line names the
   - **Node:** install the target's `engines.node` and run every step under it (step 2).
   - **Migrations:** read each migration the target adds, removes or renames, and every other file
     upstream changed under `Migrations/`: does it reshape a table the fork reads (rule 1), and does
-    the fork's code still match? A manifest line the script cannot read means reading the manifest
-    by hand. Since 6360 every entry is a lazy `() => import(…)` tuple, some wrapped over lines,
-    which `manifestEntries` cannot read: `plan` reports those lines as unreadable and the head as
-    unknown, and its added, removed and ledger lists are empty or wrong, so compare the base's and
-    the target's ids and names by hand.
+    the fork's code still match? A manifest row the script cannot read means reading the manifest
+    by hand: the head is then unknown, and the added, removed and ledger lists can miss entries.
   - **Upstream queries on the fork's tables:** read each listed change beside the fork's queries on
     that table. When the script finds no table in the fork's SQL, read the fork's queries by hand.
   - **`~/.t3`'s migration ledger:** read what each listed build's `Migrations.ts` does at startup

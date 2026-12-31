@@ -23,6 +23,7 @@ import {
   liveDbOf,
   manifestChanges,
   manifestEntries,
+  someOf,
   otherMigrationChanges,
   overlapsFork,
   parseNameStatus,
@@ -149,13 +150,44 @@ describe("migrations and ~/.t3's ledger", () => {
       "apps/server/src/persistence/Migrations/moved.ts",
     ]);
   });
+  it("reads a row that imports its migration lazily, on one line or wrapped over several", () => {
+    const lazy = manifest(
+      '  [1, "A", Migration0001],\n  [2, "B", () => import("./Migrations/002_B.ts")],\n  [\n    3,\n    // a note\n    "C",\n    () => import("./Migrations/003_C.ts"),\n  ],',
+    );
+    expect(lazy).toEqual({
+      entries: new Map([
+        [1, { name: "A", file: "./Migrations/001_A.ts" }],
+        [2, { name: "B", file: "./Migrations/002_B.ts" }],
+        [3, { name: "C", file: "./Migrations/003_C.ts" }],
+      ]),
+      unreadable: [],
+    });
+    expect(headOf(lazy)).toBe(3);
+    // A row that never closes, or holds another, is no row.
+    for (const rows of ['  [\n    1,\n    "A",', '  [\n    1,\n  [2, "B", Migration0002],\n  ],'])
+      expect(headOf(manifest(rows))).toBeNull();
+  });
+  it("reads every row of the manifest this tree has, whose form upstream has changed before", () => {
+    const { entries, unreadable } = manifestEntries(
+      NodeFS.readFileSync(
+        NodePath.join(import.meta.dirname, "../../apps/server/src/persistence/Migrations.ts"),
+        "utf8",
+      ),
+    );
+    expect(unreadable).toEqual([]);
+    expect(entries.size).toBeGreaterThan(90);
+  });
+  it("prints the first few of a long list, and how many more there are", () => {
+    expect(someOf(["a", "b"], 2)).toBe("a; b");
+    expect(someOf(["a", "b", "c", "d"], 2)).toBe("a; b; and 2 more");
+  });
   it("says a manifest line it cannot read plainly, and then knows no head", () => {
     const odd = manifest(
-      '  [1, "A", Migration0001],\n  [102, "B", Migration0002],\n  [103, "NewShape", () => import("./103.ts")],\n  [102, "Twice", Migration0003],\n  [104, "Options", Migration0003, { transaction: false }],\n  [105, "Unimported", Migration0105],',
+      '  [1, "A", Migration0001],\n  [102, "B", Migration0002],\n  [103, "NewShape", () => load("./103.ts")],\n  [102, "Twice", Migration0003],\n  [104, "Options", Migration0003, { transaction: false }],\n  [105, "Unimported", Migration0105],',
     );
     expect(headOf(odd)).toBeNull();
     expect(odd.unreadable).toEqual([
-      'apps/server/src/persistence/Migrations.ts:8 `[103, "NewShape", () => import("./103.ts")],`',
+      'apps/server/src/persistence/Migrations.ts:8 `[103, "NewShape", () => load("./103.ts")],`',
       'apps/server/src/persistence/Migrations.ts:9 `[102, "Twice", Migration0003],`',
       'apps/server/src/persistence/Migrations.ts:10 `[104, "Options", Migration0003, { transaction: false }],`',
       'apps/server/src/persistence/Migrations.ts:11 `[105, "Unimported", Migration0105],`',
@@ -768,7 +800,7 @@ describe("plan, in a repo of its own", () => {
           [`${SERVER}/persistence/Migrations.ts`]: migrations(
             '[1, "A2", One]',
             '[3, "C", Three]',
-            '[4, "D", () => import("./d.ts")]',
+            '[4, "D", () => load("./d.ts")]',
           ),
           [`${SERVER}/persistence/Migrations/001_A.ts`]:
             "sql`CREATE TABLE threads (id TEXT, name TEXT)`;\n",

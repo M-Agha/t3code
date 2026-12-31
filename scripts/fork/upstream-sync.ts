@@ -218,11 +218,13 @@ export interface MigrationEntry {
 /** Upstream's migration manifest: each id's name and file, and every line of it this cannot read. */
 export interface MigrationManifest {
   readonly entries: ReadonlyMap<number, MigrationEntry>;
-  /** A line not `[<id>, "<name>", <imported migration>],`: while one exists, the manifest is not fully read. */
+  /** A row that is not plainly an id, a name and a migration: while one exists, the manifest is not fully read. */
   readonly unreadable: ReadonlyArray<string>;
 }
-const TUPLE = /^\[\s*(\d+)\s*,\s*"([^"]+)"\s*,\s*([A-Za-z_$][\w$]*)\s*\],?$/;
-/** `migrationEntries` read line by line: anything but one plain tuple per line is unreadable, never guessed. */
+/** `[<id>, "<name>", <imported migration>],`, or since 6360 `() => import("<file>")` in its place. */
+const TUPLE =
+  /^\[\s*(\d+)\s*,\s*"([^"]+)"\s*,\s*(?:([A-Za-z_$][\w$]*)|\(\) => import\("([^"]+)"\))\s*,?\s*\],?$/;
+/** `migrationEntries` read row by row, one wrapped over lines too: any other is unreadable, never guessed. */
 export const manifestEntries = (text: string): MigrationManifest => {
   const files = new Map(
     [...text.matchAll(/^import\s+([A-Za-z_$][\w$]*)\s+from\s+["']([^"']+)["']/gm)].map(
@@ -235,15 +237,29 @@ export const manifestEntries = (text: string): MigrationManifest => {
   const first = text.slice(0, list.index).split("\n").length + 1;
   const entries = new Map<number, MigrationEntry>();
   const unreadable: string[] = [];
-  lines(list[1].trimEnd()).forEach((raw, at) => {
-    const line = raw.replace(/\/\/.*$/, "").trim();
-    if (line === "") return;
-    const [, id = "", name = "", migration = ""] = TUPLE.exec(line) ?? [];
-    const file = files.get(migration);
+  const read = (row: string, at: number) => {
+    const [, id = "", name = "", migration = "", lazy] = TUPLE.exec(row) ?? [];
+    const file = lazy ?? files.get(migration);
     if (id !== "" && file !== undefined && !entries.has(Number(id)))
       entries.set(Number(id), { name, file });
-    else unreadable.push(`${MIGRATIONS_FILE}:${first + at} \`${line.slice(0, 80)}\``);
-  });
+    else unreadable.push(`${MIGRATIONS_FILE}:${first + at} \`${row.slice(0, 80)}\``);
+  };
+  /** A row whose `[` stands alone on its line, up to the line that closes it. */
+  let open: { readonly at: number; readonly parts: string[] } | null = null;
+  for (const [at, raw] of lines(list[1].trimEnd()).entries()) {
+    const line = raw.replace(/\/\/.*$/, "").trim();
+    if (line === "") continue;
+    if (open === null && line !== "[") {
+      read(line, at);
+      continue;
+    }
+    open ??= { at, parts: [] };
+    open.parts.push(line);
+    if (!/^\],?$/.test(line)) continue;
+    read(open.parts.join(" "), open.at);
+    open = null;
+  }
+  if (open !== null) read(open.parts.join(" "), open.at);
   return { entries, unreadable };
 };
 const manifestAt = (ref: string): MigrationManifest =>
@@ -253,7 +269,7 @@ export const headOf = (manifest: MigrationManifest): number | null =>
   manifest.unreadable.length > 0 || manifest.entries.size === 0
     ? null
     : Math.max(...manifest.entries.keys());
-/** Upstream's highest numbered migration file at `ref`: its manifest has been unreadable here since 6360. */
+/** Upstream's highest numbered migration file at `ref`, whatever its manifest looks like: `merge` writes it down. */
 const lastMigrationAt = (ref: string): number => {
   const ids = [...repo.files(ref)].flatMap((path) => {
     const id = path.startsWith(MIGRATIONS_DIR) && /\/(\d+)_[^/]*$/.exec(path)?.[1];
@@ -294,6 +310,9 @@ export interface Recorded {
   readonly id: number;
   readonly name: string;
 }
+/** The first few of a list as one line, and how many more: a form this tool cannot read repeats in every row. */
+export const someOf = (all: ReadonlyArray<string>, most = 20): string =>
+  `${all.slice(0, most).join("; ")}${all.length > most ? `; and ${all.length - most} more` : ""}`;
 /** The upstream migrations a database has run, read without writing; a string says why it could not be read. */
 export const ledgerRows = (path: string): Recorded[] | string => {
   try {
@@ -360,7 +379,7 @@ export const ledgerFacts = (
         ([id, entry]) => `${id} ${entry.name} is in its manifest, below ${top}, and not recorded`,
       ),
     ...(manifest.unreadable.length > 0
-      ? [`its manifest has lines this tool cannot read (${manifest.unreadable.join("; ")})`]
+      ? [`its manifest has lines this tool cannot read (${someOf(manifest.unreadable)})`]
       : []),
   ];
 };
@@ -871,7 +890,7 @@ export const plan = (
   ] as const)
     if (manifest.unreadable.length > 0)
       item(
-        `${ref}'s \`${MIGRATIONS_FILE}\` has manifest lines this tool cannot read (${manifest.unreadable.join("; ")}): read the manifest by hand; the lists below may miss entries.`,
+        `${ref}'s \`${MIGRATIONS_FILE}\` has manifest lines this tool cannot read (${someOf(manifest.unreadable)}): read the manifest by hand; the lists below may miss entries.`,
       );
   const entries = manifestChanges(manifestBase, manifestTarget);
   for (const entry of entries.added) item(`new migration ${entry}: read it.`);
@@ -981,7 +1000,7 @@ export const plan = (
         );
       else
         item(
-          `${label}: ${facts.join("; ")}. Read what its \`${MIGRATIONS_FILE}\` does at startup with these (FORK.md step 1).`,
+          `${label}: ${someOf(facts)}. Read what its \`${MIGRATIONS_FILE}\` does at startup with these (FORK.md step 1).`,
         );
     }
     // The Nightly falls back to the database the fork at the target leaves, not today's.
@@ -989,7 +1008,7 @@ export const plan = (
       const after = ledgerFacts(nightlyManifest, ledgerAfter(ledger, manifestTarget));
       if (after.length > 0)
         item(
-          `once the fork runs ${target}'s migrations, the installed Nightly ${nightly}: ${after.join("; ")}. Read what its \`${MIGRATIONS_FILE}\` does at startup with these before falling back to it (FORK.md step 1).`,
+          `once the fork runs ${target}'s migrations, the installed Nightly ${nightly}: ${someOf(after)}. Read what its \`${MIGRATIONS_FILE}\` does at startup with these before falling back to it (FORK.md step 1).`,
         );
       else
         say(
