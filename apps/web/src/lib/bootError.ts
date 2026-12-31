@@ -135,7 +135,8 @@ function clientPlatform(bridge: DesktopBridge | undefined) {
 
 /**
  * Fork: `IN_UPSTREAMS_APP` asked again, since this page must not need a module that may be what failed.
- * An app that cannot say its name gets no offer either.
+ * Asking fails: the modules asked the same and failed too, so nothing says it is Tundra; no offer.
+ * The answer is null: the app has no name of its own, which `branding.ts` reads as Tundra; an offer.
  */
 function isUpstreamsApp(bridge: DesktopBridge) {
   try {

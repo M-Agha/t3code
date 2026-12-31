@@ -72,3 +72,34 @@ it("the page for a failed start keeps the update and the download", async () => 
   expect(shell.textContent).toContain("Download and reinstall");
   shell.remove();
 });
+
+it.each([
+  {
+    answer: "fails: no offer",
+    getAppBranding: () => {
+      throw new Error("made up");
+    },
+    offered: false,
+  },
+  { answer: "is missing: no offer", getAppBranding: undefined, offered: false },
+  { answer: "is null: Tundra, as in branding.ts", getAppBranding: () => null, offered: true },
+])("the page for a failed start, where the app's name $answer", (named) => {
+  const shell = document.createElement("div");
+  shell.id = "boot-shell";
+  document.body.append(shell);
+  using _error = vi.spyOn(console, "error").mockImplementation(() => {});
+  Reflect.set(window, "desktopBridge", { ...app.bridge, getAppBranding: named.getAppBranding });
+  try {
+    showBootError(new Error("made up"));
+    // A pushed state shows the button at once, where the page listens for one.
+    app.push(downloadedUpdate);
+    expect(shell.textContent).toContain("Reload");
+    expect(shell.querySelector<HTMLButtonElement>("#boot-error-update")!.hidden).toBe(
+      !named.offered,
+    );
+    expect(shell.textContent.includes("Download and reinstall")).toBe(named.offered);
+  } finally {
+    Reflect.set(window, "desktopBridge", app.bridge);
+    shell.remove();
+  }
+});
