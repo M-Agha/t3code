@@ -446,7 +446,7 @@ it.effect("upstream's candidates query is the one the fork's copy was made from"
     const files = yield* FileSystem.FileSystem;
     const crypto = yield* Digest.Digest;
     const text = yield* files.readFileString(`${import.meta.dirname}/ProjectionStore.ts`);
-    const from = text.indexOf("\n    const laterReset = sql`");
+    const from = text.indexOf("\n    const mayBeExplicitResume = sql`");
     const to = text.indexOf("\n    const getLimitRecoveryWakeAt = ");
     assert.isAbove(from, 0);
     assert.isAbove(to, from);
@@ -454,6 +454,6 @@ it.effect("upstream's candidates query is the one the fork's copy was made from"
       Digest.sha256,
       new TextEncoder().encode(text.slice(from, to)),
     );
-    assert.strictEqual(Hex.encode(hash).slice(0, 16), "25d6d93e25725813");
+    assert.strictEqual(Hex.encode(hash).slice(0, 16), "1f06cb950506acff");
   }).pipe(Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))),
 );

@@ -65,10 +65,18 @@ export const forkLimitRecoveryCandidates = (
   // Threads whose row or failure item did not decode, logged once until they read or leave the query.
   const unreadableThreads = new Set<string>();
 
+  // Older servers did not record who asked. Arming the thread again reads that from its runs.
+  const mayBeExplicitResume = sql`COALESCE(json_extract(t.payload_json, '$.limitRecovery.explicitResume'), 1) = 1`;
+
   // The latest run's usage-limit reset is after the run ended.
   const laterReset = sql`COALESCE(julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(COALESCE(r.completed_at, r.requested_at)), 0)`;
   const refusedContinuation = sql`(
     json_extract(r.payload_json, '$.usageLimitContinuationOfRunId') IS NOT NULL AND NOT ${laterReset}
+  )`;
+  const carriesRecovery = sql`(
+    ${refusedContinuation}
+    AND json_extract(t.payload_json, '$.limitRecovery.runId') IS json_extract(r.payload_json, '$.usageLimitContinuationOfRunId')
+    AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
   )`;
   return Effect.fn("ProjectionStore.getLimitRecoveryCandidates")(function* (options: Options) {
     const rows = yield* sql<{
@@ -165,6 +173,11 @@ export const forkLimitRecoveryCandidates = (
               AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
               AND (
                 ${booleanInt(options.includePendingResumes === true)}
+                -- An older server armed it; the sweep keeps it only if the user asked for it.
+                OR (
+                  json_extract(t.payload_json, '$.lineage.workflowStep') = 1
+                  AND json_extract(t.payload_json, '$.limitRecovery.explicitResume') IS NULL
+                )
                 OR (
                   julianday(json_extract(t.payload_json, '$.limitRecovery.resetAt')) <= julianday(${DateTime.formatIso(options.now)})
                   AND (
@@ -183,17 +196,16 @@ export const forkLimitRecoveryCandidates = (
                 )
               )
               AND (
-                ${booleanInt(options.autoResume)}
+                -- The workflow owns its retries unless the user already chose to resume this run.
+                (${booleanInt(options.autoResume)} AND json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1)
                 OR (${booleanInt(options.snooze)} AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)}))
                 -- A per-thread resume of the run a refused continuation retries carries over.
-                OR (
-                  ${refusedContinuation}
-                  AND json_extract(t.payload_json, '$.limitRecovery.runId') IS json_extract(r.payload_json, '$.usageLimitContinuationOfRunId')
-                  AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
-                )
+                OR (${carriesRecovery} AND (
+                  json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1 OR ${mayBeExplicitResume}
+                ))
               )
               -- A subagent of a settled, archived or deleted parent is abandoned work.
-              AND NOT EXISTS (
+              AND ((${carriesRecovery} AND ${mayBeExplicitResume}) OR NOT EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_threads parent
                 WHERE json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
                   AND parent.thread_id = json_extract(t.payload_json, '$.lineage.parentThreadId')
@@ -202,7 +214,7 @@ export const forkLimitRecoveryCandidates = (
                     OR json_extract(parent.payload_json, '$.archivedAt') IS NOT NULL
                     OR parent.deleted_at IS NOT NULL
                   )
-              )
+              ))
             )
           )
           AND NOT EXISTS (
@@ -304,6 +316,7 @@ export const forkLimitRecoveryCandidates = (
         pendingRuntimeRequest: null,
         limitRecovery: thread.limitRecovery ?? null,
         snoozedUntil: thread.snoozedUntil ?? null,
+        lineage: thread.lineage,
       });
     }
     // A full read names every refused thread still waiting; the rest left the query.
