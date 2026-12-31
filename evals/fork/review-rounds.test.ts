@@ -1,0 +1,705 @@
+// Fork-only: review-rounds.ts beside it, loaded by the server's loader and driven in the real engine
+// by workflow-authoring's grade.ts, with a stand-in for its agents and a real git checkout. Most
+// cases are a rule of agent-skills' `reviewing` skill, "When the rounds stop", or of the lead's.
+// oxlint-disable effecttsgo/node-builtin-import -- the test drives git and the disk with Node, as the workflow under test does.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import { afterAll, expect, it } from "vite-plus/test";
+
+import {
+  BUNDLED_CLAUDE_MODEL_CATALOG,
+  resolveClaudeModelSlug,
+} from "../../apps/server/src/provider/ClaudeModelCatalog.ts";
+import type { AgentResult } from "../../apps/server/src/workflows/WorkflowAgents.ts";
+import type * as Workflows from "../../apps/server/src/workflows/Workflows.ts";
+import { type AgentTurnInput, grade, type World } from "../workflow-authoring/grade.ts";
+
+const file = NodePath.join(import.meta.dirname, "review-rounds.ts");
+const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "review-rounds-"));
+afterAll(() => NodeFS.rmSync(root, { recursive: true, force: true }));
+// A restarted engine finds its open runs at its next look at its messages, 10 seconds apart on a server.
+process.env.ENTITY_MESSAGE_POLL_INTERVAL = "200 millis";
+// Each case waits on git and the engine, not the processor, so they run side by side; only the one
+// that changes the environment runs alone.
+const test = it.concurrent;
+
+const git = (cwd: string, ...args: ReadonlyArray<string>) =>
+  NodeChildProcess.execFileSync(
+    "/usr/bin/git",
+    ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args],
+    {
+      cwd,
+      env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
+      encoding: "utf8",
+    },
+  ).trim();
+const commit = (repo: string, text: string) => {
+  NodeFS.writeFileSync(NodePath.join(repo, "file"), text);
+  git(repo, "add", "file");
+  git(repo, "commit", "-q", "-m", text);
+  return git(repo, "rev-parse", "HEAD");
+};
+
+const finding = (level: string, more: object = {}) => ({
+  level,
+  about: "behaviour",
+  harm: false,
+  place: "file:1",
+  scenario: `a ${level} here.`,
+  fix: "mend it.",
+  ...more,
+});
+const REAL = finding("blocker");
+const report = (more: object = {}) => ({
+  kind: "ordinary",
+  earlier: [],
+  findings: [],
+  other: [],
+  verdict: "APPROVE",
+  text: "the whole report",
+  ...more,
+});
+const resolved = (...ids: ReadonlyArray<string>) =>
+  ids.map((id) => ({ id, status: "resolved", why: "" }));
+const opus = (step: string) => step.endsWith("Opus");
+
+const LIMIT: Partial<AgentResult> = {
+  ending: "failed",
+  detail: "usage limit",
+  usageLimited: true,
+};
+const DIED: Partial<AgentResult> = { ending: "failed", detail: "it crashed" };
+type Answers = ReadonlyArray<{ id: string; outcome: string; note: string }>;
+interface Scenario {
+  /** Fields of the input over the defaults. */
+  readonly input?: object;
+  readonly brief?: string;
+  /** What each review step returns; undefined: that reviewer meets its usage limit. */
+  readonly review: (round: number, step: string) => object | undefined;
+  /** The builder's answers, "fixed" for each unless given. */
+  readonly answers?: (ids: ReadonlyArray<string>, round: number) => Answers;
+  /** What the builder does to the checkout, and the head it gives: one commit unless given. */
+  readonly build?: (repo: string, round: number) => string;
+  /** How the builder's `nth` turn ends, when not with a result. */
+  readonly fails?: (nth: number) => Partial<AgentResult> | undefined;
+  /** The lead's word before a re-review, over "go" at the head it was given. */
+  readonly gate?: ((repo: string, round: number) => object | undefined) | undefined;
+}
+const BRIEF = "{{BASE}}...{{HEAD}} is {{KIND}}.\nEarlier rounds: {{ROUNDS}}";
+const answered = (outcome: string) => (ids: ReadonlyArray<string>) =>
+  ids.map((id) => ({ id, outcome, note: `${outcome} it` }));
+
+/** One change with its checkout, and the stand-in for every agent its run asks. */
+const change = (scenario: Scenario) => {
+  const repo = NodeFS.mkdtempSync(NodePath.join(root, "repo-"));
+  git(repo, "init", "-q", "-b", "main");
+  const base = commit(repo, "base");
+  const heads = [commit(repo, "change")];
+  NodeFS.writeFileSync(`${repo}.brief.md`, scenario.brief ?? BRIEF);
+  NodeFS.writeFileSync(`${repo}.task.md`, "Work in a clone of your own.");
+  let builds = 0;
+  const answer = (turn: AgentTurnInput): Partial<AgentResult> => {
+    const [job, at] = turn.origin.step.split("-");
+    const round = Number(at);
+    const said = (output: object | undefined): Partial<AgentResult> =>
+      // The schema of the workflow is what checks these plain objects.
+      output === undefined ? LIMIT : { output: output as NonNullable<AgentResult["output"]> };
+    if (job === "report") return { reply: "noted" };
+    if (job === "review") return said(scenario.review(round, turn.origin.step));
+    if (job === "gate") {
+      const go = { decision: "go", head: git(repo, "rev-parse", "HEAD"), evidence: "my faults" };
+      return said(scenario.gate === undefined ? go : scenario.gate(repo, round));
+    }
+    const failure = scenario.fails?.(++builds);
+    if (failure !== undefined) return failure;
+    const ids = [...turn.prompt.matchAll(/^- ([MP]\d+) \[/gm)].map(([, id]) => id!);
+    heads.push(scenario.build?.(repo, round) ?? commit(repo, `fix ${round}`));
+    return said({
+      head: heads.at(-1)!,
+      answers: (scenario.answers ?? answered("fixed"))(ids, round),
+    });
+  };
+  // A turn's result can be read more than once; its work is done once.
+  const known = new Map<string, Partial<AgentResult>>();
+  return {
+    repo,
+    base,
+    heads,
+    owns: (turn: AgentTurnInput) => turn.title.includes(repo) || turn.thread?.endsWith(repo),
+    agent: (turn: AgentTurnInput) => {
+      const result = known.get(turn.key) ?? answer(turn);
+      known.set(turn.key, result);
+      return result;
+    },
+    start: (workflows: Workflows.Workflows["Service"]) =>
+      Effect.map(
+        workflows.start(
+          "review-rounds",
+          {
+            title: repo,
+            repo,
+            project: "/project",
+            base,
+            head: heads[0]!,
+            kind: "ordinary",
+            brief: `${repo}.brief.md`,
+            task: `${repo}.task.md`,
+            reports: `${repo}.reports`,
+            builder: `builder-${repo}`,
+            lead: `lead-${repo}`,
+            ...scenario.input,
+          },
+          { idempotencyKey: repo },
+        ),
+        ({ runId }) => runId,
+      ),
+  };
+};
+type Change = ReturnType<typeof change>;
+
+interface Seen {
+  /** The steps that ran an agent, by round; a step tried twice is there twice. */
+  readonly steps: ReadonlyArray<string>;
+  readonly turn: (step: string) => AgentTurnInput;
+  readonly result: { result: string; why: string; head: string; rounds: ReadonlyArray<string> };
+}
+/** The run's end, read once it has ended; the problem when it does not end by completing. */
+const ending = Effect.fn(function* (
+  workflows: Workflows.Workflows["Service"],
+  world: World,
+  runId: string,
+  one: Change,
+) {
+  const run = Option.getOrUndefined(
+    yield* workflows
+      .waitFor(runId, ({ status }) => ["completed", "stopped", "paused"].includes(status))
+      .pipe(Effect.timeoutOption("45 seconds")),
+  );
+  if (run?.status !== "completed") return `it is ${run?.status}: ${run?.detail}`;
+  const turns = world.turns.filter(one.owns);
+  const seen: Seen = {
+    steps: turns.map((turn) => turn.origin.step).toSorted(byRound),
+    turn: (name) => turns.find((turn) => turn.origin.step === name)!,
+    result: (yield* workflows.get(runId)).run.result as Seen["result"],
+  };
+  return seen;
+});
+const byRound = (left: string, right: string) => keyOf(left).localeCompare(keyOf(right));
+const ORDER = { review: "a", fix: "b", gate: "c", report: "z" };
+const keyOf = (step: string) => {
+  const [job, round = "9", ...rest] = step.split("-");
+  return `${round}${ORDER[job as keyof typeof ORDER]}${rest.join("-")}`;
+};
+
+/** Drives `changes` through `check`, whose problems must be none. */
+const drive = async (
+  changes: ReadonlyArray<Change>,
+  check: (world: World) => Effect.Effect<ReadonlyArray<string>, Workflows.WorkflowError>,
+  source = file,
+) => {
+  const problems = await grade(source, {
+    id: "fork-review-rounds",
+    source: "evals/fork/review-rounds.ts",
+    task: "",
+    scenarios: [
+      { name: "run", agent: (turn) => changes.find((one) => one.owns(turn))!.agent(turn), check },
+    ],
+  });
+  expect(problems).toEqual([]);
+};
+const play = async (scenario: Scenario) => {
+  const one = change(scenario);
+  let seen: Seen | undefined;
+  await drive([one], (world) =>
+    world.server((workflows) =>
+      Effect.gen(function* () {
+        const ended = yield* ending(workflows, world, yield* one.start(workflows), one);
+        if (typeof ended === "string") return [ended];
+        seen = ended;
+        return [];
+      }),
+    ),
+  );
+  return { ...seen!, ...one };
+};
+const PASSED_AT_ONCE = ["review-1-Mythos", "review-1-Opus", "report"];
+
+test("passes a change with no findings after one round, and tells the lead once", async () => {
+  const { steps, turn, result, base, heads, repo } = await play({ review: () => report() });
+  expect(steps).toEqual(PASSED_AT_ONCE);
+  expect(result).toMatchObject({ result: "passed", why: "passed in 1 rounds", head: heads[0] });
+  expect(turn("review-1-Mythos").model?.model).toBe("claude-mythos-5-2");
+  expect(turn("review-1-Opus").project).toBe("/project");
+  const { prompt } = turn("review-1-Opus");
+  expect(prompt).toContain(`${base}...${heads[0]} is ordinary.\nEarlier rounds: none\n`);
+  expect(prompt).toContain("Work in a clone of your own.");
+  expect(prompt).toContain("Your labels are P1, P2");
+  expect(turn("report").thread).toBe(`lead-${repo}`);
+  expect(turn("report").prompt).toContain(`Review of "${repo}": passed.`);
+});
+
+test("asks for the newest Opus, which the server's catalog knows by that alias", async () => {
+  const { turn } = await play({ review: () => report() });
+  expect(
+    resolveClaudeModelSlug(BUNDLED_CLAUDE_MODEL_CATALOG, turn("review-1-Opus").model!.model),
+  ).toBe("claude-opus-5-6");
+});
+
+test("fixes findings that are no real fault and starts no new round", async () => {
+  const { steps, turn, result, heads, repo } = await play({
+    review: (_, step) =>
+      report({
+        verdict: "CHANGES",
+        findings: opus(step)
+          ? [finding("nit"), finding("should", { about: "checks" }), finding("pre-existing")]
+          : [finding("nit")],
+      }),
+    answers: (ids) =>
+      ids.map((id) => ({
+        id,
+        outcome: { M1: "fixed", P1: "left", P2: "fixed", P3: "follow-up" }[id]!,
+        note: "why",
+      })),
+  });
+  expect(steps).toEqual(["review-1-Mythos", "review-1-Opus", "fix-1", "report"]);
+  expect(turn("fix-1").thread).toBe(`builder-${repo}`);
+  expect(result).toMatchObject({ result: "passed", head: heads[1] });
+  expect(result.rounds).toEqual([
+    "round 1, Mythos: M1 nit fixed",
+    "round 1, Opus: P1 nit left: why, P2 should fixed, P3 pre-existing follow-up",
+  ]);
+});
+
+test("sends an ordinary change's fixes back to one reviewer, with both reviewers' findings", async () => {
+  const { steps, turn, result, heads } = await play({
+    review: (round, step) =>
+      round === 1
+        ? report({ findings: [opus(step) ? REAL : finding("should")] })
+        : report({ earlier: resolved("P1", "M1") }),
+  });
+  // Opus has the blocker, Mythos only a should.
+  expect(steps).toEqual([
+    "review-1-Mythos",
+    "review-1-Opus",
+    "fix-1",
+    "gate-1",
+    "review-2-Opus",
+    "report",
+  ]);
+  const again = turn("review-2-Opus").prompt;
+  expect(again).toContain(`round 2. The fix range is \`git diff ${heads[0]}..${heads[1]}\``);
+  expect(again).toContain("Your highest label so far is P1.");
+  expect(again).toContain("P1 [blocker] file:1: a blocker here. Fix: mend it. Outcome: fixed");
+  expect(again).toMatch(/M1 \[should\].*\(Mythos's finding\)/);
+  expect(result.why).toBe("passed in 2 rounds");
+});
+
+test("lets the input name who reads again", async () => {
+  const { steps } = await play({
+    input: { rereader: "Mythos" },
+    review: (round, step) =>
+      round === 1
+        ? report({ findings: opus(step) ? [REAL] : [] })
+        : report({ earlier: resolved("P1") }),
+  });
+  expect(steps).toContain("review-2-Mythos");
+  expect(steps).not.toContain("review-2-Opus");
+});
+
+test("ends after round 1's fixes when the input says so, and does not call it passed", async () => {
+  const { steps, result } = await play({
+    input: { stopAfterFixes: true },
+    review: (_, step) => report({ findings: opus(step) ? [REAL] : [] }),
+  });
+  expect(steps).toEqual(["review-1-Mythos", "review-1-Opus", "fix-1", "report"]);
+  expect(result).toMatchObject({
+    result: "fixed, not read again",
+    why: "the input ends it after round 1's fixes; real faults: P1",
+  });
+});
+
+const TWO_ROUNDS = (round: number, step: string) =>
+  round === 1
+    ? report({ findings: opus(step) ? [REAL] : [] })
+    : report({ earlier: resolved("P1") });
+
+test("hands the lead the fix range before a re-review, which reads the head the lead names", async () => {
+  let added = "";
+  const { turn, result, heads, repo } = await play({
+    review: TWO_ROUNDS,
+    gate: (at) => ({
+      decision: "go",
+      head: (added = commit(at, "the builder adds to it")),
+      evidence: "8 faults caught",
+    }),
+  });
+  expect(turn("gate-1").thread).toBe(`lead-${repo}`);
+  expect(turn("gate-1").prompt).toContain(`git diff ${heads[0]}..${heads[1]}`);
+  expect(turn("review-2-Opus").prompt).toContain(`git diff ${heads[0]}..${added}`);
+  // brief.md: a reviewer is never told that a fix was verified.
+  expect(turn("review-2-Opus").prompt).not.toContain("8 faults caught");
+  expect(turn("report").prompt).toContain("go: 8 faults caught");
+  expect(result).toMatchObject({ result: "passed", head: added });
+});
+
+test.each<[string, Scenario["gate"], string]>([
+  ["says stop", () => ({ decision: "stop", head: "", evidence: "no" }), "the lead stopped it"],
+  ["gives no word", () => undefined, "the lead gave no word before round 2"],
+  [
+    "names a commit the checkout is not at",
+    (repo) => ({ decision: "go", head: git(repo, "rev-parse", "HEAD~1"), evidence: "" }),
+    "the lead's head",
+  ],
+])("reads nothing again when the lead %s", async (_, gate, why) => {
+  const { steps, result } = await play({ review: TWO_ROUNDS, gate });
+  expect(steps).not.toContain("review-2-Opus");
+  expect(steps).toContain("report");
+  expect(result.result).toBe("stopped");
+  expect(result.why).toContain(why);
+});
+
+test.each([
+  ["a rare loss in a nit", finding("nit", { harm: true })],
+  ["a should about behaviour", finding("should")],
+])("starts another round for %s, even left", async (_, fault) => {
+  const { steps } = await play({
+    review: (round, step) =>
+      !opus(step) && round === 1
+        ? report({ findings: [fault] })
+        : report({ earlier: resolved("M1") }),
+    answers: answered("left"),
+  });
+  expect(steps).toContain("review-2-Mythos");
+});
+
+test("stops an ordinary change at round 3 with a real fault open, and sends no more fixes", async () => {
+  const { steps, turn, result } = await play({
+    review: (round, step) =>
+      opus(step)
+        ? report()
+        : report({ earlier: round === 1 ? [] : resolved(`M${round - 1}`), findings: [REAL] }),
+  });
+  expect(steps.filter((step) => step.startsWith("review-"))).toHaveLength(4);
+  expect(steps.filter((step) => step.startsWith("fix-"))).toEqual(["fix-1", "fix-2"]);
+  expect(result).toMatchObject({
+    result: "change the approach",
+    why: "round 3 left a real fault: M3",
+  });
+  expect(turn("report").prompt).toMatch(/for your ruling:\n- M3 .*OPEN/);
+});
+
+test("reads a risky change with both reviewers every round, past round 3", async () => {
+  const { steps, result } = await play({
+    input: { kind: "risky" },
+    review: (round, step) =>
+      opus(step)
+        ? report({ kind: "risky" })
+        : report({
+            kind: "risky",
+            earlier: round === 1 ? [] : resolved(`M${round - 1}`),
+            findings: round < 5 ? [REAL] : [],
+          }),
+  });
+  expect(steps.filter((step) => step.startsWith("review-"))).toHaveLength(10);
+  expect(result.why).toBe("passed in 5 rounds");
+});
+
+test("treats a change as risky once a reviewer calls it that", async () => {
+  const { steps, turn, result } = await play({
+    review: (round, step) =>
+      round === 1 ? TWO_ROUNDS(round, step) : report({ kind: "risky", earlier: resolved("P1") }),
+  });
+  // Round 2, by Opus alone, found nothing; a risky change still needs a round of both.
+  expect(steps).toEqual([
+    "review-1-Mythos",
+    "review-1-Opus",
+    "fix-1",
+    "gate-1",
+    "review-2-Opus",
+    "gate-2",
+    "review-3-Mythos",
+    "review-3-Opus",
+    "report",
+  ]);
+  expect(turn("review-3-Mythos").prompt).toContain("is risky.");
+  expect(result.result).toBe("passed");
+});
+
+const STILL = { earlier: [{ id: "P1", status: "open", why: "no evidence" }] };
+
+test("stops when real faults are answered wrong two rounds running", async () => {
+  const { steps, result } = await play({
+    review: (round, step) => (round === 1 ? TWO_ROUNDS(round, step) : report(STILL)),
+    answers: answered("wrong"),
+  });
+  expect(steps).not.toContain("review-3-Opus");
+  expect(result.result).toBe("doubt theater");
+});
+
+test("counts only rounds in a row as doubt theater", async () => {
+  const { result } = await play({
+    input: { kind: "risky" },
+    review: (round, step) => {
+      if (!opus(step)) return report({ kind: "risky" });
+      if (round === 4) return report({ kind: "risky", earlier: resolved("P1") });
+      return report({ kind: "risky", ...(round === 1 ? { findings: [REAL] } : STILL) });
+    },
+    answers: (ids, round) => answered(round === 2 ? "fixed" : "wrong")(ids),
+  });
+  expect(result.why).toBe("passed in 4 rounds");
+});
+
+test("leaves a finding answered wrong to a re-review or the lead, never to the builder", async () => {
+  const alone = await play({
+    review: (_, step) => report({ findings: opus(step) ? [finding("nit")] : [] }),
+    answers: answered("wrong"),
+  });
+  expect(alone.result).toMatchObject({
+    result: "incomplete",
+    why: "waiting on your ruling: P1",
+  });
+  expect(alone.turn("report").prompt).toMatch(/for your ruling:\n- P1 .*OPEN: wrong it/);
+  const accepted = await play({ review: TWO_ROUNDS, answers: answered("wrong") });
+  expect(accepted.result.result).toBe("passed");
+  expect(accepted.turn("report").prompt).toMatch(/for your ruling:\n- P1 .*wrong: wrong it/);
+});
+
+test("counts an earlier finding the re-review does not mention as open", async () => {
+  const { turn } = await play({
+    review: (round, step) => (round === 1 ? TWO_ROUNDS(round, step) : report()),
+  });
+  expect(turn("fix-2").prompt).toContain("still open: the re-review gave it no status");
+});
+
+test("carries a pre-existing finding but asks nobody for its status", async () => {
+  const { turn, result } = await play({
+    review: (round, step) =>
+      round === 1
+        ? report({ findings: opus(step) ? [REAL, finding("pre-existing")] : [] })
+        : report({ earlier: resolved("P1") }),
+    answers: (ids) =>
+      ids.map((id) => ({ id, outcome: id === "P2" ? "follow-up" : "fixed", note: "" })),
+  });
+  expect(turn("review-2-Opus").prompt).toContain("P2 [pre-existing]");
+  expect(result.result).toBe("passed");
+});
+
+test("keeps every report whole in the folder the input names", async () => {
+  const { repo, turn } = await play({
+    review: (round, step) => ({ ...TWO_ROUNDS(round, step), text: `all of ${step}` }),
+  });
+  const names = NodeFS.readdirSync(`${repo}.reports`);
+  expect(names.map((name) => name.replace(/^[^-]+-/, "")).toSorted()).toEqual([
+    "1-Mythos.md",
+    "1-Opus.md",
+    "2-Opus.md",
+  ]);
+  expect(
+    names.map((name) => NodeFS.readFileSync(NodePath.join(`${repo}.reports`, name), "utf8")),
+  ).toContain("all of review-2-Opus\n");
+  expect(turn("report").prompt).toContain(`${repo}.reports/`);
+});
+
+test.each([
+  ["text that fits no finding", { other: ["the lock is odd"] }, "wrote: the lock is odd"],
+  [
+    "CHANGES with nothing listed",
+    { verdict: "CHANGES" },
+    "asked for changes in round 1 and listed none",
+  ],
+])("does not pass on %s", async (_, more, why) => {
+  const { result } = await play({ review: (_, step) => report(opus(step) ? more : {}) });
+  expect(result.result).toBe("incomplete");
+  expect(result.why).toContain(why);
+});
+
+test("has Fable stand in for a reviewer at its usage limit, and says so", async () => {
+  const { steps, turn, result } = await play({
+    review: (_, step) => (step === "review-1-Mythos" ? undefined : report()),
+  });
+  // Once each: a usage limit is not tried again at once.
+  expect(steps).toEqual(["review-1-Mythos", "review-1-Mythos-stand-in", "review-1-Opus", "report"]);
+  expect(turn("review-1-Mythos-stand-in").model?.model).toBe("claude-fable-5-2");
+  expect(result.result).toBe("passed");
+  expect(result.rounds[0]).toBe("round 1, Fable for Mythos: no findings");
+  expect(turn("report").prompt).toContain("Mythos was not reached in round 1");
+});
+
+test("never passes with a reviewer nobody stood in for", async () => {
+  const one = await play({
+    review: (_, step) => (step.includes("Mythos") ? undefined : report()),
+  });
+  expect(one.result).toMatchObject({
+    result: "incomplete",
+    why: "Mythos was not reached in round 1",
+  });
+  const none = await play({ review: () => undefined });
+  expect(none.result.why).toBe("no reviewer was reached in round 1");
+  expect(none.steps).toContain("report");
+});
+
+const ONE_CHECK = (round: number, step: string) =>
+  report({ findings: round === 1 && opus(step) ? [finding("should", { about: "checks" })] : [] });
+
+test("asks a builder whose turn dies once more, on its own thread, and then tells the lead", async () => {
+  const once = await play({ review: ONE_CHECK, fails: (nth) => (nth === 1 ? DIED : undefined) });
+  expect(once.steps.filter((step) => step === "fix-1")).toHaveLength(2);
+  expect(once.result.result).toBe("passed");
+  const twice = await play({ review: ONE_CHECK, fails: () => DIED });
+  expect(twice.result.result).toBe("stopped");
+  expect(twice.result.why).toContain("the builder gave no result");
+  expect(twice.steps).toContain("report");
+});
+
+test.each<[string, Partial<Scenario>, string]>([
+  ["a finding left out", { answers: () => [] }, "incomplete"],
+  ["a should left as if a nit", { answers: answered("left") }, "incomplete"],
+  ["a should sent off as pre-existing", { answers: answered("follow-up") }, "incomplete"],
+  ["the same head for a fix", { build: (repo) => git(repo, "rev-parse", "HEAD") }, "incomplete"],
+  [
+    "a checkout with changes left in it",
+    {
+      build: (repo) => {
+        const sha = commit(repo, "fix");
+        NodeFS.writeFileSync(NodePath.join(repo, "file"), "more");
+        return sha;
+      },
+    },
+    "stopped",
+  ],
+  [
+    "a head the checkout is not at",
+    {
+      build: (repo) => {
+        commit(repo, "fix");
+        return git(repo, "rev-parse", "HEAD~1");
+      },
+    },
+    "stopped",
+  ],
+  [
+    "a head that dropped the reviewed commit",
+    {
+      build: (repo) => {
+        git(repo, "reset", "-q", "--hard", "HEAD~1");
+        return commit(repo, "rewritten");
+      },
+    },
+    "stopped",
+  ],
+])("does not pass on %s", async (_, builder, ends) => {
+  const { result, steps } = await play({ review: ONE_CHECK, ...builder });
+  expect(result.result).toBe(ends);
+  expect(steps).toContain("report");
+});
+
+test.each([
+  ["unfilled", `${BRIEF} {{GOAL}}`, "unfilled GOAL; missing none"],
+  ["without a placeholder it fills", "{{BASE}} {{HEAD}} {{KIND}}", "unfilled none; missing ROUNDS"],
+])("starts no reviewer on a brief %s, and says why", async (_, brief, why) => {
+  const { steps, result } = await play({ brief, review: () => report() });
+  expect(steps).toEqual(["report"]);
+  expect(result.result).toBe("stopped");
+  expect(result.why).toContain(why);
+});
+
+test("runs two changes at once without mixing them", async () => {
+  const faulty = change({ review: TWO_ROUNDS });
+  const clean = change({ review: () => report() });
+  await drive([faulty, clean], (world) =>
+    world.server((workflows) =>
+      Effect.gen(function* () {
+        const ids = [yield* faulty.start(workflows), yield* clean.start(workflows)];
+        const [first, second] = yield* Effect.all(
+          [ending(workflows, world, ids[0]!, faulty), ending(workflows, world, ids[1]!, clean)],
+          { concurrency: 2 },
+        );
+        if (typeof first === "string" || typeof second === "string")
+          return ["a run did not complete"];
+        expect(first.result).toMatchObject({ why: "passed in 2 rounds", head: faulty.heads[1] });
+        expect(second.steps).toEqual(PASSED_AT_ONCE);
+        expect(second.result.head).toBe(clean.heads[0]);
+        return [];
+      }),
+    ),
+  );
+});
+
+/** Holds the run in its `head-1` step: `git status` waits while `hold` exists. */
+const holdAfterFixes = () => {
+  const bin = NodeFS.mkdtempSync(NodePath.join(root, "bin-"));
+  const hold = NodePath.join(bin, "hold");
+  NodeFS.writeFileSync(
+    NodePath.join(bin, "git"),
+    `#!/bin/sh\ncase "$*" in *status*) while [ -e '${hold}' ]; do sleep 0.05; done;; esac\nexec /usr/bin/git "$@"\n`,
+    { mode: 0o755 },
+  );
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  return {
+    on: () => NodeFS.writeFileSync(hold, ""),
+    off: () => {
+      NodeFS.rmSync(hold, { force: true });
+      process.env.PATH = path;
+    },
+  };
+};
+const reachesStep = Effect.fn(function* (
+  workflows: Workflows.Workflows["Service"],
+  runId: string,
+  name: string,
+) {
+  // oxlint-disable-next-line t3code/no-polling-loop-in-tests -- a step's start is no event a test can wait for; bounded at 30 s.
+  for (let waited = 0; waited < 300; waited++) {
+    const { steps } = yield* workflows.get(runId);
+    if (steps.some((step) => step.name === name && step.status === "running")) return true;
+    // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- the engine under test runs on the real clock.
+    yield* Effect.sleep("100 millis");
+  }
+  return false;
+});
+
+it("carries on after the server restarts in the middle, and asks nobody twice", async () => {
+  const held = holdAfterFixes();
+  const one = change({
+    review: TWO_ROUNDS,
+    build: (repo) => {
+      held.on();
+      return commit(repo, "fix");
+    },
+  });
+  let runId = "";
+  await drive([one], (world) =>
+    Effect.gen(function* () {
+      const stopped = yield* world.server((workflows) =>
+        Effect.gen(function* () {
+          runId = yield* one.start(workflows);
+          return yield* reachesStep(workflows, runId, "head-1");
+        }),
+      );
+      held.off();
+      if (!stopped) return ["it never reached head-1"];
+      return yield* world.server((workflows) =>
+        Effect.gen(function* () {
+          const ended = yield* ending(workflows, world, runId, one);
+          if (typeof ended === "string") return [ended];
+          expect(ended.steps).toEqual([
+            "review-1-Mythos",
+            "review-1-Opus",
+            "fix-1",
+            "gate-1",
+            "review-2-Opus",
+            "report",
+          ]);
+          expect(ended.result.why).toBe("passed in 2 rounds");
+          return [];
+        }),
+      );
+    }),
+  );
+});
