@@ -68,6 +68,21 @@ it("a control taken away from the message box leaves the phone's keyboard to who
   await vi.waitFor(() => expect(document.activeElement).toBe(composer.box));
 });
 
+it("a control taken away anywhere else brings no keyboard up, whatever was lost before it", async () => {
+  await using _device = await emulateIpad({ mouse: false });
+  using composer = areaWithMessageBox("composer");
+  composer.button?.focus();
+  composer.button?.remove();
+  await vi.waitFor(() => expect(document.activeElement).toBe(composer.box));
+  using panel = areaWithMessageBox();
+  panel.button?.focus();
+  panel.button?.remove();
+  await vi.waitFor(() =>
+    expect(document.activeElement?.closest("[data-workspace-area]")).toBe(panel.box?.parentElement),
+  );
+  expect(document.activeElement).not.toBe(panel.box);
+});
+
 /** A finger on the page, then a key, after which a browser draws the ring for a focus given by a script. */
 const fingerThenKey = async () => {
   document.body.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "touch" }));

@@ -1,9 +1,15 @@
 import type { AnyRouter } from "@tanstack/react-router";
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { dismissContextMenu } from "../contextMenuFallback";
+import {
+  focusLostFrom,
+  focusOptions,
+  focusTarget,
+  raisesKeyboard,
+  whileTyping,
+} from "./focusKeyboard"; // Fork (Tundra on the phone)
 import { useRightPanelStore } from "../rightPanelStore";
 import { threadPopoutWindow } from "../threadPopoutStore";
-import { focusOptions, focusTarget, raisesKeyboard, whileTyping } from "./focusKeyboard"; // Fork (Tundra on the phone)
 import {
   isElementOfAnyWindow,
   isHTMLElementOfAnyWindow,
@@ -217,7 +223,7 @@ export function createWorkspaceFocusController(doc: Document) {
       area,
     ]);
     for (const target of targets) {
-      if (!target || raisesKeyboard(target, area)) continue; // Fork: raisesKeyboard
+      if (!target || raisesKeyboard(target, area, keepScroll)) continue; // Fork: raisesKeyboard
       target.focus(focusOptions(target)); // Fork
       const root = target.getRootNode();
       const active = isShadowRootOfAnyWindow(root) ? root.activeElement : doc.activeElement;
@@ -337,12 +343,12 @@ export function createWorkspaceFocusController(doc: Document) {
     const pane = lost.closest("[data-side-chat-pane]");
     const inSameChat = (element: Element) => element.closest("[data-side-chat-pane]") === pane;
     const label = lost.getAttribute("aria-label");
+    focusLostFrom(areaName); // Fork
     // Removal fires focusout while the row is still laid out, so its list and place are known.
     const list = scrollingAncestors(lost)[0];
     const lostTop = lost.getBoundingClientRect().top;
     const busy = lost.closest<HTMLElement>('[inert][aria-busy="true"]');
-    // Fork: whileTyping, where the message box had the focus: its keyboard may stay up.
-    const attempt: () => void = whileTyping(areaName === "composer", () => {
+    const attempt = () => {
       // A requested area is still loading. Focus parked elsewhere would read as the user's
       // choice, so recovery waits for the request to give up.
       if (pending) {
@@ -403,7 +409,7 @@ export function createWorkspaceFocusController(doc: Document) {
         // A dialog without a tabindex cannot take focus.
         if (doc.activeElement !== dialog) focus("content");
       }
-    });
+    };
     if (!busy) {
       requestAnimationFrame(attempt);
       return;
@@ -559,14 +565,14 @@ export function requestWorkspaceFocus(target: WorkspaceFocusTarget, doc?: Docume
   controllerOf(doc)?.request(target);
 }
 
-/** Fork: for a panel a finger may still let go of. Who opened it so asks again once it stays. */
-export const cancelWorkspaceFocusRequest = () => controllerOf()?.cancelRequest();
-
 export function requestWorkspaceContentFocus(doc?: Document) {
   // Resolve after the layout commits: closing a maximized panel makes the
   // composer available again, while hiding a sidebar may leave only the panel.
   requestWorkspaceFocus({ area: "content" }, doc);
 }
+
+/** Fork: for a panel a finger may still let go of. Who opened it so asks again once it stays. */
+export const cancelWorkspaceFocusRequest = () => controllerOf()?.cancelRequest();
 
 let pendingPaletteDirection: 1 | -1 | undefined;
 export function queueWorkspaceFocusFromPalette(direction: 1 | -1) {

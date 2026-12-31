@@ -51,13 +51,21 @@ export const whileTyping =
     }
   };
 
+let isBoxLost = false;
+/** Told as a control that had the focus goes, by the name of its area. */
+export const focusLostFrom = (area: string | undefined) => {
+  isBoxLost = area === "composer";
+};
+
 /**
  * Whether an area that opens or comes back passes over `target`: only a finger on a text field brings
  * the keyboard up. The message box's area takes no focus at all: closed, the box opens for anything in
- * it that has it, and the area alone would draw a ring around it.
+ * it that has it, and the area alone would draw a ring around it. A control lost in the message box
+ * (`isLost`) leaves the focus, and a keyboard that may be up, to the box all the same.
  */
-export const raisesKeyboard = (target: HTMLElement, area: HTMLElement): boolean =>
+export const raisesKeyboard = (target: HTMLElement, area: HTMLElement, isLost = false): boolean =>
   !isTyping &&
+  !(isLost && isBoxLost) &&
   focusRaisesKeyboard(area.ownerDocument.defaultView ?? window) &&
   (isEditableFocused(target) || area.dataset.workspaceArea === "composer");
 

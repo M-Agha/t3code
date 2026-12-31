@@ -253,6 +253,7 @@ reasons are the ones they accepted.
 | `(fork) measure: a build deletes nothing, and a gesture that moved no sheet is no time`               | Before a change goes out      |
 | `(fork) phone: a sheet a finger opens or closes draws no focus ring`                                  | Tundra on the phone           |
 | `(fork) phone: the ring rule answers for the main window alone`                                       | Tundra on the phone           |
+| `(fork) phone: our focus lines lie away from the ones upstream keeps changing`                        | Tundra on the phone           |
 
 The table names features; `docs:` and `chore: re-copy session-kit's reply.ts` commits are left out.
 `git log --oneline <base>..fork/main` lists every fork commit with its hash, where `<base>` is the
@@ -3946,7 +3947,7 @@ is not Safari: what only a device can show is in each item.
     (`focusActivePanelTerminal`).
     The message box's area takes none at all: closed, the box opens for any control in it that has the
     focus, which is where the focus went each time the panel closed. Focus lost inside the box, as when an
-    attachment is removed, still goes to its text. A request for the content, as when the panel closes
+    attachment is removed, still goes to its text (`focusLostFrom`). A request for the content, as when the panel closes
     by its own button, goes on to the chat above the box: there a screen reader carries on reading, and
     a request nothing answers would look for two seconds with the focus nowhere.
   - The two sheets a finger can swipe take the focus themselves, Base UI's own default there

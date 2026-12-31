@@ -2,9 +2,9 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
+import { focusRaisesKeyboard } from "./focusKeyboard"; // Fork (Tundra on the phone)
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { isThreadPoppedOut } from "../threadPopoutStore";
-import { focusRaisesKeyboard } from "./focusKeyboard";
 
 export type TerminalFocusOwner = "drawer" | "right-panel";
 
