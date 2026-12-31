@@ -314,6 +314,7 @@ reasons are the ones they accepted.
 | `(fork) test: the title's link and its copy button each have a tooltip case of their own`             | The official app              |
 | `(fork) changes: what an upgrade added or changed, for the owner, every commit named or counted`      | Merging upstream              |
 | `(fork) changes: ten lines at most for the owner, two of them for what was tried and still works`     | Merging upstream              |
+| `(fork) trial: a new build starts on a copy of the database before T3 is stopped for it`              | Merging upstream              |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -5534,6 +5535,15 @@ script can; run it with node under the target's Node. Its `USAGE` line names the
   refused; only under the heading "Checked, still works" two lines at most need none. A commit whose
   files change nothing that runs is under the hood, whatever its subject says. Our own are listed by
   the feature their row under "The changes" names, or without a row by the word after "(fork)".
+- `scripts/fork/trial.ts <archive> <a night's folder in ~/.t3/fork-night>` starts a build on a clone of
+  the running T3's database, before anything is stopped for it. It passes when the build answers with
+  its own version, lists every thread and opens five of the newest; exit 1 says what the build did
+  wrong, 2 why there was no trial. The build runs in a sandbox (`profileOf`): it starts no program,
+  reaches its own port only, writes only in its folder and reads nothing in the owner's home.
+  `trial-probe.ts` first tries each of these, outside the sandbox too, and one line off means no trial.
+  A trial that was killed leaves its server and the copy: the next one ends the first and deletes the
+  second. Only `trial.log` stays. The database is not looked through for damage, as `official.sh` does
+  that before an install.
 - `merge`, `preview`, `verify` and `surface` resolve text with [mergiraf](https://mergiraf.org)
   where it starts (`MERGIRAF` names it, else PATH) and answers a small known conflict rightly, for
   these commands only; else they say why, and git's own merge runs. A file it fails on gets git's
