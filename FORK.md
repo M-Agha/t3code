@@ -393,6 +393,7 @@ reasons are the ones they accepted.
 | `(fork) overnight: the owner decides on whatever a merge gives up that may be the fork's`             | Merging upstream              |
 | `(fork) overnight: a look that failed is no answer, and a misspelt day is told instead of never due`  | Merging upstream              |
 | `(fork) overnight: a night does not push while the switch file has a word that is no day`             | Merging upstream              |
+| `(fork) test: the gate's two conditions that no case named`                                           | Merging upstream              |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
