@@ -30,6 +30,9 @@ describe("land", () => {
   it("pushes the merge that passed every step, plain and alone, and names it unproven first", () => {
     const one = passed();
     const before = one.refs();
+    // What is pushed is the commit that passed, not what the clone has by now.
+    one.git("checkout", "-q", "--detach", commits.merged);
+    put(NodePath.join(one.clone, "fork.ts"), "edited\n");
     expect(one.step("land")).toMatchObject({ state: "running", step: "land" });
     expect(one.refs()).toEqual({
       ...before,
@@ -126,6 +129,20 @@ describe("land", () => {
     const after = one.refs();
     expect(one.step("land")).toMatchObject({ state: "running" });
     expect(one.refs()).toEqual(after);
+    // Killed after its push, and then others landed on top of it.
+    const theirs = one.someone();
+    expect(one.step("land")).toMatchObject({ state: "running", cleared: commits.commit });
+    expect(one.refs()).toEqual({ ...after, [HEAD]: theirs });
+  });
+
+  it("pushes when it was killed just before its push", () => {
+    const one = passed();
+    one.json("2027-01-05/night.json", {
+      ...JSON.parse(NodeFS.readFileSync(NodePath.join(one.night, "night.json"), "utf8")),
+      pushing: commits.commit,
+    });
+    expect(one.step("land")).toMatchObject({ state: "running", cleared: commits.commit });
+    expect(one.refs()[HEAD]).toBe(commits.commit);
   });
 
   it("stops when a part of the merge is on fork/main already, and names it unproven", () => {

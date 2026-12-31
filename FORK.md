@@ -388,6 +388,7 @@ reasons are the ones they accepted.
 | `(fork) overnight: one command sets a Mac up for the nights, and names what is left to a person`      | Merging upstream              |
 | `(fork) overnight: a Mac without a network blames no hook, and each condition of a night has a case`  | Merging upstream              |
 | `(fork) test: a run of the daily workflow by hand stands back for a night's claim`                    | Merging upstream              |
+| `(fork) overnight: fork/main gets the commit that passed, also after a kill or an edit in between`    | Merging upstream              |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -6826,11 +6827,17 @@ call of `scripts/fork/overnight.ts`. The second is `scripts/fork/morning.ts`, ru
 - **What may be pushed:** from the clone `~/repos/t3code-night`, which no other session works in, only the
   night's branch `upgrade/<n>-<date>`, the claim, and in `land` the one commit that passed the gate, the
   reviews, the build and the trial, on top of the fork/main it was tested with. The clone's `pre-push`
-  refuses the rest, and `ready` proves each night that it does. After "say go" a session of the day pushes it
+  refuses the rest, and `ready` proves each night that it does. That stops an accident, not an agent that
+  sets `T3_FORK_LAND` itself. The gate and the build each look before and after that the clone is on that
+  commit with no change in it; an edit put back while they run they do not see. No night takes up a `verify`
+  that was cut off (`--resume`): each is a fresh one. A `land` that was killed is run again: it goes on where
+  fork/main has its commit, and else pushes as at first. After "say go" a session of the day pushes it
   there: `T3_FORK_LAND=<commit> git push --no-follow-tags origin <commit>:refs/heads/fork/main`, with `cleared`
   of `night.json` as the commit, and only if fork/main is still at its `start`.
 - **The gate** is `verify` and what `verify` cannot see: a merge that changes what checks it (`scripts/fork/`,
   `.github/`, the lint plugin, a ceiling) ends the night, and so does a loss that only the owner may accept.
+  `join` refuses what the gate could not see: a change to fork/main before the merge, what others landed
+  since merged other than git merges it, and reviewed commits that a mend made anew.
   No script watches tests, `package.json` files, `knip.jsonc` or tsconfigs; the reviewers are told to.
 - **The claim** is the daily workflow's ("The claim between machines"), so a night and a run by hand never
   upgrade at once. Its line `unproven` names what a night pushed and this Mac does not run yet: the other

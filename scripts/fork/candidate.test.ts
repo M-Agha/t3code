@@ -42,11 +42,16 @@ describe("build", () => {
     other.git("reset", "-q", "--hard", commits.merged);
     const changed = committed();
     put(NodePath.join(changed.clone, "a.ts"), "changed\n");
-    const why = `the clone is not on ${commits.commit.slice(0, 11)}, or has changes in it, so nothing was built`;
+    const why = `the clone is not on ${commits.commit.slice(0, 11)}, or has changes in it`;
     for (const one of [other, changed]) {
       expect(one.step("build")).toMatchObject({ state: "held", why });
       expect(one.read("ran")).toBe("");
     }
+    // While it built.
+    const late = committed();
+    late.put("meanwhile.at", "bash scripts/fork/build.sh");
+    late.put("meanwhile", "echo changed >a.ts\n");
+    expect(late.step("build")).toMatchObject({ state: "held", why });
     const failed = committed();
     failed.put("build", "one\nbuild: no Mac app of upstream's\n");
     failed.put("build.exit", "1");

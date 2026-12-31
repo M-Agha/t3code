@@ -21,17 +21,28 @@ import {
   WORK,
   write,
 } from "./nights.ts";
-import { heavy, hold, known, made, night, note, plain, short, tell } from "./tonight.ts";
+import {
+  heavy,
+  hold,
+  known,
+  made,
+  night,
+  note,
+  plain,
+  requireCommit,
+  short,
+  tell,
+} from "./tonight.ts";
 
 const lastLine = (said: string): string => plain(said.trim().split("\n").at(-1) ?? "");
 const archiveOf = (version: string): string => `release/t3-${version}-darwin-arm64.tar.gz`;
 
 export const build = (): void => {
   const commit = known(made.commit, "commit");
-  if (git("rev-parse", "HEAD") !== commit || git("status", "--porcelain") !== "")
-    hold(`the clone is not on ${short(commit)}, or has changes in it, so nothing was built`);
+  requireCommit(commit);
   const { status, said } = heavy("build", "bash", "scripts/fork/build.sh", "--official");
   if (status !== 0) hold(`the build failed: ${lastLine(said)} (${night}/build.txt)`);
+  requireCommit(commit);
   const version = known(
     read(CLONE, ".git/fork-builds")
       .split("\n")

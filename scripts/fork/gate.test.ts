@@ -25,6 +25,7 @@ import { SAYS } from "./verify.ts";
 
 const BRANCH = "upgrade/7026-2027-01-05";
 const MERGED = { outcome: "merged", why: "", thread: "up" };
+const BY_HAND = "its agent merged by hand what others landed, which no check compares";
 type Night = ReturnType<typeof nightOf>;
 /** A night whose agent left its work in the clone. */
 const worked = (made: Record<string, unknown> = {}): Night => {
@@ -114,6 +115,50 @@ describe("join", () => {
       "its agent changed fork/main before the merge",
     ],
     [
+      "what others landed left out by a second merge",
+      (one) => {
+        someone(one, { "b.test.ts": "theirs\n" });
+        one.git("fetch", "-q", "origin");
+        one.git("merge", "-q", "-s", "ours", "-m", "theirs too", "origin/fork/main");
+      },
+      BY_HAND,
+    ],
+    [
+      "a conflict with what others landed settled by hand, and more landed since",
+      (one) => {
+        someone(one, { "fork.ts": "theirs\n" });
+        one.git("fetch", "-q", "origin");
+        one.git("merge", "-q", "-X", "ours", "-m", "theirs too", "origin/fork/main");
+        commit(one, { "a.ts": "a fix\n" });
+        someone(one, { "c.ts": "theirs\n" });
+      },
+      BY_HAND,
+    ],
+    [
+      "such a merge, brought in by one that git made",
+      (one) => {
+        const theirs = someone(one, { "b.test.ts": "theirs\n" });
+        one.git("fetch", "-q", "origin");
+        one.git("checkout", "-q", "--detach");
+        one.git("merge", "-q", "-s", "ours", "-m", "theirs too", theirs);
+        const byHand = one.git("rev-parse", "HEAD");
+        one.git("checkout", "-q", "-");
+        one.git("merge", "-q", "--no-ff", "-m", "both", byHand);
+      },
+      BY_HAND,
+    ],
+    [
+      "the commits that were reviewed made anew",
+      (one) => {
+        one.json("2027-01-05/night.json", {
+          ...JSON.parse(one.read(".t3/fork-night/2027-01-05/night.json")),
+          gated: commits.commit,
+        });
+        one.git("commit", "-q", "--amend", "-m", "another fix");
+      },
+      "its agent changed the commits that the reviews read",
+    ],
+    [
       "nothing new after a review",
       (one) =>
         one.json("2027-01-05/night.json", {
@@ -133,7 +178,15 @@ describe("join", () => {
   it("merges what others landed since, whether or not the agent did so itself", () => {
     for (const isDone of [false, true]) {
       const one = worked();
-      const theirs = someone(one, { "theirs.ts": "theirs\n" });
+      someone(one, { "theirs.ts": "theirs\n" });
+      // How others merged what they landed is theirs to say.
+      const other = gitIn(NodePath.join(one.home, "other"));
+      other("checkout", "-q", "-b", "side", "HEAD~1");
+      const as = ["-c", "user.name=o", "-c", "user.email=o@o"];
+      other(...as, "commit", "-q", "--allow-empty", "-m", "side");
+      other(...as, "merge", "-q", "-s", "ours", "-m", "by hand", "-");
+      other("push", "-q", "origin", `HEAD:${HEAD}`);
+      const theirs = other("rev-parse", "HEAD");
       if (isDone) {
         one.git("fetch", "-q", "origin");
         one.git("merge", "-q", "--no-ff", "-m", "theirs too", theirs);
@@ -220,6 +273,7 @@ const working = (files: Record<string, string | null>, sha = "night"): Night => 
 const gate = (one: Night, time?: string) => one.step("gate", time);
 const ran = (one: Night) => one.read("ran").split("\n").slice(0, -1);
 const HELD = { state: "held", step: "gate" };
+const notIt = () => `the clone is not on ${commits.commit.slice(0, 11)}, or has changes in it`;
 
 describe("the gate", () => {
   it("puts the commit on its branch, and runs the checks one by one through the lease", () => {
@@ -251,10 +305,30 @@ describe("the gate", () => {
     one.git("reset", "-q", "--hard", commits.merged);
     expect(gate(one)).toMatchObject({
       ...HELD,
-      why: `the clone is not on ${commits.commit.slice(0, 11)}, which the gate is to check`,
+      why: notIt(),
       gated: "earlier",
     });
     expect(ran(one)).toEqual([]);
+    const edited = working({}, "night");
+    put(NodePath.join(edited.clone, "fork.ts"), "edited\n");
+    expect(gate(edited)).toMatchObject({
+      ...HELD,
+      why: expect.stringMatching(/has changes in it$/),
+    });
+    expect(ran(edited)).toEqual([]);
+  });
+
+  it.each([
+    ["another commit is checked out", "git commit -q --allow-empty -m another"],
+    ["a file is edited", "echo edited >fork.ts"],
+    ["a file is added", "echo new >new.test.ts"],
+  ])("passes nothing where %s while verify runs", (_, script) => {
+    const one = joined();
+    one.put("meanwhile.at", VERIFY);
+    one.put("meanwhile", script);
+    const said = gate(one);
+    expect(said).toMatchObject({ ...HELD, why: notIt() });
+    expect(said["gated"]).toBeUndefined();
   });
 
   it("ends the night at a conflict's marks that neither side has", () => {

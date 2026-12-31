@@ -109,6 +109,11 @@ export const upgradeOf = (): Upgrade => ({
   start: known(made.start, "start"),
 });
 export const short = (commit: string): string => commit.slice(0, 11);
+/** The clone's files are what is tested and built. They must be the commit's, before that and after it. */
+export const requireCommit = (commit: string): void => {
+  if (git("rev-parse", "HEAD") !== commit || git("status", "--porcelain") !== "")
+    hold(`the clone is not on ${short(commit)}, or has changes in it`);
+};
 /** An agent's words on one line of the report's, and no longer than a phone shows at once. */
 export const plain = (words: string): string => {
   const line = words.replace(/\s+/g, " ").trim();

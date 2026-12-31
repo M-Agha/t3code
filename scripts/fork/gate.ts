@@ -19,6 +19,7 @@ import {
   night,
   note,
   plain,
+  requireCommit,
   short,
   tell,
   upgradeOf,
@@ -138,8 +139,7 @@ const sortLosses = (said: string, base: string, target: string) => {
 export const gate = (): void => {
   const { base, start, target } = upgradeOf();
   const commit = known(made.commit, "commit");
-  if (git("rev-parse", "HEAD") !== commit)
-    hold(`the clone is not on ${short(commit)}, which the gate is to check`);
+  requireCommit(commit);
   const marks = leftMarks(commit, start, target);
   if (marks.length > 0) hold(`the merge left a conflict's marks in ${marks.join(", ")}`);
   const changed = changedChecks(commit, start, target);
@@ -195,6 +195,7 @@ export const gate = (): void => {
       ? [`Whole files where upstream's change was not taken: ${named(told)}.`]
       : []),
   );
+  requireCommit(commit);
   note({ gated: commit, losses: reviewers.map(({ item, why }) => `${item} (${why})`) });
 };
 

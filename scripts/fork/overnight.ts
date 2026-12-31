@@ -262,6 +262,20 @@ interface Upgraded {
   readonly dropped?: ReadonlyArray<{ readonly name: string; readonly why: string }>;
   readonly thread?: string;
 }
+/**
+ * Whether git makes each merge that came after the target's, and is not on fork/main, just so. What a hand
+ * left out there nobody would name: `verify` compares with what went before the target's merge.
+ */
+const areGits = (merged: string): boolean =>
+  git("rev-list", "--merges", "--parents", "HEAD", "--not", merged, FORK_MAIN)
+    .split("\n")
+    .filter((line) => line !== "")
+    .every((line) => {
+      const [merge, ...parents] = line.split(" ");
+      // Where the parents conflict it prints more than the tree.
+      const { stdout } = inClone(["merge-tree", "--write-tree", ...parents]);
+      return stdout.trim() === git("rev-parse", `${merge}^{tree}`);
+    });
 /** Takes in what the agent left, on top of what others landed since; the gate then judges it. */
 const join = (input: string): void => {
   const { outcome, why, question, dropped = [], thread }: Upgraded = JSON.parse(input);
@@ -281,6 +295,10 @@ const join = (input: string): void => {
   if (isIn(target, FORK_MAIN)) hold(`someone else merged ${target} into fork/main meanwhile`);
   // `verify` measures what was lost from there: what went before the merge, it would not see.
   if (!isIn(`${merged}^1`, FORK_MAIN)) hold("its agent changed fork/main before the merge");
+  if (!areGits(merged))
+    hold("its agent merged by hand what others landed, which no check compares");
+  if (made.gated !== undefined && !isIn(made.gated, "HEAD"))
+    hold("its agent changed the commits that the reviews read");
   if (!isIn(FORK_MAIN, "HEAD")) {
     const message = "(fork) merge what fork/main got during the night";
     if (inClone(["merge", "--quiet", "--no-ff", "-m", message, there]).status !== 0) {
@@ -302,8 +320,8 @@ const join = (input: string): void => {
 /** Pushes the merge to fork/main: the very commit that passed every step, on top of the fork/main it was tested with. */
 const push = (commit: string): void => {
   const there = forkMain();
-  // A run that was cut off after its push.
-  if (there === commit && made.pushing === commit) return;
+  // A run that was cut off after its push, whatever others landed on top since.
+  if (made.pushing === commit && isIn(commit, FORK_MAIN)) return;
   refuseEarly(known(made.merged, "merge"), there);
   if (there !== made.start)
     hold(

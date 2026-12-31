@@ -67,6 +67,7 @@ const MISE = `#!/bin/sh
 shift 3
 case "$*" in *fork/overnight.ts*) exec "$@" ;; esac
 echo "$*" >>"$HOME/ran"
+case "$*" in "$(cat "$HOME/meanwhile.at" 2>/dev/null || echo nowhere)"*) sh "$HOME/meanwhile" ;; esac
 case "$*" in
   *"upstream-sync.ts surface") said="$HOME/surface" ;;
   *"upstream-sync.ts verify "*)
@@ -312,7 +313,7 @@ export const nightOf = (made: Record<string, unknown> = {}) => {
     /** Someone else's commit on fork/main, which the clone has not seen. */
     someone: () => {
       const other = NodePath.join(home, "other");
-      gitIn(home)("clone", "-q", NodePath.join(home, ORIGIN), other);
+      if (!NodeFS.existsSync(other)) gitIn(home)("clone", "-q", NodePath.join(home, ORIGIN), other);
       const at = gitIn(other);
       at("-c", "user.name=o", "-c", "user.email=o@o", "commit", "-q", "--allow-empty", "-m", "o");
       at("push", "-q", "origin", "HEAD:refs/heads/fork/main");
