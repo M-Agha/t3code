@@ -279,10 +279,22 @@ reasons are the ones they accepted.
 | `(fork) usage limits: more than three accounts keep their names on a wide page`                       | Usage limits of many accounts |
 | `(fork) phone: a closing sheet's height restyles the sheet alone`                                     | Tundra on the phone           |
 | `(fork) phone: the sheets glide`                                                                      | Tundra on the phone           |
+| `(fork) phone: the gliding sheets, the first review's nine points`                                    | Tundra on the phone           |
+| `(fork) phone: the gliding sheets, the second review's points`                                        | Tundra on the phone           |
+| `(fork) phone: a finger on a sheet's own button draws the sheet before the press`                     | Tundra on the phone           |
+| `(fork) phone: the gliding sheets' numbers at this head, and what restyles the panel whole`           | Tundra on the phone           |
+| `(fork) phone: a sheet swiped out glides once, and one that glides out stays whole`                   | Tundra on the phone           |
+| `(fork) phone: the gliding sheets' numbers at 472e5e38435, and what the screen draws`                 | Tundra on the phone           |
+| `(fork) phone: the panel no longer restyles whole, and a sheet's way out ends in one place`           | Tundra on the phone           |
+| `(fork) phone: a sheet that is out stays out until Base UI has closed it`                             | Tundra on the phone           |
+| `(fork) phone: a way out where nothing glides ends with Base UI's close too`                          | Tundra on the phone           |
+| `(fork) phone: the numbers of a sheet that stays out, at 828b861cec0`                                 | Tundra on the phone           |
+| `(fork) phone: the panel that comes back glides in from the edge`                                     | Tundra on the phone           |
 | `(fork) measure: the question card, frames shown and ChatView renders`                                | Before a change goes out      |
 | `(fork) decisions: the question card glides open and closed`                                          | Questions and decisions       |
 | `(fork) decisions: the question card turns round while it closes, and keeps the inside it opened`     | Questions and decisions       |
 | `(fork) decisions: two presses at once turn the question card round from where it is seen`            | Questions and decisions       |
+| `(fork) phone: the glide's and the card's commits have their rows`                                    | Tundra on the phone           |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
