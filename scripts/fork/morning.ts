@@ -426,7 +426,10 @@ const checkAnswers = (): void => {
     if (pendingRequestCount > 0) continue;
     // A refusal that T3 took late began the second asking, whatever the agent does by now: its 20 minutes
     // run from this look.
-    if (asked.times === 1 && since.some(({ text }) => text.startsWith(REFUSED))) {
+    if (
+      asked.times === 1 &&
+      since.some(({ role, text }) => role === "user" && text.startsWith(REFUSED))
+    ) {
       writeMorning(night, { ...morning, asked: { ...asked, times: 2, at: now } });
       continue;
     }

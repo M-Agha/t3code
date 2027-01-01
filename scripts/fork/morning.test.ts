@@ -586,6 +586,16 @@ it("looks for a message on the short version after the letter that asked, and gi
   other.at("06T07:16");
   expect(other.posts().slice(3)).toEqual([second]);
 
+  // The agent's own answer may begin as a refusal does: only a message of this script's is one.
+  const echo = mac();
+  installed(echo);
+  echo.says("This does not hold against the list: all is better");
+  echo.at("06T07:20");
+  expect(echo.posts().map(({ text }) => text.slice(0, 18))).toEqual([
+    "Build 7026 is in s",
+    "This does not hold",
+  ]);
+
   // The agent works on its second answer: the asking that a refusal began has 20 minutes of its own,
   // whether T3 took that refusal in time or late.
   for (const late of [false, true]) {
@@ -1086,28 +1096,28 @@ it("tells an end that T3 took no message of as it is by then: its build ran unti
   );
 });
 
+const SAYS = "The installer says: T3 needs you: its new version does not answer.";
+/** Its install ended half in, and T3 took no message of that. */
+const endedHalf = () => {
+  const one = mac();
+  one.at("06T06:40");
+  put(NodePath.join(one.work, "run/to"), `${BUILD}\n`);
+  one.json("runtime/service-state.json", { activeVersion: BUILD });
+  one.ends("06T07:01", "FAILED", "T3 needs you: its new version does not answer");
+  put(NodePath.join(one.home, "t3-refuses"), "");
+  one.at("06T07:10");
+  expect(JSON.parse(stateOf(one, "install.json"))).toMatchObject({ ended: { kind: "half" } });
+  NodeFS.rmSync(NodePath.join(one.home, "t3-refuses"));
+  // A repair finished that install.
+  NodeFS.rmSync(NodePath.join(one.work, "run"), { recursive: true });
+  return one;
+};
 it("never says that a build did not go in where it ran, or where nobody here knows whether it did", () => {
-  const SAYS = "The installer says: T3 needs you: its new version does not answer.";
-  /** Its install ended half in, and T3 took no message of that. */
-  const half = () => {
-    const one = mac();
-    one.at("06T06:40");
-    put(NodePath.join(one.work, "run/to"), `${BUILD}\n`);
-    one.json("runtime/service-state.json", { activeVersion: BUILD });
-    one.ends("06T07:01", "FAILED", "T3 needs you: its new version does not answer");
-    put(NodePath.join(one.home, "t3-refuses"), "");
-    one.at("06T07:10");
-    expect(JSON.parse(stateOf(one, "install.json"))).toMatchObject({ ended: { kind: "half" } });
-    NodeFS.rmSync(NodePath.join(one.home, "t3-refuses"));
-    // A repair finished that install.
-    NodeFS.rmSync(NodePath.join(one.work, "run"), { recursive: true });
-    return one;
-  };
   const newer = (build: number) => `0.1.19-fork.20270105.${build}.20270106020000`;
   // Another install was cut off before the next tick: the build runs, and the same letter says that an
   // install is unfinished, in place of the word to open the app.
   const RUNS_HALF = `Build 7026 runs, though its installer did not finish it. ${SAYS} An install is unfinished, and no night puts that right. ${REPAIR}`;
-  const cut = half();
+  const cut = endedHalf();
   put(NodePath.join(cut.work, "stopped"), "");
   // While T3 takes no message, the file says both for the Board.
   put(NodePath.join(cut.home, "t3-refuses"), "");
@@ -1121,7 +1131,7 @@ it("never says that a build did not go in where it ran, or where nobody here kno
   expect(told(cut)).toHaveLength(1);
   // While someone's installer works, nothing is unfinished yet: neither that line, nor the word to open
   // the app.
-  const works = half();
+  const works = endedHalf();
   put(NodePath.join(works.work, "run/to"), `${newer(7030)}\n`);
   works.holds(`${process.pid} ${beganOf(process.pid)}`);
   works.at("06T07:20");
@@ -1129,7 +1139,7 @@ it("never says that a build did not go in where it ran, or where nobody here kno
     `Build 7026 runs, though its installer did not finish it. ${SAYS}`,
   );
   // So where the owner put in another build since, and an install after that was cut off.
-  const moved = half();
+  const moved = endedHalf();
   moved.json("runtime/service-state.json", { activeVersion: newer(7030) });
   put(NodePath.join(moved.work, "previous/from"), `${BUILD}\n`);
   put(NodePath.join(moved.work, "stopped"), "");
@@ -1138,7 +1148,7 @@ it("never says that a build did not go in where it ran, or where nobody here kno
     /^Build 7026 went in, though its installer did not finish it, and build 7030 runs now\. The installer says: T3 needs you: its new version does not answer\. An install is unfinished, and no night puts that right\. [^\n]+ repair\n/,
   );
   // The owner put in two builds by hand since: `previous` names the first of them, and no more.
-  const twice = half();
+  const twice = endedHalf();
   twice.json("runtime/service-state.json", { activeVersion: newer(7032) });
   put(NodePath.join(twice.work, "previous/from"), `${newer(7030)}\n`);
   twice.at("06T07:20");
@@ -1146,7 +1156,7 @@ it("never says that a build did not go in where it ran, or where nobody here kno
     `Build 7026: its installer did not finish it, and build 7032 runs now. ${SAYS}`,
   ]);
   // So with an install of one of them cut off: that is said with it.
-  const both = half();
+  const both = endedHalf();
   both.json("runtime/service-state.json", { activeVersion: newer(7032) });
   put(NodePath.join(both.work, "previous/from"), `${newer(7030)}\n`);
   put(NodePath.join(both.work, "stopped"), "");
@@ -1212,25 +1222,64 @@ it("never says that a build did not go in where it ran, or where nobody here kno
   expect(told(barred).at(-1)).toBe(
     "Build 7026: its installer did not finish it, no night tries it again, and build 7032 runs now.",
   );
-  // While what ran before it runs, it did not go in, as it was noted: `previous` is as at its first start,
-  // or names what ran before it, which its own installer wrote there.
-  for (const previous of ["", RUNS]) {
-    const back = half();
-    back.json("runtime/service-state.json", { activeVersion: RUNS });
-    if (previous !== "") put(NodePath.join(back.work, "previous/from"), `${previous}\n`);
-    back.at("06T07:20");
-    expect(told(back)).toEqual([
-      "Build 7026 did not go in: T3 needs you: its new version does not answer. Build 7000 runs as before.",
-    ]);
-  }
+  // While what ran before it runs and `previous` is as at its first start, it did not go in, as noted.
+  const back = endedHalf();
+  back.json("runtime/service-state.json", { activeVersion: RUNS });
+  back.at("06T07:20");
+  expect(told(back)).toEqual([
+    "Build 7026 did not go in: T3 needs you: its new version does not answer. Build 7000 runs as before.",
+  ]);
+  // `previous` names what ran before it: an installer writes that only once its new server answered, so
+  // an install from that version went in since, this one or a later one, and a hand went back.
+  const own = endedHalf();
+  own.json("runtime/service-state.json", { activeVersion: RUNS });
+  put(NodePath.join(own.work, "previous/from"), `${RUNS}\n`);
+  own.at("06T07:20");
+  expect(told(own)).toEqual([
+    `Build 7026: its installer did not finish it, and build 7000 runs now. ${SAYS}`,
+  ]);
   // The owner put in another build since and went back to what ran before: `previous` names that other
   // build, so something was put in since the first start, and nobody here knows whether this one ran.
-  const round = half();
+  const round = endedHalf();
   round.json("runtime/service-state.json", { activeVersion: RUNS });
   put(NodePath.join(round.work, "previous/from"), `${newer(7030)}\n`);
   round.at("06T07:20");
   expect(told(round)).toEqual([
     `Build 7026: its installer did not finish it, and build 7000 runs now. ${SAYS}`,
+  ]);
+});
+
+it("asks for no repair while an installer works, and tells then of an install that it leaves unfinished", () => {
+  const other = BUILD.replace("7026", "7030");
+  const busy = endedHalf();
+  busy.json("runtime/service-state.json", { activeVersion: RUNS });
+  put(NodePath.join(busy.work, "run/to"), `${other}\n`);
+  busy.holds(`${process.pid} ${beganOf(process.pid)}`);
+  busy.at("06T07:20");
+  expect(told(busy)).toEqual([
+    "Build 7026 did not go in, and T3 is not as it was: an installer is at work: T3 needs you: its new version does not answer.",
+  ]);
+  busy.holds("");
+  busy.at("06T07:30");
+  expect(told(busy).slice(1)).toEqual([
+    `An install of ${other} is unfinished, and no night puts that right. ${REPAIR}`,
+  ]);
+  // So where that installer puts right this build's own install, which is half in.
+  const mends = endedHalf();
+  put(NodePath.join(mends.work, "run/to"), `${BUILD}\n`);
+  mends.holds(`${process.pid} ${beganOf(process.pid)}`);
+  mends.at("06T07:20");
+  expect(told(mends)).toEqual([
+    "Build 7026 is half in, and an installer is at work: T3 needs you: its new version does not answer.",
+  ]);
+  // So for an end that nobody knows, which says of T3 what one that went back or was left or kept does.
+  const lost = endedHalf();
+  lost.json("runtime/service-state.json", { activeVersion: BUILD.replace("7026", "7032") });
+  put(NodePath.join(lost.work, "run/to"), `${other}\n`);
+  lost.holds(`${process.pid} ${beganOf(process.pid)}`);
+  lost.at("06T07:20");
+  expect(told(lost)).toEqual([
+    `Build 7026: its installer did not finish it, and build 7032 runs now. ${SAYS} T3 is not as it was, and an installer is at work.`,
   ]);
 });
 

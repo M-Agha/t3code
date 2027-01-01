@@ -1286,24 +1286,41 @@ const walk = (seed: number, steps: number): void => {
   }
 };
 
+/**
+ * The seeds of `<from>-<to>`. A range that names no seed is an error. So is one of more than 1000: it
+ * would not end in the time that a test has, and no test here has a clock or a time of its own.
+ */
+const seedsOf = (range: string): number[] => {
+  const [from = Number.NaN, to = Number.NaN] = range.split("-").map(Number);
+  const names = Number.isInteger(from) && from > 0 && Number.isInteger(to) && to >= from;
+  if (!names || to - from >= 1000) throw new Error(`MORNING_WALK_SEEDS=${range}: 1 to 1000 seeds`);
+  return Array.from({ length: to - from + 1 }, (_, at) => from + at);
+};
+
+it("reads a range of seeds, and refuses one that names none or more than 1000", () => {
+  for (const wrong of ["600-1", "a-b", "", "5", "0-5", "1-1001", "1.5-3"])
+    expect(() => seedsOf(wrong), wrong).toThrow(`MORNING_WALK_SEEDS=${wrong}: 1 to 1000 seeds`);
+  expect(seedsOf("3-5")).toEqual([3, 4, 5]);
+  expect(seedsOf("7-7")).toEqual([7]);
+  expect(seedsOf("1-1000")).toHaveLength(1000);
+});
+
 it("holds its rules over long histories of ticks, kills, installers, an owner and a T3 that does not answer", () => {
   const only = process.env["MORNING_WALK_SEED"];
   const range = process.env["MORNING_WALK_SEEDS"];
-  // MORNING_WALK_SEEDS=<from>-<to>: those seeds, every red one by its first line, and how many ran. A
-  // range that names no seed is an error. So is one of more than 1000: it would not end in the time that
-  // a test has, and no test here has a clock or a time of its own.
+  // MORNING_WALK_SEEDS=<from>-<to>: those seeds, every red one by its first line, and how many were walked.
   if (range !== undefined) {
-    const [from = Number.NaN, to = Number.NaN] = range.split("-").map(Number);
-    const names = Number.isInteger(from) && from > 0 && Number.isInteger(to) && to >= from;
-    expect(names && to - from < 1000, `MORNING_WALK_SEEDS=${range}: 1 to 1000 seeds`).toBe(true);
     const red: string[] = [];
-    for (let seed = from; seed <= to; seed++)
+    let ran = 0;
+    for (const seed of seedsOf(range)) {
       try {
         walk(seed, STEPS);
       } catch (error) {
         red.push(String(error).split("\n")[0] ?? "");
       }
-    process.stdout.write(`seeds ${from} to ${to}: ${to - from + 1} ran, ${red.length} red\n`);
+      ran += 1;
+    }
+    process.stdout.write(`seeds ${range}: ${ran} ran, ${red.length} red\n`);
     expect(red).toEqual([]);
     return;
   }

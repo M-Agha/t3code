@@ -483,9 +483,8 @@ const toldAs = (
   if (kind === "in" || kind === "hand" || kind === "found") return kind;
   if (facts.run !== build.version) {
     if (facts.running === build.version || facts.previous === build.version) return "found";
-    // Its own installer writes what ran before it there; any other name is of an install since.
-    const moved = facts.previous !== from.previous && facts.previous !== from.version;
-    if (facts.running !== from.version || moved) return "unknown";
+    // An installer writes `previous` only once its new server answered: a change is an install since.
+    if (facts.running !== from.version || facts.previous !== from.previous) return "unknown";
   }
   // As it is now: T3 may have been put right since the end was noted.
   return kind === "half" && facts.run === null && !facts.stopped ? "back" : kind;
@@ -499,8 +498,12 @@ const endLines = (
   const name = capital(buildOf(build.version));
   const unfinished = facts.run !== null || facts.stopped;
   const runs = `${capital(buildOf(facts.running))} runs`;
+  // While an installer works, no end asks for a repair.
+  const [right, how] = facts.alive
+    ? ["an installer is at work", ""]
+    : ["an agent must put that right now", ` ${REPAIR}`];
   const state = unfinished
-    ? `T3 is not as it was, and an agent must put that right now. ${REPAIR}`
+    ? `T3 is not as it was, and ${right}.${how}`
     : `${runs}${facts.running === from.version ? " as before" : " now"}.`;
   // Of an end that nobody knows: what its note knew, and that T3 is half in, after what its installer said.
   const known =
@@ -543,8 +546,8 @@ const endLines = (
           kind: "half",
           text:
             facts.run === build.version
-              ? `${name} is half in, and an agent must put that right now`
-              : `${name} did not go in, and T3 is not as it was: an agent must put that right now`,
+              ? `${name} is half in, and ${right}`
+              : `${name} did not go in, and T3 is not as it was: ${right}`,
           ...says,
         };
       case "left":
@@ -635,18 +638,14 @@ export const lettersOf = (facts: Facts, state: State, drops: ReadonlyArray<strin
       const kind = toldAs(facts, open);
       const from = state.told || install.from.commit;
       const lists = kind === "in" || kind === "hand" || kind === "found";
-      // With T3 half in, an end that put its build in is told with the line of the unfinished install,
-      // and one that did not says what that line would.
-      const half = lists && unfinished && !facts.alive;
+      // With T3 half in and no installer at work, an end that put its build in is told with the line of
+      // the unfinished install, and one that did not says what that line would.
+      const half = unfinished && !facts.alive;
       return [
         {
           night: one.name,
-          kinds: [
-            ...night,
-            markOf(open),
-            ...(half || (unfinished && !lists) ? ["unfinished"] : []),
-          ],
-          install: [...endLines(facts, open, kind), ...(half ? [halfLine(facts)] : [])],
+          kinds: [...night, markOf(open), ...(half ? ["unfinished"] : [])],
+          install: [...endLines(facts, open, kind), ...(half && lists ? [halfLine(facts)] : [])],
           went: how ?? null,
           notes,
           question,

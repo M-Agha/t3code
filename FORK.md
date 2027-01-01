@@ -390,6 +390,7 @@ reasons are the ones they accepted.
 | `(fork) morning: a range of the walk that names no seed fails, and says how many seeds ran`           | Merging upstream              |
 | `(fork) morning: an asking notes its letter, and a refusal that T3 took late begins the second`       | Merging upstream              |
 | `(fork) morning: an end says in its own letter that another install is half in, and what moved since` | Merging upstream              |
+| `(fork) morning: a changed previous is an install since; no repair is asked while an installer works` | Merging upstream              |
 | `(fork) overnight: a night pushes to fork/main only the commit that passed, and only at its end`      | Merging upstream              |
 | `(fork) overnight: a night finds out what there is to do, and what it lacks, before any agent works`  | Merging upstream              |
 | `(fork) overnight: a merge passes a gate and two reviews, and is built, tried and laid down`          | Merging upstream              |
@@ -6933,14 +6934,17 @@ call of `scripts/fork/overnight.ts`. The second is `scripts/fork/morning.ts`, ru
   one that runs, and its line says that the run is paused. An end that T3 took no message of is told as it
   is by then, and not as "did not go in" where its build ran: a build that runs, or that ran until the
   owner put in another (`previous`), went in. Where neither it nor the version from before it runs, or
-  `previous` names neither what it named at the first start (`from.previous`) nor that version, which its
-  own installer writes there, something was put in since: the report says only that its installer did not
-  finish it and which build runs now, with what its note knew (no night tries it again, or why it was not
-  started again). Ceiling: a later install that began from that version and went back leaves `previous` as
-  the build's own installer does, and the end is told as noted. While its own install is half in, it is
+  `previous` is not what it was at the first start (`from.previous`), something was put in since, as an
+  installer writes `previous` only once its new server answered: the report says only that its installer
+  did not finish it and which build runs now, with what its note knew (no night tries it again, or why it
+  was not started again). Ceiling: installs since then, with no calm tick between, that leave `previous`
+  as it was at the first start and the version from before running (the build in, then the build that
+  `previous` named, then that version again): the end is told as noted. While its own install is half in, it is
   told as noted. With another install half in, the letter of an end that put its build in says that
-  install's line too, and not to open the app, so `t3-down` says both. A build that was kept and is told as
-  in is dropped with that telling. The first half looks for
+  install's line too, and not to open the app, so `t3-down` says both. While an
+  installer works, no end asks for a repair: one that did not put its build in says that an installer is
+  at work, and `unfinished` is not noted, so an install that is left unfinished is told of then. A build
+  that was kept is dropped at the tick that finds it in. The first half looks for
   the owner's answer in the thread that `morning.json` names: the one that took the night's question, and
   until then the night's first. A question that a run leaves after 10:00, when its night was told, is not
   sent: the next night holds on it, and that hold quotes it. With an end that put a build in comes `changes.ts`'s list since the last
@@ -6949,7 +6953,8 @@ call of `scripts/fork/overnight.ts`. The second is `scripts/fork/morning.ts`, ru
   stands. A look that gave no answer, as a signal ended it or it never started, is one of the two. A
   problem of the list's own refuses no answer. One of these messages that the thread holds since the
   letter that asked (`asked.words`), as T3 took it without an answer in time, is noted and not sent again. A
-  refusal that is held so began the second asking, whatever the agent does by then, and its 20 minutes run
+  refusal of this script's (a message of the agent's that begins so is an answer) that is held so began
+  the second asking, whatever the agent does by then, and its 20 minutes run
   from the tick that found it. Nothing is sent to a thread that waits for the
   owner's answer, or that is archived; in an archived one the asking for a short version ends, unsaid.
 - **Words that this script did not write** (a night's reason, notes and question, an installer's reason, the
@@ -6991,8 +6996,8 @@ call of `scripts/fork/overnight.ts`. The second is `scripts/fork/morning.ts`, ru
   `said`, for an earlier night's question alone, and a night that `said` newly counts as told must be in
   those texts. The ceiling above has an event of its own, and the model takes it as told. `MORNING_WALK_SEED=<n>` runs that one again,
   `MORNING_WALK_LOG=<lines>` shows more of it, and `MORNING_WALK_SEEDS=<from>-<to>` runs those seeds, 1000 at
-  most as a test has a minute, says how many ran and names each that fails; a range that names no seed is
-  an error. `morning.test.ts` holds the script to what the rules decide,
+  most as a test has a minute, says how many it walked and names each that fails; a range that names no seed is
+  an error (`seedsOf`, which has a case of its own). `morning.test.ts` holds the script to what the rules decide,
   in a sandbox home, against a stand-in for T3. What the script reads of `thread show`, `thread list` and
   `workflow show`, and what the stand-in says of a thread, is typed by T3's contracts; the answer of
   `thread start` is the server's own.
