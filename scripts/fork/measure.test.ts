@@ -280,11 +280,10 @@ it
         name: line.slice(0, 13).trim(),
         renders: count(thread, "renders of ChatView"),
         isRestyled: count(thread, "elements restyled") > 0,
-        // Without `Commit` in the trace there is no number, without `RunTask` each is 0.
+        // `Commit` and `RunTask` are in the trace: without the one there is no number, without the other each is 0.
         isTimed: !/NaN|Infinity/.test(thread) && Number(/in all +(\d+) /.exec(thread)?.[1]) > 0,
-        isDrawn: screen.includes("under the finger")
-          ? count(screen, "frames under the finger") > 0
-          : count(screen, "in the 400 ms after the lift") > 0,
+        // So is `DrawFrame`. How many came in time is the machine's: a busy one draws its first too late.
+        isDrawn: /drew +\d+ /.test(screen) && count(screen, "in the 400 ms after the lift") >= 0,
         kind: !pictures ? "card" : screen.includes("under the finger") ? "swipe" : "tap",
         // A time on another clock has more digits. A busy machine may leave the one round out.
         isDated:

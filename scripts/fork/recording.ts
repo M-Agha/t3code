@@ -193,6 +193,9 @@ export function timed(events: ReadonlyArray<TraceEvent>, isTap: boolean) {
   if (!up) throw new Error("The page heard no finger lift.");
   const lift = (up.ts - first.ts) / 1000;
   const end = lift + AFTER_LIFT_MS;
+  // None in a part is a count, none in the whole trace is a trace that does not have them.
+  const drew = (isIn: (at: number) => boolean) =>
+    shown.length ? shown.filter(isIn).length : Number.NaN;
   // A frame says that something moved and not what (`filmed` tells); a wait is of the part it ends in.
   // One that outlasts the 400 ms is rest, unless the page's thread was busy through it.
   const waits = shown.slice(1).map((at, n) => ({ from: shown[n]!, at, wait: at - shown[n]! }));
@@ -205,9 +208,9 @@ export function timed(events: ReadonlyArray<TraceEvent>, isTap: boolean) {
     later: longest(frames.map((ms, n) => (n > 0 ? ms : 0))),
     late: frames.filter((ms) => ms > BUDGET_MS).length,
     total: frames.reduce((sum, ms) => sum + ms, 0),
-    fingerFrames: shown.filter((at) => at <= lift).length,
+    fingerFrames: drew((at) => at <= lift),
     fingerWait: waited(waits.filter(({ at }) => at <= lift)),
-    liftedFrames: shown.filter((at) => at > lift && at <= end).length,
+    liftedFrames: drew((at) => at > lift && at <= end),
     liftedWait: waited(waits.filter((one) => one.at > lift && (one.at <= end || isStall(one)))),
     renders: main.filter(({ name }) => name === "ChatView renders").length,
     elements: styled.reduce((sum, { args }) => sum + (args.elementCount ?? 0), 0),

@@ -291,6 +291,15 @@ describe("the line of a gesture", () => {
       ],
     ],
     [
+      "a gap that ends with the picture that shows the sheet there",
+      "threads open",
+      OPEN,
+      [OPEN, { ...OPEN, unseen: [[540, 600]] }],
+      [
+        "then stood still for 0 / 0 ms under the finger and 0 / 0 ms after the lift, longest gap between two pictures 60 ms (1 of 2 rounds left out: too few pictures)",
+      ],
+    ],
+    [
       "a gap once the sheet is there",
       "threads open",
       OPEN,
@@ -379,6 +388,15 @@ describe("the line of a gesture", () => {
       [
         "the screen drew 40 / 40 in the 400 ms after the lift, longest wait 10 / 10 ms",
         "then stood still for 200 / 200 ms after the lift, longest gap between two pictures 10 ms",
+      ],
+    ],
+    [
+      "a first frame that comes once the 400 ms are over",
+      "card open",
+      TAP,
+      [at([0, 0], [400, 0], [700, 380])],
+      [
+        "the screen drew 0 / 0 in the 400 ms after the lift, longest wait NaN / NaN (none seen in 1 of 1 rounds) ms",
       ],
     ],
     [
@@ -555,10 +573,17 @@ describe("a recording that cannot be read", () => {
     expect(() => timed(events, false)).toThrow(`The page heard no ${what}.`);
   });
 
-  it("a page whose thread draws no frame: not the best there is", () => {
-    const events = traceOf(TAP, false).filter(({ name }) => name !== "Commit");
-    const none = Number.NaN;
-    expect(timed(events, true)).toMatchObject({ first: none, worst: none, later: none });
+  const none = Number.NaN;
+  it.each([
+    [
+      "the page's thread: not the best there is",
+      "Commit",
+      { first: none, worst: none, later: none },
+    ],
+    ["the screen: not the worst there is", "DrawFrame", { fingerFrames: none, liftedFrames: none }],
+  ])("a trace without a frame of %s", (_, kind, wanted) => {
+    const events = traceOf(OPEN, true).filter(({ name, pid }) => name !== kind || pid === 2);
+    expect(timed(events, false)).toMatchObject(wanted);
   });
 
   it.each([

@@ -334,6 +334,7 @@ reasons are the ones they accepted.
 | `(fork) measure: made-up recordings test the numbers, and the last picture is waited for`             | Before a change goes out      |
 | `(fork) measure: recordings with a stamp before its frame, another thread and a half-busy wait`       | Before a change goes out      |
 | `(fork) measure: a push sees the trace, the clock and the kind of gesture of a real run`              | Before a change goes out      |
+| `(fork) measure: a push asks whether the screen drew, not how much of it in time`                     | Before a change goes out      |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
