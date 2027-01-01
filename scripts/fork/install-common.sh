@@ -31,7 +31,8 @@ alive() { # <holder>
     [ "$pid" = "$1" ] || [ "$start" = "${1#* }" ]
     return
   fi
-  ps -A -o pgid= | grep -qx " *$pid"
+  # Not -q: grep would leave at the first match, and under pipefail a ps that it cut short says "no".
+  ps -A -o pgid= | grep -x " *$pid" >/dev/null
 }
 # Fails when another holds it.
 take_lock() {

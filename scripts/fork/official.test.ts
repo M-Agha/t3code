@@ -8,6 +8,7 @@ import * as NodeSqlite from "node:sqlite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
+import { decide } from "./morningRules.ts";
 import { APP, type Box, cut, NEW, OLD, template } from "./officialSandbox.ts";
 
 const read = (file: string) => NodeFS.readFileSync(new URL(file, import.meta.url), "utf8");
@@ -2287,17 +2288,90 @@ else exec /bin/date "$@"; fi
         expect(box.calls().filter((call) => call.startsWith("open"))).toHaveLength(1);
       });
 
-      it("marks a result that a signal ended, with all as it was before", async () => {
+      // As a logout, a Ctrl-C or a closed terminal during the swap: to the job and to all it started.
+      const signalled = (signal: string) =>
+        `rm "$HOME/on/t3"; kill -${signal} -- "-$(cat "$HOME/pgid")"; /bin/sleep 1`;
+      it.each(["TERM", "INT", "HUP"])(
+        "marks a result that %s ended, with all as it was before",
+        async (signal) => {
+          const box = made.box();
+          const before = box.state();
+          box.on("t3", `case "$1" in service) ${signalled(signal)} ;; esac`);
+          await job(box);
+          expect(result(box)).toMatchObject({ outcome: "FAILED", signal, touched: true });
+          expect(box.state()).toEqual(before);
+        },
+      );
+
+      it("writes its result and opens the app, though a second signal comes on its way out", async () => {
         const box = made.box();
-        const before = box.state();
-        // As a logout during the swap: the signal goes to the job and to all it started.
-        box.on(
-          "t3",
-          `case "$1" in service) rm "$HOME/on/t3"; kill -TERM -- "-$(cat "$HOME/pgid")"; /bin/sleep 1 ;; esac`,
-        );
+        box.file("app-running", "com.t3tools.t3code\n");
+        box.on("t3", `case "$1" in service) ${signalled("TERM")} ;; esac`);
+        // The way out opens the app that the job quit: the second signal comes there.
+        box.on("open", `rm "$HOME/on/open"; kill -TERM -- "-$(cat "$HOME/pgid")"; /bin/sleep 1`);
         await job(box);
-        expect(result(box)).toMatchObject({ outcome: "FAILED", signal: "TERM", touched: true });
-        expect(box.state()).toEqual(before);
+        expect(result(box)).toMatchObject({
+          outcome: "FAILED",
+          signal: "TERM",
+          reason: expect.stringContaining("; opened T3 Code"),
+        });
+        expect(box.has("home/app-running")).toBe(true);
+        expect(NodeFS.existsSync(box.lock)).toBe(false);
+      });
+
+      it("leaves a build in that its job was killed over as the app opened, and the morning starts none again", async () => {
+        const box = made.box();
+        // A power cut once all is in: the job's last word is that it runs.
+        box.on("open", `rm "$HOME/on/open"; ${cut}`);
+        expect((await job(box)).code).toBe(null);
+        const { server, unfinished } = box.state();
+        expect([server, unfinished, result(box).outcome]).toEqual([NEW.fork, [], "RUNNING"]);
+        // The rules of the morning's tick, on what is left.
+        const build = { commit: "c1", version: NEW.fork, sha256: "" };
+        const plan = decide(
+          {
+            now: result(box).at + 600,
+            began: 0,
+            quiet: false,
+            window: false,
+            over: true,
+            opens: 0,
+            closes: 0,
+            lastTick: null,
+            downSince: null,
+            land: true,
+            alive: false,
+            result: result(box),
+            run: unfinished.includes("run") ? NEW.fork : null,
+            stopped: unfinished.includes("stopped"),
+            running: server,
+            runningCommit: "c1",
+            previous: OLD.fork,
+            previousCommit: "c0",
+            candidates: [
+              { ...build, pushed: true, hasRunning: true, inRunning: true, archive: "same" },
+            ],
+            fetched: true,
+            kept: [],
+            names: [],
+            supervised: true,
+            nights: [],
+          },
+          {
+            install: { build, from: { version: OLD.fork }, kept: [], tries: 1, at: 0, old: null },
+            last: "",
+            undone: "",
+            told: "",
+            mornings: {},
+          },
+        );
+        expect([plan.start, plan.state.install?.ended?.kind]).toEqual([null, "found"]);
+        // So T3 was stopped for this build once, and is not stopped for it again.
+        expect(stops(box)).toHaveLength(1);
+      });
+
+      it("marks no result that ended by itself", async () => {
+        const box = made.box();
         // One that ends by itself has no such mark.
         box.file(`service-fails-${NEW.fork}`);
         expect((await job(box)).code).toBe(1);
