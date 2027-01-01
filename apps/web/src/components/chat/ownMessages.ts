@@ -23,9 +23,12 @@ export const isOwnMessage = (message: UserMessage) =>
 // rules are in no layer.
 const OWN_ROW =
   "[--plain-message-surface:var(--message-surface)] " +
+  "[--plain-muted-foreground:var(--contrast-muted-foreground)] " +
   "[--own-message-surface:color-mix(in_srgb,var(--primary)_20%,var(--message-surface))] " +
   "[&_.bg-message]:[--message-surface:var(--own-message-surface)] " +
   "[&_.bg-message]:[--contrast-muted-foreground:var(--contrast-message-foreground)] " +
+  // Inside the bubble but not on it: a code block, and the actions beside a grouped bubble.
+  "[&_.bg-message_:is(.chat-markdown-codeblock,.end-full)]:[--contrast-muted-foreground:var(--plain-muted-foreground)] " +
   "[&_.bg-message]:[--context-chip-message:var(--contrast-message-foreground)] " +
   "[&_.bg-message]:[--context-chip-message-ink:var(--contrast-message-foreground)] " +
   "[&_.bg-message]:inset-ring [&_.bg-message]:inset-ring-primary/55 " +

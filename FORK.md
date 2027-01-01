@@ -341,6 +341,7 @@ reasons are the ones they accepted.
 | `(fork) own messages: yours in the accent, other agents' as grey lines, and the rail steps to yours`  | Own messages                  |
 | `(fork) own messages: the up arrow goes on past what is loaded`                                       | Own messages                  |
 | `(fork) own messages: the ring, the line under the pointer and the line for a finger have a test`     | Own messages                  |
+| `(fork) own messages: the code block and the actions beside a bubble keep the page's muted colour`    | Own messages                  |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -5340,7 +5341,8 @@ owner, 2026-12-31: "Sometimes I find it hard to find my messages from messages f
   upstream's bubble and a grey line.
 - **The bubble** is the theme's `--primary`, a fifth of it in `--message-surface`. No theme solves its link, muted
   and chip colours against that mix, so on it they take the message's text colour, and links an underline. File
-  cards take the same surface; a message of media alone has no bubble, and so no accent.
+  cards take the same surface; a message of media alone has no bubble, and so no accent. A code block in the
+  bubble and the actions beside a grouped one do not stand on it, and keep the page's muted colour.
 - **Another agent's message, folded,** is a grey line without a bubble. Opened, it is upstream's bubble. With a
   finger the line is as tall as before, so it is as easy to hit. Guests, automations and T3 Code's own stay
   upstream's.

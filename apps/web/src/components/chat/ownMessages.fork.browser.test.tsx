@@ -234,6 +234,34 @@ it("the owner's bubble is the accent in the message surface, and all on it is re
   }
 });
 
+it("a code block in the owner's bubble and the actions beside it keep the page's muted colour", async () => {
+  const root = document.documentElement.style;
+  onTestFinished(() => {
+    root.removeProperty("--message-surface");
+    root.removeProperty("--message-foreground");
+  });
+  // A theme may set a dark message surface on a light page.
+  root.setProperty("--message-surface", "black");
+  root.setProperty("--message-foreground", "white");
+  await using screen = await renderTimeline([
+    message("own", OWN, { context: { version: 1, records: [COMMENT] } }),
+    message("last", "Another of the owner's"),
+  ]);
+  const bubble = screen.bubbleOf("plan");
+  await vi.waitFor(() => expect(bubble.querySelector(".chat-markdown-codeblock")).not.toBeNull());
+  const muted = rgba(paint("--contrast-muted-foreground", document.body));
+  expect(rgba(paint("--contrast-muted-foreground", bubble))).not.toEqual(muted);
+  for (const part of [
+    ".end-full p",
+    ".end-full svg",
+    ".chat-markdown-codeblock-header button[aria-label^=Copy] svg",
+  ]) {
+    const found = [...bubble.querySelectorAll(part)];
+    expect(found, part).not.toHaveLength(0);
+    for (const one of found) expect(rgba(getComputedStyle(one).color), part).toEqual(muted);
+  }
+});
+
 it("another agent's message is a grey line that one tap opens to its bubble; the rest stay as they were", async () => {
   await using screen = await renderTimeline([
     message("first", "First of the owner's"),
