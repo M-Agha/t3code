@@ -300,6 +300,8 @@ const factsOf = (state: State): Facts => {
   };
 };
 
+/** The hash that notes a text, trimmed as T3 may trim it. */
+const wordsOf = (text: string): string => NodeCrypto.hash("sha256", text.trim());
 const changes = (from: string, to: string, ...args: string[]) =>
   NodeChildProcess.spawnSync(
     process.execPath,
@@ -344,7 +346,6 @@ const io: Io = {
       settings: `Nights: ${nights() || "none"}; ${mayLand() ? "fork/main is pushed" : "they stop before the push"}. To turn them off: rm ~/.t3/fork-night/on`,
       unread: supervised() === null,
     });
-    const wordsOf = (one: string): string => NodeCrypto.hash("sha256", one.trim());
     const words = wordsOf(text);
     // A send that T3 did not answer in time may have arrived all the same, and one that a kill followed
     // did: morningRules.ts, `tookIt`. A thread that T3 does not show now may hold the letter: nothing is
@@ -367,6 +368,8 @@ const io: Io = {
       const sent = t3(["thread", "send", to.thread, "-"], text);
       return sent.status === 0 ? { thread: to.thread, listed, words } : { refused: said(sent) };
     }
+    // The night's own thread first, though it waits: it may have taken the letter before its agent asked.
+    if (to.own !== undefined && took(to.own)) return { thread: to.own, listed, words };
     const title = titleOf(letter);
     if (to.took !== null) {
       const all = t3(["thread", "list", "--project", CLONE, "--json"]);
@@ -402,12 +405,18 @@ const checkAnswers = (): void => {
     const morning = readJson<Morning>(NIGHTS, night, "morning.json");
     const asked = morning?.asked;
     if (morning === null || asked === undefined || asked.at === now) continue;
-    const shown = t3(["thread", "show", asked.thread, "--messages", "1", "--json"]);
+    const shown = t3(["thread", "show", asked.thread, "--messages", "100", "--json"]);
     if (shown.status !== 0) continue;
     const {
-      messages: [last],
+      messages,
       thread: { activeRunId, pendingRequestCount, runtimeMode, archived },
     }: Shown = JSON.parse(shown.stdout);
+    const last = messages.at(-1);
+    // What T3 took since the letter that asked: a message of these that it took late is noted, not sent again.
+    const letters = (morning.took ?? []).map(({ words }) => words);
+    const since = messages.slice(
+      messages.findLastIndex(({ text }) => letters.includes(wordsOf(text))) + 1,
+    );
     // An archived thread takes no message, so its answer will not come: the list stands, unsaid.
     if (archived) {
       writeMorning(night, { ...morning, asked: undefined });
@@ -416,7 +425,8 @@ const checkAnswers = (): void => {
     // The thread waits for an answer of the owner's, and would take a message for it.
     if (pendingRequestCount > 0) continue;
     const send = (text: string, next?: Morning["asked"]): void => {
-      if (t3(["thread", "send", asked.thread, "-"], text).status === 0)
+      const holds = since.some((one) => one.text === text);
+      if (holds || t3(["thread", "send", asked.thread, "-"], text).status === 0)
         writeMorning(night, { ...morning, asked: next });
     };
     const missing = (why: string): void =>

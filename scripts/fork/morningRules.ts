@@ -229,6 +229,8 @@ export interface Address {
    * letter, so T3 is not asked whether it took it.
    */
   readonly took: ReadonlyArray<Took> | null;
+  /** For a new thread: the night's own, which T3 shows, where the letter is looked for first. */
+  readonly own?: string | undefined;
 }
 export interface Start {
   readonly build: Candidate;
@@ -463,10 +465,29 @@ const wentOf = (facts: Facts, one: NightFacts): Line | null | undefined => {
       }
     : undefined;
 };
-/** How the open install ended, as it is now. */
+/**
+ * How an end is told now. One that did not put its build in is never told so where the build runs, or
+ * `previous` shows that it ran: it went in. Where neither it nor what ran before it runs, nobody here
+ * knows. While its own install is half in, it is as noted.
+ */
+const toldAs = (
+  facts: Facts,
+  { build, from, ended }: Install & { ended: Ended },
+): Ended["kind"] | "unknown" => {
+  const { kind } = ended;
+  if (kind === "in" || kind === "hand" || kind === "found") return kind;
+  if (facts.run !== build.version) {
+    if (facts.running === build.version || facts.previous === build.version) return "found";
+    if (facts.running !== from.version) return "unknown";
+  }
+  // As it is now: T3 may have been put right since the end was noted.
+  return kind === "half" && facts.run === null && !facts.stopped ? "back" : kind;
+};
+/** The lines of the open install's end, told as `kind`. */
 const endLines = (
   facts: Facts,
   { build, from, stuck, ended }: Install & { ended: Ended },
+  kind: ReturnType<typeof toldAs>,
 ): Line[] => {
   const name = capital(buildOf(build.version));
   const unfinished = facts.run !== null || facts.stopped;
@@ -474,8 +495,8 @@ const endLines = (
   const state = unfinished
     ? `T3 is not as it was, and an agent must put that right now. ${REPAIR}`
     : `${runs}${facts.running === from.version ? " as before" : " now"}.`;
-  // As it is now: T3 may have been put right since the end was noted.
-  const kind = ended.kind === "half" && !unfinished ? "back" : ended.kind;
+  // Of an end that nobody knows: after what its installer said, where that is known.
+  const half = kind === "unknown" && unfinished ? state : undefined;
   const line = ((): Line => {
     const says = { more: ended.said, file: RESULT_FILE };
     switch (kind) {
@@ -525,6 +546,12 @@ const endLines = (
           ...says,
           tail: state,
         };
+      case "unknown":
+        return {
+          kind: "unknown",
+          text: `${name}: its installer did not finish it, and ${buildOf(facts.running)} runs now`,
+          tail: ended.said === undefined ? half : undefined,
+        };
     }
   })();
   return [
@@ -532,8 +559,16 @@ const endLines = (
       ? []
       : [{ kind: "gone", text: `Gone since the install: ${ended.gone.join(", ")}` }]),
     line,
-    ...((kind === "in" || kind === "found") && ended.said !== undefined
-      ? [{ kind: "says", text: "The installer says", more: ended.said, file: RESULT_FILE }]
+    ...((kind === "in" || kind === "found" || kind === "unknown") && ended.said !== undefined
+      ? [
+          {
+            kind: "says",
+            text: "The installer says",
+            more: ended.said,
+            file: RESULT_FILE,
+            tail: half,
+          },
+        ]
       : []),
     ...(ended.notes === undefined
       ? []
@@ -580,17 +615,17 @@ export const lettersOf = (facts: Facts, state: State, drops: ReadonlyArray<strin
     }
     // An end is told at once, whatever is known of the night.
     if (install?.ended !== undefined) {
-      const { kind } = install.ended;
+      const open = { ...install, ended: install.ended };
+      const kind = toldAs(facts, open);
       const from = state.told || install.from.commit;
       const lists = kind === "in" || kind === "hand" || kind === "found";
-      const open = { ...install, ended: install.ended };
       return [
         {
           night: one.name,
           // An end that did not put its build in says, with T3 half in, what the line of an unfinished
           // install would.
           kinds: [...night, markOf(open), ...(unfinished && !lists ? ["unfinished"] : [])],
-          install: endLines(facts, open),
+          install: endLines(facts, open, kind),
           went: how ?? null,
           notes,
           question,
@@ -676,26 +711,31 @@ export const addressOf = (facts: Facts, state: State, letter: Letter): Address =
   // T3 is asked whether it took the letter only where `t3-down` named it before this tick: so a telling
   // that no tick noted is not found later, when its words are due again. Ceiling: words that T3 took
   // unnoted and that were not due at the next tick stand for their next telling, where T3 refuses that
-  // one, or a kill cuts it or the tick between.
+  // one, or a kill or a break cuts it or the tick between.
   const took = facts.down.includes(plainOf(letter))
     ? (state.mornings[letter.night]?.took ?? [])
     : null;
+  // The night's thread may have taken it before it came to wait: T3 took it late, and its agent asks.
   return takes
     ? { thread, full: its.supervised, took }
-    : { thread: null, full: facts.supervised, took };
+    : { thread: null, full: facts.supervised, took, own: its === null ? undefined : thread };
 };
 
 /** A line as it is sent: someone else's words only where `full`. */
 const sentence = ({ text, more, file, tail }: Line, full: boolean): string =>
   `${text}${more === undefined ? "" : `: ${full ? more.replace(/\.$/, "") : `see ${file}`}`}.${tail === undefined ? "" : ` ${tail}`}`;
-/** What `t3-down` says of a letter: all of it, as nothing but the Board reads that. */
+/**
+ * What `t3-down` says of a letter: all of it, as nothing but the Board reads that. Well-formed, as the
+ * file holds it: half a character of someone's words would not be found there again (`addressOf`).
+ */
 export const plainOf = (letter: Letter): string =>
   [
     letter.install.map((line) => sentence(line, true)).join(" "),
     ...(letter.went === null ? [] : [sentence(letter.went, true)]),
   ]
     .filter((part) => part !== "")
-    .join("\n");
+    .join("\n")
+    .toWellFormed();
 /** The text of a letter. `list`: what changes.ts printed and the page it made, or why it made none. */
 export const textOf = (
   letter: Letter,
@@ -850,13 +890,12 @@ export const decide = (facts: Facts, state: State): Plan => {
   // Raised only while nothing is half in: an install that is undone runs the old version again, and nobody
   // went back. `previous` shows a build that ran between two ticks.
   const calm = !facts.alive && !unfinished;
-  // An end that T3 took no message of is noted as it is now: a repair or a hand put the build in since,
-  // and it runs, or ran until the owner put in another.
+  // An end that T3 took no message of is noted as it is told now (`toldAs`): a repair or a hand put the
+  // build in since, and it runs, or ran until the owner put in another.
   if (
     install?.ended !== undefined &&
     calm &&
-    (facts.running === install.build.version || facts.previous === install.build.version) &&
-    ["back", "half", "left", "kept"].includes(install.ended.kind)
+    toldAs(facts, { ...install, ended: install.ended }) === "found"
   )
     install = { ...install, ended: { ...install.ended, kind: "found" } };
   const last = newest(
