@@ -30,6 +30,7 @@ import {
   type ThreadFacts,
   tick,
   titleOf,
+  tookIt,
   type Waiting,
 } from "./morningRules.ts";
 import {
@@ -76,6 +77,7 @@ const INSTALL = NodePath.join(NIGHTS, "install.json");
 /** What the owner must know while T3 cannot say it; the Board reads it. */
 const DOWN = NodePath.join(NIGHTS, "t3-down");
 const TICK = NodePath.join(NIGHTS, "tick");
+const BROKE = "The job that reports the nights broke: ";
 
 /** The time in `t3-down`'s first line, of the tick that first wrote it; null: it has none. */
 const downSince = (): number | null => {
@@ -162,6 +164,15 @@ type Shown = {
   >;
   messages: ReadonlyArray<{ role: string; text: string }>;
 };
+/** The project of the nights' clone makes threads whose agent asks before it acts; null: nobody can tell. */
+const supervised = once((): boolean | null => {
+  try {
+    return isSupervised();
+  } catch {
+    // With T3 half in, its database may be one that nobody can read.
+    return null;
+  }
+});
 const threadOf = (id: string | undefined): ThreadFacts | null => {
   const shown = id === undefined ? null : t3(["thread", "show", id, "--messages", "1", "--json"]);
   if (shown === null || shown.status !== 0) return null;
@@ -204,16 +215,24 @@ const factsOf = (state: State): Facts => {
   );
   const nightOf = (name: string): NightFacts => {
     const first = readJson<Night>(NIGHTS, name, "night.json");
-    const status = once((): WorkflowRunStatus => {
+    // A run stands until T3 names its end: one that is paused goes on by itself, and a T3 that does not
+    // answer, or not with an end, says nothing of it.
+    const run = once((): { status: string; ended: boolean } => {
       const shown = t3(["workflow", "show", first?.run ?? "", "--json"]);
-      if (shown.status !== 0) return "running";
+      if (shown.status !== 0) return { status: "", ended: false };
       // `run` is of the server's own making; only what its status can be is in T3's contracts.
-      const { run }: { run: { status: WorkflowRunStatus } } = JSON.parse(shown.stdout);
-      return run.status;
+      const {
+        run: { status, endedAt } = {},
+      }: { run?: { status?: WorkflowRunStatus; endedAt?: string | null } } = JSON.parse(
+        shown.stdout,
+      );
+      return {
+        status: typeof status === "string" ? status : "",
+        ended: typeof endedAt === "string",
+      };
     });
     // A run of now that ended since its file was read wrote its last word there: read once more.
-    const ended =
-      name === tonight && first?.state === "running" && !["running", "waiting"].includes(status());
+    const ended = name === tonight && first?.state === "running" && run().ended;
     const night = ended ? readJson<Night>(NIGHTS, name, "night.json") : first;
     const thread = once(() => threadOf(state.mornings[name]?.thread));
     return {
@@ -222,7 +241,10 @@ const factsOf = (state: State): Facts => {
       due: isDue(began),
       night,
       get runStatus() {
-        return status();
+        return run().status;
+      },
+      get runEnded() {
+        return run().ended;
       },
       get moved() {
         const { step, commit: merge } = night ?? {};
@@ -241,14 +263,6 @@ const factsOf = (state: State): Facts => {
       },
     };
   };
-  // With T3 half in, its database may be one that nobody can read: then no agent is known to ask.
-  const supervised = once(() => {
-    try {
-      return isSupervised();
-    } catch {
-      return false;
-    }
-  });
   return {
     now,
     began: Math.floor(new Date(began).setHours(0, BEGINS, 0, 0) / 1000),
@@ -280,8 +294,9 @@ const factsOf = (state: State): Facts => {
     get names() {
       return names().map(({ name }) => name);
     },
+    // Where nobody can tell, no agent is known to ask.
     get supervised() {
-      return supervised();
+      return supervised() === true;
     },
     nights: [
       nightOf(tonight),
@@ -334,20 +349,40 @@ const io: Io = {
             : { refused: made.error?.message ?? made.stderr.trim() },
       clone: CLONE,
       settings: `Nights: ${nights() || "none"}; ${mayLand() ? "fork/main is pushed" : "they stop before the push"}. To turn them off: rm ~/.t3/fork-night/on`,
+      unread: supervised() === null,
     });
     if (to.thread !== null) {
       const sent = t3(["thread", "send", to.thread, "-"], text);
       return sent.status === 0 ? { thread: to.thread, listed } : { refused: said(sent) };
     }
     // A start that T3 did not answer in time may have made the thread all the same, and one that a kill
-    // followed did: the name tells. Ceiling: whether that message held the list is taken from this one.
+    // followed did: morningRules.ts, `tookIt`. Asked only where something was owed before this tick.
     const title = titleOf(letter);
-    const all = t3(["thread", "list", "--project", CLONE, "--json"]);
-    if (all.status !== 0) return { refused: said(all) };
-    const threads: ReadonlyArray<Pick<OrchestratorMcpThreadListItem, "threadId" | "title">> =
-      JSON.parse(all.stdout);
-    const there = threads.find((thread) => thread.title === title);
-    if (there !== undefined) return { thread: there.threadId, listed };
+    if (to.since !== null) {
+      const all = t3(["thread", "list", "--project", CLONE, "--json"]);
+      if (all.status !== 0) return { refused: said(all) };
+      const threads: ReadonlyArray<
+        Pick<OrchestratorMcpThreadListItem, "threadId" | "title" | "createdAt">
+      > = JSON.parse(all.stdout);
+      // A thread that T3 does not show now may hold the letter: nothing is started over that.
+      const unshown: { why?: string } = {};
+      const there = threads.find(
+        ({ threadId, title: its, createdAt }) =>
+          its === title &&
+          tookIt(to, text, {
+            madeAt: Date.parse(createdAt) / 1000,
+            texts: () => {
+              const shown = t3(["thread", "show", threadId, "--messages", "100", "--json"]);
+              if (shown.status !== 0) unshown.why = said(shown);
+              const { messages }: Pick<Shown, "messages"> =
+                shown.status === 0 ? JSON.parse(shown.stdout) : { messages: [] };
+              return messages.filter(({ role }) => role === "user").map((one) => one.text);
+            },
+          }),
+      );
+      if (there !== undefined) return { thread: there.threadId, listed };
+      if (unshown.why !== undefined) return { refused: unshown.why };
+    }
     const sent = startThread(text, title);
     return sent.status === 0
       ? { thread: String(JSON.parse(sent.stdout).threadId), listed }
@@ -401,6 +436,8 @@ const checkAnswers = (): void => {
     const file = NodePath.join(NIGHTS, night, "summary.md");
     write(file, last.text);
     const { status, stderr } = changes(asked.from, asked.to, "--summary", file);
+    // Ended by a signal, it said nothing of the answer: the next tick asks it again.
+    if (status === null) continue;
     // With a problem of the list's own, changes.ts ends with 1 and says nothing against the answer.
     if (status === 0 || stderr.trim() === "") writeMorning(night, { ...morning, asked: undefined });
     // What does not hold is quoted from the agent's answer, which may quote upstream.
@@ -445,6 +482,8 @@ const cleanUp = async (): Promise<void> => {
 const main = async (): Promise<void> => {
   if (!NodeFS.existsSync(switchFile)) return;
   process.umask(0o077);
+  // The note of an earlier break keeps its time, though this tick's own writes take the file away first.
+  const brokeSince = read(DOWN).includes(BROKE) ? downSince() : null;
   try {
     const state = stateOf();
     tick(factsOf(state), state, io);
@@ -454,12 +493,11 @@ const main = async (): Promise<void> => {
     write(TICK, String(now));
   } catch (error) {
     // Beside what is owed, which a tick that broke told nobody; in place of what an earlier one said here.
-    const broke = "The job that reports the nights broke: ";
     const [owed = ""] = read(DOWN)
       .replace(/^\d+\n/, "")
-      .split(broke);
-    const text = `${owed.trim() === "" ? "" : `${owed.trim()}\n`}${broke}${String(error)}`;
-    write(DOWN, `${downSince() ?? now}\n${text}`);
+      .split(BROKE);
+    const text = `${owed.trim() === "" ? "" : `${owed.trim()}\n`}${BROKE}${String(error)}`;
+    write(DOWN, `${brokeSince ?? downSince() ?? now}\n${text}`);
     throw error;
   }
 };

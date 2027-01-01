@@ -66,7 +66,10 @@ export interface Why {
 }
 /** `morning.json`: what a night's report needs. */
 export interface Morning {
-  /** The first thread that was made for this night; the first half looks there for the owner's answer. */
+  /**
+   * The thread of this night where the first half looks for the owner's answer: the one that took its
+   * question, and until then the first that was made for it.
+   */
   readonly thread?: string;
   /** What was told of this night, by kind: each once. */
   readonly said?: ReadonlyArray<string>;
@@ -121,8 +124,10 @@ export interface NightFacts {
   readonly current: boolean;
   readonly due: boolean;
   readonly night: Night | null;
-  /** Its run in T3; `running` where T3 does not say. */
+  /** How T3 names the state of its run; "": T3 does not say. */
   readonly runStatus: string;
+  /** Its run has an end in T3. One that is paused has none, as T3 goes on with it by itself, nor has one that T3 does not show. */
+  readonly runEnded: boolean;
   /** fork/main on GitHub has the night's merge. */
   readonly moved: boolean;
   /** Why a night can not have started. */
@@ -210,6 +215,8 @@ export interface Letter {
 export interface Address {
   readonly thread: string | null;
   readonly full: boolean;
+  /** For a new thread: since when `t3-down` said, as this tick found it, that something is owed; null: it did not. */
+  readonly since: number | null;
 }
 export interface Start {
   readonly build: Candidate;
@@ -354,8 +361,7 @@ const settle = (
 const isOver = (facts: Facts, one: NightFacts): boolean =>
   !one.current ||
   facts.over ||
-  (one.night !== null &&
-    (one.night.state !== "running" || !["running", "waiting"].includes(one.runStatus)));
+  (one.night !== null && (one.night.state !== "running" || one.runEnded));
 
 /** How the install stands, as a line of a night's letter; null: nothing to tell; undefined: not known yet. */
 const standing = (
@@ -431,7 +437,7 @@ const wentOf = (facts: Facts, one: NightFacts): Line | null | undefined => {
           file: nightFile(one.name),
           tail,
         };
-  if (!["running", "waiting"].includes(one.runStatus))
+  if (one.runEnded)
     return {
       kind: "night",
       text: `${name} stopped at ${step}: its run is ${/^[a-z_-]+$/.test(one.runStatus) ? one.runStatus : "over"}`,
@@ -613,11 +619,25 @@ const linesOf = (letter: Letter): Line[] => [
   ...letter.install,
   ...(letter.went === null ? [] : [letter.went]),
 ];
-/** The name of a letter's new thread: each of its lines, in this script's words, so the same name is the same letter. */
+/** The name of a letter's new thread: each of its lines, in this script's words. Whether a thread of that name is the letter: `tookIt`. */
 export const titleOf = (letter: Letter): string =>
   `${letter.night}: ${linesOf(letter)
     .map(({ text }) => text)
     .join(". ")}`;
+/**
+ * Whether a thread of a letter's name took it, though no note says so: T3 gave no answer, or a kill came.
+ * A thread counts that was made since `t3-down` first stood, as this tick found it, and holds the letter's
+ * whole text, trimmed as T3 may trim it; changed words are told twice. Ceiling: the same words, told and
+ * noted while the file stood without a gap since before that thread was made, hide a later telling.
+ */
+export const tookIt = (
+  to: Address,
+  text: string,
+  thread: { readonly madeAt: number; readonly texts: () => ReadonlyArray<string> },
+): boolean =>
+  to.since !== null &&
+  thread.madeAt >= to.since &&
+  thread.texts().some((one) => one.trim() === text.trim());
 /** Whether a letter holds words that this script did not write. */
 export const isForeign = (letter: Letter): boolean =>
   linesOf(letter).some(({ more }) => more !== undefined) ||
@@ -638,7 +658,9 @@ export const addressOf = (facts: Facts, state: State, letter: Letter): Address =
     its !== null &&
     !its.pending &&
     (!isForeign(letter) || its.supervised || !facts.supervised);
-  return takes ? { thread, full: its.supervised } : { thread: null, full: facts.supervised };
+  return takes
+    ? { thread, full: its.supervised, since: null }
+    : { thread: null, full: facts.supervised, since: facts.downSince };
 };
 
 /** A line as it is sent: someone else's words only where `full`. */
@@ -663,6 +685,8 @@ export const textOf = (
       | null;
     readonly clone: string;
     readonly settings: string;
+    /** T3's database could not be read, so nobody knows how the project makes its threads. */
+    readonly unread: boolean;
   },
 ): { text: string; listed: boolean } => {
   const { full } = to;
@@ -693,7 +717,7 @@ export const textOf = (
       : letter.range === null
         ? "No list: nobody noted what ran before."
         : !full
-          ? `No list: the project of ${extra.clone} is not on Supervised, and its agent must not read upstream's words otherwise.`
+          ? `No list: ${extra.unread ? `T3's database could not be read, so nobody knows whether the project of ${extra.clone} is on Supervised` : `the project of ${extra.clone} is not on Supervised`}, and its agent must not read upstream's words otherwise.`
           : made === null
             ? `No list: ${refused || "changes.ts printed none"}.`
             : `${letter.range.heading ? "**What it brings**\n\n" : ""}${made.text.trim()}\n\nEvery change: ${made.page}`,
@@ -729,7 +753,8 @@ export const taken = (
   const { range } = letter;
   const morning: Morning = {
     ...was,
-    thread: was.thread ?? thread,
+    // The first half looks for the owner's answer in one thread: the one that took the question.
+    thread: letter.question === undefined ? (was.thread ?? thread) : thread,
     said: [...new Set([...(was.said ?? []), ...letter.kinds])],
     ...(listed && range !== undefined && range !== null
       ? { asked: { thread, times: 1, at: now, from: range.from, to: range.to } }

@@ -13,12 +13,14 @@ import {
   type Morning,
   plainOf,
   type Result,
+  textOf,
   tick,
   titleOf,
+  tookIt,
 } from "./morningRules.ts";
 import type { Night } from "./nights.ts";
 
-const SEEDS = 400;
+const SEEDS = 500;
 const STEPS = 300;
 const DAY = 86400;
 const at = (hour: number, minute = 0): number => hour * 3600 + minute * 60;
@@ -51,9 +53,12 @@ interface Thread {
   shown: boolean;
   archived: boolean;
   title: string;
-  /** The lines that T3 took into it. */
-  texts: string[];
+  made: number;
+  /** The letters that T3 took into it, each whole, and whether a tick noted that. */
+  taken: Array<{ readonly text: string; noted: boolean }>;
 }
+/** A run has an end in T3; one that is paused goes on by itself. */
+const hasEnded = (status: string): boolean => status === "cancelled" || status === "completed";
 const KILL = new Error("killed");
 /** What the histories came to, counted: a walk that reaches nothing holds nothing. */
 const seen = new Map<string, number>();
@@ -115,6 +120,11 @@ const walk = (seed: number, steps: number): void => {
   /** The nights that T3 took a line of: how each went, and what waits. */
   const toldNight = new Set<string>();
   const toldWaits = new Set<string>();
+  const toldQuestion = new Set<string>();
+  /** The letter that T3 took last, until a tick notes it. */
+  let unnoted: Thread["taken"][number] | null = null;
+  /** The time in `t3-down` as the tick found it. */
+  let downBefore: number | null = null;
   /** The last end of an install, by the time of its job's last word or of the tick that noted it. */
   let lastEnd = -1;
   let result: Result | null = null;
@@ -156,8 +166,7 @@ const walk = (seed: number, steps: number): void => {
     return (
       name !== tonight() ||
       isOver() ||
-      (one?.night != null &&
-        (one.night.state !== "running" || !["running", "waiting"].includes(one.status)))
+      (one?.night != null && (one.night.state !== "running" || hasEnded(one.status)))
     );
   };
   const oursOver = (): string[] =>
@@ -222,7 +231,8 @@ const walk = (seed: number, steps: number): void => {
           current: name === tonight(),
           due: one?.due ?? false,
           night: one?.night ?? null,
-          runStatus: one?.status ?? "running",
+          runStatus: one?.status ?? "",
+          runEnded: one !== undefined && hasEnded(one.status),
           moved: false,
           off: [],
           thread:
@@ -310,6 +320,8 @@ const walk = (seed: number, steps: number): void => {
           return hold(one?.night == null && one?.due === true && letter.night === tonight(), said);
         if (text.includes("left a question")) return hold(one?.night?.question !== undefined, said);
         hold(one?.night != null && !["candidate", "nothing"].includes(one.night.state), said);
+        if (text.includes("its run is"))
+          hold(hasEnded(one?.status ?? ""), `${said}, and its run is ${one?.status}`);
         if (text.includes("was not ready by 10:00"))
           hold(one?.night?.state === "running" && nightIsOver(letter.night), said);
         return;
@@ -411,6 +423,14 @@ const walk = (seed: number, steps: number): void => {
       if (releasing !== null) released = releasing;
       releasing = null;
       lastSent = null;
+      if (unnoted !== null) unnoted.noted = true;
+      unnoted = null;
+      const was = disk.mornings[night]?.said ?? [];
+      if (morning.said?.includes("night") === true && !was.includes("night"))
+        hold(
+          nights.get(night)?.night?.question === undefined || toldQuestion.has(night),
+          `${night} is noted as told, and T3 took its question nowhere`,
+        );
       disk.mornings[night] = morning;
     },
     writeDown: (text) => {
@@ -490,14 +510,42 @@ const walk = (seed: number, steps: number): void => {
       }
       const lines = [...letter.install, ...(letter.went === null ? [] : [letter.went])];
       endToldNow ||= letter.end;
-      // As morning.ts does: a thread of this name is this letter, which T3 took and did not say so. Of
-      // what is noted then, the owner has only the lines that are in it.
       const title = titleOf(letter);
+      const { range } = letter;
+      const { text } = textOf(letter, to, {
+        list: range == null ? null : { text: `${range.from} to ${range.to}`, page: "a page" },
+        clone: "the clone",
+        settings: "Nights: all",
+        unread: false,
+      });
+      // As morning.ts does: a thread of this name may be this letter, which T3 took and did not say so.
       const [made] =
-        to.thread === null ? [...threads].filter(([, one]) => one.title === title) : [];
-      if (made !== undefined) count("a thread found by its name");
-      for (const line of lines) {
-        if (made !== undefined && !made[1].texts.includes(line.text)) continue;
+        to.thread === null
+          ? [...threads].filter(
+              ([, one]) =>
+                one.title === title &&
+                tookIt(to, text, {
+                  madeAt: one.made,
+                  texts: () => one.taken.map((its) => its.text),
+                }),
+            )
+          : [];
+      if (made !== undefined) {
+        count("a thread found by its name");
+        // What the model knows of it: T3 holds these very words there, with each tail, note and question;
+        // and words that a tick noted are an earlier telling, unless something was owed all the time since.
+        const its = made[1].taken.find((one) => one.text === text);
+        hold(its !== undefined, `${made[0]} is taken for a letter whose words T3 never took`);
+        hold(
+          its?.noted !== true || (downBefore !== null && made[1].made >= downBefore),
+          `${made[0]} is taken for a letter, and took its words for an earlier telling`,
+        );
+        unnoted = its ?? null;
+      }
+      // Of a thread that was found, the owner has what T3 took into it, and nothing else.
+      const has = made === undefined || made[1].taken.some((one) => one.text === text);
+      if (has && letter.question !== undefined) toldQuestion.add(letter.night);
+      for (const line of has ? lines : []) {
         if (made === undefined) holdLine(letter, line.kind, line.text, line.tail);
         if (made === undefined) count(line.kind);
         if (line.kind === "night") toldNight.add(letter.night);
@@ -556,15 +604,19 @@ const walk = (seed: number, steps: number): void => {
           shown: true,
           archived: false,
           title,
-          texts: [],
+          made: clock,
+          taken: [],
         });
-      threads.get(id)?.texts.push(...lines.map(({ text }) => text));
+      const its = { text, noted: false };
+      threads.get(id)?.taken.push(its);
+      if (letter.question !== undefined) count("a question");
       if (to.thread === null && mute) {
         refusedNow++;
         if (lastSent !== null) lastSent.resent++;
         lastSent = null;
         return { refused: "T3 did not answer in time" };
       }
+      unnoted = its;
       return { thread: id, listed: to.full && letter.range != null };
     },
     release: (ours, proof) => {
@@ -610,6 +662,8 @@ const walk = (seed: number, steps: number): void => {
       its.archive === "same";
     if (running < maxRan) backTick = clock;
     budget = kill;
+    unnoted = null;
+    downBefore = disk.down === null ? null : Number(disk.down.split("\n")[0]);
     refusedNow = 0;
     startedNow = false;
     askedToStart = false;
@@ -649,6 +703,13 @@ const walk = (seed: number, steps: number): void => {
     for (const [name, { night }] of nights)
       if (name < tonight() && night?.state === "held")
         hold(toldNight.has(name), `${name} was held back, and nobody is told`);
+    // A question that came after its night was told is not in this: each night is told once.
+    for (const [name, { night }] of nights)
+      if (name < tonight() && night?.question !== undefined)
+        hold(
+          disk.mornings[name]?.said?.includes("night") === true,
+          `${name} left a question, and nobody is told`,
+        );
     // Each time it comes about, by what T3 took. An install that is open says it once a night; and the
     // tick after the one that told an end says it.
     if (unfinished() && !was.alive && !was.quiet && !startedNow && !endToldNow)
@@ -822,7 +883,12 @@ const walk = (seed: number, steps: number): void => {
           side: !older && chance(0.05),
         });
         nights.set(tonight(), {
-          night: { state: "candidate", step: "candidate", run: `r${++runs}` },
+          night: {
+            state: "candidate",
+            step: "candidate",
+            run: `r${++runs}`,
+            ...(chance(0.15) ? { question: "Which pins stay?" } : {}),
+          },
           status: "completed",
           due: true,
         });
@@ -921,9 +987,16 @@ const walk = (seed: number, steps: number): void => {
                 step: pick(["gate", "build", "land"]),
                 run: was?.night?.run ?? `r${++runs}`,
                 ...(state === "held" && chance(0.7) ? { why: "two tests are red" } : {}),
-                ...(state === "held" && chance(0.4) ? { question: "Which pins stay?" } : {}),
+                // A night that found nothing can leave a question as well as one that was held back.
+                ...((state === "held" || state === "nothing") && chance(0.4)
+                  ? { question: "Which pins stay?" }
+                  : {}),
+                ...(state === "held" && chance(0.2) ? { notes: ["A note of the night."] } : {}),
               };
-        const status = goesOn ? "running" : pick(["running", "running", "waiting", "cancelled"]);
+        const status = goesOn
+          ? "running"
+          : pick(["running", "running", "waiting", "paused", "cancelled"]);
+        if (status === "paused" && night?.state === "running") count("a run that is paused");
         nights.set(name, { night, status, due: was?.due ?? chance(0.7) });
         // It takes the claim, and may name what it pushes.
         if (night?.state === "running" && (claim === null || chance(0.3)) && !nightIsOver(name))
@@ -994,6 +1067,7 @@ it("holds its rules over long histories of ticks, kills, installers, an owner an
   const stands = ["cut", "stuck", "unfinished", "go", "waits", "night"];
   const more = ["an earlier night", "a second thread", "a first start", "a start again", "a kill"];
   more.push("a thread found by its name", "a build that may go in");
+  more.push("a question", "a run that is paused");
   const kinds = ends.concat(stands, more, "a kill between a letter and its note", "a claim let go");
   expect(kinds.filter((kind) => (seen.get(kind) ?? 0) < 10)).toEqual([]);
 });
