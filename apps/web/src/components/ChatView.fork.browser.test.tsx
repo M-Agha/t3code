@@ -5426,3 +5426,54 @@ it("counts a panel the owner opens or goes back to, and none that a reload or a 
   await userEvent.keyboard("{Shift}");
   expect(uses.counted()).toEqual(before);
 });
+
+// Fork (Own messages): between two of the owner's lie more of other agents' than one page holds.
+it("the up arrow goes on past what is loaded, to the owner's message in an older page", async () => {
+  const base = threadWithHistory("thread-own-above", 60);
+  const thread: ForkFakeThread = {
+    ...base,
+    items: base.items.map((item, at) =>
+      item.type !== "user_message" || at === 2 * 3 || at === 2 * 59
+        ? item
+        : {
+            ...item,
+            createdBy: "agent",
+            creationSource: "mcp",
+            senderThreadId: ThreadId.make("thread-sender"),
+          },
+    ),
+  };
+  await using stack = new AsyncDisposableStack();
+  stack.use(injectAppCss());
+  stack.use(installFakeEnvironment([thread]));
+  const served = stack.use(servePaged([thread], 40));
+  stack.use(await emulateDevice(DESKTOP, { touch: false }));
+  stack.use(await openApp(`/${ENVIRONMENT_ID}/${thread.id}`));
+  const up = page.getByRole("button", { name: "Previous turn" });
+  const questionAtTop = (turn: number) =>
+    vi.waitFor(() => {
+      const list = document.querySelector(".messages-timeline-scroll")!.getBoundingClientRect();
+      const bubble = [...document.querySelectorAll("[data-user-message-bubble]")].find((one) =>
+        one.textContent?.endsWith(`: question ${turn}`),
+      );
+      const from = (bubble?.getBoundingClientRect().top ?? Infinity) - list.top;
+      expect(from).toBeGreaterThanOrEqual(0);
+      expect(from).toBeLessThan(60);
+    });
+  await expect.element(page.getByText(`Answer 59 for ${thread.id}.`)).toBeVisible();
+  expect(served.pages).toEqual([]);
+
+  // None of theirs above is loaded: the top of the loaded part, and it stays there as the page arrives.
+  await up.click();
+  await vi.waitFor(() => expect(served.pages).toEqual([thread.id]));
+  // Asked for from the very top, so a list scrolled this far holds the page above its place.
+  await vi.waitFor(() =>
+    expect(document.querySelector(".messages-timeline-scroll")!.scrollTop).toBeGreaterThan(2_000),
+  );
+  await questionAtTop(40);
+  await up.click();
+  await questionAtTop(3);
+  await up.click();
+  await questionAtTop(0);
+  await expect.element(up).toBeDisabled();
+});

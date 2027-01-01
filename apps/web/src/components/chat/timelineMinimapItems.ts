@@ -39,12 +39,15 @@ export interface TimelineMinimapItem {
   readonly rowIndex: number;
   readonly userText: string | null;
   readonly assistantText: string | null;
-  /** Fork (Own messages). */
+  /** Fork (Own messages). `hasOlder`: the thread goes on above what is loaded. */
   readonly isOwn?: boolean;
+  readonly hasOlder?: boolean;
+  readonly atOnce?: boolean;
 }
 
 export function deriveTimelineMinimapItems(
   rows: ReadonlyArray<MessagesTimelineRow>,
+  hasOlder = false, // Fork (Own messages).
 ): TimelineMinimapItem[] {
   const items: TimelineMinimapItem[] = [];
   for (let index = 0; index < rows.length; index += 1) {
@@ -59,6 +62,7 @@ export function deriveTimelineMinimapItems(
       userText: isAttachmentOnlyBootstrapPrompt(row.message.text) ? "" : row.message.text,
       assistantText: resolveFinalAssistantTextForTurn(rows, index),
       isOwn: isOwnMessage(row.message), // Fork (Own messages).
+      hasOlder,
     });
   }
   return items;

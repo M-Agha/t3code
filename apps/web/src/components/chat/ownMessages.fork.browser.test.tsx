@@ -335,6 +335,9 @@ it("the lines of the owner's messages are longer, move only as the others do, an
   await act(() => ref.current!.step("previous"));
   expect(onSelect).toHaveBeenLastCalledWith(items[103]);
   await act(() => ref.current!.setCurrentIndex(103));
+  await act(() => arrow("Previous turn").click());
+  expect(onSelect).toHaveBeenLastCalledWith(items[0]);
+  await act(() => ref.current!.setCurrentIndex(0));
   expect(arrow("Previous turn").disabled).toBe(true);
   expect(ref.current!.step("previous")).toBe(false);
 });

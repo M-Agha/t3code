@@ -339,6 +339,7 @@ reasons are the ones they accepted.
 | `(fork) measure: a push sees the trace, the clock and the kind of gesture of a real run`              | Before a change goes out      |
 | `(fork) measure: a push asks whether the screen drew, not how much of it in time`                     | Before a change goes out      |
 | `(fork) own messages: yours in the accent, other agents' as grey lines, and the rail steps to yours`  | Own messages                  |
+| `(fork) own messages: the up arrow goes on past what is loaded`                                       | Own messages                  |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -5347,12 +5348,19 @@ owner, 2026-12-31: "Sometimes I find it hard to find my messages from messages f
   touches the text beside the narrowest gutter that shows the rail. Only transform and opacity move, as
   upstream's.
 - **The arrows beside the rail and `thread.previousTurn` / `thread.nextTurn`** go from one of the owner's to the
-  next; in a thread without any, from message to message. They know the loaded messages only: above the first
-  of the owner's among those the up arrow is off, and scrolling up loads more. The focused rail's own arrow
-  keys still go through every message.
+  next; in a thread without any, from message to message. The focused rail's own arrow keys still go through
+  every message.
+- **Up goes on past what is loaded.** With none of theirs left above, it goes to the thread's first message, and
+  there the arrow is off. While the thread has older pages, it goes to the very top of the loaded part instead,
+  which loads the next page; the place is held as it arrives, and the next press goes on from there. A press
+  while the page loads stays at that top. Every step up in such a thread is at once, without the glide: a page
+  that arrived under a gliding scroll carried it to the page's own top, past the message (a probe on a server
+  that answers at once, 2027-01-01). Down stops at the last of theirs. In a gap that a jump left between two
+  loaded parts nothing is looked for.
 - **Seams in upstream files:** `TimelineMinimap.tsx` (the import, the two steps, what the
   pointer means, a line's classes), `TimelineUserMessageRow.tsx` (the import, the row's classes), `timelineMinimapItems.ts` (the
-  import, the field `isOwn` and its value).
+  import, the three fields, the argument and the two values), `MessagesTimeline.tsx` (whether the thread goes on
+  above, and a step at once).
 - **Where the lines stand matters:** the import after `./MessagesTimeline.logic`, and the pointer read once in
   `resolveActiveIndexFromPointer`. Beside `observeResize` and at the click the same edits made seven more
   replayed conflicts.
@@ -5362,7 +5370,7 @@ owner, 2026-12-31: "Sometimes I find it hard to find my messages from messages f
   `ownMessages.fork.test.ts` lists them).
 - **Tests:** `ownMessages.fork.test.ts` (whose a message is, the steps, the pointer) and
   `ownMessages.fork.browser.test.tsx` (the contrast of all on the bubble in every built-in theme, the grey line
-  and its one tap, the rail).
+  and its one tap, the rail); `ChatView.fork.browser.test.tsx`, "the up arrow goes on past what is loaded, …".
 
 ### The use counter
 
@@ -5949,8 +5957,9 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/web/src/components/chat/AssistantCitationSource.tsx` (one line) and
        `apps/web/src/components/chat/MessagesTimeline.tsx`.
      - Own messages (its section): `apps/web/src/components/chat/TimelineMinimap.tsx`,
-       `apps/web/src/components/chat/TimelineUserMessageRow.tsx` and
-       `apps/web/src/components/chat/timelineMinimapItems.ts`.
+       `apps/web/src/components/chat/TimelineUserMessageRow.tsx`,
+       `apps/web/src/components/chat/timelineMinimapItems.ts` and
+       `apps/web/src/components/chat/MessagesTimeline.tsx`.
      - Tracker rows on a handoff (its section, "Seams in upstream files"):
        `packages/contracts/src/environment.ts`, `packages/contracts/src/orchestratorMcp.ts`,
        `apps/server/src/environment/ServerEnvironment.ts`,

@@ -51,12 +51,22 @@ export const messageRowClassName = (
 
 type Items = ReadonlyArray<TimelineMinimapItem>;
 
-/** The item a step from `from` goes to: the next of the owner's own, or in a thread without any the next. */
+/**
+ * The item a step from `from` goes to: the next of the owner's own, or in a thread without any the next.
+ * Upwards with none of theirs left, the topmost. While the thread goes on above that, the very top of what
+ * is loaded, which loads the next page, and every step up is at once: a page that arrives under a gliding
+ * scroll would carry it past the message it was going to.
+ */
 export const stepItem = (items: Items, from: number, by: 1 | -1): TimelineMinimapItem | null => {
+  const top = items[0];
+  const atOnce = by === -1 && top?.hasOlder === true;
   for (let index = from + by; index >= 0 && index < items.length; index += by) {
-    if (items[index]?.isOwn) return items[index] ?? null;
+    const item = items[index];
+    if (item?.isOwn) return atOnce ? { ...item, atOnce } : item;
   }
-  return items.some((item) => item.isOwn) ? null : (items[from + by] ?? null);
+  if (atOnce) return { ...top, rowIndex: 0, atOnce };
+  if (!items.some((item) => item.isOwn)) return items[from + by] ?? null;
+  return by === -1 && from > 0 ? (top ?? null) : null;
 };
 
 /** The item a pointer at `index` means: on a line with some of the owner's own, the nearest of those. */

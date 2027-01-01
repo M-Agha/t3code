@@ -35,8 +35,9 @@ it("steps from one of the owner's messages to the next, past the others", () => 
   const items = itemsOf(10, [2, 7]);
   expect(stepItem(items, 2, 1)?.id).toBe("row-7");
   expect(stepItem(items, 5, -1)?.id).toBe("row-2");
-  expect(stepItem(items, 2, -1)).toBeNull();
   expect(stepItem(items, 7, 1)).toBeNull();
+  expect(stepItem(items, 2, -1)?.id, "the thread's first message").toBe("row-0");
+  expect(stepItem(items, 0, -1)).toBeNull();
 });
 
 it("steps one message at a time in a thread without any of the owner's", () => {
@@ -44,6 +45,23 @@ it("steps one message at a time in a thread without any of the owner's", () => {
   expect(stepItem(items, 1, 1)?.id).toBe("row-2");
   expect(stepItem(items, 1, -1)?.id).toBe("row-0");
   expect(stepItem(items, 0, -1)).toBeNull();
+});
+
+it("steps up to the top of what is loaded while the thread goes on above it, at once", () => {
+  const before = (own: ReadonlyArray<number>) =>
+    itemsOf(10, own).map((item, index) => ({
+      ...item,
+      rowIndex: index + 4,
+      hasOlder: true,
+    }));
+  const top = { id: "row-0", rowIndex: 0, atOnce: true };
+  expect(stepItem(before([2, 7]), 7, -1)).toMatchObject({ id: "row-2", atOnce: true });
+  expect(stepItem(before([2, 7]), 2, -1)).toMatchObject(top);
+  // A press while the page loads, or after one without a message in it.
+  expect(stepItem(before([2, 7]), 0, -1)).toMatchObject(top);
+  // None of theirs loaded does not mean none in the thread.
+  expect(stepItem(before([]), 9, -1)).toMatchObject(top);
+  expect(stepItem(before([2, 7]), 2, 1)).not.toHaveProperty("atOnce");
 });
 
 it("takes the nearest of the owner's messages on the line under the pointer, and on no other line", () => {
