@@ -87,13 +87,21 @@ const verifyVapid = (authorization: string) => {
   };
 };
 
+/**
+ * Whether Apple takes a contact: what web.push.apple.com answered on 2027-01-01, `BadJwtToken` to
+ * each that this refuses. Google's two hosts take any.
+ */
+const appleTakes = (sub: string) =>
+  /^(?:mailto:[^@]+@|https:\/\/)[\w.-]+$/.test(sub) &&
+  !/[@./](?:invalid|test|localhost)$/.test(sub);
+
 /** An answer the stand-in gives instead of taking the push: a status, a dropped connection, or no answer. */
 export type StandInAnswer = number | "network" | "hang";
 
 /**
  * A push service as `FetchHttpClient.Fetch`: it checks each POST's VAPID token and decrypts its body
- * with the subscriber's private key. `status` answers each endpoint (201 by default); `answers`
- * gives one answer per call, in turn, before that. Every call's headers and body, as a push service
+ * with the subscriber's private key; at Apple's host it refuses a contact as Apple does. `status`
+ * answers each endpoint (201 by default); `answers` gives one answer per call, in turn, before that. Every call's headers and body, as a push service
  * receives them, are kept in `requests`.
  */
 export const makeStandInPushService = (subscribers: ReadonlyArray<Subscriber>) => {
@@ -134,6 +142,9 @@ export const makeStandInPushService = (subscribers: ReadonlyArray<Subscriber>) =
     if (subscriber === undefined) return new Response(null, { status: 404 });
     const headers = new Headers(init.headers);
     const { claims, key } = verifyVapid(headers.get("authorization") ?? "");
+    if (new URL(endpoint).hostname === "web.push.apple.com" && !appleTakes(claims.sub)) {
+      return new Response(null, { status: 403 });
+    }
     deliveries.push({
       endpoint,
       headers,

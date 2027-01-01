@@ -245,6 +245,7 @@ reasons are the ones they accepted.
 | `(fork) alerts: each kind of alert has its own mark in Android's status bar`                          | Phone alerts                  |
 | `(fork) alerts: a device looks for a new alerts worker each time Tundra opens`                        | Phone alerts                  |
 | `(fork) alerts: a look for a new worker that fails is logged, and the marks are smaller`              | Phone alerts                  |
+| `(fork) alerts: an iPad gets its alerts, as Apple takes the contact they now carry`                   | Phone alerts                  |
 | `(fork) tests: a first click on a slow runner has five seconds to be heard, not one`                  | Tundra on the phone           |
 | `(fork) phone: the question card's head is one row, as T3's own question's`                           | Tundra on the phone           |
 | `(fork) tests: the card's key case waits for the message box to take the focus before it moves it`    | Questions and decisions       |
@@ -4756,11 +4757,11 @@ needless one the second.
   missing at first, and the owner's phone, on Chrome beta 161, was refused (2026-12-28). _Rejected:_ `*.google.com` (a browser could then name any Google
   host). Known limit: the settings row says "Not reachable" for a server that answered and refused
   too; the reason is only in the server's trace.
-- **`sub`:** `VAPID_SUBJECT`, `mailto:alerts@tundra.invalid`, names no one. RFC 8292 §2.1 makes it
-  optional (a `mailto:` or `https:` URI); Apple answers `BadJwtToken` to one that is neither
-  (Apple's "Sending web push notifications in web apps and browsers"); Google states no rule.
-  Whether Apple takes `.invalid` is unverified until an iPad receives one; the fallback,
-  `https://tundra.invalid`, is named beside the constant.
+- **`sub`:** `VAPID_SUBJECT`, `mailto:alerts@example.com`, a reserved address (RFC 2606), names no
+  one. RFC 8292 §2.1 makes it optional (a `mailto:` or `https:` URI). It was
+  `mailto:alerts@tundra.invalid` until the owner's first iPad got no alert (2027-01-01): Apple
+  answers 403 `BadJwtToken` to `.invalid`, `.test` and `localhost`, and takes `example.com`;
+  Google's two hosts take all of them. The tests' stand-in for Apple's service now refuses what Apple does.
 - **Answers:** 2xx sent; 404 and 410 gone (the row goes); 403 refused: the rows made with another
   server key go (the push service will never take them), one made with this key stays and is
   logged; a network error, a 10 s timeout, 429 or 5xx is tried again after 2, 4, 8, 16 and 32 s

@@ -557,7 +557,7 @@ it.effect("carries the whole question and its choices, readable by the device al
       expect(delivery?.claims).toEqual({
         aud: "https://fcm.googleapis.com",
         exp: expect.any(Number),
-        sub: "mailto:alerts@tundra.invalid",
+        sub: "mailto:alerts@example.com",
       });
       for (const secret of [
         "Release notes",

@@ -13,10 +13,10 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 // Fork-only (FORK.md, "Phone alerts"): Web Push from the fork's own server, RFC 8291 (message
 // encryption) and RFC 8292 (VAPID), on Node's crypto.
 
-// RFC 8292 §2.1: an optional contact URI. Apple refuses one that is neither `mailto:` nor a URL
-// (BadJwtToken). `.invalid` is reserved, so this names no one. If Apple refuses it, the fallback is
-// "https://tundra.invalid".
-export const VAPID_SUBJECT = "mailto:alerts@tundra.invalid";
+// RFC 8292 §2.1: an optional contact URI. example.com is reserved (RFC 2606), so this names no one.
+// Apple answers 403 (BadJwtToken) to an address under `.invalid`, `.test` or `localhost`, so an iPad
+// never got an alert from "mailto:alerts@tundra.invalid".
+export const VAPID_SUBJECT = "mailto:alerts@example.com";
 
 // The push services the browsers this fork targets name: stable Chrome (FCM), every other Chrome
 // channel (jmt17), Safari (Apple), Firefox, Edge. A leading "*." matches any subdomain, never the
