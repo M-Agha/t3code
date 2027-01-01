@@ -381,6 +381,7 @@ reasons are the ones they accepted.
 | `(fork) morning: a night's build goes in before ten, and the owner is told what came with it`         | Merging upstream              |
 | `(fork) official app: a job marks a result that a signal ended, and asks the server at an early end`  | The official app              |
 | `(fork) official app: INT, HUP and a second signal have cases, and a lock's group is read whole`      | The official app              |
+| `(fork) morning: an archived thread is read as T3 shows it, and no short version is asked of it`      | Merging upstream              |
 | `(fork) overnight: a night pushes to fork/main only the commit that passed, and only at its end`      | Merging upstream              |
 | `(fork) overnight: a night finds out what there is to do, and what it lacks, before any agent works`  | Merging upstream              |
 | `(fork) overnight: a merge passes a gate and two reviews, and is built, tried and laid down`          | Merging upstream              |
@@ -6919,7 +6920,7 @@ call of `scripts/fork/overnight.ts`. The second is `scripts/fork/morning.ts`, ru
   list the owner got. The agent then writes a short version, which `changes.ts --summary` holds to the list:
   refused once it is asked again, and refused twice, or silent for 20 minutes, it is told that the list
   stands. A problem of the list's own refuses no answer. Nothing is sent to a thread that waits for the
-  owner's answer, or that is archived.
+  owner's answer, or that is archived; in an archived one the asking for a short version ends, unsaid.
 - **Words that this script did not write** (a night's reason, notes and question, an installer's reason, the
   list, what `changes.ts` refused) go only to a thread on Supervised, as anyone can write a subject of
   upstream's. Elsewhere the report says in its own words how far the night came, names the file that holds
@@ -6944,7 +6945,10 @@ call of `scripts/fork/overnight.ts`. The second is `scripts/fork/morning.ts`, ru
 - **The walk test** (`morningWalk.test.ts`) runs the rules over seeded random histories of ticks, kills,
   installers, an owner and a T3 that does not answer, against a small model of the Mac, and names the seed
   of a failure. What was told is what the model's T3 took, never what the rules noted: `MORNING_WALK_SEED=<n>` runs that one again, `MORNING_WALK_LOG=<lines>` shows more of it.
-  `morning.test.ts` holds the script to what the rules decide, in a sandbox home.
+  `morning.test.ts` holds the script to what the rules decide, in a sandbox home, against a stand-in for
+  T3. What the script reads of `thread show` and `thread list`, and what the stand-in says of a thread,
+  is typed by T3's contracts; the answers of `thread start` and `workflow show` are the server's own, and
+  only the run's status is.
 
 | It fails or is killed at | What the morning does                                                                                                                   |
 | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |

@@ -10,6 +10,7 @@ import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeURL from "node:url";
 
+import type { OrchestratorMcpThreadDetail } from "@t3tools/contracts/orchestratorMcp";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { NEW, OLD, template } from "./officialSandbox.ts";
@@ -107,6 +108,11 @@ beforeAll(() => {
 afterAll(() => NodeFS.rmSync(root, { recursive: true, force: true }));
 
 /** A Mac on RUNS with BUILD left by the night of Tuesday, 5 January, and fork/main pushed. */
+/** A thread as `thread show --json` prints one, by T3's own type: the stand-in says nothing that T3 does not. */
+const THREAD: Pick<
+  OrchestratorMcpThreadDetail,
+  "runtimeMode" | "pendingRequestCount" | "archived"
+> = { runtimeMode: "approval-required", pendingRequestCount: 0, archived: false };
 const mac = () => {
   const home = NodeFS.mkdtempSync(NodePath.join(root, "home-"));
   const t3 = NodePath.join(home, ".t3");
@@ -162,7 +168,7 @@ const mac = () => {
   put(
     NodePath.join(home, "show.json"),
     JSON.stringify({
-      thread: { activeRunId: "run-1", runtimeMode: "approval-required", pendingRequestCount: 0 },
+      thread: { ...THREAD, activeRunId: "run-1" },
       messages: [],
     }),
   );
@@ -227,17 +233,12 @@ const mac = () => {
       text: string,
       activeRunId: string | null = null,
       role = "assistant",
-      thread: Record<string, unknown> = {},
+      thread: Partial<typeof THREAD> = {},
     ) =>
       put(
         NodePath.join(home, "show.json"),
         JSON.stringify({
-          thread: {
-            activeRunId,
-            runtimeMode: "approval-required",
-            pendingRequestCount: 0,
-            ...thread,
-          },
+          thread: { ...THREAD, activeRunId, ...thread },
           messages: [{ role, text }],
         }),
       ),
@@ -393,6 +394,19 @@ it("sends the agent's short version back once, and says at last that there is no
   mute.at("06T07:30");
   mute.at("06T07:40");
   expect(mute.posts().slice(1)).toEqual([missing("the agent did not answer in 20 minutes.")]);
+
+  // An archived thread takes no message: its answer will not come, and no tick asks for it again.
+  const archived = mac();
+  installed(archived);
+  const asked = () => JSON.parse(stateOf(archived, "2027-01-05/morning.json")).asked;
+  expect(asked()).toMatchObject({ thread: "th1", times: 1 });
+  // Not even where it waits for the owner, which holds an answer back and ends no asking.
+  archived.says("- All is better", null, "assistant", { archived: true, pendingRequestCount: 1 });
+  archived.at("06T07:20");
+  expect(asked()).toBeUndefined();
+  archived.says("- All is better");
+  archived.at("06T07:30");
+  expect(archived.posts()).toHaveLength(1);
 });
 
 /** The report's first lines, before the line of the settings. */
@@ -639,7 +653,7 @@ it("starts an install again that was cut off, at any hour but the quiet ones, an
   put(NodePath.join(archived.work, "run/to"), `${BUILD}\n`);
   archived.at("06T10:00");
   NodeFS.rmSync(NodePath.join(archived.work, "run"), { recursive: true });
-  archived.says("", null, "assistant", { archivedAt: "2027-01-06T10:10:00.000Z" });
+  archived.says("", null, "assistant", { archived: true });
   archived.ends("06T10:20", "SUCCESS", IN, true, BUILD, { from: BUILD });
   archived.at("06T10:30");
   expect(archived.posts()[1]?.command).toMatch(

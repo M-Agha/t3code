@@ -10,6 +10,12 @@ import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeURL from "node:url";
 
+import type {
+  OrchestratorMcpThreadDetail,
+  OrchestratorMcpThreadListItem,
+} from "@t3tools/contracts/orchestratorMcp";
+import type { WorkflowRunStatus } from "@t3tools/contracts/workflow";
+
 import { releaseClaim } from "./claim.ts";
 import {
   type Facts,
@@ -145,15 +151,25 @@ const namesOf = (): Kept[] => {
   ];
 };
 
+/**
+ * What `thread show --json` prints, as far as it is read here. The thread is of T3's own type, so a
+ * field that T3 does not print does not compile; the messages are of the command's own making.
+ */
+type Shown = {
+  thread: Pick<
+    OrchestratorMcpThreadDetail,
+    "activeRunId" | "runtimeMode" | "pendingRequestCount" | "archived"
+  >;
+  messages: ReadonlyArray<{ role: string; text: string }>;
+};
 const threadOf = (id: string | undefined): ThreadFacts | null => {
   const shown = id === undefined ? null : t3(["thread", "show", id, "--messages", "1", "--json"]);
   if (shown === null || shown.status !== 0) return null;
   const {
-    thread: { runtimeMode, pendingRequestCount, archivedAt },
-  }: { thread: { runtimeMode: string; pendingRequestCount: number; archivedAt?: string } } =
-    JSON.parse(shown.stdout);
+    thread: { runtimeMode, pendingRequestCount, archived },
+  }: Shown = JSON.parse(shown.stdout);
   // T3 shows an archived thread and takes no message for it: as good as none.
-  if (archivedAt !== undefined) return null;
+  if (archived) return null;
   return { supervised: runtimeMode === "approval-required", pending: pendingRequestCount > 0 };
 };
 /** One tick's look at the Mac. */
@@ -188,9 +204,12 @@ const factsOf = (state: State): Facts => {
   );
   const nightOf = (name: string): NightFacts => {
     const first = readJson<Night>(NIGHTS, name, "night.json");
-    const status = once(() => {
+    const status = once((): WorkflowRunStatus => {
       const shown = t3(["workflow", "show", first?.run ?? "", "--json"]);
-      return shown.status === 0 ? String(JSON.parse(shown.stdout).run.status) : "running";
+      if (shown.status !== 0) return "running";
+      // `run` is of the server's own making; only what its status can be is in T3's contracts.
+      const { run }: { run: { status: WorkflowRunStatus } } = JSON.parse(shown.stdout);
+      return run.status;
     });
     // A run of now that ended since its file was read wrote its last word there: read once more.
     const ended =
@@ -325,7 +344,8 @@ const io: Io = {
     const title = titleOf(letter);
     const all = t3(["thread", "list", "--project", CLONE, "--json"]);
     if (all.status !== 0) return { refused: said(all) };
-    const threads: ReadonlyArray<{ threadId: string; title: string }> = JSON.parse(all.stdout);
+    const threads: ReadonlyArray<Pick<OrchestratorMcpThreadListItem, "threadId" | "title">> =
+      JSON.parse(all.stdout);
     const there = threads.find((thread) => thread.title === title);
     if (there !== undefined) return { thread: there.threadId, listed };
     const sent = startThread(text, title);
@@ -357,11 +377,13 @@ const checkAnswers = (): void => {
     if (shown.status !== 0) continue;
     const {
       messages: [last],
-      thread: { activeRunId, pendingRequestCount, runtimeMode },
-    }: {
-      messages: ReadonlyArray<{ role: string; text: string }>;
-      thread: { activeRunId: string | null; pendingRequestCount: number; runtimeMode: string };
-    } = JSON.parse(shown.stdout);
+      thread: { activeRunId, pendingRequestCount, runtimeMode, archived },
+    }: Shown = JSON.parse(shown.stdout);
+    // An archived thread takes no message, so its answer will not come: the list stands, unsaid.
+    if (archived) {
+      writeMorning(night, { ...morning, asked: undefined });
+      continue;
+    }
     // The thread waits for an answer of the owner's, and would take a message for it.
     if (pendingRequestCount > 0) continue;
     const send = (text: string, next?: Morning["asked"]): void => {
