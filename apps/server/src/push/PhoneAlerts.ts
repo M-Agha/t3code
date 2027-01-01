@@ -312,7 +312,9 @@ export const makeWithSource = Effect.fn("PhoneAlerts.makeWithSource")(function* 
         // Made with a key this server no longer holds: the push service will never take it.
         yield* store.removeOtherKeys(vapid.publicKey).pipe(Effect.catch(rowKept));
       } else {
-        yield* Effect.logWarning("A push service refused this server's token");
+        yield* Effect.logWarning("A push service refused this server's token", {
+          reason: outcome.reason,
+        });
       }
     }
     if (outcome._tag === "failed") {
@@ -762,11 +764,9 @@ export const makeWithSource = Effect.fn("PhoneAlerts.makeWithSource")(function* 
         pushTopic("test"),
         vapid,
       );
-      return outcome._tag === "failed"
+      return outcome._tag === "failed" || outcome._tag === "forbidden"
         ? { outcome: "failed" as const, reason: outcome.reason }
-        : outcome._tag === "forbidden"
-          ? { outcome: "failed" as const, reason: "push service refused the token" }
-          : { outcome: outcome._tag };
+        : { outcome: outcome._tag };
     }),
     inUse: Effect.fn("PhoneAlerts.inUse")(function* (input) {
       const now = yield* nowMs;

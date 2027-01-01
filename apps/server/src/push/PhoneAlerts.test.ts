@@ -1009,6 +1009,11 @@ it.effect("tests and turns off only the caller's own device", () =>
       yield* Effect.flip(alerts.unsubscribe(PHONE(world), "session-2"));
       assert.deepStrictEqual(world.service.calls, []);
       assert.deepStrictEqual(yield* alerts.test(PHONE(world), SESSION), { outcome: "sent" });
+      world.service.answers.set(PHONE(world), [403]);
+      assert.deepStrictEqual(yield* alerts.test(PHONE(world), SESSION), {
+        outcome: "failed",
+        reason: "push service refused the token",
+      });
       assert.deepStrictEqual(kinds(world.service.deliveries), [[PHONE(world), "test", null, 0]]);
       yield* alerts.unsubscribe(PHONE(world), SESSION);
       assert.strictEqual(yield* (yield* PhoneAlertsStore.PhoneAlertsStore).count, 0);

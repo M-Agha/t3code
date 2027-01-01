@@ -9,6 +9,7 @@ import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 // Fork-only (FORK.md, "Phone alerts"): Web Push from the fork's own server, RFC 8291 (message
 // encryption) and RFC 8292 (VAPID), on Node's crypto.
@@ -161,8 +162,8 @@ export type PushOutcome =
   /** 404 or 410: the subscription is gone; drop it. */
   | { readonly _tag: "gone" }
   /** 403: the push service refuses this server's token for it (made with another key, or a bad `sub`). */
-  | { readonly _tag: "forbidden" }
-  /** No address in `reason`: it is logged and sent back to clients. */
+  | { readonly _tag: "forbidden"; readonly reason: string }
+  /** No address in either `reason`: it is logged and sent back to clients. */
   | { readonly _tag: "failed"; readonly reason: string };
 
 export interface PushMessage {
@@ -184,6 +185,17 @@ class RetryablePush extends Schema.TaggedError<RetryablePush>()("RetryablePush",
 }) {}
 
 const isFinal = (attempt: Attempt): attempt is PushOutcome => attempt._tag !== "retry";
+
+// Apple says which of its checks a push failed, in one word: `{"reason":"BadJwtToken"}`. Only letters
+// pass, so no address can.
+const Refusal = Schema.Struct({
+  reason: Schema.String.check(Schema.isPattern(/^[A-Za-z]{1,40}$/)),
+});
+const refusalWord = (response: HttpClientResponse.HttpClientResponse) =>
+  HttpClientResponse.schemaBodyJson(Refusal)(response).pipe(
+    Effect.map((refusal) => ` (${refusal.reason})`),
+    Effect.orElseSucceed(() => ""),
+  );
 
 /**
  * POSTs one message to the push service the browser named: never a redirect, no trace headers, and
@@ -215,15 +227,18 @@ export const sendPush = Effect.fn("WebPush.send")(function* (
     Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
     Effect.provideService(HttpClient.TracerPropagationEnabled, false),
     Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
-    Effect.map((response): Attempt => {
+    Effect.flatMap((response): Effect.Effect<Attempt> => {
       const status = response.status;
-      if (status >= 200 && status < 300) return { _tag: "sent" };
-      if (status === 404 || status === 410) return { _tag: "gone" };
-      if (status === 403) return { _tag: "forbidden" };
-      const reason = `push service answered ${status}`;
-      return status === 429 || status >= 500
-        ? { _tag: "retry", reason }
-        : { _tag: "failed", reason };
+      if (status >= 200 && status < 300) return Effect.succeed({ _tag: "sent" });
+      if (status === 404 || status === 410) return Effect.succeed({ _tag: "gone" });
+      const answered = `push service answered ${status}`;
+      if (status === 429 || status >= 500)
+        return Effect.succeed({ _tag: "retry", reason: answered });
+      return Effect.map(refusalWord(response), (word) =>
+        status === 403
+          ? { _tag: "forbidden", reason: `push service refused the token${word}` }
+          : { _tag: "failed", reason: `${answered}${word}` },
+      );
     }),
     Effect.scoped,
     Effect.timeoutOption(PUSH_TIMEOUT),

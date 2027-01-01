@@ -88,11 +88,11 @@ const verifyVapid = (authorization: string) => {
 };
 
 /**
- * Whether Apple takes a contact: web.push.apple.com answered `BadJwtToken` to these hosts on
- * 2027-01-01. Only a bare host was asked about, so any other form is refused here unmeasured.
- * Google's two hosts take any.
+ * Whether Apple takes a contact, as web.push.apple.com answered on 2027-01-01 (webPush.test.ts has
+ * the contacts it was asked about). A form nobody asked about, such as an https address with a path,
+ * is refused here unmeasured. Google's two hosts told no contact from another.
  */
-const appleTakes = (sub: string) =>
+export const appleTakes = (sub: string) =>
   /^(?:mailto:[^@]+@|https:\/\/)[\w.-]+$/.test(sub) &&
   !/[@./](?:invalid|test|localhost)$/.test(sub);
 
@@ -144,7 +144,7 @@ export const makeStandInPushService = (subscribers: ReadonlyArray<Subscriber>) =
     const headers = new Headers(init.headers);
     const { claims, key } = verifyVapid(headers.get("authorization") ?? "");
     if (new URL(endpoint).hostname === "web.push.apple.com" && !appleTakes(claims.sub)) {
-      return new Response(null, { status: 403 });
+      return Response.json({ reason: "BadJwtToken" }, { status: 403 });
     }
     deliveries.push({
       endpoint,

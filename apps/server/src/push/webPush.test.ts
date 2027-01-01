@@ -8,7 +8,11 @@ import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
-import { makeStandInPushService, makeSubscriber } from "./testkit/standInPushService.ts";
+import {
+  appleTakes,
+  makeStandInPushService,
+  makeSubscriber,
+} from "./testkit/standInPushService.ts";
 import {
   encryptPushPayload,
   generateVapidKeys,
@@ -128,6 +132,62 @@ it.effect("reads 404 and 410 as a gone subscription, and follows no redirect", (
       subscriber.endpoint,
       subscriber.endpoint,
     ]);
+  }).pipe(Effect.provide(FetchHttpClient.layer)),
+);
+
+it("the stand-in for Apple takes and refuses the contacts Apple did", () => {
+  // Asked of web.push.apple.com on 2027-01-01: 400 BadWebPushToken (only the device was made up)
+  // for the taken, 403 BadJwtToken for the refused.
+  const taken = [
+    "mailto:alerts@example.com",
+    "mailto:x@sub.example.com",
+    "https://example.com",
+    "https://github.com",
+  ];
+  const refused = [
+    "mailto:alerts@tundra.invalid",
+    "https://tundra.invalid",
+    "mailto:x@a.invalid",
+    "mailto:x@nothing.test",
+    "mailto:alerts@localhost",
+    "https://localhost",
+    "https://a.localhost",
+    "tundra",
+  ];
+  assert.deepStrictEqual([...taken, ...refused].filter(appleTakes), taken);
+});
+
+it.effect("says the word a push service refused with, and nothing else of its answer", () =>
+  Effect.gen(function* () {
+    const subscriber = makeSubscriber("https://web.push.apple.com/device-d");
+    const answering = (status: number, body: string) =>
+      sendPush(
+        { endpoint: subscriber.endpoint, keys: subscriber.keys, payload: "{}", topic: "t" },
+        generateVapidKeys(),
+        NOW,
+      ).pipe(
+        Effect.provideService(FetchHttpClient.Fetch, () =>
+          Promise.resolve(new Response(body, { status })),
+        ),
+      );
+    assert.deepStrictEqual(yield* answering(403, '{"reason":"BadJwtToken"}'), {
+      _tag: "forbidden",
+      reason: "push service refused the token (BadJwtToken)",
+    });
+    assert.deepStrictEqual(yield* answering(400, '{"reason":"BadTtl"}'), {
+      _tag: "failed",
+      reason: "push service answered 400 (BadTtl)",
+    });
+    for (const body of [
+      '{"reason":"https://web.push.apple.com/device-d"}',
+      '{"reason":""}',
+      "no",
+    ]) {
+      assert.deepStrictEqual(yield* answering(400, body), {
+        _tag: "failed",
+        reason: "push service answered 400",
+      });
+    }
   }).pipe(Effect.provide(FetchHttpClient.layer)),
 );
 

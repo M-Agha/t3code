@@ -247,6 +247,7 @@ reasons are the ones they accepted.
 | `(fork) alerts: a look for a new worker that fails is logged, and the marks are smaller`              | Phone alerts                  |
 | `(fork) alerts: an iPad gets its alerts, as Apple takes the contact they now carry`                   | Phone alerts                  |
 | `(fork) alerts: a token that ends too late for Apple fails a test`                                    | Phone alerts                  |
+| `(fork) alerts: a refused alert says the word the push service gave for it`                           | Phone alerts                  |
 | `(fork) tests: a first click on a slow runner has five seconds to be heard, not one`                  | Tundra on the phone           |
 | `(fork) phone: the question card's head is one row, as T3's own question's`                           | Tundra on the phone           |
 | `(fork) tests: the card's key case waits for the message box to take the focus before it moves it`    | Questions and decisions       |
@@ -4762,10 +4763,11 @@ needless one the second.
   one. RFC 8292 §2.1 makes it optional (a `mailto:` or `https:` URI). It was
   `mailto:alerts@tundra.invalid` until the owner's first iPad got no alert (2027-01-01): Apple
   answers 403 `BadJwtToken` to `.invalid`, `.test` and `localhost`, and takes `example.com`;
-  Google's two hosts take all of them. The tests' stand-in for Apple's service refuses those contacts too.
+  Google's two hosts answered the same to all of them. The tests' stand-in for Apple's service
+  refuses those contacts too (webPush.test.ts has the list).
 - **Answers:** 2xx sent; 404 and 410 gone (the row goes); 403 refused: the rows made with another
   server key go (the push service will never take them), one made with this key stays and is
-  logged; a network error, a 10 s timeout, 429 or 5xx is tried again after 2, 4, 8, 16 and 32 s
+  logged; the one word Apple gives with a refusal (`BadJwtToken`) is logged and sent back with it; a network error, a 10 s timeout, 429 or 5xx is tried again after 2, 4, 8, 16 and 32 s
   (past a minute: a Mac that just woke has no network yet); any other answer is final. `Topic` (a
   hash of the thread, at most 32 base64url characters) makes the push service replace an alert not
   yet delivered instead of stacking it. TTL one day, urgency high.
