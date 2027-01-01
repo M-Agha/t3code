@@ -286,6 +286,74 @@ export function eachFrame<Seen>(look: () => Seen) {
   return { seen, stop };
 }
 
+/** What lies at `path` in an event of the trace, whose arguments the protocol's types call a string. */
+export const partOf = (event: unknown, ...path: readonly string[]) =>
+  path.reduce<unknown>(
+    (part, key) => (part instanceof Object ? Reflect.get(part, key) : undefined),
+    event,
+  );
+
+/**
+ * This page's events in the browser's trace (`devtools.timeline`) while `run` ran. The trace is the
+ * whole browser's, where other files' pages work beside this one: a stamp names our frame, and only
+ * its events are kept. One browser takes one trace at a time: no two of these at once.
+ */
+export async function traced(run: () => Promise<unknown>): Promise<ReadonlyArray<unknown>> {
+  const events: unknown[] = [];
+  const hear = ({ value }: { value: readonly unknown[] }) => void events.push(...value);
+  const complete = Promise.withResolvers<void>();
+  const finish = () => complete.resolve();
+  const session = cdp();
+  session.on("Tracing.dataCollected", hear);
+  // Not `once`: Vitest takes that listener off twice, and the second time is an error of the run.
+  session.on("Tracing.tracingComplete", finish);
+  await session.send("Tracing.start", { categories: "-*,devtools.timeline" });
+  const stamp = "traced";
+  console.timeStamp(stamp);
+  try {
+    await run();
+  } finally {
+    await session.send("Tracing.end");
+    await complete.promise;
+    session.off("Tracing.dataCollected", hear);
+    session.off("Tracing.tracingComplete", finish);
+  }
+  const frame = partOf(
+    events.find((event) => partOf(event, "args", "data", "message") === stamp),
+    "args",
+    "data",
+    "frame",
+  );
+  if (frame === undefined) throw new Error("The trace does not hold this page's stamp.");
+  return events.filter((event) =>
+    ["data", "beginData"].some((part) => partOf(event, "args", part, "frame") === frame),
+  );
+}
+
+/**
+ * How often the browser painted `element` anew over `steps`, each with a frame to be drawn in: the
+ * page's Paint events in a trace, which names an element by its id. What happened, counted; no time in it.
+ */
+export async function paintsOf(
+  element: HTMLElement,
+  steps: ReadonlyArray<() => Promise<unknown>>,
+): Promise<number> {
+  if (!element.id) throw new Error("A trace names an element by its id, and this one has none.");
+  // What was asked for before is on the screen: it is in no count.
+  await drawn();
+  const events = await traced(async () => {
+    for (const step of steps) {
+      await step();
+      await drawn();
+    }
+  });
+  return events.filter(
+    (event) =>
+      partOf(event, "name") === "Paint" &&
+      JSON.stringify(partOf(event, "args")).includes(`id='${element.id}'`),
+  ).length;
+}
+
 type Point = { readonly x: number; readonly y: number };
 
 /** CDP counts from the browser page; the tests run in a frame of it. */

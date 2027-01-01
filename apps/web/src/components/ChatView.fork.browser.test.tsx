@@ -107,12 +107,14 @@ import {
   emulateIpadMouse,
   emulateIpad,
   emulateMouseBesideTouch,
+  fingersDown,
   heldFrames,
   IPAD_PORTRAIT,
   isOnScreen,
   isSheetClosed,
   isShown,
   longPress,
+  paintsOf,
   PHONE,
   reduceMotion,
   sheetMotion,
@@ -1337,6 +1339,8 @@ async function openSecondThread(
     readonly turns?: number;
     /** A side chat of the second thread. */
     readonly sideChat?: ForkFakeThread;
+    /** One more thread of the machine's. */
+    readonly also?: ForkFakeThread;
     /** The items the server sends at first; the older ones come as a page. */
     readonly kept?: number;
   } = {},
@@ -1351,7 +1355,11 @@ async function openSecondThread(
   try {
     stack.use(
       installFakeEnvironment(
-        [first, second, ...(options.sideChat ? [options.sideChat] : [])],
+        [
+          first,
+          second,
+          ...[options.sideChat, options.also].filter((thread) => thread !== undefined),
+        ],
         options.settings ? { settings: options.settings } : undefined,
       ),
     );
@@ -3768,6 +3776,154 @@ it.each(["threads", "panel"] as const)(
     expect(drawn()).toEqual([]);
   },
 );
+
+/** Where a finger's pull of a sheet starts and ends, across the screen. */
+const PULLS = {
+  threads: { open: [50, 362], closed: [280, 20] },
+  panel: { open: [362, 50], closed: [90, 400] },
+} as const;
+/** A finger on the page or on the open sheet, let down and moved on by sixteenths of its pull. */
+async function pullingFinger(which: "threads" | "panel", way: "open" | "closed") {
+  const [from, to] = PULLS[which][way];
+  const at = (step: number) => ({ id: 0, x: from + ((to - from) * step) / 16, y: 400 });
+  const hand = fingersDown();
+  await hand.put(at(0));
+  // Enough for the swipe to be the sheet's: it follows from here on.
+  for (const step of [1, 2, 3, 4]) await hand.move(at(step));
+  return {
+    moves: [5, 6, 7, 8, 9, 10, 11, 12].map((step) => () => hand.move(at(step))),
+    [Symbol.asyncDispose]: () => hand[Symbol.asyncDispose](),
+  };
+}
+
+// A move writes the sheet's place on it. The threads have the theme's grain, a noise filter the
+// browser ran over the whole sheet again at each such write (forkTouch.css); the dim drew the screen.
+it.each([
+  ["threads", "open"],
+  ["threads", "closed"],
+  ["panel", "open"],
+  ["panel", "closed"],
+] as const)(
+  "a finger pulling the %s %s paints none of the sheet anew, and the threads keep the theme's grain",
+  async (which, way) => {
+    await using _open = await openMessageBox();
+    if (which === "panel") await panelMadeAhead();
+    if (way === "closed") {
+      await openSheetBy["its button"](which);
+      await restingSheet();
+    }
+    await using finger = await pullingFinger(which, way);
+    const sheet = await vi.waitFor(() => {
+      expect(openedSheet()).not.toBeNull();
+      return openedSheet()!;
+    });
+    const from = sheet.getBoundingClientRect().left;
+    expect(await paintsOf(sheet, finger.moves)).toBe(0);
+    expect(sheet.getBoundingClientRect().left).not.toBe(from);
+    // The dim has a layer of its own while it has a box. Read back, not counted: a fade without one
+    // makes no Paint event (this page's trace has none in any of the four pulls). It is drawn again
+    // as raster, which a trace tells by layer for the whole browser, with no frame to know ours by.
+    const viewport = sheet.parentElement!;
+    const dim = viewport.querySelector('[data-slot="sheet-dim"]')!;
+    expect(getComputedStyle(dim).willChange).toBe("opacity");
+    if (which === "panel") return;
+    // The grain the page itself has, and none of it drawn by what only hands it on.
+    expect(getComputedStyle(sheet).backgroundImage).toBe(
+      getComputedStyle(document.body).backgroundImage,
+    );
+    expect(getComputedStyle(sheet).backgroundImage).toContain("feTurbulence");
+    expect(getComputedStyle(viewport).backgroundSize).toBe("0px 0px");
+  },
+);
+
+/** Of a thread's row and of its surface: the one or the other is what upstream draws only near the screen. */
+const drawnOf = (row: Element) =>
+  [row, row.querySelector("[data-sidebar-row]")!].map(
+    (part) => getComputedStyle(part).contentVisibility,
+  );
+const AS_UPSTREAM = {
+  "sidebar-row-card": ["auto", "visible"],
+  "sidebar-row-outline": ["visible", "auto"],
+} as const;
+/** The threads' list with a card and, for a thread in a group, an outline row. */
+async function openThreadRows(size: typeof PHONE | typeof DESKTOP, touch: boolean) {
+  const stack = undoneByTestEnd();
+  stack.use(injectAppCss());
+  const grouped = { ...threadWithHistory("thread-in-a-group", 1), inGroup: "a-group" };
+  stack.use(
+    await openSecondThread(size, {
+      touch,
+      also: grouped,
+      settings: { threadGroupsEnabled: true },
+    }),
+  );
+  const rows = [...document.querySelectorAll('[data-sidebar="sidebar"] li[data-thread-item]')];
+  const kinds = rows.map((row) =>
+    row.querySelector("[data-sidebar-row]")!.getAttribute("data-testid"),
+  );
+  expect(new Set(kinds)).toEqual(new Set(Object.keys(AS_UPSTREAM)));
+  return { rows, asUpstream: kinds.map((kind) => Reflect.get(AS_UPSTREAM, kind ?? "")) };
+}
+
+// Upstream draws a row only near the screen, which a closed sheet is not: its rows came under the glide.
+it("the threads' first rows are drawn with the closed sheet, and those past the 30th only near the screen", async () => {
+  const { rows, asUpstream } = await openThreadRows(PHONE, true);
+  expect(rows[0]!.closest('[data-mobile="true"]')).not.toBeNull();
+  for (const row of rows) expect(drawnOf(row)).toEqual(["visible", "visible"]);
+  // Each kind of row again as the list's 30th child, then as its 31st.
+  const list = rows[0]!.parentElement!;
+  const put = (stack: DisposableStack, row: Node, before: Element | null = null) => {
+    const child = list.insertBefore(row, before);
+    stack.defer(() => void list.removeChild(child));
+  };
+  using fillers = new DisposableStack();
+  while (list.children.length < 29) put(fillers, document.createElement("li"));
+  for (const [place, row] of rows.entries()) {
+    using added = new DisposableStack();
+    put(added, row.cloneNode(true));
+    const again = list.lastElementChild!;
+    expect(drawnOf(again)).toEqual(["visible", "visible"]);
+    put(added, document.createElement("li"), again);
+    expect(drawnOf(again)).toEqual(asUpstream[place]);
+  }
+});
+
+// A mouse's window as narrow as a phone has the threads in upstream's own sheet: none of this is there.
+it.each([
+  ["wide", DESKTOP],
+  ["narrow", PHONE],
+] as const)(
+  "a computer's list of threads draws its rows as upstream has them (a %s window)",
+  async (width, size) => {
+    const { rows, asUpstream } = await openThreadRows(size, false);
+    if (width === "wide") return expect(rows.map(drawnOf)).toEqual(asUpstream);
+    await openSidebarSheet();
+    await restingSheet();
+    const sheet = openedSheet()!;
+    expect(rows.every((row) => sheet.contains(row))).toBe(true);
+    expect(rows.map(drawnOf)).toEqual(asUpstream);
+    // And the grain is the sheet's own, as upstream's class gives it.
+    expect(getComputedStyle(sheet).backgroundImage).toContain("feTurbulence");
+    expect(getComputedStyle(sheet.parentElement!).backgroundImage).toBe("none");
+  },
+);
+
+// What the rule in forkTouch.css is for, and that a paint is counted at all. Once this browser no
+// longer paints the sheet here, that rule can go.
+it("with the grain as the sheet's own variable, a finger's moves paint the threads anew", async () => {
+  await using _open = await openMessageBox();
+  using styles = new DisposableStack();
+  const asUpstream = document.head.appendChild(document.createElement("style"));
+  styles.defer(() => asUpstream.remove());
+  asUpstream.textContent =
+    '[data-slot="sheet-viewport"] > .surface-grain { background-image: var(--surface-grain) }';
+  await using finger = await pullingFinger("threads", "open");
+  const sheet = await vi.waitFor(() => {
+    expect(openedSheet()).not.toBeNull();
+    return openedSheet()!;
+  });
+  expect(await paintsOf(sheet, finger.moves)).toBeGreaterThan(3);
+});
 
 it("a swiped panel that closes takes no focus back from where it has gone meanwhile", async () => {
   await using open = await openMessageBox();

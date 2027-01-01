@@ -144,10 +144,11 @@ function isTaken(event: ReactTouchEvent<HTMLElement>): boolean {
 /**
  * What dims the page behind a sheet on a touch screen: the strength sheet.tsx gives its backdrop, which
  * Base UI draws for no sheet here (each is nested in the page's own dialog root). No blur: it would be
- * drawn anew at every frame the sheet moves.
+ * drawn anew at every frame the sheet moves. A layer of its own (`will-change`), or each step of its
+ * fade draws the whole screen again; none while its sheet rests closed, where it has no box.
  */
 const DIM_CLASS =
-  "pointer-events-none absolute inset-0 bg-background/60 opacity-0 in-data-open:opacity-100";
+  "pointer-events-none absolute inset-0 bg-background/60 opacity-0 will-change-[opacity] in-data-open:opacity-100";
 
 function SwipeViewport(props: Drawer.Viewport.Props) {
   const side = use(SwipeSideContext);

@@ -22,6 +22,8 @@ export interface ForkFakeThread extends FakeThread {
   readonly lastSentAt?: string;
   /** Fork (The Messages tab): the run at work, as its shell says. */
   readonly atWork?: RunId;
+  /** Fork (Tundra on the phone): its thread group, whose rows are drawn as an outline where groups are on. */
+  readonly inGroup?: string;
 }
 
 /** The parts of a thread's shell that a fork fixture sets, over upstream's. */
@@ -35,6 +37,7 @@ export function forkShellOf(
     | "creationSource"
     | "projectId"
     | "branch"
+    | "group"
     | "pendingRuntimeRequest"
     | "status"
     | "latestUserAuthoredMessageAt"
@@ -52,6 +55,7 @@ export function forkShellOf(
     ...(thread.lastSentAt
       ? { latestUserAuthoredMessageAt: DateTime.makeUnsafe(thread.lastSentAt) }
       : {}),
+    ...(thread.inGroup ? { group: { id: thread.inGroup, name: thread.inGroup } } : {}),
   };
   if (thread.delegateOf) {
     const request = thread.runtimeRequests?.[0];
