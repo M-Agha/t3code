@@ -1,0 +1,58 @@
+// Fork (Own messages): FORK.md, "Own messages".
+import { MessageId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import { expect, it } from "vite-plus/test";
+
+import { isOwnMessage, pointedIndex, stepItem } from "./ownMessages";
+
+const sent = { id: MessageId.make("made"), role: "user", text: "Go with your pick" };
+
+it.each([
+  // An answer given in the Tracker goes out as a typed message does.
+  ["typed here, or an answer from the Tracker", { createdBy: "user", creationSource: "web" }, true],
+  ["typed on a phone", { createdBy: "user", creationSource: "mobile" }, true],
+  ["not yet confirmed by the server", {}, true],
+  ["a steer", { createdBy: "user", creationSource: "web", inputIntent: "steer" }, true],
+  ["queued", { createdBy: "user", creationSource: "web", inputIntent: "queue" }, true],
+  ["another thread's agent", { createdBy: "agent", creationSource: "mcp" }, false],
+  ["T3 Code's own", { createdBy: "agent", creationSource: "server" }, false],
+  ["a workflow step's prompt", { createdBy: "system", creationSource: "server" }, false],
+  ["an automation", { createdBy: "user", scheduledTaskId: ScheduledTaskId.make("daily") }, false],
+  ["a guest", { createdBy: "user", context: { guest: { name: "Robin", text: "Hi" } } }, false],
+] as const)("knows whose a message is: %s", (_, fields, isOwn) => {
+  expect(isOwnMessage({ ...sent, ...fields } as Parameters<typeof isOwnMessage>[0])).toBe(isOwn);
+});
+
+const itemsOf = (count: number, own: ReadonlyArray<number>) =>
+  Array.from({ length: count }, (_, index) => ({
+    id: `row-${index}`,
+    rowIndex: index,
+    userText: null,
+    assistantText: null,
+    isOwn: own.includes(index),
+  }));
+
+it("steps from one of the owner's messages to the next, past the others", () => {
+  const items = itemsOf(10, [2, 7]);
+  expect(stepItem(items, 2, 1)?.id).toBe("row-7");
+  expect(stepItem(items, 5, -1)?.id).toBe("row-2");
+  expect(stepItem(items, 2, -1)).toBeNull();
+  expect(stepItem(items, 7, 1)).toBeNull();
+});
+
+it("steps one message at a time in a thread without any of the owner's", () => {
+  const items = itemsOf(3, []);
+  expect(stepItem(items, 1, 1)?.id).toBe("row-2");
+  expect(stepItem(items, 1, -1)?.id).toBe("row-0");
+  expect(stepItem(items, 0, -1)).toBeNull();
+});
+
+it("takes the nearest of the owner's messages on the line under the pointer, and on no other line", () => {
+  // 41 messages on 5 lines: 5 to 14 share the second.
+  const items = itemsOf(41, [6, 13, 20]);
+  expect(pointedIndex(items, 8, 5)).toBe(6);
+  expect(pointedIndex(items, 11, 5)).toBe(13);
+  expect(pointedIndex(items, 13, 5)).toBe(13);
+  expect(pointedIndex(items, 2, 5), "a grey line").toBe(2);
+  expect(pointedIndex(items, 30, 5), "a grey line").toBe(30);
+  expect(pointedIndex(items, null, 5)).toBeNull();
+});

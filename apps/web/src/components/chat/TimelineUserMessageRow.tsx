@@ -73,6 +73,7 @@ import {
 import { GuestMessageName, guestBubbleClassName } from "./guestMessageStyle";
 import { MessageCopyButton } from "./MessageCopyButton";
 import { PinMessageButton } from "./ThreadPinned";
+import { messageRowClassName } from "./ownMessages";
 import { promptLinkFor } from "../promptLinks/copyPromptLink";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 import { formatBytes } from "../../lib/formatBytes";
@@ -1195,7 +1196,11 @@ function UserTimelineRow({
     ) : null;
   return (
     <div
-      className="group @container flex flex-col items-end gap-1"
+      // Fork (Own messages).
+      className={cn(
+        "group @container flex flex-col items-end gap-1",
+        messageRowClassName(row.message, userMessage.attribution, expanded),
+      )}
       data-user-message-attribution={folded ? "agent" : undefined}
     >
       {userMessage.attribution === "t3code" ? (

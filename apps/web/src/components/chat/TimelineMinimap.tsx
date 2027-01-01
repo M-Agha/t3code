@@ -25,6 +25,7 @@ import {
   resolveTimelineMinimapTopPercent,
   TIMELINE_MINIMAP_MIN_ITEMS,
 } from "./MessagesTimeline.logic";
+import { ownLineClassName, pointedIndex, stepItem } from "./ownMessages";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "~/lib/utils";
 import { observeResize } from "~/lib/observeResize";
@@ -138,10 +139,11 @@ export function TimelineMinimap({
       : resolveTimelineMinimapTopPercent(resolvedActiveIndex, items.length);
   const resolvedCurrentIndex =
     currentIndex !== null && currentIndex >= 0 && currentIndex < items.length ? currentIndex : null;
+  // Fork (Own messages): a step stops at the owner's own.
   const previousItem =
-    resolvedCurrentIndex === null ? null : (items[resolvedCurrentIndex - 1] ?? null);
+    resolvedCurrentIndex === null ? null : stepItem(items, resolvedCurrentIndex, -1);
   const nextItem =
-    resolvedCurrentIndex === null || atEnd ? null : (items[resolvedCurrentIndex + 1] ?? null);
+    resolvedCurrentIndex === null || atEnd ? null : stepItem(items, resolvedCurrentIndex, 1);
   // A focused button that becomes disabled loses focus without a blur event.
   if (
     (focus?.control === "previous" && previousItem === null) ||
@@ -170,12 +172,13 @@ export function TimelineMinimap({
 
   const resolveActiveIndexFromPointer = (event: MouseEvent<HTMLElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
-    return resolveTimelineMinimapIndexFromPointer({
+    const index = resolveTimelineMinimapIndexFromPointer({
       itemCount: items.length,
       railTop: rect.top,
       railHeight: rect.height,
       pointerY: event.clientY,
     });
+    return pointedIndex(items, index, markCount); // Fork (Own messages).
   };
 
   const updateActiveIndexFromPointer = (event: MouseEvent<HTMLElement>) => {
@@ -374,6 +377,7 @@ export function TimelineMinimap({
                       : activeDistance === 2
                         ? "scale-x-[0.417]"
                         : "scale-x-[0.333]",
+                  ownLineClassName(markItems, activeDistance), // Fork (Own messages).
                 )}
                 data-in-view="false"
                 data-minimap-strip

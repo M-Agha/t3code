@@ -338,6 +338,7 @@ reasons are the ones they accepted.
 | `(fork) measure: recordings with a stamp before its frame, another thread and a half-busy wait`       | Before a change goes out      |
 | `(fork) measure: a push sees the trace, the clock and the kind of gesture of a real run`              | Before a change goes out      |
 | `(fork) measure: a push asks whether the screen drew, not how much of it in time`                     | Before a change goes out      |
+| `(fork) own messages: yours in the accent, other agents' as grey lines, and the rail steps to yours`  | Own messages                  |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -5324,6 +5325,45 @@ and shows and hides them the same way (the owner, 2026-12-30: "Let's put the opt
   Navigation entries by our own"; the buttons themselves in `ChatView.fork.browser.test.tsx` ("Tundra on the
   phone").
 
+### Own messages
+
+The owner's own messages are found at a glance in a thread where other threads' agents write most of them (the
+owner, 2026-12-31: "Sometimes I find it hard to find my messages from messages from other threads!").
+
+- **One module holds it** (`apps/web/src/components/chat/ownMessages.ts`): who a message is from, the classes of
+  its row, the steps and the pointer on the rail, and the classes of a line.
+- **Whose a message is** comes from upstream's `resolveUserMessagePresentation`: no attribution means the
+  owner's, whichever device it was typed on, queued, a steer, an answer from the Tracker, or not yet confirmed
+  by the server. One exception: a workflow step's prompt (`createdBy: "system"`) has none either, and keeps
+  upstream's bubble and a grey line.
+- **The bubble** is the theme's `--primary`, a fifth of it in `--message-surface`. No theme solves its link, muted
+  and chip colours against that mix, so on it they take the message's text colour, and links an underline. File
+  cards take the same surface; a message of media alone has no bubble, and so no accent.
+- **Another agent's message, folded,** is a grey line without a bubble. Opened, it is upstream's bubble. With a
+  finger the line is as tall as before, so it is as easy to hit. Guests, automations and T3 Code's own stay
+  upstream's.
+- **The rail's lines** (`TimelineMinimap.tsx`) are in the accent and longer where one of the messages a line
+  stands for is the owner's, and the pointer there means the nearest of those. They are 14 px long: a longer one
+  touches the text beside the narrowest gutter that shows the rail. Only transform and opacity move, as
+  upstream's.
+- **The arrows beside the rail and `thread.previousTurn` / `thread.nextTurn`** go from one of the owner's to the
+  next; in a thread without any, from message to message. They know the loaded messages only: above the first
+  of the owner's among those the up arrow is off, and scrolling up loads more. The focused rail's own arrow
+  keys still go through every message.
+- **Seams in upstream files:** `TimelineMinimap.tsx` (the import, the two steps, what the
+  pointer means, a line's classes), `TimelineUserMessageRow.tsx` (the import, the row's classes), `timelineMinimapItems.ts` (the
+  import, the field `isOwn` and its value).
+- **Where the lines stand matters:** the import after `./MessagesTimeline.logic`, and the pointer read once in
+  `resolveActiveIndexFromPointer`. Beside `observeResize` and at the click the same edits made seven more
+  replayed conflicts.
+- **After a merge, check** that a message's surfaces are still `bg-message` and a folded agent's row still has its
+  `button.py-2` and `.text-sm`, which the classes name; that the strip's shortest scale is still a third; and
+  that `resolveUserMessagePresentation` has no new sender without an attribution (the table in
+  `ownMessages.fork.test.ts` lists them).
+- **Tests:** `ownMessages.fork.test.ts` (whose a message is, the steps, the pointer) and
+  `ownMessages.fork.browser.test.tsx` (the contrast of all on the bubble in every built-in theme, the grey line
+  and its one tap, the rail).
+
 ### The use counter
 
 The owner decides which of the fork's features go, and most leave a trace to count (a row, an event, a
@@ -5908,6 +5948,9 @@ it fails instead. The steps below are what the script encodes and what stays a p
        `apps/web/src/components/chat/TimelineUserMessageRow.tsx`,
        `apps/web/src/components/chat/AssistantCitationSource.tsx` (one line) and
        `apps/web/src/components/chat/MessagesTimeline.tsx`.
+     - Own messages (its section): `apps/web/src/components/chat/TimelineMinimap.tsx`,
+       `apps/web/src/components/chat/TimelineUserMessageRow.tsx` and
+       `apps/web/src/components/chat/timelineMinimapItems.ts`.
      - Tracker rows on a handoff (its section, "Seams in upstream files"):
        `packages/contracts/src/environment.ts`, `packages/contracts/src/orchestratorMcp.ts`,
        `apps/server/src/environment/ServerEnvironment.ts`,

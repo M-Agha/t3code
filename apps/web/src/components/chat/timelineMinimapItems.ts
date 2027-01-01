@@ -17,6 +17,7 @@ import { renderCodexDirectivesForCopy } from "~/markdown/markdownText";
 import { isEscapedAlertQuote, isMarkdownHardBreak, markdownTree } from "~/markdown/wordsHast";
 
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
+import { isOwnMessage } from "./ownMessages";
 
 export type KnowsModel = (instanceId: string, model: string) => boolean;
 
@@ -38,6 +39,8 @@ export interface TimelineMinimapItem {
   readonly rowIndex: number;
   readonly userText: string | null;
   readonly assistantText: string | null;
+  /** Fork (Own messages). */
+  readonly isOwn?: boolean;
 }
 
 export function deriveTimelineMinimapItems(
@@ -55,6 +58,7 @@ export function deriveTimelineMinimapItems(
       rowIndex: index,
       userText: isAttachmentOnlyBootstrapPrompt(row.message.text) ? "" : row.message.text,
       assistantText: resolveFinalAssistantTextForTurn(rows, index),
+      isOwn: isOwnMessage(row.message), // Fork (Own messages).
     });
   }
   return items;
