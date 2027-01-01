@@ -5363,7 +5363,9 @@ owner, 2026-12-31: "Sometimes I find it hard to find my messages from messages f
   above, and a step at once).
 - **Where the lines stand matters:** the import after `./MessagesTimeline.logic`, and the pointer read once in
   `resolveActiveIndexFromPointer`. Beside `observeResize` and at the click the same edits made seven more
-  replayed conflicts.
+  replayed conflicts. With git alone seven are left, and `CEILING` (`scripts/fork/surface.ts`) was raised for them,
+  568 to 575 (2027-01-01, on 7085): the next step's line and a line's classes in `TimelineMinimap.tsx` stand among
+  lines upstream changed since those Nightlies. Mergiraf merges all seven, so its count stayed 271.
 - **After a merge, check** that a message's surfaces are still `bg-message` and a folded agent's row still has its
   `button.py-2` and `.text-sm`, which the classes name; that the strip's shortest scale is still a third; and
   that `resolveUserMessagePresentation` has no new sender without an attribution (the table in
