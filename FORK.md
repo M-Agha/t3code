@@ -340,6 +340,7 @@ reasons are the ones they accepted.
 | `(fork) measure: a push asks whether the screen drew, not how much of it in time`                     | Before a change goes out      |
 | `(fork) own messages: yours in the accent, other agents' as grey lines, and the rail steps to yours`  | Own messages                  |
 | `(fork) own messages: the up arrow goes on past what is loaded`                                       | Own messages                  |
+| `(fork) own messages: the ring, the line under the pointer and the line for a finger have a test`     | Own messages                  |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -5371,8 +5372,9 @@ owner, 2026-12-31: "Sometimes I find it hard to find my messages from messages f
   that `resolveUserMessagePresentation` has no new sender without an attribution (the table in
   `ownMessages.fork.test.ts` lists them).
 - **Tests:** `ownMessages.fork.test.ts` (whose a message is, the steps, the pointer) and
-  `ownMessages.fork.browser.test.tsx` (the contrast of all on the bubble in every built-in theme, the grey line
-  and its one tap, the rail); `ChatView.fork.browser.test.tsx`, "the up arrow goes on past what is loaded, …".
+  `ownMessages.fork.browser.test.tsx` (the contrast of all on the bubble and its ring in every built-in
+  theme, the grey line, its one tap and its height for a finger, the rail and a line's length under the
+  pointer); `ChatView.fork.browser.test.tsx`, "the up arrow goes on past what is loaded, …".
 
 ### The use counter
 

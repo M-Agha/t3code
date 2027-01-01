@@ -15,6 +15,7 @@ import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import "~/index.css";
 import { applyThemePalette, type ThemePreference } from "~/themePalette";
 import { act, render } from "../../../test/render";
+import { emulateDevice, PHONE } from "../../../test/touchDevice";
 import { MessagesTimeline } from "./MessagesTimeline";
 import { TimelineMinimap } from "./TimelineMinimap";
 
@@ -151,6 +152,14 @@ const paint = (token: string, element: Element) => {
   return backgroundColor;
 };
 
+/** The colour of the one-pixel ring inside `element`'s edge. */
+const ringOf = (element: Element) => {
+  const { boxShadow } = getComputedStyle(element);
+  const colour = /([a-z]+\([^()]*\)) 0px 0px 0px 1px inset/.exec(boxShadow)?.[1];
+  if (!colour) throw new Error(`No ring in "${boxShadow}"`);
+  return rgba(colour);
+};
+
 const THEMES: ReadonlyArray<ThemePreference> = [
   "system",
   "t3-chat",
@@ -206,6 +215,12 @@ it("the owner's bubble is the accent in the message surface, and all on it is re
       const accent = rgba(paint("--primary", document.body));
       for (const at of [0, 1, 2] as const)
         expect(Math.abs(ground[at] - (accent[at] * 0.2 + plain[at] * 0.8)), where).toBeLessThan(2);
+      for (const surface of surfaces) {
+        const ring = ringOf(surface);
+        expect(ring[3], where).toBeCloseTo(0.55, 2);
+        for (const at of [0, 1, 2] as const)
+          expect(Math.abs(ring[at] - accent[at]), where).toBeLessThan(3);
+      }
       expect(getComputedStyle(chip).color, where).toBe(getComputedStyle(bubble).color);
       expect(rgba(getComputedStyle(block).backgroundColor), where).toEqual(
         rgba(paint("--code-background", document.body)),
@@ -268,6 +283,24 @@ it("another agent's message is a grey line that one tap opens to its bubble; the
   ]);
 });
 
+it("another agent's line is low for a mouse, and for a finger as tall as the bubble it was", async () => {
+  await using screen = await renderTimeline([
+    message("agent", "Tests are green\n\nAll of them.", AGENT),
+    message("task", "Triage the inbox\n\nAll of it.", {
+      scheduledTaskId: ScheduledTaskId.make("daily"),
+    }),
+    message("last", "Another of the owner's"),
+  ]);
+  const heightOf = (text: string) =>
+    screen.bubbleOf(text).querySelector("button[aria-expanded]")!.getBoundingClientRect().height;
+  // A bubble of the same make that stayed one, folded too. The line's letters are a little smaller.
+  // A runner without a mouse reports no fine pointer.
+  expect(heightOf("Tests are") < 24).toBe(matchMedia("(pointer: fine)").matches);
+  expect(heightOf("Triage")).toBeGreaterThan(32);
+  await using _finger = await emulateDevice(PHONE);
+  expect(heightOf("Tests are")).toBeGreaterThan(heightOf("Triage") - 2);
+});
+
 it("the lines of the owner's messages are longer, move only as the others do, and take the pointer and the arrows", async () => {
   const onSelect = vi.fn();
   // More messages than the rail has lines, so neighbours share one.
@@ -317,6 +350,21 @@ it("the lines of the owner's messages are longer, move only as the others do, an
     const { top, height } = rail.getBoundingClientRect();
     return { bubbles: true, detail: 1, clientY: top + (height * index) / (items.length - 1) };
   };
+  // Under the pointer, and one line away from it, a line of the owner's is as long as any other.
+  const lengthsAt = async (line: number) => {
+    const message = (line * (items.length - 1)) / (lines().length - 1);
+    await act(() => rail.dispatchEvent(new MouseEvent("mousemove", at(message))));
+    settle();
+    return [lines()[line]!, lines()[line + 1]!].map((one) =>
+      Math.round(one.getBoundingClientRect().width),
+    );
+  };
+  const ownAt = lines().indexOf(own);
+  const grown = await lengthsAt(2);
+  expect(grown).toEqual([24, 16]);
+  expect(await lengthsAt(ownAt)).toEqual(grown);
+  expect(await lengthsAt(ownAt - 1)).toEqual(grown);
+
   // Message 102 shares its line with the owner's 103.
   await act(() => rail.dispatchEvent(new MouseEvent("mousemove", at(102))));
   expect(rail.getAttribute("aria-label")).toBe("Jump to message: Prompt 103");
