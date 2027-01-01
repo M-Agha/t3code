@@ -556,7 +556,8 @@ it.effect("carries the whole question and its choices, readable by the device al
       });
       expect(delivery?.claims).toEqual({
         aud: "https://fcm.googleapis.com",
-        exp: expect.any(Number),
+        // Half a day from when it was sent: Apple and Google answer 403 past 24 hours.
+        exp: (T0 + PhoneAlerts.QUESTION_SETTLE_MS) / 1000 + 12 * 60 * 60,
         sub: "mailto:alerts@example.com",
       });
       for (const secret of [

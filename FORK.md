@@ -246,6 +246,7 @@ reasons are the ones they accepted.
 | `(fork) alerts: a device looks for a new alerts worker each time Tundra opens`                        | Phone alerts                  |
 | `(fork) alerts: a look for a new worker that fails is logged, and the marks are smaller`              | Phone alerts                  |
 | `(fork) alerts: an iPad gets its alerts, as Apple takes the contact they now carry`                   | Phone alerts                  |
+| `(fork) alerts: a token that ends too late for Apple fails a test`                                    | Phone alerts                  |
 | `(fork) tests: a first click on a slow runner has five seconds to be heard, not one`                  | Tundra on the phone           |
 | `(fork) phone: the question card's head is one row, as T3's own question's`                           | Tundra on the phone           |
 | `(fork) tests: the card's key case waits for the message box to take the focus before it moves it`    | Questions and decisions       |
@@ -4761,7 +4762,7 @@ needless one the second.
   one. RFC 8292 §2.1 makes it optional (a `mailto:` or `https:` URI). It was
   `mailto:alerts@tundra.invalid` until the owner's first iPad got no alert (2027-01-01): Apple
   answers 403 `BadJwtToken` to `.invalid`, `.test` and `localhost`, and takes `example.com`;
-  Google's two hosts take all of them. The tests' stand-in for Apple's service now refuses what Apple does.
+  Google's two hosts take all of them. The tests' stand-in for Apple's service refuses those contacts too.
 - **Answers:** 2xx sent; 404 and 410 gone (the row goes); 403 refused: the rows made with another
   server key go (the push service will never take them), one made with this key stays and is
   logged; a network error, a 10 s timeout, 429 or 5xx is tried again after 2, 4, 8, 16 and 32 s
@@ -4977,8 +4978,10 @@ needless one the second.
   shows" (the real chat and the app's own presence); `serviceWorker.test.ts` (the real
   `sw.js`, each kind's mark included, in full Chromium with
   `--disable-features=NativeNotifications,SystemNotifications`, without which Chrome on macOS posts each alert to the system's Notification Center).
-- **Only a real device shows:** FCM, `jmt17.google.com` and APNs accepting the token and `sub`, the
-  iPad's permission prompt from the Home Screen app, the mark in Android's status bar, a tap opening Tundra with no window open, and
+- **Whether a push service takes the token** is asked without a device: POST to its host with
+  throwaway keys and a made-up address. Apple answers 400 `BadWebPushToken` and Google 410 once the
+  token is good, 403 before.
+- **Only a real device shows:** the iPad's permission prompt from the Home Screen app, the mark in Android's status bar, a tap opening Tundra with no window open, and
   delivery while the phone dozes.
 - **Seams in upstream files:** `ws.ts` (the service, and `phoneAlertsWsHandlers`, which `layerWsRpc` spreads), `server.ts` (the layer,
   merged with ThreadDecisions', and the listener), `RpcInstrumentation.ts`, `rpc.ts`,

@@ -88,8 +88,9 @@ const verifyVapid = (authorization: string) => {
 };
 
 /**
- * Whether Apple takes a contact: what web.push.apple.com answered on 2027-01-01, `BadJwtToken` to
- * each that this refuses. Google's two hosts take any.
+ * Whether Apple takes a contact: web.push.apple.com answered `BadJwtToken` to these hosts on
+ * 2027-01-01. Only a bare host was asked about, so any other form is refused here unmeasured.
+ * Google's two hosts take any.
  */
 const appleTakes = (sub: string) =>
   /^(?:mailto:[^@]+@|https:\/\/)[\w.-]+$/.test(sub) &&
