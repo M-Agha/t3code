@@ -5376,13 +5376,13 @@ owner, 2026-12-31: "Sometimes I find it hard to find my messages from messages f
 - **Many messages on one line:** with about 2,000 loaded, a line stands for some 17, and where one in ten is the
   owner's most lines are in the accent. Left so: it takes many pages to get there, and the arrows still stop at
   theirs alone.
-- **What it costs** (2027-01-01, before down went first to a message that has only come into view, and to be
-  measured again on a quiet Mac; `scripts/fork/measure.ts`'s build, 2,000 user rows, the processor slowed four times;
-  lowest of the rounds, before and after): scrolling takes 18.8 and 20.8 ms of the page's thread a frame on a
-  desktop, 15.1 and 15.0 on a phone, so both were past 8.3 ms before. In pairs the desktop is 4.1 % slower at the
-  median, where the same build twice differs by 0.8 %: small, seen in three runs, its cause not found (neither the
-  ring nor `:has()`). The chat first appears in 2.7 s before and after, on a phone in 3.0 and 2.9. No test holds
-  this: it is the browser's own work on classes, which only a clock sees.
+- **What it costs** (2027-01-01, on a quiet Mac; `scripts/fork/measure.ts`'s build, 2,000 user rows, one in ten the
+  owner's, the processor slowed four times, in turns with the build before and with a copy of that one): scrolling
+  takes 3 % more of the page's thread on a desktop (100 rounds, 95 in 100: 1.4 to 5.4) and 5 to 7 % more on a phone's
+  screen (50 rounds, 2.9 to 8.0), about half a millisecond of a frame: 18.5 and 19.0 ms, 14.4 and 15.0. The same
+  build twice differs by -0.4 and 1.5 %, and may be 0. The chat first appears as soon as before (2.5 s, on a phone
+  too). Seen in four runs, its cause not found (neither the ring nor `:has()`). No test holds this: it is the
+  browser's own work on classes, which only a clock sees.
 - **Seams in upstream files:** `TimelineMinimap.tsx` (the import, the whole index of the place, the two steps,
   what the pointer means, a line's classes), `TimelineUserMessageRow.tsx` (the import, the row's
   classes), `timelineMinimapItems.ts` (the import, the two fields, the argument and the two values),
