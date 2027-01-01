@@ -397,6 +397,7 @@ reasons are the ones they accepted.
 | `(fork) overnight: what checks a merge is a rule, and a test holds it to every Vitest config`         | Merging upstream              |
 | `(fork) overnight: a loss is read whole, and two names for one do not end the night`                  | Merging upstream              |
 | `(fork) overnight: an edit that git was told to hide is in no build, and stops no later night`        | Merging upstream              |
+| `(fork) overnight: a night ends where something else landed meanwhile, and takes one merge alone`     | Merging upstream              |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -6859,8 +6860,9 @@ call of `scripts/fork/overnight.ts`. The second is `scripts/fork/morning.ts`, ru
   `gate.ts`, and the ceiling) ends the night. So does what it gives up with `--dropped`, as the owner decides
   on that, but for two kinds that both reviewers must agree with: a job of GitHub's, and a file or a test in
   one that upstream has and the fork never changed. What the gate cannot place is the owner's.
-  `join` refuses what the gate could not see: a change to fork/main before the merge, what others landed
-  since merged other than git merges it, and reviewed commits that a mend made anew.
+  `join` takes one history alone: the Nightly merged once into the fork/main that the night began on, plain
+  commits after it, and every reviewed commit still among them. Where something else landed on fork/main
+  meanwhile, the night ends and merges nothing of it, and the next one starts from it.
   `CHECKS` has each file that a Vitest config runs before its tests, and gate.test.ts fails at one that it
   lacks: a Nightly that brings one ends the night, and a session by day adds it.
   No script watches tests, the scripts that only build the app, `package.json` files,

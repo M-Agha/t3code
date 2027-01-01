@@ -174,7 +174,7 @@ const mergeBrief = ({ target, branch }: Night, night: string) =>
     "",
     "In these points the night differs from FORK.md:",
     `- The branch of step 5 is \`${branch}\`: \`git push origin HEAD:refs/heads/${branch}\`. It is the only ref you push, by a plain push on top of what is there, and it stays: the push of fork/main that \`verify\` ends with, and the end of the branch in FORK.md, are the night's.`,
-    "- Your first commit is the merge, and your fixes come after it. If fork/main moves on GitHub meanwhile, the night takes that in after you.",
+    "- Your first commit is the merge, and your fixes come after it as plain commits: the night takes no second merge. If fork/main moves on GitHub meanwhile, leave that alone and end there: the outcome is failed, and `why` is: something else landed in Tundra during the night; the next night starts from it.",
     `- What checks the merge stays as the two sides have it: ${CHECKS}. Yours to change in there are the \`.test.ts\` files, and the lines \`base\`, \`mergiraf\` and \`git\` of \`CEILING\` in \`scripts/fork/surface.ts\`, which at your last commit are exactly what \`surface\` counts. Where one of the others has to change, the outcome is failed.`,
     "- Steps 6 and 7, the build, the install and the reviews are the night's.",
     `- Heavy commands (vp i, surface, verify, a test run) go one at a time through \`${LEASE} <command>\`, and none starts from 03:25 to 03:36 or from 06:25 to 06:36.`,

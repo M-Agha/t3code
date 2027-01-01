@@ -236,21 +236,7 @@ interface Upgraded {
   readonly dropped?: ReadonlyArray<{ readonly name: string; readonly why: string }>;
   readonly thread?: string;
 }
-/**
- * Whether git makes each merge that came after the target's, and is not on fork/main, just so. What a hand
- * left out there nobody would name: `verify` compares with what went before the target's merge.
- */
-const areGits = (merged: string): boolean =>
-  git("rev-list", "--merges", "--parents", "HEAD", "--not", merged, FORK_MAIN)
-    .split("\n")
-    .filter((line) => line !== "")
-    .every((line) => {
-      const [merge, ...parents] = line.split(" ");
-      // Where the parents conflict it prints more than the tree.
-      const { stdout } = inClone(["merge-tree", "--write-tree", ...parents]);
-      return stdout.trim() === git("rev-parse", `${merge}^{tree}`);
-    });
-/** Takes in what the agent left, on top of what others landed since; the gate then judges it. */
+/** Takes in what the agent left, if fork/main is still where the night began; the gate then judges it. */
 const join = (input: string): void => {
   const { outcome, why, question, dropped = [], thread }: Upgraded = JSON.parse(input);
   tell(`The merge's agent was set to ${modelOf(thread)}.`);
@@ -259,36 +245,26 @@ const join = (input: string): void => {
       plain(why),
       outcome === "owner" ? plain(question ?? "what the line above says") : undefined,
     );
-  // This step's own merge, cut off; or the agent's of the same, which is made below as well.
-  const half = read(CLONE, ".git/MERGE_HEAD");
-  if (half !== "" && isIn(half, FORK_MAIN)) git("merge", "--abort");
   if (git("status", "--porcelain") !== "" || read(CLONE, ".git/MERGE_HEAD") !== "")
     hold("its agent left work that is in no commit");
-  const { target } = upgradeOf();
-  const merged = mergeOf(git("rev-parse", `${target}^{commit}`))?.[0] ?? null;
-  if (merged === null) return hold(`its agent left no merge of ${target}`);
+  const { target, start } = upgradeOf();
+  const upstream = git("rev-parse", `${target}^{commit}`);
+  const [merged, ...parents] = mergeOf(upstream) ?? [];
+  if (merged === undefined) return hold(`its agent left no merge of ${target}`);
   const there = forkMain();
   refuseEarly(merged, there);
-  if (isIn(target, FORK_MAIN)) hold(`someone else merged ${target} into fork/main meanwhile`);
-  // `verify` measures what was lost from there: what went before the merge, it would not see.
-  if (!isIn(`${merged}^1`, FORK_MAIN)) hold("its agent changed fork/main before the merge");
-  if (!areGits(merged))
-    hold("its agent merged by hand what others landed, which no check compares");
+  if (there !== start)
+    hold("something else landed in Tundra during the night; the next night starts from it");
+  // `verify` compares the two sides of one merge: what came in before it or by another, it would not see.
+  if (String(parents) !== String([start, upstream]))
+    hold(`its agent merged more than ${target}, or not into fork/main as it was`);
+  if (git("rev-list", "--merges", `${merged}..HEAD`) !== "")
+    hold(`its agent made another merge after that of ${target}, which no check compares`);
   if (made.gated !== undefined && !isIn(made.gated, "HEAD"))
     hold("its agent changed the commits that the reviews read");
-  if (!isIn(FORK_MAIN, "HEAD")) {
-    const message = "(fork) merge what fork/main got during the night";
-    if (inClone(["merge", "--quiet", "--no-ff", "-m", message, there]).status !== 0) {
-      git("merge", "--abort");
-      hold(
-        `fork/main moved to ${short(there)} during the night, and that conflicts with the merge`,
-      );
-    }
-  }
   const commit = git("rev-parse", "HEAD");
   if (commit === made.gated) hold("its agent mended nothing of what the reviews found");
   note({
-    start: there,
     merged,
     commit,
     dropped: { ...made.dropped, ...Object.fromEntries(dropped.map((one) => [one.name, one.why])) },

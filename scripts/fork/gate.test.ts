@@ -25,7 +25,8 @@ import { SAYS } from "./losses.ts";
 
 const BRANCH = "upgrade/7026-2027-01-05";
 const MERGED = { outcome: "merged", why: "", thread: "up" };
-const BY_HAND = "its agent merged by hand what others landed, which no check compares";
+const LANDED = "something else landed in Tundra during the night; the next night starts from it";
+const NOT_ALONE = `its agent merged more than ${TARGET}, or not into fork/main as it was`;
 type Night = ReturnType<typeof nightOf>;
 /** A night whose agent left its work in the clone. */
 const worked = (made: Record<string, unknown> = {}): Night => {
@@ -45,17 +46,6 @@ const commit = (one: Night, files: Record<string, string>, message = "more"): st
   one.git("add", "-A");
   one.git("commit", "-q", "--no-verify", "-m", message);
   return one.git("rev-parse", "HEAD");
-};
-/** Someone else's commit on fork/main, with files in it. */
-const someone = (one: Night, files: Record<string, string>): string => {
-  one.someone();
-  const other = NodePath.join(one.home, "other");
-  for (const [path, text] of Object.entries(files)) put(NodePath.join(other, path), text);
-  const git = gitIn(other);
-  git("add", "-A");
-  git("-c", "user.name=o", "-c", "user.email=o@o", "commit", "-q", "-m", "o");
-  git("push", "-q", "origin", `HEAD:${HEAD}`);
-  return git("rev-parse", "HEAD");
 };
 const join = (one: Night, given: Record<string, unknown> = {}) =>
   one.step("join", "06T02:00", { ...MERGED, ...given });
@@ -118,40 +108,34 @@ describe("join", () => {
         commit(one, { "fork.ts": "no more\n" });
         one.git("merge", "-q", "--no-ff", "-m", "merge", TARGET);
       },
-      "its agent changed fork/main before the merge",
+      NOT_ALONE,
     ],
     [
-      "what others landed left out by a second merge",
+      "a merge into an older fork/main",
       (one) => {
-        someone(one, { "b.test.ts": "theirs\n" });
-        one.git("fetch", "-q", "origin");
-        one.git("merge", "-q", "-s", "ours", "-m", "theirs too", "origin/fork/main");
+        one.git("reset", "-q", "--hard", `${commits.start}~1`);
+        one.git("merge", "-q", "--no-ff", "-m", "merge", TARGET);
       },
-      BY_HAND,
+      NOT_ALONE,
     ],
     [
-      "a conflict with what others landed settled by hand, and more landed since",
+      "a merge of the Nightly and something more",
       (one) => {
-        someone(one, { "fork.ts": "theirs\n" });
-        one.git("fetch", "-q", "origin");
-        one.git("merge", "-q", "-X", "ours", "-m", "theirs too", "origin/fork/main");
+        const more = one.git("commit-tree", `${TARGET}^{tree}`, "-p", commits.start, "-m", "more");
+        const parents = [commits.start, TARGET, more].flatMap((parent) => ["-p", parent]);
+        const merge = one.git("commit-tree", "HEAD^{tree}", ...parents, "-m", "merge");
+        one.git("reset", "-q", "--hard", merge);
+      },
+      NOT_ALONE,
+    ],
+    [
+      "another merge after the Nightly's",
+      (one) => {
+        const side = one.git("commit-tree", "HEAD^{tree}", "-p", "HEAD~1", "-m", "side");
+        one.git("merge", "-q", "--no-ff", "-m", "side too", side);
         commit(one, { "a.ts": "a fix\n" });
-        someone(one, { "c.ts": "theirs\n" });
       },
-      BY_HAND,
-    ],
-    [
-      "such a merge, brought in by one that git made",
-      (one) => {
-        const theirs = someone(one, { "b.test.ts": "theirs\n" });
-        one.git("fetch", "-q", "origin");
-        one.git("checkout", "-q", "--detach");
-        one.git("merge", "-q", "-s", "ours", "-m", "theirs too", theirs);
-        const byHand = one.git("rev-parse", "HEAD");
-        one.git("checkout", "-q", "-");
-        one.git("merge", "-q", "--no-ff", "-m", "both", byHand);
-      },
-      BY_HAND,
+      `its agent made another merge after that of ${TARGET}, which no check compares`,
     ],
     [
       "the commits that were reviewed made anew",
@@ -174,73 +158,34 @@ describe("join", () => {
     expect(said["commit"]).toBeUndefined();
   });
 
-  it("merges what others landed since, whether or not the agent did so itself", () => {
-    for (const isDone of [false, true]) {
-      const one = worked();
-      someone(one, { "theirs.ts": "theirs\n" });
-      // How others merged what they landed is theirs to say.
-      const other = gitIn(NodePath.join(one.home, "other"));
-      other("checkout", "-q", "-b", "side", "HEAD~1");
-      const as = ["-c", "user.name=o", "-c", "user.email=o@o"];
-      other(...as, "commit", "-q", "--allow-empty", "-m", "side");
-      other(...as, "merge", "-q", "-s", "ours", "-m", "by hand", "-");
-      other("push", "-q", "origin", `HEAD:${HEAD}`);
-      const theirs = other("rev-parse", "HEAD");
-      if (isDone) {
+  it.each<[string, (one: Night) => void]>([
+    ["something else", (one) => one.someone()],
+    [
+      "something that its agent then merged",
+      (one) => {
+        one.someone();
         one.git("fetch", "-q", "origin");
-        one.git("merge", "-q", "--no-ff", "-m", "theirs too", theirs);
-      }
-      const said = join(one);
-      expect(said).toMatchObject({ state: "running", start: theirs, merged: commits.merged });
-      expect(one.git("log", "-1", "--format=%H %P")).toBe(
-        `${String(said["commit"])} ${commits.commit} ${theirs}`,
-      );
-    }
-  });
-
-  it("makes its own merge anew where a kill left half of it", () => {
+        one.git("merge", "-q", "--no-ff", "-m", "theirs too", "origin/fork/main");
+      },
+    ],
+    [
+      "the same Nightly",
+      (one) => {
+        const parents = ["-p", commits.start, "-p", TARGET];
+        const theirs = one.git("commit-tree", `${TARGET}^{tree}`, ...parents, "-m", "theirs");
+        one.git("push", "-q", "--no-follow-tags", "origin", `${theirs}:${HEAD}`);
+      },
+    ],
+  ])("ends the night where %s landed since it began, and merges nothing of it", (_, land) => {
     const one = worked();
-    const theirs = someone(one, { "theirs.ts": "theirs\n" });
-    one.git("fetch", "-q", "origin");
-    one.git("merge", "-q", "--no-ff", "--no-commit", "origin/fork/main");
-    expect(join(one)).toMatchObject({ state: "running", start: theirs });
-    expect(one.git("log", "-1", "--format=%P")).toBe(`${commits.commit} ${theirs}`);
-  });
-
-  it("takes in an agent's merge that was made on what others landed", () => {
-    const one = worked();
-    const theirs = someone(one, { "theirs.ts": "theirs\n" });
-    one.git("fetch", "-q", "origin");
-    one.git("reset", "-q", "--hard", theirs);
-    one.git("merge", "-q", "--no-ff", "-m", "merge", TARGET);
-    const merged = one.git("rev-parse", "HEAD");
-    expect(join(one)).toMatchObject({ state: "running", start: theirs, merged, commit: merged });
-  });
-
-  it("ends the night where others landed what conflicts, and leaves no half of a merge", () => {
-    const one = worked();
-    const theirs = someone(one, { "fork.ts": "theirs\n" });
-    expect(join(one)).toMatchObject({
-      state: "held",
-      why: `fork/main moved to ${theirs.slice(0, 11)} during the night, and that conflicts with the merge`,
-    });
+    land(one);
+    const before = [one.git("rev-parse", "HEAD"), one.claim()];
+    expect(join(one)).toMatchObject({ state: "held", why: LANDED, start: commits.start });
+    expect([one.git("rev-parse", "HEAD"), one.claim()]).toEqual(before);
     expect(one.git("status", "--porcelain")).toBe("");
-    expect(one.git("rev-parse", "HEAD")).toBe(commits.commit);
   });
 
-  it("ends the night where fork/main has the Nightly already, and calls its own merge there unproven", () => {
-    const others = worked();
-    const tree = `${TARGET}^{tree}`;
-    const parents = ["-p", commits.start, "-p", TARGET];
-    const theirs = others.git("commit-tree", tree, ...parents, "-m", "theirs");
-    others.git("push", "-q", "--no-follow-tags", "origin", `${theirs}:${HEAD}`);
-    const claim = others.claim();
-    expect(join(others)).toMatchObject({
-      state: "held",
-      why: `someone else merged ${TARGET} into fork/main meanwhile`,
-    });
-    expect(others.claim()).toEqual(claim);
-
+  it("ends the night where fork/main has its own merge already, and calls that unproven", () => {
     const early = worked();
     early.git("push", "-q", "--no-follow-tags", "origin", `${commits.merged}:${HEAD}`);
     expect(join(early)).toMatchObject({
@@ -483,16 +428,6 @@ describe("the gate", () => {
       expect(gate(one)).toMatchObject({ ...HELD, why });
     }
     expect(ran(one).filter((line) => line.includes("verify"))).toEqual([]);
-  });
-
-  it("names what others landed as what may have moved the count, once `join` took it in", () => {
-    const one = worked();
-    one.put("surface", "total    12   8\n");
-    someone(one, { "theirs.ts": "theirs\n" });
-    expect(join(one)["state"]).toBe("running");
-    const why =
-      "scripts/fork/surface.ts records 8 and 11 conflicts with upstream, and 8 and 12 were counted. Others landed on fork/main during the night, which may have moved the count";
-    expect(gate(one)).toMatchObject({ ...HELD, why });
   });
 
   it("passes nothing where git cannot look for a conflict's marks", () => {

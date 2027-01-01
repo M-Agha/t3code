@@ -76,7 +76,7 @@ const leftMarks = (commit: string, ...sides: string[]): string[] => {
 const tool = (name: string, ...args: string[]) =>
   heavy(name, "node", "scripts/fork/upstream-sync.ts", name, ...args);
 /** The conflicts the fork has with upstream's Nightlies: what the tree records must be what is counted. */
-const requireCeiling = (commit: string, start: string, merged: string): string[] => {
+const requireCeiling = (commit: string, start: string): string[] => {
   const recorded = (ref: string) =>
     ["mergiraf", "git"].map((by) =>
       Number(new RegExp(`^  ${by}: (\\d+),$`, "m").exec(git("show", `${ref}:${SURFACE}`))?.[1]),
@@ -86,16 +86,10 @@ const requireCeiling = (commit: string, start: string, merged: string): string[]
     return hold(`the fork's conflicts with upstream could not be counted (${night}/surface.txt)`);
   const [now, was] = [recorded(commit), recorded(start)];
   const counted = [Number(byMergiraf), Number(byGit)];
-  if (String(now) !== String(counted)) {
-    // The merge's agent counted before `join` took in what others landed, and none comes after it.
-    const landed =
-      git("rev-parse", `${merged}^1`) === start
-        ? ""
-        : ". Others landed on fork/main during the night, which may have moved the count";
-    return hold(
-      `${SURFACE} records ${now.join(" and ")} conflicts with upstream, and ${counted.join(" and ")} were counted${landed}`,
+  if (String(now) !== String(counted))
+    hold(
+      `${SURFACE} records ${now.join(" and ")} conflicts with upstream, and ${counted.join(" and ")} were counted`,
     );
-  }
   return Number(now[0]) > Number(was[0])
     ? [`The fork's conflicts with upstream rose from ${was[0]} to ${now[0]}.`]
     : [];
@@ -209,7 +203,7 @@ export const gate = (): void => {
     hold(`the merge's dependencies did not install (${night}/dependencies.txt)`);
   // That made the hooks' folder anew, by the tool that the merge brings.
   requireHook(forkMain());
-  const rise = requireCeiling(commit, start, known(made.merged, "merge"));
+  const rise = requireCeiling(commit, start);
   const names = Object.keys(made.dropped ?? {}).flatMap((name) => ["--dropped", name]);
   const run = waitForGitHub(commit);
   let its = tool("verify", "--target", target, ...names);
