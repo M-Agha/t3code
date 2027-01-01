@@ -399,6 +399,7 @@ const io: Io = {
   },
 };
 
+const REFUSED = "This does not hold against the list:";
 /** Holds an agent's short version to the list: refused once, it is asked for again; then the list stands. */
 const checkAnswers = (): void => {
   for (const night of nightNames()) {
@@ -413,9 +414,8 @@ const checkAnswers = (): void => {
     }: Shown = JSON.parse(shown.stdout);
     const last = messages.at(-1);
     // What T3 took since the letter that asked: a message of these that it took late is noted, not sent again.
-    const letters = (morning.took ?? []).map(({ words }) => words);
     const since = messages.slice(
-      messages.findLastIndex(({ text }) => letters.includes(wordsOf(text))) + 1,
+      messages.findLastIndex(({ text }) => wordsOf(text) === asked.words) + 1,
     );
     // An archived thread takes no message, so its answer will not come: the list stands, unsaid.
     if (archived) {
@@ -424,6 +424,12 @@ const checkAnswers = (): void => {
     }
     // The thread waits for an answer of the owner's, and would take a message for it.
     if (pendingRequestCount > 0) continue;
+    // A refusal that T3 took late began the second asking, whatever the agent does by now: its 20 minutes
+    // run from this look.
+    if (asked.times === 1 && since.some(({ text }) => text.startsWith(REFUSED))) {
+      writeMorning(night, { ...morning, asked: { ...asked, times: 2, at: now } });
+      continue;
+    }
     const send = (text: string, next?: Morning["asked"]): void => {
       const holds = since.some((one) => one.text === text);
       if (holds || t3(["thread", "send", asked.thread, "-"], text).status === 0)
@@ -452,10 +458,11 @@ const checkAnswers = (): void => {
     else if (runtimeMode !== "approval-required")
       missing("the agent's did not hold against the list, and this thread is not on Supervised.");
     else if (asked.times === 1)
-      send(
-        `This does not hold against the list:\n\n${stderr.trim()}\n\nSend the short version again, whole and alone.`,
-        { ...asked, times: 2, at: now },
-      );
+      send(`${REFUSED}\n\n${stderr.trim()}\n\nSend the short version again, whole and alone.`, {
+        ...asked,
+        times: 2,
+        at: now,
+      });
     else missing("the agent's did not hold against the list at the second look.");
   }
 };

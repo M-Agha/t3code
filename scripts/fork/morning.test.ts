@@ -483,15 +483,16 @@ it("sends the agent's short version back once, and says at last that there is no
   ]);
 });
 
+/** What `thread show` prints of the night's thread: its messages, each by its role. */
+const thread = (of: Mac, ...messages: ReadonlyArray<readonly [role: string, text: string]>) =>
+  put(
+    NodePath.join(of.home, "show-th1.json"),
+    JSON.stringify({
+      thread: { ...THREAD, activeRunId: null },
+      messages: messages.map(([role, text]) => ({ role, text })),
+    }),
+  );
 it("notes a message on the short version that T3 took without an answer in time, and sends it no second time", () => {
-  const thread = (of: Mac, ...messages: ReadonlyArray<readonly [role: string, text: string]>) =>
-    put(
-      NodePath.join(of.home, "show-th1.json"),
-      JSON.stringify({
-        thread: { ...THREAD, activeRunId: null },
-        messages: messages.map(([role, text]) => ({ role, text })),
-      }),
-    );
   const slow = mac();
   installed(slow);
   slow.says("- All is better");
@@ -527,6 +528,93 @@ it("notes a message on the short version that T3 took without an answer in time,
   silent.at("06T07:40");
   expect(silent.posts()).toHaveLength(2);
   expect(JSON.parse(stateOf(silent, "2027-01-05/morning.json")).asked).toBeUndefined();
+});
+
+it("looks for a message on the short version after the letter that asked, and gives a late refusal 20 minutes of its own", () => {
+  const answer = ["assistant", "- All is better"] as const;
+  const last = missing("the agent did not answer in 20 minutes.");
+  // Two lists in one thread on one morning, and the first asking's last word between them: the second
+  // asking's own is sent all the same.
+  const twice = mac();
+  twice.git("push", "-qf", "origin", "before:fork/main");
+  twice.git("update-ref", "refs/remotes/origin/fork/main", "fork/main");
+  put(NodePath.join(twice.nights, "on"), "");
+  twice.says("", "run-1", "user");
+  for (const time of ["04:00", "04:20"]) twice.at(`06T${time}`);
+  expect(twice.posts().slice(1)).toEqual([last]);
+  twice.git("push", "-qf", "origin", "fork/main");
+  twice.at("06T06:40");
+  twice.ends("06T07:01", "SUCCESS", IN);
+  twice.at("06T07:10");
+  const lists = twice.posts().map(({ text }) => text);
+  expect(lists.map((text) => text.slice(0, 19))).toEqual([
+    "Build 7026 is ready",
+    "There is no short v",
+    "Build 7026 is in si",
+  ]);
+  thread(twice, ...lists.map((text) => ["user", text] as const));
+  twice.at("06T07:30");
+  expect(twice.posts().slice(3)).toEqual([last]);
+
+  // A refusal that T3 took late, and a letter of another kind noted in the thread after it: the refusal
+  // is found after the letter that asked, and goes out no second time.
+  const other = mac();
+  installed(other);
+  other.says("- All is better");
+  put(NodePath.join(other.home, "t3-is-slow"), "");
+  other.at("06T07:12");
+  NodeFS.rmSync(NodePath.join(other.home, "t3-is-slow"));
+  put(NodePath.join(other.work, "stopped"), "");
+  const shown = () => other.posts().map(({ text }) => ["user", text] as const);
+  put(
+    NodePath.join(other.home, "show-th1.json"),
+    JSON.stringify({
+      thread: { ...THREAD, activeRunId: "run-2" },
+      messages: [...shown().slice(0, 1), answer, ...shown().slice(1)].map(([role, text]) => ({
+        role,
+        text,
+      })),
+    }),
+  );
+  other.at("06T07:14");
+  expect(other.posts().map(({ text }) => text.slice(0, 18))).toEqual([
+    "Build 7026 is in s",
+    "This does not hold",
+    "An install is unfi",
+  ]);
+  thread(other, ...shown().slice(0, 1), answer, ...shown().slice(1), answer);
+  other.at("06T07:16");
+  expect(other.posts().slice(3)).toEqual([second]);
+
+  // The agent works on its second answer: the asking that a refusal began has 20 minutes of its own,
+  // whether T3 took that refusal in time or late.
+  for (const late of [false, true]) {
+    const works = mac();
+    installed(works);
+    works.says("- All is better");
+    if (late) put(NodePath.join(works.home, "t3-is-slow"), "");
+    works.at("06T07:20");
+    NodeFS.rmSync(NodePath.join(works.home, "t3-is-slow"), { force: true });
+    const [list = "", again = ""] = works.posts().map(({ text }) => text);
+    const asks = [["user", list], answer, ["user", again]] as const;
+    put(
+      NodePath.join(works.home, "show-th1.json"),
+      JSON.stringify({
+        thread: { ...THREAD, activeRunId: "run-2" },
+        messages: asks.map(([role, text]) => ({ role, text })),
+      }),
+    );
+    works.at("06T07:30");
+    expect(works.posts()).toHaveLength(2);
+    expect(JSON.parse(stateOf(works, "2027-01-05/morning.json")).asked).toMatchObject({
+      times: 2,
+      at: secondsAt(`2027-01-06T07:${late ? 30 : 20}`),
+    });
+    works.at("06T07:40");
+    expect(works.posts()).toHaveLength(late ? 2 : 3);
+    works.at("06T07:50");
+    expect(works.posts().slice(2)).toEqual([last]);
+  }
 });
 
 /** The report's first lines, before the line of the settings. */

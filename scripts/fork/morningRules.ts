@@ -89,6 +89,8 @@ export interface Morning {
         readonly at: number;
         readonly from: string;
         readonly to: string;
+        /** The hash of the letter that asked. */
+        readonly words: string;
       }
     | undefined;
 }
@@ -819,7 +821,7 @@ export const taken = (
     said: [...new Set([...(was.said ?? []), ...letter.kinds])],
     took: [...(was.took ?? []), { thread, words }],
     ...(listed && range !== undefined && range !== null
-      ? { asked: { thread, times: 1, at: now, from: range.from, to: range.to } }
+      ? { asked: { thread, times: 1, at: now, from: range.from, to: range.to, words } }
       : {}),
   };
   return {

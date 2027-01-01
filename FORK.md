@@ -388,6 +388,7 @@ reasons are the ones they accepted.
 | `(fork) morning: a telling counts by its note, and T3 is asked only for a letter that t3-down named`  | Merging upstream              |
 | `(fork) morning: a build that ran is never told as not in, and a waiting thread is asked first`       | Merging upstream              |
 | `(fork) morning: a range of the walk that names no seed fails, and says how many seeds ran`           | Merging upstream              |
+| `(fork) morning: an asking notes its letter, and a refusal that T3 took late begins the second`       | Merging upstream              |
 | `(fork) overnight: a night pushes to fork/main only the commit that passed, and only at its end`      | Merging upstream              |
 | `(fork) overnight: a night finds out what there is to do, and what it lacks, before any agent works`  | Merging upstream              |
 | `(fork) overnight: a merge passes a gate and two reviews, and is built, tried and laid down`          | Merging upstream              |
@@ -6940,7 +6941,9 @@ call of `scripts/fork/overnight.ts`. The second is `scripts/fork/morning.ts`, ru
   refused once it is asked again, and refused twice, or silent for 20 minutes, it is told that the list
   stands. A look that gave no answer, as a signal ended it or it never started, is one of the two. A
   problem of the list's own refuses no answer. One of these messages that the thread holds since the
-  letter that asked, as T3 took it without an answer in time, is noted and not sent again. Nothing is sent to a thread that waits for the
+  letter that asked (`asked.words`), as T3 took it without an answer in time, is noted and not sent again. A
+  refusal that is held so began the second asking, whatever the agent does by then, and its 20 minutes run
+  from the tick that found it. Nothing is sent to a thread that waits for the
   owner's answer, or that is archived; in an archived one the asking for a short version ends, unsaid.
 - **Words that this script did not write** (a night's reason, notes and question, an installer's reason, the
   list, what `changes.ts` refused) go only to a thread on Supervised, as anyone can write a subject of
