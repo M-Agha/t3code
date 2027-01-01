@@ -382,6 +382,7 @@ reasons are the ones they accepted.
 | `(fork) official app: a job marks a result that a signal ended, and asks the server at an early end`  | The official app              |
 | `(fork) official app: INT, HUP and a second signal have cases, and a lock's group is read whole`      | The official app              |
 | `(fork) morning: an archived thread is read as T3 shows it, and no short version is asked of it`      | Merging upstream              |
+| `(fork) morning: thirteen faults that no test caught have cases, and a run's status is T3's own word` | Merging upstream              |
 | `(fork) overnight: a night pushes to fork/main only the commit that passed, and only at its end`      | Merging upstream              |
 | `(fork) overnight: a night finds out what there is to do, and what it lacks, before any agent works`  | Merging upstream              |
 | `(fork) overnight: a merge passes a gate and two reviews, and is built, tried and laid down`          | Merging upstream              |
@@ -6948,7 +6949,7 @@ call of `scripts/fork/overnight.ts`. The second is `scripts/fork/morning.ts`, ru
   `morning.test.ts` holds the script to what the rules decide, in a sandbox home, against a stand-in for
   T3. What the script reads of `thread show` and `thread list`, and what the stand-in says of a thread,
   is typed by T3's contracts; the answers of `thread start` and `workflow show` are the server's own, and
-  only the run's status is.
+  only the run's status is, in the stand-in too.
 
 | It fails or is killed at | What the morning does                                                                                                                   |
 | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |

@@ -923,7 +923,7 @@ const walk = (seed: number, steps: number): void => {
                 ...(state === "held" && chance(0.7) ? { why: "two tests are red" } : {}),
                 ...(state === "held" && chance(0.4) ? { question: "Which pins stay?" } : {}),
               };
-        const status = goesOn ? "running" : pick(["running", "running", "waiting", "interrupted"]);
+        const status = goesOn ? "running" : pick(["running", "running", "waiting", "cancelled"]);
         nights.set(name, { night, status, due: was?.due ?? chance(0.7) });
         // It takes the claim, and may name what it pushes.
         if (night?.state === "running" && (claim === null || chance(0.3)) && !nightIsOver(name))
