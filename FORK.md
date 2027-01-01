@@ -387,6 +387,7 @@ reasons are the ones they accepted.
 | `(fork) morning: a found thread holds the whole letter, a paused run stands, a break keeps its time`  | Merging upstream              |
 | `(fork) morning: a telling counts by its note, and T3 is asked only for a letter that t3-down named`  | Merging upstream              |
 | `(fork) morning: a build that ran is never told as not in, and a waiting thread is asked first`       | Merging upstream              |
+| `(fork) morning: a range of the walk that names no seed fails, and says how many seeds ran`           | Merging upstream              |
 | `(fork) overnight: a night pushes to fork/main only the commit that passed, and only at its end`      | Merging upstream              |
 | `(fork) overnight: a night finds out what there is to do, and what it lacks, before any agent works`  | Merging upstream              |
 | `(fork) overnight: a merge passes a gate and two reviews, and is built, tried and laid down`          | Merging upstream              |
@@ -6956,7 +6957,8 @@ call of `scripts/fork/overnight.ts`. The second is `scripts/fork/morning.ts`, ru
   (`tookIt` in `morningRules.ts`). Else it is sent, in another thread where need be, as T3 allows two of
   one name. Told twice: a letter whose words, or whose line in `t3-down`, changed in between; one whose
   thread the owner renamed; and one that T3 took late into a new thread, as the night's own waited or was
-  not on Supervised, and that the night's own takes at the next tick. Ceiling: words that T3 took unnoted
+  not on Supervised, and that the night's own takes at the next tick; and one that the
+  night's own thread took late, where T3 does not show that thread at the next tick. Ceiling: words that T3 took unnoted
   and that were not due at the next tick stand for their next telling, where T3 refuses that one, or a
   kill or a break cuts it or the tick between. GitHub gets two
   minutes for the fetch.
@@ -6978,8 +6980,9 @@ call of `scripts/fork/overnight.ts`. The second is `scripts/fork/morning.ts`, ru
   each match their own lines only, and never from a letter's fields. Of what the rules noted it reads
   `said`, for an earlier night's question alone, and a night that `said` newly counts as told must be in
   those texts. The ceiling above has an event of its own, and the model takes it as told. `MORNING_WALK_SEED=<n>` runs that one again,
-  `MORNING_WALK_LOG=<lines>` shows more of it, and `MORNING_WALK_SEEDS=<from>-<to>` runs those seeds and
-  names each that fails. `morning.test.ts` holds the script to what the rules decide,
+  `MORNING_WALK_LOG=<lines>` shows more of it, and `MORNING_WALK_SEEDS=<from>-<to>` runs those seeds, 1000 at
+  most as a test has a minute, says how many ran and names each that fails; a range that names no seed is
+  an error. `morning.test.ts` holds the script to what the rules decide,
   in a sandbox home, against a stand-in for T3. What the script reads of `thread show`, `thread list` and
   `workflow show`, and what the stand-in says of a thread, is typed by T3's contracts; the answer of
   `thread start` is the server's own.

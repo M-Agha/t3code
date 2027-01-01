@@ -1267,17 +1267,22 @@ const walk = (seed: number, steps: number): void => {
 
 it("holds its rules over long histories of ticks, kills, installers, an owner and a T3 that does not answer", () => {
   const only = process.env["MORNING_WALK_SEED"];
-  // MORNING_WALK_SEEDS=<from>-<to>: those seeds, and every red one by its first line.
-  const [from, to] = (process.env["MORNING_WALK_SEEDS"] ?? "").split("-").map(Number);
-  if (from !== undefined && to !== undefined) {
-    const red = Array.from({ length: to - from + 1 }, (_, n) => from + n).flatMap((seed) => {
+  const range = process.env["MORNING_WALK_SEEDS"];
+  // MORNING_WALK_SEEDS=<from>-<to>: those seeds, every red one by its first line, and how many ran. A
+  // range that names no seed is an error. So is one of more than 1000: it would not end in the time that
+  // a test has, and no test here has a clock or a time of its own.
+  if (range !== undefined) {
+    const [from = Number.NaN, to = Number.NaN] = range.split("-").map(Number);
+    const names = Number.isInteger(from) && from > 0 && Number.isInteger(to) && to >= from;
+    expect(names && to - from < 1000, `MORNING_WALK_SEEDS=${range}: 1 to 1000 seeds`).toBe(true);
+    const red: string[] = [];
+    for (let seed = from; seed <= to; seed++)
       try {
         walk(seed, STEPS);
-        return [];
       } catch (error) {
-        return [String(error).split("\n")[0]];
+        red.push(String(error).split("\n")[0] ?? "");
       }
-    });
+    process.stdout.write(`seeds ${from} to ${to}: ${to - from + 1} ran, ${red.length} red\n`);
     expect(red).toEqual([]);
     return;
   }
