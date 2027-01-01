@@ -389,6 +389,7 @@ reasons are the ones they accepted.
 | `(fork) morning: a build that ran is never told as not in, and a waiting thread is asked first`       | Merging upstream              |
 | `(fork) morning: a range of the walk that names no seed fails, and says how many seeds ran`           | Merging upstream              |
 | `(fork) morning: an asking notes its letter, and a refusal that T3 took late begins the second`       | Merging upstream              |
+| `(fork) morning: an end says in its own letter that another install is half in, and what moved since` | Merging upstream              |
 | `(fork) overnight: a night pushes to fork/main only the commit that passed, and only at its end`      | Merging upstream              |
 | `(fork) overnight: a night finds out what there is to do, and what it lacks, before any agent works`  | Merging upstream              |
 | `(fork) overnight: a merge passes a gate and two reviews, and is built, tried and laid down`          | Merging upstream              |
@@ -6930,10 +6931,16 @@ call of `scripts/fork/overnight.ts`. The second is `scripts/fork/morning.ts`, ru
   of gets its own message. A night's run has stopped only where T3 names its end: with one that is paused
   T3 goes on by itself, up to three times, and then it waits for a person; at 10:00 it is not ready, like
   one that runs, and its line says that the run is paused. An end that T3 took no message of is told as it
-  is by then, and never as "did not go in" where its build ran: a build that runs, or that ran until the
-  owner put in another (`previous`), went in, and where neither it nor the version from before it runs, the
-  report says only that its installer did not finish it and which build runs now. While its own install is
-  half in, it is told as noted; another install that is half in keeps its own line. The first half looks for
+  is by then, and not as "did not go in" where its build ran: a build that runs, or that ran until the
+  owner put in another (`previous`), went in. Where neither it nor the version from before it runs, or
+  `previous` names neither what it named at the first start (`from.previous`) nor that version, which its
+  own installer writes there, something was put in since: the report says only that its installer did not
+  finish it and which build runs now, with what its note knew (no night tries it again, or why it was not
+  started again). Ceiling: a later install that began from that version and went back leaves `previous` as
+  the build's own installer does, and the end is told as noted. While its own install is half in, it is
+  told as noted. With another install half in, the letter of an end that put its build in says that
+  install's line too, and not to open the app, so `t3-down` says both. A build that was kept and is told as
+  in is dropped with that telling. The first half looks for
   the owner's answer in the thread that `morning.json` names: the one that took the night's question, and
   until then the night's first. A question that a run leaves after 10:00, when its night was told, is not
   sent: the next night holds on it, and that hold quotes it. With an end that put a build in comes `changes.ts`'s list since the last

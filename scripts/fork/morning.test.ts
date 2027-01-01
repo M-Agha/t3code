@@ -1104,18 +1104,30 @@ it("never says that a build did not go in where it ran, or where nobody here kno
     return one;
   };
   const newer = (build: number) => `0.1.19-fork.20270105.${build}.20270106020000`;
-  // Another install was cut off before the next tick: the build runs, and that install has its own line.
+  // Another install was cut off before the next tick: the build runs, and the same letter says that an
+  // install is unfinished, in place of the word to open the app.
+  const RUNS_HALF = `Build 7026 runs, though its installer did not finish it. ${SAYS} An install is unfinished, and no night puts that right. ${REPAIR}`;
   const cut = half();
   put(NodePath.join(cut.work, "stopped"), "");
+  // While T3 takes no message, the file says both for the Board.
+  put(NodePath.join(cut.home, "t3-refuses"), "");
   cut.at("06T07:20");
-  // Its changes are listed, as for every build that went in.
-  expect(told(cut)[0]).toMatch(
-    /^Build 7026 runs, though its installer did not finish it\. Open the app if it is closed\. The installer says: T3 needs you: its new version does not answer\.\n/,
-  );
+  expect(down(cut)).toBe(`${RUNS_HALF}\nT3 does not answer\n`);
+  NodeFS.rmSync(NodePath.join(cut.home, "t3-refuses"));
   cut.at("06T07:30");
-  expect(told(cut).slice(1)).toEqual([
-    `An install is unfinished, and no night puts that right. ${REPAIR}`,
-  ]);
+  // Its changes are listed, as for every build that went in.
+  expect(told(cut)[0]?.startsWith(`${RUNS_HALF}\n`)).toBe(true);
+  cut.at("06T07:40");
+  expect(told(cut)).toHaveLength(1);
+  // While someone's installer works, nothing is unfinished yet: neither that line, nor the word to open
+  // the app.
+  const works = half();
+  put(NodePath.join(works.work, "run/to"), `${newer(7030)}\n`);
+  works.holds(`${process.pid} ${beganOf(process.pid)}`);
+  works.at("06T07:20");
+  expect(told(works)[0]?.split("\n")[0]).toBe(
+    `Build 7026 runs, though its installer did not finish it. ${SAYS}`,
+  );
   // So where the owner put in another build since, and an install after that was cut off.
   const moved = half();
   moved.json("runtime/service-state.json", { activeVersion: newer(7030) });
@@ -1123,7 +1135,7 @@ it("never says that a build did not go in where it ran, or where nobody here kno
   put(NodePath.join(moved.work, "stopped"), "");
   moved.at("06T07:20");
   expect(told(moved)[0]).toMatch(
-    /^Build 7026 went in, though its installer did not finish it, and build 7030 runs now\. The installer says: T3 needs you: its new version does not answer\.\n/,
+    /^Build 7026 went in, though its installer did not finish it, and build 7030 runs now\. The installer says: T3 needs you: its new version does not answer\. An install is unfinished, and no night puts that right\. [^\n]+ repair\n/,
   );
   // The owner put in two builds by hand since: `previous` names the first of them, and no more.
   const twice = half();
@@ -1153,13 +1165,14 @@ it("never says that a build did not go in where it ran, or where nobody here kno
     NodeFS.rmSync(NodePath.join(killed.nights, "candidates", commits.build, "candidate.json"));
     put(NodePath.join(killed.home, "t3-refuses"), "");
     killed.at("06T10:00");
-    expect(JSON.parse(stateOf(killed, "install.json")).ended.kind).toBe("kept");
+    const { kind, own } = JSON.parse(stateOf(killed, "install.json")).ended;
+    expect([kind, typeof own]).toEqual(["kept", "string"]);
     NodeFS.rmSync(NodePath.join(killed.home, "t3-refuses"));
     killed.json("runtime/service-state.json", { activeVersion: newer(7032) });
     put(NodePath.join(killed.work, "previous/from"), `${newer(7030)}\n`);
     if (stopped) put(NodePath.join(killed.work, "stopped"), "");
     killed.at("06T10:10");
-    const unknown = "Build 7026: its installer did not finish it, and build 7032 runs now.";
+    const unknown = `Build 7026: its installer did not finish it and was not started again (${own}), and build 7032 runs now.`;
     expect(told(killed)).toEqual([
       stopped
         ? `${unknown} T3 is not as it was, and an agent must put that right now. ${REPAIR}`
@@ -1181,14 +1194,43 @@ it("never says that a build did not go in where it ran, or where nobody here kno
   put(NodePath.join(left.work, "stopped"), "");
   left.at("06T10:30");
   expect(told(left).at(-1)).toMatch(
-    /^Build 7026 runs, though its installer did not finish it\. Open the app if it is closed\./,
+    /^Build 7026 runs, though its installer did not finish it\. (?:The installer says: [^\n]+?\. )?An install is unfinished, and no night puts that right\. /,
   );
-  // While what ran before it runs, it did not go in, as it was noted.
-  const back = half();
-  back.json("runtime/service-state.json", { activeVersion: RUNS });
-  back.at("06T07:20");
-  expect(told(back)).toEqual([
-    "Build 7026 did not go in: T3 needs you: its new version does not answer. Build 7000 runs as before.",
+  // What its note knew is said of an end that nobody knows: no night tries a build again that was left.
+  const barred = mac();
+  barred.at("06T09:50");
+  put(NodePath.join(barred.work, "run/to"), `${BUILD}\n`);
+  put(NodePath.join(barred.home, "installer-refuses"), "");
+  for (const time of ["10:00", "10:10"]) barred.at(`06T${time}`);
+  put(NodePath.join(barred.home, "t3-refuses"), "");
+  barred.at("06T10:20");
+  NodeFS.rmSync(NodePath.join(barred.home, "t3-refuses"));
+  NodeFS.rmSync(NodePath.join(barred.work, "run"), { recursive: true });
+  barred.json("runtime/service-state.json", { activeVersion: newer(7032) });
+  put(NodePath.join(barred.work, "previous/from"), `${newer(7030)}\n`);
+  barred.at("06T10:30");
+  expect(told(barred).at(-1)).toBe(
+    "Build 7026: its installer did not finish it, no night tries it again, and build 7032 runs now.",
+  );
+  // While what ran before it runs, it did not go in, as it was noted: `previous` is as at its first start,
+  // or names what ran before it, which its own installer wrote there.
+  for (const previous of ["", RUNS]) {
+    const back = half();
+    back.json("runtime/service-state.json", { activeVersion: RUNS });
+    if (previous !== "") put(NodePath.join(back.work, "previous/from"), `${previous}\n`);
+    back.at("06T07:20");
+    expect(told(back)).toEqual([
+      "Build 7026 did not go in: T3 needs you: its new version does not answer. Build 7000 runs as before.",
+    ]);
+  }
+  // The owner put in another build since and went back to what ran before: `previous` names that other
+  // build, so something was put in since the first start, and nobody here knows whether this one ran.
+  const round = half();
+  round.json("runtime/service-state.json", { activeVersion: RUNS });
+  put(NodePath.join(round.work, "previous/from"), `${newer(7030)}\n`);
+  round.at("06T07:20");
+  expect(told(round)).toEqual([
+    `Build 7026: its installer did not finish it, and build 7000 runs now. ${SAYS}`,
   ]);
 });
 
@@ -1365,17 +1407,21 @@ it("tells of an install that is half in each time it comes about, and not in the
   // Someone's own install, cut off since.
   put(NodePath.join(one.work, "stopped"), "");
   one.at("06T07:10");
-  expect(told(one)[0]).toMatch(/^Build 7026 is in since 07:01\.\n\nAll reviews are in\.\n/);
-  one.says(`You can talk to it now. (${commits.feature.slice(0, 11)})`);
   const half = `An install is unfinished, and no night puts that right. ${REPAIR}`;
+  // The end's own letter says it, and no second one.
+  expect(told(one)[0]?.split("\n\n").slice(0, 2)).toEqual([
+    `Build 7026 is in since 07:01. ${half}`,
+    "All reviews are in.",
+  ]);
+  one.says(`You can talk to it now. (${commits.feature.slice(0, 11)})`);
   one.at("06T07:20");
   one.at("06T07:30");
-  expect(told(one).slice(1)).toEqual([half]);
+  expect(told(one).slice(1)).toEqual([]);
   NodeFS.rmSync(NodePath.join(one.work, "stopped"));
   one.at("06T07:40");
   put(NodePath.join(one.work, "stopped"), "");
   one.at("06T07:50");
-  expect(told(one).slice(1)).toEqual([half, half]);
+  expect(told(one).slice(1)).toEqual([half]);
 });
 
 it("holds nothing against a build whose first job changed nothing, though someone's install is half in by then", () => {
@@ -1929,13 +1975,68 @@ it("ends an install that was started again and could not put T3 right, and one w
   ]);
 });
 
+/** A first job that a signal ended. */
+const cutOff = (one: Mac) => {
+  one.at("06T09:50");
+  one.ends("06T09:55", "FAILED", "stopped before it finished", true, BUILD, { signal: "TERM" });
+};
+it("tells a build once that waited and that a hand put in before T3 took a message of its end", () => {
+  // It is noted as in, and no tick tells of a hand.
+  const byHand = mac();
+  cutOff(byHand);
+  byHand.at("06T10:00");
+  byHand.ends("06T13:00", "FAILED", "T3 was in use until 13:00", false, BUILD, { pid: 8 });
+  put(NodePath.join(byHand.home, "t3-refuses"), "");
+  byHand.at("06T13:10");
+  expect(JSON.parse(stateOf(byHand, "install.json")).ended.kind).toBe("kept");
+  NodeFS.rmSync(NodePath.join(byHand.home, "t3-refuses"));
+  const before = byHand.posts().length;
+  byHand.json("runtime/service-state.json", { activeVersion: BUILD });
+  for (const time of ["13:20", "13:30"]) byHand.at(`06T${time}`);
+  expect(told(byHand).slice(before)).toEqual([
+    expect.stringMatching(/^Build 7026 runs, though its installer did not finish it\. /),
+  ]);
+  expect([stateOf(byHand, "last"), byHand.waits()]).toEqual([`${BUILD}\n`, false]);
+  // So with another install cut off by then: its folder goes as its end is told, and no hand is told of
+  // once that install is put right.
+  const handCut = mac();
+  cutOff(handCut);
+  handCut.at("06T10:00");
+  handCut.ends("06T13:00", "FAILED", "T3 was in use until 13:00", false, BUILD, { pid: 8 });
+  put(NodePath.join(handCut.home, "t3-refuses"), "");
+  handCut.at("06T13:10");
+  NodeFS.rmSync(NodePath.join(handCut.home, "t3-refuses"));
+  const sent = handCut.posts().length;
+  handCut.json("runtime/service-state.json", { activeVersion: BUILD });
+  put(NodePath.join(handCut.work, "stopped"), "");
+  handCut.at("06T13:20");
+  expect(handCut.waits()).toBe(false);
+  NodeFS.rmSync(NodePath.join(handCut.work, "stopped"));
+  handCut.at("06T13:30");
+  expect(told(handCut).slice(sent)).toEqual([
+    expect.stringMatching(/^Build 7026 runs, though its installer did not finish it\. /),
+  ]);
+  // What a tick saw in stays noted as in: two builds by hand later, its end is still told so.
+  const seen = mac();
+  cutOff(seen);
+  seen.at("06T10:00");
+  seen.ends("06T13:00", "FAILED", "T3 was in use until 13:00", false, BUILD, { pid: 8 });
+  put(NodePath.join(seen.home, "t3-refuses"), "");
+  seen.at("06T13:10");
+  seen.json("runtime/service-state.json", { activeVersion: BUILD });
+  seen.at("06T13:20");
+  NodeFS.rmSync(NodePath.join(seen.home, "t3-refuses"));
+  seen.json("runtime/service-state.json", { activeVersion: BUILD.replace("7026", "7040") });
+  put(NodePath.join(seen.work, "previous/from"), `${BUILD.replace("7026", "7032")}\n`);
+  seen.at("06T13:30");
+  expect(told(seen).at(-1)).toMatch(
+    /^Build 7026 went in, though its installer did not finish it, and build 7040 runs now\./,
+  );
+});
+
 it("ends an install that was cut off as it finds T3: another's unfinished, or its own build in after all", () => {
-  const stopped = (one: Mac) => {
-    one.at("06T09:50");
-    one.ends("06T09:55", "FAILED", "stopped before it finished", true, BUILD, { signal: "TERM" });
-  };
   const other = mac();
-  stopped(other);
+  cutOff(other);
   put(NodePath.join(other.work, "run/to"), `${RUNS.replace("7000", "7001")}\n`);
   other.at("06T10:00");
   expect(other.installs()).toHaveLength(1);
@@ -1945,7 +2046,7 @@ it("ends an install that was cut off as it finds T3: another's unfinished, or it
   expect([stateOf(other, "undone"), other.waits()]).toEqual(["", true]);
   // It ran, and the owner went on to another build: nothing is started over that.
   const moved = mac();
-  stopped(moved);
+  cutOff(moved);
   put(NodePath.join(moved.work, "previous/from"), `${BUILD}\n`);
   moved.at("06T10:00");
   expect(moved.installs()).toHaveLength(1);
@@ -1955,7 +2056,7 @@ it("ends an install that was cut off as it finds T3: another's unfinished, or it
   expect([stateOf(moved, "last"), moved.waits()]).toEqual([`${BUILD}\n`, false]);
   // It runs: no job is started over a build that is in, which would stop T3 and put it in once more.
   const runs = mac();
-  stopped(runs);
+  cutOff(runs);
   runs.json("runtime/service-state.json", { activeVersion: BUILD });
   runs.at("06T10:00");
   expect(runs.installs()).toHaveLength(1);
@@ -1998,7 +2099,7 @@ it("ends an install that was cut off as it finds T3: another's unfinished, or it
   expect([stateOf(failed, "undone"), stateOf(failed, "last")]).toEqual(["", `${BUILD}\n`]);
   // A second job that changed nothing found it in: the job before it did that, and no hand.
   const second = mac();
-  stopped(second);
+  cutOff(second);
   second.at("06T10:00");
   second.ends("06T10:05", "FAILED", "T3 was in use", false, BUILD, { pid: 8 });
   second.json("runtime/service-state.json", { activeVersion: BUILD });
@@ -2008,7 +2109,7 @@ it("ends an install that was cut off as it finds T3: another's unfinished, or it
   );
   // An end that T3 took no message of is told as it is by then: the build kept waiting, and is in.
   const since = mac();
-  stopped(since);
+  cutOff(since);
   NodeFS.rmSync(NodePath.join(since.nights, "candidates", commits.build, "candidate.json"));
   put(NodePath.join(since.home, "t3-refuses"), "");
   since.at("06T10:00");
@@ -2018,26 +2119,9 @@ it("ends an install that was cut off as it finds T3: another's unfinished, or it
   since.at("06T10:10");
   expect(told(since)).toHaveLength(1);
   expect(told(since)[0]).toMatch(/^Build 7026 runs, though its installer did not finish it\. /);
-  // One that waits, and that a hand put in before T3 took a message of its end: it is noted as in, and
-  // no tick tells of a hand.
-  const byHand = mac();
-  stopped(byHand);
-  byHand.at("06T10:00");
-  byHand.ends("06T13:00", "FAILED", "T3 was in use until 13:00", false, BUILD, { pid: 8 });
-  put(NodePath.join(byHand.home, "t3-refuses"), "");
-  byHand.at("06T13:10");
-  expect(JSON.parse(stateOf(byHand, "install.json")).ended.kind).toBe("kept");
-  NodeFS.rmSync(NodePath.join(byHand.home, "t3-refuses"));
-  const before = byHand.posts().length;
-  byHand.json("runtime/service-state.json", { activeVersion: BUILD });
-  for (const time of ["13:20", "13:30"]) byHand.at(`06T${time}`);
-  expect(told(byHand).slice(before)).toEqual([
-    expect.stringMatching(/^Build 7026 runs, though its installer did not finish it\. /),
-  ]);
-  expect([stateOf(byHand, "last"), byHand.waits()]).toEqual([`${BUILD}\n`, false]);
   // A second one that changed nothing leaves the build to wait.
   const idle = mac();
-  stopped(idle);
+  cutOff(idle);
   idle.at("06T10:00");
   idle.ends("06T13:00", "FAILED", "T3 was in use until 13:00", false, BUILD, { pid: 8 });
   idle.at("06T13:10");
@@ -2047,7 +2131,7 @@ it("ends an install that was cut off as it finds T3: another's unfinished, or it
   expect([stateOf(idle, "undone"), idle.waits()]).toEqual(["", true]);
   // One that is not started again names what it lost all the same.
   const lost = mac();
-  stopped(lost);
+  cutOff(lost);
   NodeFS.rmSync(NodePath.join(lost.t3, "userdata/secrets/peer-link-1.bin"));
   NodeFS.renameSync(NodePath.join(lost.home, "origin.git"), NodePath.join(lost.home, "gone.git"));
   lost.at("06T10:00");

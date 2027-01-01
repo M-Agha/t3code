@@ -42,8 +42,9 @@ interface Series {
   wentIn: boolean;
   /** How its last job ended where that says something of the build. */
   final: "in" | "back" | "half" | "idle" | null;
-  /** What ran before it, and the names that its jobs lost. */
+  /** What ran before it, how many builds the owner had put in by its first start, and the names that its jobs lost. */
   from: number;
+  moves: number;
   lost: string[];
   /** Nothing was half in when its end was noted, so what is gone could be read. */
   calm: boolean;
@@ -81,6 +82,11 @@ const QUESTION = "Which pins stay?";
 const NOTE = "A note of the night.";
 const BROKE = "The job that reports the nights broke: ";
 /** A run has an end in T3; one that is paused goes on by itself. */
+/** The lines that say that an install of ours was cut off, and that T3 is half in: each its own. */
+const CUT =
+  /Build \d+ was cut off on its way in(?:; that is put right as soon as|, and its installer did not start again)/;
+const HALF =
+  /Build \d+ is half in, and an agent must|T3 is not as it was(?:, and|:) an agent must|An install(?: of \S+)? is unfinished, and no night puts that right/;
 const hasEnded = (status: string): boolean => status === "cancelled" || status === "completed";
 const KILL = new Error("killed");
 /** What the histories came to, counted: a walk that reaches nothing holds nothing. */
@@ -138,6 +144,8 @@ const walk = (seed: number, steps: number): void => {
   let stopped = false;
   /** The owner was told that T3 is half in, and no tick found it otherwise since. */
   let toldHalf = false;
+  /** How many builds the owner put in, by hand or by going back. */
+  let moves = 0;
   /** The install whose cut was told, and the night of it. */
   let toldCut = "";
   /** The nights that T3 took a line of: how each went, and what waits. */
@@ -286,19 +294,8 @@ const walk = (seed: number, steps: number): void => {
     // Each night is told once: its question or notes alone, beside a line that cannot wait, are that telling.
     if (asks || notes || went.test(sent)) toldNight.add(night);
     if (/Build \d+ is ready(?:, say go| and waits for tomorrow)/.test(sent)) toldWaits.add(night);
-    if (
-      /Build \d+ was cut off on its way in(?:; that is put right as soon as|, and its installer did not start again)/.test(
-        sent,
-      )
-    )
-      toldCut = `${disk.install?.build.commit} ${tonight()}`;
-    if (
-      unfinished() &&
-      /Build \d+ is half in, and an agent must|T3 is not as it was(?:, and|:) an agent must|An install(?: of \S+)? is unfinished, and no night puts that right/.test(
-        sent,
-      )
-    )
-      toldHalf = true;
+    if (CUT.test(sent)) toldCut = `${disk.install?.build.commit} ${tonight()}`;
+    if (unfinished() && HALF.test(sent)) toldHalf = true;
   };
   /** Holds a line that was said, in the text `sent` that T3 took, against what is so. */
   const holdLine = (
@@ -337,7 +334,10 @@ const walk = (seed: number, steps: number): void => {
         return hold(text.includes("is in since") === (running === n), `${said}, with ${names_}`);
       case "found":
         hold(its?.wentIn === true || byHand.has(n), `${said}, but it never ran`);
-        hold(sent.includes("Open the app if it is closed.") === (running === n), said);
+        hold(
+          sent.includes("Open the app if it is closed.") === (running === n && !unfinished()),
+          said,
+        );
         return hold(text.includes("runs, though") === (running === n), `${said}, with ${names_}`);
       case "hand":
         return hold(byHand.has(n) && its?.wentIn !== true, `${said}, but no hand put it in`);
@@ -356,7 +356,11 @@ const walk = (seed: number, steps: number): void => {
         return runsLine();
       case "unknown":
         hold(sent.includes(`${names_} runs now`), `${said}, but ${names_} runs`);
-        hold(running !== n && running !== its?.from, `${said}, with ${its?.from} before`);
+        // While what ran before it runs, only where the owner put in a build since its first start.
+        hold(
+          running !== n && (running !== its?.from || moves !== its.moves),
+          `${said}, with ${its?.from} before`,
+        );
         hold(previous !== n, `${said}, but it ran until ${names_} went in`);
         return hold(!unfinished() || sent.includes("T3 is not as it was"), said);
       case "gone":
@@ -459,6 +463,7 @@ const walk = (seed: number, steps: number): void => {
           wentIn: false,
           final: null,
           from: running,
+          moves,
           lost: [],
           calm: false,
           told: 0,
@@ -819,6 +824,14 @@ const walk = (seed: number, steps: number): void => {
       refusedNow > 0 === (owes !== "") && broke === (disk.down?.includes(BROKE) === true),
       `t3-down is ${disk.down}, with ${refusedNow} letters refused`,
     );
+    // While T3 takes no message, the file says it for the Board, whatever else it owes.
+    const ours = toldCut === `${disk.install?.build.commit} ${tonight()}`;
+    const half = unfinished() && !was.alive && !was.quiet && !startedNow;
+    if (half && refusedNow > 0)
+      hold(
+        toldHalf || ours || HALF.test(owes) || CUT.test(owes),
+        "T3 is half in, no installer works, and t3-down does not say so",
+      );
     if (!t3up || refusedNow > 0) return;
     hold(disk.install?.ended === undefined, "T3 took messages, and an end is still not told");
     if (!was.alive)
@@ -835,12 +848,8 @@ const walk = (seed: number, steps: number): void => {
           `${name} left a question, and nobody is told`,
         );
     // Each time it comes about, by what T3 took. An install that is open says it once a night; and the
-    // tick after the one that told an end says it.
-    if (unfinished() && !was.alive && !was.quiet && !startedNow && !endToldNow)
-      hold(
-        toldHalf || toldCut === `${disk.install?.build.commit} ${tonight()}`,
-        "T3 is half in, no installer works, and nobody was told",
-      );
+    // letter of an end says it too.
+    if (half) hold(toldHalf || ours, "T3 is half in, no installer works, and nobody was told");
     // A build that waits past the morning is told of, unless an install ended in this night.
     if (isOver() && calm() && disk.install === null && lastEnd < began() && !endToldNow)
       hold(
@@ -875,11 +884,21 @@ const walk = (seed: number, steps: number): void => {
       owed.set(n, { kind: running === n ? "found" : "back", since: clock });
     log.push(`  a repair: ${running} runs`);
     // Before a tick sees that, the owner may put in a build of their own, and an install of theirs is
-    // cut off: an end that is owed is told as it is all the same.
-    if (n !== null && owed.has(n) && running === n && chance(0.6)) {
-      if (chance(0.4)) {
+    // cut off: an end that is owed is told as it is all the same. Or they go back to what ran before the
+    // build: nothing on the disk names it then.
+    if (n !== null && its !== undefined && owed.has(n) && running === n && chance(0.85)) {
+      const then = pick(["", "another", "before", "before"] as const);
+      if (then !== "") {
         previous = running;
         maxRan = running = next += 3;
+        moves++;
+      }
+      if (then === "before") {
+        [running, previous] = [its.from, running];
+        moves++;
+        log.push(`  and the owner puts in ${previous}, then ${running} once more`);
+        count("an end that is owed, its build ran, and what ran before it runs again");
+        return;
       }
       stopped = true;
       log.push(`  and an install by hand is cut off: ${running} runs`);
@@ -1065,6 +1084,7 @@ const walk = (seed: number, steps: number): void => {
         previous = running;
         running = n;
         maxRan = Math.max(maxRan, n);
+        moves++;
         log.push(`  the owner installs ${n}`);
         // And another of their own right after it: what ran two builds ago is nowhere then.
         if (!chance(0.3)) return;
@@ -1079,6 +1099,7 @@ const walk = (seed: number, steps: number): void => {
         // The owner goes back to the build before, or forward to it again.
         if (!calm() || previous === null) return;
         [running, previous] = [previous, running];
+        moves++;
         log.push(`  the owner goes to ${running}`);
       },
     ],
@@ -1298,6 +1319,7 @@ it("holds its rules over long histories of ticks, kills, installers, an owner an
   more.push("a job that broke", "a job that broke in its tick");
   more.push("a letter found in the night's thread, which waits", "unknown");
   more.push("an end that is owed, its build put in, and another install half in");
+  more.push("an end that is owed, its build ran, and what ran before it runs again");
   more.push("words that T3 took unnoted, late, told anew");
   more.push("words that T3 took unnoted, before a kill, told anew");
   more.push("the ceiling: words taken unnoted stand for a later telling");

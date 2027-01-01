@@ -43,8 +43,12 @@ export interface Ended {
  */
 export interface Install {
   readonly build: Candidate;
-  /** What ran before its first start. */
-  readonly from: { readonly version: string; readonly commit?: string | undefined };
+  /** What ran before its first start, and what `previous` named then. */
+  readonly from: {
+    readonly version: string;
+    readonly commit?: string | undefined;
+    readonly previous?: string;
+  };
   /** The names of that moment, which a restart must not write over. */
   readonly kept: ReadonlyArray<Kept>;
   /** How often it was started, and when last. */
@@ -379,6 +383,12 @@ const isOver = (facts: Facts, one: NightFacts): boolean =>
   facts.over ||
   (one.night !== null && (one.night.state !== "running" || one.runEnded));
 
+/** The line of an install that is half in while no installer works. */
+const halfLine = (facts: Facts): Line => ({
+  kind: "unfinished",
+  text: `An install${facts.run ? ` of ${facts.run}` : ""} is unfinished, and no night puts that right`,
+  tail: REPAIR,
+});
 /** How the install stands, as a line of a night's letter; null: nothing to tell; undefined: not known yet. */
 const standing = (
   facts: Facts,
@@ -402,14 +412,7 @@ const standing = (
           ...install.stuck,
         };
   }
-  if (unfinished)
-    return facts.alive
-      ? undefined
-      : {
-          kind: "unfinished",
-          text: `An install${facts.run ? ` of ${facts.run}` : ""} is unfinished, and no night puts that right`,
-          tail: REPAIR,
-        };
+  if (unfinished) return facts.alive ? undefined : halfLine(facts);
   if (state.mornings[tonight]?.ended === true) return null;
   const one = waiting.at(-1);
   if (one === undefined) return null;
@@ -469,8 +472,8 @@ const wentOf = (facts: Facts, one: NightFacts): Line | null | undefined => {
 };
 /**
  * How an end is told now. One that did not put its build in is never told so where the build runs, or
- * `previous` shows that it ran: it went in. Where neither it nor what ran before it runs, nobody here
- * knows. While its own install is half in, it is as noted.
+ * `previous` shows that it ran: it went in. Where neither it nor what ran before it runs, or `previous`
+ * names an install since its first start, nobody here knows. While its own install is half in, as noted.
  */
 const toldAs = (
   facts: Facts,
@@ -480,7 +483,9 @@ const toldAs = (
   if (kind === "in" || kind === "hand" || kind === "found") return kind;
   if (facts.run !== build.version) {
     if (facts.running === build.version || facts.previous === build.version) return "found";
-    if (facts.running !== from.version) return "unknown";
+    // Its own installer writes what ran before it there; any other name is of an install since.
+    const moved = facts.previous !== from.previous && facts.previous !== from.version;
+    if (facts.running !== from.version || moved) return "unknown";
   }
   // As it is now: T3 may have been put right since the end was noted.
   return kind === "half" && facts.run === null && !facts.stopped ? "back" : kind;
@@ -497,7 +502,13 @@ const endLines = (
   const state = unfinished
     ? `T3 is not as it was, and an agent must put that right now. ${REPAIR}`
     : `${runs}${facts.running === from.version ? " as before" : " now"}.`;
-  // Of an end that nobody knows: after what its installer said, where that is known.
+  // Of an end that nobody knows: what its note knew, and that T3 is half in, after what its installer said.
+  const known =
+    ended.kind === "left"
+      ? ", no night tries it again"
+      : ended.kind === "kept" && ended.own !== undefined
+        ? ` and was not started again (${ended.own})`
+        : "";
   const half = kind === "unknown" && unfinished ? state : undefined;
   const line = ((): Line => {
     const says = { more: ended.said, file: RESULT_FILE };
@@ -518,7 +529,10 @@ const endLines = (
               ? `${name} runs, though its installer did not finish it`
               : `${name} went in, though its installer did not finish it, and ${buildOf(facts.running)} runs now`,
           // Cut off after its last step, it may not have opened the app again.
-          tail: facts.running === build.version ? "Open the app if it is closed." : undefined,
+          tail:
+            facts.running === build.version && !unfinished
+              ? "Open the app if it is closed."
+              : undefined,
         };
       case "hand":
         return { kind: "hand", text: `${name} went in by hand, before the morning did it` };
@@ -551,7 +565,7 @@ const endLines = (
       case "unknown":
         return {
           kind: "unknown",
-          text: `${name}: its installer did not finish it, and ${buildOf(facts.running)} runs now`,
+          text: `${name}: its installer did not finish it${known}, and ${buildOf(facts.running)} runs now`,
           tail: ended.said === undefined ? half : undefined,
         };
     }
@@ -621,13 +635,18 @@ export const lettersOf = (facts: Facts, state: State, drops: ReadonlyArray<strin
       const kind = toldAs(facts, open);
       const from = state.told || install.from.commit;
       const lists = kind === "in" || kind === "hand" || kind === "found";
+      // With T3 half in, an end that put its build in is told with the line of the unfinished install,
+      // and one that did not says what that line would.
+      const half = lists && unfinished && !facts.alive;
       return [
         {
           night: one.name,
-          // An end that did not put its build in says, with T3 half in, what the line of an unfinished
-          // install would.
-          kinds: [...night, markOf(open), ...(unfinished && !lists ? ["unfinished"] : [])],
-          install: endLines(facts, open, kind),
+          kinds: [
+            ...night,
+            markOf(open),
+            ...(half || (unfinished && !lists) ? ["unfinished"] : []),
+          ],
+          install: [...endLines(facts, open, kind), ...(half ? [halfLine(facts)] : [])],
           went: how ?? null,
           notes,
           question,
@@ -953,7 +972,7 @@ export const decide = (facts: Facts, state: State): Plan => {
       const { result } = facts;
       install = {
         build: { commit: one.commit, version: one.version, sha256: one.sha256 },
-        from: { version: facts.running, commit: facts.runningCommit },
+        from: { version: facts.running, commit: facts.runningCommit, previous: facts.previous },
         kept: facts.kept,
         tries: 1,
         at: facts.now,
@@ -978,8 +997,10 @@ export const decide = (facts: Facts, state: State): Plan => {
   // All of these follow from `install.json`, so a tick that was killed after writing it does them again.
   const ended = install?.ended;
   const barred = ended !== undefined && ["back", "half", "left"].includes(ended.kind);
-  if (ended !== undefined && ended.kind !== "kept" && install !== null)
-    drops.push(install.build.commit);
+  // A build that was kept waits on, unless it is told as in by now: then a hand put it in.
+  if (ended !== undefined && install !== null)
+    if (ended.kind !== "kept" || toldAs(facts, { ...install, ended }) === "found")
+      drops.push(install.build.commit);
   const mornings = { ...state.mornings };
   if (why !== mornings[tonight]?.why) mornings[tonight] = { ...mornings[tonight], why };
   // An end belongs to the night in which it happened, whenever a tick came to note it. A job that was
