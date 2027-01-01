@@ -2,7 +2,7 @@
 import { MessageId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
 import { expect, it } from "vite-plus/test";
 
-import { isOwnMessage, pointedIndex, stepItem } from "./ownMessages";
+import { isOwnMessage, pointedIndex, railPlaceOf, stepItem } from "./ownMessages";
 
 const sent = { id: MessageId.make("made"), role: "user", text: "Go with your pick" };
 
@@ -50,6 +50,25 @@ it("steps up to the start of the message the reader has scrolled into, and down 
   expect(stepItem(items, 7, -1)?.id).toBe("row-2");
   expect(stepItem(items, 2.5, 1)?.id).toBe("row-7");
   expect(stepItem(items, 0.5, -1), "the thread's first message").toMatchObject(top);
+});
+
+it("steps down to a message of theirs that has only come into view, and up past it", () => {
+  const items = itemsOf(12, [2, 6, 11]);
+  expect(stepItem(items, 5.75, 1)?.id).toBe("row-6");
+  expect(stepItem(items, 5.75, -1)?.id).toBe("row-2");
+  expect(stepItem(items, 4.75, 1)?.id, "another's has come into view").toBe("row-6");
+  // Without any of theirs a step counts from the current message, wherever it stands in view.
+  expect(stepItem(itemsOf(3, []), 0.75, 1)?.id).toBe("row-2");
+  expect(stepItem(itemsOf(3, []), 0.75, -1)?.id).toBe("row-0");
+});
+
+it.each([
+  ["scrolled into", -1, 3.5],
+  ["at the top", 0, 3],
+  ["where a step landed, a pixel off", 25, 3],
+  ["further down in view", 26, 2.75],
+])("places the reader by the current message's start: %s", (_, start, place) => {
+  expect(railPlaceOf({ positionAtIndex: () => 500 + start }, 500, 7, 3)).toBe(place);
 });
 
 it("steps one message at a time in a thread without any of the owner's", () => {

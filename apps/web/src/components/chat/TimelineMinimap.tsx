@@ -25,7 +25,7 @@ import {
   resolveTimelineMinimapTopPercent,
   TIMELINE_MINIMAP_MIN_ITEMS,
 } from "./MessagesTimeline.logic";
-import { ownLineClassName, pointedIndex, stepItem, useHeldPlace } from "./ownMessages";
+import { currentAt, ownLineClassName, pointedIndex, stepItem, useHeldPlace } from "./ownMessages";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "~/lib/utils";
 import { observeResize } from "~/lib/observeResize";
@@ -139,7 +139,7 @@ export function TimelineMinimap({
       : resolveTimelineMinimapTopPercent(resolvedActiveIndex, items.length);
   const resolvedCurrentIndex =
     currentIndex !== null && currentIndex >= 0 && currentIndex < items.length
-      ? Math.floor(currentIndex)
+      ? currentAt(currentIndex)
       : null;
   // Fork (Own messages): a step stops at the owner's own.
   const place = useHeldPlace(items, currentIndex, setCurrentIndex);

@@ -4,7 +4,10 @@ import { useState } from "react";
 
 import { cn } from "~/lib/utils";
 
-import { resolveTimelineMinimapMarkIndex } from "./MessagesTimeline.logic";
+import {
+  resolveTimelineMinimapMarkIndex,
+  TIMELINE_MINIMAP_TARGET_OFFSET,
+} from "./MessagesTimeline.logic";
 import type { TimelineMinimapItem } from "./timelineMinimapItems";
 
 type UserMessage = Parameters<typeof resolveUserMessagePresentation>[0];
@@ -57,7 +60,8 @@ type Items = ReadonlyArray<TimelineMinimapItem>;
 
 /**
  * Where the reader stands on the rail: at the current item's index, half more once its start has gone off
- * above the viewport, whose top is at `scroll`, and half less than the first item above that.
+ * above the viewport, whose top is at `scroll`, a quarter less while its start is still below where a step
+ * lands, and half less than the first item above that.
  */
 export const railPlaceOf = (
   state: { readonly positionAtIndex: (index: number) => number | undefined },
@@ -66,8 +70,14 @@ export const railPlaceOf = (
   current: number | null,
 ) => {
   if (current === null || rowIndex === undefined) return -0.5;
-  return (state.positionAtIndex(rowIndex) ?? scroll) < scroll ? current + 0.5 : current;
+  const start = (state.positionAtIndex(rowIndex) ?? scroll) - scroll;
+  if (start < 0) return current + 0.5;
+  // The pixel absorbs the rounding of a landing, as in the timeline's `currentInset`.
+  return start > TIMELINE_MINIMAP_TARGET_OFFSET + 1 ? current - 0.25 : current;
 };
+
+/** The index of the current item at a place; -1 above the first. */
+export const currentAt = (place: number) => Math.ceil(place - 0.5);
 
 /**
  * The reader's place, moved along with the items when others are put in above them. The timeline measures it
@@ -105,7 +115,7 @@ export const stepItem = (
     if (item.isOwn) return item;
   }
   const hasOwn = items.some((item) => item.isOwn);
-  const next = hasOwn ? undefined : items[Math.floor(place) + by];
+  const next = hasOwn ? undefined : items[currentAt(place) + by];
   if (next || by === 1) return next ?? null;
   const top = items[0];
   if (top?.hasOlder) return { ...top, rowIndex: 0 };

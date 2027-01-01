@@ -5427,28 +5427,57 @@ it("counts a panel the owner opens or goes back to, and none that a reload or a 
   expect(uses.counted()).toEqual(before);
 });
 
+/** Fork (Own messages): the thread with only the `own` questions the owner's, and `long` answers past the window. */
+const ownAmong = (
+  thread: ReturnType<typeof threadWithHistory>,
+  own: ReadonlyArray<number>,
+  long: ReadonlyArray<number>,
+): ForkFakeThread => ({
+  ...thread,
+  items: thread.items.map((item, at) => {
+    if (item.type === "assistant_message" && long.includes((at - 1) / 2)) {
+      const parts = Array.from({ length: 60 }, (_, part) => `Part ${part} of ${(at - 1) / 2}.`);
+      return { ...item, text: parts.join("\n\n") };
+    }
+    return item.type !== "user_message" || own.includes(at / 2)
+      ? item
+      : {
+          ...item,
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: ThreadId.make("thread-sender"),
+        };
+  }),
+});
+const timelineList = () => document.querySelector(".messages-timeline-scroll")!;
+/** How far below the chat's top the message or paragraph that ends in `text` begins. */
+const topOf = (text: string) => {
+  const found = [...document.querySelectorAll("[data-user-message-bubble], p")].find((one) =>
+    one.textContent?.endsWith(text),
+  );
+  return (
+    (found?.getBoundingClientRect().top ?? Infinity) - timelineList().getBoundingClientRect().top
+  );
+};
+/** Waits until it stands there, and still: a step that glides is not there yet. */
+const atTop = (text: string) => {
+  let before = Infinity;
+  return vi.waitFor(() => {
+    const from = topOf(text);
+    const moved = from !== before;
+    before = from;
+    expect(from, text).toBeGreaterThanOrEqual(0);
+    // The row that says older ones load stands above the first.
+    expect(from, text).toBeLessThan(100);
+    expect(moved, `${text} still moves`).toBe(false);
+  });
+};
+
 // Fork (Own messages): of 60 questions three are the owner's, and both older pages end inside a long answer.
 it("the up arrow goes on past what is loaded, to the owner's messages in older pages", async () => {
   const base = threadWithHistory("thread-own-above", 60);
-  const own = [3, 50, 59];
-  const thread: ForkFakeThread = {
-    ...base,
-    items: base.items.map((item, at) => {
-      // Answers longer than the window, two of them the first thing loaded.
-      if (item.type === "assistant_message" && [19, 39, 50].includes((at - 1) / 2)) {
-        const parts = Array.from({ length: 60 }, (_, part) => `Part ${part} of ${(at - 1) / 2}.`);
-        return { ...item, text: parts.join("\n\n") };
-      }
-      return item.type !== "user_message" || own.includes(at / 2)
-        ? item
-        : {
-            ...item,
-            createdBy: "agent",
-            creationSource: "mcp",
-            senderThreadId: ThreadId.make("thread-sender"),
-          };
-    }),
-  };
+  // Two of the long answers are the first thing loaded.
+  const thread = ownAmong(base, [3, 50, 59], [19, 39, 50]);
   await using stack = new AsyncDisposableStack();
   stack.use(injectAppCss());
   stack.use(installFakeEnvironment([thread]));
@@ -5459,29 +5488,17 @@ it("the up arrow goes on past what is loaded, to the owner's messages in older p
   stack.use(await openApp(`/${ENVIRONMENT_ID}/${thread.id}`));
   const up = page.getByRole("button", { name: "Previous turn" });
   const down = page.getByRole("button", { name: "Next turn" });
-  const list = () => document.querySelector(".messages-timeline-scroll")!;
-  const atTop = (text: string) =>
-    vi.waitFor(() => {
-      const found = [...document.querySelectorAll("[data-user-message-bubble], p")].find((one) =>
-        one.textContent?.endsWith(text),
-      );
-      const from =
-        (found?.getBoundingClientRect().top ?? Infinity) - list().getBoundingClientRect().top;
-      expect(from, text).toBeGreaterThanOrEqual(0);
-      // The row that says older ones load stands above the first.
-      expect(from, text).toBeLessThan(100);
-    });
   const pageAbove = async (arrives: () => void) => {
-    const before = list().scrollHeight;
+    const before = timelineList().scrollHeight;
     arrives();
-    await vi.waitFor(() => expect(list().scrollHeight).toBeGreaterThan(before + 2_000));
+    await vi.waitFor(() => expect(timelineList().scrollHeight).toBeGreaterThan(before + 2_000));
   };
   await expect.element(page.getByText(`Answer 59 for ${thread.id}.`)).toBeVisible();
 
   await up.click();
   await atTop(": question 50");
   // Inside its answer a step goes back to its start, not past it.
-  await act(() => list().scrollBy(0, 900));
+  await act(() => timelineList().scrollBy(0, 900));
   await up.click();
   await atTop(": question 50");
   expect(served.pages).toEqual([]);
@@ -5489,7 +5506,8 @@ it("the up arrow goes on past what is loaded, to the owner's messages in older p
   // None of theirs above is loaded: the top of the loaded part, which asks for the page.
   const arrow = up.element();
   arrow.focus();
-  const turnedOff = new MutationObserver(() => {});
+  const changes: MutationRecord[] = [];
+  const turnedOff = new MutationObserver((records) => void changes.push(...records));
   turnedOff.observe(arrow, { attributeFilter: ["disabled"] });
   stack.defer(() => turnedOff.disconnect());
   await userEvent.keyboard("{Enter}");
@@ -5514,9 +5532,38 @@ it("the up arrow goes on past what is loaded, to the owner's messages in older p
   await atTop("Part 0 of 19.");
   await userEvent.keyboard("{Enter}");
   await atTop(": question 3");
-  expect(turnedOff.takeRecords(), "the arrow was never off on the way").toEqual([]);
+  expect(changes, "the arrow was never off on the way").toHaveLength(0);
   expect(document.activeElement).toBe(arrow);
   await userEvent.keyboard("{Enter}");
   await atTop(": question 0");
   await expect.element(up).toBeDisabled();
+});
+
+// Fork (Own messages): the answer to 5, another agent's, is longer than the window; 6 is the owner's.
+it("the down arrow goes first to a message of the owner's that has only come into view", async () => {
+  const thread = ownAmong(threadWithHistory("thread-own-peeks", 30), [2, 6, 11], [5]);
+  await using stack = new AsyncDisposableStack();
+  stack.use(injectAppCss());
+  stack.use(installFakeEnvironment([thread]));
+  stack.use(await emulateDevice(DESKTOP, { touch: false }));
+  stack.use(await openApp(`/${ENVIRONMENT_ID}/${thread.id}`));
+  const up = page.getByRole("button", { name: "Previous turn" });
+  const down = page.getByRole("button", { name: "Next turn" });
+  await expect.element(page.getByText(`Answer 29 for ${thread.id}.`)).toBeVisible();
+  await up.click();
+  await atTop(": question 11");
+  await up.click();
+  await atTop(": question 6");
+  for (const showing of [10, 300]) {
+    // Rows measured on the way move it, so it is put there until it stays.
+    await vi.waitFor(async () => {
+      const off = topOf(": question 6") - (timelineList().clientHeight - showing);
+      if (Math.abs(off) > 1) await act(() => timelineList().scrollBy(0, off));
+      expect(Math.abs(off), `${showing} px of it in view`).toBeLessThanOrEqual(1);
+    });
+    await down.click();
+    await atTop(": question 6");
+  }
+  await down.click();
+  await atTop(": question 11");
 });

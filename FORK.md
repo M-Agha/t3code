@@ -343,6 +343,7 @@ reasons are the ones they accepted.
 | `(fork) own messages: the ring, the line under the pointer and the line for a finger have a test`     | Own messages                  |
 | `(fork) own messages: the code block and the actions beside a bubble keep the page's muted colour`    | Own messages                  |
 | `(fork) own messages: a step goes to the start of the message you are in, and no jump is carried off` | Own messages                  |
+| `(fork) own messages: down goes first to one of yours that has only come into view`                   | Own messages                  |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -5353,16 +5354,19 @@ owner, 2026-12-31: "Sometimes I find it hard to find my messages from messages f
   upstream's.
 - **The arrows beside the rail and `thread.previousTurn` / `thread.nextTurn`** go from one of the owner's to the
   next; in a thread with none loaded, from message to message. The focused rail's own arrow keys still go
-  through every message. Scrolled into the answer to one of theirs, up goes to that message first. Down stops at
-  the last of theirs.
+  through every message. Scrolled into the answer to one of theirs, up goes to that message first. One of theirs
+  that has only come into view, further down than a step lands, is where down goes first; so a press while a
+  step still glides goes where that one does. Down stops at the last of theirs.
 - **Up goes on past what is loaded.** With none left above, it goes to the thread's first message, and there
   the arrow is off. While the thread has older pages, it goes to the very top of the loaded part instead, which
   loads the next page; the place is held as it arrives, and the next press goes on from there. A press while the
   page loads stays at that top. In a gap that a jump left between two loaded parts nothing is looked for.
 - **The reader's place** is the number the timeline gives the rail: the current message's index, a half more once its
-  start has gone off above, and -0.5 above the first (a loaded part may begin inside a long answer), where both
-  arrows work. Rows put in above move it along at once (`useHeldPlace`): the timeline measures only a frame later, and
-  an arrow turned off for that frame dropped the keyboard's focus.
+  start has gone off above, a quarter less while its start is still below where a step lands, and -0.5 above the
+  first (a loaded part may begin inside a long answer), where both arrows work. `currentAt` gives the index back:
+  upstream's current item, and the steps in a thread without any of theirs, stay as they were. Rows put in
+  above move it along at once (`useHeldPlace`): the timeline measures only a frame later, and an arrow turned off for
+  that frame dropped the keyboard's focus.
 - **While older pages or a gap may still load, every jump from the rail is at once:** the arrows, a click on a line,
   Enter. Rows that arrived above a gliding scroll's target carried it to another message (probes, 2027-01-01). In a
   thread that is all loaded they glide as upstream's do.
@@ -5393,7 +5397,8 @@ owner, 2026-12-31: "Sometimes I find it hard to find my messages from messages f
 - **Tests:** `ownMessages.fork.test.ts` (whose a message is, the steps, the pointer) and
   `ownMessages.fork.browser.test.tsx` (the contrast of all on the bubble and its ring in every built-in
   theme, the grey line, its one tap and its height for a finger, the rail, a line's length, a jump and the
-  focus as a page arrives); `ChatView.fork.browser.test.tsx`, "the up arrow goes on past what is loaded, …".
+  focus as a page arrives); `ChatView.fork.browser.test.tsx`, "the up arrow goes on past what is loaded, …"
+  and "the down arrow goes first to a message of the owner's that has only come into view".
 
 ### The use counter
 

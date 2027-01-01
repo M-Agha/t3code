@@ -460,6 +460,11 @@ it("the lines of the owner's messages are longer, move only as the others do, an
   expect(rail.getAttribute("aria-label")).toBe("Jump to message: Prompt 297");
   await act(() => arrow("Previous turn").click());
   expect(onSelect).toHaveBeenLastCalledWith(items[297]);
+  // One that has only come into view is the current message too.
+  await act(() => rail.blur());
+  await act(() => ref.current!.setCurrentIndex(102.75));
+  await act(() => rail.focus());
+  expect(rail.getAttribute("aria-label")).toBe("Jump to message: Prompt 103");
 });
 
 it.each([
