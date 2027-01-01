@@ -228,13 +228,13 @@ const refused = (message: string) => AsyncResult.failure(Cause.fail(new Error(me
 const U1 = pinOf("u1", "user", "Ship **it** now", 5);
 const A1 = pinOf("a1", "assistant", "# The plan", 3);
 
-it("lists pins in chat order with first line, author and time, under a tab that counts them", async () => {
+it("lists pins in chat order with first line, author and time, under their count", async () => {
   reset([U1, A1]);
   useDecisionsPanelTab.setState({ tab: "questions" });
   await using screen = await render(
     <Tracker entries={[]} rows={[]} history={history(false)} onScroll={() => {}} />,
   );
-  await screen.getByRole("button", { name: "Pinned, 2", exact: true }).click();
+  await screen.getByRole("button", { name: "Messages", exact: true }).click();
   const rows = screen.getByRole("button", { name: /^Show in the chat: / });
   await expect
     .poll(() => rows.elements().map((element) => element.getAttribute("aria-label")))
@@ -246,11 +246,12 @@ it("lists pins in chat order with first line, author and time, under a tab that 
     "You·5m agoShip it now",
     "Agent·3m agoThe plan",
   ]);
-  await expect.element(screen.getByText("2 pinned messages")).toBeVisible();
+  const heading = screen.getByRole("heading", { name: "Pinned", exact: true });
+  expect(heading.element().parentElement?.textContent).toBe("Pinned2");
   await expect.element(screen.getByRole("button", { name: "Unpin: Ship it now" })).toBeVisible();
 
   await pinsAre([]);
-  await expect.element(screen.getByRole("button", { name: "Pinned", exact: true })).toBeVisible();
+  await expect.element(heading).not.toBeInTheDocument();
   await expect
     .element(screen.getByText(/^Pin a message from its actions in the chat/))
     .toBeVisible();
@@ -361,7 +362,7 @@ it("shows a reply whose quote renders to nothing by the message-level jump", asy
     .click();
   await expect.poll(() => onScroll.mock.calls).toEqual([[1]]);
 
-  await screen.getByRole("button", { name: /^Pinned/ }).click();
+  await screen.getByRole("button", { name: "Messages", exact: true }).click();
   await screen.getByRole("button", { name: /^Show in the chat: .*, by the agent/ }).click();
   await expect.poll(() => onScroll.mock.calls).toEqual([[1], [1]]);
   expect(state.navigate).not.toHaveBeenCalled();
@@ -690,7 +691,7 @@ it("unpins from the tab, moving focus to the next row, and to the tab once none 
 
   await screen.getByRole("button", { name: "Unpin: The plan" }).click();
   await pinsAre([]);
-  await expect.element(screen.getByRole("button", { name: "Pinned", exact: true })).toHaveFocus();
+  await expect.element(screen.getByRole("button", { name: "Messages", exact: true })).toHaveFocus();
 });
 
 it("leaves focus where the owner went before the server took the Unpin", async () => {

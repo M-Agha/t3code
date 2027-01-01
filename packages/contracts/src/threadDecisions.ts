@@ -3,10 +3,12 @@ import * as Schema from "effect/Schema";
 
 import {
   ForwardCompatibleArray,
+  GuestMessageId,
   IsoDateTime,
   MessageId,
   NonNegativeInt,
   PositiveInt,
+  ScheduledTaskId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
@@ -244,7 +246,7 @@ export const ThreadPinKind = Schema.Literals(["message", "sent"]);
 export type ThreadPinKind = typeof ThreadPinKind.Type;
 
 /**
- * A message pinned in its thread (MAIN-144): the Tracker's Pinned tab lists it until it is unpinned or
+ * A message pinned in its thread (MAIN-144): the Tracker's Messages tab lists it until it is unpinned or
  * a rewind takes it out of the transcript.
  */
 export const ThreadPinnedMessage = Schema.Struct({
@@ -262,6 +264,41 @@ export const ThreadPinnedMessage = Schema.Struct({
   kind: ThreadPinKind.pipe(Schema.withDecodingDefaultKey(Effect.succeed("message" as const))),
 });
 export type ThreadPinnedMessage = typeof ThreadPinnedMessage.Type;
+
+export const ThreadUserMessagesInput = Schema.Struct({ threadId: ThreadId });
+export type ThreadUserMessagesInput = typeof ThreadUserMessagesInput.Type;
+
+/**
+ * Fork (The Messages tab): a user message in a thread's chat. Whose it is, the client tells by the one rule
+ * its bubble has (`isOwnMessage`), from the fields that rule reads; the server leaves out only an agent's.
+ */
+export const ThreadUserMessage = Schema.Struct({
+  id: MessageId,
+  /** Its text as the chat shows it, chips as their labels, cut to a preview. */
+  text: Schema.String,
+  createdAt: IsoDateTime,
+  createdBy: Schema.optionalKey(Schema.Literals(["user", "system"])),
+  scheduledTaskId: Schema.optionalKey(ScheduledTaskId),
+  /** A guest's: who they are, without their words, which the list does not show. */
+  context: Schema.optionalKey(
+    Schema.Struct({
+      guest: Schema.Struct({
+        guestMessageId: GuestMessageId,
+        name: TrimmedNonEmptyString,
+        text: Schema.Literal(""),
+      }),
+    }),
+  ),
+  pictures: NonNegativeInt,
+  files: NonNegativeInt,
+});
+export type ThreadUserMessage = typeof ThreadUserMessage.Type;
+
+/** All of a thread's user messages but another agent's, newest first. */
+export const ThreadUserMessages = Schema.Struct({
+  messages: ForwardCompatibleArray(ThreadUserMessage),
+});
+export type ThreadUserMessages = typeof ThreadUserMessages.Type;
 
 /**
  * Why a label line warns: `unreadable`, neither the pattern nor the finder model could read it;

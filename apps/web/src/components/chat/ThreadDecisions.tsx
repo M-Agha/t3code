@@ -119,6 +119,7 @@ import {
   withLineReplaced,
   withoutLine,
 } from "./threadDecisions.logic";
+import { MessageGroupHeading, MessagesTab } from "./ThreadMessages";
 import { markdownPlainText } from "./timelineMinimapItems";
 
 /** How the decision buttons reach the thread: an ordinary message, or a line added to the composer. */
@@ -2760,8 +2761,8 @@ const pinnedLine = (pin: Pick<ThreadPinnedMessage, "firstLine">) =>
 const AUTHOR = { user: "You", assistant: "Agent" } as const;
 const AUTHOR_NAME = { user: "you", assistant: "the agent" } as const;
 
-/** The Pinned tab: the thread's pinned messages in chat order, each a jump to its message. */
-function PinnedTab(props: {
+/** The Messages tab's pins: the thread's pinned messages in chat order, each a jump to its message. */
+function PinnedGroup(props: {
   readonly threadRef: ScopedThreadRef;
   readonly snapshot: ThreadDecisionsSnapshot | null;
   /** Whoever may operate the thread may unpin (the Tracker's `actions.canOperate`). */
@@ -2798,13 +2799,14 @@ function PinnedTab(props: {
   };
   if (pinned.length === 0) {
     return (
-      <p className="px-4 pt-4 text-xs text-muted-foreground">
+      <p className="px-4 pt-4 pb-2 text-xs text-muted-foreground">
         Pin a message from its actions in the chat, yours or the agent's, to keep it here.
       </p>
     );
   }
   return (
-    <ScrollArea className="min-h-0 flex-1">
+    <>
+      <MessageGroupHeading name="Pinned" count={pinned.length} />
       <ul aria-label="Pinned messages">
         {pinned.map((pin) => (
           <PinnedRow
@@ -2816,7 +2818,7 @@ function PinnedTab(props: {
           />
         ))}
       </ul>
-    </ScrollArea>
+    </>
   );
 }
 
@@ -2899,7 +2901,6 @@ export function ThreadDecisionsPanel(props: {
   const counts = {
     questions: actions.questionsHeld ? 0 : (snapshot?.openCount ?? 0),
     decisions: useOfDraft(actions.draftTarget, (draft) => choicesToReview(snapshot, draft)),
-    pinned: snapshot?.pinned.length ?? 0,
   };
   // Select mode ends once the draft or the snapshot leaves nothing to select, or the questions are held.
   if (
@@ -2945,14 +2946,9 @@ export function ThreadDecisionsPanel(props: {
             >
               <TabLabel name="Decisions" count={counts.decisions} />
             </Toggle>
-            {/* Fork (Pinned messages). */}
-            <Toggle
-              variant="segmented-bordered"
-              value="pinned"
-              data-tracker-control="pinned"
-              aria-label={tabName("Pinned", counts.pinned)}
-            >
-              <TabLabel name="Pinned" count={counts.pinned} />
+            {/* Fork (Pinned messages). The name it is stored and counted under is still "pinned". */}
+            <Toggle variant="segmented-bordered" value="pinned" data-tracker-control="pinned">
+              Messages
             </Toggle>
           </ToggleGroup>
         </div>
@@ -2974,14 +2970,16 @@ export function ThreadDecisionsPanel(props: {
             toReview={counts.decisions}
           />
         ) : (
-          <>
-            <StatusBar>{plural(counts.pinned, "pinned message")}</StatusBar>
-            <PinnedTab
-              threadRef={props.threadRef}
-              snapshot={snapshot}
-              canUnpin={actions.canOperate}
-            />
-          </>
+          <MessagesTab
+            threadRef={props.threadRef}
+            pins={
+              <PinnedGroup
+                threadRef={props.threadRef}
+                snapshot={snapshot}
+                canUnpin={actions.canOperate}
+              />
+            }
+          />
         )}
         {tab === "questions" && selecting ? null : (
           <DraftBar snapshot={snapshot} actions={actions} />

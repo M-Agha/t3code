@@ -25,6 +25,7 @@ import {
   type ThreadPinnedMessage,
   type ThreadPinnedBy,
   type ThreadPinKind,
+  type ThreadUserMessages,
   ThreadDecisionOption,
   ENDED_RUN_STATUSES,
   ThreadDecisionsError,
@@ -32,15 +33,7 @@ import {
   THREAD_DECIDED_WITHOUT_ASKING_LIMIT,
   THREAD_PARKED_RESOLVED_LIMIT,
 } from "@t3tools/contracts/threadDecisions";
-import {
-  collectComposerContextReferences,
-  isAttachmentOnlyBootstrapPrompt,
-  replaceComposerContextReferences,
-} from "@t3tools/shared/composerContextReferences";
-import {
-  assistantCitationsToPlainText,
-  splitsSurrogatePair,
-} from "@t3tools/shared/assistantCitations";
+import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
@@ -94,6 +87,7 @@ import {
   vetoedBy,
 } from "./questionRows.ts";
 import { sweepDeletedThreads } from "./sweepDeletedThreads.ts";
+import { cutTo, readUserMessages, shownTextOf } from "./userMessages.ts";
 import {
   askedText,
   askProblem,
@@ -136,19 +130,12 @@ const FENCE_LINE = /^(`{3,}|~{3,})[^`]*$/;
  * markdown as plain text with raw HTML as written (`markdownPlainText` with `escapeHtml`).
  */
 const firstLineOf = (text: string) => {
-  const shown = isAttachmentOnlyBootstrapPrompt(text)
-    ? ""
-    : assistantCitationsToPlainText(
-        replaceComposerContextReferences(text, (reference) => reference.label),
-      );
   const line =
-    shown
+    shownTextOf(text)
       .split("\n")
       .map((candidate) => candidate.trim())
       .find((candidate) => candidate !== "" && !FENCE_LINE.test(candidate)) ?? "";
-  if (line.length <= PINNED_LINE_LIMIT) return line;
-  const end = PINNED_LINE_LIMIT - (splitsSurrogatePair(line, PINNED_LINE_LIMIT - 1) ? 2 : 1);
-  return `${line.slice(0, end)}…`;
+  return cutTo(PINNED_LINE_LIMIT, line);
 };
 
 interface MessageRow {
@@ -555,6 +542,10 @@ export class ThreadDecisions extends Context.Service<
     readonly subscribe: (
       threadId: ThreadId,
     ) => Stream.Stream<ThreadDecisionsSnapshot, ThreadDecisionsError>;
+    /** The Messages tab's list (`readUserMessages`). Not in the snapshot, which is sent whole at each change. */
+    readonly userMessages: (
+      threadId: ThreadId,
+    ) => Effect.Effect<ThreadUserMessages, ThreadDecisionsError>;
     /**
      * Every thread whose rows changed, as they change (FORK.md, "Phone alerts"). The hub slides at
      * 256 and is not kept across a restart, so a reader also looks again at its own moments.
@@ -2297,6 +2288,12 @@ export const layer = Layer.effect(
       Effect.mapError(fail("Could not read this thread's decisions.")),
     );
 
+    const userMessages = Effect.fn("ThreadDecisions.userMessages")(
+      (threadId: ThreadId) => readUserMessages(sql, threadId),
+      NodeSqliteClient.readOnly,
+      Effect.mapError(fail("Could not read your messages in this thread.")),
+    );
+
     const subscribe = (threadId: ThreadId) =>
       Stream.unwrap(
         Effect.gen(function* () {
@@ -3427,6 +3424,7 @@ export const layer = Layer.effect(
       receiveHandoffRows,
       sync,
       snapshot,
+      userMessages,
       subscribe,
       changed: Stream.fromPubSub(changes),
       reopen,

@@ -573,7 +573,7 @@ export const PHONE_SCREENS: ReadonlyArray<PhoneScreen> = [
       button("Toggle right panel"),
       button(/^Questions/),
       button("Decisions"),
-      button("Pinned"),
+      button("Messages"),
       button("Select"),
       button(/^Accept 3 picks/),
       button(/^Accept Q1: yes/),

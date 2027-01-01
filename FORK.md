@@ -345,6 +345,7 @@ reasons are the ones they accepted.
 | `(fork) own messages: a step goes to the start of the message you are in, and no jump is carried off` | Own messages                  |
 | `(fork) own messages: down goes first to one of yours that has only come into view`                   | Own messages                  |
 | `(fork) own messages: the next message, and the step up from inside the first, have a test`           | Own messages                  |
+| `(fork) tracker: the Messages tab, with all of your own messages under the pins`                      | Pinned messages               |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -1151,8 +1152,8 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   that (`AHEAD_MS`), and ends no later than the transition did. A key in the composer costs the same with
   the card's inside made. Not measured: the phone's own graphics, and Safari.
 
-- **Tracker:** the right-panel surface with the Questions, Decisions and Pinned tabs (Pinned: its own
-  section, "Pinned messages"). Parked and Artifacts
+- **Tracker:** the right-panel surface with the Questions, Decisions and Messages tabs (Messages: its
+  own section, "Pinned messages"). Parked and Artifacts
   are right-panel surfaces of their own beside it (kinds and ids `parked` and `artifacts`,
   per-thread singletons like it; MAIN-57, MAIN-58, 2026-11-19), each with its count on its strip
   tab and in the tab's accessible name (open parked items; every artifact row): `useForkChatView.ts`
@@ -1622,8 +1623,8 @@ upstream release the fork sits on (`git merge-base fork/main upstream/main`). To
   there still shows: the snapshot reads questions without their message). _Unverified_ (read from
   `AgentSessionImporter.ts`, not run): a transcript grown past the import cap (200 messages, the
   first user message and the last 199) shifts every index after the first message, so a pin,
-  set-aside or finder line on one of those points at another message, and the Pinned tab shows that
-  message's text as pinned. A handoff to a linked environment
+  set-aside or finder line on one of those points at another message, and the Messages tab shows
+  that message's text as pinned. A handoff to a linked environment
   (3f63afc1f8, `t3_thread_handoff`) carries the rows to a fork that reads them ("Tracker rows
   on a handoff", MAIN-152); to an official build or an older fork they stay on the
   departed source thread only. The source keeps its rows either way; a park on it is refused
@@ -2503,18 +2504,73 @@ The owner's parked note asked for a "pin messages panel"; they approved this des
   them (`rewoundMessages`) in the transaction and publish the rest of the prune has. `setPinned`
   takes no thread lock: its read and write are one transaction, so a pin lands before a rewind marks
   its run (and that rewind's prune removes it) or reads the rewound run and is refused.
-- **The tab:** Pinned (`PinnedTab` in `ThreadDecisions.tsx`), after Questions and Decisions, its
-  count in the tab. A status line, then one row per pin in chat order (`PinnedRow`): who wrote it,
+- **The tab:** Messages (`MessagesTab` in `ThreadMessages.tsx`), after Questions and Decisions, with
+  two groups, each under its name and its count: Pinned, then Yours (next item). It was called Pinned
+  until the second group came (Q878, 2026-12-31), and is still `pinned` in the tab's store, in its
+  `data-tracker-control` and in the use counts (`tracker-pinned`), so what those hold goes on.
+- **Pinned** (`PinnedGroup` in `ThreadDecisions.tsx`): one row per pin in chat order (`PinnedRow`): who wrote it,
   its age, and its first line with text: on the server as the minimap reads a message
   (`firstLineOf`, cut to `PINNED_LINE_LIMIT`), chips as their labels, a quote of the agent as its
   quoted text, and code fence lines skipped; on the client its markdown as plain text with raw HTML
   as written (upstream's `markdownPlainText` with `escapeHtml`, #48246; its case is in
   `threadDecisions.logic.test.ts`), so `<key>` stays. The row is one button that names the line,
   author and age, with Unpin beside it. Unpin moves focus to
-  the next row, else the one before, else the Pinned tab (the
+  the next row, else the one before, else the Messages tab (the
   Tracker's `useFocusAfter`, asked once the Unpin succeeds; the tab bar is
-  `data-tracker-row="tabs"`). With no pins it says how to pin. The draft bar stays under it, as under
-  Decisions.
+  `data-tracker-row="tabs"`). With no pins it says how to pin. The draft bar stays under the tab, as
+  under Decisions.
+- **Yours, newest first** (Q878, "Messages tab"): every message of the owner's own in the thread, as
+  the server has them and not only those loaded, its text cut at two lines beside its time as the
+  chat writes it (day, and the 12 or 24-hour setting), with the accent of their bubble at its edge. In a
+  panel under 28rem the time stands above the text, which has the whole width: beside it, a phone kept
+  a third of the row for "yesterday at 12:51 PM".
+  One without text says what it holds ("2 pictures", "1 picture, 3 files").
+  - _Whose it is_ the client decides, by the one rule the bubble and the rail have (`isOwnMessage`,
+    "Own messages"). `threadDecisions.userMessages` (`readUserMessages` in `userMessages.ts`) sends
+    the fields that rule reads, a guest's without their words, and leaves out only what that rule
+    never takes, an agent's, and what the chat shows as no message of its own.
+  - _What is listed_ goes by the chat's own record, the `user_message` turn item, and not by the
+    message's row, which a message has from the moment it is queued: one that waits, was removed from
+    the queue or failed to start has no item, and its press would lead nowhere (read by message rows, the
+    list held 7 such in the owner's threads on 2027-01-01). Place and time are the item's too, so one queued at
+    12:00 that started at 12:30 stands after a steer of 12:10, as in the chat. In SQL, upstream's
+    `isOrchestrationV2TurnItemVisible` (rolled back, or a steer that went back to the queue) and the
+    web client's own rule for an answer to a question (`foldedAnswerRunIdByMessageId`): left out where the
+    chat folds it into the question's row, so in one run with it, and listed where it started a later run
+    or has no question beside it. A `/compact` is left out too. One whose attachments no longer decode
+    keeps its words and counts them as files.
+  - _When it is read:_ as the tab opens, never with a snapshot, and again while it is open when the
+    thread's shell says that the person sent something, that another run is at work, or, with none at work,
+    that the thread has another number of visible items (`threadUserMessages`). The first two tell a steer
+    and a queued message that starts; only the count tells a rewind, which marks its runs `rolled_back`
+    and leaves the latest run the latest, also at a second one with nothing sent between. While a run
+    works the count is left out: each step of an answer changes it. A subagent's shell tells of no message
+    into its working run (`isSubagentTranscriptEvent`), so there the newest user item of the open thread's
+    own rows stands for the first fact; elsewhere it would read twice for one message. The pins are in
+    the snapshot and show at once; until the list comes its heading has no count. A read that
+    fails says so, with Try again, under the pins.
+  - _What it costs the server:_ no migration. SQLite takes upstream's
+    `orchestration_v2_projection_turn_items_user_message_idx` (the thread's user items alone, in the
+    chat's order) and sorts nothing; `userMessages.fork.test.ts` holds it to both. Measured on a made-up
+    database (2027-01-01, a busy Mac; one thread of 2,100 user messages among 54,600 items): 11 to 13 ms
+    at the median, as by message rows (10).
+  - _What it draws:_ a `LegendList` in a `ScrollArea`, with the pins as its header, so only
+    the rows in sight exist. The first frame has the pins alone (`useDeferredValue`), also where the list
+    is known already: drawn with the rows, the tab opened later than it did before it had them.
+  - _What it costs the page_ (2027-01-01, on a quiet Mac; `scripts/fork/measure.ts`'s build, 20 pins, the
+    processor slowed four times, 12 rounds in turns with the build before the list): from the press on
+    the tab to the next picture, which has the pins, 48 ms on a phone's screen before, 48 with 500 messages
+    of theirs and 56 with 2,000; on a desktop 40, 40 and 48. Those are medians, told by the
+    browser in steps of 8 ms: the list costs one step or none. Scrolling the list: no task over 50 ms
+    (38 at most), no frame later than 33 ms, 20 rows drawn on the phone and 27 on the desktop, with 500 as
+    with 2,000. That was without the `ScrollArea`, which came after: on a busy Mac, 10 rounds in turns, 3 pins
+    and 500 messages, scrolling took 4 % more of the processor's time with it on the phone and 8 % more on
+    the desktop (the lowest round of each; 16 and 14 at the median), the press the same 40 ms in the
+    lowest rounds, and the messages stood 82 and 95 ms after it, against 69 and 84. Messages that
+    start below the screen, under many pins, are drawn only as they come near.
+  - _The jump_ is a pin's of yours (`usePinnedJumpStore`), counted with the pins' (`pinned-jump`).
+  - _Known limits:_ what a fork or a side chat inherited stands in its parent's list, not in its own;
+    a server from before this answers that it does not know the request, which shows as a failed read.
 - **The jump:** an agent message goes through the Tracker's Show in the chat (`useShowReply`, T3's
   citation reveal), quoting the start of its first line as the chat renders it (`replyQuote`, raw
   HTML parsed, so not the row's text when that holds a tag), so the reveal pages history
@@ -2569,7 +2625,7 @@ The owner's parked note asked for a "pin messages panel"; they approved this des
   the output's `sentMessage`, only while its run is in the transcript), and `pruneRewound` drops
   rewound ones. `ThreadPinnedMessage` gains `pinnedBy` and `kind`, `ThreadPinInput` gains `kind`,
   each with a decoding default; the RPC `setPinned` still records `user`. In the timeline a sent
-  message (`SentMessageTimelineRow`) has a Pin button of kind `sent`; the Pinned tab marks an
+  message (`SentMessageTimelineRow`) has a Pin button of kind `sent`; the Messages tab marks an
   agent's pin "Pinned by the agent" (Q686) and jumps to a sent pin through `usePinnedJump` (it has
   no message id for the citation reveal). A handoff's pin rows carry `pinnedBy` (a decoding
   default of `user` reads an older fork's), so an agent's pin arrives as the agent's. _Known limit:_
@@ -2599,6 +2655,8 @@ The owner's parked note asked for a "pin messages panel"; they approved this des
   on Pin (`canOperateThread` and the Tracker's `canOperate` already say the same).
 - **Where:** `apps/web/src/components/chat/ThreadPinned.tsx` (the button, the jump),
   `apps/web/src/components/chat/pinnedJumpStore.ts`, the tab in
+  `apps/web/src/components/chat/ThreadMessages.tsx`, `apps/web/src/state/threadUserMessages.ts` and
+  `apps/server/src/decisions/userMessages.ts`, the pins' group in
   `apps/web/src/components/chat/ThreadDecisions.tsx` and
   `apps/web/src/components/chat/decisionsPanelTabStore.ts`; `setPinned`, the snapshot's `pinned`
   and `pruneRewound` in `apps/server/src/decisions/ThreadDecisions.ts`,
@@ -2606,8 +2664,9 @@ The owner's parked note asked for a "pin messages panel"; they approved this des
   `apps/server/src/persistence/ForkMigrations.ts` with
   `apps/server/src/persistence/ForkMigrations/009_ThreadPinnedMessages.ts`, and
   `packages/contracts/src/threadDecisions.ts`.
-- **Seams in upstream files:** the RPC method beside the fork's others in
-  `packages/contracts/src/rpc.ts`, `packages/contracts/src/clientRpcPermissions.ts`,
+- **Seams in upstream files:** the two RPC methods beside the fork's others in
+  `packages/contracts/src/rpc.ts`, `packages/contracts/src/clientRpcPermissions.ts` (`setPinned`),
+  `apps/server/src/auth/RpcAuthorization.ts` (the list's, which needs to read only),
   `apps/server/src/observability/RpcInstrumentation.ts`, `apps/server/src/ws.ts`,
   `packages/client-runtime/src/state/server.ts` (`setThreadMessagePinned`; its permission is held by
   `packages/client-runtime/src/state/commandPermissions.fork.test.ts`);
@@ -2634,6 +2693,11 @@ The owner's parked note asked for a "pin messages panel"; they approved this des
   "t3_message_pin pins in any thread, …"; `ForkMigrations.test.ts` "015 reads every pin at 014 as
   the person's …"; `packages/contracts/src/threadDecisions.test.ts`; `ThreadPinned.browser.test.tsx`
   "pins a sent message as a sent pin, …" and "marks an agent's pin, and jumps to a sent pin …".
+  The person's own: `userMessages.fork.test.ts` (which messages, their place and time, their counts and
+  the index), `RpcAuthorization.fork.test.ts` (who may ask), `ThreadDecisions.test.ts` "gives a thread's own
+  messages to who asks for them", `ThreadMessages.fork.browser.test.tsx` (the tab in the whole app, 2,000 messages among the
+  cases) and `ChatView.fork.browser.test.tsx` "a tap on one of yours that is not loaded yet fetches
+  it and shows it".
 - **Conflict guidance:** if upstream moves a message's actions, put Pin with them. If upstream ships
   its own pinning or bookmarks, stop and ask the owner (step 4). If upstream's citation reveal starts
   taking user messages, send every pin through it and drop `usePinnedJump`. If upstream reworks the
@@ -2642,7 +2706,8 @@ The owner's parked note asked for a "pin messages panel"; they approved this des
   Find's (`useThreadFindNavigation`'s page requests): if upstream changes that loop's cursor or stop
   conditions, change the copy to match. `firstLineOf` follows `resolveTimelineMinimapPreview`'s
   steps before markdown: if upstream adds one, add it there. If upstream changes how a rewind
-  marks what it removes, `pruneRewound` follows `inTranscript`.
+  marks what it removes, `pruneRewound` follows `inTranscript`. If it changes which user items the
+  chat shows (`isOrchestrationV2TurnItemVisible`, `foldedAnswerRunIdByMessageId`), `userMessageRows` follows.
 
 ### Message links
 
@@ -5381,8 +5446,12 @@ owner, 2026-12-31: "Sometimes I find it hard to find my messages from messages f
   takes 3 % more of the page's thread on a desktop (100 rounds, 95 in 100: 1.4 to 5.4) and 5 to 7 % more on a phone's
   screen (50 rounds, 2.9 to 8.0), about half a millisecond of a frame: 18.5 and 19.0 ms, 14.4 and 15.0. The same
   build twice differs by -0.4 and 1.5 %, and may be 0. The chat first appears as soon as before (2.5 s, on a phone
-  too). Seen in four runs, its cause not found (neither the ring nor `:has()`). No test holds this: it is the
-  browser's own work on classes, which only a clock sees.
+  too). That run scrolled by 300 px at a time alone. With eight steps from 173 to 510 px the phone's is 2.4 %
+  (50 rounds, 0.6 to 6.1; the same build twice 0.1, -2.0 to 2.0): how the rows' heights fall on the step is part of
+  such a number, so measure with several. Its cause is not found. The height of an agent's grey line, 1.44 px
+  under the bubble's on a phone, does not explain it: with a line height that gives it back, 2.1 % (-0.1 to 5.6). Without the rows' classes
+  it is 1.6 % (-0.8 to 2.5), too near to tell the rows from the rail. Neither the ring nor `:has()` is it. No test
+  holds this: only a clock sees it.
 - **Seams in upstream files:** `TimelineMinimap.tsx` (the import, the whole index of the place, the two steps,
   what the pointer means, a line's classes), `TimelineUserMessageRow.tsx` (the import, the row's
   classes), `timelineMinimapItems.ts` (the import, the two fields, the argument and the two values),

@@ -65,12 +65,12 @@ export const ALLOWED: Record<string, readonly [changeId: string, why: string]> =
   ],
   "packages/contracts/src/orchestrationV2.ts": ["ab6c25e64c52", SCREENS],
   "packages/contracts/src/phoneAlerts.ts": ["fb543b4ff18d", SCREENS],
-  "packages/contracts/src/rpc.ts": ["5e6f346141bc", SCREENS],
+  "packages/contracts/src/rpc.ts": ["7fa14e12ff6a", SCREENS],
   "packages/contracts/src/settings.ts": [
     "37cc2e250974",
     "Client settings are ALLOWED_SETTINGS; the rest is server settings, whose file the app reads only for telemetry variables.",
   ],
-  "packages/contracts/src/threadDecisions.ts": ["eecf0a18c6dc", SCREENS],
+  "packages/contracts/src/threadDecisions.ts": ["93ca34246a27", SCREENS],
   "packages/contracts/src/workflow.ts": ["194d8d12f0df", SCREENS],
   "packages/shared/src/keybindings.ts": [
     "2561830050e9",

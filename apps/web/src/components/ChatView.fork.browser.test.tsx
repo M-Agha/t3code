@@ -1812,7 +1812,7 @@ const pinOf = (threadId: ThreadId, { item, role }: Pin): ThreadPinnedMessage => 
 // One for each case: a thread opens again where it was left.
 let longThreads = 0;
 
-/** The long thread, its Tracker maximized on the Pinned tab. */
+/** The long thread, its Tracker maximized on the Messages tab. */
 async function openMaximizedPins(
   size: { readonly width: number; readonly height: number },
   options: { readonly touch?: boolean; readonly kept?: number } = {},
@@ -1958,6 +1958,33 @@ it.each(PINS)("a tap on $of pinned that is not loaded yet fetches it and shows i
     await shown(pin);
   });
   expect(view.paged()).toEqual([threadId]);
+});
+
+// Fork (The Messages tab): a row under the pins goes the same way.
+it("a tap on one of yours that is not loaded yet fetches it and shows it", async () => {
+  const sent = (threadId: ThreadId, turn: number) => ({
+    id: MessageId.make(`${threadId}-user-${turn}`),
+    text: `${threadId}: question ${turn}`,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    createdBy: "user" as const,
+    pictures: 0,
+    files: 0,
+  });
+  using _messages = answerRpc(
+    WS_METHODS.threadDecisionsUserMessages,
+    ({ threadId }: { readonly threadId: ThreadId }) =>
+      Effect.succeed({ messages: [9, 4, 2].map((turn) => sent(threadId, turn)) }),
+  );
+  const { view, threadId, shown } = await openMaximizedPins(PHONE, { kept: 12 });
+  const own = page.getByRole("button", { name: /question 4, by you, .*\d:\d\d/ });
+  using uses = recordUses();
+  await expectNoScrollOnTheWay(async () => {
+    await own.click();
+    await shown(PINS[1]);
+  });
+  expect(view.paged()).toEqual([threadId]);
+  expect(isRightPanelOpen(view.secondRef)).toBe(false);
+  expect(uses.counted()).toEqual({ "pinned-jump": 1 });
 });
 
 it("a message link to the open thread shows the message from a maximized panel", async () => {

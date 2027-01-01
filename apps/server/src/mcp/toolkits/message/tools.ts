@@ -22,7 +22,7 @@ const SendToUserTool = Tool.make(SEND_TO_USER_TOOL_NAME, {
     pin: Schema.optional(
       Schema.Boolean.annotate({
         description:
-          "true: also pin it in the user's Pinned tab, for content they must find later.",
+          "true: also pin it in the user's Messages tab, for content they must find later.",
       }),
     ),
   }),
