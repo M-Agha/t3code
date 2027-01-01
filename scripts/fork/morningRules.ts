@@ -73,6 +73,8 @@ export interface Morning {
   readonly thread?: string;
   /** What was told of this night, by kind: each once. */
   readonly said?: ReadonlyArray<string>;
+  /** Each telling that was noted: its thread, and the hash of its words. */
+  readonly took?: ReadonlyArray<Took>;
   /** Why nothing was put in so far. */
   readonly why?: Why | undefined;
   /** An install ended in this night. */
@@ -89,6 +91,10 @@ export interface Morning {
         readonly to: string;
       }
     | undefined;
+}
+export interface Took {
+  readonly thread: string;
+  readonly words: string;
 }
 /** All that the ticks keep: `install.json`, the files `last`, `undone` and `told`, and each night's `morning.json`. */
 export interface State {
@@ -126,7 +132,10 @@ export interface NightFacts {
   readonly night: Night | null;
   /** How T3 names the state of its run; "": T3 does not say. */
   readonly runStatus: string;
-  /** Its run has an end in T3. One that is paused has none, as T3 goes on with it by itself, nor has one that T3 does not show. */
+  /**
+   * Its run has an end in T3. One that is paused has none: T3 goes on with it by itself up to three times,
+   * and then it waits for a person. Nor has one that T3 does not show.
+   */
   readonly runEnded: boolean;
   /** fork/main on GitHub has the night's merge. */
   readonly moved: boolean;
@@ -149,8 +158,8 @@ export interface Facts {
   readonly closes: number;
   /** The tick before this one. */
   readonly lastTick: number | null;
-  /** The time in the first line of `t3-down`; null: the file is not there, or has none. */
-  readonly downSince: number | null;
+  /** `t3-down` as this tick found it: the time of the tick that first wrote it, then what was owed; "": none. */
+  readonly down: string;
   readonly land: boolean;
   /** An installer waits or works. */
   readonly alive: boolean;
@@ -215,8 +224,11 @@ export interface Letter {
 export interface Address {
   readonly thread: string | null;
   readonly full: boolean;
-  /** For a new thread: since when `t3-down` said, as this tick found it, that something is owed; null: it did not. */
-  readonly since: number | null;
+  /**
+   * The tellings of its night that were noted; null: `t3-down`, as this tick found it, did not name the
+   * letter, so T3 is not asked whether it took it.
+   */
+  readonly took: ReadonlyArray<Took> | null;
 }
 export interface Start {
   readonly build: Candidate;
@@ -444,7 +456,11 @@ const wentOf = (facts: Facts, one: NightFacts): Line | null | undefined => {
       tail,
     };
   return !one.current || facts.over
-    ? { kind: "night", text: `${name} was not ready by 10:00, at ${step}`, tail }
+    ? {
+        kind: "night",
+        text: `${name} was not ready by 10:00, at ${step}${one.runStatus === "paused" ? ": its run is paused" : ""}`,
+        tail,
+      }
     : undefined;
 };
 /** How the open install ended, as it is now. */
@@ -619,25 +635,24 @@ const linesOf = (letter: Letter): Line[] => [
   ...letter.install,
   ...(letter.went === null ? [] : [letter.went]),
 ];
-/** The name of a letter's new thread: each of its lines, in this script's words. Whether a thread of that name is the letter: `tookIt`. */
+/** The name of a letter's new thread: each of its lines, in this script's words. Whether a thread of that name took the letter: `tookIt`. */
 export const titleOf = (letter: Letter): string =>
   `${letter.night}: ${linesOf(letter)
     .map(({ text }) => text)
     .join(". ")}`;
 /**
- * Whether a thread of a letter's name took it, though no note says so: T3 gave no answer, or a kill came.
- * A thread counts that was made since `t3-down` first stood, as this tick found it, and holds the letter's
- * whole text, trimmed as T3 may trim it; changed words are told twice. Ceiling: the same words, told and
- * noted while the file stood without a gap since before that thread was made, hide a later telling.
+ * Whether a thread took a letter, though no note says so: T3 gave no answer in time, or a kill came. It
+ * did where T3 holds the letter's whole text there more often than a telling of these words was noted
+ * there; `words`: hashes of texts, trimmed as T3 may trim them. Ceiling: `addressOf`.
  */
 export const tookIt = (
   to: Address,
-  text: string,
-  thread: { readonly madeAt: number; readonly texts: () => ReadonlyArray<string> },
+  words: string,
+  thread: { readonly id: string; readonly words: () => ReadonlyArray<string> },
 ): boolean =>
-  to.since !== null &&
-  thread.madeAt >= to.since &&
-  thread.texts().some((one) => one.trim() === text.trim());
+  to.took !== null &&
+  thread.words().filter((one) => one === words).length >
+    to.took.filter((one) => one.thread === thread.id && one.words === words).length;
 /** Whether a letter holds words that this script did not write. */
 export const isForeign = (letter: Letter): boolean =>
   linesOf(letter).some(({ more }) => more !== undefined) ||
@@ -658,9 +673,16 @@ export const addressOf = (facts: Facts, state: State, letter: Letter): Address =
     its !== null &&
     !its.pending &&
     (!isForeign(letter) || its.supervised || !facts.supervised);
+  // T3 is asked whether it took the letter only where `t3-down` named it before this tick: so a telling
+  // that no tick noted is not found later, when its words are due again. Ceiling: words that T3 took
+  // unnoted and that were not due at the next tick stand for their next telling, where T3 refuses that
+  // one, or a kill cuts it or the tick between.
+  const took = facts.down.includes(plainOf(letter))
+    ? (state.mornings[letter.night]?.took ?? [])
+    : null;
   return takes
-    ? { thread, full: its.supervised, since: null }
-    : { thread: null, full: facts.supervised, since: facts.downSince };
+    ? { thread, full: its.supervised, took }
+    : { thread: null, full: facts.supervised, took };
 };
 
 /** A line as it is sent: someone else's words only where `full`. */
@@ -741,12 +763,11 @@ export const textOf = (
   return { text, listed };
 };
 
-/** The state after T3 took a letter into `thread`. `listed`: it held the list. */
+/** The state after T3 took a letter into `thread`. `listed`: it held the list. `words`: the hash of its text. */
 export const taken = (
   state: State,
   letter: Letter,
-  thread: string,
-  listed: boolean,
+  { thread, listed, words }: Sent,
   now: number,
 ): State => {
   const was = state.mornings[letter.night] ?? {};
@@ -756,6 +777,7 @@ export const taken = (
     // The first half looks for the owner's answer in one thread: the one that took the question.
     thread: letter.question === undefined ? (was.thread ?? thread) : thread,
     said: [...new Set([...(was.said ?? []), ...letter.kinds])],
+    took: [...(was.took ?? []), { thread, words }],
     ...(listed && range !== undefined && range !== null
       ? { asked: { thread, times: 1, at: now, from: range.from, to: range.to } }
       : {}),
@@ -828,11 +850,12 @@ export const decide = (facts: Facts, state: State): Plan => {
   // Raised only while nothing is half in: an install that is undone runs the old version again, and nobody
   // went back. `previous` shows a build that ran between two ticks.
   const calm = !facts.alive && !unfinished;
-  // An end that T3 took no message of is noted as it is now: a repair or a hand put the build in since.
+  // An end that T3 took no message of is noted as it is now: a repair or a hand put the build in since,
+  // and it runs, or ran until the owner put in another.
   if (
     install?.ended !== undefined &&
     calm &&
-    facts.running === install.build.version &&
+    (facts.running === install.build.version || facts.previous === install.build.version) &&
     ["back", "half", "left", "kept"].includes(install.ended.kind)
   )
     install = { ...install, ended: { ...install.ended, kind: "found" } };
@@ -972,6 +995,29 @@ export const decide = (facts: Facts, state: State): Plan => {
           },
   };
 };
+/** A letter that T3 took: its thread, whether it held the list, and the hash of its text. */
+export interface Sent {
+  readonly thread: string;
+  readonly listed: boolean;
+  readonly words: string;
+}
+const BROKE = "The job that reports the nights broke: ";
+/** The time in the first line of `t3-down`, of the tick that first wrote it; null: it has none. */
+const sinceOf = (down: string): number | null => {
+  const [first = ""] = down.split("\n");
+  return /^\d+$/.test(first) ? Number(first) : null;
+};
+/**
+ * `t3-down` after a job that broke, from the file as the tick found it and as the break left it: what is
+ * owed, which a tick that broke told nobody, then the break in place of an earlier one. An earlier break's
+ * time stays, though the tick's own writes took the file away; where the file has a time too, it is the
+ * same one, as a tick writes the time that it found.
+ */
+export const brokeNote = (found: string, left: string, now: number, error: string): string => {
+  const [owed = ""] = left.replace(/^\d+\n/, "").split(BROKE);
+  const since = sinceOf(left) ?? (found.includes(BROKE) ? sinceOf(found) : null) ?? now;
+  return `${since}\n${owed.trim() === "" ? "" : `${owed.trim()}\n`}${BROKE}${error}`;
+};
 /** What carries a tick out: each write is one step, which a kill leaves done or not done. */
 export interface Io {
   readonly writeInstall: (install: Install | null) => void;
@@ -982,11 +1028,8 @@ export interface Io {
   readonly drop: (commit: string) => void;
   /** Hands the build to its installer; gives back what that said where it did not start. */
   readonly start: (start: Start) => string | null;
-  /** Sends a letter; gives the thread it is in and whether it held the list, or what T3 said instead. */
-  readonly send: (
-    letter: Letter,
-    to: Address,
-  ) => { readonly thread: string; readonly listed: boolean } | { readonly refused: string };
+  /** Sends a letter, unless T3 took it already (`tookIt`); gives where it is, or what T3 said instead. */
+  readonly send: (letter: Letter, to: Address) => Sent | { readonly refused: string };
   /** Lets the claim of these runs go, what they pushed proved by `proof`; false: GitHub did not take it. */
   readonly release: (ours: ReadonlyArray<string>, proof: string) => boolean;
 }
@@ -1015,7 +1058,7 @@ export const tick = (facts: Facts, state: State, io: Io): void => {
   let { letters } = plan;
   // Its first line is the time of the tick that first wrote it, for as long as it stands: each write
   // makes a new file, so nothing else tells the Board how long the owner has not been told.
-  const down = (text: string): void => io.writeDown(`${facts.downSince ?? facts.now}\n${text}`);
+  const down = (text: string): void => io.writeDown(`${sinceOf(facts.down) ?? facts.now}\n${text}`);
   const owe = (): void => {
     if (letters.length > 0) down(letters.map(plainOf).join("\n"));
   };
@@ -1042,13 +1085,13 @@ export const tick = (facts: Facts, state: State, io: Io): void => {
     }
   }
   // 5. Each letter is sent, and noted in one write once T3 took it: `morning.json`, before `told`. Killed
-  //    between the send and that write, it is sent twice.
+  //    between the send and that write, the next tick finds it in T3 (`tookIt`).
   const refused: string[] = [];
   for (const letter of letters) {
     const sent = io.send(letter, addressOf(facts, next, letter));
     if ("refused" in sent) refused.push(`${plainOf(letter)}\n${sent.refused}`);
     else {
-      next = taken(next, letter, sent.thread, sent.listed, facts.now);
+      next = taken(next, letter, sent, facts.now);
       write(next);
     }
   }

@@ -22,7 +22,7 @@ import { NEW, OLD, template } from "./officialSandbox.ts";
 const RUNS = "0.1.19-fork.20270104.7000.20270104010000";
 const BUILD = "0.1.19-fork.20270105.7026.20270106020000";
 const T3 = `#!/bin/sh
-[ ! -e "$HOME/t3-refuses" ] && [ ! -e "$HOME/refuses-$1-$2" ] || { echo "T3 does not answer" >&2; exit 1; }
+[ ! -e "$HOME/t3-refuses" ] && [ ! -e "$HOME/refuses-$1-$2" ] && [ ! -e "$HOME/refuses-$1-$2-$5" ] || { echo "T3 does not answer" >&2; exit 1; }
 case "$1 $2" in
   "workflow show")
     [ ! -e "$HOME/night-ends" ] || mv "$HOME/night-ends" "$HOME/.t3/fork-night/2027-01-05/night.json"
@@ -38,6 +38,8 @@ case "$1 $2" in
   *)
     posts="$(ls "$HOME/posts" | wc -l | tr -d ' ')"
     { echo "$*"; cat; } >"$HOME/posts/$posts"
+    # T3 took it, and the job is killed before it can note that.
+    [ ! -e "$HOME/t3-kills" ] || kill -9 $PPID
     [ ! -e "$HOME/t3-is-slow" ] || { echo "T3 took too long" >&2; exit 1; }
     echo "{\\"threadId\\":\\"th$((posts + 1))\\"}" ;;
 esac
@@ -259,7 +261,7 @@ type Mac = ReturnType<typeof mac>;
 const lists = (
   one: Mac,
   rows: ReadonlyArray<
-    Record<keyof Pick<OrchestratorMcpThreadListItem, "threadId" | "title" | "createdAt">, string>
+    Record<keyof Pick<OrchestratorMcpThreadListItem, "threadId" | "title">, string>
   >,
 ) => put(NodePath.join(one.home, "threads.json"), JSON.stringify(rows));
 /** What `thread show` prints of the thread `id`: the messages that T3 took from this script, and how it stands. */
@@ -413,8 +415,8 @@ it("sends the agent's short version back once, and says at last that there is no
     command: "thread send th1 -",
     text: `There is no short version: ${why} The list in the first message stands.\n\nFor the agent: answer only that it is noted.`,
   });
-  const twice = missing("the agent's did not hold against the list twice.");
-  expect(one.posts().slice(2)).toEqual([twice]);
+  const second = missing("the agent's did not hold against the list at the second look.");
+  expect(one.posts().slice(2)).toEqual([second]);
   one.at("06T07:40");
   expect(one.posts()).toHaveLength(3);
 
@@ -446,22 +448,37 @@ it("sends the agent's short version back once, and says at last that there is no
   archived.at("06T07:30");
   expect(archived.posts()).toHaveLength(1);
 
-  // A look at the answer that a signal ended said nothing of it: the asking goes on.
-  const cut = mac();
-  installed(cut);
-  cut.says("- All is better");
+  // A look at the answer that a signal ended said nothing of it: it counts, and the second ends the asking.
   const git = NodeChildProcess.execFileSync("/usr/bin/which", ["git"], { encoding: "utf8" }).trim();
-  const bin = NodePath.join(cut.home, "bin");
-  put(
-    NodePath.join(bin, "git"),
-    `#!/bin/sh\ncase "$(ps -o args= -p $PPID)" in *changes.ts*--summary*) kill -9 $PPID ;; esac\nexec ${git} "$@"\n`,
-    0o755,
-  );
-  const env = { PATH: `${bin}:${process.env["PATH"]}` };
-  expect(tick(cut.home, "2027-01-06T07:20", env)).toEqual({ status: 0, stderr: "" });
-  expect([cut.posts().length, JSON.parse(stateOf(cut, "2027-01-05/morning.json")).asked]).toEqual([
-    1,
-    expect.objectContaining({ thread: "th1", times: 1 }),
+  const looks = (...signals: boolean[]) => {
+    const cut = mac();
+    installed(cut);
+    cut.says("- All is better");
+    const bin = NodePath.join(cut.home, "bin");
+    put(
+      NodePath.join(bin, "git"),
+      `#!/bin/sh\ncase "$(ps -o args= -p $PPID)" in *changes.ts*--summary*) kill -9 $PPID ;; esac\nexec ${git} "$@"\n`,
+      0o755,
+    );
+    const asked = () => JSON.parse(stateOf(cut, "2027-01-05/morning.json")).asked;
+    const { at } = asked();
+    signals.forEach((signal, n) => {
+      const env = signal ? { PATH: `${bin}:${process.env["PATH"]}` } : {};
+      expect(tick(cut.home, `2027-01-06T07:${n + 2}0`, env)).toEqual({ status: 0, stderr: "" });
+    });
+    return { posts: cut.posts().slice(1), asked: asked(), at };
+  };
+  const once = looks(true);
+  expect(once).toMatchObject({ posts: [], asked: { thread: "th1", times: 2, at: once.at } });
+  expect(looks(true, true)).toMatchObject({
+    posts: [missing("the second look at the agent's gave no answer.")],
+    asked: undefined,
+  });
+  // One that held nothing against the list and one that said nothing are two looks, whichever came first.
+  expect(looks(true, false)).toMatchObject({ posts: [second], asked: undefined });
+  expect(looks(false, true).posts.map(({ text }) => text.slice(0, 40))).toEqual([
+    "This does not hold against the list:\n\nno",
+    "There is no short version: the second lo",
   ]);
 });
 
@@ -655,7 +672,7 @@ it("tells of a night that is not ready by 10:00 or whose run ended, and what for
   put(NodePath.join(unnamed.home, "run-answer"), JSON.stringify(answer));
   unnamed.at("06T02:00");
   expect(told(unnamed)).toEqual(["Last night stopped at build: its run is over."]);
-  // A run that is paused has no end: T3 goes on with it by itself, and how the night ends is told then.
+  // A run that is paused has no end: T3 goes on with it by itself, up to three times, and how the night ends is told then.
   const paused = mac();
   noCandidate(paused);
   paused.json("fork-night/2027-01-05/night.json", running);
@@ -670,13 +687,15 @@ it("tells of a night that is not ready by 10:00 or whose run ended, and what for
   });
   paused.at("06T02:10");
   expect(told(paused)).toEqual(["Last night stopped at gate: two tests are red."]);
-  // One that is still paused at 10:00 is not ready, as one that runs.
+  // One that is still paused at 10:00 is not ready, as one that runs, and may wait for a person: it is said.
   const resting = mac();
   noCandidate(resting);
   resting.json("fork-night/2027-01-05/night.json", running);
   runIs(resting, "paused");
   resting.at("06T10:00");
-  expect(told(resting)).toEqual(["Last night was not ready by 10:00, at build."]);
+  expect(told(resting)).toEqual([
+    "Last night was not ready by 10:00, at build: its run is paused.",
+  ]);
   const refused = mac();
   noCandidate(refused);
   refused.git("push", "-qf", "origin", "before:fork/main");
@@ -908,6 +927,28 @@ it("tells at once of an install that could not put T3 right, and starts it no se
   expect(told(stopped)).toEqual([
     "Build 7026 did not go in, and T3 is not as it was: an agent must put that right now: an install was stopped half way.",
   ]);
+});
+
+it("tells an end that T3 took no message of as it is by then: its build ran until the owner put in another", () => {
+  const one = mac();
+  one.at("06T06:40");
+  put(NodePath.join(one.work, "run/to"), `${BUILD}\n`);
+  one.json("runtime/service-state.json", { activeVersion: BUILD });
+  one.ends("06T07:01", "FAILED", "T3 needs you: its new version does not answer");
+  put(NodePath.join(one.home, "t3-refuses"), "");
+  one.at("06T07:10");
+  expect(JSON.parse(stateOf(one, "install.json"))).toMatchObject({ ended: { kind: "half" } });
+  // A repair finished that install, and the owner put a newer build in by hand since.
+  NodeFS.rmSync(NodePath.join(one.work, "run"), { recursive: true });
+  one.json("runtime/service-state.json", {
+    activeVersion: "0.1.19-fork.20270105.7030.20270106020000",
+  });
+  put(NodePath.join(one.work, "previous/from"), `${BUILD}\n`);
+  NodeFS.rmSync(NodePath.join(one.home, "t3-refuses"));
+  one.at("06T07:20");
+  expect(told(one)[0]).toMatch(
+    /^Build 7026 went in, though its installer did not finish it, and build 7030 runs now\. The installer says: T3 needs you: its new version does not answer\.\n/,
+  );
 });
 
 it("leaves what it could not tell for the Board, and tells it at the next tick", () => {
@@ -2157,7 +2198,6 @@ it("tells of a night that was held back, with its question, though this Mac slep
 });
 
 it("makes no second thread for a message that T3 took and did not answer in time", () => {
-  const made = "2027-01-06T07:10:01.000Z";
   /** The build went in, and T3 took the report of it at 07:10 without an answer: it is in `th9`. */
   const unanswered = (one: Mac) => {
     put(NodePath.join(one.home, "t3-is-slow"), "");
@@ -2166,8 +2206,8 @@ it("makes no second thread for a message that T3 took and did not answer in time
     NodeFS.rmSync(NodePath.join(one.home, "t3-is-slow"));
     const [letter] = one.posts();
     lists(one, [
-      { threadId: "th8", title: "2027-01-05: Build 7026 went in by hand", createdAt: made },
-      { threadId: "th9", title: nameOf(one, letter), createdAt: made },
+      { threadId: "th8", title: "2027-01-05: Build 7026 went in by hand" },
+      { threadId: "th9", title: nameOf(one, letter) },
     ]);
     // T3 trims a message at its ends; the agent's answer and more came after it. Another name is another letter.
     shows(one, "th9", [`${letter?.text}\n`, "Noted.", "A word of the owner's."]);
@@ -2181,6 +2221,8 @@ it("makes no second thread for a message that T3 took and did not answer in time
   expect(JSON.parse(stateOf(one, "2027-01-05/morning.json"))).toMatchObject({
     thread: "th9",
     asked: { thread: "th9", from: commits.runs, to: commits.build },
+    // The note of the telling: what T3 holds, trimmed, by its hash.
+    took: [{ thread: "th9", words: sha256(one.posts()[0]?.text.trim() ?? "") }],
   });
   expect([stateOf(one, "t3-down"), stateOf(one, "install.json")]).toEqual(["", ""]);
 
@@ -2204,7 +2246,7 @@ it("makes no second thread for a message that T3 took and did not answer in time
   shows(echoed, "th9", [echoed.posts()[0]?.text ?? ""], {}, "assistant");
   echoed.at("06T07:20");
   expect(echoed.posts()).toHaveLength(2);
-  // Where nothing was owed before this tick, no thread can hold the letter: T3 is not asked for its list.
+  // Where `t3-down` did not name the letter before this tick, T3 is not asked for its list.
   const first = mac();
   put(NodePath.join(first.home, "refuses-thread-list"), "");
   installed(first);
@@ -2223,13 +2265,12 @@ it("makes no second thread for a message that T3 took and did not answer in time
   expect(told(held)[1]).toContain("Last night stopped at gate: two tests are red.");
 });
 
-it("takes a thread of a letter's name for the letter only where it holds its whole text, and was made since something is owed", () => {
-  const made = "2027-01-06T07:10:01.000Z";
+it("takes a thread for a letter only where T3 holds its whole text there more often than its telling was noted", () => {
   /** T3 took the first letter into `th9` and gave no answer. */
   const unanswered = (one: Mac) => {
     NodeFS.rmSync(NodePath.join(one.home, "t3-is-slow"));
     const [letter] = one.posts();
-    lists(one, [{ threadId: "th9", title: nameOf(one, letter), createdAt: made }]);
+    lists(one, [{ threadId: "th9", title: nameOf(one, letter) }]);
     shows(one, "th9", [letter?.text ?? ""]);
   };
   // The name leaves out a night's notes and its question: the night ended since, with both.
@@ -2279,56 +2320,247 @@ it("takes a thread of a letter's name for the letter only where it holds its who
     `Build 7026 did not go in: the server did not answer. T3 is not as it was, and an agent must put that right now. ${REPAIR}`,
   );
 
-  // The same words were told and noted before: the night's own thread, which waits for an answer by now.
-  const own = mac();
-  noCandidate(own);
-  put(NodePath.join(own.work, "stopped"), "");
-  own.at("06T02:00");
   const unfinished = `An install is unfinished, and no night puts that right. ${REPAIR}`;
-  expect(told(own)).toEqual([unfinished]);
-  lists(own, [
-    { threadId: "th1", title: nameOf(own, own.posts()[0]), createdAt: "2027-01-06T02:00:01.000Z" },
-  ]);
-  shows(own, "th1", [own.posts()[0]?.text ?? ""], { pendingRequestCount: 1 });
-  // It is put right, and cut again while T3 takes no message: that is owed since 02:20.
-  NodeFS.rmSync(NodePath.join(own.work, "stopped"));
-  own.at("06T02:10");
-  put(NodePath.join(own.work, "stopped"), "");
-  put(NodePath.join(own.home, "t3-refuses"), "");
-  own.at("06T02:20");
-  expect([own.posts().length, down(own)]).toEqual([1, `${unfinished}\nT3 does not answer\n`]);
-  NodeFS.rmSync(NodePath.join(own.home, "t3-refuses"));
-  own.at("06T02:30");
-  expect(told(own)).toEqual([unfinished, unfinished]);
-  expect(own.posts()[1]?.command).toContain("thread start ");
+  for (const breaks of [false, true]) {
+    /** A Mac with nothing to put in, whose job breaks at every tick after its own writes, or is well. */
+    const broken = () => {
+      const one = mac();
+      noCandidate(one);
+      if (breaks) put(NodePath.join(one.nights, "trial.lock"), "no database ".repeat(400));
+      const at = (time: string) =>
+        expect(tick(one.home, `2027-01-06T${time}`).status).toBe(breaks ? 1 : 0);
+      /** An install is cut, or put right. */
+      const cut = (is: boolean) =>
+        is
+          ? put(NodePath.join(one.work, "stopped"), "")
+          : NodeFS.rmSync(NodePath.join(one.work, "stopped"));
+      return { one, at, cut };
+    };
+    const broke = breaks ? /^The job that reports the nights broke: [^\n]+\n$/ : /^$/;
+
+    // The same words were told and noted before, in the night's thread, which waits for an answer by now.
+    const { one: own, at, cut } = broken();
+    cut(true);
+    at("02:00");
+    expect(told(own)).toEqual([unfinished]);
+    const name = nameOf(own, own.posts()[0]);
+    lists(own, [{ threadId: "th1", title: name }]);
+    shows(own, "th1", [own.posts()[0]?.text ?? ""], { pendingRequestCount: 1 });
+    // Put right, and cut again: told anew. A job that breaks keeps `t3-down`, and names no letter in it.
+    cut(false);
+    at("02:10");
+    expect(down(own)).toMatch(broke);
+    cut(true);
+    // T3 takes that one without an answer: it is found in its own thread, of the same name, by the note
+    // that the first thread has and this one lacks.
+    put(NodePath.join(own.home, "t3-is-slow"), "");
+    at("02:20");
+    NodeFS.rmSync(NodePath.join(own.home, "t3-is-slow"));
+    expect(told(own)).toEqual([unfinished, unfinished]);
+    expect(own.posts()[1]?.command).toContain("thread start ");
+    lists(own, [
+      { threadId: "th1", title: name },
+      { threadId: "th7", title: name },
+    ]);
+    shows(own, "th7", [own.posts()[1]?.text ?? ""], { pendingRequestCount: 1 });
+    at("02:30");
+    expect(own.posts()).toHaveLength(2);
+    const took = () =>
+      (JSON.parse(stateOf(own, "2027-01-05/morning.json")).took ?? []).map(
+        ({ thread }: { thread: string }) => thread,
+      );
+    expect(took()).toEqual(["th1", "th7"]);
+    // And once more while T3 takes no message. It is owed then, and T3 is asked: both threads hold these
+    // words once, and once each they were noted.
+    cut(false);
+    at("02:40");
+    cut(true);
+    put(NodePath.join(own.home, "t3-refuses"), "");
+    at("02:50");
+    expect(own.posts()).toHaveLength(2);
+    expect(down(own).startsWith(`${unfinished}\nT3 does not answer\n`)).toBe(true);
+    NodeFS.rmSync(NodePath.join(own.home, "t3-refuses"));
+    at("03:00");
+    expect(told(own)).toEqual([unfinished, unfinished, unfinished]);
+    expect(took()).toEqual(["th1", "th7", "th3"]);
+
+    // T3 took the words without an answer, and they were not due at the next tick: that thread stands
+    // for no later telling, though it holds them and no note says so.
+    const { one: late, at: then, cut: is } = broken();
+    is(true);
+    put(NodePath.join(late.home, "t3-is-slow"), "");
+    then("02:00");
+    NodeFS.rmSync(NodePath.join(late.home, "t3-is-slow"));
+    expect(down(late).startsWith(`${unfinished}\nT3 took too long\n`)).toBe(true);
+    lists(late, [{ threadId: "th1", title: nameOf(late, late.posts()[0]) }]);
+    shows(late, "th1", [late.posts()[0]?.text ?? ""]);
+    is(false);
+    then("02:10");
+    expect(down(late)).toMatch(broke);
+    is(true);
+    then("02:20");
+    expect(told(late)).toEqual([unfinished, unfinished]);
+  }
 });
 
-it("tells twice at worst, and never nothing, where a job that broke left its time in t3-down", () => {
-  const since = (one: Mac) => stateOf(one, "t3-down").split("\n")[0];
-  const broke = String(secondsAt("2027-01-06T06:40"));
-  /** Every tick breaks after its own writes; T3 took the report at 07:10 without an answer, into `th9`. */
-  const unanswered = (createdAt: string) => {
+it("sends a letter into the night's own thread once, though T3 takes it there without an answer in time, or a kill follows", () => {
+  const unfinished = `An install is unfinished, and no night puts that right. ${REPAIR}`;
+  for (const flag of ["t3-is-slow", "t3-kills"]) {
     const one = mac();
-    put(NodePath.join(one.nights, "trial.lock"), "no database ".repeat(400));
-    expect(tick(one.home, "2027-01-06T06:40").status).toBe(1);
-    expect([one.installs().length, since(one)]).toEqual([1, broke]);
+    noCandidate(one);
+    const night = { state: "held", step: "gate", run: "r1", why: "two tests are red" };
+    one.json("fork-night/2027-01-05/night.json", night);
+    one.at("06T02:00");
+    const texts = () => one.posts().map(({ text }) => text);
+    shows(one, "th1", texts());
+    // Someone's install is cut: that goes into the night's thread, which T3 shows with all it took.
+    put(NodePath.join(one.work, "stopped"), "");
+    put(NodePath.join(one.home, flag), "");
+    expect(tick(one.home, "2027-01-06T02:10").status).toBe(flag === "t3-kills" ? null : 0);
+    expect(one.posts()[1]?.command).toBe("thread send th1 -");
+    shows(one, "th1", texts());
+    // What a kill leaves is step 1's own write; T3 goes on without an answer for three ticks more.
+    if (flag === "t3-kills") {
+      expect(down(one)).toBe(`${unfinished}\n`);
+      NodeFS.rmSync(NodePath.join(one.home, flag));
+    }
+    for (const time of ["02:20", "02:30", "02:40"]) one.at(`06T${time}`);
+    expect(told(one)).toEqual(["Last night stopped at gate: two tests are red.", unfinished]);
+    const words = texts().map((text) => ({ thread: "th1", words: sha256(text.trim()) }));
+    expect(JSON.parse(stateOf(one, "2027-01-05/morning.json"))).toMatchObject({
+      thread: "th1",
+      said: ["night", "unfinished"],
+      took: words,
+    });
+    expect(stateOf(one, "t3-down")).toBe("");
+    NodeFS.rmSync(NodePath.join(one.home, flag), { force: true });
+
+    // Put right and cut again: the same words are told anew there, though the thread holds them.
+    NodeFS.rmSync(NodePath.join(one.work, "stopped"));
+    one.at("06T02:50");
+    put(NodePath.join(one.work, "stopped"), "");
+    one.at("06T03:00");
+    expect(told(one).slice(2)).toEqual([unfinished]);
+    shows(one, "th1", texts());
+    // And once more while T3 takes no message: it is asked then, holds them twice, and twice they were noted.
+    NodeFS.rmSync(NodePath.join(one.work, "stopped"));
+    one.at("06T03:10");
+    put(NodePath.join(one.work, "stopped"), "");
+    put(NodePath.join(one.home, "t3-refuses"), "");
+    one.at("06T03:20");
+    NodeFS.rmSync(NodePath.join(one.home, "t3-refuses"));
+    one.at("06T03:30");
+    expect(told(one).slice(2)).toEqual([unfinished, unfinished]);
+    expect(one.posts().map(({ command }) => command.split(" ")[1])).toEqual([
+      "start",
+      "send",
+      "send",
+      "send",
+    ]);
+    shows(one, "th1", texts());
+    // While T3 does not show the thread's messages, it may hold the letter: nothing is sent over that.
+    NodeFS.rmSync(NodePath.join(one.work, "stopped"));
+    one.at("06T03:40");
+    put(NodePath.join(one.work, "stopped"), "");
+    put(NodePath.join(one.home, "t3-refuses"), "");
+    one.at("06T03:50");
+    NodeFS.rmSync(NodePath.join(one.home, "t3-refuses"));
+    put(NodePath.join(one.home, "refuses-thread-show-100"), "");
+    one.at("06T04:00");
+    expect([one.posts().length, down(one)]).toEqual([4, `${unfinished}\nT3 does not answer\n`]);
+    NodeFS.rmSync(NodePath.join(one.home, "refuses-thread-show-100"));
+    one.at("06T04:10");
+    expect(one.posts()).toHaveLength(5);
+  }
+});
+
+it("asks T3 for a letter by the words that t3-down names it with, whichever write left them there", () => {
+  const LINES = [
+    "Build 7026 is in since 07:01.\nLast night stopped at gate: two tests are red.",
+    "The night of 2027-01-04 stopped at gate: no reason noted.",
+  ];
+  /** Two letters, one of two lines, are due at 07:10; `flag` is how T3 takes them, and `breaks` the job. */
+  const owed = (flag: string, breaks = false) => {
+    const one = mac();
+    one.at("06T06:40");
     one.ends("06T07:01", "SUCCESS", IN);
-    put(NodePath.join(one.home, "t3-is-slow"), "");
-    expect(tick(one.home, "2027-01-06T07:10").status).toBe(1);
-    NodeFS.rmSync(NodePath.join(one.home, "t3-is-slow"));
-    const [letter] = one.posts();
-    lists(one, [{ threadId: "th9", title: nameOf(one, letter), createdAt }]);
-    shows(one, "th9", [letter?.text ?? ""]);
-    expect(tick(one.home, "2027-01-06T07:20").status).toBe(1);
-    return one;
+    const night = { state: "held", step: "gate", run: "r1" };
+    one.json("fork-night/2027-01-05/night.json", { ...night, why: "two tests are red" });
+    one.json("fork-night/2027-01-04/night.json", { ...night, run: "r0" });
+    if (breaks) put(NodePath.join(one.nights, "trial.lock"), "no database ".repeat(400));
+    put(NodePath.join(one.home, flag), "");
+    const { status } = tick(one.home, "2027-01-06T07:10");
+    NodeFS.rmSync(NodePath.join(one.home, flag));
+    // T3 shows what it took, each letter in a thread of its name.
+    const posts = one.posts();
+    lists(
+      one,
+      posts.map((post, n) => ({ threadId: `th${n + 8}`, title: nameOf(one, post) })),
+    );
+    posts.forEach(({ text }, n) => shows(one, `th${n + 8}`, [text]));
+    return { one, status, posts: posts.length };
   };
-  // The thread that the tick of 07:10 made is the letter, though the file's time is the break's of 06:40.
-  const one = unanswered("2027-01-06T07:10:01.000Z");
-  expect([one.posts().length, since(one)]).toEqual([1, broke]);
-  expect(JSON.parse(stateOf(one, "2027-01-05/morning.json")).thread).toBe("th9");
-  // One of before the break has the same words only by chance: the letter is sent once more.
-  const older = unanswered("2027-01-06T06:39:59.000Z");
-  expect(older.posts()).toHaveLength(2);
+  const took = (one: Mac, night: string) =>
+    JSON.parse(stateOf(one, `${night}/morning.json`)).took?.map(
+      ({ thread }: { thread: string }) => thread,
+    );
+
+  // Step 7: T3 took both and said so of neither.
+  const slow = owed("t3-is-slow");
+  expect([slow.status, slow.posts, down(slow.one)]).toEqual([
+    0,
+    2,
+    `${LINES[0]}\nT3 took too long\n${LINES[1]}\nT3 took too long\n`,
+  ]);
+  slow.one.at("06T07:20");
+  expect(slow.one.posts()).toHaveLength(2);
+  expect([took(slow.one, "2027-01-05"), took(slow.one, "2027-01-04")]).toEqual([["th8"], ["th9"]]);
+  expect(stateOf(slow.one, "t3-down")).toBe("");
+
+  // Step 1: a kill after the first post. The second letter, which T3 never took, is sent.
+  const killed = owed("t3-kills");
+  expect([killed.status, killed.posts, down(killed.one)]).toEqual([
+    null,
+    1,
+    `${LINES.join("\n")}\n`,
+  ]);
+  killed.one.at("06T07:20");
+  expect(killed.one.posts().map((post) => nameOf(killed.one, post))).toEqual([
+    "2027-01-05: Build 7026 is in since 07:01. Last night stopped at gate",
+    "2027-01-04: The night of 2027-01-04 stopped at gate: no reason noted",
+  ]);
+  expect([took(killed.one, "2027-01-05"), took(killed.one, "2027-01-04")]).toEqual([
+    ["th8"],
+    ["th2"],
+  ]);
+
+  // The catch: the job broke after step 7, and breaks again.
+  const broke = owed("t3-is-slow", true);
+  expect([broke.status, broke.posts]).toEqual([1, 2]);
+  expect(down(broke.one)).toMatch(
+    new RegExp(
+      `^${LINES[0]}\nT3 took too long\n${LINES[1]}\nT3 took too long\nThe job that reports the nights broke: [^\n]+\n$`,
+    ),
+  );
+  expect(tick(broke.one.home, "2027-01-06T07:20").status).toBe(1);
+  expect(broke.one.posts()).toHaveLength(2);
+  expect([took(broke.one, "2027-01-05"), took(broke.one, "2027-01-04")]).toEqual([
+    ["th8"],
+    ["th9"],
+  ]);
+
+  // A line that is not the letter's own, as where a writer changed it, finds nothing: told once more.
+  const parted = owed("t3-is-slow");
+  put(
+    NodePath.join(parted.one.nights, "t3-down"),
+    stateOf(parted.one, "t3-down").replace("is in since", "went in at"),
+  );
+  parted.one.at("06T07:20");
+  expect(parted.one.posts().map((post) => nameOf(parted.one, post))).toEqual([
+    "2027-01-05: Build 7026 is in since 07:01. Last night stopped at gate",
+    "2027-01-04: The night of 2027-01-04 stopped at gate: no reason noted",
+    "2027-01-05: Build 7026 is in since 07:01. Last night stopped at gate",
+  ]);
 });
 
 it("ends a fetch that GitHub does not answer, and goes on", () => {

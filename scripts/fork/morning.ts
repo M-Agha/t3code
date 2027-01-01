@@ -5,6 +5,7 @@
 // This file looks at the Mac and carries out; morningRules.ts decides, and names the order of the writes.
 //   node scripts/fork/morning.ts
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
@@ -14,10 +15,11 @@ import type {
   OrchestratorMcpThreadDetail,
   OrchestratorMcpThreadListItem,
 } from "@t3tools/contracts/orchestratorMcp";
-import type { WorkflowRunStatus } from "@t3tools/contracts/workflow";
+import type { WorkflowRun } from "@t3tools/contracts/workflow";
 
 import { releaseClaim } from "./claim.ts";
 import {
+  brokeNote,
   type Facts,
   type Install,
   type Io,
@@ -77,13 +79,6 @@ const INSTALL = NodePath.join(NIGHTS, "install.json");
 /** What the owner must know while T3 cannot say it; the Board reads it. */
 const DOWN = NodePath.join(NIGHTS, "t3-down");
 const TICK = NodePath.join(NIGHTS, "tick");
-const BROKE = "The job that reports the nights broke: ";
-
-/** The time in `t3-down`'s first line, of the tick that first wrote it; null: it has none. */
-const downSince = (): number | null => {
-  const [first = ""] = read(DOWN).split("\n");
-  return /^\d+$/.test(first) ? Number(first) : null;
-};
 
 const now = nowIs();
 const clock = new Date(now * 1000);
@@ -215,17 +210,15 @@ const factsOf = (state: State): Facts => {
   );
   const nightOf = (name: string): NightFacts => {
     const first = readJson<Night>(NIGHTS, name, "night.json");
-    // A run stands until T3 names its end: one that is paused goes on by itself, and a T3 that does not
-    // answer, or not with an end, says nothing of it.
+    // A run stands until T3 names its end: one that is paused goes on by itself up to three times and then
+    // waits for a person, and a T3 that does not answer, or not with an end, says nothing of it.
     const run = once((): { status: string; ended: boolean } => {
       const shown = t3(["workflow", "show", first?.run ?? "", "--json"]);
       if (shown.status !== 0) return { status: "", ended: false };
-      // `run` is of the server's own making; only what its status can be is in T3's contracts.
+      // Of T3's own type, so a field that T3 does not print does not compile.
       const {
         run: { status, endedAt } = {},
-      }: { run?: { status?: WorkflowRunStatus; endedAt?: string | null } } = JSON.parse(
-        shown.stdout,
-      );
+      }: { run?: Partial<Pick<WorkflowRun, "status" | "endedAt">> } = JSON.parse(shown.stdout);
       return {
         status: typeof status === "string" ? status : "",
         ended: typeof endedAt === "string",
@@ -272,7 +265,7 @@ const factsOf = (state: State): Facts => {
     opens: today(6, 40),
     closes: today(10, 0),
     lastTick: Number(read(TICK)) || null,
-    downSince: downSince(),
+    down: read(DOWN),
     land: mayLand(),
     alive: installerRuns(),
     result: readJson<Result>(WORK, "result.json"),
@@ -351,41 +344,42 @@ const io: Io = {
       settings: `Nights: ${nights() || "none"}; ${mayLand() ? "fork/main is pushed" : "they stop before the push"}. To turn them off: rm ~/.t3/fork-night/on`,
       unread: supervised() === null,
     });
+    const wordsOf = (one: string): string => NodeCrypto.hash("sha256", one.trim());
+    const words = wordsOf(text);
+    // A send that T3 did not answer in time may have arrived all the same, and one that a kill followed
+    // did: morningRules.ts, `tookIt`. A thread that T3 does not show now may hold the letter: nothing is
+    // sent over that.
+    const unshown: { why?: string } = {};
+    const took = (id: string): boolean =>
+      tookIt(to, words, {
+        id,
+        words: () => {
+          const shown = t3(["thread", "show", id, "--messages", "100", "--json"]);
+          if (shown.status !== 0) unshown.why = said(shown);
+          const { messages }: Pick<Shown, "messages"> =
+            shown.status === 0 ? JSON.parse(shown.stdout) : { messages: [] };
+          return messages.filter(({ role }) => role === "user").map((one) => wordsOf(one.text));
+        },
+      });
     if (to.thread !== null) {
+      if (took(to.thread)) return { thread: to.thread, listed, words };
+      if (unshown.why !== undefined) return { refused: unshown.why };
       const sent = t3(["thread", "send", to.thread, "-"], text);
-      return sent.status === 0 ? { thread: to.thread, listed } : { refused: said(sent) };
+      return sent.status === 0 ? { thread: to.thread, listed, words } : { refused: said(sent) };
     }
-    // A start that T3 did not answer in time may have made the thread all the same, and one that a kill
-    // followed did: morningRules.ts, `tookIt`. Asked only where something was owed before this tick.
     const title = titleOf(letter);
-    if (to.since !== null) {
+    if (to.took !== null) {
       const all = t3(["thread", "list", "--project", CLONE, "--json"]);
       if (all.status !== 0) return { refused: said(all) };
-      const threads: ReadonlyArray<
-        Pick<OrchestratorMcpThreadListItem, "threadId" | "title" | "createdAt">
-      > = JSON.parse(all.stdout);
-      // A thread that T3 does not show now may hold the letter: nothing is started over that.
-      const unshown: { why?: string } = {};
-      const there = threads.find(
-        ({ threadId, title: its, createdAt }) =>
-          its === title &&
-          tookIt(to, text, {
-            madeAt: Date.parse(createdAt) / 1000,
-            texts: () => {
-              const shown = t3(["thread", "show", threadId, "--messages", "100", "--json"]);
-              if (shown.status !== 0) unshown.why = said(shown);
-              const { messages }: Pick<Shown, "messages"> =
-                shown.status === 0 ? JSON.parse(shown.stdout) : { messages: [] };
-              return messages.filter(({ role }) => role === "user").map((one) => one.text);
-            },
-          }),
-      );
-      if (there !== undefined) return { thread: there.threadId, listed };
+      const threads: ReadonlyArray<Pick<OrchestratorMcpThreadListItem, "threadId" | "title">> =
+        JSON.parse(all.stdout);
+      const there = threads.find(({ threadId, title: its }) => its === title && took(threadId));
+      if (there !== undefined) return { thread: there.threadId, listed, words };
       if (unshown.why !== undefined) return { refused: unshown.why };
     }
     const sent = startThread(text, title);
     return sent.status === 0
-      ? { thread: String(JSON.parse(sent.stdout).threadId), listed }
+      ? { thread: String(JSON.parse(sent.stdout).threadId), listed, words }
       : { refused: said(sent) };
   },
   release: (ours, proof) => {
@@ -436,8 +430,12 @@ const checkAnswers = (): void => {
     const file = NodePath.join(NIGHTS, night, "summary.md");
     write(file, last.text);
     const { status, stderr } = changes(asked.from, asked.to, "--summary", file);
-    // Ended by a signal, it said nothing of the answer: the next tick asks it again.
-    if (status === null) continue;
+    // Ended by a signal, or never started, it said nothing of the answer: asked once more, at the next tick.
+    if (status === null) {
+      if (asked.times === 1) writeMorning(night, { ...morning, asked: { ...asked, times: 2 } });
+      else missing("the second look at the agent's gave no answer.");
+      continue;
+    }
     // With a problem of the list's own, changes.ts ends with 1 and says nothing against the answer.
     if (status === 0 || stderr.trim() === "") writeMorning(night, { ...morning, asked: undefined });
     // What does not hold is quoted from the agent's answer, which may quote upstream.
@@ -448,7 +446,7 @@ const checkAnswers = (): void => {
         `This does not hold against the list:\n\n${stderr.trim()}\n\nSend the short version again, whole and alone.`,
         { ...asked, times: 2, at: now },
       );
-    else missing(`the agent's did not hold against the list twice.`);
+    else missing("the agent's did not hold against the list at the second look.");
   }
 };
 
@@ -482,8 +480,7 @@ const cleanUp = async (): Promise<void> => {
 const main = async (): Promise<void> => {
   if (!NodeFS.existsSync(switchFile)) return;
   process.umask(0o077);
-  // The note of an earlier break keeps its time, though this tick's own writes take the file away first.
-  const brokeSince = read(DOWN).includes(BROKE) ? downSince() : null;
+  const found = read(DOWN);
   try {
     const state = stateOf();
     tick(factsOf(state), state, io);
@@ -492,12 +489,7 @@ const main = async (): Promise<void> => {
     // Only now: a run that broke is no tick, and the night's workflow tells of it too.
     write(TICK, String(now));
   } catch (error) {
-    // Beside what is owed, which a tick that broke told nobody; in place of what an earlier one said here.
-    const [owed = ""] = read(DOWN)
-      .replace(/^\d+\n/, "")
-      .split(BROKE);
-    const text = `${owed.trim() === "" ? "" : `${owed.trim()}\n`}${BROKE}${String(error)}`;
-    write(DOWN, `${brokeSince ?? downSince() ?? now}\n${text}`);
+    write(DOWN, brokeNote(found, read(DOWN), now, String(error)));
     throw error;
   }
 };

@@ -385,6 +385,7 @@ reasons are the ones they accepted.
 | `(fork) morning: thirteen faults that no test caught have cases, and a run's status is T3's own word` | Merging upstream              |
 | `(fork) official app: the mark that T3 is stopped goes once the new server answered, not at the end`  | The official app              |
 | `(fork) morning: a found thread holds the whole letter, a paused run stands, a break keeps its time`  | Merging upstream              |
+| `(fork) morning: a telling counts by its note, and T3 is asked only for a letter that t3-down named`  | Merging upstream              |
 | `(fork) overnight: a night pushes to fork/main only the commit that passed, and only at its end`      | Merging upstream              |
 | `(fork) overnight: a night finds out what there is to do, and what it lacks, before any agent works`  | Merging upstream              |
 | `(fork) overnight: a merge passes a gate and two reviews, and is built, tried and laid down`          | Merging upstream              |
@@ -6923,13 +6924,17 @@ call of `scripts/fork/overnight.ts`. The second is `scripts/fork/morning.ts`, ru
   once, whatever is known of the night; how the night went is told once it is known, and what only waits
   goes with it in one message. Each is told once (`said` in `morning.json`, which notes only what a message
   held), an install that is half in each time that comes about, and an earlier night that nobody was told
-  of gets its own message. A night's run has stopped only where T3 names its end: one that is paused
-  goes on by itself, and is not ready at 10:00 like one that runs. The first half looks for the owner's
-  answer in the thread that `morning.json` names: the one that took the night's question, and until then
-  the night's first. With an end that put a build in comes `changes.ts`'s list since the last
+  of gets its own message. A night's run has stopped only where T3 names its end: with one that is paused
+  T3 goes on by itself, up to three times, and then it waits for a person; at 10:00 it is not ready, like
+  one that runs, and its line says that the run is paused. An end that T3 took no message of is told as it
+  is by then: a build that ran since, until the owner put in another, went in. The first half looks for
+  the owner's answer in the thread that `morning.json` names: the one that took the night's question, and
+  until then the night's first. A question that a run leaves after 10:00, when its night was told, is not
+  sent: the next night holds on it, and that hold quotes it. With an end that put a build in comes `changes.ts`'s list since the last
   list the owner got. The agent then writes a short version, which `changes.ts --summary` holds to the list:
   refused once it is asked again, and refused twice, or silent for 20 minutes, it is told that the list
-  stands. A problem of the list's own refuses no answer. Nothing is sent to a thread that waits for the
+  stands. A look that gave no answer, as a signal ended it or it never started, is one of the two. A
+  problem of the list's own refuses no answer. Nothing is sent to a thread that waits for the
   owner's answer, or that is archived; in an archived one the asking for a short version ends, unsaid.
 - **Words that this script did not write** (a night's reason, notes and question, an installer's reason, the
   list, what `changes.ts` refused) go only to a thread on Supervised, as anyone can write a subject of
@@ -6939,30 +6944,36 @@ call of `scripts/fork/overnight.ts`. The second is `scripts/fork/morning.ts`, ru
   counts as not on Supervised, and a list that is owed then says that it could not be read. The name of a lost setting or sign-in goes to any
   thread, cut to 60 characters and with all but letters, digits and a few marks replaced (`plain`).
 - **A new thread is named** `<night>: <each of its lines>`, in this script's own words. T3 gets two minutes
-  for a message and may have made the thread all the same, and a kill can come before the note. So where
-  `t3-down` stood before the tick, a thread of that name is the letter if it was made no earlier than the
-  file's first line and a message in it is the letter's whole text (`tookIt` in `morningRules.ts`); else
-  another thread is made, as T3 allows two of one name. Ceilings: a letter whose words changed in between,
-  or whose thread the owner renamed, is told twice; and where the file stood without a gap since before a
-  thread took the same words and that was noted, which needs T3 to take one letter and refuse another all
-  that time, the later telling is lost. GitHub gets two minutes for the fetch.
+  for a message and may have taken it all the same, and a kill can come before the note. So each telling
+  that is noted leaves its thread and the hash of its words in `morning.json` (`took`), and where `t3-down`
+  named a letter before the tick, T3 is asked first: the night's thread, or a thread of the letter's name,
+  took it if it holds the letter's whole text more often than a telling of these words was noted there
+  (`tookIt` in `morningRules.ts`). Else it is sent, in another thread where need be, as T3 allows two of
+  one name. Told twice: a letter whose words, or whose line in `t3-down`, changed in between; one whose
+  thread the owner renamed; and one that T3 took into the night's thread, where that waits for an answer by
+  the next tick. Ceiling: words that T3 took unnoted and that were not due at the next tick stand for
+  their next telling, where T3 refuses that one, or a kill cuts it or the tick between. GitHub gets two
+  minutes for the fetch.
 - **What T3 cannot say** is in the file `t3-down`, which the Board reads. It is written before anything on
   the disk says that a message is owed, and goes only once T3 took every message; a tick that broke adds
   its error to what is owed there. Its first line is the Unix time of the tick that first wrote it, kept
   for as long as the file stands, as each write makes a new file; the text follows from line 2. The note
   of a job that broke keeps its time while every tick breaks, though each tick's own writes take the file
-  away first: a tick that is well ends it.
+  away first: a tick that is well ends it. It may carry the time of what was owed before the break, so the
+  Board alerts sooner, never later.
 - **A night's folder** (`<date>`, the evening's) holds `night.json`, the first half's; `morning.json`, what
   the ticks told of it; the page of every change; and `trial.log`, which can quote the owner's words. It is
   deleted after 30 days. A trial's leftovers go at the next tick, but not under a night that still runs,
   nor while a trial holds the nights' lock.
-- **The walk test** (`morningWalk.test.ts`) runs the rules over seeded random histories of ticks, kills,
-  installers, an owner and a T3 that does not answer, against a small model of the Mac, and names the seed
-  of a failure. What was told is what the model's T3 took, each letter whole, never what the rules noted: `MORNING_WALK_SEED=<n>` runs that one again, `MORNING_WALK_LOG=<lines>` shows more of it.
-  `morning.test.ts` holds the script to what the rules decide, in a sandbox home, against a stand-in for
-  T3. What the script reads of `thread show` and `thread list`, and what the stand-in says of a thread,
-  is typed by T3's contracts; the answers of `thread start` and `workflow show` are the server's own, and
-  only the run's status is, in the stand-in too.
+- **The walk test** (`morningWalk.test.ts`) runs the rules over seeded random histories of ticks, kills, a
+  job that breaks, installers, an owner and a T3 that does not answer, or takes a message and does not say
+  so, against a small model of the Mac, and names the seed of a failure. What the owner has is read from
+  the texts that the model's T3 took (a question, a note, a tail, that T3 is half in), never from a
+  letter's fields or from what the rules noted. `MORNING_WALK_SEED=<n>` runs that one again,
+  `MORNING_WALK_LOG=<lines>` shows more of it. `morning.test.ts` holds the script to what the rules decide,
+  in a sandbox home, against a stand-in for T3. What the script reads of `thread show`, `thread list` and
+  `workflow show`, and what the stand-in says of a thread, is typed by T3's contracts; the answer of
+  `thread start` is the server's own.
 
 | It fails or is killed at | What the morning does                                                                                                                   |
 | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
@@ -6972,7 +6983,7 @@ call of `scripts/fork/overnight.ts`. The second is `scripts/fork/morning.ts`, ru
 | the wait for an idle T3  | the candidate stays for the next morning                                                                                                |
 | the installer's start    | a first one is tried at the next tick until 10:00; one after a cut is told with its reason, and tried again                             |
 | the install              | it went back: dropped, commit in `undone`; cut off: started again twice at most, or found in; not put right: told at once, for an agent |
-| the report               | tried again at each tick, `t3-down` saying it meanwhile; a kill between the post and its note tells twice                               |
+| the report               | tried again at each tick, `t3-down` saying it meanwhile; what T3 took before a kill or without an answer is found there, not sent again |
 | a tick                   | the next one                                                                                                                            |
 
 ## Outside this repo
