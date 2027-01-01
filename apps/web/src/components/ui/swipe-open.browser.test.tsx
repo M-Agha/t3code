@@ -2,7 +2,7 @@
 // through CDP, so the browser's own scrolling and pointer cancels take part.
 import { Fragment, type ReactNode, StrictMode, useState } from "react";
 import { expect, it, onTestFinished, vi } from "vite-plus/test";
-import { cdp, page, userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 
@@ -12,21 +12,24 @@ import { act, render } from "../../../test/render";
 import {
   alsoAtTestEnd,
   DESKTOP,
+  eachFrame,
   emulateDevice,
   emulateIpadMouse,
   fingersDown,
   isOnScreen,
   isSheetClosed,
+  partOf,
   PHONE,
   reduceMotion,
   sheetMotion,
   swipe,
   tap,
+  traced,
   undoneByTestEnd,
 } from "../../../test/touchDevice";
 import appCss from "../../index.css?inline";
 import { Sheet, SheetPopup, SheetTitle } from "./sheet";
-import { type SwipeSide, useSwipeOpensSheet } from "./swipe-open";
+import { followPull, restKept, type SwipeSide, useSwipeOpensSheet } from "./swipe-open";
 
 type Heard = (event: "open" | "close" | "opened", side: SwipeSide) => void;
 
@@ -287,49 +290,11 @@ it.each([
   expect(view.said()).toEqual([`open ${side}`, `opened ${side}`]);
 });
 
-/** What lies at `path` in an event of the trace, whose arguments the protocol's types call a string. */
-const partOf = (event: unknown, ...path: readonly string[]) =>
-  path.reduce<unknown>(
-    (part, key) => (part instanceof Object ? Reflect.get(part, key) : undefined),
-    event,
-  );
-
 /** How many elements each style recalculation of this page touched while `run` ran, in order. */
 async function restyled(run: () => Promise<void>) {
-  const events: unknown[] = [];
-  const hear = ({ value }: { value: readonly unknown[] }) => void events.push(...value);
-  const session = cdp();
-  session.on("Tracing.dataCollected", hear);
-  // Not `once`: Vitest takes that listener off twice, and the second time is an error of the run.
-  let finish = () => {};
-  const complete = new Promise<void>((resolve) => (finish = resolve));
-  session.on("Tracing.tracingComplete", finish);
-  await session.send("Tracing.start", { categories: "-*,devtools.timeline" });
-  // The trace is the whole browser's, where other files' pages work beside this one: a stamp names ours.
-  const stamp = "restyled";
-  console.timeStamp(stamp);
-  try {
-    await run();
-  } finally {
-    await session.send("Tracing.end");
-    await complete;
-    session.off("Tracing.dataCollected", hear);
-    session.off("Tracing.tracingComplete", finish);
-  }
-  const page = partOf(
-    events.find((event) => partOf(event, "args", "data", "message") === stamp),
-    "args",
-    "data",
-    "frame",
-  );
-  expect(page, "the stamp in the trace").toBeDefined();
   return (
-    events
-      .filter(
-        (event) =>
-          partOf(event, "name") === "UpdateLayoutTree" &&
-          partOf(event, "args", "beginData", "frame") === page,
-      )
+    (await traced(run))
+      .filter((event) => partOf(event, "name") === "UpdateLayoutTree")
       .map((event) => partOf(event, "args", "elementCount"))
       // One still running as the trace ended has no count yet (once on GitHub).
       .filter((count) => typeof count === "number")
@@ -1212,9 +1177,100 @@ it("a sheet drawn ahead that the finger brings back to where it was is at rest a
   for (let x = 120; x >= 48; x -= 12) await hand.move(at(x));
   await vi.waitFor(() => expect(isSheetClosed(sheet)).toBe(true));
   await hand.lift(at(48));
-  expect(sheet.hasAttribute("data-kept-awake")).toBe(false);
+  expect(sheet.inert).toBe(true);
   expect(moving.started()).toEqual([]);
+  // What it holds is left out a frame later (`restKept`).
+  await vi.waitFor(() => expect(sheet.hasAttribute("data-kept-awake")).toBe(false));
   view.expectUntouched();
+});
+
+// Left out in the turn that made it `inert`, all it holds was styled as that only at the waking.
+it.each(["a swipe has closed", "a finger has left on its button without pressing"])(
+  "a finger taking a sheet that %s styles the sheet, not the hundreds of things in it",
+  async (rested) => {
+    await using view = await openPage({
+      keepMounted: true,
+      content: Array.from({ length: 300 }, (_, row) => <i key={row}>{row}</i>),
+    });
+    const sheet = document.querySelector<HTMLElement>('[data-slot="sheet-popup"]')!;
+    await using hand = fingersDown();
+    if (rested === "a swipe has closed") {
+      await view.press("open-left");
+      await view.expectOpen();
+      await swipe({ x: 280, y: 500 }, { x: 40, y: 500 }, { stepMs: 8 });
+    } else {
+      const box = view.part("open-left").getBoundingClientRect();
+      const on = (dy: number) => ({ id: 0, x: box.left + box.width / 2, y: box.top + 4 - dy });
+      await hand.put(on(0));
+      await vi.waitFor(() => expect(sheet.inert).toBe(false));
+      for (const dy of [20, 40, 60]) await hand.move(on(dy));
+      await hand.lift(on(60));
+    }
+    await vi.waitFor(() => expect(sheet.hasAttribute("data-kept-awake")).toBe(false));
+    expect(getComputedStyle(sheet).contentVisibility).toBe("hidden");
+    expect(sheet.inert).toBe(true);
+    const at = (x: number) => ({ id: 0, x, y: 500 });
+    const counts = await restyled(async () => {
+      await hand.put(at(60));
+      for (const x of [90, 120, 150, 180]) await hand.move(at(x));
+      await vi.waitFor(() => expect(view.popup()).toBe(sheet));
+    });
+    expect(sheet.hasAttribute("data-kept-awake")).toBe(true);
+    expect(Math.max(0, ...counts), "elements restyled at once").toBeLessThan(20);
+  },
+);
+
+// Its leaving-out waits a frame (`restKept`): a finger back on the button before then has a sheet that stays.
+it("a sheet woken again in the frame it came to rest in is not left out under the finger", async () => {
+  await using view = await openPage({ keepMounted: true });
+  const sheet = document.querySelector<HTMLElement>('[data-slot="sheet-popup"]')!;
+  const button = view.part("open-left");
+  const box = button.getBoundingClientRect();
+  const on = (dy: number) => ({ id: 0, x: box.left + box.width / 2, y: box.top + 4 - dy });
+  const touch = (type: string) =>
+    button.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: "touch" }));
+  await using hand = fingersDown();
+  await hand.put(on(0));
+  await vi.waitFor(() => expect(sheet.inert).toBe(false));
+  // At rest it is `inert` again: in that turn, before a frame is out, the button is touched again.
+  let isBack = false;
+  const rested = new MutationObserver(() => {
+    if (!sheet.inert) return;
+    rested.disconnect();
+    touch("pointerdown");
+    isBack = true;
+  });
+  rested.observe(sheet, { attributes: true, attributeFilter: ["inert"] });
+  onTestFinished(() => rested.disconnect());
+  for (const dy of [20, 40, 60]) await hand.move(on(dy));
+  await hand.lift(on(60));
+  await vi.waitFor(() => expect(isBack).toBe(true));
+  const frames = eachFrame(() => getComputedStyle(sheet).contentVisibility);
+  await vi.waitFor(() => expect(frames.seen.length).toBeGreaterThan(3));
+  frames.stop();
+  expect(new Set(frames.seen)).toEqual(new Set(["visible"]));
+  expect(sheet.inert).toBe(false);
+  // Let go of without a press: at rest, and left out.
+  touch("pointerup");
+  await vi.waitFor(() => expect(getComputedStyle(sheet).contentVisibility).toBe("hidden"));
+  expect(sheet.inert).toBe(true);
+  view.expectUntouched();
+});
+
+// The leaving-out is the sheet's own: one that leaves the page at rest, and the next on its side, within a frame.
+it("a sheet at rest and the one that takes its side in that frame are both left out", async () => {
+  const [gone, next] = [document.createElement("div"), document.createElement("div")];
+  for (const sheet of [gone, next]) sheet.setAttribute("data-kept-awake", "");
+  const leave = followPull(gone, "left", true);
+  restKept("left");
+  leave();
+  onTestFinished(followPull(next, "left", true));
+  const frames = eachFrame(() =>
+    [gone, next].map((sheet) => sheet.hasAttribute("data-kept-awake")),
+  );
+  await vi.waitFor(() => expect(frames.seen.length).toBeGreaterThan(3));
+  frames.stop();
+  expect(frames.seen.at(-1)).toEqual([false, false]);
 });
 
 // What a press draws came before its glide's first frame. The finger is on the button a while first.
@@ -1305,8 +1361,9 @@ it("a sheet drawn ahead that is another's a moment after it was let go of open i
   document.addEventListener("touchend", () => void view.press("hand-over"), { once: true });
   await view.move("chat", 250, 0, { stepMs: 8 });
   await vi.waitFor(() => expect(sheet.getAnimations()).toEqual([]));
-  expect(sheet.hasAttribute("data-kept-awake")).toBe(false);
   expect(isSheetClosed(sheet)).toBe(true);
   expect(sheet.inert).toBe(true);
+  // What it holds is left out a frame later (`restKept`).
+  await vi.waitFor(() => expect(sheet.hasAttribute("data-kept-awake")).toBe(false));
   view.expectUntouched();
 });

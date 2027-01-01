@@ -238,7 +238,22 @@ interface Opener {
  * finger's landing, which drew it all at every tap. `inert` (`keptReady`) goes at a press, else with React.
  */
 const KEPT_AWAKE = "data-kept-awake";
-const wakeKept = (side: SwipeSide) => popupAt(side)?.setAttribute(KEPT_AWAKE, "");
+/** The sheets at rest that are still to be left out (`restKept`): a waking in that frame takes it back. */
+const toSleep = new WeakSet<HTMLElement>();
+const wakeKept = (side: SwipeSide) => {
+  const popup = popupAt(side);
+  if (!popup) return;
+  toSleep.delete(popup);
+  popup.setAttribute(KEPT_AWAKE, "");
+};
+const sleepLater = (side: SwipeSide) => {
+  const popup = popupAt(side);
+  if (!popup) return;
+  toSleep.add(popup);
+  afterFrame(() => {
+    if (toSleep.delete(popup)) popup.removeAttribute(KEPT_AWAKE);
+  });
+};
 /**
  * The closed sheet a finger has begun to pull or a press has sent in: one that draws none of what it
  * holds while closed (`restsClosed`) shows it from here on, in the glide's first frame.
@@ -277,10 +292,12 @@ const restUnpressed = (side: SwipeSide) => {
 /** At rest and closed again: beside the page, and what it holds is left out again. */
 export const restKept = (side: SwipeSide) => {
   const popup = popupAt(side);
-  popup?.removeAttribute(KEPT_AWAKE);
   popup?.style.removeProperty(KEPT_PULL);
   // Taken off under a finger on its button: React puts it back only on a sheet Base UI has had open.
   if (popup?.hasAttribute(KEPT_MARK)) popup.inert = true;
+  // Left out a frame later, once all it holds is styled as `inert`. Left out at once, that styling
+  // waited for the waking: a finger's first move then styled the whole sheet before it could follow.
+  sleepLater(side);
   // What it holds may stay in the page, hidden (`restsClosed`), and a hidden sound plays on.
   for (const playing of popup?.querySelectorAll<HTMLMediaElement>("audio, video") ?? [])
     playing.pause();
