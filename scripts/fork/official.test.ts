@@ -2370,6 +2370,20 @@ else exec /bin/date "$@"; fi
         expect(stops(box)).toHaveLength(1);
       });
 
+      it("stops T3 once for a build whose job was killed in the install's last steps: the next job ends it", async () => {
+        const box = made.box();
+        // A power cut after the server answered, at the first that is done then.
+        box.on("lsregister", `rm "$HOME/on/lsregister"; ${cut}`);
+        expect((await job(box)).code).toBe(null);
+        // No mark that T3 is stopped: it runs, and only the install's end is missing.
+        expect(box.state()).toMatchObject({ server: NEW.fork, running: true, unfinished: ["run"] });
+        expect(stops(box)).toHaveLength(1);
+        expect((await job(box)).code).toBe(0);
+        expect(result(box)).toMatchObject({ outcome: "SUCCESS", to: NEW.fork });
+        expect(box.state()).toMatchObject({ server: NEW.fork, running: true, unfinished: [] });
+        expect(stops(box)).toHaveLength(1);
+      });
+
       it("marks no result that ended by itself", async () => {
         const box = made.box();
         // One that ends by itself has no such mark.

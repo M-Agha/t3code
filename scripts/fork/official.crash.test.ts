@@ -44,6 +44,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
       let before: ReturnType<Box["state"]>;
       let after: ReturnType<Box["state"]>;
       let count = 0;
+      let counted: Array<string> = [];
       const box = () => {
         const of = made.clone(ready);
         change(of);
@@ -65,7 +66,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
         const { code } = await good.official(["install", NEW.fork, "--prepared"], {
           STEP_HOW: "count",
         });
-        count = good.steps().length;
+        counted = good.steps();
+        count = counted.length;
         after = good.state();
         expect(code).toBe(name.includes("never answers") ? 1 : 0);
       });
@@ -77,6 +79,47 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
         else expect(after).toMatchObject({ server: NEW.fork, mode: "official\n", running: true });
         expect(before).toMatchObject({ server: OLD.fork, running: true });
       });
+
+      it.skipIf(name.includes("never answers"))(
+        "leaves no mark that T3 is stopped once its server answered, and the repair stops nothing",
+        async () => {
+          // The mark goes as the first thing after the server's last answer, and not as the last of all.
+          const answered = counted.findLastIndex((line) => line.includes(" thread list")) + 1;
+          const unmarked =
+            counted.findLastIndex((line) => line.endsWith("/fork-install/stopped")) + 1;
+          expect(answered).toBeGreaterThan(20);
+          expect(unmarked).toBe(answered + 1);
+          expect(count).toBeGreaterThan(unmarked + 10);
+          const stops = (of: Box) =>
+            of.calls().filter((call) => call.includes("bootout --wait")).length;
+          const outcomes = await Promise.all(
+            [unmarked + 1, count].map(async (step) => {
+              const of = box();
+              await of.official(["install", NEW.fork, "--prepared"], {
+                STEP_HOW: "KILL",
+                STEP_AT: String(step),
+              });
+              const left = of.state();
+              const stopped = stops(of);
+              const repair = await of.official(["repair"]);
+              const outcome = { step, left, state: of.state(), again: stops(of) - stopped };
+              made.drop(of);
+              return { ...outcome, repaired: repair.code };
+            }),
+          );
+          for (const outcome of outcomes) {
+            const said = JSON.stringify(outcome);
+            // A mark that T3 is stopped, beside a server that runs, would have a job stop it again.
+            expect(outcome.left, said).toMatchObject({
+              server: NEW.fork,
+              running: true,
+              unfinished: ["run"],
+            });
+            expect([outcome.repaired, outcome.again], said).toEqual([0, 0]);
+            expect(outcome.state, said).toEqual(after);
+          }
+        },
+      );
 
       const chunks = Array.from({ length: STEPS / CHUNK }, (_, chunk) => chunk * CHUNK + 1);
       it.each(chunks)("is whole after a stop at one of the eight steps from %i", async (from) => {

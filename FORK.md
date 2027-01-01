@@ -383,6 +383,7 @@ reasons are the ones they accepted.
 | `(fork) official app: INT, HUP and a second signal have cases, and a lock's group is read whole`      | The official app              |
 | `(fork) morning: an archived thread is read as T3 shows it, and no short version is asked of it`      | Merging upstream              |
 | `(fork) morning: thirteen faults that no test caught have cases, and a run's status is T3's own word` | Merging upstream              |
+| `(fork) official app: the mark that T3 is stopped goes once the new server answered, not at the end`  | The official app              |
 | `(fork) overnight: a night pushes to fork/main only the commit that passed, and only at its end`      | Merging upstream              |
 | `(fork) overnight: a night finds out what there is to do, and what it lacks, before any agent works`  | Merging upstream              |
 | `(fork) overnight: a merge passes a gate and two reviews, and is built, tried and laid down`          | Merging upstream              |
@@ -3777,7 +3778,10 @@ The work Mac stays on Tundra, so both ways must keep working.
   and moved it to the Trash.
 - **A job that was killed is started again as it was,** by the same command: it puts T3 right first, and
   where that finished this very version it ends there and stops T3 no second time, once the server has
-  said again that it is that version (`official.sh serves`). An app that the killed job had quit
+  said again that it is that version (`official.sh serves`). The install takes its mark that T3 is stopped
+  (`fork-install/stopped`) away as soon as the new server answered, before its last steps: killed in
+  them, it leaves an install to finish, never that mark beside a server that runs, over which a job
+  would stop T3 again. An app that the killed job had quit
   (`fork-install/quit`) is opened by the next one, for its wait or on its way out.
 - **One install at a time:** `scripts/fork/install-common.sh`'s lock, taken by auto-install.sh and every
   writing command of official.sh. It names its holder's pid and when that process began, so one left by

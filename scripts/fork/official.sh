@@ -818,8 +818,11 @@ install() { # <version> [--prepared] [--older] [--role <r>]
     fail "the background service did not start on $version."
   wait_for "$version" "$answer_wait" || fail "the server of $version did not answer as itself within ${answer_wait}s."
   : >"$run/answered"
-  forward
+  # The service runs, so its mark goes before the last steps and not after them: killed in between, a
+  # mark alone would say that T3 is stopped, and the next job would stop it and put this build in again.
+  # (In `repair` the mark goes last: there it is all that says the service must still be started.)
   rm -f "$work/stopped"
+  forward
   disarm
   echo "Installed $version with upstream's app $(version_of "$app")."
 }
