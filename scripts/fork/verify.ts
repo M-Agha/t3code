@@ -203,7 +203,7 @@ export const verifyMerge = async (options: {
     const conflicts = await conflictsOf(first, targetSha, drivers);
     if (drivers.without !== null)
       console.log(`${drivers.without}, so what it solved alone is not marked.`);
-    return { ...conflicts, merges: await mergesFrom(merged, drivers) };
+    return { ...conflicts, merges: await mergesFrom(merged, drivers, conflicts) };
   });
   /** Settled by mergiraf, and in the merge commit as it left it. */
   const byMergiraf = (name: string) =>

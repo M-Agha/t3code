@@ -244,7 +244,7 @@ describe("verify fails on what a merge lost, before the suite", () => {
         const { status, out } = verify([]);
         expect(status, out).toBe(1);
         expect(out).toMatch(
-          /files of upstream's or the fork's are gone[^\n]*\n\s+- \[ \] docs\/new\.md\n\s+- \[ \] own\/feature\.ts\n/,
+          /- \[ \] files of upstream's or the fork's are gone; name each one meant to go with --dropped <path>:\n  - \[ \] docs\/new\.md\n  - \[ \] own\/feature\.ts\n(?! )/,
         );
         const dropped = verify(["--dropped", "own/feature.ts", "--dropped", "docs/new.md"]);
         expect(dropped.status, dropped.out).toBe(0);
@@ -330,8 +330,8 @@ describe("verify fails on what a merge lost, before the suite", () => {
           /- \[ \] a\.ts: mergiraf merged it, and the merge commit has it otherwise/,
         );
         // Without mergiraf nothing says that it had a part in it.
-        // The fork kept what upstream deleted: that is upstream's change gone.
-        expect(out).toMatch(/upstream's change to these is gone[^\n]*\n\s+- \[ \] kept\.txt\n/);
+        // The fork kept what upstream deleted: a person says so, or removes it.
+        expect(out).toMatch(/one side removed these and the other[^\n]*\n\s+- \[ \] kept\.txt\n/);
         const plain = sync(["verify", "--target", NEW]).out;
         expect(plain).toContain("- [ ] a.ts: resolved by hand");
         expect(NodeFS.existsSync(NodePath.join(dir, "kept.txt"))).toBe(true);
@@ -425,7 +425,7 @@ describe("verify asks of every file whether a side's change is gone whole, whoev
         expect(status, out).toBe(1);
         const back = ["again.ts", "options.ts", "quiet.ts", "theirs-to.ts"];
         expect(named(out, OLDER)).toEqual(back);
-        expect(named(out, "the fork's edit to these is gone")).toEqual(["removed.ts"]);
+        expect(named(out, "one side removed these and the other changed")).toEqual(["removed.ts"]);
         const gone = [...back, "removed.ts"];
         expect(out).not.toContain("upstream's change to these is gone");
         const accepted = verify(gone.flatMap((file) => ["--dropped", file]));

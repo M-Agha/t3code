@@ -4,39 +4,24 @@
 // stands in a list with its reason, and the list is held to: a combination more or less fails.
 import { describe, expect, it } from "vite-plus/test";
 
-import { filesLost, titlesLost, type Files, type Side } from "./losses.ts";
+import { editsGone, titlesLost } from "./losses.ts";
 import type { FileRun } from "./report.ts";
 import { lostFixes, stoppedTests } from "./stopped.ts";
 import { joinRuns, sortFailures, type Elsewhere, type Report } from "./suite.ts";
 
-describe("a file's copies at the base, the fork, the target and HEAD", () => {
-  /** `base fork target HEAD`: letters are copies that differ, "-" is no file. */
+describe("the copies of a file git stopped on, at the base, both sides and the merge commit", () => {
+  /** `base ours theirs now`: letters are copies that differ, "-" is no file. */
   const SILENT = [
     {
-      why: "The fork had removed it, and HEAD has it no more than before: the removal stands. git stops on it, so the merge lists it to read.",
-      at: ["A - B -, upstream's"],
-    },
-    {
-      why: "HEAD has a copy no one had, as after any resolution by hand or later edit. What it holds of a change only a reader can say; it is in verify's list of files whose fork patch changed.",
+      why: "The merge commit has a copy no one had, as after any resolution by hand. What it holds of a change only a reader can say; it is in verify's list of files whose fork patch changed.",
       at: [
-        ["- - A B, upstream's", "- A - B, the fork's"],
-        ["- A A B, the fork's", "- A A B, upstream's"],
-        ["- A B C, the fork's", "- A B C, upstream's"],
-        ["A A B C, upstream's", "A B A C, the fork's"],
-        ["A - B C, upstream's", "A B - C, the fork's"],
-        ["A B B C, the fork's", "A B B C, upstream's"],
-        ["A B C D, the fork's", "A B C D, upstream's"],
+        ["- A A B, ours", "- A A B, theirs", "- A B C, ours", "- A B C, theirs"],
+        ["A A B C, theirs", "A B A C, ours", "A B B C, ours", "A B B C, theirs"],
+        ["A B C D, ours", "A B C D, theirs"],
       ].flat(),
     },
   ];
   const NONE = "-";
-  /** What git's own merge can come to; null where it stops. D is a copy made of both sides'. */
-  const merges = (base: string, fork: string, target: string): Array<string | null> => {
-    if (fork === target || target === base) return [fork];
-    if (fork === base) return [target];
-    if ([base, fork, target].includes(NONE)) return [null];
-    return [fork, target, "D", null];
-  };
   /** The four with their copies renamed in the order they come in: one line stands for all its like. */
   const shape = (copies: ReadonlyArray<string>): string => {
     const seen = [...new Set(copies)].filter((copy) => copy !== NONE);
@@ -44,104 +29,26 @@ describe("a file's copies at the base, the fork, the target and HEAD", () => {
       .map((copy) => (copy === NONE ? NONE : "ABCD".charAt(seen.indexOf(copy))))
       .join(" ");
   };
-  const at = (path: string, copy: string): Files => new Map(copy === NONE ? [] : [[path, copy]]);
-  const [OLD, NEW, OTHER] = ["old.ts", "new.ts", "other.ts"];
-  const side = (path: string, copy: string, base: Files): Side => {
-    const files = at(path, copy);
-    const moved = path !== OLD && files.size > 0;
-    return {
-      files,
-      changed: [OLD, NEW, OTHER].filter((one) => files.get(one) !== base.get(one)),
-      moved: new Map(moved ? [[OLD, path]] : []),
-      movedFrom: new Map(moved ? [[path, OLD]] : []),
-    };
-  };
-  it("names every change HEAD has nothing of, and no other, whoever moved the file", () => {
-    const [copies, silent] = [[NONE, "A", "B", "C"], new Map<string, string>()];
-    const needless = new Set<string>();
-    const places = [
-      { who: "nobody moved it", forkAt: OLD, targetAt: OLD },
-      { who: "the fork moved it", forkAt: NEW, targetAt: OLD },
-      { who: "upstream moved it", forkAt: OLD, targetAt: NEW },
-      { who: "both moved it alike", forkAt: NEW, targetAt: NEW },
-      { who: "each moved it elsewhere", forkAt: NEW, targetAt: OTHER },
-    ].flatMap((place) =>
-      [...new Set([OLD, place.forkAt, place.targetAt])].map((headAt) => ({ ...place, headAt })),
-    );
-    for (const { who, forkAt, targetAt, headAt } of places)
-      for (const base of copies)
-        for (const fork of copies)
-          for (const target of copies) {
-            // Only a file the base has, and that is still there, was moved.
-            const moved = [
-              ...(forkAt === OLD ? [] : [fork]),
-              ...(targetAt === OLD ? [] : [target]),
-            ];
-            if (moved.length > 0 && [base, ...moved].includes(NONE)) continue;
-            const mergedAt = forkAt === OLD ? targetAt : forkAt;
-            const elsewhere = moved.length === 2 && forkAt !== targetAt;
-            const stops = elsewhere || (moved.length > 0 && [fork, target].includes(NONE));
-            for (const merged of stops ? [null] : merges(base, fork, target))
-              for (const head of [...copies, "D"]) {
-                const was = at(OLD, base);
-                const named = filesLost({
-                  base: was,
-                  fork: side(forkAt, fork, was),
-                  upstream: side(targetAt, target, was),
-                  head: at(headAt, head),
-                  // What git left where it stopped settles nothing, not even when HEAD has that very copy.
-                  merged: merged === null ? at(headAt, head) : at(mergedAt, merged),
-                  conflicts: merged === null ? [headAt] : [],
-                });
-                const clean = head === merged && headAt === mergedAt;
-                const lost = (own: string, ownAt: string, other: string): boolean => {
-                  // Removed by the other side is not lost, unless this one had changed or moved it.
-                  if (head === NONE)
-                    return own !== NONE && (other !== NONE || own !== base || ownAt !== OLD);
-                  if (own === NONE) return base !== NONE;
-                  const [text, place] = [own !== base, ownAt !== OLD];
-                  return !clean && ((text && head !== own) || (place && headAt !== ownAt));
-                };
-                const four = shape([base, fork, target, head]);
-                const seen = `${who}, git ${merged === null ? "stopped" : `made it ${merged}`}, HEAD has it at ${headAt}`;
-                for (const [whose, isLost, names] of [
-                  ["the fork's", lost(fork, forkAt, target), named.forks],
-                  ["upstream's", lost(target, targetAt, fork), named.upstreams],
-                ] as const) {
-                  if (isLost && named.gone.length + names.length === 0)
-                    silent.set(`${four}, ${whose}`, seen);
-                  if (!isLost && names.length > 0) needless.add(`${four}, ${whose}: ${seen}`);
-                }
-              }
+  it("names every change the merge commit has nothing of, and no other", () => {
+    const [silent, needless] = [new Set<string>(), new Set<string>()];
+    const copies = ["A", "B", "C"];
+    for (const base of [NONE, ...copies])
+      for (const ours of copies)
+        for (const theirs of copies)
+          for (const now of [...copies, "D"]) {
+            const named = editsGone({ base: base === NONE ? undefined : base, ours, theirs }, now);
+            const sides = { ours, theirs };
+            for (const side of ["ours", "theirs"] as const) {
+              const isLost = sides[side] !== base && sides[side] !== now;
+              const line = `${shape([base, ours, theirs, now])}, ${side}`;
+              if (isLost && !named.includes(side)) silent.add(line);
+              if (!isLost && named.includes(side)) needless.add(line);
+            }
           }
     const listed = SILENT.flatMap((one) => one.at);
-    expect([...silent].filter(([one]) => !listed.includes(one))).toEqual([]);
+    expect([...silent].filter((one) => !listed.includes(one))).toEqual([]);
     expect(listed.filter((one) => !silent.has(one))).toEqual([]);
     expect([...needless]).toEqual([]);
-  });
-});
-
-describe("a file one side moved, and HEAD has at both places", () => {
-  it("is a removal that is back, by its old path alone", () => {
-    const [was, moved] = [new Map([["old.ts", "A"]]), new Map([["new.ts", "A"]])];
-    const still: Side = { files: was, changed: [], moved: new Map(), movedFrom: new Map() };
-    const mover: Side = {
-      files: moved,
-      changed: ["new.ts", "old.ts"],
-      moved: new Map([["old.ts", "new.ts"]]),
-      movedFrom: new Map([["new.ts", "old.ts"]]),
-    };
-    const head = new Map([...was, ...moved]);
-    const merge = { base: was, head, merged: moved, conflicts: [] };
-    const none = { gone: [], forks: [], upstreams: [] };
-    expect(filesLost({ ...merge, fork: mover, upstream: still })).toEqual({
-      ...none,
-      forks: ["old.ts"],
-    });
-    expect(filesLost({ ...merge, fork: still, upstream: mover })).toEqual({
-      ...none,
-      upstreams: ["old.ts"],
-    });
   });
 });
 

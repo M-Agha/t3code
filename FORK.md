@@ -369,6 +369,7 @@ reasons are the ones they accepted.
 | `(fork) verify: every old head comes from one list, and HEAD is held to what landed after the merge`  | Merging upstream, step 5      |
 | `(fork) verify: the list of what passes in silence has a test named like a table's row again`         | Merging upstream, step 5      |
 | `(fork) verify: a merge changes only what git left open, and no later commit takes a thing away`      | Merging upstream, step 5      |
+| `(fork) verify: a plain commit is held to what came in alone, an open file to git's own copies`       | Merging upstream, step 5      |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -6469,13 +6470,17 @@ it fails instead. The steps below are what the script encodes and what stays a p
      - A merge changes only the files git did not settle itself, or that stand as mergiraf left them;
        of any other, HEAD needs all that git's own merge had. Any other change is a commit after it, but for
        this file's line on the Nightly. So never fix something else in a merge commit.
-     - The files git did not settle are held to the merge's own two sides, for what HEAD still lacks.
+     - The files git did not settle are held to git's own copies of both sides, for what HEAD still lacks.
        What a merge lost is asked for even where a later landing took it away too.
-     - From a merge on, a plain commit that takes a file or a test away, or puts a file back to a copy
-       that an earlier merge was made of, is named, also on a branch of the upgrade. What it edits
-       otherwise is its own diff, for its reader: an edit taken out of a file in part is not named. A test
+     - One side removed a file and the other changed it: keep it or remove it, and name it with
+       `--dropped <path>` either way. Nothing else is asked about that file.
+     - From a merge on, a plain commit takes nothing away that came in from outside the upgrade: what the
+       old head, the target or a later landing brought. A file or a test of theirs that is gone is named, and
+       so is a file put back to an older copy, where a change of theirs goes with it. What the commit
+       edits otherwise is its own diff, for its reader: an edit taken out in part is not named. A test
        that a merge left in a file twice is named once a commit removes one of the two: `--dropped`.
    - **Left open,** what `verify` does not see:
+     - The upgrade's own work: a commit may take it back unnamed, whatever landed beside it.
      - A branch cut from before the target's merge reads as what landed: what its own commits take away
        is not named.
      - In a file git did not settle, an edit that went whole is not named once a later commit changed the file.
@@ -6488,9 +6493,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
      before and after the merge, in the merge or in a commit after it. Read each with the commands
      it prints: a hunk lost from a file no test reads (`index.css`, `AGENTS.md`) passes every check.
    - **Quick checks,** which stop it before the slow ones: the replayed conflicts (`surface --check`);
-     what a merge or a commit since lost, by the rules above: a file, a side's whole edit to one (a file
-     one side had deleted and HEAD has is such an edit gone), a test, by its title; a must-run test that is gone; a route
-     tree its generator writes otherwise (`verify` leaves the new one in the working tree to commit);
+     what a merge or a commit since lost, by the rules above: a file, a side's whole edit to one, a test,
+     by its title; a must-run test that is gone; a route tree its generator writes otherwise (`verify` leaves the new one in the working tree to commit);
      a test file no Vite project includes. A fork edit that is gone in part is only listed to read.
    - **check:changed** (the typecheck, lint and the rest) without its test steps, which it names and
      leaves to the suite. A failure on i18n passes when only the fork's own copy drifts
