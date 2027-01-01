@@ -5357,7 +5357,9 @@ owner, 2026-12-31: "Sometimes I find it hard to find my messages from messages f
   next; in a thread with none loaded, from message to message. The focused rail's own arrow keys still go
   through every message. Scrolled into the answer to one of theirs, up goes to that message first. One of theirs
   that has only come into view, further down than a step lands, is where down goes first; so a press while a
-  step still glides goes where that one does. Down stops at the last of theirs.
+  step still glides goes where that one does. Left so: in a side chat the "Context from" divider holds the
+  first message below that place at the very top, so there the first press of down moves 16 px only, and the
+  second goes on. Down stops at the last of theirs.
 - **Up goes on past what is loaded.** With none left above, it goes to the thread's first message, and there
   the arrow is off. While the thread has older pages, it goes to the very top of the loaded part instead, which
   loads the next page; the place is held as it arrives, and the next press goes on from there. A press while the
@@ -5374,7 +5376,8 @@ owner, 2026-12-31: "Sometimes I find it hard to find my messages from messages f
 - **Many messages on one line:** with about 2,000 loaded, a line stands for some 17, and where one in ten is the
   owner's most lines are in the accent. Left so: it takes many pages to get there, and the arrows still stop at
   theirs alone.
-- **What it costs** (2027-01-01, `scripts/fork/measure.ts`'s build, 2,000 user rows, the processor slowed four times;
+- **What it costs** (2027-01-01, before down went first to a message that has only come into view, and to be
+  measured again on a quiet Mac; `scripts/fork/measure.ts`'s build, 2,000 user rows, the processor slowed four times;
   lowest of the rounds, before and after): scrolling takes 18.8 and 20.8 ms of the page's thread a frame on a
   desktop, 15.1 and 15.0 on a phone, so both were past 8.3 ms before. In pairs the desktop is 4.1 % slower at the
   median, where the same build twice differs by 0.8 %: small, seen in three runs, its cause not found (neither the
