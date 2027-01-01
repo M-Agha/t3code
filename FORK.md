@@ -346,6 +346,7 @@ reasons are the ones they accepted.
 | `(fork) own messages: down goes first to one of yours that has only come into view`                   | Own messages                  |
 | `(fork) own messages: the next message, and the step up from inside the first, have a test`           | Own messages                  |
 | `(fork) tracker: the Messages tab, with all of your own messages under the pins`                      | Pinned messages               |
+| `(fork) phone: a swipe paints its sheet once, and the threads' first rows are there before it`        | Tundra on the phone           |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -4324,6 +4325,58 @@ is not Safari: what only a device can show is in each item.
     and the two rules of the Undo row match by the row's own class, not by `aria-hidden`, which Base
     UI sets on everything beside an open sheet. Still there: upstream's `popover.tsx` has a rule on
     `aria-hidden` that restyles every icon beside a sheet as it opens and closes.
+  - **What a finger's move no longer paints**, held by "a finger pulling the … paints none of the
+    sheet anew, and the threads keep the theme's grain" (the sheet's Paint events in the browser's
+    trace, counted). The threads' sheet has the theme's grain (`surface-grain`) as
+    `var(--surface-grain)`, of which Chrome makes a new image each time the sheet is styled again,
+    and a finger's every move writes the sheet's place on it: the whole sheet was painted and drawn
+    anew at each frame of a pull, the noise filter run over it. The sheet now inherits that image
+    from its viewport, which holds it at no size and which no move restyles (`forkTouch.css`, under
+    `pointer: coarse`: a mouse's sheet keeps upstream's). No
+    pixel of it differs, in dark, light and `t3-chat`, closed, half-way and open. "with the grain as
+    the sheet's own variable, a finger's moves paint the threads anew" holds what the rule is for:
+    once that case fails, Chrome no longer does it and the rule can go. And the dim is a layer of its
+    own while it has a box (`will-change`), where each step of its fade drew the viewport's layer
+    again, the whole screen; half-way, the page under it is one or two of 255 steps off what it was,
+    at rest none. At rest closed nothing is added; open, the dim's layer is one more, and the
+    viewport's then draws nothing.
+    Numbers, 130 threads, `a7015385087` → this. One pull at the Mac's own speed: the threads pulled
+    closed drew 168 tiles anew (36 ms of raster) and painted 23 times → none; pulled open 423 tiles
+    (132 ms) → 37 (31 ms: the rows and the wake, once). `scripts/fork/measure.ts`, slowed four
+    times, 10 rounds, lowest / median, the page's thread in all: the threads open 235 / 276 → 214 /
+    231 ms, close 356 / 408 → 325 / 356; frames over 8.3 ms 7 / 9 → 5 / 6 and 9 / 10 → 6 / 7. The
+    panel, a tap and a scroll of the page are as they were.
+  - **What the threads no longer do under a glide**, held by "the threads' first rows are drawn
+    with the closed sheet, and those past the 30th only near the screen", "a computer's list of
+    threads draws its rows as upstream has them (a … window)", "a finger taking a sheet that …
+    styles the sheet, not the hundreds of things in it", "a sheet woken again in the frame it came
+    to rest in is not left out under the finger" and "a sheet at rest and the one that takes its
+    side in that frame are both left out". Upstream draws a thread's row only near the screen
+    (`content-visibility: auto`, `SidebarThreadRow.tsx`), and a closed sheet is beside it: the rows
+    of its first screenful were styled and drawn under the glide. The first 30 children of the list
+    are now always drawn, in a finger's sheet only (`forkTouch.css`, under `pointer: coarse`: a
+    phone, a tablet's narrow window; a mouse's narrow window has upstream's own sheet and rows);
+    cards and rows in folders carry upstream's rule on the row, outline rows on their surface, and
+    the rule names both. A list scrolled past them gets its rows as before. And `restKept` left the sheet out in the turn that
+    made it `inert`, so the styling that asks for, of all the sheet holds, waited for the waking: a
+    finger's first move did it. The sheet is now left out a frame later, and a waking in that frame
+    takes it back; the sleep still owed is held by the sheet's element, not its side
+    (`swipe-open.ts`). Not so with reduced motion: a sheet opened by its button is then never woken,
+    so it is left out in the turn it closes and the next pull styles all it holds, once.
+    Numbers, 130 threads, the Mac to itself, the build before → this, in turns, 6 rounds slowed four
+    times (4 rounds slowed six times). First opening by its button: pictures of the glide with no
+    rows 1 to 4 → none (1 to 4 → none), the task of 941 to 1,034 elements under the glide (35 to
+    44 ms) gone, the task at the finger's landing 230 elements in 24 to 28 ms → 1,175 in 43 to 57
+    (42 to 46 → 66 to 91). A later pull: worst task under the finger 27 to 33 → 5 to 15 ms (42 to
+    48 → 10 to 22), its tasks of 301 and 936 elements gone. The price is at the button, where a
+    press shorter than that task waits for it: in `scripts/fork/measure.ts` the edge first moved
+    after 79 / 141 → 110 / 134 ms (lowest / median of 10), slowed six times 129 / 150 → 162 / 178
+    (of 5). At rest a tap, typing and a scroll with a reply streaming are as they were (measured on
+    a build that also had the drawing named below). One task still stands in a pull's glide in,
+    1,284 elements in 50 to 57 ms slowed four times: read as `inert` going as its owner opens the
+    sheet (a press, which takes `inert` off at the finger's landing, styles 1,175 there); not traced.
+    Tried and not kept: the closed sheet awake for one frame in idle time after the load. It moved
+    no picture, wait or task, by button or by swipe.
 
   _Rejected:_ the two other ways of the trial page (a spring, and the sheet glued to the finger with
   no glide). React's `startTransition` for Base UI's part: no gain past the spread between runs.

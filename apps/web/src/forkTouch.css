@@ -116,9 +116,36 @@
 [data-kept-ready]:not([data-kept-awake]) {
   content-visibility: hidden;
 }
+/* Upstream draws a thread's row only near the screen (`content-visibility: auto`, SidebarThreadRow.tsx),
+   and a closed sheet is beside it: its rows were styled and drawn under the glide. The first 30 of the
+   list, more than a screenful of the lowest kind of row, are drawn with the sheet. A list scrolled
+   past them gets its rows as before. A finger's sheet only (a phone, a tablet's narrow window): a
+   mouse's narrow window has upstream's own sheet, which is made as it opens. */
+@media (pointer: coarse) {
+  [data-mobile="true"][data-sidebar="sidebar"] li[data-thread-item]:nth-child(-n + 30),
+  [data-mobile="true"][data-sidebar="sidebar"]
+    li[data-thread-item]:nth-child(-n + 30)
+    [data-sidebar-row] {
+    content-visibility: visible;
+  }
+}
 /* The dim behind such a sheet: no box while it rests closed, so it takes no touch and no layer. */
 [data-slot="sheet-dim"]:has(+ [data-kept-ready]:not([data-kept-awake])) {
   display: none;
+}
+/* A sheet with the theme's grain (index.css, `surface-grain`: the threads) has it as its parent's own
+   image, drawn there at no size. As `var(--surface-grain)` on the sheet itself the browser makes a new
+   image of it each time the sheet is styled, which a finger's every move does by writing its place
+   there: the whole sheet was then painted and drawn anew, noise filter and all, at each frame. Where
+   a finger moves it: a mouse's sheet keeps upstream's. */
+@media (pointer: coarse) {
+  [data-slot="sheet-viewport"]:has(> .surface-grain) {
+    background-image: var(--surface-grain);
+    background-size: 0 0;
+  }
+  [data-slot="sheet-viewport"] > .surface-grain {
+    background-image: inherit;
+  }
 }
 
 /* Fork (FORK.md, "Tundra on the phone", "A swipe closes a sheet"): the sheet's own height, which Base UI's
