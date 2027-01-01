@@ -334,7 +334,7 @@ checked() { [ "$(cat "$work/checked" 2>/dev/null)" = "$T3_FORK_LOCK" ]; }
 # an empty file is whole to integrity_check, and as the last one to close, sqlite empties the log. While
 # one reads there always is a log, if an empty one, so a missing one is no verdict either.
 check() {
-  local look="$work/check" found="" status=0
+  local look="$work/check" found="" said=""
   if checked && [ -n "$(find "$work/checked" -mmin -30)" ]; then
     echo "The database was whole at this job's last look, under half an hour ago."
     return 0
@@ -342,14 +342,16 @@ check() {
   forget_look
   if clones; then
     mkdir "$look"
-    sqlite3 -cmd ".timeout 5000" "$db" begin "SELECT count(*) FROM sqlite_master" \
+    said="$(sqlite3 -cmd ".timeout 5000" "$db" begin "SELECT count(*) FROM sqlite_master" \
       ".shell cp -c '$db' '$look/db' && cp -c '$db-wal' '$look/db-wal' && touch '$look/both'" \
-      >/dev/null || status=$?
+      2>&1 >/dev/null)" || true
+    [ -z "$said" ] || echo "$said" >&2
     if [ -e "$look/both" ]; then
       if whole "$look/db"; then found=whole; else found=damaged; fi
     fi
-    # "malformed" and "not a database": the schema's own page is broken, so the read found it.
-    case "$status" in 11 | 26) found=damaged ;; esac
+    # "malformed" and "not a database": the schema's own page is broken, so the read found it. Read from
+    # what sqlite3 says, which ends with the code: since 3.54 (macOS 27) it exits 1 whatever the error is.
+    case "$said" in *"(11)" | *"(26)") found=damaged ;; esac
     remove_in "$work" check
   fi
   case "$found" in

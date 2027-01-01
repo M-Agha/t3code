@@ -347,6 +347,7 @@ reasons are the ones they accepted.
 | `(fork) own messages: the next message, and the step up from inside the first, have a test`           | Own messages                  |
 | `(fork) tracker: the Messages tab, with all of your own messages under the pins`                      | Pinned messages               |
 | `(fork) phone: a swipe paints its sheet once, and the threads' first rows are there before it`        | Tundra on the phone           |
+| `(fork) official app: a damaged database is known by what sqlite3 says, as macOS 27 asks`             | The official app              |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
