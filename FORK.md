@@ -403,6 +403,7 @@ reasons are the ones they accepted.
 | `(fork) test: which side's edit went is held by a case, and so is a morning's job never loaded`       | Merging upstream              |
 | `(fork) morning: one pure function decides a tick, and an open install has a file of its own`         | Merging upstream              |
 | `(fork) morning: a walk test holds the rules over seeded random histories of a model Mac`             | Merging upstream              |
+| `(fork) morning: a build that is in is started no second time, and an end counts for its own night`   | Merging upstream              |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -6887,48 +6888,61 @@ call of `scripts/fork/overnight.ts`. The second is `scripts/fork/morning.ts`, ru
   written, started and told, and `morning.ts` carries it out in the order that `tick` there numbers: a tick
   that was killed between any two writes repeats a step and skips none. A restart or a sleep costs ten
   minutes. The file `tick` is written last, by a tick that broke nothing. Nothing is started from 03:25 to
-  03:36 and from 06:25 to 06:36: another job of this Mac's loses its answer under load.
+  03:36 and from 06:25 to 06:36: another job of this Mac's loses its answer under load. The `night.json` of
+  a night of now is read once more where its run ended since the first look.
 - **A candidate** is a folder `candidates/<commit>` laid out like a checkout, so `auto-install.sh` runs from
   it unchanged. Without its `candidate.json` it is none. From 06:40 to 10:00 the newest goes in, if fork/main
-  on GitHub has its commit, it has what runs, and its archive is the one that was tried. After a person went
+  on GitHub has its commit, it has what runs, and its archive is the one that was tried: one build a night,
+  and none in a night in which an install ended, by the time of its job's last word. After a person went
   back to an older build no night installs until something newer is put in by hand: `last` holds the newest
   version that ran here, read from what runs and from the installer's `previous/from`, so a build that ran
-  between two ticks counts. One that what runs already has is dropped in silence.
+  between two ticks counts. One that what runs already has is dropped in silence, and so is one whose
+  commit is in `undone` and which does not run: that it went back was told then.
 - **An install that is open** is the file `install.json`, written before its installer is started and
   removed only once its end is told. It lives through 22:00, a restart and a go-back. It holds the names of
   the settings, keys and sign-ins of before the first start, so a loss is named at the end whatever was
   started in between. A result is this start's unless its `pid` and `at` are those of the one that lay there
   before. An installer that a kill, a logout or a signal ended (`signal` in `result.json`) says nothing of the
-  build: it is started again at any hour but the quiet ones, twice at most, and then told and left, its
-  commit in `undone`; where its build runs all the same, the end says that instead. A start that was
-  refused is told with the installer's own reason. While any process of a dead installer's group lives, the
-  install counts as running.
+  build. Where its build runs all the same and nothing is half in, that is the end, told at once: a second
+  job would stop T3 and put the same build in again. Else it is started again, twice at most, and then told
+  and left, its commit in `undone`: with T3 half in at any hour but the quiet ones, and else only from 06:40
+  to 22:00, as a start waits up to three hours for the agents and must not reach a quiet window. A start
+  counts as a try, whether a job came of it or not. While the morning lasts, one that GitHub gave no answer
+  for stays open. A start that was refused is told with the installer's own reason. While any process of a
+  dead installer's group lives, the install counts as running.
 - **The report** is a thread a night in the project of `~/repos/t3code-night`. An install's end is told at
   once, whatever is known of the night; how the night went is told once it is known, and what only waits
-  goes with it in one message. Each is told once (`said` in `morning.json`), and an earlier night that nobody
-  was told of gets its own message. With an end that put a build in comes `changes.ts`'s list since the last
+  goes with it in one message. Each is told once (`said` in `morning.json`, which notes only what a message
+  held), an install that is half in each time that comes about, and an earlier night that nobody was told
+  of gets its own message. With an end that put a build in comes `changes.ts`'s list since the last
   list the owner got. The agent then writes a short version, which `changes.ts --summary` holds to the list:
   refused once it is asked again, and refused twice, or silent for 20 minutes, it is told that the list
-  stands. Nothing is sent to a thread that waits for the owner's answer.
+  stands. A problem of the list's own refuses no answer. Nothing is sent to a thread that waits for the
+  owner's answer, or that is archived.
 - **Words that this script did not write** (a night's reason, notes and question, an installer's reason, the
   list, what `changes.ts` refused) go only to a thread on Supervised, as anyone can write a subject of
   upstream's. Elsewhere the report says in its own words how far the night came, names the file that holds
   the rest, and the next list owes this one. A thread that was made off Supervised gets none of them later:
-  once the project is on Supervised a new thread is made. The name of a lost setting or sign-in goes to any
+  once the project is on Supervised a new thread is made. A database that cannot be read, as with T3 half in,
+  counts as not on Supervised. The name of a lost setting or sign-in goes to any
   thread, cut to 60 characters and with all but letters, digits and a few marks replaced (`plain`).
-- **A new thread is named** `<night>: <its first line>`, and one of that name is looked for before another
-  is made: T3 gets two minutes for a message, and may have made the thread all the same. Ceiling: a thread
-  that the owner renamed in between is made a second time. GitHub gets two minutes for the fetch.
+- **A new thread is named** `<night>: <each of its lines>`, in this script's own words, and one of that name
+  is looked for before another is made: T3 gets two minutes for a message, and may have made the thread all
+  the same. So the same name is the same letter, and another letter gets another thread. Ceilings: a thread
+  that the owner renamed in between is made a second time; a letter that is due twice in one night with the
+  same lines, where the night's thread takes none, is taken for the first. GitHub gets two minutes for the
+  fetch.
 - **What T3 cannot say** is in the file `t3-down`, which the Board reads. It is written before anything on
-  the disk says that a message is owed, and goes only once T3 took every message; a tick that broke leaves
-  its error there.
+  the disk says that a message is owed, and goes only once T3 took every message; a tick that broke adds
+  its error to what is owed there. Its first line is the Unix time of the tick that first wrote it, kept
+  for as long as the file stands, as each write makes a new file; the text follows from line 2.
 - **A night's folder** (`<date>`, the evening's) holds `night.json`, the first half's; `morning.json`, what
   the ticks told of it; the page of every change; and `trial.log`, which can quote the owner's words. It is
   deleted after 30 days. A trial's leftovers go at the next tick, but not under a night that still runs,
   nor while a trial holds the nights' lock.
 - **The walk test** (`morningWalk.test.ts`) runs the rules over seeded random histories of ticks, kills,
   installers, an owner and a T3 that does not answer, against a small model of the Mac, and names the seed
-  of a failure: `MORNING_WALK_SEED=<n>` runs that one again, `MORNING_WALK_LOG=<lines>` shows more of it.
+  of a failure. What was told is what the model's T3 took, never what the rules noted: `MORNING_WALK_SEED=<n>` runs that one again, `MORNING_WALK_LOG=<lines>` shows more of it.
   `morning.test.ts` holds the script to what the rules decide, in a sandbox home.
 
 | It fails or is killed at | What the morning does                                                                                                                   |
@@ -6938,7 +6952,7 @@ call of `scripts/fork/overnight.ts`. The second is `scripts/fork/morning.ts`, ru
 | the push of fork/main    | also tells whether fork/main has it all the same                                                                                        |
 | the wait for an idle T3  | the candidate stays for the next morning                                                                                                |
 | the installer's start    | a first one is tried at the next tick until 10:00; one after a cut is told with its reason, and tried again                             |
-| the install              | it went back: dropped, its commit in `undone`; cut off: started again, twice at most; not put right: told at once, and left to an agent |
+| the install              | it went back: dropped, commit in `undone`; cut off: started again twice at most, or found in; not put right: told at once, for an agent |
 | the report               | tried again at each tick, `t3-down` saying it meanwhile; a kill between the post and its note tells twice                               |
 | a tick                   | the next one                                                                                                                            |
 

@@ -175,12 +175,14 @@ export const PUSH = ["push", "--quiet", "--no-follow-tags"];
 export const FORK_MAIN = "refs/remotes/origin/fork/main";
 export const isIn = (commit: string, ref: string): boolean =>
   gitTry("merge-base", "--is-ancestor", commit, ref) !== null;
-/** Asks GitHub where fork/main is; false: it did not answer, or not in two minutes (T3_FORK_FETCH_LIMIT, in ms, for a test). */
+/** How long GitHub may take to answer, in ms: two minutes, or T3_FORK_FETCH_LIMIT for a test. */
+export const fetchLimit = (): number => Number(process.env["T3_FORK_FETCH_LIMIT"] ?? 120_000);
+/** Asks GitHub where fork/main is; false: it did not answer, or not in time. */
 export const fetchForkMain = (): boolean =>
   NodeChildProcess.spawnSync(
     "git",
     ["fetch", "--quiet", "origin", `+refs/heads/fork/main:${FORK_MAIN}`],
-    { stdio: "ignore", timeout: Number(process.env["T3_FORK_FETCH_LIMIT"] ?? 120_000) },
+    { stdio: "ignore", timeout: fetchLimit() },
   ).status === 0;
 
 export const t3 = (args: ReadonlyArray<string>, input = "") =>

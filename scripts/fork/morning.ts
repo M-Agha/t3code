@@ -23,6 +23,7 @@ import {
   textOf,
   type ThreadFacts,
   tick,
+  titleOf,
   type Waiting,
 } from "./morningRules.ts";
 import {
@@ -69,6 +70,12 @@ const INSTALL = NodePath.join(NIGHTS, "install.json");
 /** What the owner must know while T3 cannot say it; the Board reads it. */
 const DOWN = NodePath.join(NIGHTS, "t3-down");
 const TICK = NodePath.join(NIGHTS, "tick");
+
+/** The time in `t3-down`'s first line, of the tick that first wrote it; null: it has none. */
+const downSince = (): number | null => {
+  const [first = ""] = read(DOWN).split("\n");
+  return /^\d+$/.test(first) ? Number(first) : null;
+};
 
 const now = nowIs();
 const clock = new Date(now * 1000);
@@ -142,8 +149,11 @@ const threadOf = (id: string | undefined): ThreadFacts | null => {
   const shown = id === undefined ? null : t3(["thread", "show", id, "--messages", "1", "--json"]);
   if (shown === null || shown.status !== 0) return null;
   const {
-    thread: { runtimeMode, pendingRequestCount },
-  }: { thread: { runtimeMode: string; pendingRequestCount: number } } = JSON.parse(shown.stdout);
+    thread: { runtimeMode, pendingRequestCount, archivedAt },
+  }: { thread: { runtimeMode: string; pendingRequestCount: number; archivedAt?: string } } =
+    JSON.parse(shown.stdout);
+  // T3 shows an archived thread and takes no message for it: as good as none.
+  if (archivedAt !== undefined) return null;
   return { supervised: runtimeMode === "approval-required", pending: pendingRequestCount > 0 };
 };
 /** One tick's look at the Mac. */
@@ -177,11 +187,15 @@ const factsOf = (state: State): Facts => {
     }),
   );
   const nightOf = (name: string): NightFacts => {
-    const night = readJson<Night>(NIGHTS, name, "night.json");
+    const first = readJson<Night>(NIGHTS, name, "night.json");
     const status = once(() => {
-      const shown = t3(["workflow", "show", night?.run ?? "", "--json"]);
+      const shown = t3(["workflow", "show", first?.run ?? "", "--json"]);
       return shown.status === 0 ? String(JSON.parse(shown.stdout).run.status) : "running";
     });
+    // A run of now that ended since its file was read wrote its last word there: read once more.
+    const ended =
+      name === tonight && first?.state === "running" && !["running", "waiting"].includes(status());
+    const night = ended ? readJson<Night>(NIGHTS, name, "night.json") : first;
     const thread = once(() => threadOf(state.mornings[name]?.thread));
     return {
       name,
@@ -208,15 +222,24 @@ const factsOf = (state: State): Facts => {
       },
     };
   };
-  const supervised = once(isSupervised);
+  // With T3 half in, its database may be one that nobody can read: then no agent is known to ask.
+  const supervised = once(() => {
+    try {
+      return isSupervised();
+    } catch {
+      return false;
+    }
+  });
   return {
     now,
+    began: Math.floor(new Date(began).setHours(0, BEGINS, 0, 0) / 1000),
     quiet: isQuiet(),
     window: between(OPENS, CLOSES),
     over,
     opens: today(6, 40),
     closes: today(10, 0),
     lastTick: Number(read(TICK)) || null,
+    downSince: downSince(),
     land: mayLand(),
     alive: installerRuns(),
     result: readJson<Result>(WORK, "result.json"),
@@ -299,7 +322,7 @@ const io: Io = {
     }
     // A start that T3 did not answer in time may have made the thread all the same, and one that a kill
     // followed did: the name tells. Ceiling: whether that message held the list is taken from this one.
-    const title = `${letter.night}: ${(letter.install[0] ?? letter.went)?.text ?? ""}`;
+    const title = titleOf(letter);
     const all = t3(["thread", "list", "--project", CLONE, "--json"]);
     if (all.status !== 0) return { refused: said(all) };
     const threads: ReadonlyArray<{ threadId: string; title: string }> = JSON.parse(all.stdout);
@@ -356,7 +379,8 @@ const checkAnswers = (): void => {
     const file = NodePath.join(NIGHTS, night, "summary.md");
     write(file, last.text);
     const { status, stderr } = changes(asked.from, asked.to, "--summary", file);
-    if (status === 0) writeMorning(night, { ...morning, asked: undefined });
+    // With a problem of the list's own, changes.ts ends with 1 and says nothing against the answer.
+    if (status === 0 || stderr.trim() === "") writeMorning(night, { ...morning, asked: undefined });
     // What does not hold is quoted from the agent's answer, which may quote upstream.
     else if (runtimeMode !== "approval-required")
       missing("the agent's did not hold against the list, and this thread is not on Supervised.");
@@ -407,7 +431,13 @@ const main = async (): Promise<void> => {
     // Only now: a run that broke is no tick, and the night's workflow tells of it too.
     write(TICK, String(now));
   } catch (error) {
-    write(DOWN, `The job that reports the nights broke: ${String(error)}`);
+    // Beside what is owed, which a tick that broke told nobody; in place of what an earlier one said here.
+    const broke = "The job that reports the nights broke: ";
+    const [owed = ""] = read(DOWN)
+      .replace(/^\d+\n/, "")
+      .split(broke);
+    const text = `${owed.trim() === "" ? "" : `${owed.trim()}\n`}${broke}${String(error)}`;
+    write(DOWN, `${downSince() ?? now}\n${text}`);
     throw error;
   }
 };

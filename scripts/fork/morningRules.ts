@@ -29,9 +29,8 @@ export interface Kept {
  */
 export interface Ended {
   readonly kind: "in" | "hand" | "found" | "back" | "half" | "left" | "kept";
+  /** When: the night that it is in tries no other build. */
   readonly at: number;
-  /** The night in which it ended, in which no other build is tried. */
-  readonly night: string;
   /** Why, in this script's words, and in the installer's. */
   readonly own?: string;
   readonly said?: string;
@@ -134,6 +133,8 @@ export interface NightFacts {
 /** One tick's look at the Mac. morning.ts reads what costs something only when it is asked for. */
 export interface Facts {
   readonly now: number;
+  /** 22:00, at which the night of now began. */
+  readonly began: number;
   /** No heavy start; from 06:40 to 10:00; from 10:00 to 22:00. */
   readonly quiet: boolean;
   readonly window: boolean;
@@ -143,6 +144,8 @@ export interface Facts {
   readonly closes: number;
   /** The tick before this one. */
   readonly lastTick: number | null;
+  /** The time in the first line of `t3-down`; null: the file is not there, or has none. */
+  readonly downSince: number | null;
   readonly land: boolean;
   /** An installer waits or works. */
   readonly alive: boolean;
@@ -253,15 +256,15 @@ const buildOf = (version: string): string =>
 const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 const timeOf = (at: number): string => new Date(at * 1000).toLocaleTimeString("sv-SE").slice(0, 5);
 
+const NO_ANSWER = "GitHub did not answer";
 /** Why the build may not go in; null: it may. */
 const refusal = (facts: Facts, state: State, one: Waiting): string | null => {
   const { running } = facts;
   if (state.last !== "" && isOlder(running, state.last))
     return `you went back to ${buildOf(running)}, so no night puts anything in until you install a newer one by hand`;
-  if (state.undone === one.commit) return "no night puts it in again";
   if (facts.runningCommit === undefined)
     return `no clone noted the commit that ${running} was built from`;
-  if (!facts.fetched) return "GitHub did not answer";
+  if (!facts.fetched) return NO_ANSWER;
   if (!one.pushed) return "fork/main on GitHub does not have it";
   if (!one.hasRunning) return `it lacks changes that ${buildOf(running)} has`;
   if (one.archive === "gone") return "its archive is not there";
@@ -297,7 +300,6 @@ const settle = (
       ended: {
         kind,
         at: its?.at ?? facts.now,
-        night: facts.nights[0]?.name ?? "",
         // With T3 half in, its database may be one that nobody can read.
         gone: unfinished ? [] : goneOf(facts, open),
         ...(said === undefined ? {} : { said }),
@@ -307,18 +309,20 @@ const settle = (
     },
   });
   // Killed, or ended by a logout or a restart: that says nothing of the build. A start after the first
-  // that left no word was killed too, or never came about.
+  // that left no word was killed too, or never came about. One that says SUCCESS put it in all the same.
   const cut =
     its === null
       ? open.tries > 1 || run === build.version
-      : its.outcome === "RUNNING" || its.signal !== undefined;
+      : its.outcome === "RUNNING" || (its.outcome === "FAILED" && its.signal !== undefined);
   if (cut) {
-    // It went in, and the owner put in another build since: nothing is started over that.
-    if (!unfinished && facts.previous === build.version && running !== build.version)
+    // It went in, as late as its job was cut, and runs, or ran until the owner put in another build:
+    // nothing is started over that. A job would stop T3 and put the same build in once more.
+    if (!unfinished && (running === build.version || facts.previous === build.version))
       return end("found");
-    if (facts.quiet) return { install: open };
+    // A start waits up to three hours for the agents. With nothing half in, none comes from 22:00 to
+    // 06:40, so that none reaches a quiet window.
+    if (facts.quiet || (!unfinished && !facts.window && !facts.over)) return { install: open };
     const there = facts.candidates.find(({ commit }) => commit === build.commit);
-    // Where its build runs all the same, `decide` notes the end as found.
     if (open.tries >= 3) return end("left");
     if (there === undefined) return end("kept", undefined, "the folder of the build is gone");
     if (run !== null && run !== build.version)
@@ -338,11 +342,12 @@ const settle = (
     return its.touched || open.tries > 1 ? end("found", its.reason) : end("hand");
   // It ran, and the owner put in another build since.
   if (!unfinished && facts.previous === build.version) return end("found", its.reason);
+  // A first job that changed nothing says only why it did not begin: what is half in is not its own.
+  if (!its.touched && open.tries === 1)
+    return { install: null, why: { more: its.reason, file: RESULT_FILE, build: build.commit } };
   // One that ended so could not put T3 right, nor would the next.
   if (unfinished) return end("half", its.reason);
-  if (its.touched) return end("back", its.reason);
-  if (open.tries > 1) return end("kept", its.reason);
-  return { install: null, why: { more: its.reason, file: RESULT_FILE, build: build.commit } };
+  return end(its.touched ? "back" : "kept", its.reason);
 };
 
 /** Whether a night is over, for the claim: it holds nothing back any more. */
@@ -380,7 +385,7 @@ const standing = (
       ? undefined
       : {
           kind: "unfinished",
-          text: `An install of ${facts.run || facts.result?.to || "a build that nothing names"} is unfinished, and no night puts that right`,
+          text: `An install${facts.run ? ` of ${facts.run}` : ""} is unfinished, and no night puts that right`,
           tail: REPAIR,
         };
   if (state.mornings[tonight]?.ended === true) return null;
@@ -533,7 +538,9 @@ export const lettersOf = (facts: Facts, state: State, drops: ReadonlyArray<strin
     // Its notes and its question go with how it went, once that is known.
     const { notes = [], question } =
       how === undefined || said.includes("night") ? {} : (one.night ?? {});
-    const night = how === undefined ? [] : ["night"];
+    // Noted only where something of the night is sent: one that has nothing to say yet may still be held back.
+    const silent = how === null && notes.length === 0 && question === undefined;
+    const night = how === undefined || silent ? [] : ["night"];
     // A night that went well says nothing, but its question would be lost in silence.
     const asks: Line | null =
       question === undefined
@@ -558,8 +565,9 @@ export const lettersOf = (facts: Facts, state: State, drops: ReadonlyArray<strin
       return [
         {
           night: one.name,
-          // Told with T3 half in, it says for this night what the line of an unfinished install would.
-          kinds: [...night, markOf(open), ...(unfinished ? ["unfinished"] : [])],
+          // An end that did not put its build in says, with T3 half in, what the line of an unfinished
+          // install would.
+          kinds: [...night, markOf(open), ...(unfinished && !lists ? ["unfinished"] : [])],
           install: endLines(facts, open),
           went: how ?? null,
           notes,
@@ -601,11 +609,18 @@ export const lettersOf = (facts: Facts, state: State, drops: ReadonlyArray<strin
     ];
   });
 };
+const linesOf = (letter: Letter): Line[] => [
+  ...letter.install,
+  ...(letter.went === null ? [] : [letter.went]),
+];
+/** The name of a letter's new thread: each of its lines, in this script's words, so the same name is the same letter. */
+export const titleOf = (letter: Letter): string =>
+  `${letter.night}: ${linesOf(letter)
+    .map(({ text }) => text)
+    .join(". ")}`;
 /** Whether a letter holds words that this script did not write. */
 export const isForeign = (letter: Letter): boolean =>
-  [...letter.install, ...(letter.went === null ? [] : [letter.went])].some(
-    ({ more }) => more !== undefined,
-  ) ||
+  linesOf(letter).some(({ more }) => more !== undefined) ||
   letter.notes.length > 0 ||
   letter.question !== undefined ||
   (letter.range !== undefined && letter.range !== null);
@@ -756,7 +771,6 @@ const keep = (facts: Facts, open: Install, own: string): Install => ({
   ended: {
     kind: "kept",
     at: facts.now,
-    night: facts.nights[0]?.name ?? "",
     gone: goneOf(facts, open),
     own,
   },
@@ -772,8 +786,12 @@ export const decide = (facts: Facts, state: State): Plan => {
   let why = state.mornings[tonight]?.why;
   let start: Start | null = null;
   let again = false;
-  const drops: string[] = [];
-  const waits = facts.candidates.at(-1);
+  // A build that no night puts in again was told when it went back: its folder goes without a word.
+  const drops = facts.candidates
+    .filter(({ commit, inRunning }) => commit === state.undone && !inRunning)
+    .map(({ commit }) => commit);
+  const waiting = facts.candidates.filter(({ commit }) => !drops.includes(commit));
+  const waits = waiting.at(-1);
 
   // While an installer waits or works, its install is neither settled nor started.
   if (!facts.alive && install !== null && install.ended === undefined) {
@@ -803,12 +821,12 @@ export const decide = (facts: Facts, state: State): Plan => {
 
   if (again && install !== null) {
     const there = facts.candidates.find(({ commit }) => commit === install?.build.commit);
-    // With T3 half in, or the build in but for its last step, at any hour and whatever GitHub says. Else
-    // as a first start is asked, but for the hour.
-    const sure = unfinished || facts.running === install.build.version || there === undefined;
-    const refused = sure ? null : refusal(facts, known, there);
-    if (refused !== null) install = keep(facts, install, refused);
-    else {
+    // With T3 half in, whatever GitHub says. Else as a first start is asked, but for the hour.
+    const refused = unfinished || there === undefined ? null : refusal(facts, known, there);
+    if (refused !== null) {
+      // While the morning lasts, GitHub is asked again at the next tick, as for a first start.
+      if (refused !== NO_ANSWER || !facts.window) install = keep(facts, install, refused);
+    } else {
       const { result } = facts;
       install = {
         ...install,
@@ -831,9 +849,9 @@ export const decide = (facts: Facts, state: State): Plan => {
           tries: 0,
           at: facts.now,
           old: null,
-          ended: { kind: "hand", at: facts.now, night: tonight, gone: [] },
+          ended: { kind: "hand", at: facts.now, gone: [] },
         };
-    const one = facts.candidates.findLast(({ inRunning }) => !inRunning);
+    const one = waiting.findLast(({ inRunning }) => !inRunning);
     // The first try of a build: from 06:40 to 10:00, which no quiet window touches, and of one build a night.
     const first =
       install === null &&
@@ -875,8 +893,17 @@ export const decide = (facts: Facts, state: State): Plan => {
     drops.push(install.build.commit);
   const mornings = { ...state.mornings };
   if (why !== mornings[tonight]?.why) mornings[tonight] = { ...mornings[tonight], why };
-  if (ended !== undefined && mornings[ended.night]?.ended !== true)
-    mornings[ended.night] = { ...mornings[ended.night], ended: true };
+  // An end belongs to the night in which it happened, whenever a tick came to note it. A job that was
+  // killed left the time of its last word, so the night before can be meant: that bars less, never more.
+  if (ended !== undefined && ended.at >= facts.began && mornings[tonight]?.ended !== true)
+    mornings[tonight] = { ...mornings[tonight], ended: true };
+  // Told each time it comes about: once nothing is unfinished, the note of it goes.
+  const said = mornings[tonight]?.said;
+  if (!unfinished && said?.includes("unfinished") === true)
+    mornings[tonight] = {
+      ...mornings[tonight],
+      said: said.filter((kind) => kind !== "unfinished"),
+    };
   // A night that was held back and goes on, on the owner's answer, may take the claim again.
   const [current] = facts.nights;
   if (
@@ -961,8 +988,11 @@ export const tick = (facts: Facts, state: State, io: Io): void => {
     on = { ...on, install };
   };
   let { letters } = plan;
+  // Its first line is the time of the tick that first wrote it, for as long as it stands: each write
+  // makes a new file, so nothing else tells the Board how long the owner has not been told.
+  const down = (text: string): void => io.writeDown(`${facts.downSince ?? facts.now}\n${text}`);
   const owe = (): void => {
-    if (letters.length > 0) io.writeDown(letters.map(plainOf).join("\n"));
+    if (letters.length > 0) down(letters.map(plainOf).join("\n"));
   };
   // 1. `t3-down` says what is owed, before anything on the disk says that it is owed.
   owe();
@@ -1000,7 +1030,8 @@ export const tick = (facts: Facts, state: State, io: Io): void => {
   // 6. `install.json` goes last of all that a letter changes: its end is told and noted, or it never began.
   writeInstall(next.install);
   // 7. `t3-down` goes, or says what T3 did not take.
-  io.writeDown(refused.length === 0 ? null : refused.join("\n"));
+  if (refused.length === 0) io.writeDown(null);
+  else down(refused.join("\n"));
   // 8. The claim is let go, and that is noted. Refused, it is tried at the next tick.
   if (plan.release !== null && io.release(plan.release.ours, plan.release.proof))
     write(released(next, plan.release.night, plan.release.proof));
