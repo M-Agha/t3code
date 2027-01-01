@@ -5427,53 +5427,96 @@ it("counts a panel the owner opens or goes back to, and none that a reload or a 
   expect(uses.counted()).toEqual(before);
 });
 
-// Fork (Own messages): between two of the owner's lie more of other agents' than one page holds.
-it("the up arrow goes on past what is loaded, to the owner's message in an older page", async () => {
+// Fork (Own messages): of 60 questions three are the owner's, and both older pages end inside a long answer.
+it("the up arrow goes on past what is loaded, to the owner's messages in older pages", async () => {
   const base = threadWithHistory("thread-own-above", 60);
+  const own = [3, 50, 59];
   const thread: ForkFakeThread = {
     ...base,
-    items: base.items.map((item, at) =>
-      item.type !== "user_message" || at === 2 * 3 || at === 2 * 59
+    items: base.items.map((item, at) => {
+      // Answers longer than the window, two of them the first thing loaded.
+      if (item.type === "assistant_message" && [19, 39, 50].includes((at - 1) / 2)) {
+        const parts = Array.from({ length: 60 }, (_, part) => `Part ${part} of ${(at - 1) / 2}.`);
+        return { ...item, text: parts.join("\n\n") };
+      }
+      return item.type !== "user_message" || own.includes(at / 2)
         ? item
         : {
             ...item,
             createdBy: "agent",
             creationSource: "mcp",
             senderThreadId: ThreadId.make("thread-sender"),
-          },
-    ),
+          };
+    }),
   };
   await using stack = new AsyncDisposableStack();
   stack.use(injectAppCss());
   stack.use(installFakeEnvironment([thread]));
-  const served = stack.use(servePaged([thread], 40));
+  let release = () => {};
+  const ready = () => new Promise<void>((resolve) => void (release = resolve));
+  const served = stack.use(servePaged([thread], 41, { size: 40, ready }));
   stack.use(await emulateDevice(DESKTOP, { touch: false }));
   stack.use(await openApp(`/${ENVIRONMENT_ID}/${thread.id}`));
   const up = page.getByRole("button", { name: "Previous turn" });
-  const questionAtTop = (turn: number) =>
+  const down = page.getByRole("button", { name: "Next turn" });
+  const list = () => document.querySelector(".messages-timeline-scroll")!;
+  const atTop = (text: string) =>
     vi.waitFor(() => {
-      const list = document.querySelector(".messages-timeline-scroll")!.getBoundingClientRect();
-      const bubble = [...document.querySelectorAll("[data-user-message-bubble]")].find((one) =>
-        one.textContent?.endsWith(`: question ${turn}`),
+      const found = [...document.querySelectorAll("[data-user-message-bubble], p")].find((one) =>
+        one.textContent?.endsWith(text),
       );
-      const from = (bubble?.getBoundingClientRect().top ?? Infinity) - list.top;
-      expect(from).toBeGreaterThanOrEqual(0);
-      expect(from).toBeLessThan(60);
+      const from =
+        (found?.getBoundingClientRect().top ?? Infinity) - list().getBoundingClientRect().top;
+      expect(from, text).toBeGreaterThanOrEqual(0);
+      // The row that says older ones load stands above the first.
+      expect(from, text).toBeLessThan(100);
     });
+  const pageAbove = async (arrives: () => void) => {
+    const before = list().scrollHeight;
+    arrives();
+    await vi.waitFor(() => expect(list().scrollHeight).toBeGreaterThan(before + 2_000));
+  };
   await expect.element(page.getByText(`Answer 59 for ${thread.id}.`)).toBeVisible();
+
+  await up.click();
+  await atTop(": question 50");
+  // Inside its answer a step goes back to its start, not past it.
+  await act(() => list().scrollBy(0, 900));
+  await up.click();
+  await atTop(": question 50");
   expect(served.pages).toEqual([]);
 
-  // None of theirs above is loaded: the top of the loaded part, and it stays there as the page arrives.
-  await up.click();
-  await vi.waitFor(() => expect(served.pages).toEqual([thread.id]));
-  // Asked for from the very top, so a list scrolled this far holds the page above its place.
-  await vi.waitFor(() =>
-    expect(document.querySelector(".messages-timeline-scroll")!.scrollTop).toBeGreaterThan(2_000),
-  );
-  await questionAtTop(40);
-  await up.click();
-  await questionAtTop(3);
-  await up.click();
-  await questionAtTop(0);
+  // None of theirs above is loaded: the top of the loaded part, which asks for the page.
+  const arrow = up.element();
+  arrow.focus();
+  const turnedOff = new MutationObserver(() => {});
+  turnedOff.observe(arrow, { attributeFilter: ["disabled"] });
+  stack.defer(() => turnedOff.disconnect());
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(served.pages).toHaveLength(1));
+  await atTop("Part 0 of 39.");
+  // No message of anyone's is in view or above, and both arrows work.
+  expect(arrow).toBeEnabled();
+  expect(down.element()).toBeEnabled();
+  // While it loads a press stays there, and a step down is not carried off as it arrives.
+  await userEvent.keyboard("{Enter}");
+  await atTop("Part 0 of 39.");
+  await down.click();
+  await pageAbove(release);
+  await atTop(": question 50");
+
+  // The page held none of theirs: the top again, and the next one.
+  arrow.focus();
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(served.pages).toHaveLength(2));
+  await atTop("Part 0 of 19.");
+  await pageAbove(release);
+  await atTop("Part 0 of 19.");
+  await userEvent.keyboard("{Enter}");
+  await atTop(": question 3");
+  expect(turnedOff.takeRecords(), "the arrow was never off on the way").toEqual([]);
+  expect(document.activeElement).toBe(arrow);
+  await userEvent.keyboard("{Enter}");
+  await atTop(": question 0");
   await expect.element(up).toBeDisabled();
 });

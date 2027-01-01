@@ -1,5 +1,6 @@
 // Fork (Own messages): FORK.md, "Own messages".
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
+import { useState } from "react";
 
 import { cn } from "~/lib/utils";
 
@@ -55,21 +56,60 @@ export const messageRowClassName = (
 type Items = ReadonlyArray<TimelineMinimapItem>;
 
 /**
- * The item a step from `from` goes to: the next of the owner's own, or in a thread without any the next.
- * Upwards with none of theirs left, the topmost. While the thread goes on above that, the very top of what
- * is loaded, which loads the next page, and every step up is at once: a page that arrives under a gliding
- * scroll would carry it past the message it was going to.
+ * Where the reader stands on the rail: at the current item's index, half more once its start has gone off
+ * above the viewport, whose top is at `scroll`, and half less than the first item above that.
  */
-export const stepItem = (items: Items, from: number, by: 1 | -1): TimelineMinimapItem | null => {
-  const top = items[0];
-  const atOnce = by === -1 && top?.hasOlder === true;
-  for (let index = from + by; index >= 0 && index < items.length; index += by) {
+export const railPlaceOf = (
+  state: { readonly positionAtIndex: (index: number) => number | undefined },
+  scroll: number,
+  rowIndex: number | undefined,
+  current: number | null,
+) => {
+  if (current === null || rowIndex === undefined) return -0.5;
+  return (state.positionAtIndex(rowIndex) ?? scroll) < scroll ? current + 0.5 : current;
+};
+
+/**
+ * The reader's place, moved along with the items when others are put in above them. The timeline measures it
+ * anew only a frame later, and an arrow turned off for that frame loses the keyboard's focus.
+ */
+export const useHeldPlace = (
+  items: Items,
+  place: number | null,
+  setPlace: (place: number | null) => void,
+) => {
+  const firstId = items[0]?.id;
+  const [seenId, setSeenId] = useState(firstId);
+  if (firstId === seenId) return place;
+  setSeenId(firstId);
+  const above = items.findIndex((item) => item.id === seenId);
+  if (above < 1 || place === null) return place;
+  setPlace(place + above);
+  return place + above;
+};
+
+/**
+ * The item a step from `place` goes to: the next of the owner's own, or in a thread without any the next.
+ * Upwards with none left, the very top of what is loaded while the thread goes on above it, which loads the
+ * next page; else, in a thread with some of the owner's, its first message.
+ */
+export const stepItem = (
+  items: Items,
+  place: number | null,
+  by: 1 | -1,
+): TimelineMinimapItem | null => {
+  if (place === null) return null;
+  for (let index = by === 1 ? Math.floor(place) + 1 : Math.ceil(place) - 1; ; index += by) {
     const item = items[index];
-    if (item?.isOwn) return atOnce ? { ...item, atOnce } : item;
+    if (!item) break;
+    if (item.isOwn) return item;
   }
-  if (atOnce) return { ...top, rowIndex: 0, atOnce };
-  if (!items.some((item) => item.isOwn)) return items[from + by] ?? null;
-  return by === -1 && from > 0 ? (top ?? null) : null;
+  const hasOwn = items.some((item) => item.isOwn);
+  const next = hasOwn ? undefined : items[Math.floor(place) + by];
+  if (next || by === 1) return next ?? null;
+  const top = items[0];
+  if (top?.hasOlder) return { ...top, rowIndex: 0 };
+  return hasOwn && place > 0 ? (top ?? null) : null;
 };
 
 /** The item a pointer at `index` means: on a line with some of the owner's own, the nearest of those. */

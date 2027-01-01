@@ -31,37 +31,53 @@ const itemsOf = (count: number, own: ReadonlyArray<number>) =>
     isOwn: own.includes(index),
   }));
 
+const top = { id: "row-0", rowIndex: 0 };
+const withOlder = (items: ReturnType<typeof itemsOf>) =>
+  items.map((item) => ({ ...item, rowIndex: item.rowIndex + 4, hasOlder: true }));
+
 it("steps from one of the owner's messages to the next, past the others", () => {
   const items = itemsOf(10, [2, 7]);
   expect(stepItem(items, 2, 1)?.id).toBe("row-7");
   expect(stepItem(items, 5, -1)?.id).toBe("row-2");
   expect(stepItem(items, 7, 1)).toBeNull();
-  expect(stepItem(items, 2, -1)?.id, "the thread's first message").toBe("row-0");
+  expect(stepItem(items, 2, -1), "the thread's first message").toMatchObject(top);
   expect(stepItem(items, 0, -1)).toBeNull();
+});
+
+it("steps up to the start of the message the reader has scrolled into, and down from it", () => {
+  const items = itemsOf(10, [2, 7]);
+  expect(stepItem(items, 7.5, -1)?.id).toBe("row-7");
+  expect(stepItem(items, 7, -1)?.id).toBe("row-2");
+  expect(stepItem(items, 2.5, 1)?.id).toBe("row-7");
+  expect(stepItem(items, 0.5, -1), "the thread's first message").toMatchObject(top);
 });
 
 it("steps one message at a time in a thread without any of the owner's", () => {
   const items = itemsOf(3, []);
   expect(stepItem(items, 1, 1)?.id).toBe("row-2");
-  expect(stepItem(items, 1, -1)?.id).toBe("row-0");
+  expect(stepItem(items, 2, -1)?.id).toBe("row-1");
+  expect(stepItem(items, 2.5, -1)?.id).toBe("row-1");
   expect(stepItem(items, 0, -1)).toBeNull();
+  const open = withOlder(items);
+  expect(stepItem(open, 2, -1)).toMatchObject({ id: "row-1", rowIndex: 5 });
+  expect(stepItem(open, 0, -1)).toMatchObject(top);
 });
 
-it("steps up to the top of what is loaded while the thread goes on above it, at once", () => {
-  const before = (own: ReadonlyArray<number>) =>
-    itemsOf(10, own).map((item, index) => ({
-      ...item,
-      rowIndex: index + 4,
-      hasOlder: true,
-    }));
-  const top = { id: "row-0", rowIndex: 0, atOnce: true };
-  expect(stepItem(before([2, 7]), 7, -1)).toMatchObject({ id: "row-2", atOnce: true });
-  expect(stepItem(before([2, 7]), 2, -1)).toMatchObject(top);
+it("steps up to the top of what is loaded while the thread goes on above it", () => {
+  const items = withOlder(itemsOf(10, [2, 7]));
+  expect(stepItem(items, 7, -1)).toMatchObject({ id: "row-2", rowIndex: 6 });
+  expect(stepItem(items, 2, -1)).toMatchObject(top);
   // A press while the page loads, or after one without a message in it.
-  expect(stepItem(before([2, 7]), 0, -1)).toMatchObject(top);
-  // None of theirs loaded does not mean none in the thread.
-  expect(stepItem(before([]), 9, -1)).toMatchObject(top);
-  expect(stepItem(before([2, 7]), 2, 1)).not.toHaveProperty("atOnce");
+  expect(stepItem(items, 0, -1)).toMatchObject(top);
+});
+
+it("steps both ways from above the first message, and before any measure not at all", () => {
+  const items = withOlder(itemsOf(10, [2, 7]));
+  expect(stepItem(items, -0.5, -1)).toMatchObject(top);
+  expect(stepItem(items, -0.5, 1)?.id).toBe("row-2");
+  expect(stepItem(itemsOf(3, []), -0.5, 1)?.id).toBe("row-0");
+  expect(stepItem(itemsOf(3, [1]), -0.5, -1)).toBeNull();
+  expect(stepItem(items, null, -1)).toBeNull();
 });
 
 it("takes the nearest of the owner's messages on the line under the pointer, and on no other line", () => {
@@ -70,6 +86,8 @@ it("takes the nearest of the owner's messages on the line under the pointer, and
   expect(pointedIndex(items, 8, 5)).toBe(6);
   expect(pointedIndex(items, 11, 5)).toBe(13);
   expect(pointedIndex(items, 13, 5)).toBe(13);
+  // As near to one as to the other.
+  expect(pointedIndex(itemsOf(41, [7, 11]), 9, 5)).toBe(7);
   expect(pointedIndex(items, 2, 5), "a grey line").toBe(2);
   expect(pointedIndex(items, 30, 5), "a grey line").toBe(30);
   expect(pointedIndex(items, null, 5)).toBeNull();

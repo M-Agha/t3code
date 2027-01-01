@@ -59,10 +59,14 @@ export function answerStreamRpc<A>(method: string, first: A) {
 }
 
 /**
- * Serves `threads` with their last `kept` items only, and what is older as one page once it is asked
- * for, until disposed. Install the fake environment first.
+ * Serves `threads` with their last `kept` items only, and what is older in pages of `size` (one page
+ * without it) once asked for, each after `ready`, until disposed. Install the fake environment first.
  */
-export function servePaged(threads: ReadonlyArray<FakeThread>, kept: number) {
+export function servePaged(
+  threads: ReadonlyArray<FakeThread>,
+  kept: number,
+  { size = Infinity, ready }: { size?: number; ready?: () => Promise<void> } = {},
+) {
   const pages: string[] = [];
   const encode = Schema.encodeSync(OrchestrationV2ThreadHistoryPage);
   const stack = new DisposableStack();
@@ -83,7 +87,7 @@ export function servePaged(threads: ReadonlyArray<FakeThread>, kept: number) {
               turnItems: whole.turnItems.slice(-kept),
               visibleTurnItems: whole.visibleTurnItems.slice(-kept),
             },
-            historyCursor: more ? "older" : null,
+            historyCursor: more ? String(kept) : null,
             hasMoreHistory: more,
           },
           { kind: "synchronized" },
@@ -94,7 +98,7 @@ export function servePaged(threads: ReadonlyArray<FakeThread>, kept: number) {
   );
   const served = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
-    const { pathname } = new URL(
+    const { pathname, searchParams } = new URL(
       input instanceof Request ? input.url : String(input),
       location.href,
     );
@@ -103,11 +107,18 @@ export function servePaged(threads: ReadonlyArray<FakeThread>, kept: number) {
     );
     if (thread === undefined) return served(input, init);
     pages.push(thread.id);
+    await ready?.();
+    // A cursor counts the items below it.
+    const older = projectionOf(thread).visibleTurnItems.slice(
+      0,
+      -Number(searchParams.get("cursor")),
+    );
+    const more = older.length > size;
     const page = encode({
       snapshotSequence: 1,
-      items: projectionOf(thread).visibleTurnItems.slice(0, -kept),
-      nextCursor: null,
-      hasMoreHistory: false,
+      items: older.slice(more ? -size : 0),
+      nextCursor: more ? String(Number(searchParams.get("cursor")) + size) : null,
+      hasMoreHistory: more,
     });
     return Response.json(page);
   };

@@ -185,6 +185,7 @@ import {
   type TimelineViewport,
 } from "./timelineViewport";
 import { foldsHolding, useJumpLanding, usePinnedJump } from "./ThreadPinned";
+import { railPlaceOf } from "./ownMessages";
 import { NewMessagesDivider, useUnreadDivider } from "./UnreadFromHere";
 import type { UnreadMarker } from "./unreadFromHere.logic";
 import { useThreadFindPositionReader } from "./useThreadFindPositionReader";
@@ -1158,7 +1159,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
       visibleEnd: currentRange.end,
       rowIndices: minimapRowIndices,
     });
-    minimapRef.current?.setCurrentIndex(nextCurrentIndex);
+    minimapRef.current?.setCurrentIndex(
+      // Fork (Own messages): a step up goes to the start of the message they are in first.
+      railPlaceOf(state, scroll, minimapRowIndices[nextCurrentIndex ?? -1], nextCurrentIndex),
+    );
     // The exact bottom, not the follow re-arm zone: Next can still scroll inside that zone.
     minimapRef.current?.setAtEnd(
       viewport !== undefined &&
@@ -1866,6 +1870,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
       viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
     });
   };
+  // Fork (Own messages): rows that arrive above a gliding scroll's target carry it elsewhere.
+  const railJumpsAtOnce =
+    historyControls?.hasMoreHistory === true || (historyControls?.gaps?.length ?? 0) > 0;
   usePinnedJump({
     threadKey: routeThreadKey,
     entries: timelineEntries,
@@ -2115,7 +2122,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 hitStrip={minimapHitStrip}
                 stripMap={minimapStripMap}
                 onMarksRegroup={scheduleMinimapRefresh}
-                onSelect={(item) => scrollToRowIndex(item.rowIndex, item.atOnce)} // Fork (Own messages).
+                onSelect={(item) => scrollToRowIndex(item.rowIndex, railJumpsAtOnce)}
               />
             ) : null}
           </TooltipScrollDismissArea>

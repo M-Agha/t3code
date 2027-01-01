@@ -342,6 +342,7 @@ reasons are the ones they accepted.
 | `(fork) own messages: the up arrow goes on past what is loaded`                                       | Own messages                  |
 | `(fork) own messages: the ring, the line under the pointer and the line for a finger have a test`     | Own messages                  |
 | `(fork) own messages: the code block and the actions beside a bubble keep the page's muted colour`    | Own messages                  |
+| `(fork) own messages: a step goes to the start of the message you are in, and no jump is carried off` | Own messages                  |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -5351,32 +5352,42 @@ owner, 2026-12-31: "Sometimes I find it hard to find my messages from messages f
   touches the text beside the narrowest gutter that shows the rail. Only transform and opacity move, as
   upstream's.
 - **The arrows beside the rail and `thread.previousTurn` / `thread.nextTurn`** go from one of the owner's to the
-  next; in a thread without any, from message to message. The focused rail's own arrow keys still go through
-  every message.
-- **Up goes on past what is loaded.** With none of theirs left above, it goes to the thread's first message, and
-  there the arrow is off. While the thread has older pages, it goes to the very top of the loaded part instead,
-  which loads the next page; the place is held as it arrives, and the next press goes on from there. A press
-  while the page loads stays at that top. Every step up in such a thread is at once, without the glide: a page
-  that arrived under a gliding scroll carried it to the page's own top, past the message (a probe on a server
-  that answers at once, 2027-01-01). Down stops at the last of theirs. In a gap that a jump left between two
-  loaded parts nothing is looked for.
-- **Seams in upstream files:** `TimelineMinimap.tsx` (the import, the two steps, what the
-  pointer means, a line's classes), `TimelineUserMessageRow.tsx` (the import, the row's classes), `timelineMinimapItems.ts` (the
-  import, the three fields, the argument and the two values), `MessagesTimeline.tsx` (whether the thread goes on
-  above, and a step at once).
-- **Where the lines stand matters:** the import after `./MessagesTimeline.logic`, and the pointer read once in
+  next; in a thread with none loaded, from message to message. The focused rail's own arrow keys still go
+  through every message. Scrolled into the answer to one of theirs, up goes to that message first. Down stops at
+  the last of theirs.
+- **Up goes on past what is loaded.** With none left above, it goes to the thread's first message, and there
+  the arrow is off. While the thread has older pages, it goes to the very top of the loaded part instead, which
+  loads the next page; the place is held as it arrives, and the next press goes on from there. A press while the
+  page loads stays at that top. In a gap that a jump left between two loaded parts nothing is looked for.
+- **The reader's place** is the number the timeline gives the rail: the current message's index, a half more once its
+  start has gone off above, and -0.5 above the first (a loaded part may begin inside a long answer), where both
+  arrows work. Rows put in above move it along at once (`useHeldPlace`): the timeline measures only a frame later, and
+  an arrow turned off for that frame dropped the keyboard's focus.
+- **While older pages or a gap may still load, every jump from the rail is at once:** the arrows, a click on a line,
+  Enter. Rows that arrived above a gliding scroll's target carried it to another message (probes, 2027-01-01). In a
+  thread that is all loaded they glide as upstream's do.
+- **Many messages on one line:** with about 2,000 loaded, a line stands for some 17, and where one in ten is the
+  owner's most lines are in the accent. Left so: it takes many pages to get there, and the arrows still stop at
+  theirs alone.
+- **Seams in upstream files:** `TimelineMinimap.tsx` (the import, the whole index of the place, the two steps,
+  what the pointer means, a line's classes), `TimelineUserMessageRow.tsx` (the import, the row's
+  classes), `timelineMinimapItems.ts` (the import, the two fields, the argument and the two values),
+  `MessagesTimeline.tsx` (the import, whether the thread goes on above, the reader's place, and a jump at once).
+- **Where the lines stand matters:** the rail's `currentIndex` state, its handle and the handle's type stay as
+  upstream's (an edit to any of them made two to seven replayed conflicts); the import after `./MessagesTimeline.logic`, and the pointer read once in
   `resolveActiveIndexFromPointer`. Beside `observeResize` and at the click the same edits made seven more
   replayed conflicts. With git alone seven are left, and `CEILING` (`scripts/fork/surface.ts`) was raised for them,
   568 to 575 (2027-01-01, on 7085): the next step's line and a line's classes in `TimelineMinimap.tsx` stand among
   lines upstream changed since those Nightlies. Mergiraf merges all seven, so its count stayed 271.
 - **After a merge, check** that a message's surfaces are still `bg-message` and a folded agent's row still has its
-  `button.py-2` and `.text-sm`, which the classes name; that the strip's shortest scale is still a third; and
+  `button.py-2` and `.text-sm`, which the classes name; that the strip's shortest scale is still a third; that the actions
+  beside a grouped bubble still have `end-full`; and
   that `resolveUserMessagePresentation` has no new sender without an attribution (the table in
   `ownMessages.fork.test.ts` lists them).
 - **Tests:** `ownMessages.fork.test.ts` (whose a message is, the steps, the pointer) and
   `ownMessages.fork.browser.test.tsx` (the contrast of all on the bubble and its ring in every built-in
-  theme, the grey line, its one tap and its height for a finger, the rail and a line's length under the
-  pointer); `ChatView.fork.browser.test.tsx`, "the up arrow goes on past what is loaded, …".
+  theme, the grey line, its one tap and its height for a finger, the rail, a line's length, a jump and the
+  focus as a page arrives); `ChatView.fork.browser.test.tsx`, "the up arrow goes on past what is loaded, …".
 
 ### The use counter
 

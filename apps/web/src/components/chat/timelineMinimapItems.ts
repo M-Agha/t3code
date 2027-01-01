@@ -42,7 +42,6 @@ export interface TimelineMinimapItem {
   /** Fork (Own messages). `hasOlder`: the thread goes on above what is loaded. */
   readonly isOwn?: boolean;
   readonly hasOlder?: boolean;
-  readonly atOnce?: boolean;
 }
 
 export function deriveTimelineMinimapItems(

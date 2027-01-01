@@ -67,7 +67,12 @@ const OWN = [
   "```text\nconst size = 44;\n```",
 ].join("\n\n");
 
-const renderTimeline = async (timelineEntries: Entry[]) => {
+const SEAM = { seamItemId: "made", ordinal: 1 };
+
+const renderTimeline = async (
+  timelineEntries: Entry[],
+  historyControls?: ComponentProps<typeof MessagesTimeline>["historyControls"],
+) => {
   const container = document.createElement("div");
   container.style.cssText = "height: 1200px; width: 1100px; display: flex; flex-direction: column;";
   const screen = await render(
@@ -97,6 +102,7 @@ const renderTimeline = async (timelineEntries: Entry[]) => {
       liveFollowEnabled
       onIsAtEndChange={() => {}}
       timelineEntries={timelineEntries}
+      {...(historyControls && { historyControls })}
     />,
     { container },
   );
@@ -262,6 +268,29 @@ it("a code block in the owner's bubble and the actions beside it keep the page's
   }
 });
 
+it.each([
+  ["glides in a thread that is all loaded", undefined, "smooth"],
+  ["is at once while older pages may arrive above", { hasMoreHistory: true }, "instant"],
+  ["is at once while a gap may fill", { hasMoreHistory: false, gaps: [SEAM] }, "instant"],
+] as const)("a jump from the rail %s", async (_, history, behavior) => {
+  await using screen = await renderTimeline(
+    Array.from({ length: 40 }, (_, index) => message(`m${index}`, `Another ${index}`)),
+    history && { loading: false, error: null, onLoadEarlier: () => {}, ...history },
+  );
+  using scrollTo = vi.spyOn(Element.prototype, "scrollTo");
+  const rail = screen.container.querySelector<HTMLElement>(
+    'button[aria-label^="Jump to message"]',
+  )!;
+  const { top } = rail.getBoundingClientRect();
+  await act(() =>
+    rail.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1, clientY: top })),
+  );
+  const asked = scrollTo.mock.calls.map(([to]: ReadonlyArray<unknown>) =>
+    to instanceof Object && "behavior" in to ? to.behavior : undefined,
+  );
+  expect(asked[0]).toBe(behavior);
+});
+
 it("another agent's message is a grey line that one tap opens to its bubble; the rest stay as they were", async () => {
   await using screen = await renderTimeline([
     message("first", "First of the owner's"),
@@ -367,7 +396,15 @@ it("the lines of the owner's messages are longer, move only as the others do, an
   const [own, grey] = [ownLines()[0]!, lines()[0]!];
   // The rail's first measure regroups the lines: end what that set in motion.
   settle();
-  expect(own.getBoundingClientRect().width).toBeGreaterThan(grey.getBoundingClientRect().width);
+  const widthOf = (line: HTMLElement) => Math.round(line.getBoundingClientRect().width);
+  expect([widthOf(own), widthOf(grey)]).toEqual([14, 8]);
+  // What marks a line as in view lies over it, and the accent still shows through.
+  own.dataset.inView = "true";
+  settle();
+  expect(getComputedStyle(own, "::after").opacity).toBe("1");
+  const [, , , cover] = rgba(getComputedStyle(own, "::after").backgroundColor);
+  expect(cover).toBeCloseTo(0.35, 2);
+  own.dataset.inView = "false";
   for (const pseudo of [undefined, "::after"] as const)
     expect(getComputedStyle(own, pseudo).transitionProperty).toBe(
       getComputedStyle(grey, pseudo).transitionProperty,
@@ -383,15 +420,15 @@ it("the lines of the owner's messages are longer, move only as the others do, an
     const message = (line * (items.length - 1)) / (lines().length - 1);
     await act(() => rail.dispatchEvent(new MouseEvent("mousemove", at(message))));
     settle();
-    return [lines()[line]!, lines()[line + 1]!].map((one) =>
-      Math.round(one.getBoundingClientRect().width),
-    );
+    return [lines()[line]!, lines()[line + 1]!].map(widthOf);
   };
   const ownAt = lines().indexOf(own);
   const grown = await lengthsAt(2);
   expect(grown).toEqual([24, 16]);
   expect(await lengthsAt(ownAt)).toEqual(grown);
   expect(await lengthsAt(ownAt - 1)).toEqual(grown);
+  await lengthsAt(ownAt - 2);
+  expect(widthOf(own), "two lines away").toBe(14);
 
   // Message 102 shares its line with the owner's 103.
   await act(() => rail.dispatchEvent(new MouseEvent("mousemove", at(102))));
@@ -416,4 +453,58 @@ it("the lines of the owner's messages are longer, move only as the others do, an
   await act(() => ref.current!.setCurrentIndex(0));
   expect(arrow("Previous turn").disabled).toBe(true);
   expect(ref.current!.step("previous")).toBe(false);
+  // Scrolled into the answer to one of theirs.
+  await act(() => ref.current!.setCurrentIndex(297.5));
+  await act(() => rail.dispatchEvent(new MouseEvent("mouseout", { bubbles: true })));
+  await act(() => rail.focus());
+  expect(rail.getAttribute("aria-label")).toBe("Jump to message: Prompt 297");
+  await act(() => arrow("Previous turn").click());
+  expect(onSelect).toHaveBeenLastCalledWith(items[297]);
 });
+
+it.each([
+  ["at", 0],
+  ["above", -0.5],
+])(
+  "the up arrow keeps the focus and its place as the last page arrives, %s the first loaded",
+  async (_, index) => {
+    const onSelect = vi.fn();
+    const ref = createRef<RailHandle>();
+    const rail = (first: number) => (
+      <div style={{ position: "relative", height: "440px", width: "400px" }}>
+        <TimelineMinimap
+          ref={ref}
+          environmentId={ENVIRONMENT_ID}
+          hasPersistentGutter
+          hitStrip={{ left: 0, width: 24 }}
+          items={Array.from({ length: 20 - first }, (_, at) => ({
+            id: `row-${first + at}`,
+            rowIndex: at,
+            userText: `Prompt ${first + at}`,
+            assistantText: null,
+            isOwn: first + at === 4 || first + at === 15,
+            hasOlder: first > 0,
+          }))}
+          stripMap={new Map()}
+          onMarksRegroup={() => {}}
+          scrollNode={document.body}
+          onSelect={onSelect}
+        />
+      </div>
+    );
+    await using screen = await render(rail(10), { router: false });
+    await act(() => ref.current!.setCurrentIndex(index));
+    const up = document.querySelector<HTMLButtonElement>('button[aria-label="Previous turn"]')!;
+    await act(() => up.focus());
+    expect(document.activeElement).toBe(up);
+    // The timeline has not measured anew yet.
+    await screen.rerender(rail(0));
+    expect(up.disabled).toBe(false);
+    expect(document.activeElement).toBe(up);
+    const painted = document.querySelector('[data-minimap-navigation-icon="previous"]')!;
+    settle();
+    expect(getComputedStyle(painted).opacity).toBe("1");
+    await act(() => up.click());
+    expect(onSelect).toHaveBeenLastCalledWith(expect.objectContaining({ id: "row-4" }));
+  },
+);
