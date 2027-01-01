@@ -1,8 +1,10 @@
 // Fork: what fakeEnvironment.ts asks of the fork, one call per seam. It imports only types from there,
 // so the two modules have no cycle at load.
-import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import type { ServerConfig } from "@t3tools/contracts/server";
+import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
+import * as DateTime from "effect/DateTime";
 
 import type { FakeThread } from "./fakeEnvironment";
 
@@ -16,6 +18,10 @@ export interface ForkFakeThread extends FakeThread {
   readonly inProject?: ProjectId;
   /** Fork (Tundra on the phone): its branch, where a picture needs another than upstream's "main". */
   readonly onBranch?: string;
+  /** Fork (The Messages tab): when its person last sent a message. */
+  readonly lastSentAt?: string;
+  /** Fork (The Messages tab): the run at work, as its shell says. */
+  readonly atWork?: RunId;
 }
 
 /** The parts of a thread's shell that a fork fixture sets, over upstream's. */
@@ -31,11 +37,21 @@ export function forkShellOf(
     | "branch"
     | "pendingRuntimeRequest"
     | "status"
+    | "latestUserAuthoredMessageAt"
+    | "activeRunId"
+    | "visibleItemCount"
   >
 > {
+  const isVisible = createOrchestrationV2TurnItemVisibility({ ...thread, attempts: [] });
   const place = {
+    // Fork (The Messages tab): without a rewound run's items, as the server counts.
+    visibleItemCount: thread.items.filter(isVisible).length,
     ...(thread.inProject ? { projectId: thread.inProject } : {}),
     ...(thread.onBranch ? { branch: thread.onBranch } : {}),
+    ...(thread.atWork ? { activeRunId: thread.atWork } : {}),
+    ...(thread.lastSentAt
+      ? { latestUserAuthoredMessageAt: DateTime.makeUnsafe(thread.lastSentAt) }
+      : {}),
   };
   if (thread.delegateOf) {
     const request = thread.runtimeRequests?.[0];

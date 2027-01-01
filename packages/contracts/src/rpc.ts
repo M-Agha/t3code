@@ -524,6 +524,8 @@ import {
   ThreadArtifactHiddenInput,
   ThreadPinInput,
   ThreadDecisionUnreadLineInput,
+  ThreadUserMessages,
+  ThreadUserMessagesInput,
 } from "./threadDecisions.ts";
 import {
   PhoneAlertsEndpointInput,
@@ -787,6 +789,7 @@ export const WS_METHODS = {
   threadDecisionsSetArtifactHidden: "threadDecisions.setArtifactHidden",
   threadDecisionsSetPinned: "threadDecisions.setPinned",
   threadDecisionsDismissUnreadLine: "threadDecisions.dismissUnreadLine",
+  threadDecisionsUserMessages: "threadDecisions.userMessages",
   phoneAlertsPublicKey: "phoneAlerts.publicKey",
   phoneAlertsSubscribe: "phoneAlerts.subscribe",
   phoneAlertsUnsubscribe: "phoneAlerts.unsubscribe",
@@ -2837,6 +2840,12 @@ const WsThreadDecisionsDismissUnreadLineRpc = Rpc.make(
   },
 );
 
+const WsThreadDecisionsUserMessagesRpc = Rpc.make(WS_METHODS.threadDecisionsUserMessages, {
+  payload: ThreadUserMessagesInput,
+  success: ThreadUserMessages,
+  error: Schema.Union([ThreadDecisionsError, EnvironmentAuthorizationError]),
+});
+
 const WsPhoneAlertsPublicKeyRpc = Rpc.make(WS_METHODS.phoneAlertsPublicKey, {
   payload: Schema.Struct({}),
   success: PhoneAlertsPublicKey,
@@ -3143,6 +3152,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadDecisionsSetArtifactHiddenRpc,
   WsThreadDecisionsSetPinnedRpc,
   WsThreadDecisionsDismissUnreadLineRpc,
+  WsThreadDecisionsUserMessagesRpc,
   WsPhoneAlertsPublicKeyRpc,
   WsPhoneAlertsSubscribeRpc,
   WsPhoneAlertsUnsubscribeRpc,

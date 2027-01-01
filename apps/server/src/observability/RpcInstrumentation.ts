@@ -156,6 +156,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.threadDecisionsSetArtifactHidden]: "threadDecisions",
   [WS_METHODS.threadDecisionsSetPinned]: "threadDecisions",
   [WS_METHODS.threadDecisionsDismissUnreadLine]: "threadDecisions",
+  [WS_METHODS.threadDecisionsUserMessages]: "threadDecisions",
   [WS_METHODS.phoneAlertsPublicKey]: "phoneAlerts",
   [WS_METHODS.phoneAlertsSubscribe]: "phoneAlerts",
   [WS_METHODS.phoneAlertsUnsubscribe]: "phoneAlerts",

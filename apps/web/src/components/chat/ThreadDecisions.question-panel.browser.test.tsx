@@ -2200,7 +2200,7 @@ it("a reply's questions, answers, choices, parked items and your pins show raw H
   expect(shownText(row("Q3"))).toContain(literal("answer"));
   expect(shownText('[data-tracker-row="veto:reply:0"]')).toContain(literal("decided"));
 
-  await page.getByRole("button", { name: /^Pinned/ }).click();
+  await page.getByRole("button", { name: "Messages", exact: true }).click();
   await vi.waitFor(() =>
     expect(shownText('[data-tracker-row="pin-user"]')).toContain(literal("user pin")),
   );
@@ -2303,7 +2303,7 @@ it("Show in the chat finds a reply's question, choice, unread line and agent's p
     .click();
   await revealed("Named it feature/-web.");
 
-  await page.getByRole("button", { name: /^Pinned/ }).click();
+  await page.getByRole("button", { name: "Messages", exact: true }).click();
   await page.getByRole("button", { name: /^Show in the chat: Branch: feature\/<key>-web/ }).click();
   await revealed("Branch: feature/-web, cut from dev.");
   // Three replies shown, one pinned message, and each tab once; Questions is the Tracker's own.
@@ -3398,7 +3398,7 @@ it("on a phone, a pinned row's Show closes the Tracker's sheet and leaves no ste
   await showCard("Q4");
   await page.getByRole("button", { name: /^Open Tracker/ }).click();
   await vi.waitFor(() => expect(app.router.state.location.state.__TSR_index).toBe(1));
-  await page.getByRole("button", { name: /^Pinned/ }).click();
+  await page.getByRole("button", { name: "Messages", exact: true }).click();
   await page.getByRole("button", { name: /^Show in the chat: user pin/ }).click();
 
   await vi.waitFor(() => expect(sheetOpen()).toBe(false));

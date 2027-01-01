@@ -7956,3 +7956,24 @@ it.effect(
       );
     }).pipe(Effect.provide(withDecisions)),
 );
+
+// Fork (FORK.md, "Pinned messages"): `userMessages.fork.test.ts` has which messages these are.
+it.effect("gives a thread's own messages to who asks for them", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const decisions = yield* ThreadDecisions.ThreadDecisions;
+    const at = nextAt();
+    const item = { messageId: "sent", createdBy: "user", text: "Is the harbour open?" };
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_turn_items (
+        turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json
+      ) VALUES ('item:sent', ${threadId}, 1, 'user_message', 'completed', ${at},
+        ${JSON.stringify(item)})
+    `;
+    const { messages } = yield* decisions.userMessages(threadId);
+    assert.deepEqual(
+      messages.map(({ id, text, createdAt }) => ({ id: id as string, text, createdAt })),
+      [{ id: "sent", text: "Is the harbour open?", createdAt: at }],
+    );
+  }).pipe(Effect.provide(withDecisions)),
+);

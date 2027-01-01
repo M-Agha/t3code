@@ -4138,6 +4138,8 @@ const layerWsRpc = (
           [WS_METHODS.threadDecisionsSetPinned]: (input) => threadDecisions.setPinned(input),
           [WS_METHODS.threadDecisionsDismissUnreadLine]: (input) =>
             threadDecisions.dismissUnreadLine(input),
+          [WS_METHODS.threadDecisionsUserMessages]: (input) =>
+            threadDecisions.userMessages(input.threadId),
           ...phoneAlertsWsHandlers(phoneAlerts, currentSessionId),
           ...CatchUp.catchUpWsHandlers(catchUp, {
             enqueue: startup.enqueueCommand,

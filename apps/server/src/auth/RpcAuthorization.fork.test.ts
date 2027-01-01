@@ -9,7 +9,10 @@ import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as RpcTest from "effect/rpc/RpcTest";
+import * as SqlClient from "effect/sql/SqlClient";
 
+import { readUserMessages } from "../decisions/userMessages.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import {
   RPC_REQUIRED_SCOPES,
   layer as layerRpcAuthorization,
@@ -131,4 +134,66 @@ it.effect("turns off other devices' alerts only for a session that operates thre
     expect(yield* operator[WS_METHODS.phoneAlertsOthers](input)).toEqual({ count: 2 });
     expect(removed).toEqual([true]);
   }).pipe(Effect.scoped),
+);
+
+// Fork (FORK.md, "Pinned messages"): what the person wrote goes to whoever may read threads.
+it.effect("gives a person's messages only to a session that may read threads", () =>
+  Effect.gen(function* () {
+    const tested = [WS_METHODS.threadDecisionsUserMessages] as const;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof tested)[number]> =>
+          !(tested as ReadonlyArray<string>).includes(tag),
+      ),
+    );
+    const sql = yield* SqlClient.SqlClient;
+    const item = {
+      messageId: "sent",
+      createdBy: "user",
+      text: "Is the harbour open?",
+      startedAt: "2026-01-02T00:00:00.000Z",
+    };
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_turn_items (
+        turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json
+      ) VALUES ('item', 'thread', 1, 'user_message', 'completed', ${item.startedAt},
+        ${JSON.stringify(item)})
+    `;
+    const asked: string[] = [];
+    const handlers = group.toLayer({
+      [WS_METHODS.threadDecisionsUserMessages]: ({ threadId }) =>
+        Effect.sync(() => asked.push(threadId)).pipe(
+          Effect.andThen(readUserMessages(sql, threadId)),
+          Effect.orDie,
+        ),
+    });
+    const input = { threadId: ThreadId.make("thread") };
+    const operator = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(Layer.merge(handlers, layerRpcAuthorization([AuthOrchestrationOperateScope]))),
+    );
+    const refused = yield* operator[WS_METHODS.threadDecisionsUserMessages](input).pipe(
+      Effect.flip,
+    );
+    expect(refused).toMatchObject({
+      _tag: "EnvironmentAuthorizationError",
+      requiredPermission: AuthOrchestrationReadScope,
+    });
+    expect(asked).toEqual([]);
+    const reader = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(Layer.merge(handlers, layerRpcAuthorization([AuthOrchestrationReadScope]))),
+    );
+    expect(yield* reader[WS_METHODS.threadDecisionsUserMessages](input)).toEqual({
+      messages: [
+        {
+          id: "sent",
+          text: "Is the harbour open?",
+          createdAt: item.startedAt,
+          createdBy: "user",
+          pictures: 0,
+          files: 0,
+        },
+      ],
+    });
+    expect(asked).toEqual(["thread"]);
+  }).pipe(Effect.scoped, Effect.provide(SqlitePersistence.layerMemory)),
 );
