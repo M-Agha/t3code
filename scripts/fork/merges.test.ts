@@ -1,11 +1,10 @@
 // oxlint-disable effecttsgo/node-builtin-import -- The tests read a file of the throwaway repo.
-// What `verify` names as lost by the upgrade's merges and by the commits after them, in repos of their
-// own: each case gives the whole list, so that a name too many fails it like one too few.
+// What `verify` names as lost by the upgrade's merge and by the commits after it, in repos of their own: each case gives the whole list, so that a name too many fails it like one too few.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
-import { mergedRepo, NEW, OLD } from "./testing.ts";
+import { fakeMergiraf, mergedRepo, NEW, OLD } from "./testing.ts";
 
 /** What each problem's first words say. */
 const KINDS = {
@@ -15,8 +14,6 @@ const KINDS = {
   tests: "tests of upstream's or the fork's are gone",
   forks: "the fork's edit to these is gone",
   upstreams: "upstream's change to these is gone",
-  its: "its edit to these is gone",
-  here: "the edit made here before it to these is gone",
 };
 type Named = Partial<Record<keyof typeof KINDS, string[]>>;
 const namedIn = (out: string): Named => {
@@ -24,7 +21,7 @@ const namedIn = (out: string): Named => {
   let kind: keyof typeof KINDS = "settled";
   for (const line of out.slice(out.indexOf("== Quick checks")).split("\n")) {
     const what = (Object.keys(KINDS) as Array<keyof typeof KINDS>).find((one) =>
-      line.replace(/lost since the merge [^:]*: /, "").startsWith(`- [ ] ${KINDS[one]}`),
+      line.startsWith(`- [ ] ${KINDS[one]}`),
     );
     if (what !== undefined) kind = what;
     else if (line.startsWith("  - [ ] ")) (named[kind] ??= []).push(line.slice(8));
@@ -57,10 +54,10 @@ type Repo = Parameters<Parameters<typeof mergedRepo>[0]>[0];
 interface Upgrade extends Repo {
   /** The target's merge with these files, without those; the upgrade then goes on, on a branch of its own. */
   readonly settle: (files?: Files, gone?: ReadonlyArray<string>) => void;
-  /** A commit on `branch`, which starts here where there is none; the upgrade is checked out again. */
-  readonly on: (branch: string, files?: Files, gone?: ReadonlyArray<string>) => void;
-  /** Merges as git does; with files, the merge commit has those in place of git's, and lacks `gone`. */
-  readonly takeIn: (heads: string, files?: Files, gone?: ReadonlyArray<string>) => void;
+  /** Makes the target's merge anew, on the old head with what `ready` commits on it. */
+  readonly again: (ready: () => void) => void;
+  /** A commit of the upgrade's own after the merge. */
+  readonly later: (files?: Files, gone?: ReadonlyArray<string>) => void;
   /** What `verify` names, held to its exit code. */
   readonly lost: (...args: string[]) => Named;
 }
@@ -68,7 +65,7 @@ interface Upgrade extends Repo {
 const upgraded = (body: (repo: Upgrade) => void, more: Parameters<typeof mergedRepo>[1] = {}) =>
   mergedRepo(
     (repo) => {
-      const { git, write, commit, verify } = repo;
+      const { git, write, commit, sync, verify } = repo;
       const put = (files: Files, gone: ReadonlyArray<string>) => {
         for (const [path, text] of Object.entries(files)) write(path, text);
         for (const path of gone) git("rm", "-qf", "--ignore-unmatch", path);
@@ -85,31 +82,19 @@ const upgraded = (body: (repo: Upgrade) => void, more: Parameters<typeof mergedR
       body({
         ...repo,
         settle,
-        on: (branch, files = {}, gone = []) => {
-          if (git("branch", "--list", branch) === "") git("branch", "-q", branch);
-          git("switch", "-q", branch);
-          put(files, gone);
-          commit(`(fork) on ${branch}`);
-          git("switch", "-q", "upgrade/6952");
+        again: (ready) => {
+          git("reset", "-q", "--hard", "HEAD^1");
+          ready();
+          git("switch", "-qC", "fork/main");
+          const { status, out } = sync(["merge", "--target", NEW], {
+            MERGIRAF: fakeMergiraf(repo.dir),
+          });
+          expect(status, out).toBe(0);
+          settle();
         },
-        takeIn: (heads, files, gone = []) => {
-          const how = files === undefined ? [] : ["--no-commit"];
-          try {
-            git(
-              "merge",
-              "-q",
-              "--no-ff",
-              ...how,
-              "-m",
-              `(fork) takes in ${heads}`,
-              ...heads.split(" "),
-            );
-          } catch (stopped) {
-            if (files === undefined) throw stopped;
-          }
-          if (files === undefined) return;
+        later: (files = {}, gone = []) => {
           put(files, gone);
-          git("commit", "-q", "--no-edit");
+          commit("(fork) after the merge");
         },
         lost: (...args) => {
           const { status, out } = verify(args);
@@ -122,7 +107,7 @@ const upgraded = (body: (repo: Upgrade) => void, more: Parameters<typeof mergedR
     { ...more, fork: { [F]: nine(), [OWN]: "old\n", [T]: tests("stays", "goes"), ...more.fork } },
   );
 
-describe("a merge changes only what git did not settle", () => {
+describe("the merge changes only what git did not settle", () => {
   it("names each other file of the target's merge, but for FORK.md's line on the Nightly", () => {
     upgraded(({ dir, git, settle, lost }) => {
       expect(lost()).toEqual({});
@@ -134,85 +119,58 @@ describe("a merge changes only what git did not settle", () => {
       expect(lost(...all.flatMap((file) => ["--dropped", file]))).toEqual({});
     });
   });
-  it("names that line too where a later merge changes it", () => {
-    upgraded(({ dir, on, takeIn, lost }) => {
-      const doc = NodeFS.readFileSync(NodePath.join(dir, "FORK.md"), "utf8");
-      on("fork/main", { "own/landed.ts": "" });
-      takeIn("fork/main", { "FORK.md": doc.replace("20261228.6952", "20261227.6872") });
-      expect(lost()).toEqual({ settled: ["FORK.md"] });
-      on("upgrade/6952", { "FORK.md": doc });
-      expect(lost()).toEqual({});
-    });
-  });
   it("asks for it until HEAD has it again, whatever else a later commit changed in the file", () => {
-    const BIN = "own/f.bin";
+    const [BIN, RUN] = ["own/f.bin", "own/run.txt"];
     upgraded(
-      ({ git, on, takeIn, lost }) => {
-        const both = nine([1, "landed"], [9, "landed"]);
-        on("fork/main", { [F]: both, [BIN]: "\0landed", "own/run.sh": "two\n" });
-        takeIn("fork/main", { [F]: nine(), [BIN]: "\0old", "own/run.sh": "one\n" });
-        const all = [BIN, F, "own/run.sh"];
-        expect(lost()).toEqual({ settled: all });
+      ({ git, settle, later, lost }) => {
+        settle({ [F]: nine(), [BIN]: "\0old", [RUN]: "one\n" });
+        expect(lost()).toEqual({ settled: [BIN, F, RUN] });
         // Half of it is not all of it, and of a binary nobody can tell.
-        const half = {
-          [F]: nine([1, "landed"]),
-          [BIN]: "\0landed and more",
-          "own/run.sh": "two\n",
-        };
-        on("upgrade/6952", half);
+        later({ [F]: nine([1, "next"]), [BIN]: "\0next and more", [RUN]: "two\n" });
         expect(lost()).toEqual({ settled: [BIN, F] });
-        on("upgrade/6952", {
-          [F]: nine([1, "landed"], [5, "mine"], [9, "landed"]),
-          [BIN]: "\0landed",
-        });
+        later({ [F]: nine([1, "next"], [5, "mine"], [9, "next"]), [BIN]: "\0next" });
         expect(lost()).toEqual({});
         git("mv", F, "own/g.ts");
-        on("upgrade/6952");
+        later();
         expect(lost()).toEqual({});
       },
-      { fork: { [BIN]: "\0old", "own/run.sh": "one\n" } },
+      {
+        upstream: { [F]: nine(), [BIN]: "\0old", [RUN]: "one\n" },
+        next: { [F]: nine([1, "next"], [9, "next"]), [BIN]: "\0next", [RUN]: "two\n" },
+      },
     );
   });
   it("asks for a file's mode too, which no edit of the file brings back", () => {
     upgraded(
-      ({ dir, git, on, takeIn, lost }) => {
-        const RUN = NodePath.join(dir, "own/run.sh");
-        git("switch", "-q", "fork/main");
-        NodeFS.chmodSync(RUN, 0o755);
-        on("fork/main");
-        takeIn("fork/main", {});
-        NodeFS.chmodSync(RUN, 0o644);
-        git("add", "-A");
-        git("commit", "-q", "--amend", "--no-edit");
-        on("upgrade/6952", { "own/run.sh": nine([1, "here"]) });
-        expect(lost()).toEqual({ settled: ["own/run.sh"] });
-        NodeFS.chmodSync(RUN, 0o755);
-        on("upgrade/6952");
-        expect(lost()).toEqual({});
+      ({ dir, settle, later, lost }) => {
+        const mode = (path: string, bits: number) =>
+          NodeFS.chmodSync(NodePath.join(dir, path), bits);
+        mode(OWN, 0o755);
+        settle({ [F]: nine() });
+        later({ [OWN]: "another\n" });
+        expect(lost()).toEqual({ settled: [F, OWN] });
+        mode(OWN, 0o644);
         // An edit is back, whatever mode the file has by then.
-        on("fork/main", { [F]: nine([9, "landed"]) });
-        takeIn("fork/main", { [F]: nine() });
-        NodeFS.chmodSync(NodePath.join(dir, F), 0o755);
-        on("upgrade/6952", { [F]: nine([1, "here"], [9, "landed"]) });
+        mode(F, 0o755);
+        later({ [F]: nine([1, "here"], [9, "next"]) });
         expect(lost()).toEqual({});
       },
-      { fork: { "own/run.sh": nine() } },
+      { upstream: { [F]: nine() }, next: { [F]: nine([9, "next"]) } },
     );
   });
   it("asks nothing of the route tree, which its generator writes", () => {
-    const ROUTE = "apps/web/src/routes/landed.tsx";
+    const ROUTE = "apps/web/src/routes/next.tsx";
     const TREE = "apps/web/src/routeTree.gen.ts";
-    upgraded(({ on, takeIn, lost }) => {
-      on("fork/main", { [ROUTE]: "", [TREE]: "index.tsx\nlanded.tsx\n" });
-      takeIn("fork/main");
-      expect(lost()).toEqual({});
-      // Its copy from before what landed.
-      on("upgrade/6952", { [TREE]: "index.tsx\n" }, [ROUTE]);
-      expect(lost("--dropped", ROUTE)).toEqual({});
-      on("fork/main", { "apps/web/src/routes/later.tsx": "" });
-      takeIn("fork/main", { [TREE]: "index.tsx\nlater.tsx\n" });
-      expect(lost("--dropped", ROUTE)).toEqual({});
-    });
+    upgraded(
+      ({ settle, later, lost }) => {
+        settle({ [TREE]: "index.tsx\nnext.tsx\n" });
+        expect(lost()).toEqual({});
+        // Its copy from before the merge.
+        later({ [TREE]: "index.tsx\n" }, [ROUTE]);
+        expect(lost("--dropped", ROUTE)).toEqual({});
+      },
+      { next: { [ROUTE]: "", [TREE]: "index.tsx\nnext.tsx // upstream's\n" } },
+    );
   });
   it("names mergiraf's own answer where it lost a side, and what was changed in it by hand", () => {
     const more = {
@@ -230,119 +188,123 @@ describe("a merge changes only what git did not settle", () => {
     }, more);
   });
   it("asks for a submodule's commit, which git cannot merge, until HEAD has that very one", () => {
-    upgraded(({ git, takeIn, lost }) => {
-      const at = (digit: string, path = "own/module") => {
-        git("update-index", "--add", "--cacheinfo", `160000,${digit.repeat(40)},${path}`);
+    upgraded(({ dir, git, again, settle, lost }) => {
+      const at = (digit: string) => {
+        // git reads a submodule whose folder is missing as a change.
+        NodeFS.mkdirSync(NodePath.join(dir, "own/module"), { recursive: true });
+        git("update-index", "--add", "--cacheinfo", `160000,${digit.repeat(40)},own/module`);
+      };
+      const commit = (digit: string) => {
+        at(digit);
         git("commit", "-qm", `(fork) module ${digit}`);
       };
-      git("switch", "-q", "fork/main");
-      at("1");
-      git("switch", "-q", "upgrade/6952");
-      takeIn("fork/main");
-      git("switch", "-q", "fork/main");
-      at("2");
-      git("switch", "-q", "upgrade/6952");
-      git("merge", "-q", "-s", "ours", "-m", "(fork) keeps the old one", "fork/main");
-      at("3");
-      expect(lost()).toEqual({ settled: ["own/module"] });
-      at("2");
+      again(() => commit("1"));
       expect(lost()).toEqual({});
-      // Both move it: whole, either side's, as git has no text to merge.
-      at("4", "own/other");
-      git("switch", "-q", "fork/main");
-      at("5", "own/other");
-      git("switch", "-q", "upgrade/6952");
-      expect(() => git("merge", "-q", "fork/main")).toThrow(/own\/other/);
-      git("update-index", "--cacheinfo", `160000,${"4".repeat(40)},own/other`);
-      git("commit", "-q", "--no-edit");
-      expect(lost()).toEqual({ its: ["own/other"] });
-    });
-  });
-  it("names one side's copy taken whole in a merge on top, whose ever it was and whatever had landed", () => {
-    upgraded(
-      ({ git, on, takeIn, lost }) => {
-        on("side", { [F]: nine([1, "side"]) });
-        on("upgrade/6952", { [F]: nine([5, "here"]) });
-        on("fork/main", { [F]: nine([9, "landed"]) });
-        takeIn("fork/main");
-        const sound = git("rev-parse", "HEAD");
-        for (const copy of [nine([5, "here"], [9, "landed"]), nine([1, "side"])]) {
-          git("reset", "-q", "--hard", sound);
-          takeIn("side", { [F]: copy });
-          expect(lost(), copy).toEqual({ settled: [F] });
-        }
-        git("reset", "-q", "--hard", sound);
-        takeIn("side");
-        expect(lost()).toEqual({});
-      },
-      { drops: [F] },
-    );
-  });
-  it("names an edit of a branch that is older than what the target was merged into", () => {
-    upgraded(({ git, on, takeIn, lost }) => {
-      git("branch", "-q", "feature", "fork/main");
-      on("feature", { [OWN]: "feature\n" });
-      takeIn("feature", { [OWN]: "old\n" });
-      expect(lost()).toEqual({ settled: [OWN] });
-    });
-  });
-  it("holds a merge of several heads to git's merge of them in turn", () => {
-    upgraded(({ git, on, takeIn, lost }) => {
-      on("one", { [F]: nine([1, "one"]) }, [OWN]);
-      on("two", { [F]: nine([9, "two"]), "own/two.ts": "" });
-      git("branch", "-q", "start");
-      takeIn("one two");
-      // What a branch of the upgrade's own takes away is named, whoever merged it.
-      expect(lost()).toEqual({ gone: [OWN] });
-      git("reset", "-q", "--hard", "start");
-      git("merge", "-q", "-s", "ours", "-m", "(fork) loses it all", "one", "two");
-      expect(lost()).toEqual({ settled: [F, OWN, "own/two.ts"] });
-    });
-  });
-  it("names what a merge left out, though what lands next has it no more either", () => {
-    upgraded(({ on, takeIn, lost }) => {
-      on("fork/main", { [F]: nine([9, "landed"]) });
-      takeIn("fork/main", { [T]: tests("stays") }, [OWN]);
-      on("fork/main", { [T]: tests("stays") }, [OWN]);
-      takeIn("fork/main");
-      expect(lost()).toEqual({ settled: [OWN, T] });
+      at("2");
+      git("commit", "-q", "--amend", "--no-edit");
+      commit("3");
+      expect(lost()).toEqual({ settled: ["own/module"] });
+      commit("1");
+      expect(lost()).toEqual({});
+      // In a commit after the merge it is the upgrade's own to move.
+      git("reset", "-q", "--hard", "HEAD~2");
+      at("1");
+      settle();
+      commit("3");
+      expect(lost()).toEqual({});
     });
   });
 });
 
-describe("what git did not settle is held to the merge's own two sides", () => {
-  it("names a whole edit of either side of a merge on top, until the file changed again", () => {
-    upgraded(({ git, on, takeIn, lost }) => {
-      on("fork/main", { [F]: nine([5, "landed"]), [OWN]: "landed\n" });
-      on("upgrade/6952", { [F]: nine([5, "here"]), [OWN]: "here\n" });
-      takeIn("fork/main", { [F]: nine([5, "here"]), [OWN]: "landed\n" });
-      expect(lost()).toEqual({ its: [F], here: [OWN] });
+describe("what git did not settle is held to both sides", () => {
+  const clash = {
+    upstream: { [F]: nine(), [OWN]: "old\n" },
+    fork: { [F]: nine([5, "fork"]), [OWN]: "fork\n" },
+    next: { [F]: nine([5, "upstream"]), [OWN]: "upstream\n" },
+    leaves: [F, OWN],
+  };
+  it("names a whole edit of either side, until the file changed again", () => {
+    upgraded(({ git, settle, later, lost }) => {
+      settle({ [F]: nine([5, "fork"]), [OWN]: "upstream\n" });
+      expect(lost()).toEqual({ forks: [OWN], upstreams: [F] });
       expect(lost("--dropped", F, "--dropped", OWN)).toEqual({});
       git("branch", "-q", "left");
       git("mv", F, "own/g.ts");
-      on("upgrade/6952");
-      expect(lost()).toEqual({ its: ["own/g.ts"], here: [OWN] });
+      later();
+      expect(lost()).toEqual({ forks: [OWN], upstreams: ["own/g.ts"] });
       git("reset", "-q", "--hard", "left");
-      on("upgrade/6952", { [F]: nine([5, "both"]), [OWN]: "both\n" });
+      later({ [F]: nine([5, "both"]), [OWN]: "both\n" });
       expect(lost()).toEqual({});
-    });
+    }, clash);
   });
+  it("names the other side's edit of a binary that both sides changed", () => {
+    const [BIN, NEXTS] = ["own/f.bin", "own/next.bin"];
+    upgraded(
+      ({ git, settle, later, lost }) => {
+        // git leaves the fork's in the tree, which settles nothing.
+        settle({ [BIN]: "\0fork" });
+        expect(lost()).toEqual({ upstreams: [BIN] });
+        settle({ [BIN]: "\0both" });
+        expect(lost()).toEqual({});
+        // The fork left the other one as it was, and has no edit in it to lose.
+        git("mv", NEXTS, "own/is.bin");
+        later();
+        expect(lost()).toEqual({});
+      },
+      {
+        upstream: { [BIN]: "\0old", [NEXTS]: "\0theirs" },
+        fork: { [BIN]: "\0fork" },
+        next: { [BIN]: "\0upstream", [NEXTS]: "\0theirs now" },
+        leaves: [BIN],
+      },
+    );
+  });
+  it("names both edits where the merge has neither", () => {
+    upgraded(({ settle, lost }) => {
+      settle({ [F]: nine(), [OWN]: "both\n" });
+      expect(lost()).toEqual({ forks: [F], upstreams: [F] });
+    }, clash);
+  });
+  const tested = {
+    upstream: { [T]: tests("stays", "goes") },
+    fork: { [T]: tests("stays", "goes", "fork's") },
+    next: { [T]: tests("stays", "goes", "upstream's") },
+    leaves: [T],
+  };
   it("asks for no test of an open file that is gone with its name", () => {
-    upgraded(({ on, takeIn, lost }) => {
-      on("fork/main", { [T]: tests("stays", "goes", "landed") });
-      on("upgrade/6952", { [T]: tests("stays", "goes", "here") });
-      takeIn("fork/main", {}, [T]);
+    upgraded(({ settle, lost }) => {
+      settle({}, [T]);
       expect(lost()).toEqual({ gone: [T] });
       expect(lost("--dropped", T)).toEqual({});
-    });
+    }, tested);
   });
-  it("asks for no test that one side took away in an open file, whoever settled it", () => {
-    upgraded(({ on, takeIn, lost }) => {
-      on("fork/main", { [T]: tests("stays", "landed") });
-      on("upgrade/6952", { [T]: tests("stays", "goes", "here") });
-      takeIn("fork/main", { [T]: tests("stays", "landed", "here") });
+  it("names a test of either side that the answer lacks, and takes back the upgrade's own", () => {
+    upgraded(({ settle, later, lost }) => {
+      settle({ [T]: `${tests("stays", "goes")}// Of both.\n` });
+      expect(lost()).toEqual({ tests: [`${T}::fork's`, `${T}::upstream's`] });
+      settle({ [T]: tests("stays", "goes", "fork's", "upstream's", "own") });
       expect(lost()).toEqual({});
-    });
+      later({ [T]: tests("stays", "goes", "fork's", "upstream's") });
+      expect(lost()).toEqual({});
+      later({ [T]: tests("stays", "goes", "fork's") });
+      expect(lost()).toEqual({ upstreams: [T], tests: [`${T}::upstream's`] });
+    }, tested);
+  });
+  it("asks for no title that both sides changed, nor for a test that one side took away", () => {
+    upgraded(
+      ({ settle, lost }) => {
+        settle({ [T]: tests("stays", "upstream's", "fork's") });
+        expect(lost()).toEqual({});
+      },
+      { ...tested, fork: { [T]: tests("stays", "fork's") } },
+    );
+    upgraded(
+      ({ settle, lost }) => {
+        settle({ [T]: tests("stays", "upstream's", "fork's") });
+        expect(lost()).toEqual({});
+      },
+      { ...tested, next: { [T]: tests("stays", "upstream's") } },
+    );
     const IT = "pkgs/b/it.test.ts";
     upgraded(({ lost }) => expect(lost()).toEqual({ upstreams: [IT] }), {
       upstream: { [IT]: `${tests("fork drops")}${nine()}` },
@@ -351,15 +313,22 @@ describe("what git did not settle is held to the merge's own two sides", () => {
       drops: [IT],
     });
   });
-  it("names both edits where the merge has neither", () => {
-    upgraded(({ on, takeIn, lost }) => {
-      on("fork/main", { [F]: nine([5, "landed"]) });
-      on("upgrade/6952", { [F]: nine([5, "here"]) });
-      takeIn("fork/main", { [F]: nine() });
-      expect(lost()).toEqual({ its: [F], here: [F] });
-    });
+  it("asks for no title of a file that is no test", () => {
+    const text = (...names: string[]) => `${tests(...names)}${nine()}`;
+    upgraded(
+      ({ settle, lost }) => {
+        settle({ [OWN]: `${nine()}// Neither.\n` });
+        expect(lost()).toEqual({});
+      },
+      {
+        upstream: { [OWN]: text("said") },
+        fork: { [OWN]: text("said", "fork's") },
+        next: { [OWN]: text("said", "upstream's") },
+        leaves: [OWN],
+      },
+    );
   });
-  const sides = ["upstream", "the fork", "what landed", "the upgrade"].flatMap((who) => [
+  const sides = ["upstream", "the fork"].flatMap((who) => [
     [who, "kept"],
     [who, "removed"],
   ]);
@@ -367,88 +336,117 @@ describe("what git did not settle is held to the merge's own two sides", () => {
     "asks once of a file that %s removed and the other side changed: %s",
     (who, how) => {
       const isKept = how === "kept";
-      const isTarget = who === "upstream" || who === "the fork";
       // No copy of another file, or git would read the removal as a move.
       const word = (...changed: ReadonlyArray<readonly [number, string]>) =>
         nine(...changed).replaceAll("line", "word");
       const [IT, KEPT] = ["own/it.ts", word([5, "changed"])];
       upgraded(
-        ({ settle, on, takeIn, lost }) => {
-          const removes = who === "what landed" ? "fork/main" : "upgrade/6952";
-          if (!isTarget) {
-            on(removes, {}, [IT]);
-            on(removes === "fork/main" ? "upgrade/6952" : "fork/main", { [IT]: KEPT });
-          }
-          const settled = [isKept ? { [IT]: KEPT } : {}, isKept ? [] : [IT]] as const;
-          if (isTarget) settle(...settled);
-          else takeIn("fork/main", ...settled);
+        ({ settle, later, lost }) => {
+          settle(isKept ? { [IT]: KEPT } : {}, isKept ? [] : [IT]);
           const asks = (what: string) => {
             expect(lost(), what).toEqual({ either: [IT] });
             expect(lost("--dropped", IT), what).toEqual({});
           };
           asks(how);
-          on("upgrade/6952", isKept ? {} : { [IT]: word([5, "back"]) }, isKept ? [IT] : []);
+          later(isKept ? {} : { [IT]: word([5, "back"]) }, isKept ? [IT] : []);
           asks("a commit went the other way");
         },
         {
-          ...(isTarget ? { upstream: { [IT]: word() }, leaves: [IT] } : { fork: { [IT]: word() } }),
-          ...(who === "upstream" ? { fork: { [IT]: KEPT }, nextDrops: [IT] } : {}),
-          ...(who === "the fork" ? { forkDrops: [IT], next: { [IT]: KEPT } } : {}),
+          upstream: { [IT]: word() },
+          leaves: [IT],
+          ...(who === "upstream"
+            ? { fork: { [IT]: KEPT }, nextDrops: [IT] }
+            : { forkDrops: [IT], next: { [IT]: KEPT } }),
         },
       );
     },
   );
-  it("asks once of a file that the upgrade removed and what landed had moved", () => {
-    upgraded(({ on, takeIn, lost }) => {
-      on("upgrade/6952", {}, [F]);
-      on("fork/main", { "own/to.ts": nine() }, [F]);
-      takeIn("fork/main", {}, ["own/to.ts"]);
-      expect(lost()).toEqual({ either: ["own/to.ts"] });
-      on("upgrade/6952", { [F]: nine() });
-      expect(lost("--dropped", "own/to.ts")).toEqual({});
-    });
+  it("asks once of a file that the fork removed and upstream had moved", () => {
+    const [WAS, TO] = ["own/was.ts", "own/to.ts"];
+    upgraded(
+      ({ settle, later, lost }) => {
+        settle({}, [TO]);
+        expect(lost()).toEqual({ either: [TO] });
+        later({ [WAS]: long() });
+        expect(lost("--dropped", TO)).toEqual({});
+      },
+      {
+        upstream: { [WAS]: long() },
+        forkDrops: [WAS],
+        nextMoves: { [WAS]: TO },
+        leaves: [TO],
+      },
+    );
   });
-  it("asks for no test of such a file that was kept without it", () => {
-    upgraded(({ on, takeIn, lost }) => {
-      on("fork/main", {}, [T]);
-      on("upgrade/6952", { [T]: tests("stays", "goes", "here") });
-      takeIn("fork/main", { [T]: tests("stays") });
-      expect(lost()).toEqual({ either: [T] });
-    });
+  const asked = {
+    upstream: { "own/it.ts": long() },
+    fork: { "own/it.ts": long("line", [1, "fork"]) },
+    nextDrops: ["own/it.ts"],
+    leaves: ["own/it.ts"],
+  };
+  it("asks nothing more of such a file: no test it was kept without, no older text it was moved with", () => {
+    upgraded(
+      ({ settle, lost }) => {
+        settle({ [T]: tests("stays") });
+        expect(lost()).toEqual({ either: [T] });
+      },
+      { ...tested, next: {}, nextDrops: [T] },
+    );
+    upgraded(({ git, settle, later, lost }) => {
+      settle();
+      git("mv", "own/it.ts", "own/moved.ts");
+      later({ "own/moved.ts": long() });
+      expect(lost()).toEqual({ either: ["own/it.ts"] });
+    }, asked);
   });
-  it("asks nothing more of such a file that was kept, and then moved with an older copy's text", () => {
-    upgraded(({ git, on, takeIn, lost }) => {
-      on("fork/main", {}, [F]);
-      on("upgrade/6952", { [F]: nine([5, "here"]) });
-      takeIn("fork/main", { [F]: nine([5, "here"]) });
-      git("mv", F, "own/g.ts");
-      on("upgrade/6952", { "own/g.ts": nine() });
-      expect(lost()).toEqual({ either: [F] });
-    });
+  it("names no new file of the upgrade's own at the old place of such a file", () => {
+    const [IT, MOVED] = ["own/it.ts", "own/moved.ts"];
+    upgraded(
+      ({ git, settle, later, lost }) => {
+        settle();
+        const given = ["--dropped", MOVED];
+        expect(lost()).toEqual({ either: [MOVED] });
+        git("branch", "-q", "before");
+        // The file itself may go on, under another name and without the edit.
+        git("mv", MOVED, "own/last.ts");
+        later({ "own/last.ts": long() });
+        expect(lost(...given)).toEqual({});
+        git("reset", "-q", "--hard", "before");
+        later({ [IT]: "new\n" });
+        expect(lost(...given)).toEqual({});
+        later({}, [IT]);
+        expect(lost(...given)).toEqual({});
+      },
+      { ...asked, forkDrops: [IT], fork: { [MOVED]: long("line", [1, "fork"]) }, leaves: [MOVED] },
+    );
   });
   it("names no place that is gone of a file each side had moved to another", () => {
-    upgraded(({ git, on, takeIn, lost }) => {
-      const [THEIRS, OURS] = ["own/theirs.ts", "own/ours.ts"];
-      on("fork/main", { [THEIRS]: nine() }, [F]);
-      on("upgrade/6952", { [OURS]: nine() }, [F]);
-      git("branch", "-q", "before");
-      takeIn("fork/main", { [THEIRS]: nine(), [OURS]: nine() }, [F]);
-      expect(lost()).toEqual({});
-      git("reset", "-q", "--hard", "before");
-      takeIn("fork/main", { [OURS]: nine() }, [F, THEIRS]);
-      // A rename of one's own: the file is there, and the edit in it is asked for.
-      expect(lost()).toEqual({});
-    });
+    const [WAS, THEIRS, OURS] = ["own/was.ts", "own/theirs.ts", "own/ours.ts"];
+    upgraded(
+      ({ settle, lost }) => {
+        settle({ [THEIRS]: long(), [OURS]: long() }, [WAS]);
+        expect(lost()).toEqual({});
+        settle({ [OURS]: long() }, [THEIRS]);
+        expect(lost()).toEqual({});
+      },
+      {
+        upstream: { [WAS]: long() },
+        forkDrops: [WAS],
+        fork: { [OURS]: long() },
+        nextMoves: { [WAS]: THEIRS },
+        leaves: [WAS, THEIRS, OURS],
+      },
+    );
   });
   it("names a file in the way of a folder by the path a commit has", () => {
     // The fork's own file where upstream has a folder now.
     upgraded(
-      ({ git, settle, on, lost }) => {
+      ({ git, settle, later, lost }) => {
         const [at = ""] = git("ls-files", "own/thing~*").split("\n");
         settle({ "own/thing.md": nine() }, [at]);
         // Moved by hand, it is there.
         expect(lost()).toEqual({});
-        on("upgrade/6952", {}, ["own/thing.md"]);
+        later({}, ["own/thing.md"]);
         expect(lost()).toEqual({ gone: ["own/thing"] });
         expect(lost("--dropped", "own/thing")).toEqual({});
       },
@@ -475,7 +473,7 @@ describe("what git did not settle is held to the merge's own two sides", () => {
       },
     );
   });
-  it.each(["upstream", "the fork", "what landed"])(
+  it.each(["upstream", "the fork"])(
     "names a test lost in a file that git moved along with a folder that %s renamed",
     (mover) => {
       const [THERE, IS] = ["pkgs/b/was/x.test.ts", "pkgs/b/now/x.test.ts"];
@@ -483,74 +481,48 @@ describe("what git did not settle is held to the merge's own two sides", () => {
         Object.fromEntries([1, 2, 3].map((one) => [`pkgs/b/${at}/${one}.ts`, `// ${one}\n`]));
       const [was, now] = [of("was"), of("now")];
       const added = { [THERE]: tests("one", "two") };
-      const isLater = mover === "what landed";
       upgraded(
-        ({ settle, on, takeIn, lost }) => {
-          if (isLater) {
-            on("upgrade/6952", added);
-            on("fork/main", now, Object.keys(was));
-            takeIn("fork/main", { [IS]: tests("one") });
-          } else settle({ [IS]: tests("one") });
+        ({ settle, later, lost }) => {
+          settle({ [IS]: tests("one") });
           expect(lost()).toEqual({ tests: [`${IS}::two`] });
-          on("upgrade/6952", { [IS]: tests("one", "two") });
+          later({ [IS]: tests("one", "two") });
           expect(lost()).toEqual({});
         },
         {
           upstream: was,
-          ...(mover === "upstream" ? { fork: added, next: now, nextDrops: Object.keys(was) } : {}),
-          ...(mover === "the fork" ? { fork: now, forkDrops: Object.keys(was), next: added } : {}),
-          ...(isLater ? {} : { leaves: [IS] }),
+          ...(mover === "upstream"
+            ? { fork: added, next: now, nextDrops: Object.keys(was) }
+            : { fork: now, forkDrops: Object.keys(was), next: added }),
+          leaves: [IS],
         },
       );
     },
   );
-  it("takes the upgrade's own test away in a file git did not settle, once the merge had it", () => {
-    upgraded(({ on, takeIn, lost }) => {
-      on("fork/main", { [T]: `${tests("stays", "goes")}// Landed.\n` });
-      on("upgrade/6952", { [T]: tests("stays", "goes", "own") });
-      const all = tests("stays", "goes", "own");
-      takeIn("fork/main", { [T]: `${all}// Landed.\n` });
-      on("upgrade/6952", { [T]: `${tests("stays", "goes")}// Landed.\n` });
-      expect(lost()).toEqual({});
-    });
-  });
-  it.each(["merge", "zdiff3"])(
-    "asks for no title that both sides changed, by git's marks in the style %s",
-    (style) => {
-      upgraded(({ git, on, takeIn, lost }) => {
-        git("config", "merge.conflictStyle", style);
-        on("fork/main", { [T]: tests("stays", "landed") });
-        on("upgrade/6952", { [T]: tests("stays", "here") });
-        takeIn("fork/main", { [T]: tests("stays", "landed", "here") });
-        expect(lost()).toEqual({});
-        on("upgrade/6952", { [T]: tests("stays", "here") });
-        expect(lost()).toEqual({ its: [T], tests: [`${T}::landed`] });
-      });
-    },
-  );
-  it.each(["what landed", "the upgrade"])(
-    "names the tests lost in a file that %s had moved, by its name in the merge",
+  it.each(["upstream", "the fork"])(
+    "names the tests lost in a file that %s had moved, by its name at HEAD",
     (mover) => {
-      const IS = "pkgs/b/is.test.ts";
+      const [WAS, IS] = ["pkgs/b/was.test.ts", "pkgs/b/is.test.ts"];
+      const LATER = "pkgs/b/later.test.ts";
       const four = ["one", "two", "three", "four"];
+      const [there, here] = [tests(...four, "mover's"), tests(...four, "other's")];
       upgraded(
-        ({ git, on, takeIn, lost }) => {
-          const [there, here] = [tests(...four, "mover's"), tests(...four, "other's")];
-          const moved = (branch: string) => on(branch, { [IS]: there }, [T]);
-          const edited = (branch: string) => on(branch, { [T]: here });
-          (mover === "what landed" ? moved : edited)("fork/main");
-          (mover === "what landed" ? edited : moved)("upgrade/6952");
-          takeIn("fork/main", { [IS]: `${tests(...four)}// Of both.\n` });
+        ({ git, settle, later, lost }) => {
+          settle({ [IS]: `${tests(...four)}// Of both.\n` });
           expect(lost()).toEqual({ tests: [`${IS}::mover's`, `${IS}::other's`] });
           // Another name brings none back, and hides none that is.
-          git("mv", IS, "pkgs/b/later.test.ts");
-          on("upgrade/6952");
-          const LATER = "pkgs/b/later.test.ts";
+          git("mv", IS, LATER);
+          later();
           expect(lost()).toEqual({ tests: [`${LATER}::mover's`, `${LATER}::other's`] });
-          on("upgrade/6952", { "pkgs/b/later.test.ts": tests(...four, "mover's", "other's") });
+          later({ [LATER]: tests(...four, "mover's", "other's") });
           expect(lost()).toEqual({});
         },
-        { fork: { [T]: tests(...four) } },
+        {
+          upstream: { [WAS]: tests(...four) },
+          ...(mover === "upstream"
+            ? { fork: { [WAS]: here }, nextDrops: [WAS], next: { [IS]: there } }
+            : { forkDrops: [WAS], fork: { [IS]: there }, next: { [WAS]: here } }),
+          leaves: [WAS, IS],
+        },
       );
     },
   );
@@ -563,11 +535,11 @@ describe("what git did not settle is held to the merge's own two sides", () => {
         );
       const isUpstream = mover === "upstream";
       upgraded(
-        ({ git, settle, on, lost }) => {
+        ({ git, settle, later, lost }) => {
           expect(git("status", "--porcelain")).toContain("now/x.ts");
           settle({}, ["now/x.ts"]);
           expect(lost()).toEqual({ gone: ["now/x.ts"] });
-          on("upgrade/6952", { "now/x.ts": long("line", [50, "back"]) });
+          later({ "now/x.ts": long("line", [50, "back"]) });
           expect(lost()).toEqual({});
           // One side's copy whole, or the one test of it that the other lacks.
           git("reset", "-q", "--hard", "HEAD~1");
@@ -601,358 +573,298 @@ describe("what git did not settle is held to the merge's own two sides", () => {
   );
 });
 
-describe("from a merge on, no plain commit takes a thing away", () => {
+describe("no plain commit takes a thing away", () => {
   it("names a file and a test that a commit took away, whoever had it, and no file it renamed", () => {
-    upgraded(({ git, on, takeIn, lost }) => {
-      on("fork/main", { "own/landed.ts": "", "pkgs/b/landed.test.ts": tests("landed") });
-      on("upgrade/6952", { "own/fix.ts": "a fix\n" });
-      takeIn("fork/main");
-      expect(lost()).toEqual({});
-      git("mv", T, "pkgs/b/renamed.test.ts");
-      on("upgrade/6952");
-      expect(lost()).toEqual({});
-      // Pushed, and fork/main moved up: nothing but the merges themselves says what landed.
-      git("push", "-q", "origin", "HEAD:refs/heads/fork/main");
-      git("branch", "-qf", "fork/main", "HEAD");
-      on("upgrade/6952", { "pkgs/b/renamed.test.ts": tests("stays", "new") }, [
-        "own/landed.ts",
-        "own/fix.ts",
-        "pkgs/b/landed.test.ts",
-      ]);
-      // The fix was the upgrade's own, which can take it back.
-      const gone = ["own/landed.ts", "pkgs/b/landed.test.ts"];
-      const GOES = "pkgs/b/renamed.test.ts::goes";
-      expect(lost()).toEqual({ gone, tests: [GOES] });
-      const meant = [...gone, GOES].flatMap((one) => ["--dropped", one]);
-      expect(lost(...meant)).toEqual({});
-      on("upgrade/6952", {
-        "pkgs/b/renamed.test.ts": tests("new", "stays", "goes"),
-        "own/fix.ts": "another\n",
-        "own/landed.ts": "",
-        "pkgs/b/landed.test.ts": tests("landed"),
-      });
-      expect(lost()).toEqual({});
-    });
-  });
-  it("names a test file moved to a name no runner takes, until it has one again", () => {
-    upgraded(({ git, on, takeIn, lost }) => {
-      const OFF = "pkgs/b/t.disabled.ts";
-      git("mv", T, OFF);
-      on("upgrade/6952");
-      expect(lost()).toEqual({ gone: [T] });
-      expect(lost("--dropped", T)).toEqual({});
-      on("fork/main", { "own/landed.ts": "" });
-      takeIn("fork/main");
-      expect(lost()).toEqual({ gone: [T] });
-      git("mv", OFF, "pkgs/b/again.test.ts");
-      on("upgrade/6952");
-      expect(lost()).toEqual({});
-    });
-  });
-  it("asks for no title of a file that is no test", () => {
+    const [THEIRS, NEXT] = ["own/next.ts", "pkgs/b/next.test.ts"];
+    const files = { [THEIRS]: "next\n", [NEXT]: tests("next") };
     upgraded(
-      ({ on, takeIn, lost }) => {
-        const text = (...names: string[]) => `${tests(...names)}${nine()}`;
-        on("upgrade/6952", { [OWN]: text("said", "here") });
-        on("fork/main", { [OWN]: text("said", "landed") });
-        takeIn("fork/main", { [OWN]: `${nine()}// Neither.\n` });
-        on("upgrade/6952", { [F]: nine([5, "no more"]) });
+      ({ git, later, lost }) => {
+        const IS = "pkgs/b/renamed.test.ts";
+        later({ "own/fix.ts": "a fix\n" });
+        git("mv", T, IS);
+        later();
+        expect(lost()).toEqual({});
+        // Pushed, and fork/main moved up: nothing but the merge itself says what came in.
+        git("push", "-q", "origin", "HEAD:refs/heads/fork/main");
+        git("branch", "-qf", "fork/main", "HEAD");
+        later({ [IS]: tests("stays", "new") }, [THEIRS, OWN, "own/fix.ts", NEXT]);
+        // The fix was the upgrade's own, which can take it back.
+        const [gone, GOES] = [[THEIRS, OWN, NEXT], `${IS}::goes`];
+        expect(lost()).toEqual({ gone, tests: [GOES] });
+        expect(lost(...[...gone, GOES].flatMap((one) => ["--dropped", one]))).toEqual({});
+        later({ [IS]: tests("new", "stays", "goes"), [OWN]: "old\n", ...files });
         expect(lost()).toEqual({});
       },
-      { fork: { [F]: `test("said");\n${nine()}` } },
+      { next: files },
     );
   });
-  it("names what was taken away before a merge, on the upgrade's line or a branch of it", () => {
-    upgraded(({ git, on, takeIn, lost }) => {
-      git("branch", "-q", "start");
-      on("fork/main", { "own/landed.ts": "" });
-      on("upgrade/6952", { [T]: tests("stays") }, [OWN]);
-      takeIn("fork/main");
-      expect(lost()).toEqual({ gone: [OWN], tests: [`${T}::goes`] });
-      // Two lines that each took in what landed, and the one drops what is the other's too.
-      git("reset", "-q", "--hard", "start");
-      git("switch", "-qc", "side");
-      takeIn("fork/main");
-      git("switch", "-q", "upgrade/6952");
-      on("side", { [T]: tests("stays"), "clean.ts": `${git("show", "HEAD^1:clean.ts")}\n` }, [OWN]);
-      on("upgrade/6952", { "own/more.ts": "" });
-      takeIn("fork/main");
-      takeIn("side");
-      expect(lost()).toEqual({ gone: [OWN], upstreams: ["clean.ts"], tests: [`${T}::goes`] });
-      // To undo that is what was asked for, and puts no old copy back.
-      git("checkout", "-q", "start", "--", "clean.ts", OWN, T);
-      on("upgrade/6952");
+  it("names a test file moved to a name no runner takes, until it has one again", () => {
+    const OFF = "pkgs/b/t.disabled.ts";
+    upgraded(({ git, later, lost }) => {
+      git("mv", T, OFF);
+      later();
+      expect(lost()).toEqual({ gone: [T] });
+      expect(lost("--dropped", T)).toEqual({});
+      git("mv", OFF, "pkgs/b/again.test.ts");
+      later();
       expect(lost()).toEqual({});
     });
-  });
-  it("lets what landed drop a test of a file that the upgrade had changed and moved", () => {
-    upgraded(({ git, on, takeIn, lost }) => {
-      const five = ["one", "two", "three", "four", "stays"];
-      on("fork/main", { [T]: tests(...five, "goes") });
-      takeIn("fork/main");
-      git("mv", T, "pkgs/b/is.test.ts");
-      on("upgrade/6952", { "pkgs/b/is.test.ts": `// Ours.\n${tests(...five, "goes")}` });
-      on("fork/main", { [T]: tests(...five) });
-      takeIn("fork/main");
-      expect(git("show", "HEAD:pkgs/b/is.test.ts")).not.toContain("goes");
-      expect(lost()).toEqual({});
+    // One side had switched it off: what the other changed in it runs nowhere, where it changed it.
+    const [WAS, five] = ["pkgs/b/was.test.ts", ["one", "two", "three", "four", "five"]];
+    const was = { [WAS]: tests(...five) };
+    upgraded(({ lost }) => expect(lost()).toEqual({ gone: [OFF] }), {
+      upstream: was,
+      forkDrops: [WAS],
+      fork: { [OFF]: tests(...five) },
+      next: { [WAS]: tests(...five, "upstream's") },
+    });
+    upgraded(({ lost }) => expect(lost()).toEqual({}), {
+      upstream: was,
+      nextMoves: { [WAS]: OFF },
     });
   });
-  it("names once what two branches lack", () => {
-    upgraded(({ on, takeIn, lost }) => {
-      on("upgrade/6952", {}, [OWN]);
-      on("side", { "own/side.ts": "" });
-      on("upgrade/6952", { "own/more.ts": "" });
-      takeIn("side");
-      expect(lost()).toEqual({ gone: [OWN] });
-    });
-  });
-  it("lets what landed take away what an earlier merge had brought", () => {
-    upgraded(({ git, on, takeIn, lost }) => {
-      on("fork/main", { [F]: nine([9, "landed"]), "own/landed.ts": "" });
-      takeIn("fork/main");
-      on("fork/main", { [F]: nine(), [T]: tests("new name", "stays") }, [OWN, "own/landed.ts"]);
-      // What a merge of its own left out is no loss of the upgrade's.
-      git("branch", "-q", "left", "fork/main~1");
-      on("left", { "own/left.ts": "" });
-      git("switch", "-q", "fork/main");
-      git("merge", "-q", "-s", "ours", "-m", "(fork) without it", "left");
-      git("switch", "-q", "upgrade/6952");
-      takeIn("fork/main");
-      expect(lost()).toEqual({});
-      on("upgrade/6952", { [F]: nine([9, "landed"]) });
-      expect(lost()).toEqual({ its: [F] });
-      git("reset", "-q", "--hard", "HEAD~1");
-      // A branch that lacks the target's merge reads as what landed: what it takes away is not named.
-      on("fork/main", { "own/more.ts": "" }, [F]);
-      takeIn("fork/main");
-      expect(lost()).toEqual({});
-    });
-  });
-  it("names a file put back to any copy an earlier merge was made of", () => {
-    upgraded(({ git, on, takeIn, lost }) => {
-      git("branch", "-q", "target");
-      on("upgrade/6952", { [F]: nine([1, "here"]) });
-      git("branch", "-q", "here");
-      on("fork/main", { [F]: nine([9, "landed"]) }, [OWN]);
-      takeIn("fork/main");
-      git("branch", "-q", "first");
-      on("upgrade/6952", { [F]: nine([1, "here"], [3, "then"], [9, "landed"]) });
-      on("fork/main", { [F]: nine([5, "again"], [9, "landed"]) });
-      takeIn("fork/main");
-      git("branch", "-q", "sound");
-      // What landed last has all that came in, and lacks the upgrade's own edits alone.
-      for (const copy of ["target", "here", "first", "fork/main~1", "fork/main"]) {
-        git("checkout", "-q", copy, "--", F);
-        on("upgrade/6952");
-        expect(lost(), copy).toEqual(copy === "fork/main" ? {} : { its: [F] });
-        git("reset", "-q", "--hard", "sound");
-      }
-      git("checkout", "-q", "target", "--", OWN);
-      git("mv", F, "own/g.ts");
-      on("upgrade/6952");
-      expect(lost()).toEqual({ its: [OWN] });
-      on("upgrade/6952", { "own/g.ts": nine([1, "here"]) });
-      expect(lost()).toEqual({ its: ["own/g.ts", OWN] });
-      expect(lost("--dropped", "own/g.ts", "--dropped", OWN)).toEqual({});
-    });
-  });
-  it("names an edit that landed and that the upgrade had made too, once a commit takes its own back", () => {
-    upgraded(({ git, on, takeIn, lost }) => {
-      git("branch", "-q", "start");
-      // The fix was the landing's first, or the upgrade's: either way its copy from before is back.
-      for (const first of ["fork/main", "upgrade/6952"]) {
-        git("switch", "-qC", "upgrade/6952", "start");
-        git("branch", "-qf", "fork/main", "start^1");
-        on(first, { [F]: nine([9, "a fix"]) });
-        on(first === "fork/main" ? "upgrade/6952" : "fork/main", { [F]: nine([9, "a fix"]) });
-        takeIn("fork/main");
-        expect(lost(), first).toEqual({});
-        git("mv", F, "own/g.ts");
-        on("upgrade/6952");
-        expect(lost(), first).toEqual({});
-        git("reset", "-q", "--hard", "HEAD~1");
-        git("checkout", "-q", "start", "--", F);
-        on("upgrade/6952");
-        expect(lost(), first).toEqual({ its: [F] });
-      }
-    });
-  });
-  it.each(["what landed", "the upgrade", "each"])(
-    "asks of a file that %s removed, and is back",
-    (who) => {
-      upgraded(({ on, takeIn, lost }) => {
-        on("fork/main", { "own/landed.ts": "" }, who === "the upgrade" ? [] : [OWN]);
-        if (who !== "what landed") on("upgrade/6952", {}, [OWN]);
-        takeIn("fork/main");
-        on("upgrade/6952", { [OWN]: "old\n" });
-        expect(lost()).toEqual(who === "the upgrade" ? {} : { its: [OWN] });
-      });
-    },
-  );
-  it("lets the upgrade take its own work back, whatever landed beside it", () => {
-    upgraded(({ git, on, takeIn, lost }) => {
-      const [NEW, EXTRA] = ["own/new.ts", tests("stays", "goes", "extra")];
-      on("upgrade/6952", { [F]: nine([1, "wrong"]), [NEW]: "", [T]: EXTRA });
-      on("upgrade/6952", { [T]: tests("stays", "goes") });
-      on("fork/main", { [F]: nine([9, "landed"]) });
-      takeIn("fork/main");
-      on("upgrade/6952", { [F]: nine([9, "landed"]) }, [NEW]);
-      expect(lost()).toEqual({});
-      // What a merge commit has more than git's goes as it is told to, before the next merge or after it.
-      const sound = git("rev-parse", "HEAD");
-      for (const isLater of [false, true]) {
-        git("reset", "-q", "--hard", sound);
-        on("fork/main", { "own/more.ts": `${isLater}` });
-        takeIn("fork/main", { [NEW]: "extra\n", [T]: EXTRA });
-        expect(lost()).toEqual({ settled: [NEW, T] });
-        if (isLater) {
-          on("fork/main", { "own/last.ts": "" });
-          takeIn("fork/main");
-        }
-        on("upgrade/6952", { [T]: tests("stays", "goes") }, [NEW]);
+  it.each([
+    ["a test", "same.test.ts"],
+    ["the runner's settings", "vitest.config.ts"],
+  ])("takes no file that upstream moved for one like it that a commit removed: %s", (_, name) => {
+    const [A, B, TO] = [`pkgs/a/${name}`, `pkgs/b/${name}`, `pkgs/b/moved-${name}`];
+    upgraded(
+      ({ git, later, lost }) => {
         expect(lost()).toEqual({});
-      }
+        later({}, [A]);
+        expect(lost()).toEqual({ gone: [A] });
+        // Moved by a commit of its own it is no loss.
+        git("reset", "-q", "--hard", "HEAD~1");
+        git("mv", A, `pkgs/a/to-${name}`);
+        later();
+        expect(lost()).toEqual({});
+      },
+      { upstream: { [A]: tests("one", "two"), [B]: tests("one", "two") }, nextMoves: { [B]: TO } },
+    );
+  });
+  it("tells two files of one text apart that upstream had both moved", () => {
+    const of = (...at: string[]) => at.map((one) => `pkgs/${one}/vitest.config.ts`);
+    const [A = "", B = "", C = "", D = ""] = of("a", "b", "b/a", "a/b");
+    upgraded(
+      ({ git, later, lost }) => {
+        for (const gone of [C, D]) {
+          later({}, [gone]);
+          expect(lost(), gone).toEqual({ gone: [gone] });
+          git("reset", "-q", "--hard", "HEAD~1");
+        }
+      },
+      {
+        upstream: { [A]: long(), [B]: long() },
+        nextDrops: [A, B],
+        next: { [C]: long(), [D]: long() },
+      },
+    );
+  });
+  it("lets one side take away what the other left as it was, and names what is put back of it", () => {
+    const five = ["one", "two", "three", "four", "stays"];
+    const IT = "pkgs/b/it.test.ts";
+    upgraded(
+      ({ git, later, lost }) => {
+        expect(git("show", `HEAD:${IT}`)).not.toContain("goes");
+        expect(lost()).toEqual({});
+        // By any text, and by whichever side it was removed.
+        later({ "own/theirs.ts": "another\n", "own/ours.ts": "ours\n" });
+        expect(lost()).toEqual({ forks: ["own/ours.ts"], upstreams: ["own/theirs.ts"] });
+        later({}, ["own/theirs.ts", "own/ours.ts"]);
+        expect(lost()).toEqual({});
+      },
+      {
+        upstream: {
+          [IT]: tests(...five, "goes"),
+          "own/theirs.ts": "theirs\n",
+          "own/ours.ts": "ours\n",
+        },
+        forkDrops: ["own/ours.ts"],
+        fork: { [IT]: `// Ours.\n${tests(...five, "goes")}` },
+        nextDrops: ["own/theirs.ts"],
+        next: { [IT]: tests(...five) },
+      },
+    );
+  });
+  it("lets the upgrade take its own work back", () => {
+    const [MORE, EXTRA] = ["own/new.ts", tests("stays", "goes", "extra")];
+    upgraded(({ git, settle, later, lost }) => {
+      later({ [F]: nine([1, "wrong"]), [MORE]: "", [T]: EXTRA });
+      later({ [F]: nine(), [T]: tests("stays", "goes") }, [MORE]);
+      expect(lost()).toEqual({});
+      // What the merge commit has more than git's goes as it is told to.
+      git("reset", "-q", "--hard", "HEAD~2");
+      settle({ [MORE]: "extra\n", [T]: EXTRA });
+      expect(lost()).toEqual({ settled: [MORE, T] });
+      later({ [T]: tests("stays", "goes") }, [MORE]);
+      expect(lost()).toEqual({});
     });
   });
   it("names a file that one side moved and that stands at its old place too", () => {
     upgraded(
-      ({ git, settle, on, lost }) => {
+      ({ git, settle, later, lost }) => {
         const sound = git("rev-parse", "HEAD");
         settle({ "a/old.ts": nine() });
         expect(lost()).toEqual({ settled: ["a/old.ts"] });
         git("reset", "-q", "--hard", sound);
-        on("upgrade/6952", { "a/old.ts": nine() });
+        later({ "a/old.ts": nine() });
         expect(lost()).toEqual({ upstreams: ["a/old.ts"] });
         // A move alone is no loss when it is undone.
-        on("upgrade/6952", {}, ["a/new.ts"]);
+        later({}, ["a/new.ts"]);
         expect(lost()).toEqual({});
       },
       { upstream: { "a/old.ts": nine() }, nextMoves: { "a/old.ts": "a/new.ts" } },
     );
   });
   it("names a file both sides had changed, put back to the copy of either or to the one before both", () => {
-    upgraded(({ git, on, lost }) => {
+    upgraded(({ git, later, lost }) => {
       const all = { "HEAD^1": ["upstreams"], [NEW]: ["forks"], [OLD]: ["forks", "upstreams"] };
       for (const [copy, gone] of Object.entries(all)) {
         git("checkout", "-q", copy, "--", "clean.ts");
-        on("upgrade/6952");
+        later();
         expect(lost(), copy).toEqual(Object.fromEntries(gone.map((side) => [side, ["clean.ts"]])));
         git("reset", "-q", "--hard", "HEAD~1");
       }
     });
   });
-  it("finds what an earlier commit took away in a file that has another name by now", () => {
-    upgraded(({ git, on, takeIn, lost }) => {
-      const four = ["one", "two", "three", "four"];
-      on("fork/main", { [F]: nine([9, "landed"]), [T]: tests(...four, "goes") });
-      takeIn("fork/main");
-      on("upgrade/6952", { [F]: nine(), [T]: tests(...four) });
-      on("fork/main", { "own/more.ts": "" });
-      takeIn("fork/main");
-      expect(lost()).toEqual({ its: [F], tests: [`${T}::goes`] });
-      git("mv", F, "own/g.ts");
-      git("mv", T, "pkgs/b/is.test.ts");
-      on("upgrade/6952", {
-        "own/g.ts": nine([1, "here"], [9, "landed"]),
-        "pkgs/b/is.test.ts": tests(...four, "goes"),
-      });
-      expect(lost()).toEqual({});
-    });
+  it("names an edit that both sides had made, once its copy from before is back", () => {
+    upgraded(
+      ({ git, later, lost }) => {
+        expect(lost()).toEqual({});
+        git("mv", F, "own/g.ts");
+        later();
+        expect(lost()).toEqual({});
+        later({ "own/g.ts": nine() });
+        expect(lost()).toEqual({ forks: ["own/g.ts"], upstreams: ["own/g.ts"] });
+      },
+      {
+        upstream: { [F]: nine() },
+        fork: { [F]: nine([9, "a fix"]) },
+        next: { [F]: nine([9, "a fix"]) },
+      },
+    );
   });
-  it("names no copy that was put back, once HEAD has all it lacked or all that came in", () => {
-    upgraded(({ git, on, takeIn, lost }) => {
-      on("fork/main", { [F]: nine([5, "landed"]) });
-      takeIn("fork/main");
-      // The upgrade wrote over what landed, so that only its own copy tells that it is back.
-      on("upgrade/6952", { [F]: nine([1, "here"], [5, "both"]) });
-      on("fork/main", { "own/one.ts": "" });
-      takeIn("fork/main");
-      on("upgrade/6952", { [F]: nine() });
-      on("fork/main", { "own/two.ts": "" });
-      takeIn("fork/main");
-      expect(lost()).toEqual({ its: [F] });
-      git("branch", "-q", "back");
-      for (const copy of [nine([1, "here"], [5, "both"]), nine([5, "landed"])]) {
-        git("reset", "-q", "--hard", "back");
-        on("upgrade/6952", { [F]: copy });
-        expect(lost(), copy).toEqual({});
-      }
-    });
+  it("names an edit undone beside other changes, until it is back with more, whatever the file's name", () => {
+    upgraded(
+      ({ git, later, lost }) => {
+        later({ [F]: nine([1, "fork"], [5, "mine"]) });
+        expect(lost()).toEqual({ upstreams: [F] });
+        git("mv", F, "own/g.ts");
+        later();
+        expect(lost()).toEqual({ upstreams: ["own/g.ts"] });
+        later({ "own/g.ts": nine([1, "fork"], [5, "mine"], [9, "upstream"]) });
+        expect(lost()).toEqual({});
+      },
+      {
+        upstream: { [F]: nine() },
+        fork: { [F]: nine([1, "fork"]) },
+        next: { [F]: nine([9, "upstream"]) },
+      },
+    );
   });
-  it("names it though what lands then edits the file elsewhere, until the edit is back", () => {
-    upgraded(({ git, on, takeIn, lost }) => {
-      on("fork/main", { [F]: nine([9, "landed"]) });
-      takeIn("fork/main");
-      on("upgrade/6952", { [F]: nine() });
-      on("fork/main", { [F]: nine([1, "again"], [9, "landed"]) });
-      takeIn("fork/main");
-      expect(git("show", `HEAD:${F}`)).toBe(nine([1, "again"]).trim());
-      expect(lost()).toEqual({ its: [F] });
-      on("upgrade/6952", { [F]: nine([1, "again"], [5, "mine"], [9, "landed"]) });
-      expect(lost()).toEqual({});
-    });
+  it("holds a file that came back to all it had: its tests, its edit, and not its text", () => {
+    const X = "own/x.ts";
+    upgraded(
+      ({ later, lost }) => {
+        later({}, [X, T]);
+        expect(lost()).toEqual({ gone: [X, T] });
+        later({ [X]: nine([5, "and more"]), [T]: tests("stays") });
+        expect(lost()).toEqual({ tests: [`${T}::goes`] });
+        later({ [T]: tests("goes", "stays") });
+        expect(lost()).toEqual({});
+      },
+      { next: { [X]: nine() } },
+    );
   });
 });
 
-describe("what each side brought is asked for at HEAD, whatever the way there", () => {
+describe("what each side brought is asked for where the file is at HEAD", () => {
   const X = "own/x.ts";
-  it.each([true, false])(
-    "lets the upgrade undo what it had put back of upstream's removals, a landing in between: %s",
-    (isLanded) => {
-      const [SHIM, IT] = ["lib/old.ts", "pkgs/b/up.test.ts"];
-      upgraded(
-        ({ git, on, takeIn, lost }) => {
-          on("upgrade/6952", {
-            "lib/x.ts": "whole\n",
-            [SHIM]: 'export * from "./new.ts";\n',
-            [IT]: tests("stays", "dropped"),
-          });
-          if (isLanded) {
-            on("fork/main", { [IT]: tests("stays", "dropped", "landed") });
-            takeIn("fork/main");
-          }
-          expect(git("ls-files", "lib/x.ts")).toBe("lib/x.ts");
-          expect(lost()).toEqual({ upstreams: [SHIM, "lib/x.ts", IT] });
-          on("upgrade/6952", { [IT]: tests("stays", ...(isLanded ? ["landed"] : [])) }, [
-            "lib/x.ts",
-            SHIM,
-          ]);
-          expect(lost()).toEqual({});
+  it("lets the upgrade undo what it had put back of upstream's removals", () => {
+    const [SHIM, IT] = ["lib/old.ts", "pkgs/b/up.test.ts"];
+    upgraded(
+      ({ later, lost }) => {
+        later({
+          "lib/x.ts": "whole\n",
+          [SHIM]: 'export * from "./new.ts";\n',
+          [IT]: tests("stays", "dropped"),
+        });
+        expect(lost()).toEqual({ upstreams: [SHIM, "lib/x.ts", IT] });
+        later({ [IT]: tests("stays") }, ["lib/x.ts", SHIM]);
+        expect(lost()).toEqual({});
+      },
+      {
+        upstream: {
+          "lib/x.ts": "whole\n",
+          [SHIM]: long("shim"),
+          [IT]: tests("stays", "dropped"),
         },
-        {
-          upstream: {
-            "lib/x.ts": "whole\n",
-            [SHIM]: long("shim"),
-            [IT]: tests("stays", "dropped"),
-          },
-          nextDrops: ["lib/x.ts"],
-          nextMoves: { [SHIM]: "lib/new.ts" },
-          next: { [IT]: tests("stays") },
-        },
-      );
-    },
-  );
-  const [THEIRS, OURS] = ["own/theirs.ts", "own/ours.ts"];
-  it("finds the edit of a landing in a file each side had moved to another place", () => {
-    upgraded(({ git, on, takeIn, lost }) => {
-      on("fork/main", { [THEIRS]: nine([5, "landed"]) }, [F]);
-      on("upgrade/6952", { [OURS]: nine([5, "here"]) }, [F]);
-      git("branch", "-q", "before");
-      const both = nine([5, "both"]);
-      const all: ReadonlyArray<readonly [Files, Named]> = [
-        [{ [OURS]: both }, {}],
-        [{ [THEIRS]: both }, {}],
-        [{ [OURS]: nine([5, "here"]) }, { its: [OURS] }],
-        [{ [THEIRS]: nine([5, "landed"]) }, { here: [THEIRS] }],
-      ];
-      for (const [files, named] of all) {
-        git("reset", "-q", "--hard", "before");
-        takeIn("fork/main", files, files[OURS] === undefined ? [F, OURS] : [F, THEIRS]);
-        expect(lost(), JSON.stringify(named)).toEqual(named);
-      }
-    });
+        nextDrops: ["lib/x.ts"],
+        nextMoves: { [SHIM]: "lib/new.ts" },
+        next: { [IT]: tests("stays") },
+      },
+    );
   });
+  it("names a loss in a file that upstream moved there, whatever new file stands at its old place", () => {
+    const TO = "own/to.ts";
+    upgraded(
+      ({ git, later, lost }) => {
+        const shim = { [X]: 'export * from "./to.ts";\n' };
+        later({ [TO]: long() });
+        expect(lost()).toEqual({ forks: [TO] });
+        later(shim);
+        expect(lost()).toEqual({ forks: [TO], upstreams: [X] });
+        expect(lost("--dropped", X)).toEqual({ forks: [TO] });
+        git("reset", "-q", "--hard", "HEAD~2");
+        later(shim);
+        expect(lost("--dropped", X)).toEqual({});
+        later({}, [TO]);
+        expect(lost("--dropped", X)).toEqual({ gone: [TO] });
+      },
+      {
+        upstream: { [X]: long() },
+        fork: { [X]: long("line", [1, "fork"]) },
+        nextMoves: { [X]: TO },
+      },
+    );
+    const [IS, five] = ["pkgs/b/is.test.ts", ["one", "two", "three", "four", "five"]];
+    upgraded(
+      ({ later, lost }) => {
+        later({ [T]: tests("fork's"), [IS]: `${tests(...five)}// Mine.\n` });
+        expect(lost("--dropped", T)).toEqual({ tests: [`${IS}::fork's`] });
+      },
+      {
+        upstream: { [T]: tests(...five) },
+        fork: { [T]: tests(...five, "fork's") },
+        nextMoves: { [T]: IS },
+      },
+    );
+  });
+  it("finds a file that upstream moved and wrote anew for the most part, where git no longer sees the move", () => {
+    const TO = "own/to.ts";
+    // The fork had taken away most of what upstream left as it was.
+    const next = Array.from({ length: 45 }, (_, at) => [at + 1, "next"] as const);
+    const forks = `${long().split("\n").slice(0, 55).join("\n")}\n`;
+    upgraded(
+      ({ git, later, lost }) => {
+        expect(lost()).toEqual({});
+        expect(git("diff", "-M", "--name-status", "HEAD^1", "HEAD", "--", X, TO)).not.toContain(
+          "R",
+        );
+        later({ [TO]: long("line", ...next) });
+        expect(lost()).toEqual({ forks: [TO] });
+        later({}, [TO]);
+        expect(lost()).toEqual({ gone: [TO] });
+      },
+      {
+        upstream: { [X]: long() },
+        fork: { [X]: forks },
+        nextDrops: [X],
+        next: { [TO]: long("line", ...next) },
+      },
+    );
+  });
+  const [THEIRS, OURS] = ["own/theirs.ts", "own/ours.ts"];
   it("finds either edit in a file that upstream and the fork had moved apart", () => {
     const both = long("word", [1, "fork"], [9, "upstream"]);
     upgraded(
@@ -980,23 +892,24 @@ describe("what each side brought is asked for at HEAD, whatever the way there", 
   });
   it("finds the edits of a file git stopped on that the merge has at another place", () => {
     upgraded(
-      ({ git, on, takeIn, lost }) => {
-        on("fork/main", { [X]: long("line", [50, "landed"]) });
-        on("upgrade/6952", { [X]: long("line", [50, "here"]) });
-        git("branch", "-q", "before");
+      ({ settle, lost }) => {
         const all: ReadonlyArray<readonly [string, Named]> = [
-          [long("line", [50, "landed, and here"]), {}],
-          [long("line", [50, "here"]), { its: ["own/g.ts"] }],
-          [long("line", [50, "landed"]), { here: ["own/g.ts"] }],
-          [long(), { its: ["own/g.ts"], here: ["own/g.ts"] }],
+          [long("line", [50, "upstream's, and the fork's"]), {}],
+          [long("line", [50, "fork"]), { upstreams: ["own/g.ts"] }],
+          [long("line", [50, "upstream"]), { forks: ["own/g.ts"] }],
+          [long(), { forks: ["own/g.ts"], upstreams: ["own/g.ts"] }],
         ];
         for (const [text, named] of all) {
-          git("reset", "-q", "--hard", "before");
-          takeIn("fork/main", { "own/g.ts": text }, [X]);
+          settle({ "own/g.ts": text }, [X]);
           expect(lost(), JSON.stringify(named)).toEqual(named);
         }
       },
-      { fork: { [X]: long() } },
+      {
+        upstream: { [X]: long() },
+        fork: { [X]: long("line", [50, "fork"]) },
+        next: { [X]: long("line", [50, "upstream"]) },
+        leaves: [X],
+      },
     );
   });
   it("finds upstream's edit in a file the merge keeps in the folder that upstream renamed", () => {
@@ -1018,27 +931,6 @@ describe("what each side brought is asked for at HEAD, whatever the way there", 
         leaves: ["now/x.ts"],
       },
     );
-  });
-  it("holds the upgrade to what landed on it once it was pushed", () => {
-    upgraded(({ git, on, takeIn, lost }) => {
-      git("branch", "-qf", "fork/main", "HEAD");
-      const LANDED = "pkgs/b/landed.test.ts";
-      on("fork/main", {
-        "own/feature.ts": "feature\n",
-        [LANDED]: tests("landed"),
-        [T]: tests("stays", "goes", "more"),
-        [F]: nine([9, "landed"]),
-      });
-      on("upgrade/6952", { "own/more.ts": "more\n" });
-      takeIn("fork/main");
-      expect(lost()).toEqual({});
-      on("upgrade/6952", { [T]: tests("stays", "goes"), [F]: nine() }, ["own/feature.ts", LANDED]);
-      expect(lost()).toEqual({
-        gone: ["own/feature.ts", LANDED],
-        its: [T, F].toSorted(),
-        tests: [`${T}::more`],
-      });
-    });
   });
   it("finds upstream's edit in a file it had moved, where mergiraf dropped it", () => {
     upgraded(({ lost }) => expect(lost()).toEqual({ upstreams: ["own/to.ts"] }), {
@@ -1066,137 +958,17 @@ describe("what each side brought is asked for at HEAD, whatever the way there", 
       },
     );
   });
-  it("names a landed file that was renamed, another landing later, and then removed", () => {
-    upgraded(({ git, on, takeIn, lost }) => {
-      on("fork/main", { [X]: long("landed") });
-      takeIn("fork/main");
-      git("mv", X, "own/to.ts");
-      on("upgrade/6952");
-      on("fork/main", { "own/more.ts": "more\n" });
-      takeIn("fork/main");
-      expect(lost()).toEqual({});
-      on("upgrade/6952", {}, ["own/to.ts"]);
-      expect(lost()).toEqual({ gone: [X] });
-    });
-  });
-  it("names what a branch of its own brought, which had taken the upgrade in", () => {
-    upgraded(({ git, on, takeIn, lost }) => {
-      git("branch", "-q", "side", "fork/main");
-      on("side", { [F]: nine([9, "side"]), [X]: "side\n" });
-      on("upgrade/6952", { "own/fix.ts": "a fix\n" });
-      git("switch", "-q", "side");
-      git("merge", "-q", "--no-ff", "-m", "(fork) takes the upgrade in", "upgrade/6952");
-      git("switch", "-q", "upgrade/6952");
-      on("upgrade/6952", { "own/more.ts": "more\n" });
-      takeIn("side");
-      expect(lost()).toEqual({});
-      // Its own fix it may take back, though that branch had it.
-      on("upgrade/6952", { [F]: nine() }, [X, "own/fix.ts"]);
-      expect(lost()).toEqual({ gone: [X], its: [F] });
-    });
-  });
-  it("names what the second of two heads brought in one merge", () => {
-    upgraded(({ git, on, takeIn, lost }) => {
-      git("branch", "-q", "two", "fork/main");
-      on("fork/main", { [X]: "landed\n" });
-      on("two", { [F]: nine([9, "two"]) });
-      takeIn("fork/main two");
-      expect(lost()).toEqual({});
-      on("upgrade/6952", { [F]: nine() }, [X]);
-      expect(lost()).toEqual({ gone: [X], its: [F] });
-    });
-  });
-  it("asks nothing of a file that came back with more in it", () => {
+  it("knows upstream's new file again that the upgrade renamed", () => {
     upgraded(
-      ({ on, takeIn, lost }) => {
-        on("upgrade/6952", {}, [X]);
-        on("fork/main", { "own/landed.ts": "landed\n" });
-        takeIn("fork/main");
-        expect(lost()).toEqual({ gone: [X] });
-        on("upgrade/6952", { [X]: nine([5, "and more"]) });
-        expect(lost()).toEqual({});
-      },
-      { next: { [X]: nine() } },
-    );
-  });
-  it("names a file that what landed had removed, back with another text", () => {
-    upgraded(({ on, takeIn, lost }) => {
-      on("fork/main", {}, [OWN]);
-      takeIn("fork/main");
-      expect(lost()).toEqual({});
-      on("upgrade/6952", { [OWN]: "another\n" });
-      expect(lost()).toEqual({ its: [OWN] });
-      // A later landing that has it again has the say, and the upgrade's own text went for it.
-      on("fork/main", { [OWN]: "again\n" });
-      takeIn("fork/main", { [OWN]: "again\n" });
-      expect(lost()).toEqual({ here: [OWN] });
-      // And it is that landing's then, which the one that had removed it does not excuse.
-      on("upgrade/6952", {}, [OWN]);
-      expect(lost()).toEqual({ gone: [OWN] });
-    });
-  });
-  it("holds a test file that came back to the tests it had", () => {
-    upgraded(({ on, takeIn, lost }) => {
-      on("upgrade/6952", {}, [T]);
-      on("fork/main", { "own/landed.ts": "landed\n" });
-      takeIn("fork/main");
-      on("upgrade/6952", { [T]: tests("stays") });
-      expect(lost()).toEqual({ tests: [`${T}::goes`] });
-      on("upgrade/6952", { [T]: tests("goes", "stays") });
-      expect(lost()).toEqual({});
-    });
-  });
-  it("names one side's whole copy over a conflict, until more of the file has changed", () => {
-    upgraded(({ on, takeIn, lost }) => {
-      on("fork/main", { [F]: nine([5, "landed"]) });
-      on("upgrade/6952", { [F]: nine([5, "here"]) });
-      takeIn("fork/main", { [F]: nine([5, "here"]) });
-      expect(lost()).toEqual({ its: [F] });
-      on("fork/main", { [F]: nine([1, "more"], [5, "landed"]) });
-      takeIn("fork/main");
-      expect(lost()).toEqual({});
-    });
-  });
-  it("asks nothing of a branch for what it had put back, once that is undone", () => {
-    upgraded(({ on, takeIn, lost }) => {
-      on("fork/main", { [F]: nine([9, "landed"]) }, [OWN]);
-      takeIn("fork/main");
-      on("side", { [F]: nine(), [OWN]: "old\n", [X]: "side\n" });
-      on("upgrade/6952", { "own/more.ts": "more\n" });
-      takeIn("side");
-      expect(lost()).toEqual({ its: [F, OWN] });
-      on("upgrade/6952", { [F]: nine([9, "landed"]) }, [OWN]);
-      expect(lost()).toEqual({});
-      // What else it brought is asked for.
-      on("upgrade/6952", {}, [X]);
-      expect(lost()).toEqual({ gone: [X] });
-    });
-  });
-  it("takes no file that landed for another like it that is gone", () => {
-    upgraded(
-      ({ on, takeIn, lost }) => {
-        on("fork/main", { "own/like.ts": long("line", [50, "like"]) });
-        takeIn("fork/main");
-        expect(lost()).toEqual({});
-        on("upgrade/6952", {}, [X]);
-        expect(lost()).toEqual({ gone: [X] });
-      },
-      { fork: { [X]: long() } },
-    );
-  });
-  it("knows upstream's new file again that the upgrade renamed, whatever lands then", () => {
-    upgraded(
-      ({ git, on, takeIn, lost }) => {
+      ({ git, later, lost }) => {
         // Two, as git looks for no more than its limit allows.
         git("config", "diff.renameLimit", "1");
-        on("upgrade/6952", { "own/1.ts": long("1", [50, "a"]), "own/2.ts": long("2", [50, "b"]) }, [
+        later({ "own/1.ts": long("1", [50, "a"]), "own/2.ts": long("2", [50, "b"]) }, [
           X,
           "own/y.ts",
         ]);
-        on("fork/main", { "own/landed.ts": "landed\n" });
-        takeIn("fork/main");
         expect(lost()).toEqual({});
-        on("upgrade/6952", {}, ["own/1.ts"]);
+        later({}, ["own/1.ts"]);
         expect(lost()).toEqual({ gone: [X] });
       },
       { next: { [X]: long("1"), "own/y.ts": long("2") } },
@@ -1204,61 +976,127 @@ describe("what each side brought is asked for at HEAD, whatever the way there", 
   });
 });
 
-describe("the one question is for the sides that its merge has", () => {
-  const [IT, MOVED, GIVEN] = ["own/it.ts", "own/moved.ts", ["--dropped", "own/it.ts"]];
-  const asked = {
-    upstream: { [IT]: long() },
-    fork: { [IT]: long("line", [1, "fork"]) },
-    nextDrops: [IT],
-    leaves: [IT],
+describe("verify takes one merge of the target into what fork/main was, and plain commits after it", () => {
+  const FIX = "own/fix.ts";
+  type Git = Upgrade["git"];
+  const merge = (git: Git, ...heads: string[]) =>
+    git("merge", "-q", "--no-ff", "-m", "(fork) takes it in", ...heads);
+  /** A merge of these, with the files that the upgrade has. */
+  const join = (git: Git, ...parents: string[]) => {
+    const of = parents.flatMap((parent) => ["-p", parent]);
+    git("reset", "-q", "--hard", git("commit-tree", "HEAD^{tree}", "-m", "(fork) all", ...of));
   };
-  it("asks for what lands later in a file that was kept, and then moved", () => {
-    upgraded(({ git, settle, on, takeIn, lost }) => {
-      settle();
-      git("mv", IT, MOVED);
-      on("upgrade/6952");
-      expect(lost()).toEqual({ either: [IT] });
-      on("fork/main", { [IT]: long("line", [1, "fork"], [99, "landed"]) });
-      git("branch", "-q", "before");
-      takeIn("fork/main");
-      expect(lost(...GIVEN)).toEqual({});
-      git("checkout", "-q", "HEAD^1", "--", MOVED);
-      on("upgrade/6952");
-      expect(lost(...GIVEN)).toEqual({ its: [MOVED] });
-      git("reset", "-q", "--hard", "before");
-      takeIn("fork/main", { [MOVED]: long("line", [1, "fork"]) });
-      expect(lost(...GIVEN)).toEqual({ settled: [MOVED] });
-    }, asked);
-  });
-  it("names a new file at the old place where a landing brought it, and not the upgrade's own", () => {
+  /** With what it does to the upgrade, where `fork/main` and `other` each have a commit that it lacks. */
+  const shapes: ReadonlyArray<readonly [string, RegExp, (git: Git, repo: Upgrade) => void]> = [
+    ["a landing that is not in it", /: fork\/main has commits that \w{11} lacks/, () => {}],
+    ["one merged in cleanly", /is a merge after/, (git) => merge(git, "fork/main")],
+    [
+      "one merged with a conflict",
+      /is a merge after/,
+      (git, { write }) => {
+        expect(() => merge(git, "clashes")).toThrow();
+        write(FIX, "both\n");
+        git("commit", "-qa", "--no-edit");
+      },
+    ],
+    [
+      "one merged the other way round",
+      /is a merge after/,
+      (git) => {
+        git("switch", "-q", "--detach", "fork/main");
+        merge(git, "upgrade/6952");
+        git("switch", "-qC", "upgrade/6952");
+      },
+    ],
+    ["two heads in one merge", /is a merge after/, (git) => merge(git, "fork/main", "other")],
+    [
+      "a branch that had taken the upgrade in",
+      /is a merge after/,
+      (git) => {
+        git("switch", "-q", "other");
+        merge(git, "upgrade/6952");
+        git("switch", "-q", "upgrade/6952");
+        git("merge", "-q", "--ff-only", "other");
+      },
+    ],
+    [
+      "the target merged beside another head",
+      /is no merge of \S+ alone/,
+      (git) => join(git, "other~1", NEW, "other"),
+    ],
+    [
+      "the fork merged into the target",
+      /is no merge of \S+ alone/,
+      (git) => join(git, NEW, "fork/main"),
+    ],
+  ];
+  const landed = (body: (repo: Upgrade) => void) =>
     upgraded(
-      ({ git, settle, on, takeIn, lost }) => {
-        settle();
-        const given = ["--dropped", MOVED];
-        expect(lost()).toEqual({ either: [MOVED] });
-        git("branch", "-q", "before");
-        // The file itself may go on, under another name and without the edit.
-        git("mv", MOVED, "own/last.ts");
-        on("upgrade/6952", { "own/last.ts": long() });
-        expect(lost(...given)).toEqual({});
-        git("reset", "-q", "--hard", "before");
-        on("upgrade/6952", { [IT]: "new\n" });
-        expect(lost(...given)).toEqual({});
-        on("upgrade/6952", {}, [IT]);
-        expect(lost(...given)).toEqual({});
-        git("reset", "-q", "--hard", "before");
-        on("fork/main", { [IT]: "landed\n" });
-        takeIn("fork/main");
-        expect(lost(...given)).toEqual({});
-        on("upgrade/6952", {}, [IT]);
-        expect(lost(...given)).toEqual({ gone: [IT] });
+      (repo) => {
+        const { git, commit, later } = repo;
+        for (const [branch, file] of [
+          ["clashes", FIX],
+          ["other", "own/other.ts"],
+          ["fork/main", "own/landed.ts"],
+        ] as const) {
+          git("switch", "-qC", branch, "upgrade/6952^1");
+          commit(`(fork) on ${branch}`, { [file]: `${branch}\n` });
+        }
+        git("switch", "-q", "upgrade/6952");
+        later({ [FIX]: "a fix\n", [F]: nine([1, "fix"], [9, "upstream"]) });
+        body(repo);
       },
-      {
-        ...asked,
-        forkDrops: [IT],
-        fork: { [MOVED]: long("line", [1, "fork"]) },
-        leaves: [MOVED],
-      },
+      { upstream: { [F]: nine() }, next: { [F]: nine([9, "upstream"]) } },
     );
+  it.each(shapes)("refuses %s, and asks nothing else", (_, says, shape) => {
+    landed((repo) => {
+      shape(repo.git, repo);
+      const { status, out } = repo.verify([]);
+      expect(status, out).toBe(2);
+      expect(out).toMatch(says);
+      expect(out).toContain("so make the upgrade anew: git switch fork/main; then ");
+      expect(out).not.toContain("== ");
+    });
+  });
+  it("goes through once the upgrade is made anew as it says", () => {
+    landed(({ dir, git, commit, sync, verify, lost }) => {
+      const anew = () => {
+        const { status, out } = verify([]);
+        expect(status, out).toBe(2);
+        const steps = (out.split("make the upgrade anew: ")[1] ?? "").trim().split("; then ");
+        for (const step of steps) {
+          const [command = "", ...args] = step.split(" ");
+          if (command === "git") git(...args);
+          else {
+            const made = sync([command, ...args], { MERGIRAF: fakeMergiraf(dir) });
+            expect(made.status, made.out).toBe(0);
+          }
+        }
+        return steps;
+      };
+      /** A commit on origin's fork/main, after `at`. */
+      const lands = (at: string, name: string) => {
+        git("switch", "-q", "--detach", at);
+        commit(`(fork) lands ${name}`, { [`own/${name}.ts`]: `${name}\n` });
+        git("push", "-q", "origin", "HEAD:refs/heads/fork/main");
+        git("switch", "-q", "fork/main");
+      };
+      const since = () => git("log", "--format=%s", `${NEW}..HEAD`).split("\n");
+      const [fix, target] = ["(fork) after the merge", `(fork) merge upstream ${NEW}`];
+      const before = ["(fork) on fork/main", "(fork) its edits"];
+
+      merge(git, "fork/main");
+      expect(anew()).toContain(`merge --target ${NEW}`);
+      expect(since()).toEqual([fix, target, ...before]);
+      // fork/main here is the upgrade itself now, and another machine pushes.
+      lands("HEAD~2", "one");
+      expect(anew()).toContain(`merge --target ${NEW}`);
+      expect(since()).toEqual([fix, target, "(fork) lands one", ...before]);
+      // The upgrade was pushed without its fix.
+      lands("HEAD~1", "two");
+      expect(anew()).not.toContain(`merge --target ${NEW}`);
+      expect(since()).toEqual([fix, "(fork) lands two", target, "(fork) lands one", ...before]);
+      expect(lost()).toEqual({});
+    });
   });
 });

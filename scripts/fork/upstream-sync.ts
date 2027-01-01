@@ -45,7 +45,7 @@ import {
 } from "./merge.ts";
 import { nodeEnv } from "./suite.ts";
 import { CEILING, editsReport, replayProblem, replayReport, surfaceAt } from "./surface.ts";
-import { mergeOf, verifyMerge, verifyRefusal } from "./verify.ts";
+import { mergeOf, shapeRefusal, verifyMerge, verifyRefusal } from "./verify.ts";
 
 const UPSTREAM_REPO = "pingdotgg/t3code";
 const MIGRATIONS_FILE = "apps/server/src/persistence/Migrations.ts";
@@ -1331,18 +1331,16 @@ const verify = async (args: Args): Promise<void> => {
     dirty: isDirty(),
     head: git("rev-parse", "HEAD"),
     wanted,
-    lacks: ["refs/heads/fork/main", "refs/remotes/origin/fork/main"]
-      // A clone need not have a fork/main of its own.
-      .filter((ref) => gitTry("rev-parse", "--verify", "--quiet", ref) !== null)
-      .filter((ref) => git("rev-list", "--count", `HEAD..${ref}`) !== "0")
-      .map((ref) => ref.replace(/^refs\/(?:heads|remotes)\//, "")),
   });
   if (refusal !== null) fail(refusal);
   if (!isFetchedTag(target))
     fail(`tag ${target} is not fetched here: is it the tag merge brought in?`);
-  const merged =
+  const merge =
     mergeOf(commitOf(target)) ??
     fail(`the commit checked out holds no merge of ${target}: run merge --target ${target} first`);
+  const misshapen = shapeRefusal(target, commitOf(target), merge);
+  if (misshapen !== null) fail(misshapen);
+  const [merged = ""] = merge;
   const targetSha = requireTarget(target, baseTagOf(`${merged}^1`));
   requireNode(target);
   const packages = testPackages(repo, "HEAD");

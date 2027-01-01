@@ -16,14 +16,13 @@ import {
 const read = (file: string) => NodeFS.readFileSync(file, "utf8");
 
 describe("what verify reads before it runs anything", () => {
-  it("refuses a rebase, an uncommitted merge, changes, another commit than --head, and one fork/main is ahead of", () => {
+  it("refuses a rebase, an uncommitted merge, changes, and another commit than --head", () => {
     const ok: VerifyState = {
       rebasing: false,
       merging: false,
       dirty: false,
       head: "a".repeat(40),
       wanted: null,
-      lacks: [],
     };
     expect(verifyRefusal(ok)).toBeNull();
     expect(verifyRefusal({ ...ok, rebasing: true })).toContain("a rebase is in progress");
@@ -33,10 +32,6 @@ describe("what verify reads before it runs anything", () => {
     expect(verifyRefusal({ ...ok, wanted: "b".repeat(40) })).toContain(
       "--head is bbbbbbbbbbb, and aaaaaaaaaaa is checked out",
     );
-    expect(verifyRefusal({ ...ok, lacks: ["origin/fork/main"] })).toContain(
-      "origin/fork/main has commits that aaaaaaaaaaa lacks",
-    );
-    expect(verifyRefusal({ ...ok, lacks: ["fork/main"] })).toContain("git merge fork/main");
   });
   it("tells the fork's own changed lines from upstream's moving around them", () => {
     const before = new Map([
@@ -224,11 +219,6 @@ describe("verify, in a repo of its own", () => {
           "docs/how.md": "",
           "pkgs/b/edited.test.ts": 'it("the fork\'s", "pass");\n',
         });
-        // Another machine's work, pulled in after the upgrade: a newer merge, and not the target's.
-        git("switch", "-qc", "elsewhere", "HEAD^");
-        commit("(fork) from the other machine", { "other.ts": "" });
-        git("switch", "-q", "fork/main");
-        git("merge", "-q", "--no-ff", "--no-edit", "elsewhere");
         // In a file the fork edits a lost test is lost too: the edit names what it replaced.
         const lost = verify([]);
         expect(lost.status, lost.out).toBe(1);
@@ -426,69 +416,6 @@ describe("verify, in a repo of its own", () => {
       expect(status, out).toBe(1);
       expect(out).toContain("  - [ ] ?? added.ts");
     });
-  });
-  it("compares with the head that landed, by GitHub's run of that one", () => {
-    const [T, ROWS] = ["pkgs/a/t.test.ts", "pkgs/a/rows.txt"];
-    mergedRepo(
-      ({ git, commit, verify, onGitHub }) => {
-        const upgrade = git("rev-parse", "HEAD");
-        const ran = (...rows: string[]) => [
-          {
-            name: "Packages",
-            files: {
-              "pkgs/a/must.test.ts": { "guard > holds": "passed" },
-              "pkgs/a/a.test.ts": { adds: "passed" },
-              "pkgs/b/b.test.ts": { builds: "passed" },
-              [T]: Object.fromEntries(rows.map((row) => [`row ${row}`, "passed"])),
-            },
-          },
-        ];
-        onGitHub(ran("one"), {}, `${upgrade}^1`);
-        git("switch", "-qc", "upgrade/6952");
-        git("branch", "-qf", "fork/main", `${upgrade}^1`);
-        git("switch", "-q", "fork/main");
-        commit("(fork) landed before it", { "own/landed.ts": "" });
-        commit("(fork) landed meanwhile", { [ROWS]: "one\nlanded\n" });
-        onGitHub(ran("one", "landed"), { databaseId: 9 }, "fork/main");
-        git("switch", "-q", "upgrade/6952");
-        git("merge", "-q", "--no-ff", "-m", "(fork) takes it in", "fork/main");
-        commit("(fork) loses the row", { [ROWS]: "one\n" });
-        onGitHub(ran("one"));
-        const { status, out } = verify(["--dropped", ROWS]);
-        expect(status, out).toBe(1);
-        expect(out.slice(out.indexOf("verify FAILED:"))).toContain(`${T}::row landed: ran before`);
-        // Origin's comes before the one here, which can lag; with the upgrade on it, it is no old head.
-        const says = (ref: string) =>
-          `- fork/main moved on to ${git("rev-parse", ref).slice(0, 11)} before the upgrade was on it`;
-        expect(out).toContain(says("fork/main"));
-        git("push", "-q", "origin", "fork/main");
-        git("branch", "-qf", "fork/main", "fork/main^1");
-        commit("(fork) loses a must-run test", { "pkgs/a/must.test.ts": "" });
-        expect(verify([]).out).toContain(says("origin/fork/main"));
-        git("push", "-q", "origin", "HEAD:refs/heads/fork/main");
-        expect(verify([]).out).not.toContain("fork/main moved on");
-      },
-      { fork: { [T]: 'it("row %s", "rows");\n', [ROWS]: "one\n" } },
-    );
-  });
-  it("tells how the target's merge was settled from what it merged, not from what landed since", () => {
-    mergedRepo(
-      ({ git, write, commit, verify }) => {
-        write("a.ts", "export const a = 'fork';\n");
-        git("commit", "-qa", "--no-edit");
-        git("switch", "-qc", "upgrade/6952");
-        // What lands takes upstream's text: seen from there, nothing was in conflict.
-        git("switch", "-q", "fork/main");
-        git("reset", "-q", "--hard", "HEAD^1");
-        commit("(fork) landed meanwhile", { "a.ts": "export const a = 2;\n" });
-        git("switch", "-q", "upgrade/6952");
-        git("merge", "-q", "--no-ff", "-m", "(fork) takes it in", "fork/main");
-        const { status, out } = verify([]);
-        expect(status, out).toBe(0);
-        expect(out).toContain("  - [ ] a.ts: kept as the fork's\n");
-      },
-      { leaves: ["a.ts"] },
-    );
   });
   it("gives its verdict before it removes a worktree, and passes where one cannot be removed", () => {
     mergedRepo(

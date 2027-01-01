@@ -29,15 +29,16 @@ export interface Sides<A> {
   readonly target: A;
   readonly head: A;
 }
-/** What a side has to bring to a merge: all it has, but for what the other side took away. */
-export const broughtNames = (
-  base: ReadonlyArray<string>,
-  its: ReadonlyArray<string>,
-  other: ReadonlyArray<string>,
-): string[] => union(lost(its, lost(base, other)), inBoth(its, other));
-/** What HEAD lacks of what either side has to bring. */
-export const lostNames = ({ base, before, target, head }: Sides<ReadonlyArray<string>>): string[] =>
-  lost(union(broughtNames(base, target, before), broughtNames(base, before, target)), head);
+/** What HEAD lacks of what both sides have, or of what one has and the other had not taken away. */
+export const lostNames = ({
+  base,
+  before,
+  target,
+  head,
+}: Sides<ReadonlyArray<string>>): string[] => {
+  const kept = union(lost(target, lost(base, before)), lost(before, lost(base, target)));
+  return lost(union(kept, inBoth(before, target)), head);
+};
 
 /**
  * The names a test file gives its tests, read as text: `it("…")`, `test.each(…)("…")`,

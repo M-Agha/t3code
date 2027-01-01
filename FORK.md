@@ -371,6 +371,7 @@ reasons are the ones they accepted.
 | `(fork) verify: a merge changes only what git left open, and no later commit takes a thing away`      | Merging upstream, step 5      |
 | `(fork) verify: a plain commit is held to what came in alone, an open file to git's own copies`       | Merging upstream, step 5      |
 | `(fork) verify: what each side of a merge brought is asked for at HEAD, wherever the file is by now`  | Merging upstream, step 5      |
+| `(fork) verify: one merge of the target, then plain commits; any other history is refused`            | Merging upstream, step 5      |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -6440,7 +6441,7 @@ it fails instead. The steps below are what the script encodes and what stays a p
    - **An upstream commit that rewrites thousands of files by script** (6800's #64051: 4184 files'
      imports) goes in as three merges, not one: its parent; then the commit itself, taken with
      `git merge -s ours` and followed by a commit that puts the fork's tree through the same rewrite;
-     then the target with `merge`. _Not tried yet:_ 6800 did the same in three rebases. Prove the
+     then the target with `merge`. `verify` judges the last alone. _Not tried yet:_ 6800 did the same in three rebases. Prove the
      rewrite first: on upstream's files before that commit it must give upstream's files after it. A
      direct merge stops only where a changed line conflicts, so fork files the commit never touched
      keep the old form until the typecheck.
@@ -6464,33 +6465,33 @@ it fails instead. The steps below are what the script encodes and what stays a p
      word of its own (`row %s`, not `%s`). What was accepted is listed at the end: give each a reason
      in the upgrade's report. A name that took nothing is said there too, and fails nothing. `verify`
      asks too often rather than too seldom: a change you made on purpose can be on its lists.
-   - **What landed meanwhile.** When `fork/main` moved on, merge it into the upgrade (`git merge fork/main`)
-     and run `verify` again. The runs compare with the old head ("before the merge" below): `fork/main`
-     without the target, at origin, else here, once it has more than the target was merged into; else that.
-   - **What each commit may do,** from the target's merge up to HEAD (`scripts/fork/merges.ts`):
-     - A merge changes only the files git did not settle itself, or that stand as mergiraf left them;
+   - **One merge, and plain commits after it.** `verify` judges an upgrade that is one merge of the target
+     into what `fork/main` was, and refuses any other before it asks anything: a second merge after that
+     one, the target merged with another head or the other way round, and one that lacks a commit of
+     `fork/main`. So when something landed meanwhile, do not merge it in: make the upgrade anew, as the
+     refusal says for the case at hand. On today's `fork/main`, run `merge --target <tag>` again (not where
+     the upgrade was pushed: `fork/main` has the target then), and bring the fixes with
+     `git cherry-pick --no-merges <old merge>..<old HEAD> ^fork/main`. rerere fills in the conflicts it
+     knows; `git show --remerge-diff <old merge>` shows each answer.
+   - **What each commit may do,** up to HEAD (`scripts/fork/merges.ts`):
+     - The merge changes only the files git did not settle itself, or that stand as mergiraf left them;
        of any other, HEAD needs all that git's own merge had. Any other change is a commit after it, but for
-       this file's line on the Nightly. So never fix something else in a merge commit.
-     - What each side of each merge brought is at HEAD, wherever the file is by now: the old head and the
-       target bring all they have but for what the other took away, a later landing what it changed. A
-       file that is gone is named; so is a test, by its title; and a side's whole edit, when the file is as if that side
-       had never made it: the edit is undone in it, or it is the copy of a commit that lacks the side. A
-       file that a side removed and that is back is such an edit too, whatever its text.
-     - Only what landed excuses a loss, when it took the thing away itself. What a merge commit lacks of git's
-       own merge is asked for even then, until HEAD has it.
+       this file's line on the Nightly. So never fix something else in the merge commit.
+     - What the old head (the merge's first parent) and the target have is at HEAD, wherever the file is
+       by now, but for what the other took away. A file that is gone is named; so is a test, by its title;
+       and a side's whole edit, when the file is as if that side had never made it: the edit is undone in
+       it, or it is the other side's copy. A file that a side removed or moved and that is back at its old
+       place is such an edit too, whatever its text.
      - One side removed a file and the other changed or moved it: keep it or remove it, and name it with
-       `--dropped <path>` either way. Those sides are asked nothing else about that file. What lands in it
-       later is asked for, by the path it has then; but one `--dropped <path>` takes every loss
-       in the file at that path, a later landing's too, and the list of what was accepted has a line for each.
+       `--dropped <path>` either way. Nothing else is asked about that file. One `--dropped <path>` takes
+       every loss in the file at that path, and the list of what was accepted has a line for each.
    - **Left open,** what `verify` does not see:
-     - The upgrade's own work: a commit may take it back unnamed, whatever landed beside it.
-     - An edit that is gone in part, or that another edit of the same lines replaced. So of a landing of two commits
-       that both changed a file, going back to the first is not named.
-     - A branch that has the target's merge brings no removals: a file or a test that it took away, or a landing
-       on an upgrade that was pushed, may come back unnamed.
-     - A branch cut from before the target's merge reads as what landed: what its own commits take away
-       is not named.
-     - Once the upgrade is on origin, what ran only at a head that landed meanwhile is not compared.
+     - The upgrade's own work: a commit may take it back unnamed.
+     - An edit that is gone in part, or that another edit replaced, of the same lines or the ones beside them.
+     - A conflict settled with a copy from before the old head drops upstream's edit unnamed: only the copies
+       that the merge was made of are compared.
+     - A file moved in the same commits that put another at its old place: git sees no move then, and what
+       the new one lacks is named as gone from the old place.
      - The runs look for the target's copy of a test file at HEAD's path: a table's row lost in a file
        that the fork had moved is not seen.
      - `--dropped <old path>` of a fork test file that got another name accepts any test lost in it.
@@ -6499,7 +6500,7 @@ it fails instead. The steps below are what the script encodes and what stays a p
      before and after the merge, in the merge or in a commit after it. Read each with the commands
      it prints: a hunk lost from a file no test reads (`index.css`, `AGENTS.md`) passes every check.
    - **Quick checks,** which stop it before the slow ones: the replayed conflicts (`surface --check`);
-     what a merge or a commit since lost, by the rules above: a file, a side's whole edit to one, a test,
+     what the merge or a commit since lost, by the rules above: a file, a side's whole edit to one, a test,
      by its title; a must-run test that is gone; a route tree its generator writes otherwise (`verify` leaves the new one in the working tree to commit);
      a test file no Vite project includes. A fork edit that is gone in part is only listed to read.
    - **check:changed** (the typecheck, lint and the rest) without its test steps, which it names and

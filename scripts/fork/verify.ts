@@ -10,7 +10,7 @@ import { readCi } from "./ci.ts";
 import { DIFF, diffBodies, git, gitTry, lines, ROOT_DIR, statusNow } from "./git.ts";
 import { droppedBy, lost, type Dropped } from "./losses.ts";
 import { conflictsOf, GENERATED, withDrivers } from "./merge.ts";
-import { blob, isIn, isTestFile, lossProblems, mergesFrom, movesOf, textAt } from "./merges.ts";
+import { blob, isTestFile, lossProblems, movesOf, textAt } from "./merges.ts";
 import type { FileRun } from "./report.ts";
 import {
   askedOf,
@@ -82,8 +82,6 @@ export interface VerifyState {
   readonly head: string;
   /** The commit `--head` names; null without it. */
   readonly wanted: string | null;
-  /** Which of fork/main here and origin's, just fetched, has commits that `head` lacks. */
-  readonly lacks: ReadonlyArray<string>;
 }
 /** Why `verify` must not run; null when it may. It checks one commit, on any branch or none. */
 export const verifyRefusal = (state: VerifyState): string | null => {
@@ -95,20 +93,53 @@ export const verifyRefusal = (state: VerifyState): string | null => {
   const head = state.head.slice(0, 11);
   if (state.wanted !== null && state.wanted !== state.head)
     return `--head is ${state.wanted.slice(0, 11)}, and ${head} is checked out: verify checks the files on disk; check that commit out`;
-  if (state.lacks.length > 0)
-    return `${state.lacks.join(" and ")} has commits that ${head} lacks: the push of ${head} would be refused or lose them; take them in with git merge ${state.lacks[0]}, on the upgrade, and not the other way round`;
   return null;
 };
-/** The commit on HEAD's own line that merged `target`; null when there is none. */
-export const mergeOf = (target: string): string | null => {
-  const merges = lines(
-    git("rev-list", "--first-parent", "--merges", "--parents", "HEAD", `^${target}`),
+/** The target's merge that HEAD has, made either way round, before its parents; null when there is none. */
+export const mergeOf = (target: string): ReadonlyArray<string> | null =>
+  lines(git("rev-list", "--merges", "--parents", "HEAD", `^${target}`))
+    .map((line) => line.split(" "))
+    .find(([, ...parents]) => parents.includes(target)) ?? null;
+/**
+ * Why the upgrade is to be made anew; null for the one history verify judges: a merge of the target into
+ * what fork/main was, and plain commits after it. Another merge could lose what came in by it, or excuse
+ * what the upgrade lost.
+ */
+export const shapeRefusal = (
+  target: string,
+  targetSha: string,
+  [merged = "", ...parents]: ReadonlyArray<string>,
+): string | null => {
+  const [here, origins] = ["refs/heads/fork/main", "refs/remotes/origin/fork/main"];
+  const lacks = (ref: string, commit: string) => git("rev-list", "-1", commit, `^${ref}`) !== "";
+  // A clone need not have a fork/main of its own. origin's was just fetched.
+  const mains = [here, origins].filter(
+    (ref) => gitTry("rev-parse", "--verify", "-q", ref) !== null,
   );
-  for (const line of merges) {
-    const [merge = "", , second] = line.split(" ");
-    if (second === target) return merge;
-  }
-  return null;
+  const ahead = mains.filter((ref) => lacks("HEAD", ref));
+  const [head = "", merge = ""] = [git("rev-parse", "HEAD"), merged].map((id) => id.slice(0, 11));
+  const [later] = lines(git("rev-list", "--topo-order", "--merges", "HEAD", `^${merged}`));
+  const why =
+    parents.length !== 2 || parents[1] !== targetSha
+      ? `${merge} is no merge of ${target} alone into the fork`
+      : later !== undefined
+        ? `${later.slice(0, 11)} is a merge after that of ${target} (${merge})`
+        : ahead.length > 0
+          ? `${ahead.map((ref) => ref.replace(/^refs\/(?:heads|remotes)\//, "")).join(" and ")} has commits that ${head} lacks, and its push would be refused or lose them`
+          : null;
+  if (why === null) return null;
+  // A fork/main here that has nothing but what HEAD has may be the old upgrade itself: back to where that
+  // started, and on to origin's, which has the target already where the upgrade was pushed.
+  const has = (ref: string) => mains.includes(ref) && !lacks(ref, targetSha);
+  const isKept = ahead.includes(here) || !mains.some(has);
+  const old = parents.find((parent) => parent !== targetSha) ?? "";
+  const steps = [
+    `git switch ${isKept ? "fork/main" : `-C fork/main ${old.slice(0, 11)}`}`,
+    "git merge --ff-only origin/fork/main",
+    ...(has(origins) || (isKept && has(here)) ? [] : [`merge --target ${target}`]),
+    `git cherry-pick --no-merges ${merge}..${head} ^fork/main`,
+  ];
+  return `${why}. verify takes one merge of ${target} into fork/main and plain commits after it, so make the upgrade anew: ${steps.join("; then ")}`;
 };
 const filesAt = (ref: string): string[] =>
   lines(git("-c", "core.quotePath=false", "ls-tree", "-r", "--name-only", ref));
@@ -166,13 +197,7 @@ export const verifyMerge = async (options: {
 }): Promise<boolean> => {
   const { target, targetSha, merged } = options;
   const head = git("rev-parse", "HEAD");
-  const first = git("rev-parse", `${merged}^1`);
-  // The old head: fork/main, at origin or else here, where it has more than that merge found. Once the
-  // upgrade is on it, it is none.
-  const landed = ["refs/remotes/origin/fork/main", "refs/heads/fork/main"]
-    .flatMap((ref) => lines(gitTry("rev-parse", "--verify", "--quiet", ref) ?? ""))
-    .find((one) => !isIn(one, first));
-  const before = landed === undefined || isIn(merged, landed) ? first : landed;
+  const before = git("rev-parse", `${merged}^1`);
   const base = git("merge-base", before, targetSha);
   const dropped = droppedBy(options.dropped);
   cleanUpOnExit();
@@ -199,12 +224,13 @@ export const verifyMerge = async (options: {
     );
 
   console.log(`\n== What the merge of ${target} left to read`);
-  const { solved, byGit, left, tree, merges } = await withDrivers(async (drivers) => {
-    const conflicts = await conflictsOf(first, targetSha, drivers);
+  const conflicts = await withDrivers(async (drivers) => {
+    const found = await conflictsOf(before, targetSha, drivers);
     if (drivers.without !== null)
       console.log(`${drivers.without}, so what it solved alone is not marked.`);
-    return { ...conflicts, merges: await mergesFrom(merged, drivers, conflicts) };
+    return found;
   });
+  const { solved, byGit, left, tree } = conflicts;
   /** Settled by mergiraf, and in the merge commit as it left it. */
   const byMergiraf = (name: string) =>
     solved.includes(name) && blob(merged, name) === blob(tree, name);
@@ -215,7 +241,7 @@ export const verifyMerge = async (options: {
     if (![...solved, ...byGit, ...left].includes(name))
       return `changed in the merge where nothing conflicted; that belongs in a commit after it${name === "FORK.md" ? ", but for the line on the Nightly the fork sits on" : ""}`;
     const result = blob(merged, name);
-    if (result === blob(first, name)) return "kept as the fork's";
+    if (result === blob(before, name)) return "kept as the fork's";
     if (result === blob(targetSha, name)) return "taken from upstream";
     return solved.includes(name)
       ? "mergiraf merged it, and the merge commit has it otherwise"
@@ -249,10 +275,6 @@ export const verifyMerge = async (options: {
       ? `- The merge resolved nothing by hand (${remerge} is empty).`
       : `- ${remerge}: how each conflict was resolved.${todo(inMerge)}`,
   );
-  if (before !== first)
-    console.log(
-      `- fork/main moved on to ${before.slice(0, 11)} before the upgrade was on it: that is the old head below.`,
-    );
   const fork = patchOf(base, before);
   const forkNow = patchOf(targetSha, "HEAD");
   const changed = patchChanges(fork.text, forkNow.text);
@@ -290,7 +312,7 @@ export const verifyMerge = async (options: {
 
   const { movedFrom } = movesOf(base, targetSha);
   const oldPath = (file: string) => movedFrom.get(file) ?? file;
-  problems.push(...lossProblems(merges, target, dropped));
+  problems.push(...lossProblems(merged, conflicts, target, dropped));
   for (const { file, within, guards } of MUST_RUN)
     if (!(textAt("HEAD", file) ?? "").includes(`describe("${within}"`))
       problems.push(`${file} has no describe("${within}"); it guards against ${guards}`);
