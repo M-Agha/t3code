@@ -213,10 +213,11 @@ export const conflictsOf = async (
   ours: string,
   theirs: string,
   drivers: Drivers,
+  base: string | null = null,
 ): Promise<Conflicts> => {
   const [plain, structured] = await Promise.all([
-    trial(ours, theirs, drivers.plain),
-    drivers.mergiraf === null ? null : trial(ours, theirs, drivers.mergiraf.trialOptions),
+    trial(ours, theirs, drivers.plain, base),
+    drivers.mergiraf === null ? null : trial(ours, theirs, drivers.mergiraf.trialOptions, base),
   ]);
   if (structured === null)
     return {

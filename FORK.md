@@ -368,6 +368,7 @@ reasons are the ones they accepted.
 | `(fork) verify: the smaller findings of the fixes' second review`                                     | Merging upstream, step 5      |
 | `(fork) verify: every old head comes from one list, and HEAD is held to what landed after the merge`  | Merging upstream, step 5      |
 | `(fork) verify: the list of what passes in silence has a test named like a table's row again`         | Merging upstream, step 5      |
+| `(fork) verify: a merge changes only what git left open, and no later commit takes a thing away`      | Merging upstream, step 5      |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -5881,7 +5882,7 @@ script can; run it with node under the target's Node. Its `USAGE` line names the
   web app's Vite config with the router's plugin; commit that. `verify` does the same, and stops when
   the commit's copy differs or the plugin wrote none.
 - `verify`'s modules are beside it: `verify.ts` (what to read, the quick checks, the tests that must
-  run), `losses.ts` and `stopped.ts` (what an upgrade lost, and what `--dropped` accepts), `checks.ts`
+  run), `merges.ts`, `losses.ts` and `stopped.ts` (what an upgrade lost, and what `--dropped` accepts), `checks.ts`
   (check:changed and the catalogs), `suite.ts` (the suite, its width, whose failure it is), `report.ts`
   (the Vitest reporter both that and GitHub's run use) and `ci.ts` (GitHub's run of the commit in the
   suite's place).
@@ -6462,19 +6463,23 @@ it fails instead. The steps below are what the script encodes and what stays a p
      in the upgrade's report. A name that took nothing is said there too, and fails nothing. `verify`
      asks too often rather than too seldom: a change you made on purpose can be on its lists.
    - **What landed meanwhile.** When `fork/main` moved on, merge it into the upgrade (`git merge fork/main`)
-     and run `verify` again. The old head ("before the merge" below) is the newest `fork/main` without
-     the target: at origin, here, or wherever this clone saw origin's before, and at least what the
-     target was merged into. HEAD is held to that one tree beside the target's, and to each edit that
-     landed after the target's merge: what a later landing took away is not asked for, and a branch that
-     never landed takes nothing away unnamed. Of two old heads that lack each other, HEAD is held to
-     git's own merge of both, and the runs are compared with one, origin's first; `verify` names the
-     other. What the upgrade had of its own only a merge can lose in silence: each made on top of the
-     target's, on whichever branch, is held to both its sides, for what HEAD still lacks, but not for
-     what git's own merge of the two takes away without stopping. A commit may take such a thing away,
-     unnamed. Left open:
-     - A clone that never saw what landed before the upgrade was pushed holds it by the merges alone.
-     - An edit that a merge lost, in a file that a later commit then changed elsewhere, is not named.
-     - A merge of more than two heads is held to each of them by itself: it asks for what another took away.
+     and run `verify` again. The runs compare with the old head ("before the merge" below): `fork/main`
+     without the target, at origin, else here, once it has more than the target was merged into; else that.
+   - **What each commit may do,** from the target's merge up to HEAD (`scripts/fork/merges.ts`):
+     - A merge changes only the files git did not settle itself, or that stand as mergiraf left them;
+       of any other, HEAD needs all that git's own merge had. Any other change is a commit after it, but for
+       this file's line on the Nightly. So never fix something else in a merge commit.
+     - The files git did not settle are held to the merge's own two sides, for what HEAD still lacks.
+       What a merge lost is asked for even where a later landing took it away too.
+     - From a merge on, a plain commit that takes a file or a test away, or puts a file back to a copy
+       that an earlier merge was made of, is named, also on a branch of the upgrade. What it edits
+       otherwise is its own diff, for its reader: an edit taken out of a file in part is not named. A test
+       that a merge left in a file twice is named once a commit removes one of the two: `--dropped`.
+   - **Left open,** what `verify` does not see:
+     - A branch cut from before the target's merge reads as what landed: what its own commits take away
+       is not named.
+     - In a file git did not settle, an edit that went whole is not named once a later commit changed the file.
+     - Once the upgrade is on origin, what ran only at a head that landed meanwhile is not compared.
      - The runs look for the target's copy of a test file at HEAD's path: a table's row lost in a file
        that the fork had moved is not seen.
      - `--dropped <old path>` of a fork test file that got another name accepts any test lost in it.
@@ -6483,10 +6488,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
      before and after the merge, in the merge or in a commit after it. Read each with the commands
      it prints: a hunk lost from a file no test reads (`index.css`, `AGENTS.md`) passes every check.
    - **Quick checks,** which stop it before the slow ones: the replayed conflicts (`surface --check`);
-     a file of upstream's or the fork's that is gone, but not one a side had dropped or upstream
-     moved; the fork's whole edit to a file gone, or upstream's, in any file either side changed,
-     whoever settled it, unless git's own merge left the file so (a file one side had deleted and HEAD
-     has is such an edit gone); a test gone from a file, by its title there; a must-run test that is gone; a route
+     what a merge or a commit since lost, by the rules above: a file, a side's whole edit to one (a file
+     one side had deleted and HEAD has is such an edit gone), a test, by its title; a must-run test that is gone; a route
      tree its generator writes otherwise (`verify` leaves the new one in the working tree to commit);
      a test file no Vite project includes. A fork edit that is gone in part is only listed to read.
    - **check:changed** (the typecheck, lint and the rest) without its test steps, which it names and

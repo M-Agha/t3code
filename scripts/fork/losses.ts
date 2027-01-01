@@ -114,8 +114,12 @@ export const filesLost = (merge: {
   const forks = fork.changed
     .filter((path) => fork.files.has(path))
     .map((path) => nowAt(path, head, upstream));
+  // Of a file it stopped on, git's path counts too: with a folder the other side renamed, it is on no side.
+  const left = merge.conflicts.filter(
+    (file) => merge.merged.has(file) && (fork.files.has(file) || !base.has(file)),
+  );
   return {
-    gone: [...theirs, ...forks].filter((file) => !head.has(file)),
+    gone: [...theirs, ...forks, ...left].filter((file) => !head.has(file)),
     forks: changesGone(fork, upstream),
     upstreams: changesGone(upstream, fork),
   };

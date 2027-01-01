@@ -244,7 +244,7 @@ describe("verify fails on what a merge lost, before the suite", () => {
         const { status, out } = verify([]);
         expect(status, out).toBe(1);
         expect(out).toMatch(
-          /2 files of upstream's or the fork's are gone[^\n]*\n\s+- \[ \] docs\/new\.md\n\s+- \[ \] own\/feature\.ts\n/,
+          /files of upstream's or the fork's are gone[^\n]*\n\s+- \[ \] docs\/new\.md\n\s+- \[ \] own\/feature\.ts\n/,
         );
         const dropped = verify(["--dropped", "own/feature.ts", "--dropped", "docs/new.md"]);
         expect(dropped.status, dropped.out).toBe(0);
@@ -349,6 +349,7 @@ describe("verify fails on what a merge lost, before the suite", () => {
 describe("verify asks of every file whether a side's change is gone whole, whoever settled it", () => {
   const own = "export const own = 1;\n";
   const numbers = (first: string, last: string) => `${first}\n2\n3\n4\n${last}\n`;
+  const OLDER = "a commit after the merge put these back to an older copy";
   /** The problem that starts with `what`, with the files it lists. */
   const named = (out: string, what: string): string[] =>
     [
@@ -370,10 +371,10 @@ describe("verify asks of every file whether a side's change is gone whole, whoev
         const { status, out } = verify([]);
         expect(status, out).toBe(1);
         // early.ts is as the fork had it too, which already held upstream's change.
-        const gone = ["a.ts", "both.ts", "clean.ts", "ours-to.ts", "theirs-to.ts", ...wrong];
-        expect(named(out, "upstream's change to these is gone")).toEqual(gone.toSorted());
-        // As neither side has it but the base: both lost theirs.
-        expect(named(out, "the fork's edit to these is gone")).toEqual(["both.ts"]);
+        const back = ["a.ts", "both.ts", "clean.ts", "ours-to.ts", "theirs-to.ts"];
+        expect(named(out, OLDER)).toEqual(back);
+        expect(named(out, "upstream's change to these is gone")).toEqual(wrong);
+        const gone = [...back, ...wrong];
         const accepted = verify(gone.flatMap((file) => ["--dropped", file]));
         expect(accepted.status, accepted.out).toBe(0);
       },
@@ -422,8 +423,10 @@ describe("verify asks of every file whether a side's change is gone whole, whoev
         commit("(fork) lose five", { "again.ts": "export const own = 3;\n" });
         const { status, out } = verify([]);
         expect(status, out).toBe(1);
-        const gone = ["again.ts", "options.ts", "quiet.ts", "removed.ts", "theirs-to.ts"];
-        expect(named(out, "the fork's edit to these is gone")).toEqual(gone);
+        const back = ["again.ts", "options.ts", "quiet.ts", "theirs-to.ts"];
+        expect(named(out, OLDER)).toEqual(back);
+        expect(named(out, "the fork's edit to these is gone")).toEqual(["removed.ts"]);
+        const gone = [...back, "removed.ts"];
         expect(out).not.toContain("upstream's change to these is gone");
         const accepted = verify(gone.flatMap((file) => ["--dropped", file]));
         expect(accepted.status, accepted.out).toBe(0);
@@ -955,12 +958,13 @@ describe("verify fails on a failure it cannot lay on upstream", () => {
     const [broke, never] = ["pkgs/a/broke.test.ts", "pkgs/a/never.test.ts"];
     const test = (how: string) => `it("starts", "${how}");\n`;
     mergedRepo(
-      ({ commit, log, verify }) => {
-        commit("(fork) lose what the fix relied on", {
-          mend: "no longer",
-          [noBase]: `${test("fail")}// The fork's.\n`,
-          [noOld]: `${test("fail")}// The fork's.\n`,
-        });
+      ({ git, write, commit, log, verify }) => {
+        const forks = `${test("fail")}// The fork's.\n`;
+        write(noBase, forks);
+        write(noOld, forks);
+        git("add", "-A");
+        git("commit", "-q", "--no-edit");
+        commit("(fork) lose what the fix relied on", { mend: "no longer" });
         const { status, out } = verify([]);
         expect(status, out).toBe(1);
         const sorted = out.slice(out.indexOf("== The suite, sorted"));
@@ -1007,6 +1011,7 @@ describe("verify fails on a failure it cannot lay on upstream", () => {
         fork: { mend: "yes", [noBase]: test("pass"), [noOld]: test("vanishes") },
         next: { [noBase]: test("fail"), [noOld]: test("fail"), [broke]: test("fail") },
         nextMoves: { "pkgs/a/old.test.ts": moved },
+        leaves: [noBase, noOld],
       },
     );
   });

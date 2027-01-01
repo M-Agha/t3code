@@ -32,11 +32,13 @@ export const forkRepo = (
     NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "upstream-sync-fork-")),
   );
   const dir = NodePath.join(root, "work");
+  let dated: Readonly<Record<string, string>> = {};
   const git = (...args: string[]) =>
     NodeChildProcess.execFileSync("git", args, {
       cwd: dir,
       encoding: "utf8",
       stdio: "pipe",
+      env: { ...process.env, ...dated },
     }).trim();
   const write = (path: string, text: string) => {
     NodeFS.mkdirSync(NodePath.dirname(NodePath.join(dir, path)), { recursive: true });
@@ -66,6 +68,8 @@ export const forkRepo = (
     write("a.ts", "export const a = 1;\n");
     write("clean.ts", "export const one = 1;\n\n\n\n\nexport const two = 2;\n");
     write("apps/server/src/persistence/Migrations/9_Nine.ts", "");
+    // `git describe` walks by date, and of tags from one second may name the older as the nearest.
+    dated = { GIT_COMMITTER_DATE: "2026-12-27T12:00:00Z" };
     commit("upstream one", more.upstream);
     git("tag", OLD);
     git("switch", "-qc", "fork/main");
@@ -89,7 +93,9 @@ export const forkRepo = (
     write("clean.ts", "export const one = 1;\n\n\n\n\nexport const two = 3;\n");
     for (const [from, to] of Object.entries(more.nextMoves ?? {})) git("mv", from, to);
     for (const file of more.nextDrops ?? []) git("rm", "-q", file);
+    dated = { GIT_COMMITTER_DATE: "2026-12-28T12:00:00Z" };
     commit("upstream two", more.next);
+    dated = {};
     git("tag", NEW);
     git("update-ref", "refs/remotes/upstream/main", "main");
     git("switch", "-q", "fork/main");

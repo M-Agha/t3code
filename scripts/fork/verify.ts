@@ -8,19 +8,9 @@ import * as NodePath from "node:path";
 import { checkChanged } from "./checks.ts";
 import { readCi } from "./ci.ts";
 import { DIFF, diffBodies, git, gitTry, lines, ROOT_DIR, statusNow } from "./git.ts";
-import {
-  droppedBy,
-  filesLost,
-  inBoth,
-  lost,
-  nowAt,
-  testTitles,
-  titlesLost,
-  type Dropped,
-  type Files,
-  type Side,
-} from "./losses.ts";
+import { droppedBy, lost, type Dropped } from "./losses.ts";
 import { conflictsOf, GENERATED, withDrivers } from "./merge.ts";
+import { blob, isIn, isTestFile, lossProblems, mergesFrom, movesOf, textAt } from "./merges.ts";
 import type { FileRun } from "./report.ts";
 import {
   askedOf,
@@ -120,43 +110,6 @@ export const mergeOf = (target: string): string | null => {
   }
   return null;
 };
-/** The two sides of a merge; one of several heads is as many. */
-interface Sided {
-  readonly merge: string;
-  readonly ours: string;
-  readonly theirs: string;
-}
-/** The merges made on top of `merged`, on whichever branch, newest first. */
-const mergesOn = (merged: string): Sided[] =>
-  lines(git("rev-list", "--merges", "--ancestry-path", `${merged}..HEAD`)).flatMap((merge) => {
-    const [ours = "", ...heads] = git("show", "-s", "--format=%P", merge).split(" ");
-    return heads.map((theirs) => ({ merge, ours, theirs }));
-  });
-/**
- * The old heads: fork/main as it was without the target, at origin, here, and wherever this clone saw
- * origin's before, beside what the target was merged into. Only those that no other one has: mostly one.
- */
-const oldHeads = (merged: string, first: string): string[] => {
-  const origin = "refs/remotes/origin/fork/main";
-  const seen = [
-    ["rev-parse", "--verify", "--quiet", origin],
-    ["rev-parse", "--verify", "--quiet", "refs/heads/fork/main"],
-    ["rev-list", "--walk-reflogs", origin],
-  ].flatMap((asked) => lines(gitTry(...asked) ?? ""));
-  // What HEAD has beyond `first`, but for the target's merge and all on top of it.
-  const old = new Set(lines(git("rev-list", "HEAD", `^${first}`)));
-  for (const one of [merged, ...lines(git("rev-list", "--ancestry-path", `${merged}..HEAD`))])
-    old.delete(one);
-  const all = [...new Set(seen)].filter((one) => old.has(one));
-  const newest = lines(git("merge-base", "--independent", first, ...all));
-  return [...all, first].filter((one) => newest.includes(one));
-};
-
-// Test files as every runner here names them. The vendored repos' never run, and .github/scripts' run
-// under `node --test`, in check:changed, when they change.
-/** Upstream's stories (`apps/server/stories/`) are tests too: their package's `test` script runs them. */
-const isTestFile = (path: string): boolean =>
-  /\.(?:test|spec|story)\.[cm]?[jt]sx?$/.test(path) && !/^(?:\.repos|\.github)\//.test(path);
 const filesAt = (ref: string): string[] =>
   lines(git("-c", "core.quotePath=false", "ls-tree", "-r", "--name-only", ref));
 /** How the fork's patch to each file differs across the merge; a file whose patch is the same is left out. */
@@ -195,167 +148,6 @@ const patchOf = (from: string, to: string): Patch => ({
     line.startsWith("-\t-\t") ? [line.slice(4)] : [],
   ),
 });
-const treeOf = (ref: string): Files =>
-  new Map(
-    git("ls-tree", "-r", "-z", ref)
-      .split("\0")
-      .filter((entry) => entry !== "")
-      .map((entry) => {
-        const at = entry.indexOf("\t");
-        return [entry.slice(at + 1), entry.slice(0, at)] as const;
-      }),
-  );
-const trees = new Map<string, Files>();
-/** `treeOf`, read once: no commit changes, and verify makes none. */
-const treeAt = (ref: string): Files => {
-  const tree = trees.get(ref) ?? treeOf(ref);
-  trees.set(ref, tree);
-  return tree;
-};
-// The tree says whether a file is there, so that a git that fails stops the tool, and reads as no answer.
-const blob = (ref: string, path: string): string | null => treeAt(ref).get(path) ?? null;
-const textAt = (ref: string, path: string): string | null =>
-  treeAt(ref).has(path) ? git("show", `${ref}:${path}`) : null;
-const sideOf = (base: string, ref: string): Side => {
-  const moved = lines(
-    git("-c", "core.quotePath=false", "diff", "-M", "--diff-filter=R", "--name-status", base, ref),
-  ).map((line) => {
-    const [, from = "", to = ""] = line.split("\t");
-    return [from, to] as const;
-  });
-  return {
-    files: treeAt(ref),
-    changed: lines(git("-c", "core.quotePath=false", ...DIFF, "--name-only", base, ref)),
-    moved: new Map(moved),
-    movedFrom: new Map(moved.map(([from, to]) => [to, from])),
-  };
-};
-/** What HEAD is held to: `before` is the fork's side and `target` upstream's, or the two of one merge. */
-interface Held {
-  readonly before: string;
-  readonly target: string;
-  /** Where the two are compared: HEAD, or that merge, of which only what HEAD still lacks is lost. */
-  readonly at: string;
-  /** git's own merge of the two, and the files it stopped on. */
-  readonly merge: { readonly tree: string; readonly conflicts: ReadonlyArray<string> };
-  /** How its lines begin, and what they call the edits of the two. */
-  readonly said: string;
-  readonly edits: {
-    readonly before: string;
-    /** Left out where nothing but `before`'s is asked for: no file, no test, no edit of the target's. */
-    readonly target?: string;
-  };
-}
-/**
- * What was lost at `held.at` while git said nothing, and HEAD still lacks, a problem for each kind.
- * What is in `named` is left out, and what it names goes in. `landed` is the old head.
- */
-const lossProblems = (
-  held: Held,
-  landed: string,
-  dropped: Dropped,
-  named: Set<string>,
-): string[] => {
-  const { before, target, edits } = held;
-  const base = git("merge-base", before, target);
-  const [fork, upstream] = [sideOf(base, before), sideOf(base, target)];
-  const now = treeAt(held.at);
-  const [atHead, { moved }] = [treeAt("HEAD"), sideOf(held.at, "HEAD")];
-  const since = (file: string) => moved.get(file) ?? file;
-  const merged = treeAt(held.merge.tree);
-  const { gone, forks, upstreams } = filesLost({
-    base: treeAt(base),
-    fork,
-    upstream,
-    head: now,
-    merged,
-    conflicts: held.merge.conflicts,
-  });
-  // What the old head changed or took away since this merge is asked of the old head's own copy.
-  const from = git("merge-base", landed, before);
-  const landing = sideOf(from, landed);
-  const isLandedSince = (file: string) =>
-    treeAt(from).has(file) &&
-    treeAt(from).get(file) !== landing.files.get(landing.moved.get(file) ?? file);
-  // What git's own merge took away was one side's choice, though the one base above does not show it.
-  // But a file that git moved, as with a folder the other side renamed, is not taken away.
-  const placed = new Set(
-    [...merged].flatMap(([path, entry]) =>
-      fork.files.has(path) || upstream.files.has(path) ? [] : [entry],
-    ),
-  );
-  const isGitsOwn = (file: string) =>
-    !merged.has(file) && !placed.has(fork.files.get(file) ?? upstream.files.get(file) ?? "");
-  // A file that changed since then is not as that merge left it, and nothing whole is asked of it.
-  const paths = (files: ReadonlyArray<string>, what: string) =>
-    [...new Set(files)]
-      .filter(
-        (file) =>
-          atHead.get(since(file)) === now.get(file) &&
-          !isLandedSince(file) &&
-          !dropped.path(file, what),
-      )
-      .toSorted();
-  const had = new Set(named);
-  const fresh = (items: ReadonlyArray<string>) => items.filter((item) => !had.has(item));
-  const problem = (items: ReadonlyArray<string>, what: string) => {
-    for (const item of items) named.add(item);
-    return items.length === 0 ? [] : [`${held.said}${what}:${todo(items)}`];
-  };
-  const lostEdits = problem(
-    fresh(paths(forks, `${edits.before} is gone`)),
-    `${edits.before} to these is gone, whole (or a file it had removed is back): put it back, or name the file with --dropped <path>`,
-  );
-  if (edits.target === undefined) return lostEdits;
-  const titles = new Set([
-    ...lines(git("-c", "core.quotePath=false", ...DIFF, "--name-only", target, held.at)),
-    ...fork.changed.map((path) => nowAt(path, now, upstream)),
-  ])
-    .values()
-    .filter((file) => isTestFile(file) && now.has(file))
-    .flatMap((file) => {
-      // Either side can have moved it: each has it at a path of its own.
-      const old = upstream.movedFrom.get(file) ?? fork.movedFrom.get(file) ?? file;
-      const lostAt = (ref: string, path: string) =>
-        titlesLost({
-          base: textAt(base, old),
-          before: textAt(before, fork.moved.get(old) ?? old),
-          target: textAt(target, upstream.moved.get(old) ?? old),
-          head: textAt(ref, path),
-        });
-      const titlesAt = (ref: string, path: string) => testTitles(textAt(ref, path) ?? "");
-      const meant = [
-        ...(merged.has(file) ? lostAt(held.merge.tree, file) : []),
-        ...lost(titlesAt(from, old), titlesAt(landed, landing.moved.get(old) ?? old)),
-      ];
-      return lost(inBoth(lostAt(held.at, file), lostAt("HEAD", since(file))), meant)
-        .filter((title) => !dropped.title(file, title, "the test is gone"))
-        .map((title) => `${file}::${title}`);
-    })
-    .toArray();
-  const lostFiles = fresh(
-    paths(
-      gone.filter((file) => !isGitsOwn(file)),
-      "the file is gone",
-    ),
-  );
-  return [
-    ...problem(
-      lostFiles,
-      `${lostFiles.length} files of upstream's or the fork's are gone; name each one meant to go with --dropped <path>`,
-    ),
-    ...lostEdits,
-    ...problem(
-      fresh(paths(upstreams, `${edits.target} is gone`)),
-      `${edits.target} to these is gone, whole (or a file it removed is still here): take it in, or name the file with --dropped <path>`,
-    ),
-    ...problem(
-      fresh(titles),
-      "tests of upstream's or the fork's are gone: put each back, or name it with --dropped '<path>::<test>'",
-    ),
-  ];
-};
-
 const acceptedReport = ({ accepted }: Dropped): string =>
   accepted().length === 0
     ? ""
@@ -375,7 +167,12 @@ export const verifyMerge = async (options: {
   const { target, targetSha, merged } = options;
   const head = git("rev-parse", "HEAD");
   const first = git("rev-parse", `${merged}^1`);
-  const [before = first, ...others] = oldHeads(merged, first);
+  // The old head: fork/main, at origin or else here, where it has more than that merge found. Once the
+  // upgrade is on it, it is none.
+  const landed = ["refs/remotes/origin/fork/main", "refs/heads/fork/main"]
+    .flatMap((ref) => lines(gitTry("rev-parse", "--verify", "--quiet", ref) ?? ""))
+    .find((one) => !isIn(one, first));
+  const before = landed === undefined || isIn(merged, landed) ? first : landed;
   const base = git("merge-base", before, targetSha);
   const dropped = droppedBy(options.dropped);
   cleanUpOnExit();
@@ -402,43 +199,11 @@ export const verifyMerge = async (options: {
     );
 
   console.log(`\n== What the merge of ${target} left to read`);
-  const { solved, byGit, left, tree, held, landed } = await withDrivers(async (drivers) => {
+  const { solved, byGit, left, tree, merges } = await withDrivers(async (drivers) => {
     const conflicts = await conflictsOf(first, targetSha, drivers);
     if (drivers.without !== null)
       console.log(`${drivers.without}, so what it solved alone is not marked.`);
-    const heldTo = async (its: Omit<Held, "merge">): Promise<Held> => {
-      const { plain, byGit } = await conflictsOf(its.before, its.target, drivers);
-      return { ...its, merge: { tree: plain, conflicts: byGit } };
-    };
-    // Two old heads count as one: git's own merge of them, a commit that no branch gets.
-    let landed = before;
-    for (const other of others) {
-      const { plain } = await conflictsOf(landed, other, drivers);
-      const by = ["-c", "user.name=verify", "-c", "user.email=verify@localhost"];
-      landed = git(...by, "commit-tree", plain, "-p", landed, "-p", other, "-m", "the old heads");
-    }
-    const [its, forks] = [{ before: landed, at: "HEAD", said: "" }, "the fork's edit"];
-    const held = [
-      await heldTo({
-        ...its,
-        target: targetSha,
-        edits: { before: forks, target: "upstream's change" },
-      }),
-    ];
-    // What landed after the target's merge is an edit of its own beside what that had.
-    if (landed !== first)
-      held.push(await heldTo({ ...its, target: merged, edits: { before: forks } }));
-    for (const { merge, ours, theirs } of mergesOn(merged))
-      held.push(
-        await heldTo({
-          before: theirs,
-          target: ours,
-          at: merge,
-          said: `lost since the merge ${merge.slice(0, 11)} of ${theirs.slice(0, 11)}: `,
-          edits: { before: "its edit", target: "the edit made here before it" },
-        }),
-      );
-    return { ...conflicts, held, landed };
+    return { ...conflicts, merges: await mergesFrom(merged, drivers) };
   });
   /** Settled by mergiraf, and in the merge commit as it left it. */
   const byMergiraf = (name: string) =>
@@ -488,10 +253,6 @@ export const verifyMerge = async (options: {
     console.log(
       `- fork/main moved on to ${before.slice(0, 11)} before the upgrade was on it: that is the old head below.`,
     );
-  for (const other of others)
-    console.log(
-      `- ${other.slice(0, 11)} is an old head too, and ${before.slice(0, 11)} lacks it: HEAD is held to the files, edits and test titles of both, but what ran at ${other.slice(0, 11)} alone is not compared.`,
-    );
   const fork = patchOf(base, before);
   const forkNow = patchOf(targetSha, "HEAD");
   const changed = patchChanges(fork.text, forkNow.text);
@@ -527,10 +288,9 @@ export const verifyMerge = async (options: {
   // scripts/fork/watch.ts belongs here once it exists: what upstream changed under each fork feature,
   // where an entry without an agent's verdict is a problem like the others.
 
-  const { movedFrom } = sideOf(base, targetSha);
+  const { movedFrom } = movesOf(base, targetSha);
   const oldPath = (file: string) => movedFrom.get(file) ?? file;
-  const named = new Set<string>();
-  for (const one of held) problems.push(...lossProblems(one, landed, dropped, named));
+  problems.push(...lossProblems(merges, target, dropped));
   for (const { file, within, guards } of MUST_RUN)
     if (!(textAt("HEAD", file) ?? "").includes(`describe("${within}"`))
       problems.push(`${file} has no describe("${within}"); it guards against ${guards}`);
