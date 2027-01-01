@@ -349,7 +349,6 @@ describe("verify fails on what a merge lost, before the suite", () => {
 describe("verify asks of every file whether a side's change is gone whole, whoever settled it", () => {
   const own = "export const own = 1;\n";
   const numbers = (first: string, last: string) => `${first}\n2\n3\n4\n${last}\n`;
-  const OLDER = "a commit after the merge put these back to an older copy";
   /** The problem that starts with `what`, with the files it lists. */
   const named = (out: string, what: string): string[] =>
     [
@@ -372,9 +371,10 @@ describe("verify asks of every file whether a side's change is gone whole, whoev
         expect(status, out).toBe(1);
         // early.ts is as the fork had it too, which already held upstream's change.
         const back = ["a.ts", "both.ts", "clean.ts", "ours-to.ts", "theirs-to.ts"];
-        expect(named(out, OLDER)).toEqual(back);
-        expect(named(out, "upstream's change to these is gone")).toEqual(wrong);
-        const gone = [...back, ...wrong];
+        const gone = [...back, ...wrong].toSorted();
+        expect(named(out, "upstream's change to these is gone")).toEqual(gone);
+        // The common base's copy has the fork's edit no more than upstream's.
+        expect(named(out, "the fork's edit to these is gone")).toEqual(["both.ts"]);
         const accepted = verify(gone.flatMap((file) => ["--dropped", file]));
         expect(accepted.status, accepted.out).toBe(0);
       },
@@ -424,7 +424,7 @@ describe("verify asks of every file whether a side's change is gone whole, whoev
         const { status, out } = verify([]);
         expect(status, out).toBe(1);
         const back = ["again.ts", "options.ts", "quiet.ts", "theirs-to.ts"];
-        expect(named(out, OLDER)).toEqual(back);
+        expect(named(out, "the fork's edit to these is gone")).toEqual(back);
         expect(named(out, "one side removed these and the other changed")).toEqual(["removed.ts"]);
         const gone = [...back, "removed.ts"];
         expect(out).not.toContain("upstream's change to these is gone");
@@ -729,7 +729,11 @@ describe("verify fails on a test that stopped running", () => {
         // The control: this one never ran a test, so nothing of it is lost.
         expect(failed).not.toContain(theirs);
       },
-      { upstream: { [mended]: breaks, [theirs]: breaks }, fork: { [mended]: starts } },
+      {
+        upstream: { [mended]: breaks, [theirs]: breaks },
+        // With a line of its own, or the commit would take the whole edit back, which stops it sooner.
+        fork: { [mended]: `${starts}// Mended.\n` },
+      },
     );
   });
   it("names an upstream row that a resolution to the fork's table left out", () => {

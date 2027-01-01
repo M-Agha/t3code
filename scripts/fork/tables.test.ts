@@ -4,51 +4,84 @@
 // stands in a list with its reason, and the list is held to: a combination more or less fails.
 import { describe, expect, it } from "vite-plus/test";
 
-import { editsGone, titlesLost } from "./losses.ts";
+import { lostNames, testTitles } from "./losses.ts";
 import type { FileRun } from "./report.ts";
 import { lostFixes, stoppedTests } from "./stopped.ts";
 import { joinRuns, sortFailures, type Elsewhere, type Report } from "./suite.ts";
+import { mergedRepo } from "./testing.ts";
 
-describe("the copies of a file git stopped on, at the base, both sides and the merge commit", () => {
-  /** `base ours theirs now`: letters are copies that differ, "-" is no file. */
-  const SILENT = [
-    {
-      why: "The merge commit has a copy no one had, as after any resolution by hand. What it holds of a change only a reader can say; it is in verify's list of files whose fork patch changed.",
-      at: [
-        ["- A A B, ours", "- A A B, theirs", "- A B C, ours", "- A B C, theirs"],
-        ["A A B C, theirs", "A B A C, ours", "A B B C, ours", "A B B C, theirs"],
-        ["A B C D, ours", "A B C D, theirs"],
-      ].flat(),
-    },
-  ];
+describe("a file at the base, at both sides of the target's merge and at HEAD", () => {
   const NONE = "-";
-  /** The four with their copies renamed in the order they come in: one line stands for all its like. */
-  const shape = (copies: ReadonlyArray<string>): string => {
-    const seen = [...new Set(copies)].filter((copy) => copy !== NONE);
-    return copies
-      .map((copy) => (copy === NONE ? NONE : "ABCD".charAt(seen.indexOf(copy))))
-      .join(" ");
-  };
-  it("names every change the merge commit has nothing of, and no other", () => {
-    const [silent, needless] = [new Set<string>(), new Set<string>()];
-    const copies = ["A", "B", "C"];
-    for (const base of [NONE, ...copies])
-      for (const ours of copies)
-        for (const theirs of copies)
-          for (const now of [...copies, "D"]) {
-            const named = editsGone({ base: base === NONE ? undefined : base, ours, theirs }, now);
-            const sides = { ours, theirs };
-            for (const side of ["ours", "theirs"] as const) {
-              const isLost = sides[side] !== base && sides[side] !== now;
-              const line = `${shape([base, ours, theirs, now])}, ${side}`;
-              if (isLost && !named.includes(side)) silent.add(line);
-              if (!isLost && named.includes(side)) needless.add(line);
-            }
-          }
-    const listed = SILENT.flatMap((one) => one.at);
-    expect([...silent].filter((one) => !listed.includes(one))).toEqual([]);
-    expect(listed.filter((one) => !silent.has(one))).toEqual([]);
-    expect([...needless]).toEqual([]);
+  /** `base fork upstream now`: letters are copies that differ, "-" is no file; one line for all its like. */
+  const shapes = (() => {
+    const all = new Set<string>();
+    for (const base of ["A", NONE])
+      for (const fork of ["A", "B", NONE])
+        for (const upstream of ["A", "B", "C", NONE])
+          for (const now of new Set([base, fork, upstream, "D", NONE]))
+            if ([base, fork, upstream].some((copy) => copy !== NONE))
+              all.add([base, fork, upstream, now].join(" "));
+    return [...all];
+  })();
+  const pathOf = (shape: string): string => `table/${shape.replaceAll(" ", "")}.txt`;
+  /** The files that have a copy at `point`; no two files share a line, or git would see a move. */
+  const at = (point: number): Record<string, string> =>
+    Object.fromEntries(
+      shapes.flatMap((shape) => {
+        const copy = shape.split(" ")[point] ?? NONE;
+        return copy === NONE ? [] : [[pathOf(shape), `${copy} of ${shape}\n`]];
+      }),
+    );
+  const without = (point: number): string[] =>
+    shapes.filter((shape) => shape.split(" ")[point] === NONE).map(pathOf);
+  const isQuestion = ([base, fork, upstream]: ReadonlyArray<string>): boolean =>
+    base !== NONE &&
+    (fork === NONE) !== (upstream === NONE) &&
+    (fork === NONE ? upstream : fork) !== base;
+  it("is asked about wherever HEAD lacks what a side did, but for a copy that no one had", () => {
+    const [base, fork, upstream, now] = [at(0), at(1), at(2), at(3)];
+    const drops = (point: number) => without(point).filter((path) => base[path] !== undefined);
+    const isOpen = (shape: string) => {
+      const [was, its, theirs] = shape.split(" ");
+      return its !== theirs && its !== was && theirs !== was;
+    };
+    mergedRepo(
+      ({ git, commit, write, verify }) => {
+        for (const path of shapes.filter(isOpen).map(pathOf)) {
+          const text = now[path];
+          if (text === undefined) git("rm", "-qf", "--ignore-unmatch", path);
+          else write(path, text);
+        }
+        git("add", "-A");
+        git("commit", "-q", "--no-edit");
+        for (const path of without(3)) git("rm", "-qf", "--ignore-unmatch", path);
+        commit("(fork) as it is now", now);
+        const { out } = verify([]);
+        const quick = out.slice(out.indexOf("== Quick checks"));
+        const named = new Set(
+          [...quick.matchAll(/^ {2}- \[ \] (table\/.+)$/gm)].map((one) => one[1]),
+        );
+        const wrong = shapes.filter((shape) => {
+          const [was = "", its = "", theirs = "", is = ""] = shape.split(" ");
+          const isLost = [its, theirs].some((side) => side !== was && side !== is);
+          const isKeptGone = its === was && theirs === was && is === NONE;
+          // What a copy no one had holds of a change only a reader can say; a removal it undoes.
+          const isMixed =
+            is === "D" && ![its, theirs].some((side) => side === NONE && side !== was);
+          const isAsked = isQuestion([was, its, theirs]) || ((isLost || isKeptGone) && !isMixed);
+          return isAsked !== named.has(pathOf(shape));
+        });
+        expect(wrong).toEqual([]);
+      },
+      {
+        upstream: base,
+        fork,
+        forkDrops: drops(1),
+        next: upstream,
+        nextDrops: drops(2),
+        leaves: shapes.filter(isOpen).map(pathOf),
+      },
+    );
   });
 });
 
@@ -113,11 +146,12 @@ const check = async (options: {
       return new Map(files.map(({ file }) => [file, run]));
     },
   });
-  const titles = titlesLost({
-    base: textAt("base"),
-    before: textAt("before"),
-    target: textAt("target"),
-    head: text("head"),
+  const titlesOf = (point: Point) => testTitles(textAt(point) ?? "");
+  const titles = lostNames({
+    base: titlesOf("base"),
+    before: titlesOf("before"),
+    target: titlesOf("target"),
+    head: testTitles(text("head")),
   });
   return {
     titles,

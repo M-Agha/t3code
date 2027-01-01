@@ -370,6 +370,7 @@ reasons are the ones they accepted.
 | `(fork) verify: the list of what passes in silence has a test named like a table's row again`         | Merging upstream, step 5      |
 | `(fork) verify: a merge changes only what git left open, and no later commit takes a thing away`      | Merging upstream, step 5      |
 | `(fork) verify: a plain commit is held to what came in alone, an open file to git's own copies`       | Merging upstream, step 5      |
+| `(fork) verify: what each side of a merge brought is asked for at HEAD, wherever the file is by now`  | Merging upstream, step 5      |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -6470,20 +6471,25 @@ it fails instead. The steps below are what the script encodes and what stays a p
      - A merge changes only the files git did not settle itself, or that stand as mergiraf left them;
        of any other, HEAD needs all that git's own merge had. Any other change is a commit after it, but for
        this file's line on the Nightly. So never fix something else in a merge commit.
-     - The files git did not settle are held to git's own copies of both sides, for what HEAD still lacks.
-       What a merge lost is asked for even where a later landing took it away too.
-     - One side removed a file and the other changed it: keep it or remove it, and name it with
-       `--dropped <path>` either way. Nothing else is asked about that file.
-     - From a merge on, a plain commit takes nothing away that came in from outside the upgrade: what the
-       old head, the target or a later landing brought. A file or a test of theirs that is gone is named, and
-       so is a file put back to an older copy, where a change of theirs goes with it. What the commit
-       edits otherwise is its own diff, for its reader: an edit taken out in part is not named. A test
-       that a merge left in a file twice is named once a commit removes one of the two: `--dropped`.
+     - What each side of each merge brought is at HEAD, wherever the file is by now: the old head and the
+       target bring all they have but for what the other took away, a later landing what it changed. A
+       file that is gone is named; so is a test, by its title; and a side's whole edit, when the file is as if that side
+       had never made it: the edit is undone in it, or it is the copy of a commit that lacks the side. A
+       file that a side removed and that is back is such an edit too, whatever its text.
+     - Only what landed excuses a loss, when it took the thing away itself. What a merge commit lacks of git's
+       own merge is asked for even then, until HEAD has it.
+     - One side removed a file and the other changed or moved it: keep it or remove it, and name it with
+       `--dropped <path>` either way. Those sides are asked nothing else about that file. What lands in it
+       later is asked for, by the path it has then; but one `--dropped <path>` takes every loss
+       in the file at that path, a later landing's too, and the list of what was accepted has a line for each.
    - **Left open,** what `verify` does not see:
      - The upgrade's own work: a commit may take it back unnamed, whatever landed beside it.
+     - An edit that is gone in part, or that another edit of the same lines replaced. So of a landing of two commits
+       that both changed a file, going back to the first is not named.
+     - A branch that has the target's merge brings no removals: a file or a test that it took away, or a landing
+       on an upgrade that was pushed, may come back unnamed.
      - A branch cut from before the target's merge reads as what landed: what its own commits take away
        is not named.
-     - In a file git did not settle, an edit that went whole is not named once a later commit changed the file.
      - Once the upgrade is on origin, what ran only at a head that landed meanwhile is not compared.
      - The runs look for the target's copy of a test file at HEAD's path: a table's row lost in a file
        that the fork had moved is not seen.

@@ -34,7 +34,7 @@ describe("what a person reads", () => {
     const doc = "one\n`a.ts` is the seam\n";
     const report = previewReport(
       merge,
-      { byGit: ["a.ts", "b.ts"], left: ["a.ts"], solved: ["b.ts"] },
+      { byGit: ["a.ts", "b.ts"], left: ["a.ts"], solved: ["b.ts"], tree: "", plain: "" },
       doc,
       null,
     );
@@ -44,7 +44,7 @@ describe("what a person reads", () => {
     expect(report).toContain("- a.ts (FORK.md:2)");
     expect(report).toContain("- b.ts (FORK.md does not name it)");
     expect(report).not.toContain("git's own merge");
-    const none = { byGit: [], left: [], solved: [] };
+    const none = { byGit: [], left: [], solved: [], tree: "", plain: "" };
     expect(previewReport(merge, none, doc, null)).toMatch(/: no conflict\.$/);
     const plain = previewReport(
       merge,

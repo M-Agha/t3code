@@ -1,7 +1,6 @@
 // What an upgrade can lose while git and every check stay quiet: a test's name, a test that no longer
 // runs, a file, one side's edit. Each fails `verify` until `--dropped` names it as meant to go.
 import { escapeRegExp } from "./git.ts";
-import type { Stages } from "./merge.ts";
 import type { FileRun } from "./report.ts";
 
 /** What `before` has that `after` lacks, counted: two tests of one name need two matches. */
@@ -30,16 +29,15 @@ export interface Sides<A> {
   readonly target: A;
   readonly head: A;
 }
-/** What HEAD lacks of what both sides have, or of what one has and the other had not taken away. */
-export const lostNames = ({
-  base,
-  before,
-  target,
-  head,
-}: Sides<ReadonlyArray<string>>): string[] => {
-  const kept = union(lost(target, lost(base, before)), lost(before, lost(base, target)));
-  return lost(union(kept, inBoth(before, target)), head);
-};
+/** What a side has to bring to a merge: all it has, but for what the other side took away. */
+export const broughtNames = (
+  base: ReadonlyArray<string>,
+  its: ReadonlyArray<string>,
+  other: ReadonlyArray<string>,
+): string[] => union(lost(its, lost(base, other)), inBoth(its, other));
+/** What HEAD lacks of what either side has to bring. */
+export const lostNames = ({ base, before, target, head }: Sides<ReadonlyArray<string>>): string[] =>
+  lost(union(broughtNames(base, target, before), broughtNames(base, before, target)), head);
 
 /**
  * The names a test file gives its tests, read as text: `it("…")`, `test.each(…)("…")`,
@@ -52,31 +50,6 @@ export const testTitles = (source: string): string[] =>
       /(?<![.\w$])(?:it|test|\w+It|it[A-Z]\w*)(?:\.(?!layer\b)\w+)*(?:\((?:[^()]|\([^()]*\))*\))?\(\s*(["'`])((?:\\.|(?!\1)[^\\])*)\1/g,
     ),
   ].map((match) => match[2] ?? "");
-
-/** The titles HEAD's text of a test file lacks; null where a commit has no such file. */
-export const titlesLost = (texts: Sides<string | null>): string[] => {
-  const names = (text: string | null) => testTitles(text ?? "");
-  return lostNames({
-    base: names(texts.base),
-    before: names(texts.before),
-    target: names(texts.target),
-    head: names(texts.head),
-  });
-};
-
-/**
- * The sides whose whole edit is gone from a file git stopped on: the other side's copy stands there, or
- * the base's. Each copy is an id, or undefined where there is none.
- */
-export const editsGone = (copies: Stages, now: string | undefined): Array<"ours" | "theirs"> => {
-  const { base, ours, theirs } = copies;
-  const isGone = (own?: string, other?: string) =>
-    own !== undefined && own !== base && own !== now && (now === other || now === base);
-  return [
-    ...(isGone(ours, theirs) ? ["ours" as const] : []),
-    ...(isGone(theirs, ours) ? ["theirs" as const] : []),
-  ];
-};
 
 /** The names of the tests that ran, each as often as it did in one run. */
 export const ran = (run: FileRun | null | undefined): string[] => [

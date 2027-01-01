@@ -143,17 +143,9 @@ export const withDrivers = async <A>(body: (drivers: Drivers) => Promise<A>): Pr
     NodeFS.rmSync(dir, { recursive: true, force: true });
   }
 };
-/** The copies git had of a file it stopped on, each as `<mode> <type> <object>`; a side without it has none. */
-export interface Stages {
-  readonly base?: string | undefined;
-  readonly ours?: string | undefined;
-  readonly theirs?: string | undefined;
-}
 interface Trial {
   readonly tree: string;
   readonly conflicted: ReadonlyArray<string>;
-  /** By the paths of `conflicted`, which are git's own: a file it moved aside has `~<side>` in its. */
-  readonly stages: ReadonlyMap<string, Stages>;
 }
 /**
  * A merge of `theirs` into `ours` in git's object store alone: no checkout, index or ref is touched.
@@ -172,6 +164,7 @@ const trial = (
         ...options,
         "merge-tree",
         "--write-tree",
+        "--name-only",
         "--no-messages",
         "-z",
         ...(base === null ? [] : [`--merge-base=${base}`]),
@@ -193,27 +186,17 @@ const trial = (
         reject(new Error(`git merge-tree ${ours} ${theirs} failed: ${why}`));
         return;
       }
-      const [tree = "", ...entries] = Buffer.concat(out)
+      const [tree = "", ...conflicted] = Buffer.concat(out)
         .toString()
         .split("\0")
         .filter((part) => part !== "");
-      const stages = new Map<string, Stages>();
-      for (const entry of entries) {
-        const at = entry.indexOf("\t");
-        const [mode = "", object = "", stage = ""] = entry.slice(0, at).split(" ");
-        const side = stage === "1" ? "base" : stage === "2" ? "ours" : "theirs";
-        const copy = `${mode} ${mode === "160000" ? "commit" : "blob"} ${object}`;
-        const path = entry.slice(at + 1);
-        stages.set(path, { ...stages.get(path), [side]: copy });
-      }
-      resolve({ tree, conflicted: [...stages.keys()], stages });
+      resolve({ tree, conflicted });
     });
   });
 
 export interface Conflicts {
   /** Files git alone leaves in conflict. */
   readonly byGit: ReadonlyArray<string>;
-  readonly stages: ReadonlyMap<string, Stages>;
   /** Files left for a person: with mergiraf when it runs, else the same as `byGit`. */
   readonly left: ReadonlyArray<string>;
   /**
@@ -239,7 +222,6 @@ export const conflictsOf = async (
   if (structured === null)
     return {
       byGit: plain.conflicted,
-      stages: plain.stages,
       left: plain.conflicted,
       solved: [],
       tree: plain.tree,
@@ -251,7 +233,6 @@ export const conflictsOf = async (
   const left = new Set(structured.conflicted);
   return {
     byGit: plain.conflicted,
-    stages: plain.stages,
     left: structured.conflicted,
     solved: [...new Set([...plain.conflicted, ...differs])]
       .filter((path) => !left.has(path))
@@ -310,7 +291,7 @@ export const withSeam = (doc: string, path: string): string => {
 /** `preview`'s report. Its first line stands alone, for a question that quotes it. */
 export const previewReport = (
   merge: { readonly ours: string; readonly theirs: string; readonly commits: number },
-  { byGit, left, solved }: Pick<Conflicts, "byGit" | "left" | "solved">,
+  { byGit, left, solved }: Conflicts,
   doc: string,
   without: string | null,
 ): string => {
