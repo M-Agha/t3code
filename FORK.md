@@ -372,6 +372,7 @@ reasons are the ones they accepted.
 | `(fork) verify: a plain commit is held to what came in alone, an open file to git's own copies`       | Merging upstream, step 5      |
 | `(fork) verify: what each side of a merge brought is asked for at HEAD, wherever the file is by now`  | Merging upstream, step 5      |
 | `(fork) verify: one merge of the target, then plain commits; any other history is refused`            | Merging upstream, step 5      |
+| `(fork) verify: the way out is one recipe, and a file has one place in git's merge`                   | Merging upstream, step 5      |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -6439,12 +6440,11 @@ it fails instead. The steps below are what the script encodes and what stays a p
      fork's tool inside the other tool's `.annotate(...)` chain still parses (ASI) and silently
      drops that tool's last annotation. `AgentContextBudget.test.ts` caught it in the 5024 rebase.
    - **An upstream commit that rewrites thousands of files by script** (6800's #64051: 4184 files'
-     imports) goes in as three merges, not one: its parent; then the commit itself, taken with
-     `git merge -s ours` and followed by a commit that puts the fork's tree through the same rewrite;
-     then the target with `merge`. `verify` judges the last alone. _Not tried yet:_ 6800 did the same in three rebases. Prove the
-     rewrite first: on upstream's files before that commit it must give upstream's files after it. A
-     direct merge stops only where a changed line conflicts, so fork files the commit never touched
-     keep the old form until the typecheck.
+     imports): put the fork's tree through the same rewrite in a plain commit on `fork/main` first, then run
+     `merge`. Both sides have the rewrite then, so git stops only where they differ otherwise, and fork
+     files that commit never touched have the new form too. The commit alone need not build, so push it
+     with the upgrade, not before. _Not tried yet:_ 6800 did it in three rebases. Prove the rewrite
+     first: on upstream's files before that commit it must give upstream's files after it.
    - A fix is a commit of its own after the merge, never folded into the commit that wrote the code.
      `git log -S '<text>'` does not see a line changed inside a merge commit: add `--remerge-diff`.
      `git blame` names the merge.
@@ -6467,12 +6467,14 @@ it fails instead. The steps below are what the script encodes and what stays a p
      asks too often rather than too seldom: a change you made on purpose can be on its lists.
    - **One merge, and plain commits after it.** `verify` judges an upgrade that is one merge of the target
      into what `fork/main` was, and refuses any other before it asks anything: a second merge after that
-     one, the target merged with another head or the other way round, and one that lacks a commit of
-     `fork/main`. So when something landed meanwhile, do not merge it in: make the upgrade anew, as the
-     refusal says for the case at hand. On today's `fork/main`, run `merge --target <tag>` again (not where
-     the upgrade was pushed: `fork/main` has the target then), and bring the fixes with
-     `git cherry-pick --no-merges <old merge>..<old HEAD> ^fork/main`. rerere fills in the conflicts it
-     knows; `git show --remerge-diff <old merge>` shows each answer.
+     one, one before it that origin's `fork/main` does not have (an upgrade on top of one that never
+     passed), the target merged with another head or the other way round, and one that lacks a commit of
+     `fork/main`. So when something landed meanwhile, do not merge it in: make the upgrade anew with the
+     five commands the refusal prints, which are the same for every case. They keep both old ends by name,
+     run `merge` on origin's `fork/main` and bring every plain commit over. rerere fills in the conflicts
+     it knows; `git show --remerge-diff <old merge>` shows each answer, and what else that merge commit
+     held is brought over by hand. Where origin's `fork/main` itself has such a second merge, the commands
+     end in the same refusal. Nothing here makes that history: all but the upgrade lands by fast-forward.
    - **What each commit may do,** up to HEAD (`scripts/fork/merges.ts`):
      - The merge changes only the files git did not settle itself, or that stand as mergiraf left them;
        of any other, HEAD needs all that git's own merge had. Any other change is a commit after it, but for
@@ -6480,8 +6482,8 @@ it fails instead. The steps below are what the script encodes and what stays a p
      - What the old head (the merge's first parent) and the target have is at HEAD, wherever the file is
        by now, but for what the other took away. A file that is gone is named; so is a test, by its title;
        and a side's whole edit, when the file is as if that side had never made it: the edit is undone in
-       it, or it is the other side's copy. A file that a side removed or moved and that is back at its old
-       place is such an edit too, whatever its text.
+       it, or it is the other side's copy. A file that a side removed and that is back, or moved, and
+       that stands at its old place beside the new one, is such an edit too, whatever its text.
      - One side removed a file and the other changed or moved it: keep it or remove it, and name it with
        `--dropped <path>` either way. Nothing else is asked about that file. One `--dropped <path>` takes
        every loss in the file at that path, and the list of what was accepted has a line for each.
@@ -6495,6 +6497,11 @@ it fails instead. The steps below are what the script encodes and what stays a p
      - The runs look for the target's copy of a test file at HEAD's path: a table's row lost in a file
        that the fork had moved is not seen.
      - `--dropped <old path>` of a fork test file that got another name accepts any test lost in it.
+     - A file that a commit after the merge emptied: it is there, and neither side's copy.
+     - A file that one commit removed while another added one of the same text elsewhere: git calls that a
+       move, so nothing is named.
+     - Asked in vain: where upstream renamed a folder and has a new file at the place where git put the
+       fork's, the fork's is named as gone, also when its lines are in the file that stands there.
    - **What to read.** Each conflicted file and any other in the merge commit, and how it was
      settled (by hand, by mergiraf alone, one side's whole); then each file whose fork patch differs
      before and after the merge, in the merge or in a commit after it. Read each with the commands

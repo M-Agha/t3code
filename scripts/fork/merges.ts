@@ -103,9 +103,7 @@ const filesOf = (base: string, ours: string, target: string): File[] => {
     return { ref, edit, path, copy: treeAt(ref).get(path) };
   };
   const added = [ours, target].flatMap((ref) =>
-    [...treeAt(ref).keys()].filter(
-      (path) => !atBase.has(path) && !movesOf(base, ref).movedFrom.has(path),
-    ),
+    [...treeAt(ref).keys()].filter((path) => !movesOf(base, ref).movedFrom.has(path)),
   );
   return [...new Set([...atBase.keys(), ...added])].map((was) => ({
     was,
@@ -148,22 +146,22 @@ export const lossProblems = (
   for (const { was, before, sides } of filesOf(base, ours, theirs)) {
     const isSame = ({ path, copy }: Copy) => copy === before && path === was;
     const isRemoved = before !== undefined && sides.some(({ copy }) => copy === undefined);
-    // Where git's own merge has each side's, as it moves a file along with its folder. From there it
-    // goes by what the merge commit moved, and then by what the commits since did.
-    const paths = new Set(
-      sides
-        .filter(({ copy }) => copy !== undefined)
-        .map(({ ref, path }) => movesOf(ref, plain).moved.get(path) ?? path),
-    );
-    const gits = [...paths].filter((path) => atGits.has(path));
+    // Where git's own merge has it: at a side's own path, else where it moved a side's along with its
+    // folder. A path of neither kind stays as it is: of two new files at one place git makes a conflict,
+    // and pairs no move for the one that came there from a folder. From there the file goes by what the
+    // merge commit moved, and then by what the commits since did.
+    const copies = sides.filter(({ copy }) => copy !== undefined);
+    const own = copies.map(({ path }) => path).filter((path) => atGits.has(path));
+    const gits =
+      own.length > 0
+        ? own
+        : copies.map(({ ref, path }) => movesOf(ref, plain).moved.get(path) ?? path);
     const places = gits
       .map((path) => byHand.moved.get(path) ?? path)
       .map((path) => since.get(path) ?? path)
       .filter((path) => atHead.has(path));
     // As a commit can have it: git sets a file aside where a folder is in its way.
-    const names = (gits.length > 0 ? gits : [...paths]).map((path) =>
-      path.replace(/~[0-9a-f]{40}(?:_\d+)?$/, ""),
-    );
+    const names = gits.map((path) => path.replace(/~[0-9a-f]{40}$/, ""));
 
     // Either answer to these loses something, so it is one question, and nothing else is asked.
     if (isRemoved && !sides.every((side) => side.copy === undefined || isSame(side))) {
@@ -183,15 +181,17 @@ export const lossProblems = (
     // name is no longer one: it is gone too.
     const isTest = sides
       .filter((side) => !isSame(side) || sides.every(isSame))
-      .some(({ path, copy }) => copy !== undefined && isTestFile(path));
-    if (!places.some((path) => isTestFile(path) || !isTest)) {
+      .some(({ path }) => isTestFile(path));
+    const place = places.find((path) => isTestFile(path) || !isTest);
+    if (place === undefined) {
       gone.push(...names);
       continue;
     }
-    // git's own text of both sides has all that they brought.
-    if (gits.some((at) => !open.has(at) && atGits.get(at) === atHead.get(at))) continue;
+    // git's own text of both sides has all that they brought. Reading them all anyway names nothing more on
+    // a real upgrade, and takes 100 seconds instead of one.
+    if (gits.every((path) => !open.has(path) && atGits.get(path) === atHead.get(path))) continue;
 
-    const copies = places.map((path) => atHead.get(path));
+    const now = places.map((path) => atHead.get(path));
     const [forks, upstreams] = sides;
     for (const [its, other] of [
       [forks, upstreams],
@@ -200,18 +200,17 @@ export const lossProblems = (
       if (
         its.copy !== before &&
         !GENERATED.includes(its.path) &&
-        !copies.some((here) => isBack(its.copy, before, here)) &&
-        copies.some((here) => here === other.copy || isBack(before, its.copy, here))
+        !now.some((here) => isBack(its.copy, before, here)) &&
+        now.some((here) => here === other.copy || isBack(before, its.copy, here))
       )
-        edits.push({ edit: its.edit, file: places[0] ?? was });
+        edits.push({ edit: its.edit, file: place });
     const lostTitles = lostNames({
       base: titlesIn(base, [was]),
       before: titlesIn(ours, [forks.path]),
       target: titlesIn(theirs, [upstreams.path]),
       head: titlesIn("HEAD", places),
     });
-    const file = places.find(isTestFile) ?? was;
-    titles.push(...lostTitles.map((title) => ({ file, title })));
+    titles.push(...lostTitles.map((title) => ({ file: place, title })));
   }
 
   // FORK.md names the Nightly that the fork sits on, and the merge moves that line.

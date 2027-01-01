@@ -2,7 +2,7 @@
 // What `verify` names as lost by the upgrade's merge and by the commits after it, in repos of their own: each case gives the whole list, so that a name too many fails it like one too few.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { fakeMergiraf, mergedRepo, NEW, OLD } from "./testing.ts";
 
@@ -54,8 +54,8 @@ type Repo = Parameters<Parameters<typeof mergedRepo>[0]>[0];
 interface Upgrade extends Repo {
   /** The target's merge with these files, without those; the upgrade then goes on, on a branch of its own. */
   readonly settle: (files?: Files, gone?: ReadonlyArray<string>) => void;
-  /** Makes the target's merge anew, on the old head with what `ready` commits on it. */
-  readonly again: (ready: () => void) => void;
+  /** Makes the target's merge anew, on the old head with what `ready` does to it; `stops` as it is told. */
+  readonly again: (ready: () => void, stops?: boolean) => void;
   /** A commit of the upgrade's own after the merge. */
   readonly later: (files?: Files, gone?: ReadonlyArray<string>) => void;
   /** What `verify` names, held to its exit code. */
@@ -82,15 +82,15 @@ const upgraded = (body: (repo: Upgrade) => void, more: Parameters<typeof mergedR
       body({
         ...repo,
         settle,
-        again: (ready) => {
+        again: (ready, stops = false) => {
           git("reset", "-q", "--hard", "HEAD^1");
           ready();
           git("switch", "-qC", "fork/main");
           const { status, out } = sync(["merge", "--target", NEW], {
             MERGIRAF: fakeMergiraf(repo.dir),
           });
-          expect(status, out).toBe(0);
-          settle();
+          expect(status, out).toBe(stops ? 1 : 0);
+          if (!stops) settle();
         },
         later: (files = {}, gone = []) => {
           put(files, gone);
@@ -608,6 +608,10 @@ describe("no plain commit takes a thing away", () => {
       git("mv", OFF, "pkgs/b/again.test.ts");
       later();
       expect(lost()).toEqual({});
+      // Neither side had changed this one.
+      git("mv", "pkgs/a/a.test.ts", "pkgs/a/a.disabled.ts");
+      later();
+      expect(lost()).toEqual({ gone: ["pkgs/a/a.test.ts"] });
     });
     // One side had switched it off: what the other changed in it runs nowhere, where it changed it.
     const [WAS, five] = ["pkgs/b/was.test.ts", ["one", "two", "three", "four", "five"]];
@@ -864,6 +868,114 @@ describe("what each side brought is asked for where the file is at HEAD", () => 
       },
     );
   });
+  it("finds a file that upstream split at its larger part, whichever part the fork's is more like", () => {
+    const [TO, PART, TEST, TEST_TO, TEST_PART] = [
+      "own/to.ts",
+      "own/part.ts",
+      "pkgs/b/x.test.ts",
+      "pkgs/b/to.test.ts",
+      "pkgs/b/part.test.ts",
+    ];
+    const cut = (text: string, ...ranges: ReadonlyArray<readonly [number, number]>) =>
+      ranges
+        .flatMap(([from, to]) => text.split("\n").slice(from, to))
+        .map((line) => `${line}\n`)
+        .join("");
+    const many = tests(...Array.from({ length: 99 }, (_, at) => `test ${at}`));
+    upgraded(
+      ({ git, settle, later, lost }) => {
+        const [both, bothTests] = [cut(long(), [0, 5]), cut(many, [0, 5])];
+        settle({ [TO]: both, [TEST_TO]: bothTests });
+        expect(git("diff", "-M", "--name-status", "HEAD^1", "HEAD", "--", X, TO, PART)).toContain(
+          `${X}\t${PART}`,
+        );
+        expect(lost()).toEqual({});
+        later({ [TO]: cut(long(), [0, 60]) });
+        expect(lost()).toEqual({ forks: [TO] });
+        later({}, [TO, TEST_TO]);
+        expect(lost()).toEqual({ gone: [TO, TEST_TO] });
+        // git had stopped on it, so the merge commit itself may be what removes it.
+        git(
+          "reset",
+          "-q",
+          "--hard",
+          git("commit-tree", "HEAD^{tree}", "-m", "the target", "-p", "HEAD~2^1", "-p", NEW),
+        );
+        expect(lost()).toEqual({ gone: [TO, TEST_TO] });
+      },
+      {
+        upstream: { [X]: long(), [TEST]: many },
+        fork: { [X]: cut(long(), [0, 5], [60, 99]), [TEST]: cut(many, [0, 5], [60, 99]) },
+        nextDrops: [X, TEST],
+        next: {
+          [TO]: cut(long(), [0, 60]),
+          [PART]: cut(long(), [60, 99]),
+          [TEST_TO]: cut(many, [0, 60]),
+          [TEST_PART]: cut(many, [60, 99]),
+        },
+        leaves: [TO, TEST_TO],
+      },
+    );
+  });
+  it.each([true, false])(
+    "names a file that the fork had moved as gone, with a file like upstream's next one beside it: %s",
+    (isBeside) => {
+      const [TO, next] = ["own/to.ts", long("line", [50, "next"])];
+      upgraded(
+        ({ later, lost }) => {
+          expect(lost()).toEqual({});
+          later({}, [TO]);
+          expect(lost()).toEqual({ gone: [TO] });
+        },
+        {
+          upstream: { [X]: long() },
+          forkDrops: [X],
+          fork: { [TO]: long(), ...(isBeside ? { "own/part.ts": next } : {}) },
+          next: { [X]: next },
+        },
+      );
+    },
+  );
+  it.each([true, false])(
+    "finds the fork's edit in a file that upstream moved, with git's merges told to see moves: %s",
+    (sees) => {
+      const TO = "own/to.ts";
+      upgraded(
+        ({ git, again, settle, later, lost }) => {
+          again(() => git("config", "merge.renames", String(sees)), !sees);
+          if (sees) later({ [TO]: long() });
+          // git stopped on the fork's copy at the old place, and has upstream's at the new one.
+          else settle({}, [X]);
+          expect(lost()).toEqual({ forks: [TO] });
+          later({ [TO]: long("line", [1, "fork"]) });
+          expect(lost()).toEqual({});
+        },
+        {
+          upstream: { [X]: long() },
+          fork: { [X]: long("line", [1, "fork"]) },
+          nextMoves: { [X]: TO },
+        },
+      );
+    },
+  );
+  it("names the fork's new file that git moved with its folder onto a new one of upstream's", () => {
+    const three = (at: string) =>
+      Object.fromEntries([1, 2, 3].map((one) => [`${at}/${one}.ts`, long(`word ${one}`)]));
+    upgraded(
+      ({ settle, lost }) => {
+        settle({ "now/x.ts": "upstream's\n" });
+        expect(lost()).toEqual({ gone: ["was/x.ts"] });
+        expect(lost("--dropped", "was/x.ts")).toEqual({});
+      },
+      {
+        upstream: three("was"),
+        fork: { "was/x.ts": "the fork's\n" },
+        nextDrops: Object.keys(three("was")),
+        next: { ...three("now"), "now/x.ts": "upstream's\n" },
+        leaves: ["now/x.ts"],
+      },
+    );
+  });
   const [THEIRS, OURS] = ["own/theirs.ts", "own/ours.ts"];
   it("finds either edit in a file that upstream and the fork had moved apart", () => {
     const both = long("word", [1, "fork"], [9, "upstream"]);
@@ -1054,49 +1166,153 @@ describe("verify takes one merge of the target into what fork/main was, and plai
       const { status, out } = repo.verify([]);
       expect(status, out).toBe(2);
       expect(out).toMatch(says);
-      expect(out).toContain("so make the upgrade anew: git switch fork/main; then ");
+      expect(out).toContain(". Make the upgrade anew; both old ends keep a name:\n  git branch ");
       expect(out).not.toContain("== ");
     });
   });
-  it("goes through once the upgrade is made anew as it says", () => {
-    landed(({ dir, git, commit, sync, verify, lost }) => {
-      const anew = () => {
-        const { status, out } = verify([]);
-        expect(status, out).toBe(2);
-        const steps = (out.split("make the upgrade anew: ")[1] ?? "").trim().split("; then ");
-        for (const step of steps) {
-          const [command = "", ...args] = step.split(" ");
-          if (command === "git") git(...args);
-          else {
-            const made = sync([command, ...args], { MERGIRAF: fakeMergiraf(dir) });
-            expect(made.status, made.out).toBe(0);
-          }
-        }
-        return steps;
-      };
-      /** A commit on origin's fork/main, after `at`. */
-      const lands = (at: string, name: string) => {
-        git("switch", "-q", "--detach", at);
-        commit(`(fork) lands ${name}`, { [`own/${name}.ts`]: `${name}\n` });
-        git("push", "-q", "origin", "HEAD:refs/heads/fork/main");
-        git("switch", "-q", "fork/main");
-      };
-      const since = () => git("log", "--format=%s", `${NEW}..HEAD`).split("\n");
-      const [fix, target] = ["(fork) after the merge", `(fork) merge upstream ${NEW}`];
-      const before = ["(fork) on fork/main", "(fork) its edits"];
-
-      merge(git, "fork/main");
-      expect(anew()).toContain(`merge --target ${NEW}`);
-      expect(since()).toEqual([fix, target, ...before]);
-      // fork/main here is the upgrade itself now, and another machine pushes.
-      lands("HEAD~2", "one");
-      expect(anew()).toContain(`merge --target ${NEW}`);
-      expect(since()).toEqual([fix, target, "(fork) lands one", ...before]);
-      // The upgrade was pushed without its fix.
-      lands("HEAD~1", "two");
-      expect(anew()).not.toContain(`merge --target ${NEW}`);
-      expect(since()).toEqual([fix, "(fork) lands two", target, "(fork) lands one", ...before]);
+  it("refuses an upgrade on top of a merge that origin's fork/main does not have, until it has it", () => {
+    upgraded(({ git, commit, again, verify, lost }) => {
+      git("switch", "-qc", "other", "HEAD^1");
+      commit("(fork) on other", { "own/other.ts": "other\n" });
+      git("switch", "-q", "upgrade/6952");
+      again(() => merge(git, "other"));
+      const { status, out } = verify([]);
+      expect(status, out).toBe(2);
+      expect(out).toContain(
+        `: ${git("rev-parse", "--short=11", "HEAD^1")} is a merge before that of`,
+      );
+      expect(out).not.toContain("== ");
+      git("push", "-q", "origin", "HEAD^1:refs/heads/fork/main");
       expect(lost()).toEqual({});
     });
   });
+  const TARGET = `(fork) merge upstream ${NEW}`;
+  const more = (name: string): Files => ({ [`own/${name}.ts`]: `${name}\n` });
+  /** What is done to the upgrade, and the subjects of what is there once it is made anew. */
+  const anew: ReadonlyArray<readonly [string, (repo: Upgrade) => void, ReadonlyArray<string>]> = [
+    [
+      "with a commit before the merge that an older fork/main lacks",
+      ({ git, commit, again }) => {
+        again(() => commit("(fork) prep", more("prep")));
+        commit("(fork) fix", more("fix"));
+        git("branch", "-qf", "fork/main", "HEAD~2^1");
+        lands(git, commit, "upgrade/6952");
+      },
+      ["fix", "prep", TARGET, "lands"],
+    ],
+    [
+      "on fork/main itself",
+      ({ git, commit }) => {
+        commit("(fork) fix", more("fix"));
+        git("switch", "-qC", "fork/main");
+        lands(git, commit, "fork/main");
+      },
+      ["fix", TARGET, "lands"],
+    ],
+    [
+      "whose target was merged beside another head",
+      ({ git, commit }) => {
+        const start = git("rev-parse", "HEAD^1");
+        git("switch", "-qc", "other", start);
+        commit("(fork) other", more("other"));
+        git("switch", "-q", "upgrade/6952");
+        join(git, start, NEW, "other");
+        commit("(fork) fix", more("fix"));
+      },
+      ["fix", "other", TARGET],
+    ],
+    [
+      "with a fork/main here that is ahead of it",
+      ({ git, commit }) => {
+        git("switch", "-qC", "fork/main");
+        commit("(fork) mine", more("mine"));
+        git("switch", "-q", "upgrade/6952");
+        commit("(fork) fix", more("fix"));
+      },
+      ["mine", "fix", TARGET],
+    ],
+    [
+      "with no commit after the merge",
+      ({ git, commit }) => lands(git, commit, "upgrade/6952"),
+      [TARGET, "lands"],
+    ],
+    [
+      "that was pushed without its fix",
+      ({ git, commit }) => {
+        git("push", "-q", "origin", "HEAD:refs/heads/fork/main");
+        commit("(fork) fix", more("fix"));
+        lands(git, commit, "upgrade/6952");
+      },
+      ["fix", "lands", TARGET],
+    ],
+    [
+      "with fork/main here at the first of its two commits, by a clock that went back between them",
+      ({ git, write, commit }) => {
+        lands(git, commit, "upgrade/6952");
+        for (const [at, date] of [
+          ["one", "2027-01-02T12:00:00Z"],
+          ["two", "2027-01-01T12:00:00Z"],
+        ] as const) {
+          write("own/fix.ts", `${at}\n`);
+          git("add", "-A");
+          vi.stubEnv("GIT_COMMITTER_DATE", date);
+          git("commit", "-qm", `(fork) ${at}`);
+          vi.unstubAllEnvs();
+          if (at === "one") git("branch", "-qf", "fork/main");
+        }
+      },
+      ["two", "one", TARGET, "lands"],
+    ],
+    [
+      "in a clone without a fork/main of its own",
+      ({ git, commit }) => {
+        lands(git, commit, "upgrade/6952");
+        commit("(fork) fix", more("fix"));
+        git("branch", "-qD", "fork/main");
+      },
+      ["fix", TARGET, "lands"],
+    ],
+  ];
+  /** A commit on top of origin's fork/main, which the upgrade lacks. */
+  const lands = (git: Git, commit: Upgrade["commit"], branch: string) => {
+    git("switch", "-q", "--detach", "origin/fork/main");
+    commit("(fork) lands", more("lands"));
+    git("push", "-q", "origin", "HEAD:refs/heads/fork/main");
+    git("switch", "-q", branch);
+  };
+  it.each(anew)("goes through once an upgrade %s is made anew as it says", (_, shape, subjects) => {
+    upgraded((repo) => {
+      const { dir, git, sync, verify, lost } = repo;
+      shape(repo);
+      const isPushed = git("merge-base", NEW, "origin/fork/main") === git("rev-parse", NEW);
+      const isAlone = git("branch", "--list", "fork/main") === "";
+      const { status, out } = verify([]);
+      expect(status, out).toBe(2);
+      const steps = out.split("\n").filter((line) => line.startsWith("  "));
+      expect(steps, out).toHaveLength(5);
+      for (const step of steps) {
+        const [command, ...args] = step
+          .trim()
+          .split(" ")
+          .filter((word) => !isAlone || word !== "keep/main");
+        if (command === "node") {
+          const made = sync(args.slice(1), { MERGIRAF: fakeMergiraf(dir) });
+          expect(made.status, made.out).toBe(isPushed ? 2 : 0);
+          if (isPushed) expect(made.out).toContain("tags the same commit as the fork's base");
+        } else if (args[0] === "cherry-pick" && !subjects.some((one) => PICKED.has(one)))
+          expect(() => git(...args)).toThrow("empty commit set passed");
+        else if (!isAlone || args.join(" ") !== "branch fork/main") git(...args);
+      }
+      // Commits of two branches come in either order; those of one file would clash in the wrong one.
+      const made = git("log", "--format=%s", `${NEW}..HEAD`).split("\n");
+      expect(made.toSorted()).toEqual(
+        [...subjects, "its edits"]
+          .map((one) => (one.startsWith("(fork)") ? one : `(fork) ${one}`))
+          .toSorted(),
+      );
+      expect(git("status", "--porcelain")).toBe("");
+      expect(lost()).toEqual({});
+    });
+  });
+  const PICKED = new Set(["fix", "prep", "other", "mine", "one", "two"]);
 });

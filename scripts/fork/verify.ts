@@ -110,36 +110,36 @@ export const shapeRefusal = (
   targetSha: string,
   [merged = "", ...parents]: ReadonlyArray<string>,
 ): string | null => {
-  const [here, origins] = ["refs/heads/fork/main", "refs/remotes/origin/fork/main"];
-  const lacks = (ref: string, commit: string) => git("rev-list", "-1", commit, `^${ref}`) !== "";
-  // A clone need not have a fork/main of its own. origin's was just fetched.
-  const mains = [here, origins].filter(
-    (ref) => gitTry("rev-parse", "--verify", "-q", ref) !== null,
+  const merges = (...range: string[]) =>
+    lines(git("rev-list", "--topo-order", "--merges", ...range));
+  const short = (id: string) => id.slice(0, 11);
+  const [later] = merges("HEAD", `^${merged}`);
+  // origin's was just fetched.
+  const [below] = merges(`${merged}^1`, "^refs/remotes/origin/fork/main");
+  const ahead = ["fork/main", "origin/fork/main"].filter(
+    // A clone need not have a fork/main of its own.
+    (name) => (gitTry("rev-list", "-1", name, "^HEAD") ?? "") !== "",
   );
-  const ahead = mains.filter((ref) => lacks("HEAD", ref));
-  const [head = "", merge = ""] = [git("rev-parse", "HEAD"), merged].map((id) => id.slice(0, 11));
-  const [later] = lines(git("rev-list", "--topo-order", "--merges", "HEAD", `^${merged}`));
+  const of = `that of ${target} (${short(merged)})`;
   const why =
     parents.length !== 2 || parents[1] !== targetSha
-      ? `${merge} is no merge of ${target} alone into the fork`
+      ? `${short(merged)} is no merge of ${target} alone into the fork`
       : later !== undefined
-        ? `${later.slice(0, 11)} is a merge after that of ${target} (${merge})`
-        : ahead.length > 0
-          ? `${ahead.map((ref) => ref.replace(/^refs\/(?:heads|remotes)\//, "")).join(" and ")} has commits that ${head} lacks, and its push would be refused or lose them`
-          : null;
-  if (why === null) return null;
-  // A fork/main here that has nothing but what HEAD has may be the old upgrade itself: back to where that
-  // started, and on to origin's, which has the target already where the upgrade was pushed.
-  const has = (ref: string) => mains.includes(ref) && !lacks(ref, targetSha);
-  const isKept = ahead.includes(here) || !mains.some(has);
-  const old = parents.find((parent) => parent !== targetSha) ?? "";
-  const steps = [
-    `git switch ${isKept ? "fork/main" : `-C fork/main ${old.slice(0, 11)}`}`,
-    "git merge --ff-only origin/fork/main",
-    ...(has(origins) || (isKept && has(here)) ? [] : [`merge --target ${target}`]),
-    `git cherry-pick --no-merges ${merge}..${head} ^fork/main`,
-  ];
-  return `${why}. verify takes one merge of ${target} into fork/main and plain commits after it, so make the upgrade anew: ${steps.join("; then ")}`;
+        ? `${short(later)} is a merge after ${of}`
+        : below !== undefined
+          ? `${short(below)} is a merge before ${of} that origin's fork/main does not have: this is an upgrade on top of one that never passed`
+          : ahead.length > 0
+            ? `${ahead.join(" and ")} has commits that ${short(git("rev-parse", "HEAD"))} lacks, and its push would be refused or lose them`
+            : null;
+  return why === null
+    ? null
+    : `${why}. verify takes one merge of ${target} into fork/main and plain commits after it. Make the upgrade anew; both old ends keep a name:
+  git branch keep/head HEAD
+  git branch keep/main fork/main
+  git switch -C fork/main origin/fork/main
+  node scripts/fork/upstream-sync.ts merge --target ${target}
+  git cherry-pick --topo-order --no-merges keep/head keep/main ^fork/main
+Leave keep/main out in a clone without a fork/main of its own. Where merge says that ${target} is the fork's base, origin's fork/main has it: go on. "empty commit set passed" at the end means that there was nothing to bring over. Delete the two keep/ branches by hand once verify passed.`;
 };
 const filesAt = (ref: string): string[] =>
   lines(git("-c", "core.quotePath=false", "ls-tree", "-r", "--name-only", ref));
