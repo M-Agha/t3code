@@ -344,6 +344,7 @@ reasons are the ones they accepted.
 | `(fork) own messages: the code block and the actions beside a bubble keep the page's muted colour`    | Own messages                  |
 | `(fork) own messages: a step goes to the start of the message you are in, and no jump is carried off` | Own messages                  |
 | `(fork) own messages: down goes first to one of yours that has only come into view`                   | Own messages                  |
+| `(fork) own messages: the next message, and the step up from inside the first, have a test`           | Own messages                  |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.

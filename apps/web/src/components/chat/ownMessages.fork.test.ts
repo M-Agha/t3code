@@ -49,6 +49,7 @@ it("steps up to the start of the message the reader has scrolled into, and down 
   expect(stepItem(items, 7.5, -1)?.id).toBe("row-7");
   expect(stepItem(items, 7, -1)?.id).toBe("row-2");
   expect(stepItem(items, 2.5, 1)?.id).toBe("row-7");
+  expect(stepItem(itemsOf(10, [3]), 2.5, 1)?.id, "the very next message").toBe("row-3");
   expect(stepItem(items, 0.5, -1), "the thread's first message").toMatchObject(top);
 });
 
@@ -76,6 +77,7 @@ it("steps one message at a time in a thread without any of the owner's", () => {
   expect(stepItem(items, 1, 1)?.id).toBe("row-2");
   expect(stepItem(items, 2, -1)?.id).toBe("row-1");
   expect(stepItem(items, 2.5, -1)?.id).toBe("row-1");
+  expect(stepItem(items, 0.5, -1), "from inside the first message").toBeNull();
   expect(stepItem(items, 0, -1)).toBeNull();
   const open = withOlder(items);
   expect(stepItem(open, 2, -1)).toMatchObject({ id: "row-1", rowIndex: 5 });
@@ -95,6 +97,7 @@ it("steps both ways from above the first message, and before any measure not at 
   expect(stepItem(items, -0.5, -1)).toMatchObject(top);
   expect(stepItem(items, -0.5, 1)?.id).toBe("row-2");
   expect(stepItem(itemsOf(3, []), -0.5, 1)?.id).toBe("row-0");
+  expect(stepItem(itemsOf(3, [0]), -0.5, 1)?.id).toBe("row-0");
   expect(stepItem(itemsOf(3, [1]), -0.5, -1)).toBeNull();
   expect(stepItem(items, null, -1)).toBeNull();
 });
