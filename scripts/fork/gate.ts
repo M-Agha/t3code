@@ -24,6 +24,7 @@ import {
   plain,
   requireCommit,
   requireTime,
+  requireUnmoved,
   short,
   tell,
   upgradeOf,
@@ -214,6 +215,8 @@ export const gate = (): void => {
     its = tool("verify", "--target", target, ...names);
   }
   if (its.status !== 0) {
+    // It refuses a merge that lacks what landed meanwhile, in words for who makes the upgrade anew.
+    requireUnmoved(forkMain());
     const [first = its.said.trim().split("\n").at(-1) ?? "", ...more] = broken();
     hold(
       `verify did not pass: ${plain(first)}${more.length > 0 ? ` And ${more.length} more.` : ""} (${NodePath.join(night, "verify.txt")})`,

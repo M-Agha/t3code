@@ -398,6 +398,7 @@ reasons are the ones they accepted.
 | `(fork) overnight: a loss is read whole, and two names for one do not end the night`                  | Merging upstream              |
 | `(fork) overnight: an edit that git was told to hide is in no build, and stops no later night`        | Merging upstream              |
 | `(fork) overnight: a night ends where something else landed meanwhile, and takes one merge alone`     | Merging upstream              |
+| `(fork) overnight: what lands while the gate waits is told as that, and not in verify's recipe`       | Merging upstream              |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -6862,7 +6863,8 @@ call of `scripts/fork/overnight.ts`. The second is `scripts/fork/morning.ts`, ru
   one that upstream has and the fork never changed. What the gate cannot place is the owner's.
   `join` takes one history alone: the Nightly merged once into the fork/main that the night began on, plain
   commits after it, and every reviewed commit still among them. Where something else landed on fork/main
-  meanwhile, the night ends and merges nothing of it, and the next one starts from it.
+  meanwhile, the night ends and merges nothing of it, and the next one starts from it. `verify` refuses such
+  a merge too, so a landing while the gate waits for GitHub ends the night there, in the same words.
   `CHECKS` has each file that a Vitest config runs before its tests, and gate.test.ts fails at one that it
   lacks: a Nightly that brings one ends the night, and a session by day adds it.
   No script watches tests, the scripts that only build the app, `package.json` files,

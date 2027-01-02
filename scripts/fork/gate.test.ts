@@ -603,6 +603,17 @@ describe("the gate and verify", () => {
     });
   });
 
+  it("tells the owner what landed meanwhile where `verify` refuses the merge over it", () => {
+    const one = joined();
+    one.someone();
+    one.put(
+      "verify",
+      "upstream-sync: origin/fork/main has commits that it lacks\n  git branch keep/head",
+    );
+    one.put("verify.exit", "2");
+    expect(gate(one)).toMatchObject({ ...HELD, why: LANDED });
+  });
+
   it.each([
     ["a file of the fork's", `fork.ts: ${SAYS.file}`],
     ["a test in it", `fork.ts::sums > adds 2: ${SAYS.title}`],
@@ -612,6 +623,8 @@ describe("the gate and verify", () => {
     ["an upstream file with the fork's edit in it", `vite.config.ts: ${SAYS.file}`],
     ["one that upstream moved", `moved.ts: ${SAYS.file}`],
     ["the fork's edit", `a.ts: ${SAYS.edit}`],
+    ["a file that one side removed", "a.ts: one side removed it, and the other changed it"],
+    ["one that git had settled otherwise", "a.ts: the merge has it otherwise than git"],
     ["a failure that may be the fork's fix gone", "a.ts::adds: it passed before the merge"],
     ["a step that may be", "@t3tools/web#lint: the step fails as at the target"],
     ["a file that neither side has", `gone.ts: ${SAYS.stopped}`],

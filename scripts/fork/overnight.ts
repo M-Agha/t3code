@@ -53,6 +53,7 @@ import {
   note,
   plain,
   requireTime,
+  requireUnmoved,
   short,
   tell,
   upgradeOf,
@@ -253,8 +254,7 @@ const join = (input: string): void => {
   if (merged === undefined) return hold(`its agent left no merge of ${target}`);
   const there = forkMain();
   refuseEarly(merged, there);
-  if (there !== start)
-    hold("something else landed in Tundra during the night; the next night starts from it");
+  requireUnmoved(there);
   // `verify` compares the two sides of one merge: what came in before it or by another, it would not see.
   if (String(parents) !== String([start, upstream]))
     hold(`its agent merged more than ${target}, or not into fork/main as it was`);

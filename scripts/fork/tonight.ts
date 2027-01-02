@@ -131,6 +131,11 @@ export const modelOf = (thread = ""): string => {
 };
 export const forkMain = (): string =>
   fetchForkMain() ? git("rev-parse", FORK_MAIN) : hold("GitHub did not say where fork/main is");
+/** Ends the night where something else landed since it began: `verify` takes one merge, into what was there. */
+export const requireUnmoved = (there: string): void => {
+  if (there !== known(made.start, "start"))
+    hold("something else landed in Tundra during the night; the next night starts from it");
+};
 
 export const requireTime = (): void => {
   if (now() * 1000 >= ends.getTime()) hold("it was not ready by 10:00");
