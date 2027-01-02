@@ -415,6 +415,7 @@ reasons are the ones they accepted.
 | `(fork) overnight: what verify found is told first, also where something landed or GitHub is silent`  | Merging upstream              |
 | `(fork) overnight: the clone's files are compared with the commit, whatever git's settings hide`      | Merging upstream              |
 | `(fork) overnight: the gate watches the fork's own setup of the browser tests too`                    | Merging upstream              |
+| `(fork) test: the clone's own CR LF passes the comparison, and a CR inside a line does not`           | Merging upstream              |
 | `(fork) test: which side's edit went is held by a case, and so is a morning's job never loaded`       | Merging upstream              |
 | `(fork) morning: one pure function decides a tick, and an open install has a file of its own`         | Merging upstream              |
 | `(fork) morning: a walk test holds the rules over seeded random histories of a model Mac`             | Merging upstream              |

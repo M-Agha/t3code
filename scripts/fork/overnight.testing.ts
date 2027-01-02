@@ -146,6 +146,8 @@ beforeAll(() => {
     "a.ts": "one\n",
     ".gitattributes": "*.bat eol=crlf\n",
     "run.bat": "one\n",
+    // The commit's own bytes.
+    "crlf.txt": "one\r\n",
     ".gitignore": "node_modules/\n.env\n.env.local\nrelease/\n",
     ".vite-hooks/pre-commit": "vp staged\n",
     "old.ts": "1\n2\n3\n4\n5\n",
@@ -354,6 +356,16 @@ export const HIDES: ReadonlyArray<
     ({ clone, git }) => {
       git("config", "filter.h.smudge", "sed 's/$/, hidden/'");
       git("config", "filter.h.clean", "sed 's/, hidden$//'");
+      put(NodePath.join(clone, ".git/info/attributes"), "a.ts filter=h\n");
+    },
+    "a.ts",
+  ],
+  [
+    // Not at a line's end, where a commit may ask for it.
+    "a filter that adds a CR",
+    ({ clone, git }) => {
+      git("config", "filter.h.smudge", `awk '{ printf "\\r%s\\n", $0 }'`);
+      git("config", "filter.h.clean", "tr -d '\\r'");
       put(NodePath.join(clone, ".git/info/attributes"), "a.ts filter=h\n");
     },
     "a.ts",

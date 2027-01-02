@@ -328,10 +328,11 @@ describe("ready", () => {
     expect(one.git("status", "--porcelain")).toBe("");
   });
 
-  it("takes a link, and the line ends that the commit asks for, as they are", () => {
+  it("takes a link, and the line ends that the commit has or asks for, as they are", () => {
     const one = nightOf();
     expect(one.step("ready")["state"]).toBe("running");
     expect(one.read("repos/t3code-night/run.bat")).toBe("one\r\n");
+    expect(one.read("repos/t3code-night/crlf.txt")).toBe("one\r\n");
     expect(NodeFS.readlinkSync(NodePath.join(one.clone, "link.ts"))).toBe("a.ts");
   });
 
