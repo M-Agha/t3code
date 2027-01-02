@@ -374,6 +374,7 @@ reasons are the ones they accepted.
 | `(fork) verify: one merge of the target, then plain commits; any other history is refused`            | Merging upstream, step 5      |
 | `(fork) verify: the way out is one recipe, and a file has one place in git's merge`                   | Merging upstream, step 5      |
 | `(fork) verify: a file's place is found for each side by itself, and made anew twice keeps all`       | Merging upstream, step 5      |
+| `(fork) verify: the way out names both old ends by commit, so it holds in any checkout`               | Merging upstream, step 5      |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -6444,9 +6445,11 @@ it fails instead. The steps below are what the script encodes and what stays a p
      imports): put the fork's tree through the same rewrite in a plain commit on `fork/main` first, then run
      `merge`. Both sides have the rewrite then, so git stops only where they differ otherwise, and fork
      files that commit never touched have the new form too. The commit alone need not build, so push it
-     with the upgrade, not before. If the upgrade has to be made anew (step 5), pick this commit onto
-     `fork/main` before the line that runs `merge`. _Not tried yet:_ 6800 did it in three rebases. Prove the rewrite
-     first: on upstream's files before that commit it must give upstream's files after it.
+     with the upgrade, not before. If the upgrade has to be made anew (step 5), run those commands one by
+     one: pick this commit onto `fork/main` before the one that runs `merge`, and where the last one stops
+     at it, as it is empty by then, go on with `git cherry-pick --skip`. _Not tried yet:_ 6800 did it in
+     three rebases. Prove the rewrite first: on upstream's files before that commit it must give upstream's
+     files after it.
    - A fix is a commit of its own after the merge, never folded into the commit that wrote the code.
      `git log -S '<text>'` does not see a line changed inside a merge commit: add `--remerge-diff`.
      `git blame` names the merge.
@@ -6505,10 +6508,14 @@ it fails instead. The steps below are what the script encodes and what stays a p
      - A file that one commit removed while another added one of the same text elsewhere: git calls that a
        move, so nothing is named.
      - Two different files that git put at one place, settled with the text of one: the other is not named
-       where each side had moved its own there.
+       where that place is its own path, of two new files too.
+     - A file that one side moved in a folder the other renamed, with a conflict in it of more than half the
+       file: it is looked for at the other side's place alone. Its good merge is asked about, and that flag
+       takes a real loss of it too.
      - Asked in vain, where both files are there: of two new files at one place, one that came there as the
        other side renamed its folder is named as gone; of two added at that very place, the one put
-       elsewhere is named as an edit that is gone. Its flag then takes the real loss of that file too.
+       elsewhere is named as an edit that is gone. Its flag then takes a real loss of
+       either file too. And a file that the merge commit dropped and a later one brought back at a third place.
    - **What to read.** Each conflicted file and any other in the merge commit, and how it was
      settled (by hand, by mergiraf alone, one side's whole); then each file whose fork patch differs
      before and after the merge, in the merge or in a commit after it. Read each with the commands

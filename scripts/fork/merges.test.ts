@@ -1025,6 +1025,24 @@ describe("what each side brought is asked for where the file is at HEAD", () => 
       );
     },
   );
+  it("takes no like file that upstream removed for the one that git moved with its folder", () => {
+    const DEAD = "own/dead.ts";
+    upgraded(
+      ({ settle, later, lost }) => {
+        settle();
+        expect(lost()).toEqual({});
+        later({}, ["now/dead.ts"]);
+        expect(lost()).toEqual({ gone: ["now/dead.ts"] });
+      },
+      {
+        upstream: { ...three("was"), [DEAD]: long("dead") },
+        fork: { "was/dead.ts": long("dead") },
+        nextDrops: [DEAD, ...Object.keys(three("was"))],
+        next: three("now"),
+        leaves: ["now/dead.ts"],
+      },
+    );
+  });
   const [THEIRS, OURS] = ["own/theirs.ts", "own/ours.ts"];
   it("finds either edit in a file that upstream and the fork had moved apart", () => {
     const both = long("word", [1, "fork"], [9, "upstream"]);
@@ -1395,6 +1413,17 @@ describe("verify takes one merge of the target into what fork/main was, and plai
       const all = said("fix two", "mine", "fix", TARGET, "lands-too", "lands");
       expect(subjectsOf(git).toSorted(), out).toEqual(all.toSorted());
       expect(lost()).toEqual({});
+    });
+  });
+  it("brings the fixes of an upgrade in one worktree to the fork/main of another", () => {
+    upgraded(({ dir, git, commit, verify }) => {
+      commit("(fork) fix", more("fix"));
+      lands(git, commit, "upgrade/6952");
+      const other = NodePath.join(dir, "..", "other");
+      git("worktree", "add", "-q", other, "fork/main");
+      const out = shell(dir, [`cd '${other}' &&`, ...way(verify)].join("\n"));
+      const made = git("log", "--format=%s", `${NEW}..fork/main`).split("\n");
+      expect(made, out).toEqual(said("fix", TARGET, "lands"));
     });
   });
   it("loses nothing where the merge in it stops, and goes on once that is settled", () => {

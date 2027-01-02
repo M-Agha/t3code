@@ -134,12 +134,13 @@ export const shapeRefusal = (
             ? `${ahead.join(" and ")} has commits that ${head} lacks, and its push would be refused or lose them`
             : null;
   if (why === null) return null;
-  // Each name has its commit's id, so that a second time round no old one is taken for the new. A line that
-  // fails stops the rest: the same lines run again would move fork/main off what was committed since, and
-  // git calls a pick beside an open merge still in progress once that is settled.
+  // Each end by its id: where the lines run, HEAD can be another commit. The name has it too, so that a
+  // second time round no old one is taken for the new. A line that fails stops the rest: the same lines run
+  // again would move fork/main off what was committed since, and git calls a pick beside an open merge
+  // still in progress once that is settled.
   const keeps = [
-    [`keep/head-${head}`, "HEAD"],
-    ...(own === null ? [] : [[`keep/main-${short(own)}`, "fork/main"]]),
+    [`keep/head-${head}`, head],
+    ...(own === null ? [] : [[`keep/main-${short(own)}`, short(own)]]),
   ];
   return `${why}. verify takes one merge of ${target} into fork/main and plain commits after it. Make the upgrade anew, in the checkout that has fork/main; the old ends keep a name:
 ${keeps.map(([name, end]) => `  git branch ${name} ${end} &&`).join("\n")}
