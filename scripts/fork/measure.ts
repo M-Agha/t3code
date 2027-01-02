@@ -2,7 +2,7 @@
 // Fork: a production build, as full as the owner's, on a phone's screen with the processor slowed four
 // times. FORK.md, "Before a change goes out". It measures GESTURES; what else moves gets a line there.
 //   node scripts/fork/measure.ts build <dir>       builds this checkout for it, into a new or empty folder
-//   node scripts/fork/measure.ts <dir> [<dir>…]    measures builds in turns, --rounds 5 --only card --settings '{"panelAnimationDurationMs":200}'
+//   node scripts/fork/measure.ts <dir> [<dir>…]    measures builds in turns, --rounds 5 --only card --size 360x780 --settings '{"panelAnimationDurationMs":200}'
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -30,7 +30,8 @@ const ORIGIN = "http://measured.test";
 /**
  * A finger from one x to another, halfway up the page, or the name of the button it taps. Each starts
  * where the one before it ended; what a tap opened is closed by Back, unmeasured, or by its own button
- * where that has another name once it `leaves` (the question card).
+ * where that has another name once it `leaves` (the question card). The message box closes by a tap on a
+ * message, its `text`, and is `typed` in a key at a time, each round from empty.
  */
 const GESTURES = {
   "threads open": [60, 370],
@@ -41,13 +42,21 @@ const GESTURES = {
   "panel tap": "Toggle right panel",
   "card open": { tap: "Show Q1", leaves: "Hide Q1" },
   "card close": { tap: "Hide Q1", leaves: "Show Q1" },
+  "box open": { tap: "Expand composer", leaves: "Submit message" },
+  "box type": { typed: "Keep the failed uploads" },
+  "box close": { text: /^A failed upload is kept/, leaves: "Expand composer" },
 } as const;
 
 type Way = (typeof GESTURES)[keyof typeof GESTURES];
 const isDrag = (way: Way): way is Extract<Way, readonly [number, number]> => Array.isArray(way);
-/** All but the question card, which has no edge to follow. */
-const movesSheet = (way: Way): way is Exclude<Way, { readonly tap: string }> =>
+/** All but the question card and the message box, which have no edge to follow. */
+const movesSheet = (
+  way: Way,
+): way is Exclude<Way, { readonly leaves: string } | { readonly typed: string }> =>
   typeof way === "string" || isDrag(way);
+
+const heardAs = (way: Way) =>
+  isDrag(way) ? "touchmove" : typeof way === "object" && "typed" in way ? "keydown" : "click";
 
 /** One of the browser's pictures of the page, as `Page.screencastFrame` brings it. */
 interface PictureEvent {
@@ -62,13 +71,22 @@ const { values, positionals } = NodeUtil.parseArgs({
     settings: { type: "string", default: "{}" },
     rounds: { type: "string", default: "5" },
     only: { type: "string", default: "" },
+    size: { type: "string", default: `${PHONE.width}x${PHONE.height}` },
   },
 });
 if (!/^[1-9]\d*$/.test(values.rounds)) {
   throw new Error(`--rounds takes a whole number from 1 up, not "${values.rounds}".`);
 }
+const [, width, height] = /^(\d+)x(\d+)$/.exec(values.size) ?? [];
+if (!width || !height) throw new Error(`--size takes 360x780, not "${values.size}".`);
+const size = { width: Number(width), height: Number(height) };
 const gestures = Object.entries(GESTURES).filter(([name]) => name.startsWith(values.only));
 if (gestures.length === 0) throw new Error(`No gesture starts with "${values.only}".`);
+// The swipes and the pictures of a sheet go by the width of PHONE.
+if (size.width !== PHONE.width && gestures.some(([, way]) => movesSheet(way)))
+  throw new Error(
+    `The sheets are measured ${PHONE.width} px wide: --size needs --only card or box.`,
+  );
 for (const [name] of gestures) {
   const other = name.replace(/open$|close$/, (end) => (end === "open" ? "close" : "open"));
   if (!gestures.some(([one]) => one === other))
@@ -118,9 +136,13 @@ const swipe = (cdp: CDPSession, way: readonly [number, number]) =>
     wait,
   );
 
-async function tap({ page, cdp }: { page: Page; cdp: CDPSession }, name: string) {
-  const box = await page.getByRole("button", { name }).first().boundingBox();
-  if (!box) throw new Error(`No button "${name}".`);
+async function tap({ page, cdp }: { page: Page; cdp: CDPSession }, name: string | RegExp) {
+  const target =
+    typeof name === "string"
+      ? page.getByRole("button", { name }).first()
+      : page.getByText(name).last();
+  const box = await target.boundingBox();
+  if (!box) throw new Error(`Nothing to tap: ${name}.`);
   const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
   await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at] });
   await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
@@ -234,12 +256,13 @@ const lookAtSheet =
         (inView ? `, its edges at ${place.toFixed(0)} px together` : ""),
     };
   };
+/** What a gesture leaves there: a button of that name, or the text typed in. */
 const lookAtCard =
-  ({ page, dir }: { page: Page; dir: string }, name: string) =>
+  ({ page, dir }: { page: Page; dir: string }, name: string, isText = false) =>
   async (): Promise<Look> => {
-    const tops = await page
-      .getByRole("button", { name })
-      .evaluateAll((all) => all.map((one) => one.getBoundingClientRect().top));
+    const tops = await (
+      isText ? page.getByText(name) : page.getByRole("button", { name })
+    ).evaluateAll((all) => all.map((one) => one.getBoundingClientRect().top));
     return { isThere: tops.length === 1, place: tops[0] ?? null, says: `no "${name}" in ${dir}` };
   };
 
@@ -250,7 +273,7 @@ async function measure(dirs: ReadonlyArray<string>) {
     const builds = [];
     for (const dir of dirs) {
       const context = await browser.newContext({
-        viewport: PHONE,
+        viewport: size,
         deviceScaleFactor: 3,
         hasTouch: true,
         isMobile: true,
@@ -258,13 +281,15 @@ async function measure(dirs: ReadonlyArray<string>) {
       const page = await context.newPage();
       await openPage(page, NodePath.resolve(dir));
       const cdp = await context.newCDPSession(page);
-      // The panel as it is mostly left: on a list, not empty.
-      await swipe(cdp, GESTURES["panel open"]);
-      await page.getByRole("dialog").getByText("Artifacts", { exact: true }).first().tap();
-      await page.getByRole("dialog").getByRole("button", { name: "Close Artifacts" }).waitFor();
-      await swipe(cdp, GESTURES["panel close"]);
-      // Closed and at rest: a sheet on its way out keeps the next finger.
-      await wait(600);
+      // The panel as it is mostly left: on a list, not empty. Its swipes go by the width of PHONE.
+      if (size.width === PHONE.width) {
+        await swipe(cdp, GESTURES["panel open"]);
+        await page.getByRole("dialog").getByText("Artifacts", { exact: true }).first().tap();
+        await page.getByRole("dialog").getByRole("button", { name: "Close Artifacts" }).waitFor();
+        await swipe(cdp, GESTURES["panel close"]);
+        // Closed and at rest: a sheet on its way out keeps the next finger.
+        await wait(600);
+      }
       builds.push({
         dir,
         page,
@@ -298,20 +323,26 @@ async function measure(dirs: ReadonlyArray<string>) {
     };
     // One round more than asked for: the first is in no number (`lineOf`). Each goes through the
     // gestures twice, first timed and then in pictures, for a gesture starts where the last one ended.
+    // Where no sheet moves there is nothing to picture.
     for (let turn = 0; turn < 2 * (Number(values.rounds) + 1); turn += 1) {
       const round = Math.floor(turn / 2);
       const isPictured = turn % 2 === 1;
+      if (isPictured && !gestures.some(([, way]) => movesSheet(way))) continue;
       for (const [name, way] of gestures) {
         for (const at of builds.keys()) {
           const build = builds[(at + round) % builds.length]!;
           const go = async () => {
             if (isDrag(way)) await swipe(build.cdp, way);
-            else await tap(build, typeof way === "string" ? way : way.tap);
+            else if (typeof way === "string") await tap(build, way);
+            else if ("typed" in way) await build.page.keyboard.type(way.typed, { delay: 60 });
+            else await tap(build, "tap" in way ? way.tap : way.text);
             await wait(600);
             return atRest(
               movesSheet(way)
                 ? lookAtSheet(build, !name.endsWith("close"))
-                : lookAtCard(build, way.leaves),
+                : "typed" in way
+                  ? lookAtCard(build, way.typed, true)
+                  : lookAtCard(build, way.leaves),
               name,
               wait,
             );
@@ -319,12 +350,16 @@ async function measure(dirs: ReadonlyArray<string>) {
           await build.page.bringToFront();
           await build.cdp.send("Emulation.setCPUThrottlingRate", { rate: SLOWED });
           if (!isPictured) {
-            build.timed.get(name)!.push(timed(await traced(go), !isDrag(way)));
+            build.timed.get(name)!.push(timed(await traced(go), heardAs(way)));
           } else if (movesSheet(way)) {
             const film = await pictured(build, reader, go);
             build.filmed.get(name)!.push(filmed(film, name));
           } else await go();
           await build.cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+          if (typeof way === "object" && "typed" in way) {
+            await build.page.keyboard.press("ControlOrMeta+A");
+            await build.page.keyboard.press("Delete");
+          }
           // A closed card's inside is made anew a second later; the next opening finds it so.
           if (!movesSheet(way)) await wait(1_000);
           if (typeof way === "string") {

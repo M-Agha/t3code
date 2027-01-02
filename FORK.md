@@ -348,6 +348,7 @@ reasons are the ones they accepted.
 | `(fork) tracker: the Messages tab, with all of your own messages under the pins`                      | Pinned messages               |
 | `(fork) phone: a swipe paints its sheet once, and the threads' first rows are there before it`        | Tundra on the phone           |
 | `(fork) phone: the message box is one row, with a + for all there is to add`                          | Tundra on the phone           |
+| `(fork) measure: the message box opening, closing and typed in, at any phone's size`                  | Before a change goes out      |
 | `(fork) official app: a damaged database is known by what sqlite3 says, as macOS 27 asks`             | The official app              |
 | `(fork) verify: a Linux-only test that upstream renames or removes is no loss`                        | Merging upstream, step 5      |
 | `(fork) migrate-dev-db: a copy of the live database holds no push address`                            | Phone alerts                  |
@@ -5761,7 +5762,8 @@ them locally from now on?").
      the owner's (64 threads, 1,176 agents, a chat of 100 turns), a phone's screen, the processor
      slowed four times. A new gesture is a line in `GESTURES`. Give it the build before and the build
      after together: it takes them in turns, so what else the computer does falls on both.
-     `--only card` measures the gestures whose name starts so; an open needs its close, which starts
+     `--only card` measures the gestures whose name starts so (`--only box`, the message box, also at
+     another phone's `--size`); an open needs its close, which starts
      where it ends. Beside the page's thread it prints how often ChatView was drawn anew, and what the
      screen drew: the frames and the longest wait between two, under the finger and in the 400 ms after
      the lift. A long task on the page's thread is a hitch only where that wait shows it. A wait that

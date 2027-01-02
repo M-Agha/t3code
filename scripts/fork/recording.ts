@@ -158,11 +158,13 @@ export function filmed(film: Film, by: string) {
   };
 }
 
-/** One gesture, from its first move or its click until all is at rest: the main thread's work, and the screen's frames. */
-export function timed(events: ReadonlyArray<TraceEvent>, isTap: boolean) {
+/** One gesture, from its first move, its click or its first key until all is at rest: the main thread's work, and the screen's frames. */
+export function timed(
+  events: ReadonlyArray<TraceEvent>,
+  heardAs: "touchmove" | "click" | "keydown",
+) {
   const touches = events.filter(
-    ({ name, args }) =>
-      name === "EventDispatch" && args.data?.type === (isTap ? "click" : "touchmove"),
+    ({ name, args }) => name === "EventDispatch" && args.data?.type === heardAs,
   );
   const first = touches[0];
   if (!first) throw new Error("The page heard no finger.");
@@ -187,9 +189,12 @@ export function timed(events: ReadonlyArray<TraceEvent>, isTap: boolean) {
     .map(({ ts }) => (ts - first.ts) / 1000)
     .toSorted((a, b) => a - b);
   // As the page hears it. A tap's finger is down for no time.
-  const up = isTap
-    ? first
-    : main.findLast(({ name, args }) => name === "EventDispatch" && args.data?.type === "touchend");
+  const up =
+    heardAs !== "touchmove"
+      ? first
+      : main.findLast(
+          ({ name, args }) => name === "EventDispatch" && args.data?.type === "touchend",
+        );
   if (!up) throw new Error("The page heard no finger lift.");
   const lift = (up.ts - first.ts) / 1000;
   const end = lift + AFTER_LIFT_MS;

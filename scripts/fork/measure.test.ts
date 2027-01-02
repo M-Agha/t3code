@@ -101,7 +101,7 @@ interface Fault {
 }
 /**
  * The app's two sheets, each cut off by its side of the screen, moved by a finger, by its button and by Back,
- * and a card that its own button opens and closes.
+ * a card that its own button opens and closes, and a message box that a tap beside it closes.
  * A fault is code by the gesture's name; `n` counts that gesture, and two of them, timed and pictured, are a round.
  */
 const sheetsPage = (faults: Readonly<Record<string, Fault>>) =>
@@ -113,6 +113,8 @@ const sheetsPage = (faults: Readonly<Record<string, Fault>>) =>
   <div role="dialog" id="threads" style="left: 0; width: 380px"></div>
   <div role="dialog" id="panel" style="right: 0; width: 400px"><span>Artifacts</span><button aria-label="Close Artifacts">x</button></div>
   <button id="q1" aria-label="Show Q1">Q1</button><div id="card" style="position: fixed; top: 80px; height: 90px">?</div>
+  <div style="position: fixed; top: 300px"><button id="shut" aria-label="Expand composer">Ask</button>
+    <div id="box" hidden><div id="text" contenteditable>.</div><button aria-label="Submit message">Send</button></div></div>
   <script>
   const WIDTH = { threads: 380, panel: 400, card: 300 }, sheets = { threads, panel, card }, counts = {};
   const FAULTS = { ${Object.entries(faults)
@@ -186,6 +188,10 @@ const sheetsPage = (faults: Readonly<Record<string, Fault>>) =>
   document.querySelectorAll("[aria-label^=Toggle]").forEach((button, at) => button.addEventListener("click", () => {
     history.pushState(null, ""); begin(["threads", "panel"][at], "tap"); void letGo(); }));
   q1.addEventListener("click", () => { begin("card"); q1.ariaLabel = open ? "Show Q1" : "Hide Q1"; void letGo(); });
+  const turn = (isOpen) => { performance.mark("ChatView renders"); box.hidden = !isOpen; shut.hidden = isOpen; };
+  shut.addEventListener("click", () => { turn(true); text.textContent = ""; text.focus(); });
+  document.querySelector("p").addEventListener("click", () => { text.blur(); turn(false); });
+  text.addEventListener("keydown", () => { if (!text.textContent) performance.mark("ChatView renders"); });
   addEventListener("popstate", () => { begin(open, "Back"); void letGo(); });
   </script>`;
 
@@ -267,6 +273,7 @@ it
   .concurrent.each<readonly [string, Record<string, "swipe" | "tap" | "card">]>([
     ["threads", { "threads open": "swipe", "threads close": "swipe", "threads tap": "tap" }],
     ["card", { "card open": "card", "card close": "card" }],
+    ["box", { "box open": "card", "box type": "card", "box close": "card" }],
   ])("measure.ts ends with a line for each gesture: %s", async (only, kinds) => {
   const { status, stdout, stderr } = await measured(sheetsPage({}), "--rounds=1", `--only=${only}`);
   expect({ status, stderr }).toEqual({ status: 0, stderr: "" });
@@ -545,6 +552,15 @@ it.each(["open", "close"])(
     expect(stderr).toContain("--only has to take both.");
   },
 );
+
+it.each([
+  ["360x780", "--size needs --only card or box."],
+  ["360", "--size takes 360x780"],
+])("measure.ts refuses --size=%s for the sheets", (size, why) => {
+  const { status, stderr } = run(["a-build", `--size=${size}`]);
+  expect(status).toBe(1);
+  expect(stderr).toContain(why);
+});
 
 it.each(["0", "x", "2.5", "-1", ""])("measure.ts refuses --rounds=%s", (rounds) => {
   const { status, stderr } = run(["a-build", `--rounds=${rounds}`]);

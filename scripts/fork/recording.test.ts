@@ -161,7 +161,7 @@ const line = (name: string, rounds: ReadonlyArray<Round>) => {
     name,
     build: "after",
     isDrag,
-    timed: all.map((round) => timed(traceOf(round, isDrag), !isDrag)),
+    timed: all.map((round) => timed(traceOf(round, isDrag), isDrag ? "touchmove" : "click")),
     filmed: name.startsWith("card")
       ? null
       : all.map((round) => filmed(filmOf(round, isDrag), name)),
@@ -570,7 +570,7 @@ describe("a recording that cannot be read", () => {
     ["finger lift", "touchend"],
   ])("a page that heard no %s", (what, type) => {
     const events = traceOf(OPEN, true).filter(({ args }) => args.data?.type !== type);
-    expect(() => timed(events, false)).toThrow(`The page heard no ${what}.`);
+    expect(() => timed(events, "touchmove")).toThrow(`The page heard no ${what}.`);
   });
 
   const none = Number.NaN;
@@ -583,7 +583,7 @@ describe("a recording that cannot be read", () => {
     ["the screen: not the worst there is", "DrawFrame", { fingerFrames: none, liftedFrames: none }],
   ])("a trace without a frame of %s", (_, kind, wanted) => {
     const events = traceOf(OPEN, true).filter(({ name, pid }) => name !== kind || pid === 2);
-    expect(timed(events, false)).toMatchObject(wanted);
+    expect(timed(events, "touchmove")).toMatchObject(wanted);
   });
 
   it.each([
