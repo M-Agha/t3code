@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- The tests read a file of the throwaway repo.
 // What `verify` names as lost by the upgrade's merge and by the commits after it, in repos of their own: each case gives the whole list, so that a name too many fails it like one too few.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -958,24 +959,72 @@ describe("what each side brought is asked for where the file is at HEAD", () => 
       );
     },
   );
-  it("names the fork's new file that git moved with its folder onto a new one of upstream's", () => {
-    const three = (at: string) =>
-      Object.fromEntries([1, 2, 3].map((one) => [`${at}/${one}.ts`, long(`word ${one}`)]));
-    upgraded(
-      ({ settle, lost }) => {
-        settle({ "now/x.ts": "upstream's\n" });
-        expect(lost()).toEqual({ gone: ["was/x.ts"] });
-        expect(lost("--dropped", "was/x.ts")).toEqual({});
-      },
-      {
-        upstream: three("was"),
-        fork: { "was/x.ts": "the fork's\n" },
-        nextDrops: Object.keys(three("was")),
-        next: { ...three("now"), "now/x.ts": "upstream's\n" },
-        leaves: ["now/x.ts"],
-      },
+  const SIDES = ["upstream", "the fork"] as const;
+  const three = (at: string, ...edit: ReadonlyArray<readonly [number, string]>): Files =>
+    Object.fromEntries(
+      [1, 2, 3].map((one) => [`${at}/${one}.ts`, long(`word ${one}`, ...(one === 1 ? edit : []))]),
     );
-  });
+  it.each(SIDES.flatMap((side) => [`${side}'s`, "a line"].map((text) => [side, text] as const)))(
+    "names a new file that git moved with its folder, which %s renamed, onto a new one: %s",
+    (renames, its) => {
+      // git's conflict text is more like the longer one of the two, and is neither.
+      const text = its === "a line" ? "a line\n" : long(its);
+      const isUpstreams = renames === "upstream";
+      const added: Files = { "was/x.ts": text };
+      const moved: Files = { ...three("now"), "now/x.ts": "another's\n" };
+      upgraded(
+        ({ settle, lost }) => {
+          settle({ "now/x.ts": "another's\n" });
+          expect(lost()).toEqual({ gone: ["was/x.ts"] });
+          expect(lost("--dropped", "was/x.ts")).toEqual({});
+        },
+        {
+          upstream: three("was"),
+          leaves: ["now/x.ts"],
+          ...(isUpstreams
+            ? { fork: added, nextDrops: Object.keys(three("was")), next: moved }
+            : { fork: moved, forkDrops: Object.keys(three("was")), next: added }),
+        },
+      );
+    },
+  );
+  it.each(SIDES.flatMap((side) => [true, false].map((edits) => [side, edits] as const)))(
+    "follows a file that one side moved in a folder which %s renamed, its copy edited too: %s",
+    (renames, edits) => {
+      // As a pattern, the one's name takes the other's.
+      const [TO, OTHERS] = ["now/[1].ts", "now/1.ts"];
+      const own = edits ? ([[1, "renamed"]] as const) : [];
+      const moved: Files = { "was/[1].ts": long("word 1", [90, "moved"]) };
+      const isUpstreams = renames === "upstream";
+      upgraded(
+        ({ settle, lost }) => {
+          settle({ [TO]: long("word 1", ...own, [90, "moved"]) }, [OTHERS]);
+          expect(lost()).toEqual({});
+          settle({ [TO]: long("word 1", ...own) });
+          const named = { [isUpstreams ? "forks" : "upstreams"]: [TO] };
+          expect(lost()).toEqual(named);
+          expect(lost("--dropped", OTHERS)).toEqual(named);
+        },
+        {
+          upstream: three("was"),
+          leaves: [TO],
+          ...(isUpstreams
+            ? {
+                forkDrops: ["was/1.ts"],
+                fork: moved,
+                nextDrops: Object.keys(three("was")),
+                next: three("now", ...own),
+              }
+            : {
+                forkDrops: Object.keys(three("was")),
+                fork: three("now", ...own),
+                nextDrops: ["was/1.ts"],
+                next: moved,
+              }),
+        },
+      );
+    },
+  );
   const [THEIRS, OURS] = ["own/theirs.ts", "own/ours.ts"];
   it("finds either edit in a file that upstream and the fork had moved apart", () => {
     const both = long("word", [1, "fork"], [9, "upstream"]);
@@ -1166,7 +1215,7 @@ describe("verify takes one merge of the target into what fork/main was, and plai
       const { status, out } = repo.verify([]);
       expect(status, out).toBe(2);
       expect(out).toMatch(says);
-      expect(out).toContain(". Make the upgrade anew; both old ends keep a name:\n  git branch ");
+      expect(out).toContain("; the old ends keep a name:\n  git branch keep/head-");
       expect(out).not.toContain("== ");
     });
   });
@@ -1274,45 +1323,109 @@ describe("verify takes one merge of the target into what fork/main was, and plai
     ],
   ];
   /** A commit on top of origin's fork/main, which the upgrade lacks. */
-  const lands = (git: Git, commit: Upgrade["commit"], branch: string) => {
+  const lands = (
+    git: Git,
+    commit: Upgrade["commit"],
+    branch: string,
+    name = "lands",
+    files = more(name),
+  ) => {
     git("switch", "-q", "--detach", "origin/fork/main");
-    commit("(fork) lands", more("lands"));
+    commit(`(fork) ${name}`, files);
     git("push", "-q", "origin", "HEAD:refs/heads/fork/main");
     git("switch", "-q", branch);
   };
+  /** Runs these lines as an agent does, as one call. */
+  const shell = (dir: string, block: string, leaves: ReadonlyArray<string> = []) => {
+    const env = { ...process.env, MERGIRAF: fakeMergiraf(dir, leaves) };
+    const run = NodeChildProcess.spawnSync("sh", ["-c", block], {
+      cwd: dir,
+      encoding: "utf8",
+      env,
+    });
+    return `${run.stdout}${run.stderr}`;
+  };
+  /** The commands that the refusal prints, a line each. */
+  const way = (verify: Upgrade["verify"]) => {
+    const { status, out } = verify([]);
+    expect(status, out).toBe(2);
+    return out.split("\n").filter((line) => line.startsWith("  "));
+  };
+  const subjectsOf = (git: Git) => git("log", "--format=%s", `${NEW}..HEAD`).split("\n");
+  const said = (...subjects: ReadonlyArray<string>) =>
+    [...subjects, "its edits"].map((one) => (one.startsWith("(fork)") ? one : `(fork) ${one}`));
   it.each(anew)("goes through once an upgrade %s is made anew as it says", (_, shape, subjects) => {
     upgraded((repo) => {
-      const { dir, git, sync, verify, lost } = repo;
+      const { dir, git, verify, lost } = repo;
       shape(repo);
       const isPushed = git("merge-base", NEW, "origin/fork/main") === git("rev-parse", NEW);
       const isAlone = git("branch", "--list", "fork/main") === "";
-      const { status, out } = verify([]);
-      expect(status, out).toBe(2);
-      const steps = out.split("\n").filter((line) => line.startsWith("  "));
-      expect(steps, out).toHaveLength(5);
-      for (const step of steps) {
-        const [command, ...args] = step
-          .trim()
-          .split(" ")
-          .filter((word) => !isAlone || word !== "keep/main");
-        if (command === "node") {
-          const made = sync(args.slice(1), { MERGIRAF: fakeMergiraf(dir) });
-          expect(made.status, made.out).toBe(isPushed ? 2 : 0);
-          if (isPushed) expect(made.out).toContain("tags the same commit as the fork's base");
-        } else if (args[0] === "cherry-pick" && !subjects.some((one) => PICKED.has(one)))
-          expect(() => git(...args)).toThrow("empty commit set passed");
-        else if (!isAlone || args.join(" ") !== "branch fork/main") git(...args);
-      }
-      // Commits of two branches come in either order; those of one file would clash in the wrong one.
-      const made = git("log", "--format=%s", `${NEW}..HEAD`).split("\n");
-      expect(made.toSorted()).toEqual(
-        [...subjects, "its edits"]
-          .map((one) => (one.startsWith("(fork)") ? one : `(fork) ${one}`))
-          .toSorted(),
-      );
+      const steps = way(verify);
+      expect(steps).toHaveLength(isAlone ? 4 : 5);
+      const made = shell(dir, steps.join("\n"));
+      expect(made.includes("tags the same commit as the fork's base"), made).toBe(isPushed);
+      const out = isPushed ? shell(dir, steps.at(-1) ?? "") : made;
+      const isBare = subjects.every((one) => one === TARGET || one === "lands");
+      expect(out.includes("empty commit set passed"), out).toBe(isBare);
+      // Commits of two branches come in either order.
+      const sorted = (list: ReadonlyArray<string>) =>
+        subjects.includes("mine") ? list.toSorted() : list;
+      expect(sorted(subjectsOf(git)), out).toEqual(sorted(said(...subjects)));
       expect(git("status", "--porcelain")).toBe("");
       expect(lost()).toEqual({});
     });
   });
-  const PICKED = new Set(["fix", "prep", "other", "mine", "one", "two"]);
+  it("keeps what was fixed since the upgrade was made anew, when it is made anew once more", () => {
+    upgraded(({ dir, git, commit, verify, lost }) => {
+      commit("(fork) fix", more("fix"));
+      lands(git, commit, "upgrade/6952");
+      const first = way(verify).join("\n");
+      shell(dir, first);
+      git("switch", "-qc", "upgrade/again");
+      commit("(fork) fix two", more("fix-two"));
+      // The old lines do nothing now.
+      const head = git("rev-parse", "HEAD");
+      expect(shell(dir, first)).toContain("already exists");
+      expect(git("rev-parse", "HEAD")).toBe(head);
+      git("switch", "-q", "fork/main");
+      commit("(fork) mine", more("mine"));
+      lands(git, commit, "upgrade/again", "lands-too");
+      const out = shell(dir, way(verify).join("\n"));
+      // Two branches come together, in either order.
+      const all = said("fix two", "mine", "fix", TARGET, "lands-too", "lands");
+      expect(subjectsOf(git).toSorted(), out).toEqual(all.toSorted());
+      expect(lost()).toEqual({});
+    });
+  });
+  it("loses nothing where the merge in it stops, and goes on once that is settled", () => {
+    upgraded(
+      ({ dir, git, write, commit, verify, lost }) => {
+        commit("(fork) fix", more("fix"));
+        lands(git, commit, "upgrade/6952", "lands", { [F]: nine([5, "fork"]) });
+        const steps = way(verify);
+        const out = shell(dir, steps.join("\n"), [F]);
+        expect(git("rev-parse", "HEAD"), out).toBe(git("rev-parse", "origin/fork/main"));
+        expect(git("rev-parse", "MERGE_HEAD"), out).toBe(git("rev-parse", NEW));
+        write(F, nine([5, "both"]));
+        git("add", "-A");
+        git("commit", "-q", "--no-edit");
+        const last = shell(dir, steps.at(-1) ?? "");
+        expect(subjectsOf(git), last).toEqual(said("fix", TARGET, "lands"));
+        expect(lost()).toEqual({});
+      },
+      { upstream: { [F]: nine() }, next: { [F]: nine([5, "upstream"]) } },
+    );
+  });
+  it("takes no remote's branch for a fork/main that this clone lacks", () => {
+    upgraded(({ git, commit, verify, lost }) => {
+      git("switch", "-q", "--detach");
+      commit("(fork) elsewhere", more("elsewhere"));
+      git("update-ref", "refs/remotes/fork/main", "HEAD");
+      git("switch", "-q", "upgrade/6952");
+      git("branch", "-qD", "fork/main");
+      expect(lost()).toEqual({});
+      lands(git, commit, "upgrade/6952");
+      expect(way(verify).join()).not.toContain("keep/main");
+    });
+  });
 });

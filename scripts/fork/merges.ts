@@ -43,22 +43,24 @@ interface Moves {
   readonly moved: ReadonlyMap<string, string>;
   readonly movedFrom: ReadonlyMap<string, string>;
 }
-const moves = new Map<string, Moves>();
 /**
- * The files that git sees as moved from `base` to `ref`, two ids or trees: read once. `-l0` has it
- * compare them all, as above its own limit it stops looking, and says so on stderr alone.
+ * The files that git sees as moved from `base` to `ref`, two ids or trees: of all of them, or of `paths`
+ * alone. `-l0` has it compare them all, as above its own limit it stops looking, and says so on stderr alone.
  */
-export const movesOf = (base: string, ref: string): Moves => {
-  const key = `${base} ${ref}`;
-  const known = moves.get(key);
-  if (known !== undefined) return known;
+const readMoves = (base: string, ref: string, paths: ReadonlyArray<string> = []): Moves => {
   const renames = ["diff", "-M", "-l0", "--diff-filter=R", "--name-status"];
-  const found = git("-c", "core.quotePath=false", ...renames, base, ref);
-  const moved = lines(found).map((line) => {
+  const pinned = ["--literal-pathspecs", "-c", "core.quotePath=false"];
+  const moved = lines(git(...pinned, ...renames, base, ref, "--", ...paths)).map((line) => {
     const [, from = "", to = ""] = line.split("\t");
     return [from, to] as const;
   });
-  const its = { moved: new Map(moved), movedFrom: new Map(moved.map(([from, to]) => [to, from])) };
+  return { moved: new Map(moved), movedFrom: new Map(moved.map(([from, to]) => [to, from])) };
+};
+const moves = new Map<string, Moves>();
+/** `readMoves` of all the files, read once. */
+export const movesOf = (base: string, ref: string): Moves => {
+  const key = `${base} ${ref}`;
+  const its = moves.get(key) ?? readMoves(base, ref);
   moves.set(key, its);
   return its;
 };
@@ -138,6 +140,17 @@ export const lossProblems = (
   ]);
   const byHand = movesOf(plain, merged);
   const since = movesOf(merged, "HEAD").moved;
+  // What git moved along with its folder, which the other side renamed, is where neither side has a file.
+  // Only such places count: a file that a side has itself is another one, however like, or git's conflict
+  // text of two new files. All paths go on one command line, which takes some ten thousand.
+  const isNew = (path: string) => !treeAt(ours).has(path) && !treeAt(theirs).has(path);
+  const news = [...atGits.keys()].filter(isNew);
+  const along = new Map(
+    (news.length === 0 ? [] : [ours, theirs]).map((ref) => {
+      const without = [...treeAt(ref).keys()].filter((path) => !atGits.has(path));
+      return [ref, readMoves(ref, plain, [...without, ...news]).moved] as const;
+    }),
+  );
 
   const choices: string[] = [];
   const gone: string[] = [];
@@ -146,16 +159,13 @@ export const lossProblems = (
   for (const { was, before, sides } of filesOf(base, ours, theirs)) {
     const isSame = ({ path, copy }: Copy) => copy === before && path === was;
     const isRemoved = before !== undefined && sides.some(({ copy }) => copy === undefined);
-    // Where git's own merge has it: at a side's own path, else where it moved a side's along with its
-    // folder. A path of neither kind stays as it is: of two new files at one place git makes a conflict,
-    // and pairs no move for the one that came there from a folder. From there the file goes by what the
-    // merge commit moved, and then by what the commits since did.
+    // Where git's own merge has it, for each side by itself: at its own path, else where git moved it along
+    // with its folder. A path that git's merge lacks names the file, and only where no side's answer is
+    // there. From there it goes by what the merge commit moved, and then by what the commits since did.
     const copies = sides.filter(({ copy }) => copy !== undefined);
-    const own = copies.map(({ path }) => path).filter((path) => atGits.has(path));
-    const gits =
-      own.length > 0
-        ? own
-        : copies.map(({ ref, path }) => movesOf(ref, plain).moved.get(path) ?? path);
+    const answers = copies.map(({ ref, path }) => along.get(ref)?.get(path) ?? path);
+    const inGits = answers.filter((path) => atGits.has(path));
+    const gits = inGits.length > 0 ? inGits : answers;
     const places = gits
       .map((path) => byHand.moved.get(path) ?? path)
       .map((path) => since.get(path) ?? path)
