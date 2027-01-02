@@ -93,8 +93,9 @@ jobs:
 
       - *reports
 
-  # The install scripts' tests, which skip anywhere else. Everything outside the test's own folder is a
-  # stand-in; from the runner they take what macOS has (jq, sqlite3, PlistBuddy, ditto, perl) and node.
+  # The install scripts' tests, which skip anywhere else, and the morning's, whose last case is the real
+  # install. Everything outside the test's own folder is a stand-in; from the runner they take what macOS
+  # has (jq, sqlite3, PlistBuddy, ditto, perl) and node.
   mac:
     name: Mac ${{ matrix.shard }}
     runs-on: macos-26
@@ -105,7 +106,7 @@ jobs:
         include:
           - shard: official-app
             package: "@t3tools/scripts"
-            files: fork/official.test.ts fork/official.crash.test.ts
+            files: fork/official.test.ts fork/official.crash.test.ts fork/morning.test.ts
           - shard: service
             package: t3
             files: src/cloud/forkServiceRuntime.test.ts

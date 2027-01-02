@@ -417,6 +417,7 @@ reasons are the ones they accepted.
 | `(fork) overnight: the gate watches the fork's own setup of the browser tests too`                    | Merging upstream              |
 | `(fork) test: the clone's own CR LF passes the comparison, and a CR inside a line does not`           | Merging upstream              |
 | `(fork) morning: a T3 that refused gives its own reason, not the error of the write to it`            | Merging upstream              |
+| `(fork) test: the morning's real install runs on a Mac only, and GitHub's Mac job runs its file`      | Merging upstream              |
 | `(fork) test: which side's edit went is held by a case, and so is a morning's job never loaded`       | Merging upstream              |
 | `(fork) morning: one pure function decides a tick, and an open install has a file of its own`         | Merging upstream              |
 | `(fork) morning: a walk test holds the rules over seeded random histories of a model Mac`             | Merging upstream              |
@@ -3898,7 +3899,7 @@ The work Mac stays on Tundra, so both ways must keep working.
   step, with the new server answering at the next login. `official.test.ts` has the refusals, the way
   back, the build and the job, and runs the two blocks above as they stand here. Both run in `officialSandbox.ts`, whose stand-ins
   cannot be passed by: with `T3_FORK_TOOLS_DIR` set, the scripts stop at a tool found elsewhere. macOS
-  only: on GitHub the job `mac` of `fork-tests.yml` runs them, with `forkServiceRuntime.test.ts`.
+  only: on GitHub the job `mac` of `fork-tests.yml` runs them, with `morning.test.ts` and `forkServiceRuntime.test.ts`.
 - **Workflow notifications:** upstream's app drops the client setting `workflowNotifications` at its first
   start, before our screens can carry it to the browser's storage, so an "off" saved in Tundra is on again
   after the switch. Look at the saved value first (`~/.t3/userdata/client-settings.json`), and turn the
@@ -7012,8 +7013,9 @@ call of `scripts/fork/overnight.ts`. The second is `scripts/fork/morning.ts`, ru
   an error (`seedsOf`, which has a case of its own). `morning.test.ts` holds the script to what the rules decide,
   in a sandbox home, against a stand-in for T3. What the script reads of `thread show`, `thread list` and
   `workflow show`, and what the stand-in says of a thread, is typed by T3's contracts; the answer of
-  `thread start` is the server's own. Where T3 ended, the reason told is what it said: an error beside
-  an end (EPIPE, where T3 refused before it read the letter) is not T3's.
+  `thread start` is the server's own. Its last case runs the real installer and is skipped off macOS, as
+  the installer's own tests are; GitHub's job `mac` runs the file too. Where T3 ended, the reason told is
+  what it said: an error beside an end (EPIPE, where T3 refused before it read the letter) is not T3's.
 
 | It fails or is killed at | What the morning does                                                                                                                   |
 | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |

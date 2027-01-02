@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- The script is run on a made-up home, as launchd runs it.
 // Fork-only. morning.ts tick by tick, at the hour a case names: a clone with its GitHub, a build that a
 // night left, and stand-ins for T3's command and for the installer, whose results a case writes itself.
-// The last case runs the real installer from a candidate's folder.
+// The last case runs the real installer from a candidate's folder, on a Mac.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -15,6 +15,7 @@ import type {
   OrchestratorMcpThreadListItem,
 } from "@t3tools/contracts/orchestratorMcp";
 import type { WorkflowRunStatus } from "@t3tools/contracts/workflow";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { NEW, OLD, template } from "./officialSandbox.ts";
@@ -3224,64 +3225,68 @@ describe("the claim between the Macs", () => {
   });
 });
 
-it("installs with the real installer, from a candidate's folder laid out like a checkout", async () => {
-  const made = template();
-  try {
-    const box = made.box();
-    const folder = NodePath.join(box.t3, "fork-night/candidates", commits.build);
-    NodeFS.cpSync(box.repo, folder, { recursive: true, verbatimSymlinks: true });
-    const archive = NodePath.join(folder, `release/t3-${NEW.fork}-darwin-arm64.tar.gz`);
-    const its = { version: NEW.fork, sha256: sha256(NodeFS.readFileSync(archive)) };
-    put(NodePath.join(folder, "candidate.json"), JSON.stringify(its));
-    put(NodePath.join(box.t3, "fork-night/on"), "land: yes\n");
-    const clone = NodePath.join(box.home, "repos/t3code-night");
-    NodeFS.cpSync(NodePath.join(root, "clone"), clone, { recursive: true });
-    NodeChildProcess.execFileSync(
-      "git",
-      ["remote", "add", "origin", NodePath.join(root, "origin.git")],
-      { cwd: clone },
-    );
-    put(NodePath.join(clone, ".git/fork-builds"), `${OLD.fork} ${commits.runs}\n`);
-    NodeFS.mkdirSync(NodePath.join(box.t3, "userdata/secrets"));
-    NodeChildProcess.execFileSync("/usr/bin/sqlite3", [
-      `${box.t3}/userdata/statev2.sqlite`,
-      "CREATE TABLE auth_sessions (session_id, client_label, client_device_type, revoked_at, expires_at)",
-    ]);
-    const env = {
-      PATH: `${box.repo}/bin:${process.env["PATH"]}`,
-      T3_FORK_TOOLS_DIR: `${box.repo}/bin`,
-      T3_FORK_APPLICATIONS_DIR: `${box.root}/Applications`,
-    };
-    // Years ahead, as the installer goes by the true clock and must still have time.
-    expect(tick(box.home, "2090-01-05T06:40", env)).toEqual({ status: 0, stderr: "" });
-    // launchd's part: it runs what the job's file says.
-    const logs = NodePath.dirname(box.lock);
-    const plist = NodeFS.readdirSync(logs).find((name) => name.endsWith(".plist")) ?? "";
-    const words =
-      NodeFS.readFileSync(NodePath.join(logs, plist), "utf8").match(
-        /(?<=<array>).*(?=<\/array>)/,
-      )?.[0] ?? "";
-    const [bash, script = "", ...args] = [...words.matchAll(/<string>([^<]*)<\/string>/g)].map(
-      ([, word = ""]) => word,
-    );
-    expect([bash, script]).toEqual([
-      "/bin/bash",
-      NodePath.join(folder, "scripts/fork/auto-install.sh"),
-    ]);
-    NodeChildProcess.execFileSync("/usr/bin/sqlite3", [
-      `${box.t3}/userdata/statev2.sqlite`,
-      "select count(*) from sqlite_master",
-    ]);
-    box.repo = folder;
-    const run = await box.run("auto-install.sh", args, { T3_FORK_AUTO_INSTALL_POLL: "0" });
-    expect(run).toMatchObject({ code: 0 });
-    expect(box.json("home/.t3/fork-install/result.json")).toMatchObject({
-      outcome: "SUCCESS",
-      to: NEW.fork,
-      touched: true,
-    });
-    expect(box.state()).toMatchObject({ server: NEW.fork, unfinished: [] });
-  } finally {
-    made.remove();
-  }
-});
+// macOS only, as official.test.ts is: the installer is, down to ditto and stat's flags.
+it.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
+  "installs with the real installer, from a candidate's folder laid out like a checkout",
+  async () => {
+    const made = template();
+    try {
+      const box = made.box();
+      const folder = NodePath.join(box.t3, "fork-night/candidates", commits.build);
+      NodeFS.cpSync(box.repo, folder, { recursive: true, verbatimSymlinks: true });
+      const archive = NodePath.join(folder, `release/t3-${NEW.fork}-darwin-arm64.tar.gz`);
+      const its = { version: NEW.fork, sha256: sha256(NodeFS.readFileSync(archive)) };
+      put(NodePath.join(folder, "candidate.json"), JSON.stringify(its));
+      put(NodePath.join(box.t3, "fork-night/on"), "land: yes\n");
+      const clone = NodePath.join(box.home, "repos/t3code-night");
+      NodeFS.cpSync(NodePath.join(root, "clone"), clone, { recursive: true });
+      NodeChildProcess.execFileSync(
+        "git",
+        ["remote", "add", "origin", NodePath.join(root, "origin.git")],
+        { cwd: clone },
+      );
+      put(NodePath.join(clone, ".git/fork-builds"), `${OLD.fork} ${commits.runs}\n`);
+      NodeFS.mkdirSync(NodePath.join(box.t3, "userdata/secrets"));
+      NodeChildProcess.execFileSync("/usr/bin/sqlite3", [
+        `${box.t3}/userdata/statev2.sqlite`,
+        "CREATE TABLE auth_sessions (session_id, client_label, client_device_type, revoked_at, expires_at)",
+      ]);
+      const env = {
+        PATH: `${box.repo}/bin:${process.env["PATH"]}`,
+        T3_FORK_TOOLS_DIR: `${box.repo}/bin`,
+        T3_FORK_APPLICATIONS_DIR: `${box.root}/Applications`,
+      };
+      // Years ahead, as the installer goes by the true clock and must still have time.
+      expect(tick(box.home, "2090-01-05T06:40", env)).toEqual({ status: 0, stderr: "" });
+      // launchd's part: it runs what the job's file says.
+      const logs = NodePath.dirname(box.lock);
+      const plist = NodeFS.readdirSync(logs).find((name) => name.endsWith(".plist")) ?? "";
+      const words =
+        NodeFS.readFileSync(NodePath.join(logs, plist), "utf8").match(
+          /(?<=<array>).*(?=<\/array>)/,
+        )?.[0] ?? "";
+      const [bash, script = "", ...args] = [...words.matchAll(/<string>([^<]*)<\/string>/g)].map(
+        ([, word = ""]) => word,
+      );
+      expect([bash, script]).toEqual([
+        "/bin/bash",
+        NodePath.join(folder, "scripts/fork/auto-install.sh"),
+      ]);
+      NodeChildProcess.execFileSync("/usr/bin/sqlite3", [
+        `${box.t3}/userdata/statev2.sqlite`,
+        "select count(*) from sqlite_master",
+      ]);
+      box.repo = folder;
+      const run = await box.run("auto-install.sh", args, { T3_FORK_AUTO_INSTALL_POLL: "0" });
+      expect(run).toMatchObject({ code: 0 });
+      expect(box.json("home/.t3/fork-install/result.json")).toMatchObject({
+        outcome: "SUCCESS",
+        to: NEW.fork,
+        touched: true,
+      });
+      expect(box.state()).toMatchObject({ server: NEW.fork, unfinished: [] });
+    } finally {
+      made.remove();
+    }
+  },
+);
