@@ -1025,21 +1025,59 @@ describe("what each side brought is asked for where the file is at HEAD", () => 
       );
     },
   );
-  it("takes no like file that upstream removed for the one that git moved with its folder", () => {
-    const DEAD = "own/dead.ts";
+  it.each(SIDES)(
+    "follows a file moved into a folder that %s renamed, and that side had grown at its old place",
+    (renames) => {
+      const [OLD_PLACE, TO] = ["pkgs/b/f.ts", "now/f.ts"];
+      const grown = long("more", [1, "first"]) + long("still more");
+      const moved: Files = { "was/f.ts": long("word", [90, "moved"]) };
+      const renamed: Files = { ...three("now"), [OLD_PLACE]: long("word") + grown };
+      const isUpstreams = renames === "upstream";
+      upgraded(
+        ({ settle, later, lost }) => {
+          settle();
+          expect(lost()).toEqual({});
+          later({ [TO]: long("word") + grown });
+          expect(lost()).toEqual({ [isUpstreams ? "forks" : "upstreams"]: [TO] });
+          later({ [TO]: long("word", [90, "moved"]) });
+          expect(lost()).toEqual({ [isUpstreams ? "upstreams" : "forks"]: [TO] });
+          later({}, [TO]);
+          expect(lost()).toEqual({ gone: [TO] });
+        },
+        {
+          upstream: { ...three("was"), [OLD_PLACE]: long("word") },
+          leaves: [TO],
+          ...(isUpstreams
+            ? {
+                forkDrops: [OLD_PLACE],
+                fork: moved,
+                nextDrops: Object.keys(three("was")),
+                next: renamed,
+              }
+            : {
+                forkDrops: Object.keys(three("was")),
+                fork: renamed,
+                nextDrops: [OLD_PLACE],
+                next: moved,
+              }),
+        },
+      );
+    },
+  );
+  it("finds the fork's edit in a file that git set aside, as its merges see no move into a folder there", () => {
+    const [FILE, IN] = ["own/p", "own/p/a"];
     upgraded(
-      ({ settle, later, lost }) => {
-        settle();
-        expect(lost()).toEqual({});
-        later({}, ["now/dead.ts"]);
-        expect(lost()).toEqual({ gone: ["now/dead.ts"] });
+      ({ git, again, settle, lost }) => {
+        again(() => git("config", "merge.renames", "false"), true);
+        const [aside = ""] = git("ls-files", `${FILE}~*`).split("\n");
+        settle({}, [aside]);
+        expect(lost()).toEqual({ forks: [IN] });
       },
       {
-        upstream: { ...three("was"), [DEAD]: long("dead") },
-        fork: { "was/dead.ts": long("dead") },
-        nextDrops: [DEAD, ...Object.keys(three("was"))],
-        next: three("now"),
-        leaves: ["now/dead.ts"],
+        upstream: { [FILE]: long() },
+        fork: { [FILE]: long("line", [1, "fork"]) },
+        nextDrops: [FILE],
+        next: { [IN]: long() },
       },
     );
   });
@@ -1426,6 +1464,24 @@ describe("verify takes one merge of the target into what fork/main was, and plai
       expect(made, out).toEqual(said("fix", TARGET, "lands"));
     });
   });
+  it.each(["upgrade/6952", "fork/main"])(
+    "brings what was committed to fork/main since the lines were printed, the upgrade on %s",
+    (branch) => {
+      upgraded(({ dir, git, commit, verify, lost }) => {
+        commit("(fork) fix", more("fix"));
+        if (branch === "fork/main") git("switch", "-qC", branch);
+        lands(git, commit, branch);
+        const block = way(verify).join("\n");
+        git("switch", "-q", "fork/main");
+        commit("(fork) mine", more("mine"));
+        const out = shell(dir, block);
+        // Two branches come together in the first, in either order.
+        const all = said("mine", "fix", TARGET, "lands");
+        expect(subjectsOf(git).toSorted(), out).toEqual(all.toSorted());
+        expect(lost()).toEqual({});
+      });
+    },
+  );
   it("loses nothing where the merge in it stops, and goes on once that is settled", () => {
     upgraded(
       ({ dir, git, write, commit, verify, lost }) => {

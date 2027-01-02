@@ -375,6 +375,7 @@ reasons are the ones they accepted.
 | `(fork) verify: the way out is one recipe, and a file has one place in git's merge`                   | Merging upstream, step 5      |
 | `(fork) verify: a file's place is found for each side by itself, and made anew twice keeps all`       | Merging upstream, step 5      |
 | `(fork) verify: the way out names both old ends by commit, so it holds in any checkout`               | Merging upstream, step 5      |
+| `(fork) verify: a moved file is found by its old place too, and fork/main is kept as it is then`      | Merging upstream, step 5      |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -6473,13 +6474,13 @@ it fails instead. The steps below are what the script encodes and what stays a p
    - **One merge, and plain commits after it.** `verify` judges an upgrade that is one merge of the target
      into what `fork/main` was, and refuses any other before it asks anything: a second merge after that
      one, one before it that origin's `fork/main` does not have (push that upgrade first if it passed; else
-     this one stands on one that never did), the target merged with another head or the other way round, and one that lacks a commit of
-     `fork/main`. So when something landed meanwhile, do not merge it in: make the upgrade anew with the
-     commands the refusal prints, which are the same for every case, in the checkout that has `fork/main`.
-     Take them from the newest refusal: they keep the old ends by name, each with its commit's id, run
-     `merge` on origin's `fork/main` and bring every plain commit over. Where `merge` stops, settle and
-     commit, then run the last line. rerere fills in the conflicts
-     it knows; `git show --remerge-diff <old merge>` shows each answer, and what else that merge commit
+     this one stands on one that never did), the target merged with another head or the other way round, and
+     one that lacks a commit of `fork/main`. So when something landed meanwhile, do not merge it in: make the
+     upgrade anew with the commands the refusal prints, which are the same for every case, in the checkout
+     that has `fork/main`. Take them from the newest refusal, as an older one does not bring over what was
+     committed since on the upgrade's own branch. They keep the old ends by name, each with its commit's id,
+     run `merge` on origin's `fork/main` and bring every plain commit over. Where `merge` stops, settle and
+     commit, then run the last line. rerere fills in the conflicts it knows; `git show --remerge-diff <old merge>` shows each answer, and what else that merge commit
      held is brought over by hand. Where origin's `fork/main` itself has such a second merge, the commands
      end in the same refusal. Nothing here makes that history: all but the upgrade lands by fast-forward.
    - **What each commit may do,** up to HEAD (`scripts/fork/merges.ts`):
@@ -6515,7 +6516,10 @@ it fails instead. The steps below are what the script encodes and what stays a p
      - Asked in vain, where both files are there: of two new files at one place, one that came there as the
        other side renamed its folder is named as gone; of two added at that very place, the one put
        elsewhere is named as an edit that is gone. Its flag then takes a real loss of
-       either file too. And a file that the merge commit dropped and a later one brought back at a third place.
+       either file too. So it is with a new file that is like one the other side removed while it renamed the
+       folder. And a file that the merge commit dropped and a later one brought back at a third place.
+     - Where a side has some fourteen thousand paths that git's merge lacks, and git moved a file along with
+       a folder, git's command line is too long: `verify` stops with `E2BIG` and judges nothing.
    - **What to read.** Each conflicted file and any other in the merge commit, and how it was
      settled (by hand, by mergiraf alone, one side's whole); then each file whose fork patch differs
      before and after the merge, in the merge or in a commit after it. Read each with the commands

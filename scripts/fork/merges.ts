@@ -140,17 +140,15 @@ export const lossProblems = (
   ]);
   const byHand = movesOf(plain, merged);
   const since = movesOf(merged, "HEAD").moved;
-  // What git moved along with its folder, which the other side renamed, is where neither side has a file.
-  // Only such places count: a file that a side has itself is another one, however like, or git's conflict
-  // text of two new files. Nor did a file go along that is at a path of the base: the other side moved or
-  // removed that one itself.
+  // Where git moved a file along with its folder, which the other side renamed, neither side has a file. One
+  // that a side has there is another, however like, or git's conflict text of two new files.
   const isNew = (path: string) => !treeAt(ours).has(path) && !treeAt(theirs).has(path);
   const news = [...atGits.keys()].filter(isNew);
   const along = new Map(
     (news.length === 0 ? [] : [ours, theirs]).map((ref) => {
-      const without = [...treeAt(ref).keys()].filter(
-        (path) => !atGits.has(path) && !treeAt(base).has(path),
-      );
+      // The base's paths too: a file moved into that folder can be like its copy at the old place alone, and
+      // git can set such a path aside. Some fourteen thousand paths are too many for a command line.
+      const without = [...treeAt(ref).keys()].filter((path) => !atGits.has(path));
       return [ref, readMoves(ref, plain, [...without, ...news]).moved] as const;
     }),
   );
