@@ -115,6 +115,17 @@ function inkOf(element: Element): Box {
   return boxes.length === 0 ? seenOf(element) : around(boxes);
 }
 
+/** An icon button of which the fold leaves its clear edge alone: nothing drawn there stands too close. */
+const isIconCut = (element: Element) => {
+  const icons = [...element.querySelectorAll("svg, img")];
+  return (
+    icons.length > 0 &&
+    !isPainted(element) &&
+    textOf(element).length === 0 &&
+    icons.every((icon) => isEmpty(seenOf(icon)))
+  );
+};
+
 /** A control that is off for now takes no press, so the browser looks through it: not while `look` runs. */
 function pressable<Seen>(element: Element, look: () => Seen) {
   const off = element instanceof HTMLElement && getComputedStyle(element).pointerEvents === "none";
@@ -384,7 +395,7 @@ function promisedFaults(
  */
 function gapFaults({ closer, notBeside }: Exceptions, smallest: Smallest): ReadonlyArray<Fault> {
   const all = pieces()
-    .filter(({ element }) => !notBeside?.test(nameOf(element)))
+    .filter(({ element }) => !notBeside?.test(nameOf(element)) && !isIconCut(element))
     .map(({ element, ink }) => ({
       element,
       ink,

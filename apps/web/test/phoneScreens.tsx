@@ -419,8 +419,8 @@ const header = (at: At) => [
 ];
 const composer = (at: At) => [
   { control: "message", find: page.getByTestId("composer-editor") },
-  button("Attach files"),
-  button("Paste"),
+  // A phone has all there is to attach in the menu of its +.
+  ...(isPhone(at) ? [button("Attach")] : [button("Attach files"), button("Paste")]),
   button(new RegExp(`^${at.names.model}`), { name: { of: shownModel(at.names), least: 60 } }),
 ];
 const openComposer = async (at: At) => {
@@ -438,8 +438,10 @@ export const PHONE_SCREENS: ReadonlyArray<PhoneScreen> = [
     name: "chat-composer-closed",
     promises: (at) => [
       ...header(at),
-      ...(isPhone(at) ? [button("Expand composer"), button("Paste")] : composer(at)),
-      button(new RegExp(`^${at.names.model}`), { name: { of: shownModel(at.names), least: 60 } }),
+      // The model is its icon there, and its name once the box is open.
+      ...(isPhone(at)
+        ? [button("Attach"), button("Expand composer"), button(new RegExp(`^${at.names.model}`))]
+        : composer(at)),
       button(isPhone(at) ? "Send message" : "Submit message"),
       button("Fork from this response"),
       button("Reply to this response"),
@@ -451,6 +453,12 @@ export const PHONE_SCREENS: ReadonlyArray<PhoneScreen> = [
     draft: ({ file }) => `Then update ${file}`,
     show: openComposer,
     promises: (at) => [...header(at), ...composer(at), button("Submit message")],
+  },
+  {
+    name: "chat-attach-menu",
+    widths: [360, 412],
+    show: () => press("Attach"),
+    promises: () => ["Take photo", "Photos", "Files", "Paste"].map((name) => menuItem(name)),
   },
   {
     // The page asks for `interactive-widget=resizes-content`: the keyboard takes its height.

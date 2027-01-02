@@ -175,3 +175,123 @@
     }
   }
 }
+
+/* Fork (FORK.md, "Tundra on the phone", "The message box is one row"): the phone's box, 52 px tall at rest
+   and as it is typed in. Only ChatComposer's surface has the attribute (`phoneBoxOf`), so upstream's own
+   layouts, on a phone too, keep theirs. Its buttons stand in one place in both, 4 px from the edge: what
+   stays does not move as the box opens, and as it grows or shrinks the row is held at its foot. */
+[data-phone-composer="row"] {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+[data-phone-composer="row"] > :first-child {
+  flex: none;
+  gap: 0;
+  height: 50px;
+  padding: 0 3px;
+}
+/* As large as it is once it is typed in, and no nearer to the + than two controls stand elsewhere. */
+[data-phone-composer="row"] [data-chat-composer-transition-prompt] {
+  margin-inline-start: 4px;
+  font-size: var(--text-base);
+}
+/* The message, where nothing can be attached and no + stands before it. */
+[data-phone-composer="row"] > :first-child > [data-chat-composer-transition-prompt]:first-child {
+  padding-inline-start: 9px;
+}
+[data-phone-composer="open"] [data-chat-composer-body] {
+  padding: 12px 15px 4px;
+}
+/* The height also holds while the box opens, when upstream writes one on the element. */
+[data-phone-composer="open"] [data-chat-composer-footer] {
+  height: 47px !important;
+  padding: 0 3px 3px;
+}
+[data-phone-composer="open"] [data-chat-composer-actions] {
+  gap: 0;
+}
+/* Half the row's height: a pill at rest, and the same corners open. */
+[data-slot="composer-shell"]:has([data-phone-composer]),
+[data-slot="composer-shell"]:has([data-phone-composer])::before,
+[data-slot="composer-shell"]:has([data-phone-composer]) [data-slot="composer-host"],
+[data-slot="composer-shell"]:has([data-phone-composer]) [data-slot="composer-host"]::before,
+[data-chat-composer-main-surface]:has(> [data-phone-composer]),
+[data-phone-composer] {
+  border-radius: 26px;
+}
+/* The model ends in a chevron, and at rest is its icon and that. */
+[data-phone-composer] [data-chat-provider-model-picker] > span::after {
+  content: "";
+  flex: none;
+  width: 12px;
+  height: 12px;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+[data-phone-composer="open"] [data-chat-provider-model-picker] {
+  font-size: var(--text-sm);
+}
+[data-phone-composer="row"] [data-chat-provider-model-picker] {
+  min-width: 44px;
+  justify-content: center;
+  padding-inline: 4px;
+}
+[data-phone-composer="row"] [data-chat-provider-model-picker] > span {
+  flex: none;
+}
+[data-phone-composer="row"]
+  [data-chat-provider-model-picker]
+  > span
+  > :not([data-chat-provider-model-picker-icon]) {
+  display: none;
+}
+/* "Open provider settings", beside a message that says what is wrong: its icon, and its name for a screen
+   reader. */
+[data-phone-composer="row"] [data-chat-provider-unavailable] {
+  gap: 0;
+  font-size: 0;
+}
+/* Several pictures at rest: the first, with the edge of another behind it. It opens all of them, and the
+   open box shows each. */
+[data-phone-composer="row"] [data-chat-composer-resting-images] {
+  position: relative;
+  isolation: isolate;
+  padding: 0;
+}
+[data-phone-composer="row"] [data-chat-composer-resting-images] > button:not(:first-child) {
+  display: none;
+}
+[data-phone-composer="row"] [data-chat-composer-resting-images]:has(> :nth-child(2))::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 3px 3px auto auto;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--muted);
+}
+@media (pointer: coarse) {
+  [data-phone-composer="row"] button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  /* A picture, 32 px of the finger's 44. */
+  [data-phone-composer="row"] [data-chat-composer-resting-images] > button {
+    border: 6px solid transparent;
+    border-radius: 12px;
+    background-clip: padding-box;
+  }
+  /* Send and Stop, the only round buttons upstream draws by hand: 34 px drawn in the finger's 44. */
+  [data-phone-composer] button.rounded-full:not([data-slot]) {
+    width: 44px;
+    height: 44px;
+    border: 5px solid transparent;
+    background-clip: padding-box;
+    /* It would follow the 44 px, not what is drawn. */
+    box-shadow: none;
+  }
+}

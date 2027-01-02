@@ -291,7 +291,6 @@ import {
   composerSuggestionOptionId,
 } from "./ComposerCommandMenu";
 import {
-  ComposerAttachButton,
   ComposerAttachInput,
   ComposerAttachmentFileList,
   ComposerAttachmentMediaRow,
@@ -332,6 +331,7 @@ import {
 } from "./composerSubmission";
 import { ComposerPasteButton, ComposerPictureButton } from "./ComposerPasteButton"; // Fork (Tundra on the phone)
 import { HoldSendButton } from "./HoldSendButton"; // Fork (Tundra on the phone)
+import { PhoneAttachButton, phoneBoxOf, PhoneRowControls } from "./PhoneComposer"; // Fork (Tundra on the phone)
 import { heldSendAction, isHoldClick } from "./useSendHold"; // Fork (Tundra on the phone)
 import { ComposerPromptLengthValidation } from "./ComposerPromptLengthValidation";
 import { notifyIfDraftWorkPending, pendingDraftWork } from "./pendingDraftWork";
@@ -3598,8 +3598,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   });
   const hasBlockingComposerTopDrawer = pendingUserInputs.length > 0;
   const composerControlsCollapsed = isComposerCollapsedMobile;
+  // Fork (Tundra on the phone): the phone's box as one row, which holds what the second row below has.
+  const phoneBox = phoneBoxOf({
+    isPhone: isMobileViewport,
+    isCollapsed: isComposerCollapsedMobile,
+    waitsForAnswer: keys.length > 0 || pendingUserInputs.length > 0 || isComposerApprovalState,
+    dictates:
+      speechInput.state.phase !== "idle" || speechDownload !== null || speechInput.setup.open,
+  });
   // The collapsed mobile web composer keeps a second controls row inside the card.
-  const showInlineRestingControls = isComposerCollapsedMobile;
+  const showInlineRestingControls = isComposerCollapsedMobile && phoneBox !== "row"; // Fork (Tundra on the phone)
   const composerControlsHidden = showInlineRestingControls && !restingControlsVisible;
   // Popovers and menus stack above app modals, so one left open would cover Settings or Usage.
   const composerMenusClosed = composerControlsHidden || hiddenThread || speechInput.freezesEditor;
@@ -3656,7 +3664,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         handleRuntimeModeChange={handleRuntimeModeChange}
         composerControlsCollapsed={composerControlsCollapsed}
         effortDisplay={settings.effortDisplay}
-        permissionsShownInStrip={props.permissionsShownInStrip}
+        permissionsShownInStrip={props.permissionsShownInStrip || phoneBox === "row"} // Fork (Tundra on the phone)
         composerControlsHidden={composerMenusClosed}
         restingHiddenBlockCount={restingHiddenBlockCount}
         iconOnlyBlockCount={iconOnlyBlockCount}
@@ -5235,7 +5243,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     ) : null;
   const composerAttachButton =
     showComposerAttachAction && !speechInput.freezesEditor ? (
-      <ComposerAttachButton
+      // Fork (Tundra on the phone)
+      <PhoneAttachButton
+        phone={
+          phoneBox
+            ? {
+                pictureInputRef: composerPictureInputRef,
+                formRef: composerFormRef,
+                draftKeyRef: attachmentTargetKeyRef,
+              }
+            : null
+        }
         onOpenPicker={() => composerAttachInputRef.current?.click()}
         onPickFolder={canPickLocalFolder ? pickComposerFolderStable : undefined}
         onAddSecret={
@@ -5245,11 +5263,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     ) : null;
   // Fork (Tundra on the phone): beside the paperclip, and on the closed composer, where one tap is all.
   const isAndroid = browserClientOs(navigator) === "Android";
-  const composerTouchButton = !composerAttachButton ? null : isAndroid ? (
-    <ComposerPictureButton onOpenPicker={() => composerPictureInputRef.current?.click()} />
-  ) : (
-    <ComposerPasteButton formRef={composerFormRef} draftKeyRef={attachmentTargetKeyRef} />
-  );
+  const composerTouchButton =
+    !composerAttachButton || phoneBox ? null : isAndroid ? (
+      <ComposerPictureButton onOpenPicker={() => composerPictureInputRef.current?.click()} />
+    ) : (
+      <ComposerPasteButton formRef={composerFormRef} draftKeyRef={attachmentTargetKeyRef} />
+    );
   // Resolved outside the footer's JSX: inline, the prompt becomes a dependency of the whole footer and every typed character rebuilds it.
   const alternateSendShortcutLabel = shortcutLabelForCommand(
     keybindings,
@@ -5385,7 +5404,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         />
       ) : null}
       {/* Fork (Tundra on the phone) */}
-      {composerAttachButton && isAndroid ? (
+      {composerAttachButton && (isAndroid || phoneBox) ? (
         <ComposerAttachInput
           ref={composerPictureInputRef}
           onPickFiles={addComposerAttachmentsAndFocus}
@@ -5403,6 +5422,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             ref={composerSurfaceRef}
             data-chat-composer-surface="true"
             data-chat-composer-mobile-collapsed={isComposerCollapsedMobile ? "true" : "false"}
+            data-phone-composer={phoneBox} // Fork (Tundra on the phone)
             className={cn(
               "rounded-2xl transition-[background-color] duration-200",
               "in-data-[thread-context-over]:bg-accent/45 in-data-[thread-context-over]:ring-1 in-data-[thread-context-over]:ring-inset in-data-[thread-context-over]:ring-primary/70",
@@ -5413,6 +5433,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           >
             {showCollapsedMobilePromptRow ? (
               <div className="flex items-center justify-between gap-2 px-3 py-2">
+                {/* Fork (Tundra on the phone) */}
+                {phoneBox === "row" ? composerAttachButton : null}
                 <button
                   type="button"
                   data-chat-composer-transition-prompt="true"
@@ -5445,7 +5467,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 </button>
                 {collapsedComposerImagePreviews}
                 {/* Fork (Tundra on the phone) */}
-                {composerTouchButton}
+                {phoneBox === "row" ? (
+                  <PhoneRowControls microphone={speechControls}>
+                    {composerControls}
+                  </PhoneRowControls>
+                ) : (
+                  composerTouchButton
+                )}
                 <CollapsedComposerStopAction
                   key={`${environmentId}:${activeThreadId ?? "new"}`}
                   canOperateThread={canOperateThread}

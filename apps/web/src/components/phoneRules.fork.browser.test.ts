@@ -69,6 +69,17 @@ const rows = (middle: number, list = "") =>
       button(`width: 80px; height: ${name === "Two" ? middle : 44}px; display: block`, name),
     )
     .join("")}</div><p style="margin: 0">Footer</p></div>`;
+/** Two icon buttons 2 px apart, their icons as wide as they are, of a list scrolled `by` px. */
+const iconsIn = (by: number) =>
+  `<div style="height: 100px; overflow: hidden"><div style="display: flex; gap: 2px; margin-top: ${-by}px">${[
+    "Copy",
+    "Pin",
+  ]
+    .map(
+      (name) =>
+        `<button aria-label="${name}" style="width: 44px; height: 44px; padding: 0 0 20px; border: 0; background: none"><svg style="display: block; width: 44px; height: 24px"></svg></button>`,
+    )
+    .join("")}</div></div>`;
 const wide = (width: string) => `<div style="width: ${width}; height: 20px"></div>`;
 const labelUnder = (name: string) =>
   `<span id="label" style="position: absolute; top: 12px; left: 8px">Retry cap</span>
@@ -300,6 +311,13 @@ const CASES: ReadonlyArray<RuleCase> = [
     control: "From Studio | Toggle panel",
     broken: chipBeside(3, "From Studio", "width: 320px"),
     sound: chipBeside(4, "From Studio", "width: 320px"),
+  },
+  {
+    what: "2 px between two icons, but not between the edges the fold leaves of them",
+    rule: "gap",
+    control: "Copy | Pin",
+    broken: iconsIn(0),
+    sound: iconsIn(30),
   },
   {
     what: "3 px wider than the page",

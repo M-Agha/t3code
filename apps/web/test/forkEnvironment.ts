@@ -246,6 +246,38 @@ export function threadWithQuestion(name: string, question: string): FakeThread {
   };
 }
 
+/** A one-turn thread whose agent waits for leave to run a command. */
+export function threadWithApproval(name: string): FakeThread {
+  const thread = threadWithHistory(name, 1);
+  const requestId = RuntimeRequestId.make(`${name}-request`);
+  return {
+    ...thread,
+    items: [
+      ...thread.items,
+      {
+        ...itemOf(thread.id, RunId.make(`${name}-run-0`), `${name}-approval`, 2),
+        type: "approval_request",
+        requestId,
+        requestKind: "command",
+        prompt: "ls",
+      },
+    ],
+    runtimeRequests: [
+      {
+        id: requestId,
+        nodeId: NodeId.make(`${name}-node`),
+        providerTurnId: null,
+        nativeRequestRef: null,
+        kind: "command",
+        status: "pending",
+        responseCapability: { type: "message" },
+        createdAt: AT,
+        resolvedAt: null,
+      },
+    ],
+  };
+}
+
 /**
  * Holds every request for the environment's descriptor until `release`, as a Mac that answers late
  * does: the app registers the Mac that serves it only from that answer. Install the fake

@@ -96,6 +96,7 @@ export function forkShellOf(
 }
 
 let takesFiles = true;
+let takesSecrets = false;
 let machine: string | null = null;
 
 /** Until disposed, the environments installed are a machine of this name (upstream's is fixed). */
@@ -110,11 +111,18 @@ export function serverTakesNoFiles(): Disposable {
   return { [Symbol.dispose]: () => void (takesFiles = true) };
 }
 
+/** Until disposed, the environments installed are servers that keep a pasted secret in a file. */
+export function serverTakesSecrets(): Disposable {
+  takesSecrets = true;
+  return { [Symbol.dispose]: () => void (takesSecrets = false) };
+}
+
 export function forkServerConfig(served: ServerConfig): ServerConfig {
-  const config =
+  const named =
     machine === null
       ? served
       : { ...served, environment: { ...served.environment, label: machine } };
+  const config = takesSecrets ? { ...named, pastedSecretFiles: true } : named;
   if (takesFiles) return config;
   const { fileAttachments: _, ...capabilities } = config.environment.capabilities;
   return { ...config, environment: { ...config.environment, capabilities } };

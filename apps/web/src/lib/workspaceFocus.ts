@@ -175,7 +175,9 @@ export function createWorkspaceFocusController(doc: Document) {
       nested && !standsInFor(element, area) ? usable(element) : belongs(element),
     );
     const fallback = Array.from(area.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).find(
-      (element) => element.tabIndex >= 0 && belongs(element),
+      // Fork (Tundra on the phone): in the closed message box the message, not the + before it.
+      (element) =>
+        element.tabIndex >= 0 && belongs(element) && !element.dataset.chatComposerCollapsedControls,
     );
     // Panel surfaces may unmount when hidden. Recover the same named control when
     // it mounts again, without sharing focus history between different surface tabs.

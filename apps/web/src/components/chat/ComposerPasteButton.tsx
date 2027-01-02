@@ -88,22 +88,21 @@ export function ComposerPictureButton({ onOpenPicker }: { readonly onOpenPicker:
   );
 }
 
+interface PasteTarget {
+  readonly formRef: RefObject<HTMLFormElement | null>;
+  readonly draftKeyRef: RefObject<string>;
+}
+
 /**
  * Pastes the clipboard into the message on a touch screen, whose keyboard may refuse a picture. It
  * hands the editor an ordinary paste event, so limits, folding and the offer to store a key are the
- * paste's own.
+ * paste's own. Null where the browser lets no page read the clipboard.
  */
-export function ComposerPasteButton({
-  formRef,
-  draftKeyRef,
-}: {
-  readonly formRef: RefObject<HTMLFormElement | null>;
-  readonly draftKeyRef: RefObject<string>;
-}) {
+export function usePasteIntoComposer({ formRef, draftKeyRef }: PasteTarget): (() => void) | null {
   const gt = useGT();
   if (!navigator.clipboard?.read) return null;
 
-  const paste = () => {
+  return () => {
     countUse("phone-paste");
     const draftKey = draftKeyRef.current;
     const reading = readClipboard();
@@ -155,7 +154,12 @@ export function ComposerPasteButton({
     pendingDraftWork.begin(draftKey);
     void bring().finally(() => pendingDraftWork.end(draftKey));
   };
+}
 
+export function ComposerPasteButton(target: PasteTarget) {
+  const gt = useGT();
+  const paste = usePasteIntoComposer(target);
+  if (!paste) return null;
   return (
     <ComposerTouchButton label={gt`Paste`} onClick={paste}>
       <ClipboardPasteIcon />

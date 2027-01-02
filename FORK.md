@@ -347,6 +347,7 @@ reasons are the ones they accepted.
 | `(fork) own messages: the next message, and the step up from inside the first, have a test`           | Own messages                  |
 | `(fork) tracker: the Messages tab, with all of your own messages under the pins`                      | Pinned messages               |
 | `(fork) phone: a swipe paints its sheet once, and the threads' first rows are there before it`        | Tundra on the phone           |
+| `(fork) phone: the message box is one row, with a + for all there is to add`                          | Tundra on the phone           |
 | `(fork) official app: a damaged database is known by what sqlite3 says, as macOS 27 asks`             | The official app              |
 | `(fork) verify: a Linux-only test that upstream renames or removes is no loss`                        | Merging upstream, step 5      |
 | `(fork) migrate-dev-db: a copy of the live database holds no push address`                            | Phone alerts                  |
@@ -4617,10 +4618,43 @@ is not Safari: what only a device can show is in each item.
   `swipe-sheet.browser.test.tsx`, "…opens with the focus on itself…". Device only: the keyboard itself, which
   a test stands in for by the page's height.
 
+- **The message box is one row.** The owner approved a drawing of it (2027-01-01): on a phone the closed
+  box held a row for the message and a second for the model. At rest it is now one row of 52 px: a +, the
+  message, the model's icon with a chevron, the microphone where there is one, and Send (or Stop, Resume,
+  the spinner); typed in, the text stands over the +, the model with its name and effort, the microphone
+  and Send. + and Send stay where they are as it opens. Only below 640 px (`max-sm`); wider, every pixel
+  is upstream's.
+  - _How:_ one word on the composer's surface, `data-phone-composer` (`row`, `open`, or none), from
+    `phoneBoxOf` (`chat/PhoneComposer.tsx`). `forkTouch.css` lays the box out by it, over upstream's own
+    elements, so upstream's markup, its height's transition and its focus rules stay. None, and so
+    upstream's layout: a question or an approval that waits, a secret not yet saved, and at rest a
+    recording or its model's download. A new state of upstream's that needs the second row belongs there.
+  - _Where the second row's controls went:_ the model menu opens from the icon. Permissions are in that
+    menu's foot, where upstream has them too; their own chip, which upstream shows for a mode that is not
+    the default, is left out at rest and shown once the box is open (`permissionsShownInStrip`), and the
+    shortcut for it then opens the model menu. The effort's sign and a model's "Unavailable" are shown
+    open. With no provider the row has upstream's button for the settings, its icon alone.
+  - _The + menu_ (`Attach`): Take photo, Photos, Files, Folder where the desktop's picker is there, Paste
+    ("A Paste button") and Add secret where the server keeps one. Take photo and Photos share the
+    image-only input of "A picture button on Android": `capture` is set or taken off before its click.
+    With a mouse `capture` does nothing, so Take photo is left out. A menu opened over a message that is
+    being typed gives the cursor back to it, and Add secret leaves it to its dialog.
+  - _Several pictures_ at rest are the first with the edge of another behind it; it opens all of them, and
+    the open box shows each. A message of several lines keeps the box open, as upstream has it (#10444).
+  - The closed box's first button is now the +, so the search for where the focus goes (`focusArea` in
+    `lib/workspaceFocus.ts`) passes over it: who was typing gets the message back, and not the +.
+  - Send and Stop are drawn 34 px wide in a finger's 44, by a border nobody sees.
+  - Tests: `chat/PhoneComposer.fork.browser.test.tsx`; `ChatView.fork.browser.test.tsx`, "Paste…" and
+    "on Android…"; the screens `chat-composer*` and `chat-attach-menu` in `phoneScreens.tsx`.
+  - _Speed_ (2027-01-02; `scripts/fork/measure.ts --only box --size 360x780`, 24 rounds with "Panel
+    animations" at 200 ms, `7468f9da118` → this, median of the page's thread slowed four times): the worst
+    frame as it opens 68 → 68 ms, typed in 31 → 28, as it closes 48 → 46; elements restyled as it closes
+    130 → 65. Without the animation 38 → 39, 24 → 26 and 31 → 31 (8 rounds; two such passes differ by up to 9).
+  - Device only: that Take photo opens the camera, and what the system's pickers do to the keyboard.
 - **A Paste button.** The owner (2026-12-27): "I take a screenshot, it's already in my clipboard, and
   then I paste it". Their Brave answers the Samsung keyboard's own paste with "does not support image
   pasting here" (Chromium's `kAndroidMediaInsertion` is off by default). `ComposerPasteButton`
-  (`chat/`) sits beside the paperclip and on the closed composer, so one tap is enough there. It
+  (`chat/`) sits beside the paperclip; on a phone it is an item of the + menu (the item above). It
   shows on a coarse pointer where `navigator.clipboard.read` exists, wherever a file can be attached;
   on Android a picture button takes its place (next item). The read is the tap's first act, since a
   browser allows it only there. What it brings is handed to the editor as an ordinary `paste` event,
@@ -4642,8 +4676,8 @@ is not Safari: what only a device can show is in each item.
   "pasted old text" (2026-12-28): the clipboard the page reads still held the last copied text.
   Samsung's keyboard probably keeps the screenshot in a clipboard of its own (not confirmed on that
   phone). The page cannot tell this from an ordinary paste, so on Android (`browserClientOs`)
-  `ComposerPictureButton` ("Add a picture") takes the Paste button's place; text pastes from the
-  keyboard. It opens a second hidden input (`ComposerAttachInput`'s `onePicture`): Chromium's
+  `ComposerPictureButton` ("Add a picture"; on a phone Photos, in the + menu) takes the Paste button's
+  place; text pastes from the keyboard. It opens a second hidden input (`ComposerAttachInput`'s `onePicture`): Chromium's
   `SelectFileDialog.java` gives an input that accepts only images Android's own picture picker, not
   the file chooser the paperclip gets, and without `multiple` asks it for one picture. What is picked
   takes the paperclip's path. _Rejected:_ Paste beside it (it misleads after a screenshot); `multiple`
@@ -4661,7 +4695,8 @@ is not Safari: what only a device can show is in each item.
   pixels so the app's text size does not shrink it; icons keep their size. Containers: a reply's and
   a sent message's actions (`TimelineAssistantRows.tsx`), a table's copy row (`MarkdownTable.tsx`),
   the question card's row (`ThreadDecisions.tsx`), and the composer's footer and resting controls;
-  the collapsed composer's prompt row and send button grow to 44 px themselves (`ChatComposer.tsx`).
+  the collapsed composer's prompt row and send button grow to 44 px themselves (`ChatComposer.tsx`),
+  and a phone's message box has its own sizes ("The message box is one row").
   Upstream's own controls grow in `apps/web/src/forkTouch.css` (seam: its `@import` in `index.css`, above
   Tailwind's; the built CSS has the same rules in the same order either way): a
   menu's rows, the command palette's rows and field, the sidebar's foot, a question's Submit on a phone,
@@ -6257,7 +6292,11 @@ it fails instead. The steps below are what the script encodes and what stays a p
        animations").
        For the Paste button and Android's picture button, `apps/web/src/components/chat/ChatComposer.tsx`
        (`composerTouchButton`, in the closed composer's row and beside the paperclip, and the picture
-       input) and `apps/web/src/components/chat/ComposerAttachmentStrip.tsx` (`onePicture`).
+       input). For the phone's message box, the same file: `phoneBox` and what reads it (the second row,
+       the permissions' chip, `PhoneAttachButton` in the paperclip's place, `PhoneRowControls`, and
+       `data-phone-composer` on the surface); after a merge look at the pictures of `chat-composer*`, as
+       `forkTouch.css` goes by upstream's `data-chat-composer-*` names; and `fallback` in
+       `apps/web/src/lib/workspaceFocus.ts`. Also `apps/web/src/components/chat/ComposerAttachmentStrip.tsx` (`onePicture`).
        For the origin chip, `apps/web/src/components/chat/ChatHeader.tsx` (the `Badge` import and
        `min-w-28`); for a long press on Send, `apps/web/src/components/chat/ComposerPrimaryActions.tsx`
        and `ChatComposer.tsx`'s closed Send. For Cite with a finger, `apps/web/src/lib/selectionActions.ts`,

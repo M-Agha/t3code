@@ -232,13 +232,29 @@ async function openPhoneComposer(
   const editor = page.getByTestId("composer-editor");
   const closed = page.getByRole("button", { name: "Expand composer" });
   if (open) await userEvent.click(closed);
+  // A phone has it in the menu of its + ("The message box is one row"), a wider screen beside the paperclip.
+  const isPhone = device.width < 640;
+  const pasteButton = page.getByRole(isPhone ? "menuitem" : "button", {
+    name: "Paste",
+    exact: true,
+  });
+  const showPaste = async () => {
+    if (isPhone) await page.getByRole("button", { name: "Attach", exact: true }).click();
+    await expect.element(pasteButton).toBeVisible();
+  };
   return {
     app,
+    isPhone,
     other,
     editor,
     closed,
     draftKey: composerTargetKey(scopeThreadRef(ENVIRONMENT_ID, thread.id)),
-    pasteButton: page.getByRole("button", { name: "Paste", exact: true }),
+    pasteButton,
+    showPaste,
+    paste: async () => {
+      await showPaste();
+      await pasteButton.click();
+    },
     picture: page.getByRole("button", { name: "Preview image.png" }),
     /** As a dialog of the browser does. A blur while the composer still opens is ignored, so again. */
     closeByBlur: () =>
@@ -272,7 +288,7 @@ it.each([
   await navigator.clipboard.write([
     new ClipboardItem({ "image/png": new Blob([PNG], { type: "image/png" }) }),
   ]);
-  await view.pasteButton.click();
+  await view.paste();
   await expect.element(view.picture).toBeVisible();
   // Fork (use counter): the whole app, whose server has the use once Tundra is hidden.
   hideApp();
@@ -286,7 +302,7 @@ it("Paste puts the clipboard's text at the caret and keeps the keyboard", async 
   await insertText("before after");
   for (let i = 0; i < "after".length; i++) await userEvent.keyboard("{ArrowLeft}");
   await navigator.clipboard.writeText("pasted ");
-  await view.pasteButton.click();
+  await view.paste();
   await expect.element(view.editor).toHaveTextContent("before pasted after");
   expect(page.getByText(/^Nothing was pasted\./).query()).toBeNull();
   await expect.element(view.editor).toHaveFocus();
@@ -304,12 +320,12 @@ it("Paste ends the word the keyboard is still composing, and the composer stays 
   await navigator.clipboard.writeText(" pasted");
   await insertText("look at ");
   await compose("this");
-  await view.pasteButton.click();
+  await view.paste();
   await expect.element(view.editor).toHaveTextContent("look at this pasted");
   await compose(" and");
   await insertText(" and that");
   await expect.element(view.editor).toHaveTextContent("look at this pasted and that");
-  await expect.element(view.pasteButton).toBeVisible();
+  expect(view.closed.query()).toBeNull();
 });
 
 it("Paste on an iPad leaves the keyboard down when nobody was typing", async () => {
@@ -321,7 +337,7 @@ it("Paste on an iPad leaves the keyboard down when nobody was typing", async () 
   window.focus();
   await navigator.clipboard.writeText("pasted");
   (document.activeElement as HTMLElement | null)?.blur();
-  await view.pasteButton.click();
+  await view.paste();
   await expect.element(view.editor).toHaveTextContent("pasted");
   await expect.element(view.editor).not.toHaveFocus();
 });
@@ -330,7 +346,7 @@ it("Paste takes a clipboard that holds only formatted text", async () => {
   await using view = await openPhoneComposer("thread-paste-html");
   await using _access = await clipboardAccess("granted");
   await navigator.clipboard.write([new ClipboardItem({ "text/html": "<b>bold</b> words" })]);
-  await view.pasteButton.click();
+  await view.paste();
   await expect.element(view.editor).toHaveTextContent("bold words");
 });
 
@@ -344,7 +360,7 @@ it("Paste into the closed composer brings the text with its links", async () => 
       "text/html": 'see <a href="https://example.com/docs">the docs</a>',
     }),
   ]);
-  await view.pasteButton.click();
+  await view.paste();
   await expect.element(view.closed).toHaveTextContent("see [the docs](https://example.com/docs)");
 });
 
@@ -354,7 +370,7 @@ it("a message sent while Paste still reads is stopped, not sent without the pict
   using _read = vi
     .spyOn(navigator.clipboard, "read")
     .mockImplementation(() => Promise.withResolvers<ClipboardItems>().promise);
-  await view.pasteButton.click();
+  await view.paste();
   await page.getByRole("button", { name: "Submit message" }).click();
   await expect.element(page.getByText(/^Still bringing attached context/)).toBeVisible();
   await expect.element(view.editor).toHaveTextContent("Look at this");
@@ -364,7 +380,7 @@ it("Paste folds a long text into a file, as an ordinary paste does", async () =>
   await using view = await openPhoneComposer("thread-paste-long");
   await using _access = await clipboardAccess("granted");
   await navigator.clipboard.writeText("a long line of a log\n".repeat(2_000));
-  await view.pasteButton.click();
+  await view.paste();
   await expect.element(page.getByRole("button", { name: /pasted-text\.txt/ })).toBeVisible();
   expect(view.editor.element().textContent).not.toContain("a long line");
 });
@@ -374,11 +390,11 @@ it("Paste says so when the clipboard is empty, and when it may not be read", asy
   {
     await using _access = await clipboardAccess("granted");
     await navigator.clipboard.writeText("");
-    await view.pasteButton.click();
+    await view.paste();
     await expect.element(page.getByText(/^Nothing to paste\./)).toBeVisible();
   }
   await using _access = await clipboardAccess("denied");
-  await view.pasteButton.click();
+  await view.paste();
   await expect.element(page.getByText(/did not let Tundra read the clipboard/)).toBeVisible();
   await expect.element(view.picture).not.toBeInTheDocument();
 });
@@ -388,7 +404,7 @@ it("Paste calls a clipboard that holds an empty text empty, as another browser m
   using _read = vi
     .spyOn(navigator.clipboard, "read")
     .mockResolvedValue([new ClipboardItem({ "text/plain": "" })]);
-  await view.pasteButton.click();
+  await view.paste();
   await expect.element(page.getByText(/^Nothing to paste\./)).toBeVisible();
 });
 
@@ -401,6 +417,7 @@ it.each(["same chat", "another chat", "a page without a chat"] as const)(
       await answered.promise;
       return [new ClipboardItem({ "image/png": new Blob([PNG], { type: "image/png" }) })];
     });
+    await view.showPaste();
     (view.pasteButton.element() as HTMLElement).click();
     // Within the tap itself: a browser refuses a read that comes later.
     expect(read).toHaveBeenCalledOnce();
@@ -446,7 +463,7 @@ it("a send that waits for a picture survives a Paste with nothing in it", async 
   await navigator.clipboard.write([
     new ClipboardItem({ "image/png": new Blob([PNG], { type: "image/png" }) }),
   ]);
-  await view.pasteButton.click();
+  await view.paste();
   await insertText("Look at this");
   await page.getByRole("button", { name: "Submit message" }).click();
   await expect.element(page.getByText("Sending once image is ready")).toBeVisible();
@@ -456,7 +473,7 @@ it("a send that waits for a picture survives a Paste with nothing in it", async 
     ["denied", /did not let Tundra read the clipboard/],
   ] as const) {
     await using _reading = await clipboardAccess(setting);
-    await view.pasteButton.click();
+    await view.paste();
     await expect.element(page.getByText(line)).toBeVisible();
   }
   compressed.resolve();
@@ -694,35 +711,59 @@ it("Paste says so when the message box takes no text", async () => {
   await expect.element(editor).toHaveAttribute("contenteditable", "false");
   window.focus();
   await navigator.clipboard.writeText("pasted");
-  await page.getByRole("button", { name: "Paste", exact: true }).click();
+  await page.getByRole("button", { name: "Attach", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Paste", exact: true }).click();
   await expect.element(page.getByText(/^Nothing was pasted\./)).toBeVisible();
   await expect.element(editor).not.toHaveTextContent("pasted");
 });
 
-it("there is no Paste button where the server takes no files", async () => {
+it("there is no + and so no Paste where the server takes no files", async () => {
   await using view = await openPhoneComposer("thread-paste-no-files", {
     open: false,
     takesFiles: false,
   });
+  const attach = page.getByRole("button", { name: "Attach", exact: true });
   await expect.element(view.closed).toBeVisible();
-  expect(view.pasteButton.query()).toBeNull();
+  expect(attach.query()).toBeNull();
   await userEvent.click(view.closed);
   await expect.element(page.getByRole("button", { name: "Submit message" })).toBeVisible();
-  expect(view.pasteButton.query()).toBeNull();
+  expect(attach.query()).toBeNull();
 });
 
-it("there is no Paste button with a mouse, nor where the browser cannot read the clipboard", async () => {
-  {
-    await using view = await openPhoneComposer("thread-paste-mouse", { touch: false });
-    await expect.element(page.getByRole("button", { name: "Attach files" })).toBeVisible();
+it.each([
+  ["a phone", PHONE],
+  ["an upright iPad", IPAD_PORTRAIT],
+] as const)(
+  "there is no Paste with a mouse, nor where the browser cannot read the clipboard (%s's width)",
+  async (_name, device) => {
+    const isPhone = device === PHONE;
+    const shown = isPhone
+      ? page.getByRole("menuitem", { name: "Files", exact: true })
+      : page.getByRole("button", { name: "Attach files" });
+    const openMenu = async () => {
+      if (isPhone) await page.getByRole("button", { name: "Attach", exact: true }).click();
+      await expect.element(shown).toBeVisible();
+    };
+    {
+      await using view = await openPhoneComposer(`thread-paste-mouse-${device.width}`, {
+        touch: false,
+        open: false,
+        device,
+      });
+      await openMenu();
+      expect(view.pasteButton.query()).toBeNull();
+    }
+    using _clipboard = vi
+      .spyOn(Navigator.prototype, "clipboard", "get")
+      .mockReturnValue({} as Clipboard);
+    await using view = await openPhoneComposer(`thread-paste-unread-${device.width}`, {
+      open: false,
+      device,
+    });
+    await openMenu();
     expect(view.pasteButton.query()).toBeNull();
-  }
-  using _clipboard = vi
-    .spyOn(Navigator.prototype, "clipboard", "get")
-    .mockReturnValue({} as Clipboard);
-  await using view = await openPhoneComposer("thread-paste-unread");
-  expect(view.pasteButton.query()).toBeNull();
-});
+  },
+);
 
 /** Reports Chrome on an Android phone to the page, until disposed. */
 const reportAndroid = (): Disposable =>
@@ -745,17 +786,30 @@ function holdFilePicker(): Disposable & { readonly asked: HTMLInputElement[] } {
   return { asked, [Symbol.dispose]: () => window.removeEventListener("click", hold, true) };
 }
 
+/** What attaches on Android: items of the + menu on a phone, buttons of their own on a wider screen. */
+async function androidAttach(name: "Photos" | "Files", isPhone: boolean) {
+  if (!isPhone) {
+    return page.getByRole("button", { name: name === "Photos" ? "Add a picture" : "Attach files" });
+  }
+  await page.getByRole("button", { name: "Attach", exact: true }).click();
+  return page.getByRole("menuitem", { name, exact: true });
+}
+
 it.each([
-  ["open", true],
-  ["closed", false],
+  ["in an open box on a phone", PHONE, true],
+  ["in the phone's row", PHONE, false],
+  ["on an upright tablet", IPAD_PORTRAIT, false],
 ] as const)(
-  "on Android a picture button takes Paste's place and attaches the picture picked (composer %s)",
-  async (state, open) => {
+  "on Android pictures have their own way in, which takes Paste's place (%s)",
+  async (_name, device, open) => {
     using uses = recordUses();
     using _android = reportAndroid();
-    await using view = await openPhoneComposer(`thread-picture-${state}`, { open });
+    await using view = await openPhoneComposer(`thread-picture-${device.width}-${open}`, {
+      open,
+      device,
+    });
     using picker = holdFilePicker();
-    const button = page.getByRole("button", { name: "Add a picture" });
+    const button = await androidAttach("Photos", view.isPhone);
     await expect.element(button).toBeVisible();
     expect(view.pasteButton.query()).toBeNull();
     const { width, height } = button.element().getBoundingClientRect();
@@ -768,7 +822,7 @@ it.each([
     expect([input.accept, input.multiple]).toEqual(["image/*", false]);
 
     // The picker blurs the editor, which closes the phone's composer.
-    await view.closeByBlur();
+    if (view.isPhone) await view.closeByBlur();
     const files = new DataTransfer();
     files.items.add(new File([PNG], "image.png", { type: "image/png" }));
     input.files = files.files;
@@ -778,36 +832,56 @@ it.each([
   },
 );
 
-it("on Android the paperclip still takes any file, and several", async () => {
+it.each([
+  ["a phone", PHONE],
+  ["an upright tablet", IPAD_PORTRAIT],
+] as const)("on Android any file can still be picked, and several (%s)", async (_name, device) => {
   using _android = reportAndroid();
-  await using _view = await openPhoneComposer("thread-picture-paperclip");
+  await using view = await openPhoneComposer(`thread-picture-files-${device.width}`, {
+    open: false,
+    device,
+  });
   using picker = holdFilePicker();
-  await page.getByRole("button", { name: "Attach files" }).click();
+  await (await androidAttach("Files", view.isPhone)).click();
   expect(picker.asked.map((input) => [input.accept, input.multiple])).toEqual([["", true]]);
 });
 
-it("on Android the picture button needs no clipboard, which a page on plain HTTP lacks", async () => {
-  using _android = reportAndroid();
-  using _clipboard = vi
-    .spyOn(Navigator.prototype, "clipboard", "get")
-    .mockReturnValue({} as Clipboard);
-  await using _view = await openPhoneComposer("thread-picture-no-clipboard");
-  await expect.element(page.getByRole("button", { name: "Add a picture" })).toBeVisible();
-});
+it.each([
+  ["a phone", PHONE],
+  ["an upright tablet", IPAD_PORTRAIT],
+] as const)(
+  "on Android pictures need no clipboard, which a page on plain HTTP lacks (%s)",
+  async (_name, device) => {
+    using _android = reportAndroid();
+    using _clipboard = vi
+      .spyOn(Navigator.prototype, "clipboard", "get")
+      .mockReturnValue({} as Clipboard);
+    await using view = await openPhoneComposer(`thread-picture-no-clipboard-${device.width}`, {
+      open: false,
+      device,
+    });
+    await expect.element(await androidAttach("Photos", view.isPhone)).toBeVisible();
+  },
+);
 
 it("on Android there is no picture button with a mouse, nor where the server takes no files", async () => {
   using _android = reportAndroid();
   const button = page.getByRole("button", { name: "Add a picture" });
   {
-    await using _view = await openPhoneComposer("thread-picture-mouse", { touch: false });
+    await using _view = await openPhoneComposer("thread-picture-mouse", {
+      open: false,
+      touch: false,
+      device: IPAD_PORTRAIT,
+    });
     await expect.element(page.getByRole("button", { name: "Attach files" })).toBeVisible();
     expect(button.query()).toBeNull();
   }
   await using view = await openPhoneComposer("thread-picture-no-files", {
     open: false,
     takesFiles: false,
+    device: IPAD_PORTRAIT,
   });
-  await expect.element(view.closed).toBeVisible();
+  await expect.element(view.editor).toBeVisible();
   expect(button.query()).toBeNull();
 });
 
