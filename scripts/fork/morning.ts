@@ -94,8 +94,14 @@ const once = <A>(look: () => A): (() => A) => {
   let seen: { readonly value: A } | undefined;
   return () => (seen ??= { value: look() }).value;
 };
-const said = ({ error, stderr }: { error?: Error; stderr: string }): string =>
-  error?.message ?? (stderr.trim() || "it said nothing");
+/**
+ * Why a command did not do it, in its own words where it ended: an error beside an end is of our side
+ * alone (EPIPE: it ended before it read what we handed it). The error's text only where it never ran
+ * or was stopped.
+ */
+const reason = (ended: { error?: Error; status: number | null; stderr: string }): string =>
+  (ended.status === null ? ended.error?.message : undefined) ?? ended.stderr.trim();
+const said = (ended: Parameters<typeof reason>[0]): string => reason(ended) || "it said nothing";
 /** The folders of the nights, the newest first. */
 const nightNames = (): string[] =>
   NodeFS.readdirSync(NIGHTS, { withFileTypes: true })
@@ -341,7 +347,7 @@ const io: Io = {
           : // With a problem of its own on top, changes.ts prints the list all the same.
             made.stdout !== ""
             ? { text: made.stdout, page }
-            : { refused: made.error?.message ?? made.stderr.trim() },
+            : { refused: reason(made) },
       clone: CLONE,
       settings: `Nights: ${nights() || "none"}; ${mayLand() ? "fork/main is pushed" : "they stop before the push"}. To turn them off: rm ~/.t3/fork-night/on`,
       unread: supervised() === null,

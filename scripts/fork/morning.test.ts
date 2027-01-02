@@ -1283,6 +1283,25 @@ it("asks for no repair while an installer works, and tells then of an install th
   ]);
 });
 
+it("gives T3's own words for a letter that it refused unread, and the error's for a T3 that never ran", () => {
+  const one = mac();
+  // Longer than a pipe takes (64 KB): T3 ends before it read the whole, and the write to it fails (EPIPE).
+  const night = {
+    state: "candidate",
+    step: "candidate",
+    run: "r1",
+    notes: ["long ".repeat(20_000)],
+  };
+  one.json("fork-night/2027-01-05/night.json", night);
+  put(NodePath.join(one.home, "t3-refuses"), "");
+  installed(one);
+  expect(down(one)).toBe("Build 7026 is in since 07:01.\nT3 does not answer\n");
+  const t3 = NodePath.join(one.home, ".t3/bin/t3");
+  NodeFS.rmSync(t3);
+  one.at("06T07:20");
+  expect(down(one)).toBe(`Build 7026 is in since 07:01.\nspawnSync ${t3} ENOENT\n`);
+});
+
 it("leaves what it could not tell for the Board, and tells it at the next tick", () => {
   const one = mac();
   put(NodePath.join(one.home, "t3-refuses"), "");
