@@ -391,11 +391,17 @@ it("Paste says so when the clipboard is empty, and when it may not be read", asy
     await using _access = await clipboardAccess("granted");
     await navigator.clipboard.writeText("");
     await view.paste();
-    await expect.element(page.getByText(/^Nothing to paste\./)).toBeVisible();
+    await expect
+      .element(page.getByText(/^Nothing to paste\. Attach a picture instead\.$/))
+      .toBeVisible();
   }
   await using _access = await clipboardAccess("denied");
   await view.paste();
-  await expect.element(page.getByText(/did not let Tundra read the clipboard/)).toBeVisible();
+  await expect
+    .element(
+      page.getByText(/did not let Tundra read the clipboard\. Attach the picture instead\.$/),
+    )
+    .toBeVisible();
   await expect.element(view.picture).not.toBeInTheDocument();
 });
 
@@ -405,7 +411,9 @@ it("Paste calls a clipboard that holds an empty text empty, as another browser m
     .spyOn(navigator.clipboard, "read")
     .mockResolvedValue([new ClipboardItem({ "text/plain": "" })]);
   await view.paste();
-  await expect.element(page.getByText(/^Nothing to paste\./)).toBeVisible();
+  await expect
+    .element(page.getByText(/^Nothing to paste\. Attach a picture instead\.$/))
+    .toBeVisible();
 });
 
 it.each(["same chat", "another chat", "a page without a chat"] as const)(
@@ -448,7 +456,7 @@ it.each(["same chat", "another chat", "a page without a chat"] as const)(
     await vi.waitFor(() => expect(pendingDraftWork.has(view.draftKey)).toBe(false));
     expect(pasted).toHaveBeenCalledTimes(then === "same chat" ? 1 : 0);
     expect(left).not.toHaveBeenCalled();
-    const untaken = page.getByText(/^Nothing was pasted\./);
+    const untaken = page.getByText(/^Nothing was pasted\. Attach a picture instead\.$/);
     await expect.element(then === "same chat" ? view.picture : untaken).toBeVisible();
     if (then === "same chat") expect(untaken.query()).toBeNull();
   },
@@ -469,8 +477,8 @@ it("a send that waits for a picture survives a Paste with nothing in it", async 
   await expect.element(page.getByText("Sending once image is ready")).toBeVisible();
   await navigator.clipboard.writeText("");
   for (const [setting, line] of [
-    ["granted", /^Nothing to paste\./],
-    ["denied", /did not let Tundra read the clipboard/],
+    ["granted", /^Nothing to paste\. Attach a picture instead\.$/],
+    ["denied", /did not let Tundra read the clipboard\. Attach the picture instead\.$/],
   ] as const) {
     await using _reading = await clipboardAccess(setting);
     await view.paste();

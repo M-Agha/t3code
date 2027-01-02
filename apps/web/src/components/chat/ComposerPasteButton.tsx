@@ -111,7 +111,7 @@ export function usePasteIntoComposer({ formRef, draftKeyRef }: PasteTarget): (()
       if (clipboardData === null) {
         toastManager.add({
           type: "error",
-          title: gt`The browser did not let Tundra read the clipboard. Use the paperclip instead.`,
+          title: gt`The browser did not let Tundra read the clipboard. Attach the picture instead.`,
           data: { hideCopyButton: true },
         });
         return;
@@ -119,7 +119,7 @@ export function usePasteIntoComposer({ formRef, draftKeyRef }: PasteTarget): (()
       if (clipboardData.items.length === 0) {
         toastManager.add({
           type: "info",
-          title: gt`Nothing to paste. Use the paperclip to attach a picture.`,
+          title: gt`Nothing to paste. Attach a picture instead.`,
         });
         return;
       }
@@ -144,7 +144,7 @@ export function usePasteIntoComposer({ formRef, draftKeyRef }: PasteTarget): (()
       if (!taken) {
         toastManager.add({
           type: "error",
-          title: gt`Nothing was pasted. Use the paperclip to attach a picture.`,
+          title: gt`Nothing was pasted. Attach a picture instead.`,
           data: { hideCopyButton: true },
         });
       }

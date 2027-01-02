@@ -267,9 +267,9 @@
   content: "";
   position: absolute;
   z-index: -1;
-  inset: 3px 3px auto auto;
-  width: 32px;
-  height: 32px;
+  inset: -3px -3px auto auto;
+  width: 28px;
+  height: 28px;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--muted);
@@ -284,14 +284,37 @@
     border: 6px solid transparent;
     border-radius: 12px;
     background-clip: padding-box;
+    /* Forced colours would draw the border. */
+    @media (forced-colors: active) {
+      border-color: Canvas;
+    }
   }
-  /* Send and Stop, the only round buttons upstream draws by hand: 34 px drawn in the finger's 44. */
-  [data-phone-composer] button.rounded-full:not([data-slot]) {
+  [data-phone-composer="row"] [data-chat-composer-resting-images]:has(> :nth-child(2))::before {
+    inset: 3px 3px auto auto;
+    width: 32px;
+    height: 32px;
+  }
+  /* Send and Stop, which upstream draws by hand: 34 px drawn in the finger's 44. A voice recording in the
+     message has round buttons of its own. */
+  [data-phone-composer] button.rounded-full[data-chat-composer-transition-actions],
+  [data-phone-composer]
+    [data-chat-composer-transition-actions]
+    button.rounded-full:not([data-slot]) {
     width: 44px;
     height: 44px;
     border: 5px solid transparent;
     background-clip: padding-box;
     /* It would follow the 44 px, not what is drawn. */
     box-shadow: none;
+    /* Forced colours would draw the border. */
+    @media (forced-colors: active) {
+      border-color: Canvas;
+    }
+  }
+}
+/* Forced colours fill a mask with the page's own colour. */
+@media (forced-colors: active) {
+  [data-phone-composer] [data-chat-provider-model-picker] > span::after {
+    background: ButtonText;
   }
 }

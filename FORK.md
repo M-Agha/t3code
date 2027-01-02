@@ -349,6 +349,7 @@ reasons are the ones they accepted.
 | `(fork) phone: a swipe paints its sheet once, and the threads' first rows are there before it`        | Tundra on the phone           |
 | `(fork) phone: the message box is one row, with a + for all there is to add`                          | Tundra on the phone           |
 | `(fork) measure: the message box opening, closing and typed in, at any phone's size`                  | Before a change goes out      |
+| `(fork) phone: a late picture still arrives, and the box's first review is answered`                  | Tundra on the phone           |
 | `(fork) official app: a damaged database is known by what sqlite3 says, as macOS 27 asks`             | The official app              |
 | `(fork) verify: a Linux-only test that upstream renames or removes is no loss`                        | Merging upstream, step 5      |
 | `(fork) migrate-dev-db: a copy of the live database holds no push address`                            | Phone alerts                  |
@@ -4637,14 +4638,20 @@ is not Safari: what only a device can show is in each item.
     open. With no provider the row has upstream's button for the settings, its icon alone.
   - _The + menu_ (`Attach`): Take photo, Photos, Files, Folder where the desktop's picker is there, Paste
     ("A Paste button") and Add secret where the server keeps one. Take photo and Photos share the
-    image-only input of "A picture button on Android": `capture` is set or taken off before its click.
+    image-only input of "A picture button on Android": `openPictures` sets `capture` or takes it off
+    before each click, the picture button's too. That input is there wherever a file can be attached, on
+    every screen: gone while the system's picker is up, because an approval came or the phone was turned,
+    it would lose the picture without a word.
     With a mouse `capture` does nothing, so Take photo is left out. A menu opened over a message that is
     being typed gives the cursor back to it, and Add secret leaves it to its dialog.
   - _Several pictures_ at rest are the first with the edge of another behind it; it opens all of them, and
     the open box shows each. A message of several lines keeps the box open, as upstream has it (#10444).
   - The closed box's first button is now the +, so the search for where the focus goes (`focusArea` in
     `lib/workspaceFocus.ts`) passes over it: who was typing gets the message back, and not the +.
-  - Send and Stop are drawn 34 px wide in a finger's 44, by a border nobody sees.
+    The microphone, as the +, takes the focus at rest without opening the box, which would unmount it.
+  - Send and Stop are drawn 34 px wide in a finger's 44, by a border nobody sees; they are found by
+    `data-chat-composer-transition-actions`, since a voice recording has round buttons too. Forced colours
+    draw a transparent border, so there it is the page's own colour, and the model's chevron the text's.
   - Tests: `chat/PhoneComposer.fork.browser.test.tsx`; `ChatView.fork.browser.test.tsx`, "Paste…" and
     "on Android…"; the screens `chat-composer*` and `chat-attach-menu` in `phoneScreens.tsx`.
   - _Speed_ (2027-01-02; `scripts/fork/measure.ts --only box --size 360x780`, 24 rounds with "Panel

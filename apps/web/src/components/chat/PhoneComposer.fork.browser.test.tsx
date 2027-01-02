@@ -9,6 +9,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/components/ChatView";
+import { __setClientSettingsForTests, getClientSettings } from "~/hooks/useSettings";
 
 import {
   answerRpc,
@@ -21,11 +22,17 @@ import {
   type FakeThread,
 } from "../../../test/fakeEnvironment";
 import { openApp } from "../../../test/forkApp";
-import { runningRun, threadWithApproval, threadWithQuestion } from "../../../test/forkEnvironment";
+import {
+  emitThreadEvent,
+  runningRun,
+  threadWithApproval,
+  threadWithQuestion,
+} from "../../../test/forkEnvironment";
 import { serverTakesSecrets } from "../../../test/forkFixtures";
 import { act, render } from "../../../test/render";
 import {
   alsoAtTestEnd,
+  eachFrame,
   emulateDevice,
   IPAD_PORTRAIT,
   reduceMotion,
@@ -43,14 +50,22 @@ vi.mock("../../../../../packages/client-runtime/src/connection/driver.ts", async
   ]);
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
-const speech = vi.hoisted(() => ({ phase: "idle" as "idle" | "recording" }));
+const speech = vi.hoisted(() => ({
+  shows: null as "a recording" | "a download" | "its setup" | null,
+}));
 vi.mock(import("~/speech/useEnvironmentSpeechInput"), async (original) => {
   const actual = await original();
   return {
     ...actual,
     useEnvironmentSpeechInput: (...args) => {
       const real = actual.useEnvironmentSpeechInput(...args);
-      return { ...real, available: true, state: { ...real.state, phase: speech.phase } };
+      return {
+        ...real,
+        available: true,
+        state: { ...real.state, phase: speech.shows === "a recording" ? "recording" : "idle" },
+        setup: { ...real.setup, open: speech.shows === "its setup" },
+        ...(speech.shows === "a download" ? { download: { downloaded: 1, total: 4 } } : {}),
+      };
     },
   };
 });
@@ -86,13 +101,15 @@ async function openThread(
   {
     device = NARROW as Parameters<typeof emulateDevice>[0],
     providers = [CODEX_PROVIDER] as ReadonlyArray<unknown>,
+    touch = true,
+    moves = false,
   } = {},
 ) {
   const stack = undoneByTestEnd();
   stack.use(installFakeEnvironment([thread], { acceptCommands: true, providers }));
   addAppCss(stack);
-  stack.use(await emulateDevice(device));
-  await reduceMotion();
+  stack.use(await emulateDevice(device, { touch }));
+  if (!moves) await reduceMotion();
   stack.use(await openApp(`/${ENVIRONMENT_ID}/${thread.id}`));
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
   return stack;
@@ -275,20 +292,13 @@ it("each item of the + menu does its own thing, and Photos asks for no camera af
 
 it("Photos reaches the composer's own input for pictures, and Files the one for any file", async () => {
   await using stack = await openThread(threadWithHistory("phone-plus-inputs", 1));
-  const asked: string[] = [];
-  const hold = (event: MouseEvent) => {
-    if (!(event.target instanceof HTMLInputElement) || event.target.type !== "file") return;
-    event.preventDefault();
-    asked.push(event.target.accept || "any file");
-  };
-  window.addEventListener("click", hold, true);
-  stack.defer(() => window.removeEventListener("click", hold, true));
+  const asked = holdPickers(stack);
   for (const name of ["Photos", "Files"]) {
     await attach.click();
     await item(name).click();
     await expect.element(item(name)).not.toBeInTheDocument();
   }
-  expect(asked).toEqual(["image/*", "any file"]);
+  expect(asked.map(({ accept }) => accept || "any file")).toEqual(["image/*", "any file"]);
 });
 
 it("the + menu works by keyboard, and closing it leaves the box as it was", async () => {
@@ -356,17 +366,173 @@ it("while a turn runs the row holds Stop, which stops it", async () => {
   );
 });
 
-/** Attaches `count` pictures to the open thread. */
-async function attachPictures(count: number) {
-  const canvas = new OffscreenCanvas(8, 8);
-  canvas.getContext("2d")!.fillRect(0, 0, 8, 8);
-  const picture = await canvas.convertToBlob({ type: "image/png" });
+const anyFileInput = () => document.querySelector<HTMLInputElement>('form input[type="file"]')!;
+
+/** What the system's picker does once `picked` is chosen in it. */
+async function pick(input: HTMLInputElement, picked: ReadonlyArray<File>) {
   const files = new DataTransfer();
-  for (let n = 1; n <= count; n += 1) files.items.add(new File([picture], `chart-${n}.png`));
-  const input = document.querySelector<HTMLInputElement>('form input[type="file"]')!;
+  for (const file of picked) files.items.add(file);
   input.files = files.files;
   await act(() => void input.dispatchEvent(new Event("change", { bubbles: true })));
 }
+
+/** Attaches `count` pictures to the open thread. */
+async function attachPictures(count: number, input = anyFileInput()) {
+  const canvas = new OffscreenCanvas(8, 8);
+  canvas.getContext("2d")!.fillRect(0, 0, 8, 8);
+  const picture = await canvas.convertToBlob({ type: "image/png" });
+  await pick(
+    input,
+    Array.from({ length: count }, (_, n) => new File([picture], `chart-${n + 1}.png`)),
+  );
+}
+
+/** Notes each file input the page would open the system's picker for, and opens none. */
+function holdPickers(stack: AsyncDisposableStack) {
+  const asked: HTMLInputElement[] = [];
+  const hold = (event: MouseEvent) => {
+    if (!(event.target instanceof HTMLInputElement) || event.target.type !== "file") return;
+    event.preventDefault();
+    asked.push(event.target);
+  };
+  window.addEventListener("click", hold, true);
+  stack.defer(() => window.removeEventListener("click", hold, true));
+  return asked;
+}
+
+it.each(["an approval comes", "the phone is turned"] as const)(
+  "a picture still arrives when %s while the system's picker is up",
+  async (then) => {
+    const name = "phone-picks-late";
+    const thread = threadWithHistory(name, 1);
+    await using stack = await openThread(thread);
+    stack.use(answerRpc(WS_METHODS.attachmentsCreateUploadUrl, () => Effect.never));
+    const asked = holdPickers(stack);
+    await attach.click();
+    await item("Photos").click();
+    await vi.waitFor(() => expect(asked).toHaveLength(1));
+    if (then === "an approval comes") {
+      const asking = threadWithApproval(name);
+      const request = asking.runtimeRequests![0]!;
+      await emitThreadEvent(thread.id, {
+        type: "turn-item.updated",
+        payload: asking.items.at(-1)!,
+      });
+      await emitThreadEvent(thread.id, { type: "runtime-request.updated", payload: request });
+    } else await page.viewport(NARROW.height, NARROW.width);
+    await vi.waitFor(() => expect(surface().dataset.phoneComposer).toBeUndefined());
+    expect(asked[0]!.isConnected).toBe(true);
+    await attachPictures(1, asked[0]);
+    await vi.waitFor(() =>
+      expect(page.getByRole("button", { name: "Preview chart-1.png" }).elements()).not.toEqual([]),
+    );
+  },
+);
+
+it("on Android, Add a picture asks for no camera after Take photo", async () => {
+  using _android = alsoAtTestEnd(vi.spyOn(navigator, "userAgent", "get").mockReturnValue(ANDROID));
+  await using stack = await openThread(threadWithHistory("phone-camera-off", 1));
+  const asked = holdPickers(stack);
+  const camera = () => asked.map((input) => input.getAttribute("capture"));
+  await attach.click();
+  await item("Take photo").click();
+  await vi.waitFor(() => expect(camera()).toEqual(["environment"]));
+  await page.viewport(NARROW.height, NARROW.width);
+  await page.getByRole("button", { name: "Add a picture" }).click();
+  await vi.waitFor(() => expect(camera()).toEqual([null, null]));
+  expect(asked[1]).toBe(asked[0]);
+});
+
+it("a voice recording's own round buttons keep their size in the box", async () => {
+  await using stack = await openThread(threadWithHistory("phone-row-voice", 1));
+  stack.use(answerRpc(WS_METHODS.attachmentsCreateUploadUrl, () => Effect.never));
+  await expand.click();
+  await vi.waitFor(() => expect(surface().dataset.phoneComposer).toBe("open"));
+  await pick(anyFileInput(), [
+    new File([new Uint8Array(32_044)], "Voice.wav", { type: "audio/wav" }),
+  ]);
+  const drawn = (name: RegExp) => {
+    const { width, height } = page.getByRole("button", { name }).element().getBoundingClientRect();
+    return [width, height];
+  };
+  await vi.waitFor(() => expect(drawn(/^Discard recording$/)).toEqual([24, 24]));
+  expect(drawn(/^(Play recording|Audio unavailable)/)).toEqual([32, 32]);
+  expect(drawn(/^Submit message$/)).toEqual([44, 44]);
+});
+
+it.each([
+  ["a finger", true],
+  ["a mouse", false],
+] as const)(
+  "with %s the second picture's edge looks out at the first's top right",
+  async (_, touch) => {
+    await using stack = await openThread(threadWithHistory("phone-row-edge", 1), { touch });
+    stack.use(answerRpc(WS_METHODS.attachmentsCreateUploadUrl, () => Effect.never));
+    await expect.element(attach).toBeVisible();
+    await attachPictures(2);
+    const images = await vi.waitFor(() => {
+      const found = surface().querySelector<HTMLElement>("[data-chat-composer-resting-images]");
+      expect(found?.childElementCount).toBe(2);
+      return found!;
+    });
+    const first = images.querySelector("button")!;
+    const edge = getComputedStyle(images, "::before");
+    const px = (value: string) => Number.parseFloat(value);
+    // Beyond what is drawn of the first picture, which is inside the border a finger's is given.
+    const hidden = touch ? px(getComputedStyle(first).borderTopWidth) : 0;
+    const left = px(edge.left) - first.offsetLeft - hidden;
+    const top = px(edge.top) - first.offsetTop - hidden;
+    const size = first.offsetWidth - 2 * hidden;
+    expect([left, top, px(edge.width), px(edge.height)]).toEqual([3, -3, size, size]);
+  },
+);
+
+it("in forced colours no border thickens Send or a picture, and the model keeps its chevron", async () => {
+  await using stack = await openThread(threadWithHistory("phone-row-forced", 1));
+  stack.use(answerRpc(WS_METHODS.attachmentsCreateUploadUrl, () => Effect.never));
+  await expect.element(attach).toBeVisible();
+  await attachPictures(1);
+  const picture = page.getByRole("button", { name: "Preview chart-1.png" });
+  await expect.element(picture).toBeVisible();
+  const media = (value: string) =>
+    cdp().send("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value }] });
+  stack.defer(async () => void (await media("")));
+  await media("active");
+  const probe = document.body.appendChild(document.createElement("i"));
+  stack.defer(() => probe.remove());
+  const system = (colour: string) => {
+    probe.style.color = colour;
+    return getComputedStyle(probe).color;
+  };
+  expect(system("Canvas")).not.toBe(system("ButtonText"));
+  for (const button of [page.getByRole("button", { name: "Send message" }), picture]) {
+    expect(getComputedStyle(button.element()).borderTopColor).toBe(system("Canvas"));
+  }
+  const model = box().querySelector("[data-chat-provider-model-picker] > span")!;
+  expect(getComputedStyle(model, "::after").backgroundColor).toBe(system("ButtonText"));
+});
+
+it("the foot holds its height while the box opens, when upstream writes another on it", async () => {
+  await using _open = await openThread(threadWithHistory("phone-row-glides", 1), {
+    moves: true,
+  });
+  await expect.element(attach).toBeVisible();
+  const settings = getClientSettings();
+  using _settings = alsoAtTestEnd({
+    [Symbol.dispose]: () => __setClientSettingsForTests(settings),
+  });
+  await act(() => __setClientSettingsForTests({ ...settings, panelAnimationDurationMs: 300 }));
+  const frames = eachFrame(() => {
+    const foot = document.querySelector<HTMLElement>("[data-chat-composer-footer]");
+    return foot?.style.height ? [foot.style.height, getComputedStyle(foot).height] : null;
+  });
+  await expand.click();
+  await vi.waitFor(() => expect(frames.seen.some((seen) => seen !== null)).toBe(true));
+  await vi.waitFor(() => expect(frames.seen.at(-1)).toBeNull());
+  expect([...new Set(frames.seen.flatMap((seen) => (seen ? [seen.join(", ")] : [])))]).toEqual([
+    "3rem, 47px",
+  ]);
+});
 
 it("several pictures take one place in the row, and the open box shows each", async () => {
   await using stack = await openThread(threadWithHistory("phone-row-pictures", 1));
@@ -410,12 +576,43 @@ it.each([
   expect(attach.query()).toBeNull();
 });
 
-it("dictation at rest keeps upstream's layout", async () => {
-  speech.phase = "recording";
-  using _phase = { [Symbol.dispose]: () => void (speech.phase = "idle") };
-  await using _open = await openThread(threadWithHistory("phone-dictates", 1));
-  await vi.waitFor(() => expect(surface()).not.toBeNull());
-  expect(surface().dataset.phoneComposer).toBeUndefined();
+it.each(["a recording", "a download"] as const)(
+  "%s at rest keeps upstream's layout, whose foot shows it",
+  async (shows) => {
+    speech.shows = shows;
+    using _shows = alsoAtTestEnd({ [Symbol.dispose]: () => void (speech.shows = null) });
+    await using _open = await openThread(threadWithHistory("phone-dictates", 1));
+    await vi.waitFor(() => expect(surface()).not.toBeNull());
+    expect(surface().dataset.chatComposerMobileCollapsed).toBe("true");
+    expect(surface().dataset.phoneComposer).toBeUndefined();
+    expect(surface().querySelector("[data-chat-composer-footer]")).not.toBeNull();
+  },
+);
+
+it("dictation's setup opens from upstream's foot, which is never drawn under the row", async () => {
+  speech.shows = "its setup";
+  using _shows = alsoAtTestEnd({ [Symbol.dispose]: () => void (speech.shows = null) });
+  // The setup takes the focus, which opens the box: at rest it is there for a moment alone.
+  const seen = new Set<string>();
+  const look = new MutationObserver(() => {
+    if (!surface()) return;
+    const foot = surface().querySelector("[data-chat-composer-footer]") ? "a foot" : "no foot";
+    seen.add(`${surface().dataset.phoneComposer ?? "upstream's layout"}, ${foot}`);
+  });
+  using _look = alsoAtTestEnd({ [Symbol.dispose]: () => look.disconnect() });
+  look.observe(document, { attributes: true, childList: true, subtree: true });
+  await using _open = await openThread(threadWithHistory("phone-dictation-setup", 1));
+  await vi.waitFor(() => expect(surface().dataset.phoneComposer).toBe("open"));
+  expect([...seen]).toEqual(["upstream's layout, a foot", "open, a foot"]);
+});
+
+it("a key that reaches the row's microphone stays on it, and the box stays at rest", async () => {
+  await using _open = await openThread(threadWithHistory("phone-row-mic", 1));
+  const mic = page.getByRole("button", { name: "Start voice input" });
+  await expect.element(mic).toBeVisible();
+  await act(() => (mic.element() as HTMLElement).focus());
+  await expect.element(mic).toHaveFocus();
+  expect(surface().dataset.phoneComposer).toBe("row");
 });
 
 it("a secret is added from the row's +, and keeps upstream's layout until it is saved", async () => {

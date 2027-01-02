@@ -39,6 +39,14 @@ export const phoneBoxOf = (input: {
   return input.dictates ? undefined : "row";
 };
 
+/** Opens the system's picker through the image-only input. Each way in says what it asks for: the input
+ * outlives them all, and a camera asked for once would answer the next one too. */
+export const openPictures = (input: HTMLInputElement | null, from: "camera" | "photos") => {
+  if (from === "camera") input?.setAttribute("capture", "environment");
+  else input?.removeAttribute("capture");
+  input?.click();
+};
+
 /** One line of the + menu, a finger's 44 px tall. */
 function AttachItem(props: { readonly onClick: () => void; readonly children: ReactNode }) {
   return <MenuItem className="pointer-coarse:min-h-[44px]" {...props} />;
@@ -68,14 +76,9 @@ function PhoneAttachMenu({
   const typedIn = useRef<HTMLElement | null>(null);
   // The secret's dialog has taken the focus by the time the menu is gone.
   const opensDialog = useRef(false);
-  const openPictures = (from: "camera" | "photos") => {
-    const input = pictureInputRef.current;
-    if (!input) return;
+  const choosePicture = (from: "camera" | "photos") => {
     countUse("phone-picture");
-    // One input for both: it outlives this menu, which goes when the system's picker takes the focus.
-    if (from === "camera") input.setAttribute("capture", "environment");
-    else input.removeAttribute("capture");
-    input.click();
+    openPictures(pictureInputRef.current, from);
   };
   return (
     <Menu
@@ -116,12 +119,12 @@ function PhoneAttachMenu({
       >
         {/* With a mouse `capture` does nothing, and the item would open the same picker as Photos. */}
         {hasFinger ? (
-          <AttachItem onClick={() => openPictures("camera")}>
+          <AttachItem onClick={() => choosePicture("camera")}>
             <CameraIcon />
             {gt`Take photo`}
           </AttachItem>
         ) : null}
-        <AttachItem onClick={() => openPictures("photos")}>
+        <AttachItem onClick={() => choosePicture("photos")}>
           <ImageIcon />
           {gt`Photos`}
         </AttachItem>
@@ -179,7 +182,10 @@ export function PhoneRowControls({
       <div data-chat-composer-resting-controls="true" className="flex shrink-0 items-center">
         {children}
       </div>
-      {microphone}
+      {/* The focus on it does not open the box, which would take it away. */}
+      <span data-chat-composer-collapsed-controls="true" className="flex shrink-0">
+        {microphone}
+      </span>
     </>
   );
 }

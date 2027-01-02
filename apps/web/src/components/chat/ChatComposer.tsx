@@ -331,7 +331,7 @@ import {
 } from "./composerSubmission";
 import { ComposerPasteButton, ComposerPictureButton } from "./ComposerPasteButton"; // Fork (Tundra on the phone)
 import { HoldSendButton } from "./HoldSendButton"; // Fork (Tundra on the phone)
-import { PhoneAttachButton, phoneBoxOf, PhoneRowControls } from "./PhoneComposer"; // Fork (Tundra on the phone)
+import { openPictures, PhoneAttachButton, phoneBoxOf, PhoneRowControls } from "./PhoneComposer"; // Fork (Tundra on the phone)
 import { heldSendAction, isHoldClick } from "./useSendHold"; // Fork (Tundra on the phone)
 import { ComposerPromptLengthValidation } from "./ComposerPromptLengthValidation";
 import { notifyIfDraftWorkPending, pendingDraftWork } from "./pendingDraftWork";
@@ -5265,7 +5265,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const isAndroid = browserClientOs(navigator) === "Android";
   const composerTouchButton =
     !composerAttachButton || phoneBox ? null : isAndroid ? (
-      <ComposerPictureButton onOpenPicker={() => composerPictureInputRef.current?.click()} />
+      <ComposerPictureButton
+        onOpenPicker={() => openPictures(composerPictureInputRef.current, "photos")}
+      />
     ) : (
       <ComposerPasteButton formRef={composerFormRef} draftKeyRef={attachmentTargetKeyRef} />
     );
@@ -5404,7 +5406,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         />
       ) : null}
       {/* Fork (Tundra on the phone) */}
-      {composerAttachButton && (isAndroid || phoneBox) ? (
+      {composerAttachButton ? (
         <ComposerAttachInput
           ref={composerPictureInputRef}
           onPickFiles={addComposerAttachmentsAndFocus}
