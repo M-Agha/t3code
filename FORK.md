@@ -350,6 +350,7 @@ reasons are the ones they accepted.
 | `(fork) phone: the message box is one row, with a + for all there is to add`                          | Tundra on the phone           |
 | `(fork) measure: the message box opening, closing and typed in, at any phone's size`                  | Before a change goes out      |
 | `(fork) phone: a late picture still arrives, and the box's first review is answered`                  | Tundra on the phone           |
+| `(fork) phone: the message box's cases fail by what is wrong, not by the clock`                       | Tundra on the phone           |
 | `(fork) official app: a damaged database is known by what sqlite3 says, as macOS 27 asks`             | The official app              |
 | `(fork) verify: a Linux-only test that upstream renames or removes is no loss`                        | Merging upstream, step 5      |
 | `(fork) migrate-dev-db: a copy of the live database holds no push address`                            | Phone alerts                  |

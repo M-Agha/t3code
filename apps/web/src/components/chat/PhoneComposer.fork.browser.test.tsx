@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type { ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { cdp, page, userEvent } from "vite-plus/test/browser";
+import { cdp, type Locator, page, userEvent } from "vite-plus/test/browser";
 
 import "~/components/ChatView";
 import { __setClientSettingsForTests, getClientSettings } from "~/hooks/useSettings";
@@ -82,6 +82,17 @@ const items = () =>
     .getByRole("menuitem")
     .elements()
     .map((element) => element.textContent);
+// What a case waits for, each with `vi.waitFor`'s own limit: `expect.element` waits for all the case has
+// left, so a fault would end it by the clock and not by what is wrong.
+const shows = (locator: Locator) =>
+  vi.waitFor(() => expect(locator.query()?.checkVisibility() ?? "not there").toBe(true));
+const isGone = (locator: Locator) => vi.waitFor(() => expect(locator.query()).toBeNull());
+const hasFocus = (locator: Locator) =>
+  vi.waitFor(() => {
+    const focused = document.activeElement!;
+    const name = focused.getAttribute("aria-label") ?? focused.tagName;
+    expect(focused === locator.query() ? "it" : name).toBe("it");
+  });
 const nameOf = (button: Element) => button.getAttribute("aria-label") ?? button.textContent;
 /** The box's buttons as a finger meets them, from left to right. */
 const buttons = () =>
@@ -137,7 +148,7 @@ it.each([
 
 it("at rest it is one row, 52 px tall, of targets a finger hits, none over another", async () => {
   await using _open = await openThread(threadWithHistory("phone-row", 1));
-  await expect.element(attach).toBeVisible();
+  await shows(attach);
   expect(surface().dataset.phoneComposer).toBe("row");
   expect(box().getBoundingClientRect().height).toBe(52);
   const shown = buttons();
@@ -175,7 +186,7 @@ it("+ and Send keep their place as the box opens, and the model gets its name an
       .getByText("GPT-5.4", { exact: true })
       .elements()
       .filter((element) => box().contains(element) && element.checkVisibility());
-  await expect.element(attach).toBeVisible();
+  await shows(attach);
   const atRest = places();
   expect(atRest).toHaveLength(2);
   expect(modelName()).toHaveLength(0);
@@ -252,7 +263,7 @@ it.each([
 ] as const)("the + menu %s", async (_name, options, expected) => {
   await using _menu = await openAttach(options);
   await attach.click();
-  await expect.element(item("Files")).toBeVisible();
+  await shows(item("Files"));
   expect(items()).toEqual(expected);
   if (!("touch" in options)) {
     for (const element of page.getByRole("menuitem").elements()) {
@@ -268,7 +279,7 @@ it("each item of the + menu does its own thing, and Photos asks for no camera af
   const choose = async (name: string) => {
     await attach.click();
     await item(name).click();
-    await expect.element(item(name)).not.toBeInTheDocument();
+    await isGone(item(name));
   };
   await choose("Take photo");
   await choose("Photos");
@@ -285,9 +296,9 @@ it("each item of the + menu does its own thing, and Photos asks for no camera af
   expect(menu.asked).toHaveLength(2);
   // The secret's dialog kept the focus; closed on nothing, the menu gives it back to the + again.
   await attach.click();
-  await expect.element(item("Files")).toBeVisible();
+  await shows(item("Files"));
   await userEvent.keyboard("{Escape}");
-  await vi.waitFor(() => expect(document.activeElement).toBe(attach.element()));
+  await hasFocus(attach);
 });
 
 it("Photos reaches the composer's own input for pictures, and Files the one for any file", async () => {
@@ -296,22 +307,22 @@ it("Photos reaches the composer's own input for pictures, and Files the one for 
   for (const name of ["Photos", "Files"]) {
     await attach.click();
     await item(name).click();
-    await expect.element(item(name)).not.toBeInTheDocument();
+    await isGone(item(name));
   }
   expect(asked.map(({ accept }) => accept || "any file")).toEqual(["image/*", "any file"]);
 });
 
 it("the + menu works by keyboard, and closing it leaves the box as it was", async () => {
   await using _open = await openThread(threadWithHistory("phone-plus-keys", 1));
-  await expect.element(attach).toBeVisible();
+  await shows(attach);
   await act(() => (attach.element() as HTMLElement).focus());
   expect(surface().dataset.phoneComposer).toBe("row");
   await userEvent.keyboard("{Enter}");
-  await expect.element(item("Take photo")).toHaveFocus();
+  await hasFocus(item("Take photo"));
   await userEvent.keyboard("{ArrowDown}");
-  await expect.element(item("Photos")).toHaveFocus();
+  await hasFocus(item("Photos"));
   await userEvent.keyboard("{Escape}");
-  await expect.element(attach).toHaveFocus();
+  await hasFocus(attach);
   expect(surface().dataset.phoneComposer).toBe("row");
 });
 
@@ -319,36 +330,36 @@ it("closing the + menu gives the cursor back to a message that is being typed", 
   await using _open = await openThread(threadWithHistory("phone-plus-typing", 1));
   await expand.click();
   const editor = page.getByTestId("composer-editor");
-  await expect.element(editor).toHaveFocus();
+  await hasFocus(editor);
   await attach.click();
-  await expect.element(item("Files")).toBeVisible();
+  await shows(item("Files"));
   expect(surface().dataset.phoneComposer).toBe("open");
   await userEvent.keyboard("{Escape}");
-  await expect.element(editor).toHaveFocus();
+  await hasFocus(editor);
   expect(surface().dataset.phoneComposer).toBe("open");
 });
 
 it("the row's model opens the model menu, with Permissions in it, and no second row is left", async () => {
   await using _open = await openThread(threadWithHistory("phone-row-model", 1));
   const permissions = page.getByRole("button", { name: /^Permissions: / });
-  await expect.element(attach).toBeVisible();
+  await shows(attach);
   const models = box().querySelectorAll<HTMLElement>("[data-chat-provider-model-picker]");
   expect(models).toHaveLength(1);
   expect(permissions.query()).toBeNull();
   await userEvent.click(models[0]!);
-  await expect.element(page.getByRole("option", { name: /GPT-5\.5/ })).toBeVisible();
-  await expect.element(permissions).toBeVisible();
+  await shows(page.getByRole("option", { name: /GPT-5\.5/ }));
+  await shows(permissions);
   await userEvent.click(permissions);
-  await expect.element(page.getByRole("menuitemradio").first()).toBeVisible();
+  await shows(page.getByRole("menuitemradio").first());
   expect(surface().dataset.phoneComposer).toBe("row");
 
   // Another than the default has a chip of its own, which the row leaves out and the open box shows.
   await userEvent.click(page.getByRole("menuitemradio", { checked: false }).first());
   await userEvent.keyboard("{Escape}{Escape}");
-  await expect.element(permissions).not.toBeInTheDocument();
+  await isGone(permissions);
   expect(box().getBoundingClientRect().height).toBe(52);
   await expand.click();
-  await expect.element(permissions).toBeVisible();
+  await shows(permissions);
 });
 
 it("while a turn runs the row holds Stop, which stops it", async () => {
@@ -356,7 +367,7 @@ it("while a turn runs the row holds Stop, which stops it", async () => {
   const run = runningRun(thread.id, "phone-row-running-now", 2, "phone-row-running-user-0");
   await using _open = await openThread({ ...thread, runs: [...thread.runs, run] });
   const stop = page.getByRole("button", { name: "Stop generation" });
-  await expect.element(stop).toBeVisible();
+  await shows(stop);
   expect(surface().dataset.phoneComposer).toBe("row");
   expect(box().getBoundingClientRect().height).toBe(52);
   expect([stop.element().clientWidth, stop.element().clientHeight]).toEqual([34, 34]);
@@ -468,7 +479,7 @@ it.each([
   async (_, touch) => {
     await using stack = await openThread(threadWithHistory("phone-row-edge", 1), { touch });
     stack.use(answerRpc(WS_METHODS.attachmentsCreateUploadUrl, () => Effect.never));
-    await expect.element(attach).toBeVisible();
+    await shows(attach);
     await attachPictures(2);
     const images = await vi.waitFor(() => {
       const found = surface().querySelector<HTMLElement>("[data-chat-composer-resting-images]");
@@ -490,10 +501,10 @@ it.each([
 it("in forced colours no border thickens Send or a picture, and the model keeps its chevron", async () => {
   await using stack = await openThread(threadWithHistory("phone-row-forced", 1));
   stack.use(answerRpc(WS_METHODS.attachmentsCreateUploadUrl, () => Effect.never));
-  await expect.element(attach).toBeVisible();
+  await shows(attach);
   await attachPictures(1);
   const picture = page.getByRole("button", { name: "Preview chart-1.png" });
-  await expect.element(picture).toBeVisible();
+  await shows(picture);
   const media = (value: string) =>
     cdp().send("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value }] });
   stack.defer(async () => void (await media("")));
@@ -516,7 +527,7 @@ it("the foot holds its height while the box opens, when upstream writes another 
   await using _open = await openThread(threadWithHistory("phone-row-glides", 1), {
     moves: true,
   });
-  await expect.element(attach).toBeVisible();
+  await shows(attach);
   const settings = getClientSettings();
   using _settings = alsoAtTestEnd({
     [Symbol.dispose]: () => __setClientSettingsForTests(settings),
@@ -543,7 +554,7 @@ it("several pictures take one place in the row, and the open box shows each", as
       .elements()
       .filter((element) => element.checkVisibility())
       .map(nameOf);
-  await expect.element(attach).toBeVisible();
+  await shows(attach);
   await attachPictures(3);
   await vi.waitFor(() => expect(shown()).toHaveLength(1));
   expect(shown()).toEqual(["Preview chart-1.png"]);
@@ -557,7 +568,7 @@ it("with no provider the row says so, and its button for the settings keeps its 
   await using _open = await openThread(threadWithHistory("phone-row-no-provider", 1), {
     providers: [],
   });
-  await expect.element(page.getByText("Enable a provider in Settings")).toBeVisible();
+  await shows(page.getByText("Enable a provider in Settings"));
   const settings = page.getByRole("button", {
     name: /^(Open provider settings|No provider available)$/,
   });
@@ -609,10 +620,10 @@ it("dictation's setup opens from upstream's foot, which is never drawn under the
 it("a key that reaches the row's microphone stays on it, and the box stays at rest", async () => {
   await using _open = await openThread(threadWithHistory("phone-row-mic", 1));
   const mic = page.getByRole("button", { name: "Start voice input" });
-  await expect.element(mic).toBeVisible();
+  await shows(mic);
   await act(() => (mic.element() as HTMLElement).focus());
-  await expect.element(mic).toHaveFocus();
   expect(surface().dataset.phoneComposer).toBe("row");
+  await hasFocus(mic);
 });
 
 it("a secret is added from the row's +, and keeps upstream's layout until it is saved", async () => {
@@ -621,8 +632,8 @@ it("a secret is added from the row's +, and keeps upstream's layout until it is 
   await attach.click();
   await item("Add secret").click();
   const value = page.getByPlaceholder("Paste the secret");
-  await expect.element(value).toBeVisible();
-  await expect.element(value).toHaveFocus();
+  await shows(value);
+  await hasFocus(value);
   await cdp().send("Input.insertText", { text: "invented" });
   await page.getByRole("textbox", { name: "Name" }).fill("DEMO");
   // The fake server never answers the save.
@@ -634,7 +645,7 @@ it("from 640 px on the composer keeps its paperclip", async () => {
   await using _open = await openThread(threadWithHistory("phone-not-ipad", 1), {
     device: IPAD_PORTRAIT,
   });
-  await expect.element(page.getByRole("button", { name: "Attach files" })).toBeVisible();
+  await shows(page.getByRole("button", { name: "Attach files" }));
   expect(attach.query()).toBeNull();
   expect(surface().dataset.phoneComposer).toBeUndefined();
 });

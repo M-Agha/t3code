@@ -240,7 +240,7 @@ async function openPhoneComposer(
   });
   const showPaste = async () => {
     if (isPhone) await page.getByRole("button", { name: "Attach", exact: true }).click();
-    await expect.element(pasteButton).toBeVisible();
+    await expect.element(pasteButton, { timeout: 5_000 }).toBeVisible();
   };
   return {
     app,
@@ -269,6 +269,25 @@ async function openPhoneComposer(
     [Symbol.asyncDispose]: () => stack.disposeAsync(),
   };
 }
+
+const NOTHING_TO_PASTE = "Nothing to paste. Attach a picture instead.";
+const NOTHING_WAS_PASTED = "Nothing was pasted. Attach a picture instead.";
+const CLIPBOARD_REFUSED =
+  "The browser did not let Tundra read the clipboard. Attach the picture instead.";
+/**
+ * Paste's own line, word for word. Found by its start, and kept once seen, since a toast leaves: other
+ * words then fail as words and not by the clock.
+ */
+const pasteSays = (line: string) => {
+  const said = new Set<string>();
+  const start = page.getByText(/^(Nothing to paste|Nothing was pasted|The browser did not let)/);
+  return vi.waitFor(() => {
+    for (const element of start.elements()) {
+      if (element.checkVisibility()) said.add(element.textContent);
+    }
+    expect([...said]).toContain(line);
+  });
+};
 
 /** Tundra goes out of sight and comes back. */
 const hideApp = () => {
@@ -391,17 +410,11 @@ it("Paste says so when the clipboard is empty, and when it may not be read", asy
     await using _access = await clipboardAccess("granted");
     await navigator.clipboard.writeText("");
     await view.paste();
-    await expect
-      .element(page.getByText(/^Nothing to paste\. Attach a picture instead\.$/))
-      .toBeVisible();
+    await pasteSays(NOTHING_TO_PASTE);
   }
   await using _access = await clipboardAccess("denied");
   await view.paste();
-  await expect
-    .element(
-      page.getByText(/did not let Tundra read the clipboard\. Attach the picture instead\.$/),
-    )
-    .toBeVisible();
+  await pasteSays(CLIPBOARD_REFUSED);
   await expect.element(view.picture).not.toBeInTheDocument();
 });
 
@@ -411,9 +424,7 @@ it("Paste calls a clipboard that holds an empty text empty, as another browser m
     .spyOn(navigator.clipboard, "read")
     .mockResolvedValue([new ClipboardItem({ "text/plain": "" })]);
   await view.paste();
-  await expect
-    .element(page.getByText(/^Nothing to paste\. Attach a picture instead\.$/))
-    .toBeVisible();
+  await pasteSays(NOTHING_TO_PASTE);
 });
 
 it.each(["same chat", "another chat", "a page without a chat"] as const)(
@@ -456,9 +467,10 @@ it.each(["same chat", "another chat", "a page without a chat"] as const)(
     await vi.waitFor(() => expect(pendingDraftWork.has(view.draftKey)).toBe(false));
     expect(pasted).toHaveBeenCalledTimes(then === "same chat" ? 1 : 0);
     expect(left).not.toHaveBeenCalled();
-    const untaken = page.getByText(/^Nothing was pasted\. Attach a picture instead\.$/);
-    await expect.element(then === "same chat" ? view.picture : untaken).toBeVisible();
-    if (then === "same chat") expect(untaken.query()).toBeNull();
+    if (then === "same chat") {
+      await expect.element(view.picture).toBeVisible();
+      expect(page.getByText(/^Nothing was pasted\./).query()).toBeNull();
+    } else await pasteSays(NOTHING_WAS_PASTED);
   },
 );
 
@@ -477,12 +489,12 @@ it("a send that waits for a picture survives a Paste with nothing in it", async 
   await expect.element(page.getByText("Sending once image is ready")).toBeVisible();
   await navigator.clipboard.writeText("");
   for (const [setting, line] of [
-    ["granted", /^Nothing to paste\. Attach a picture instead\.$/],
-    ["denied", /did not let Tundra read the clipboard\. Attach the picture instead\.$/],
+    ["granted", NOTHING_TO_PASTE],
+    ["denied", CLIPBOARD_REFUSED],
   ] as const) {
     await using _reading = await clipboardAccess(setting);
     await view.paste();
-    await expect.element(page.getByText(line)).toBeVisible();
+    await pasteSays(line);
   }
   compressed.resolve();
   await vi.waitFor(() =>
@@ -721,7 +733,7 @@ it("Paste says so when the message box takes no text", async () => {
   await navigator.clipboard.writeText("pasted");
   await page.getByRole("button", { name: "Attach", exact: true }).click();
   await page.getByRole("menuitem", { name: "Paste", exact: true }).click();
-  await expect.element(page.getByText(/^Nothing was pasted\./)).toBeVisible();
+  await pasteSays(NOTHING_WAS_PASTED);
   await expect.element(editor).not.toHaveTextContent("pasted");
 });
 
@@ -818,7 +830,7 @@ it.each([
     });
     using picker = holdFilePicker();
     const button = await androidAttach("Photos", view.isPhone);
-    await expect.element(button).toBeVisible();
+    await expect.element(button, { timeout: 5_000 }).toBeVisible();
     expect(view.pasteButton.query()).toBeNull();
     const { width, height } = button.element().getBoundingClientRect();
     expect(Math.min(width, height)).toBeGreaterThanOrEqual(44);
@@ -868,7 +880,8 @@ it.each([
       open: false,
       device,
     });
-    await expect.element(await androidAttach("Photos", view.isPhone)).toBeVisible();
+    const pictures = await androidAttach("Photos", view.isPhone);
+    await expect.element(pictures, { timeout: 5_000 }).toBeVisible();
   },
 );
 
