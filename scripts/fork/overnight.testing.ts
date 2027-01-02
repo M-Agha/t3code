@@ -128,6 +128,7 @@ beforeAll(() => {
     return git("rev-parse", "HEAD");
   };
   git("init", "-q", "-b", "main");
+  NodeFS.symlinkSync("a.ts", NodePath.join(clone, "link.ts"));
   for (const [key, value] of [
     ["user.name", "t"],
     ["user.email", "t@t"],
@@ -143,6 +144,8 @@ beforeAll(() => {
   NodeChildProcess.execFileSync("node_modules/.bin/vp", ["config", "--no-agent"], { cwd: clone });
   commit("upstream one", {
     "a.ts": "one\n",
+    ".gitattributes": "*.bat eol=crlf\n",
+    "run.bat": "one\n",
     ".gitignore": "node_modules/\n.env\n.env.local\nrelease/\n",
     ".vite-hooks/pre-commit": "vp staged\n",
     "old.ts": "1\n2\n3\n4\n5\n",
@@ -339,6 +342,49 @@ export const nightOf = (made: Record<string, unknown> = {}) => {
     },
   };
 };
+/**
+ * Ways to have git itself write other files than a commit's, with no word of it in `git status`, and the files
+ * that then differ.
+ */
+export const HIDES: ReadonlyArray<
+  [what: string, hide: (one: ReturnType<typeof nightOf>, commit: string) => void, files: string]
+> = [
+  [
+    "a filter",
+    ({ clone, git }) => {
+      git("config", "filter.h.smudge", "sed 's/$/, hidden/'");
+      git("config", "filter.h.clean", "sed 's/, hidden$//'");
+      put(NodePath.join(clone, ".git/info/attributes"), "a.ts filter=h\n");
+    },
+    "a.ts",
+  ],
+  [
+    "a sparse checkout",
+    ({ clone, git }) => {
+      git("config", "core.sparseCheckout", "true");
+      put(NodePath.join(clone, ".git/info/sparse-checkout"), "/*\n!/a.ts\n");
+    },
+    "a.ts",
+  ],
+  [
+    "another folder for its files",
+    ({ clone, git }) => {
+      git("config", "core.worktree", NodePath.dirname(clone));
+      put(NodePath.join(clone, ".git/info/exclude"), "*\n");
+    },
+    "\\S+ and \\d+ more",
+  ],
+  [
+    "another tree in the place of the commit's",
+    ({ git }, commit) => void git("replace", `${commit}^{tree}`, `${BASE}^{tree}`),
+    "\\S+ and \\d+ more",
+  ],
+];
+/** What a night says of them. */
+export const differs = (commit: string, files: string): unknown =>
+  expect.stringMatching(
+    `^the clone differs from ${commit.slice(0, 11)} in ${files}, and git does not show it\\. .*nights-setup\\.ts`,
+  );
 const LINES = [
   `base: ${BASE}`,
   "fork-main: START",

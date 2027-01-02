@@ -26,6 +26,7 @@ import {
   requireCommit,
   requireTime,
   requireUnmoved,
+  requireUntouched,
   short,
   tell,
   upgradeOf,
@@ -183,7 +184,7 @@ const lossesOf = (said: string) => {
 export const gate = (): void => {
   const { base, start, target } = upgradeOf();
   const commit = known(made.commit, "commit");
-  requireCommit(commit);
+  requireUntouched(commit);
   clean();
   const marks = leftMarks(commit, start, target);
   if (marks.length > 0) hold(`the merge left a conflict's marks in ${marks.join(", ")}`);

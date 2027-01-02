@@ -6,7 +6,17 @@ import * as NodePath from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
 
-import { BUILD, commits, HEAD, nightOf, passed, put, secondsAt } from "./overnight.testing.ts";
+import {
+  BUILD,
+  commits,
+  differs,
+  HEAD,
+  HIDES,
+  nightOf,
+  passed,
+  put,
+  secondsAt,
+} from "./overnight.testing.ts";
 import { beganAt } from "./trial.ts";
 
 const BRANCH = "upgrade/7026-2027-01-05";
@@ -67,6 +77,13 @@ describe("build", () => {
     late.put("meanwhile.at", "bash scripts/fork/build.sh");
     late.put("meanwhile", "echo changed >a.ts\n");
     expect(late.step("build")).toMatchObject({ state: "held", why });
+    const unseen = committed();
+    unseen.put("meanwhile.at", "bash scripts/fork/build.sh");
+    unseen.put("meanwhile", "git update-index --skip-worktree a.ts && echo changed >a.ts\n");
+    expect(unseen.step("build")).toMatchObject({
+      state: "held",
+      why: differs(commits.commit, "a.ts"),
+    });
     const failed = committed();
     failed.put("build", "one\nbuild: no Mac app of upstream's\n");
     failed.put("build.exit", "1");
@@ -76,6 +93,17 @@ describe("build", () => {
       why: `the build failed: build: no Mac app of upstream's (${failed.night}/build.txt)`,
     });
     expect(held["built"]).toBeUndefined();
+  });
+
+  it.each(HIDES)("builds nothing where %s makes git write other files", (_, hide, files) => {
+    const one = committed();
+    hide(one, commits.commit);
+    one.git("reset", "-q", "--hard");
+    expect(one.step("build")).toMatchObject({
+      state: "held",
+      why: differs(commits.commit, files),
+    });
+    expect(one.read("ran")).toBe("");
   });
 });
 

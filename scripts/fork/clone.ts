@@ -6,7 +6,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import { CLONE, git, inClone, MAIN, PUSH, read } from "./nights.ts";
-import { hold } from "./tonight.ts";
+import { hold, requireCommit } from "./tonight.ts";
 
 /** A worktree that `verify` makes (verify.ts). A killed one leaves it, or half of it. */
 const VERIFYS = /^t3code-night-verify-\d+(?:-before|-base)?$/;
@@ -57,6 +57,8 @@ export const clean = (...to: string[]): void => {
   git("read-tree", "HEAD");
   git("checkout", "--quiet", "--force", ...to);
   git("clean", "-ffdxq", "-e", "node_modules");
+  // Those three go by git's settings, which an agent may have changed.
+  requireCommit(git("rev-parse", "HEAD"));
   NodeFS.copyFileSync(NodePath.join(MAIN, ".env"), NodePath.join(CLONE, ".env"));
   // `vp` goes by the folder that it noted here. Without any note git ends with an error.
   inClone(["config", "--local", "--remove-section", "vp.hooks"]);

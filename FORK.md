@@ -413,6 +413,7 @@ reasons are the ones they accepted.
 | `(fork) overnight: a night ends where something else landed meanwhile, and takes one merge alone`     | Merging upstream              |
 | `(fork) overnight: what lands while the gate waits is told as that, and not in verify's recipe`       | Merging upstream              |
 | `(fork) overnight: what verify found is told first, also where something landed or GitHub is silent`  | Merging upstream              |
+| `(fork) overnight: the clone's files are compared with the commit, whatever git's settings hide`      | Merging upstream              |
 | `(fork) test: which side's edit went is held by a case, and so is a morning's job never loaded`       | Merging upstream              |
 | `(fork) morning: one pure function decides a tick, and an open install has a file of its own`         | Merging upstream              |
 | `(fork) morning: a walk test holds the rules over seeded random histories of a model Mac`             | Merging upstream              |
@@ -6879,9 +6880,14 @@ call of `scripts/fork/overnight.ts`. The second is `scripts/fork/morning.ts`, ru
   `night.json` as the commit, and only if fork/main is still at its `start`.
 - **What else is in the clone** (`clone.ts`) goes before the merge, before the gate installs and before the
   build: it holds its commit, the installed packages and the `.env` of `~/repos/t3code`. Every file of the
-  commit is written anew, as git can be told to show no edit of one. What an agent changed inside
-  `node_modules` stays. A worktree that a killed `verify` left is removed; any other holds the nights until
-  a person removes it.
+  commit is written anew, as git can be told to show no edit of one. Then, and once more after the gate and
+  the build, each is compared with the commit byte for byte, line ends apart, and git reads none of them: its
+  own settings (a filter, a sparse checkout) can have it write another file and say nothing. Where one
+  differs the night ends, and no later night takes such a setting back. The way out is a new clone: add the
+  lines of `~/repos/t3code-night/.git/fork-builds` to `~/repos/t3code/.git/fork-builds`, as a night asks
+  there for the commit of the build that runs; remove `~/repos/t3code-night`; run
+  `node scripts/fork/nights-setup.ts`. What an agent changed inside `node_modules` stays. A worktree that a
+  killed `verify` left is removed; any other holds the nights until a person removes it.
 - **The gate** is `verify` and what `verify` cannot see: a merge that changes what checks it (`CHECKS` in
   `gate.ts`, and the ceiling) ends the night. So does what it gives up with `--dropped`, as the owner decides
   on that, but for two kinds that both reviewers must agree with: a job of GitHub's, and a file or a test in

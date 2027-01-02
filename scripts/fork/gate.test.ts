@@ -10,9 +10,11 @@ import {
   ceiling,
   CLAIM,
   commits,
+  differs,
   gitIn,
   GREEN,
   HEAD,
+  HIDES,
   linesOf,
   nightOf,
   put,
@@ -272,16 +274,29 @@ describe("the gate", () => {
   });
 
   it.each([
-    ["another commit is checked out", "git commit -q --allow-empty -m another"],
-    ["a file is edited", "echo edited >fork.ts"],
-    ["a file is added", "echo new >new.test.ts"],
-  ])("passes nothing where %s while verify runs", (_, script) => {
+    ["another commit is checked out", "git commit -q --allow-empty -m another", notIt],
+    ["a file is edited", "echo edited >fork.ts", notIt],
+    ["a file is added", "echo new >new.test.ts", notIt],
+    [
+      "a file is edited and git told not to show it",
+      "git update-index --skip-worktree fork.ts && echo edited >fork.ts",
+      () => differs(commits.commit, "fork.ts"),
+    ],
+  ])("passes nothing where %s while verify runs", (_, script, why) => {
     const one = joined();
     one.put("meanwhile.at", VERIFY);
     one.put("meanwhile", script);
     const said = gate(one);
-    expect(said).toMatchObject({ ...HELD, why: notIt() });
+    expect(said).toMatchObject({ ...HELD, why: why() });
     expect(said["gated"]).toBeUndefined();
+  });
+
+  it.each(HIDES)("checks nothing where %s makes git write other files", (_, hide, files) => {
+    const one = joined();
+    hide(one, commits.commit);
+    one.git("reset", "-q", "--hard");
+    expect(gate(one)).toMatchObject({ ...HELD, why: differs(commits.commit, files) });
+    expect(ran(one)).toEqual([]);
   });
 
   it("clears the clone of what git does not show, and proves the hook again once it has installed", () => {

@@ -2,6 +2,7 @@
 // The night that this copy of the scripts lies in (overnight.ts): how far it came, how it ends early, and
 // how it runs what is heavy.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
@@ -115,10 +116,49 @@ export const upgradeOf = (): Upgrade => ({
   start: known(made.start, "start"),
 });
 export const short = (commit: string): string => commit.slice(0, 11);
-/** The clone's files are what is tested and built. They must be the commit's, before that and after it. */
-export const requireCommit = (commit: string): void => {
+/** As far as git shows: the clone is on the commit, with no change in it. `clean` would take one back unseen. */
+export const requireUntouched = (commit: string): void => {
   if (git("rev-parse", "HEAD") !== commit || git("status", "--porcelain") !== "")
     hold(`the clone is not on ${short(commit)}, or has changes in it`);
+};
+/** Whether a path of the clone holds what git names `id`, by its bytes on the disk. */
+const holds = (path: string, mode: string, id: string): boolean => {
+  const file = NodePath.join(CLONE, path);
+  const isIt = (bytes: Buffer): boolean =>
+    NodeCrypto.createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex") ===
+    id;
+  try {
+    const bytes =
+      mode === "120000"
+        ? NodeFS.readlinkSync(file, { encoding: "buffer" })
+        : NodeFS.readFileSync(file);
+    // .gitattributes has git write CRLF in some files.
+    return (
+      isIt(bytes) || isIt(Buffer.from(bytes.toString("latin1").replaceAll("\r\n", "\n"), "latin1"))
+    );
+  } catch {
+    // It is missing, or of another kind.
+    return false;
+  }
+};
+/**
+ * The clone's files are what is tested and built. They must be the commit's, before that and after it. git's
+ * own settings can hide that one is not, such as a filter or a sparse checkout, so git reads none of them.
+ */
+export const requireCommit = (commit: string): void => {
+  requireUntouched(commit);
+  // Without what `git replace` put in the place of a folder; and all of them, wherever git takes its files to be.
+  const entries = git("--no-replace-objects", "ls-tree", "--full-tree", "-r", "-z", commit)
+    .split("\0")
+    .slice(0, -1);
+  const [first, ...more] = entries.flatMap((entry) => {
+    const [, mode = "", id = "", path = ""] = /^(\d+) \w+ (\w+)\t(.+)$/s.exec(entry) ?? [];
+    return holds(path, mode, id) ? [] : [path];
+  });
+  if (first !== undefined)
+    hold(
+      `the clone differs from ${short(commit)} in ${first}${more.length > 0 ? ` and ${more.length} more` : ""}, and git does not show it. The next night can end here too, until the clone is removed and nights-setup.ts makes it anew (FORK.md, "The overnight run", says what to keep of it)`,
+    );
 };
 /** An agent's words on one line of the report's, and no longer than a phone shows at once. */
 export const plain = (words: string): string => {

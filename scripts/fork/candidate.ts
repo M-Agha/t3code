@@ -32,6 +32,7 @@ import {
   note,
   plain,
   requireCommit,
+  requireUntouched,
   short,
   tell,
 } from "./tonight.ts";
@@ -41,7 +42,7 @@ const archiveOf = (version: string): string => `release/t3-${version}-darwin-arm
 
 export const build = (): void => {
   const commit = known(made.commit, "commit");
-  requireCommit(commit);
+  requireUntouched(commit);
   clean();
   const { status, said } = heavy("build", "bash", "scripts/fork/build.sh", "--official");
   if (status !== 0) hold(`the build failed: ${lastLine(said)} (${night}/build.txt)`);

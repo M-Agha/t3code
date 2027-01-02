@@ -12,9 +12,11 @@ import {
   BUILD,
   CLAIM,
   commits,
+  differs,
   GH,
   gitIn,
   HEAD,
+  HIDES,
   linesOf,
   nightOf,
   ORIGIN,
@@ -314,6 +316,23 @@ describe("ready", () => {
       expect(one.read(`repos/t3code-night/${path}`)).toBe(`${one.git("show", `HEAD:${path}`)}\n`);
     // Nor is the next one hidden.
     expect(one.git("ls-files", "-v")).not.toMatch(/^[^H]/m);
+  });
+
+  it.each(HIDES)("ends the night where %s makes git write other files", (_, hide, files) => {
+    const one = nightOf();
+    hide(one, commits.start);
+    expect(one.step("ready")).toMatchObject({
+      state: "held",
+      why: differs(commits.start, files),
+    });
+    expect(one.git("status", "--porcelain")).toBe("");
+  });
+
+  it("takes a link, and the line ends that the commit asks for, as they are", () => {
+    const one = nightOf();
+    expect(one.step("ready")["state"]).toBe("running");
+    expect(one.read("repos/t3code-night/run.bat")).toBe("one\r\n");
+    expect(NodeFS.readlinkSync(NodePath.join(one.clone, "link.ts"))).toBe("a.ts");
   });
 
   it("removes what a killed verify left beside the clone, and no worktree of anyone else's", () => {
