@@ -412,6 +412,7 @@ reasons are the ones they accepted.
 | `(fork) overnight: an edit that git was told to hide is in no build, and stops no later night`        | Merging upstream              |
 | `(fork) overnight: a night ends where something else landed meanwhile, and takes one merge alone`     | Merging upstream              |
 | `(fork) overnight: what lands while the gate waits is told as that, and not in verify's recipe`       | Merging upstream              |
+| `(fork) overnight: what verify found is told first, also where something landed or GitHub is silent`  | Merging upstream              |
 | `(fork) test: which side's edit went is held by a case, and so is a morning's job never loaded`       | Merging upstream              |
 | `(fork) morning: one pure function decides a tick, and an open install has a file of its own`         | Merging upstream              |
 | `(fork) morning: a walk test holds the rules over seeded random histories of a model Mac`             | Merging upstream              |
@@ -6889,6 +6890,7 @@ call of `scripts/fork/overnight.ts`. The second is `scripts/fork/morning.ts`, ru
   commits after it, and every reviewed commit still among them. Where something else landed on fork/main
   meanwhile, the night ends and merges nothing of it, and the next one starts from it. `verify` refuses such
   a merge too, so a landing while the gate waits for GitHub ends the night there, in the same words.
+  Where `verify` found a fault of the merge's own, that is told first.
   `CHECKS` has each file that a Vitest config runs before its tests, and gate.test.ts fails at one that it
   lacks: a Nightly that brings one ends the night, and a session by day adds it.
   No script watches tests, the scripts that only build the app, `package.json` files,

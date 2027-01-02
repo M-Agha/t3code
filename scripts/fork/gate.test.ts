@@ -614,6 +614,38 @@ describe("the gate and verify", () => {
     expect(gate(one)).toMatchObject({ ...HELD, why: LANDED });
   });
 
+  /** A night in which `verify` finds a failure of the merge's own, and what the gate says of it. */
+  const failed = () => {
+    const one = joined();
+    one.put("verify", said([], ["1 new failures: fix each in a commit"]));
+    one.put("verify.exit", "1");
+    const why = `verify did not pass: 1 new failures: fix each in a commit (${one.night}/verify.txt)`;
+    return { one, why };
+  };
+  it("names what `verify` found first, and what landed meanwhile after it", () => {
+    const { one, why } = failed();
+    one.someone();
+    expect(gate(one)).toMatchObject({ ...HELD, why: `${why}. And ${LANDED}` });
+  });
+
+  it("names what `verify` found where GitHub does not say what landed", () => {
+    const { one, why } = failed();
+    one.put("meanwhile.at", VERIFY);
+    one.put("meanwhile", "git remote set-url origin /nowhere");
+    expect(gate(one)).toMatchObject({ ...HELD, why });
+  });
+
+  it("says that fork/main has its own merge already where `verify` fails, and calls that unproven", () => {
+    const { one } = failed();
+    expect(one.step("claim")["state"]).toBe("running");
+    one.git("push", "-q", "--no-follow-tags", "origin", `${commits.merged}:${HEAD}`);
+    expect(gate(one)).toMatchObject({
+      ...HELD,
+      why: expect.stringMatching(/^fork\/main on GitHub already has this night's merge/),
+    });
+    expect(one.claim()).toEqual(linesOf(`unproven: ${commits.merged} ${secondsAt("06T02:00")}`));
+  });
+
   it.each([
     ["a file of the fork's", `fork.ts: ${SAYS.file}`],
     ["a test in it", `fork.ts::sums > adds 2: ${SAYS.title}`],

@@ -52,6 +52,7 @@ import {
   night,
   note,
   plain,
+  refuseEarly,
   requireTime,
   requireUnmoved,
   short,
@@ -220,14 +221,6 @@ const ready = (): void => {
   requireHook(start);
   // Where nothing is to be merged, this is what the night builds.
   note({ start, ...(made.target === undefined ? { commit: start } : {}) });
-};
-/** Only `land` may put the night's merge on origin's fork/main, which was asked for just before. */
-const refuseEarly = (merged: string, there: string): void => {
-  if (!isIn(merged, FORK_MAIN)) return;
-  markUnproven(upgradeOf(), there);
-  hold(
-    `fork/main on GitHub already has this night's merge, and no step of the night put it there. It is at ${short(there)}`,
-  );
 };
 /** What an agent gives back that merged or mended. */
 interface Upgraded {

@@ -9,7 +9,7 @@ import { readCi } from "./ci.ts";
 import { clean, requireHook } from "./clone.ts";
 import { droppedBy, SAYS } from "./losses.ts";
 import { changedIn, movesOf, treeOf } from "./merges.ts";
-import { git, inClone, pause, PUSH, write } from "./nights.ts";
+import { fetchForkMain, FORK_MAIN, git, inClone, pause, PUSH, write } from "./nights.ts";
 import {
   type Finding,
   type Loss,
@@ -22,6 +22,7 @@ import {
   night,
   note,
   plain,
+  refuseEarly,
   requireCommit,
   requireTime,
   requireUnmoved,
@@ -215,12 +216,16 @@ export const gate = (): void => {
     its = tool("verify", "--target", target, ...names);
   }
   if (its.status !== 0) {
-    // It refuses a merge that lacks what landed meanwhile, in words for who makes the upgrade anew.
-    requireUnmoved(forkMain());
     const [first = its.said.trim().split("\n").at(-1) ?? "", ...more] = broken();
-    hold(
-      `verify did not pass: ${plain(first)}${more.length > 0 ? ` And ${more.length} more.` : ""} (${NodePath.join(night, "verify.txt")})`,
-    );
+    const why = `verify did not pass: ${plain(first)}${more.length > 0 ? ` And ${more.length} more.` : ""} (${NodePath.join(night, "verify.txt")})`;
+    // Where GitHub does not answer, this is all that is known.
+    if (fetchForkMain()) {
+      const there = git("rev-parse", FORK_MAIN);
+      refuseEarly(known(made.merged, "merge"), there);
+      // With 2 it refuses a merge that lacks what landed, in words for who makes the upgrade anew.
+      requireUnmoved(there, its.status === 2 ? "" : `${why}. And `);
+    }
+    hold(why);
   }
 
   const losses = lossesOf(its.said);

@@ -6,13 +6,14 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
-import type { Upgrade } from "./claim.ts";
+import { markUnproven, type Upgrade } from "./claim.ts";
 import {
   CLONE,
   fetchForkMain,
   FORK_MAIN,
   git,
   HOME,
+  isIn,
   isQuiet,
   NIGHTS,
   type Night,
@@ -131,10 +132,23 @@ export const modelOf = (thread = ""): string => {
 };
 export const forkMain = (): string =>
   fetchForkMain() ? git("rev-parse", FORK_MAIN) : hold("GitHub did not say where fork/main is");
-/** Ends the night where something else landed since it began: `verify` takes one merge, into what was there. */
-export const requireUnmoved = (there: string): void => {
+/** Only `land` may put the night's merge on origin's fork/main, which was asked for just before. */
+export const refuseEarly = (merged: string, there: string): void => {
+  if (!isIn(merged, FORK_MAIN)) return;
+  markUnproven(upgradeOf(), there);
+  hold(
+    `fork/main on GitHub already has this night's merge, and no step of the night put it there. It is at ${short(there)}`,
+  );
+};
+/**
+ * Ends the night where something else landed since it began: `verify` takes one merge, into what was there.
+ * `before`: what ended it all the same, which is told first.
+ */
+export const requireUnmoved = (there: string, before = ""): void => {
   if (there !== known(made.start, "start"))
-    hold("something else landed in Tundra during the night; the next night starts from it");
+    hold(
+      `${before}something else landed in Tundra during the night; the next night starts from it`,
+    );
 };
 
 export const requireTime = (): void => {
