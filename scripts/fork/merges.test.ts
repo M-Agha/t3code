@@ -1464,10 +1464,15 @@ describe("verify takes one merge of the target into what fork/main was, and plai
       expect(made, out).toEqual(said("fix", TARGET, "lands"));
     });
   });
-  it.each(["upgrade/6952", "fork/main"])(
-    "brings what was committed to fork/main since the lines were printed, the upgrade on %s",
-    (branch) => {
+  it.each([
+    ["upgrade/6952", "origin"],
+    ["fork/main", "origin"],
+    ["upgrade/6952", "fork"],
+  ])(
+    "brings what was committed to fork/main since the lines were printed: the upgrade on %s, a remote called %s",
+    (branch, remote) => {
       upgraded(({ dir, git, commit, verify, lost }) => {
+        if (remote === "fork") git("update-ref", "refs/remotes/fork/main", "HEAD");
         commit("(fork) fix", more("fix"));
         if (branch === "fork/main") git("switch", "-qC", branch);
         lands(git, commit, branch);
@@ -1482,6 +1487,19 @@ describe("verify takes one merge of the target into what fork/main was, and plai
       });
     },
   );
+  it("stops before it moves a fork/main made since the lines were printed, where there was none", () => {
+    upgraded(({ dir, git, commit, verify }) => {
+      lands(git, commit, "upgrade/6952");
+      git("branch", "-qD", "fork/main");
+      const block = way(verify).join("\n");
+      git("switch", "-qc", "fork/main", "origin/fork/main");
+      commit("(fork) mine", more("mine"));
+      const head = git("rev-parse", "HEAD");
+      expect(shell(dir, block)).toContain("already exists");
+      expect(git("rev-parse", "HEAD", "refs/heads/fork/main")).toBe(`${head}\n${head}`);
+      expect(git("status", "--porcelain")).toBe("");
+    });
+  });
   it("loses nothing where the merge in it stops, and goes on once that is settled", () => {
     upgraded(
       ({ dir, git, write, commit, verify, lost }) => {

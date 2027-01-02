@@ -376,6 +376,7 @@ reasons are the ones they accepted.
 | `(fork) verify: a file's place is found for each side by itself, and made anew twice keeps all`       | Merging upstream, step 5      |
 | `(fork) verify: the way out names both old ends by commit, so it holds in any checkout`               | Merging upstream, step 5      |
 | `(fork) verify: a moved file is found by its old place too, and fork/main is kept as it is then`      | Merging upstream, step 5      |
+| `(fork) verify: the way out also runs beside a remote called fork, and never moves a new fork/main`   | Merging upstream, step 5      |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.
@@ -6478,7 +6479,10 @@ it fails instead. The steps below are what the script encodes and what stays a p
      one that lacks a commit of `fork/main`. So when something landed meanwhile, do not merge it in: make the
      upgrade anew with the commands the refusal prints, which are the same for every case, in the checkout
      that has `fork/main`. Take them from the newest refusal, as an older one does not bring over what was
-     committed since on the upgrade's own branch. They keep the old ends by name, each with its commit's id,
+     committed since on the upgrade's own branch, which still holds it, or on a detached HEAD, where only the
+     reflog has it. Where they stop at the switch ("already exists", "already used by worktree"), nothing has
+     moved yet: delete the keep/ branches just made, and take the lines of a new refusal. Only there: once the
+     switch ran, a keep/ branch may be all that holds a commit. They keep the old ends by name, each with its commit's id,
      run `merge` on origin's `fork/main` and bring every plain commit over. Where `merge` stops, settle and
      commit, then run the last line. rerere fills in the conflicts it knows; `git show --remerge-diff <old merge>` shows each answer, and what else that merge commit
      held is brought over by hand. Where origin's `fork/main` itself has such a second merge, the commands

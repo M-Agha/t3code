@@ -117,6 +117,7 @@ export const shapeRefusal = (
   // origin's was just fetched.
   const [below] = merges(`${merged}^1`, "^refs/remotes/origin/fork/main");
   // A clone need not have a fork/main of its own. By its short name it could be a remote's: `fork`'s `main`.
+  // One made after the lines below were printed stops them at the switch.
   const own = gitTry("rev-parse", "--verify", "-q", "refs/heads/fork/main");
   const ahead = ["refs/heads/fork/main", "refs/remotes/origin/fork/main"]
     .filter((ref) => (gitTry("rev-list", "-1", ref, "^HEAD") ?? "") !== "")
@@ -140,11 +141,11 @@ export const shapeRefusal = (
   // git calls a pick beside an open merge still in progress once that is settled.
   const keeps = [
     [`keep/head-${head}`, head],
-    ...(own === null ? [] : [[`keep/main-${short(own)}`, "fork/main"]]),
+    ...(own === null ? [] : [[`keep/main-${short(own)}`, "heads/fork/main"]]),
   ];
   return `${why}. verify takes one merge of ${target} into fork/main and plain commits after it. Make the upgrade anew, in the checkout that has fork/main; the old ends keep a name:
 ${keeps.map(([name, end]) => `  git branch ${name} ${end} &&`).join("\n")}
-  git switch -C fork/main origin/fork/main &&
+  git switch ${own === null ? "-c" : "-C"} fork/main origin/fork/main &&
   node scripts/fork/upstream-sync.ts merge --target ${target} &&
   git cherry-pick --topo-order --no-merges ${keeps.map(([name]) => name).join(" ")} ^fork/main
 Where merge stops on conflicts, settle and commit them, then run the last line. Run it too where merge says that ${target} is the fork's base: origin's fork/main has it. "empty commit set passed" at the end means that there was nothing to bring over. Delete the keep/ branches by hand once verify passed.`;
