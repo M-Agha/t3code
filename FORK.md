@@ -2647,11 +2647,11 @@ The owner's parked note asked for a "pin messages panel"; they approved this des
     of theirs and 56 with 2,000; on a desktop 40, 40 and 48. Those are medians, told by the
     browser in steps of 8 ms: the list costs one step or none. Scrolling the list: no task over 50 ms
     (38 at most), no frame later than 33 ms, 20 rows drawn on the phone and 27 on the desktop, with 500 as
-    with 2,000. That was without the `ScrollArea`, which came after: on a busy Mac, 10 rounds in turns, 3 pins
-    and 500 messages, scrolling took 4 % more of the processor's time with it on the phone and 8 % more on
-    the desktop (the lowest round of each; 16 and 14 at the median), the press the same 40 ms in the
-    lowest rounds, and the messages stood 82 and 95 ms after it, against 69 and 84. Messages that
-    start below the screen, under many pins, are drawn only as they come near.
+    with 2,000. That was without the `ScrollArea`, which came after: in turns with the list before it (that evening, the
+    Mac still quiet, 12 rounds, 3 pins and 500 messages), scrolling takes 12 % more of the processor's time
+    with it on the phone and 8 % more on the desktop (the lowest round of each; 11 and 10 at the median),
+    the press one step of 8 ms more, and the messages stand 54 and 51 ms after it, against 49 and 48; no
+    frame came late. Messages that start below the screen, under many pins, are drawn only as they come near.
   - _The jump_ is a pin's of yours (`usePinnedJumpStore`), counted with the pins' (`pinned-jump`).
   - _Known limits:_ what a fork or a side chat inherited stands in its parent's list, not in its own;
     a server from before this answers that it does not know the request, which shows as a failed read.
