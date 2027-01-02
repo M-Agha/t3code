@@ -42,7 +42,7 @@ const CHECKS = [
   /^(?:\.github|oxlint-plugin-t3code|packages\/shared\/src\/testing|apps\/server\/src\/testUtils)\//,
   /^(?:(?:apps|packages|infra)\/[^/]+\/)?scripts\/(?!scenarios\/|build-|lib\/(?:brand-assets|fork-))/,
   /(?:^|\/)vi(?:te|test)(?:\.[\w-]+)*\.config\.[cm]?[jt]s$/,
-  /^apps\/(?:web\/test\/(?:browserSetup|i18n)|mobile\/src\/i18n\/testing)\.ts$/,
+  /^apps\/(?:web\/test\/(?:browserSetup|forkBrowserSetup|i18n)|mobile\/src\/i18n\/testing)\.ts$/,
 ];
 const isCheck = (path: string): boolean =>
   CHECKS.some((check) => check.test(path)) && !path.endsWith(".test.ts");
