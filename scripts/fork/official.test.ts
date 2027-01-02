@@ -2338,7 +2338,7 @@ else exec /bin/date "$@"; fi
             opens: 0,
             closes: 0,
             lastTick: null,
-            downSince: null,
+            down: "",
             land: true,
             alive: false,
             result: result(box),

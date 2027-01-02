@@ -391,6 +391,7 @@ reasons are the ones they accepted.
 | `(fork) morning: an asking notes its letter, and a refusal that T3 took late begins the second`       | Merging upstream              |
 | `(fork) morning: an end says in its own letter that another install is half in, and what moved since` | Merging upstream              |
 | `(fork) morning: a changed previous is an install since; no repair is asked while an installer works` | Merging upstream              |
+| `(fork) official app: a case gives the morning's rules t3-down as they read it now`                   | The official app              |
 | `(fork) overnight: a night pushes to fork/main only the commit that passed, and only at its end`      | Merging upstream              |
 | `(fork) overnight: a night finds out what there is to do, and what it lacks, before any agent works`  | Merging upstream              |
 | `(fork) overnight: a merge passes a gate and two reviews, and is built, tried and laid down`          | Merging upstream              |
