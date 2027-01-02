@@ -399,6 +399,7 @@ reasons are the ones they accepted.
 | `(fork) overnight: an edit that git was told to hide is in no build, and stops no later night`        | Merging upstream              |
 | `(fork) overnight: a night ends where something else landed meanwhile, and takes one merge alone`     | Merging upstream              |
 | `(fork) overnight: what lands while the gate waits is told as that, and not in verify's recipe`       | Merging upstream              |
+| `(fork) test: which side's edit went is held by a case, and so is a morning's job never loaded`       | Merging upstream              |
 
 The table names features; `docs:`, `surface:` (a ceiling measured anew) and `chore: re-copy session-kit's
 reply.ts` commits are left out.

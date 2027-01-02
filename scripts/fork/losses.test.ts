@@ -3,7 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
-import { allThere, droppedBy, inBoth, lost, lostNames, testTitles } from "./losses.ts";
+import { allThere, droppedBy, inBoth, lost, lostNames, SAYS, testTitles } from "./losses.ts";
 import { logged, mergedRepo, NEW, OLD } from "./testing.ts";
 
 describe("a test's names", () => {
@@ -297,6 +297,9 @@ describe("verify fails on what a merge lost, before the suite", () => {
         const flags = files.flatMap((file) => ["--dropped", file]);
         const accepted = verify(flags);
         expect(accepted.status, accepted.out).toBe(0);
+        // The nights' gate asks the owner at the one, and only tells of the other.
+        for (const line of [`taken.ts: ${SAYS.edit}`, `kept.ts: ${SAYS.change}`])
+          expect(accepted.out).toContain(`  - [ ] ${line}\n`);
       },
       {
         upstream: {
